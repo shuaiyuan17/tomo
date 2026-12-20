@@ -127,13 +127,13 @@ function observe(agent: AgentInstance): Observed[] {
         errors: { thrown: spec.errors.thrown, logMessage: spec.errors.thrownLogMessage, ownerNotice: spec.errors.ownerNotice !== undefined },
         registered: lastBegin ?? { audiences: "NOT REGISTERED", origins: undefined, ownerMessages: undefined },
         inFlight: {
-          ownAudience: agent.isOwnAudienceTurn(key),
-          privateMemoryBarred: agent.isPrivateMemoryBarred(key),
+          ownAudience: agent.toolPorts.turns.isOwnAudienceTurn(key),
+          privateMemoryBarred: agent.toolPorts.access.isPrivateMemoryBarred(key),
           variantNeed: internals(agent).promptVariantFor(key),
           // JSON, so a sentinel key with control characters stays printable.
-          scopedCallerKey: JSON.stringify(agent.scopedCallerKey(key)),
-          origin: agent.turnOrigin(key),
-          ownerMessages: agent.turnOwnerMessages(key),
+          scopedCallerKey: JSON.stringify(agent.toolPorts.turns.scopedCallerKey(key)),
+          origin: agent.toolPorts.turns.turnOrigin(key),
+          ownerMessages: agent.toolPorts.turns.turnOwnerMessages(key),
         },
       });
       lastBegin = undefined;

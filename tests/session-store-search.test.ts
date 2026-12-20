@@ -55,7 +55,7 @@ describe("searchTranscript", () => {
 // answer while the search still reports success.
 //
 // Two bounds do this. `fromTime` is the live one — recall_conversation's
-// `after` argument (recall-tools.ts, Agent.searchSessionTranscript), and a
+// `after` argument (recall-tools.ts, storeRecallSource), and a
 // legacy record with `timestamp: 0` sits below every `after`. `fromSeq` has
 // the same shape for `tomo lcm search --from-seq`.
 

@@ -160,7 +160,7 @@ describe("the call itself", () => {
       expect(Object.keys(optionsOf(`task:${id}`).mcpServers)).toEqual([TOMO_INTERNAL_MCP_NAME]);
     }
     expect([await usable("task:s1"), await usable("task:s2")]).toEqual([["weather"], []]);
-    expect(agent.barredGroupAccess("task:s99", "task:s99").mcpServers).toEqual([]);
+    expect(agent.toolPorts.access.barredGroupAccess("task:s99", "task:s99").mcpServers).toEqual([]);
   });
 
   it("the refusal names the server and the setting, and what lists every server's resources has to name one", async () => {

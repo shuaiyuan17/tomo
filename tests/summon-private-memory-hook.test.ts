@@ -312,8 +312,8 @@ describe("private memory during a summoned-group turn", () => {
     // only the group's audience was ever recorded. Asserted through the public
     // resolver rather than the bookkeeping behind it, so this holds whatever
     // shape that bookkeeping takes.
-    expect(agent.scopedCallerKey(OWNER_DM)).toBe(MIXED_AUDIENCE_KEY);
-    expect(agent.isOwnAudienceTurn(OWNER_DM)).toBe(false);
+    expect(agent.toolPorts.turns.scopedCallerKey(OWNER_DM)).toBe(MIXED_AUDIENCE_KEY);
+    expect(agent.toolPorts.turns.isOwnAudienceTurn(OWNER_DM)).toBe(false);
 
     expectDeniedAsSummoned(await probe(guardHookFor(OWNER_DM)));
 
@@ -322,7 +322,7 @@ describe("private memory during a summoned-group turn", () => {
     await drainQueue(agent);
 
     // ...and the session is its own again once both turns have finished.
-    expect(agent.isOwnAudienceTurn(OWNER_DM)).toBe(true);
+    expect(agent.toolPorts.turns.isOwnAudienceTurn(OWNER_DM)).toBe(true);
     expect(await guardHookFor(OWNER_DM)(PRIVATE_CALLS.read)).toEqual({});
 
     await stopAgent(agent);
@@ -331,7 +331,7 @@ describe("private memory during a summoned-group turn", () => {
 
 // groupShellAllowlist on a summoned turn. The session key is the owner's dm:
 // key, so the exemption has to be judged against the key of the group steering
-// the turn, resolved by the same `Agent.scopedCallerKey` the scoped MCP tools
+// the turn, resolved by the same `TurnScope.scopedCallerKey` the scoped MCP tools
 // use, and only when exactly one group is steering.
 
 describe("groupShellAllowlist during a summoned-group turn", () => {
@@ -413,7 +413,7 @@ describe("groupShellAllowlist during a summoned-group turn", () => {
 
     const steer = tg.simulateMessage(makeMsg({ chatId: "12345", text: "actually, hold on" }));
     await waitFor(() => expect(liveSession(agent, OWNER_DM).pendingSteers).toHaveLength(1));
-    expect(agent.scopedCallerKey(OWNER_DM)).toBe(MIXED_AUDIENCE_KEY);
+    expect(agent.toolPorts.turns.scopedCallerKey(OWNER_DM)).toBe(MIXED_AUDIENCE_KEY);
 
     expectDeniedAsSummoned(await probe(guardHookFor(OWNER_DM)));
 

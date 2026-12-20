@@ -191,7 +191,7 @@ describe("the owner's task on a listed OpenCode model", () => {
     await runTurn(1, async (sessionID) => { await call(sessionID, "tomo-internal_task_finish", { report: "done" }); });
     const registered = [...harness().tools.keys()];
     for (const key of ["task:s1", OWNER]) {
-      for (const tool of buildTomoInternalTools(agent, key)) expect(registered, `${key} ${tool.name}`).toContain(`tomo-internal_${tool.name}`);
+      for (const tool of buildTomoInternalTools(agent.toolPorts, key)) expect(registered, `${key} ${tool.name}`).toContain(`tomo-internal_${tool.name}`);
     }
     await drainQueue(agent);
     await agent.stop();
@@ -200,9 +200,9 @@ describe("the owner's task on a listed OpenCode model", () => {
   it("registers an owner's task's tools with their owner-scoped schemas, whatever the key's record says", async () => {
     const { agent } = await boot({ runtimes: ON });
     // No record for this key: as a live session it would get the read-only (group) set.
-    const unknown = buildTomoInternalTools(agent, "task:s9").map((tool) => tool.name);
+    const unknown = buildTomoInternalTools(agent.toolPorts, "task:s9").map((tool) => tool.name);
     expect(unknown).not.toContain("memory_write");
-    const catalog = ownerTaskToolCatalog(agent).map((tool) => tool.name);
+    const catalog = ownerTaskToolCatalog(agent.toolPorts).map((tool) => tool.name);
     expect(catalog).toEqual(expect.arrayContaining(["memory_write", "memory_append", "task_finish", "task_ask"]));
     await agent.stop();
   });
@@ -214,7 +214,7 @@ describe("the owner's task on a listed OpenCode model", () => {
     await runTurn(1, async (sessionID) => { await call(sessionID, "tomo-internal_task_finish", { report: "done" }); });
     type Schema = { properties?: Record<string, unknown>; required?: string[]; additionalProperties?: unknown };
     const registered = new Map([...harness().tools.values()].map((tool) => [tool.name, tool.input as Schema]));
-    for (const tool of buildTomoInternalTools(agent, "task:s1")) {
+    for (const tool of buildTomoInternalTools(agent.toolPorts, "task:s1")) {
       const host = registered.get(tool.name)!;
       // As the plugin registers a tool (runtime/opencode/plugin.ts, toolJsonSchema).
       const own = z.toJSONSchema(z.object(tool.inputSchema), { io: "input", unrepresentable: "any" }) as Schema;
@@ -230,7 +230,7 @@ describe("the owner's task on a listed OpenCode model", () => {
 
   it("names the listed models in task_spawn's description only while the switch is on", async () => {
     const description = (agent: AgentInstance) => {
-      const spawn = buildTomoInternalTools(agent, OWNER).find((tool) => tool.name === "task_spawn")!;
+      const spawn = buildTomoInternalTools(agent.toolPorts, OWNER).find((tool) => tool.name === "task_spawn")!;
       return (spawn.inputSchema.model as { description?: string }).description;
     };
     const on = await boot({ runtimes: ON });

@@ -109,7 +109,7 @@ function configure(s: Settings): void {
 }
 
 const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
-const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
+const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent.toolPorts, key) as unknown as { tools: SdkTool[] }).tools;
 const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as SessionOptions;
 
 async function boot(s: Settings) {
@@ -424,7 +424,7 @@ describe.each(COMBINATIONS)("%s", (_name, settings, alone, steered) => {
     expect(spawned.ok).toBe(true);
     const key = "task:s1";
     await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === key)).toBe(true));
-    expect(agent.isPrivateMemoryBarred(key)).toBe(!full);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(key)).toBe(!full);
 
     // A task writes nothing in the workspace's memory and home by its own guards; only the bar is compared.
     const reach = await reachOn(agent, key);
@@ -581,13 +581,13 @@ describe("when a change counts", () => {
     write({ groupFullAccess: [GROUP], ...entry({ extraRead: [READ_DIR] }) });
     expect([await shell(), await reads()]).toEqual(["sandboxed +read", true]);
     expect(await judge(GROUP, "Read", { file_path: privateFile })).toBe("deny");
-    expect(agent.isPrivateMemoryBarred(GROUP)).toBe(true);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(GROUP)).toBe(true);
     expect(toolsOf(agent, GROUP).some((t) => t.name === "task_spawn")).toBe(false);
 
     mockConfig.groupFullAccess = [GROUP]; // as a start with it would have read it
     write({ groupFullAccess: [] });
     expect(await shell()).toBe("unsandboxed");
     expect(await judge(GROUP, "Read", { file_path: privateFile })).not.toBe("deny");
-    expect(agent.isPrivateMemoryBarred(GROUP)).toBe(false);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(GROUP)).toBe(false);
   });
 });

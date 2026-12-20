@@ -19,6 +19,8 @@ vi.mock("../src/config.js", () => ({
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 
 const { createTomoInternalMcpServer } = await import("../src/mcp/internal-server.js");
+const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
+const { fakeToolPorts } = await import("./helpers/tool-ports.js");
 const { MIXED_AUDIENCE_KEY } = await import("../src/agent/audience.js");
 const { openTomoDb } = await import("../src/db/index.js");
 
@@ -27,30 +29,34 @@ function ledger(): Array<{ origin: string; tool: string; path: string }> {
   const db = openTomoDb(join(ROOT, "data", "tomo.db"), { readOnly: true });
   try { return db.all<{ origin: string; tool: string; path: string }>("SELECT origin, tool, path FROM memory_writes ORDER BY id"); } finally { db.close(); }
 }
-/** What `Agent.memoryOriginFor` answers in these tests: the memory job a test says is running. */
+/** What `memoryOriginFor` answers in these tests: the memory job a test says is running. */
 let memoryRun: string | undefined;
 
 type ToolResult = { content: Array<{ text: string }>; isError?: boolean };
 type ToolHandle = { name: string; handler: (args: Record<string, unknown>) => Promise<ToolResult> };
 
 function server(key: string, barred: () => boolean, steering?: () => string, parentKey?: string) {
-  const agent = {
-    isPrivateMemoryBarred: barred,
-    isOwnAudienceTurn: () => !barred(),
-    ownToolRefusal: () => null,
-    scopedCallerKey: (k: string) => steering?.() ?? k,
-    fullAccessGroup: () => undefined,
-    barredGroupAccess: () => ({ memory: { visible: "all", core: true }, tomoToolsDeny: [] }),
-    taskToolsDenied: () => [],
-    turnOwnerMessages: () => [],
+  const ports = fakeToolPorts({
+    access: {
+      isPrivateMemoryBarred: barred,
+      fullAccessGroup: () => undefined,
+      // A group with no policy of its own: all of the shared memory.
+      barredGroupAccess: () => resolveGroupPolicy("telegram:-100555", {}).barred,
+      taskToolsDenied: () => [],
+      mayAskOwner: () => true,
+    },
+    turns: {
+      isOwnAudienceTurn: () => !barred(),
+      ownToolRefusal: () => null,
+      scopedCallerKey: (k: string) => steering?.() ?? k,
+      turnOwnerMessages: () => [],
+    },
     memoryOriginFor: () => memoryRun,
-    sdkSessionIdFor: () => undefined,
-    subsessions: parentKey === undefined ? undefined : { parentKeyOf: () => parentKey },
-    credentialBroker: undefined,
-    mayAskOwner: () => true,
+    sessions: { getSdkSessionId: () => undefined },
+    ...(parentKey === undefined ? {} : { subsessions: { parentKeyOf: () => parentKey } }),
     permissionBroker: { requestAction: async () => ({ status: "pending", id: "r1", code: "K7Q", path: "", expiresAt: 0 }) },
-  };
-  const tools = (createTomoInternalMcpServer(agent as never, key) as unknown as { tools: ToolHandle[] }).tools;
+  });
+  const tools = (createTomoInternalMcpServer(ports, key) as unknown as { tools: ToolHandle[] }).tools;
   const call = (name: string, args: Record<string, unknown>) => tools.find((t) => t.name === name)!.handler(args);
   return { names: tools.map((t) => t.name), call };
 }

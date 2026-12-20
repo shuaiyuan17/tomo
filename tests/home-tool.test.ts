@@ -7,6 +7,7 @@ import { HomeService } from "../src/home/service.js";
 import { WatchBus } from "../src/watch/bus.js";
 import type { WebEvent } from "../src/web/protocol.js";
 import type { RuntimeTool, RuntimeToolResult } from "../src/runtime/types.js";
+import { fakeToolPorts } from "./helpers/tool-ports.js";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
@@ -168,8 +169,8 @@ describe("home_check registration", () => {
       return { ...actual, config: { ...actual.config, owner: { name: "owner", telegram: [], imessage: [] }, workspaceDir: workspace } };
     });
     const { createTomoInternalMcpServer } = await import("../src/mcp/internal-server.js");
-    const agent = { isOwnAudienceTurn: () => true, scopedCallerKey: (k: string) => k, sdkSessionIdFor: () => undefined } as never;
-    const names = (key: string) => Object.keys((createTomoInternalMcpServer(agent, key).instance as unknown as { _registeredTools: Record<string, unknown> })._registeredTools);
+    const ports = fakeToolPorts({ turns: { isOwnAudienceTurn: () => true, scopedCallerKey: (k: string) => k }, sessions: { getSdkSessionId: () => undefined } });
+    const names = (key: string) => Object.keys((createTomoInternalMcpServer(ports, key).instance as unknown as { _registeredTools: Record<string, unknown> })._registeredTools);
     expect(names("dm:owner")).toContain("home_check");
     expect(names("telegram:-100123")).not.toContain("home_check");
     expect(names("imessage:any;+;chat1")).not.toContain("home_check");

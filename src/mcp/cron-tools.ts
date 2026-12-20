@@ -13,7 +13,7 @@ import { errorMessage } from "../error-text.js";
  * (`tomo cron` is the unrestricted audit surface). Every tool is scoped by
  * `canManageJob`: the table is shared, and a group anyone can steer must not
  * read, change or aim the owner's jobs. `caller` is a getter for the turn's
- * audience (`Agent.scopedCallerKey`), since a summoned group runs on the
+ * audience (`TurnScope.scopedCallerKey`), since a summoned group runs on the
  * owner's session; undefined is unscoped (tests).
  */
 export function buildCronTools(

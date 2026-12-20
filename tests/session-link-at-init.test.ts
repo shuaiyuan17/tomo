@@ -31,11 +31,11 @@ describe("a new conversation's SDK session link", () => {
       const id = mockSdk.optionsBySession[0].options.sessionId as string;
       expect(id).toMatch(/^[0-9a-f-]{36}$/);
       expect(mockSdk.optionsBySession[0].options.resume).toBeUndefined();
-      expect(agent.sdkSessionIdFor("dm:shuai")).toBeUndefined();
+      expect(agent.toolPorts.sessions.getSdkSessionId("dm:shuai")).toBeUndefined();
       // The CLI writes the transcript, then says init.
       writeFileSync(join(dir, `${id}.jsonl`), "{}\n");
       mockSdk.queryControllers[0].pushEvent({ type: "system", subtype: "init", mcp_servers: [] });
-      await vi.waitFor(() => expect(agent.sdkSessionIdFor("dm:shuai")).toBe(id));
+      await vi.waitFor(() => expect(agent.toolPorts.sessions.getSdkSessionId("dm:shuai")).toBe(id));
     } finally {
       release();
       await drainQueue(agent);

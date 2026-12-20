@@ -122,8 +122,8 @@ describe("sub-sessions through the Agent", () => {
     const { agent } = await boot();
     mockSdk.responseFn = () => new Promise(() => {});
     agent.subsessions!.spawn("dm:alex", { title: "Mine", brief: "b" });
-    expect(agent.isPrivateMemoryBarred("task:s1")).toBe(false);
-    expect(agent.isPrivateMemoryBarred("task:s99")).toBe(true);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred("task:s1")).toBe(false);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred("task:s99")).toBe(true);
     await agent.stop();
   });
 

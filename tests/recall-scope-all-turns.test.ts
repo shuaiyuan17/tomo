@@ -89,7 +89,7 @@ afterEach(async () => {
 });
 
 function toolsOf(agent: AgentType, sessionKey: string): SdkTool[] {
-  return (createTomoInternalMcpServer(agent, sessionKey) as unknown as { tools: SdkTool[] }).tools;
+  return (createTomoInternalMcpServer(agent.toolPorts, sessionKey) as unknown as { tools: SdkTool[] }).tools;
 }
 
 function recallTool(agent: AgentType, sessionKey: string): SdkTool {
@@ -286,7 +286,7 @@ describe("scope all: refused on every turn a group can read", () => {
   it("a group session's delegate to the owner", async () => {
     const { agent } = await setup();
     const result = await scopeAllDuring(agent, OWNER_DM, "DELEGATED-ASK", async () => {
-      expect((await agent.delegateToSession("shuai", "DELEGATED-ASK", GROUP)).ok).toBe(true);
+      expect((await agent.toolPorts.send.delegateToSession("shuai", "DELEGATED-ASK", GROUP)).ok).toBe(true);
     });
     expectRefused(result, RECALL_FOREIGN_AUDIENCE_REFUSAL);
   });
@@ -307,7 +307,7 @@ describe("scope all: refused on every turn a group can read", () => {
     mockSdk.responseFn = async (text) => {
       if (!text.includes("GROUP-OWN-ASK")) return "ok";
       // Refused by the agent as well, not only by the tool not being given it.
-      gate = agent.canRecallGroupChats(GROUP);
+      gate = agent.toolPorts.ownerFullPromptTurn(GROUP);
       all = await tool.handler({ queries: [GROUP_PHRASE, DM_PHRASE], scope: "all", limit: 20 }, {});
       own = await tool.handler({ queries: [GROUP_PHRASE, DM_PHRASE], scope: "this", limit: 20 }, {});
       return "NO_REPLY";

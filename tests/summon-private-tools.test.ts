@@ -86,7 +86,7 @@ type SdkTool = { name: string; handler: (args: Record<string, unknown>, extra: u
 /** The real tomo-internal tools for a session — one server per live session,
  *  built once and reused across turns, exactly as live-session-manager does. */
 function internalTools(agent: AgentType, sessionKey: string) {
-  const server = createTomoInternalMcpServer(agent, sessionKey) as unknown as { tools: SdkTool[] };
+  const server = createTomoInternalMcpServer(agent.toolPorts, sessionKey) as unknown as { tools: SdkTool[] };
   const pick = (name: string): SdkTool => {
     const found = server.tools.find((t) => t.name === name);
     if (!found) throw new Error(`tool ${name} not registered`);

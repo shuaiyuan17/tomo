@@ -150,7 +150,7 @@ describe("continuity delivery", () => {
     expect(agent.recallSource("dm:shuai").search({ query: "flight check-in" })).toHaveLength(0);
 
     // The same thought, sent the way a heartbeat is supposed to send it.
-    const result = await agent.sendToSession("shuai", "Your flight check-in opens in an hour.");
+    const result = await agent.toolPorts.send.sendToSession("shuai", "Your flight check-in opens in an hour.");
     expect(result.ok).toBe(true);
     expect(tg.sent.map((m) => m.text)).toEqual(["Your flight check-in opens in an hour."]);
 

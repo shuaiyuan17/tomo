@@ -79,7 +79,7 @@ describe("proactiveDelivery: chat (the default)", () => {
   it("sends a send_message and a notice to the chat in full", async () => {
     const { agent, tg } = await setup("chat");
 
-    await expect(agent.sendToSession("owner", "heartbeat note")).resolves.toMatchObject({ ok: true });
+    await expect(agent.toolPorts.send.sendToSession("owner", "heartbeat note")).resolves.toMatchObject({ ok: true });
     await agent.notifyOwner("login expired" as never);
     await ringNow(agent);
 
@@ -111,7 +111,7 @@ describe("proactiveDelivery: app", () => {
     await agent.handleCronMessage("job one", OWNER_KEY);
     mockSdk.responseFn = () => "two";
     await agent.handleCronMessage("job two", OWNER_KEY);
-    await agent.sendToSession("owner", "three");
+    await agent.toolPorts.send.sendToSession("owner", "three");
 
     await ringNow(agent);
     expect(tg.sent.map((m) => m.text)).toEqual([PING]);
@@ -121,7 +121,7 @@ describe("proactiveDelivery: app", () => {
   it("routes a send_message from outside the owner's own turn, and says so in the tool result", async () => {
     const { agent, tg } = await setup("app");
 
-    const result = await agent.sendToSession("owner", "report: the build is green");
+    const result = await agent.toolPorts.send.sendToSession("owner", "report: the build is green");
 
     expect(result.ok).toBe(true);
     expect((result as { note?: string }).note).toContain("app and web UI");
@@ -139,7 +139,7 @@ describe("proactiveDelivery: app", () => {
     const imagePath = join(agentEnv.tmpDir, "chart.png");
     writeFileSync(imagePath, "fake image");
 
-    const result = await agent.sendToSession("owner", `the chart MEDIA:"${imagePath}"`);
+    const result = await agent.toolPorts.send.sendToSession("owner", `the chart MEDIA:"${imagePath}"`);
 
     expect(result.ok).toBe(true);
     expect(tg.delivered).toEqual([{ chatId: "12345", text: "", photo: imagePath, sticker: undefined }]);
@@ -154,7 +154,7 @@ describe("proactiveDelivery: app", () => {
     const { agent, tg } = await setup("app");
     let sendResult: unknown;
     mockSdk.responseFn = async () => {
-      sendResult = await agent.sendToSession("owner", "part of my answer", OWNER_KEY);
+      sendResult = await agent.toolPorts.send.sendToSession("owner", "part of my answer", OWNER_KEY);
       return "and the rest";
     };
 
@@ -208,7 +208,7 @@ describe("proactiveDelivery: app", () => {
     mockSdk.responseFn = () => "Daily briefing";
 
     await agent.handleCronMessage("Morning briefing", OWNER_KEY);
-    await agent.sendToSession("owner", "heartbeat note");
+    await agent.toolPorts.send.sendToSession("owner", "heartbeat note");
     await agent.notifyOwner("login expired" as never);
     await ringNow(agent);
 
@@ -285,7 +285,7 @@ describe("proactiveDelivery: app", () => {
     const sessions = agent["sessions"];
     vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
 
-    const result = await agent.sendToSession("owner", "report: the build is green");
+    const result = await agent.toolPorts.send.sendToSession("owner", "report: the build is green");
     await ringNow(agent);
 
     expect(result.ok).toBe(true);
@@ -445,8 +445,8 @@ describe("proactiveDelivery: app", () => {
       unsendMessage: async (_chat: string, id: string) => { edited.push(`unsend:${id}`); },
     });
 
-    await agent.editSentMessage("owner", "the corrected report");
-    await agent.unsendMessage("owner");
+    await agent.toolPorts.send.editSentMessage("owner", "the corrected report");
+    await agent.toolPorts.send.unsendMessage("owner");
 
     expect(edited).toEqual(["mine-1", "unsend:mine-1"]);
     await agent.stop();
@@ -499,7 +499,7 @@ describe("proactiveDelivery: app", () => {
     const pendingNotes = vi.spyOn(agentInternals(agent).pendingNotesQueue, "queueNote");
     const before = lastAssistant();
 
-    const result = await agent.sendToSession("owner", "  NO_REPLY\n");
+    const result = await agent.toolPorts.send.sendToSession("owner", "  NO_REPLY\n");
     await ringNow(agent);
 
     expect(result).toMatchObject({ ok: true });
@@ -517,8 +517,8 @@ describe("proactiveDelivery: app", () => {
     // send_message, which the doorbell routes to the app.
     const { agent, tg } = await setup("app");
     mockSdk.responseFn = async () => {
-      await agent.sendToSession("owner", "Progress: the sub-session is halfway.", OWNER_KEY);
-      await agent.sendToSession("owner", "NO_REPLY", OWNER_KEY);
+      await agent.toolPorts.send.sendToSession("owner", "Progress: the sub-session is halfway.", OWNER_KEY);
+      await agent.toolPorts.send.sendToSession("owner", "NO_REPLY", OWNER_KEY);
       return "NO_REPLY";
     };
 
@@ -537,7 +537,7 @@ describe("proactiveDelivery: app", () => {
     const { agent, tg } = await setup("app");
     mockSdk.responseFn = () => ["Progress: half done.", "NO_REPLY"];
 
-    await expect(agent.delegateToSession("owner", "tell them how it is going", "task:s1")).resolves.toMatchObject({ ok: true });
+    await expect(agent.toolPorts.send.delegateToSession("owner", "tell them how it is going", "task:s1")).resolves.toMatchObject({ ok: true });
     await waitFor(() => expect(lastAssistant()).toMatchObject({ content: "Progress: half done.", channel: "app" }));
     await drainQueue(agent);
     await ringNow(agent);
@@ -550,9 +550,9 @@ describe("proactiveDelivery: app", () => {
   it("still routes a send_message that only mentions NO_REPLY or ends with it after real words", async () => {
     const { agent, tg } = await setup("app");
 
-    await expect(agent.sendToSession("owner", "Progress: half the tests pass.\n\nNO_REPLY")).resolves.toMatchObject({ ok: true });
+    await expect(agent.toolPorts.send.sendToSession("owner", "Progress: half the tests pass.\n\nNO_REPLY")).resolves.toMatchObject({ ok: true });
     expect(lastAssistant()).toMatchObject({ content: "[proactive] Progress: half the tests pass.\n\nNO_REPLY", channel: "app" });
-    await expect(agent.sendToSession("owner", "The job answered NO_REPLY, so the group heard nothing.")).resolves.toMatchObject({ ok: true });
+    await expect(agent.toolPorts.send.sendToSession("owner", "The job answered NO_REPLY, so the group heard nothing.")).resolves.toMatchObject({ ok: true });
     expect(lastAssistant()).toMatchObject({ content: "[proactive] The job answered NO_REPLY, so the group heard nothing.", channel: "app" });
 
     await ringNow(agent);
@@ -562,7 +562,7 @@ describe("proactiveDelivery: app", () => {
 
   it("sends a pending ping when Tomo stops", async () => {
     const { agent, tg } = await setup("app");
-    await agent.sendToSession("owner", "report");
+    await agent.toolPorts.send.sendToSession("owner", "report");
     expect(tg.sent).toEqual([]);
 
     await agent.stop();
@@ -588,8 +588,8 @@ describe("proactiveDelivery: app-only", () => {
   it("keeps a send_message that is only NO_REPLY out of the conversation, while a real one is recorded", async () => {
     const { agent, tg } = await setup("app-only");
 
-    await agent.sendToSession("owner", "report: the build is green");
-    await agent.sendToSession("owner", "NO_REPLY");
+    await agent.toolPorts.send.sendToSession("owner", "report: the build is green");
+    await agent.toolPorts.send.sendToSession("owner", "NO_REPLY");
     await ringNow(agent);
 
     expect(tg.sent).toEqual([]);

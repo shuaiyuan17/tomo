@@ -17,7 +17,7 @@ export interface MemoryCheckToolDeps {
   db(): TomoDb;
   /** The memory-history folder (old versions named in the list). */
   historyDir(): string;
-  /** May the turn in flight read or close findings (Agent.canResolveMemoryChecks)? Asked on every call. */
+  /** May the turn in flight read or close findings (`TomoToolPorts.ownerFullPromptTurn`)? Asked on every call. */
   allowed(): boolean;
   /** Is the loop closed (config memory.verify.act)? Asked on every call. */
   acts(): boolean;

@@ -43,7 +43,7 @@ describe("send_message direct mode", () => {
       await passThrough(msg);
     });
 
-    const result = await agent.sendToSession("telegram:12345", `here you go MEDIA:"${imagePath}"`);
+    const result = await agent.toolPorts.send.sendToSession("telegram:12345", `here you go MEDIA:"${imagePath}"`);
 
     expect(result.ok).toBe(true);
     const note = (result as { note?: string }).note ?? "";
@@ -92,7 +92,7 @@ describe("send_message direct mode", () => {
       throw new Error("EPIPE: the channel died mid-send");
     });
 
-    const result = await agent.sendToSession("telegram:12345", `MEDIA:"${imagePath}" STICKER:CAACAgQAAxkBAAE123`);
+    const result = await agent.toolPorts.send.sendToSession("telegram:12345", `MEDIA:"${imagePath}" STICKER:CAACAgQAAxkBAAE123`);
 
     expect(result.ok).toBe(false);
     const error = (result as { error?: string }).error ?? "";
@@ -127,7 +127,7 @@ describe("send_message direct mode", () => {
       await passThrough(msg);
     });
 
-    const result = await agent.sendToSession(
+    const result = await agent.toolPorts.send.sendToSession(
       "telegram:12345",
       `look MEDIA:"${imagePath}" STICKER:CAACAgQAAxkBAAE123`,
     );
@@ -166,7 +166,7 @@ describe("send_message direct mode", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    const result = await agent.sendToSession("telegram:12345", "distinctive marker", "dm:shuai");
+    const result = await agent.toolPorts.send.sendToSession("telegram:12345", "distinctive marker", "dm:shuai");
 
     expect(result).toEqual({ ok: true });
     expect(tg.delivered).toEqual([
@@ -204,7 +204,7 @@ describe("send_message direct mode", () => {
     im.clearDelivered();
 
     mockSdk.responseFn = () => "the brief";
-    const result = await agent.delegateToSession("telegram:12345", "send the brief");
+    const result = await agent.toolPorts.send.delegateToSession("telegram:12345", "send the brief");
     await drainQueue(agent);
 
     expect(result).toEqual({ ok: true });
@@ -236,7 +236,7 @@ describe("send_message direct mode", () => {
     // The recipient session's Claude composes the message in its own voice —
     // the turn's own text blocks are the delivery path here.
     mockSdk.responseFn = () => "Happy birthday from all of us.";
-    const result = await agent.delegateToSession("shuai", "wish him a happy birthday");
+    const result = await agent.toolPorts.send.delegateToSession("shuai", "wish him a happy birthday");
     await drainQueue(agent);
 
     expect(result).toEqual({ ok: true });
@@ -252,7 +252,7 @@ describe("send_message direct mode", () => {
     agent.addChannel(tg);
     agent["router"].summonGroup("telegram", "-987");
 
-    const result = await agent.sendToSession("telegram:-987", "hello group", "dm:alice");
+    const result = await agent.toolPorts.send.sendToSession("telegram:-987", "hello group", "dm:alice");
 
     expect(result).toEqual({ ok: true });
     expect(agent["sessions"].get("telegram:-987").messages.at(-1)?.content)
@@ -272,7 +272,7 @@ describe("send_message direct mode", () => {
     const tg = new MockChannel("telegram");
     firstAgent.addChannel(tg);
 
-    await firstAgent.sendToSession("telegram:12345", "survive restart", "dm:alice");
+    await firstAgent.toolPorts.send.sendToSession("telegram:12345", "survive restart", "dm:alice");
     await firstAgent.stop();
 
     const secondAgent = new Agent();

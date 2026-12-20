@@ -43,6 +43,7 @@ vi.mock("../src/lcm/blocks.js", async (importOriginal) => ({
 const { dailyMemoryPassText, weeklyMemoryUpkeepText, nudgeText, RollupRunner } = await import("../src/lcm/runner.js");
 const { NudgeCooldownStore } = await import("../src/lcm/nudge-cooldown-store.js");
 const { createTomoInternalMcpServer } = await import("../src/mcp/internal-server.js");
+const { fakeToolPorts } = await import("./helpers/tool-ports.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
 const { configuredUrgentNotifier } = await import("../src/memory/close.js");
 const { MemoryVerifyScheduler } = await import("../src/memory/verify.js");
@@ -113,19 +114,15 @@ async function runnerNudges(): Promise<string[]> {
 
 /** The tomo-internal tool names of a session, as the server registers them. */
 function toolNames(key: string): string[] {
-  const agent = {
-    isPrivateMemoryBarred: () => false,
-    isOwnAudienceTurn: () => true,
-    scopedCallerKey: (k: string) => k,
-    turnOwnerMessages: () => [],
+  const ports = fakeToolPorts({
+    access: { isPrivateMemoryBarred: () => false },
+    turns: { isOwnAudienceTurn: () => true, scopedCallerKey: (k: string) => k, turnOwnerMessages: () => [] },
     memoryOriginFor: () => undefined,
-    sdkSessionIdFor: () => undefined,
-    canRecallGroupChats: () => true,
-    subsessions: undefined,
-    credentialBroker: undefined,
+    sessions: { getSdkSessionId: () => undefined },
+    ownerFullPromptTurn: () => true,
     permissionBroker: { requestAction: async () => ({ status: "denied", reason: "no" }) },
-  };
-  return (createTomoInternalMcpServer(agent as never, key) as unknown as { tools: Array<{ name: string; description: string }> }).tools
+  });
+  return (createTomoInternalMcpServer(ports, key) as unknown as { tools: Array<{ name: string; description: string }> }).tools
     .map((t) => `${t.name}: ${t.description}`);
 }
 

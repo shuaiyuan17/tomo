@@ -38,7 +38,7 @@ function describeRuntimeStatus(status: import("../runtime/opencode/install.js").
 runtimeCommand
   .command("install <runtime>")
   .description("Download the runtime's pinned packages into ~/.tomo/data, on demand (opencode: about 360 MB, includes LGPL-licensed FFmpeg code; `npm audit` reports advisories in it)")
-  .option("--force", "Install again even when the pinned version is already installed", false)
+  .option("--force", "Install again even when the pinned version is already installed (with Tomo stopped)", false)
   .action(async (name: string, opts: { force?: boolean }) => {
     requireKnown(name);
     const { spawn } = await import("node:child_process");
@@ -77,7 +77,7 @@ runtimeCommand
 
 runtimeCommand
   .command("remove <runtime>")
-  .description("Delete the runtime's installed packages (its sessions and sign-in are kept)")
+  .description("Delete the runtime's installed packages, with Tomo stopped (its sessions and sign-in are kept)")
   .action(async (name: string) => {
     requireKnown(name);
     const { tomoHome, removeOpencodeRuntime, opencodeRuntimeDir } = await load();

@@ -594,6 +594,7 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
   const createdAt = num("createdAt", 0);
   const pendingInput = parseInputs(r.pendingInput);
   const lastSeq = pendingInput.at(-1)?.seq ?? 0;
+  const asked = parseAskViaMain(r.askViaMain, status, r.waitingOn);
   // `progress` (an older record's task_progress line) is dropped on read.
   const kept = { ...r };
   delete kept.progress;
@@ -651,8 +652,8 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     openedPullRequests: Array.isArray(r.openedPullRequests) ? parseOpenedPullRequests(r.openedPullRequests) : undefined,
     ...(Array.isArray(r.updates) ? { updates: parseUpdates(r.updates) } : { updates: undefined }),
     sent: Array.isArray(r.sent) ? r.sent as SubsessionRecord["sent"] : [],
-    ...parseAskViaMain(r.askViaMain, status, r.waitingOn),
-    ...parsePausedBy(r.pausedBy, status, r.waitingOn),
+    ...asked,
+    ...parsePausedBy(r.pausedBy, status, r.waitingOn, asked.askViaMain !== undefined),
     ...(status !== "finished" && !TERMINAL_STATUSES.has(status) && parseQuotaPass(r.quotaPass) ? { quotaPass: parseQuotaPass(r.quotaPass) } : { quotaPass: undefined }),
     ...(r.backend === "managed" ? { backend: "managed" as const, ...parseRemote(r.remote), acp: undefined }
       // An acp task stays one even when its state is unreadable: its turns then fail plainly (AcpBackend), never run in a Claude session.
@@ -798,9 +799,9 @@ function parseLastFailure(value: unknown): { lastFailure?: SubsessionRecord["las
   } };
 }
 
-/** A well-formed pause reason, kept only on a task waiting for the owner. */
-function parsePausedBy(value: unknown, status: SubsessionStatus, waitingOn: unknown): { pausedBy?: SubsessionRecord["pausedBy"] } {
-  if (status !== "waiting" || waitingOn !== "owner" || !value || typeof value !== "object") return { pausedBy: undefined };
+/** A well-formed pause reason, kept only on a task waiting for the owner with no question (`asking`: a well-formed `askViaMain`). */
+function parsePausedBy(value: unknown, status: SubsessionStatus, waitingOn: unknown, asking: boolean): { pausedBy?: SubsessionRecord["pausedBy"] } {
+  if (status !== "waiting" || waitingOn !== "owner" || asking || !value || typeof value !== "object") return { pausedBy: undefined };
   const kind = (value as Record<string, unknown>).kind;
   // An unknown kind is read as none: only the owner's own words end that wait (fail closed).
   if (!(PAUSE_KINDS as readonly unknown[]).includes(kind)) return { pausedBy: undefined };

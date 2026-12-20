@@ -175,6 +175,18 @@ describe("SubsessionStore", () => {
     expect(() => parseTable({ version: 1, nextId: 2, tasks: [{ id: "s1", status: "interrupted" }] })).toThrow();
     expect(() => parseTable({ version: 2, nextId: 1, tasks: [] })).toThrow();
   });
+
+  it("parseTable drops a pause reason beside a question, as transition does (L3)", () => {
+    const task = (extra: Record<string, unknown>) => parseTable({ version: 1, nextId: 2, tasks: [{
+      id: "s1", sessionKey: "task:s1", parentKey: "dm:o", title: "t", brief: "b", status: "waiting", waitingOn: "owner", pausedBy: { kind: "turns_failing" }, ...extra,
+    }] }).tasks[0];
+    const asked = task({ askViaMain: { at: 1, text: "Which branch?" } });
+    expect(asked.askViaMain).toEqual({ at: 1, text: "Which branch?" });
+    expect(asked.pausedBy).toBeUndefined();
+    expect(task({}).pausedBy).toEqual({ kind: "turns_failing" });
+    // A question that is not one (no text) is dropped first, and the pause stays.
+    expect(task({ askViaMain: { at: 1, text: " " } }).pausedBy).toEqual({ kind: "turns_failing" });
+  });
 });
 
 describe("an old subsessions.json left at the old path", () => {

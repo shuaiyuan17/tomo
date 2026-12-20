@@ -297,6 +297,7 @@ describe("through the Agent, on every guard", () => {
     rmSync(dirs.root, { recursive: true, force: true });
   });
 
+  let telegram: MockChannel;
   const registry = (agent: AgentInstance) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
   const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as SessionOptions;
   let calls = 0;
@@ -313,6 +314,7 @@ describe("through the Agent, on every guard", () => {
     const tg = new MockChannel("telegram");
     tg.sendIds = true;
     agent.addChannel(tg);
+    telegram = tg;
     mockSdk.responseFn = () => "ok";
     await tg.simulateMessage(makeMsg({ chatId: OWNER_CHAT, text: "hello" }));
     await tg.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, isMentioned: true, senderName: "Member", text: "hello" }));
@@ -425,6 +427,30 @@ describe("through the Agent, on every guard", () => {
     registry(agent).end(DM, turn);
     expect(await run(b.id)).toMatchObject({ isError: true });
     expect((await run("toolu_main")).isError ?? false).toBe(false);
+  });
+
+  // The outlet (proactive-send.ts) judges an attachment by the turns live on
+  // the caller's session, so with none live it would take a group's agent for
+  // the owner. It is never asked: the gate, then the handler, refuse the call.
+  it("a summoned group's agent cannot send a private attachment into the group once its turn is over", async () => {
+    const agent = await boot();
+    await start(agent, DM, [GROUP], "g");
+    const secret = join(mockConfig.workspaceDir, "memory", "private", "diary.png");
+    mkdirSync(join(mockConfig.workspaceDir, "memory", "private"), { recursive: true });
+    writeFileSync(secret, "owner-only");
+    const SEND = `mcp__${TOMO_INTERNAL_MCP_NAME}__send_message`;
+    const input = { target: GROUP, mode: "direct", message: `look MEDIA:"${secret}"` };
+
+    expect((await hook(DM, SEND, input, "g")).verdict, "the gate, no turn live").toBe("deny");
+
+    const send = (createTomoInternalMcpServer(agent, DM) as unknown as { tools: Array<{ name: string; handler(a: unknown, extra: unknown): Promise<{ isError?: boolean }> }> }).tools.find((t) => t.name === "send_message")!;
+    const turn = registry(agent).begin(DM, [GROUP]);
+    const passed = await hook(DM, SEND, { target: GROUP, mode: "direct", message: "hi" }, "g");
+    expect(passed.verdict, "the gate, its turn live").toBe("plain");
+    registry(agent).end(DM, turn);
+    const before = telegram.sent.length;
+    expect(await send.handler(input, { _meta: { "claudecode/toolUseId": passed.id } }), "the handler, after the turn").toMatchObject({ isError: true });
+    expect(telegram.sent.slice(before)).toEqual([]);
   });
 
   it("the live session hands on which call an agent came of, and which calls are answered", async () => {

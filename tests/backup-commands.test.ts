@@ -80,7 +80,7 @@ vi.mock("../src/runtime-paths.js", () => ({
   },
 }));
 
-const { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } = await import("node:fs");
+const { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } = await import("node:fs");
 const { backupCommand, setPromptOutput, DEFAULT_RETENTION_DAYS, keepOpencodeData, opencodeRestoreLines } = await import("../src/cli/backup.js");
 const { acquireOpencodeLock, installOpencodeRuntime, removeOpencodeRuntime } = await import("../src/runtime/opencode/install.js");
 const { acquireMaintenanceLock } = await import("../src/db/lock.js");
@@ -236,6 +236,46 @@ describe("restore: backup has sessions/, this install has no SESSIONS_DIR", () =
  * may touch is pinned: only directories with a backup's exact name, only past
  * the window, never the backup it just made.
  */
+describe("links at and inside the legs", () => {
+  it("create copies a leg reached through a link, keeps the links inside as written and pulls in nothing they point at; restore puts them back as written, through no link", async () => {
+    liveFixture();
+    // data/ kept on another disk, reached through a link.
+    const otherDisk = join(paths.home, "other-disk", "data");
+    mkdirSync(join(paths.home, "other-disk"), { recursive: true });
+    renameSync(join(paths.tomoHome, "data"), otherDisk);
+    symlinkSync(otherDisk, join(paths.tomoHome, "data"));
+    const secrets = join(paths.home, "secrets");
+    mkdirSync(secrets);
+    writeFileSync(join(secrets, "not-tomos.txt"), "outside ~/.tomo");
+    symlinkSync(secrets, join(paths.tomoHome, "workspace", "outside"));
+    symlinkSync("MEMORY.md", join(paths.tomoHome, "workspace", "memory", "today.md"));
+    // config.json from a dotfiles checkout.
+    const dotfile = join(paths.home, "dotfiles-config.json");
+    renameSync(join(paths.tomoHome, "config.json"), dotfile);
+    symlinkSync(dotfile, join(paths.tomoHome, "config.json"));
+
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    const backup = join(paths.backups, name);
+    expect(lstatSync(join(backup, "data")).isDirectory()).toBe(true);
+    expect(lstatSync(join(backup, "config.json")).isFile()).toBe(true);
+    expect(readFileSync(join(backup, "config.json"), "utf-8")).toBe('{"channels":{}}');
+    expect(readFileSync(join(backup, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":[]}');
+    expect(readlinkSync(join(backup, "workspace", "memory", "today.md"))).toBe("MEMORY.md");
+    expect(readlinkSync(join(backup, "workspace", "outside"))).toBe(secrets);
+    expect(lstatSync(join(backup, "workspace", "outside")).isSymbolicLink()).toBe(true);
+    // `find` does not follow links (a recursive readdir does).
+    expect(spawnSync("find", [backup, "-name", "not-tomos.txt"], { encoding: "utf-8" }).stdout).toBe("");
+
+    writeFileSync(join(otherDisk, "cron", "jobs.json"), '{"jobs":["newer"]}');
+    expect((await run(["restore", name])).logs.join("\n")).toContain("Restore complete.");
+    expect(readlinkSync(join(paths.tomoHome, "workspace", "memory", "today.md"))).toBe("MEMORY.md");
+    expect(readFileSync(join(paths.tomoHome, "workspace", "memory", "today.md"), "utf-8")).toBe("# memory");
+    expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":[]}');
+    expect(readFileSync(join(otherDisk, "cron", "jobs.json"), "utf-8")).toBe('{"jobs":["newer"]}');
+  });
+});
+
 describe("create: retention prune", () => {
   const DAY = 86_400_000;
 
@@ -530,7 +570,7 @@ describe("data/opencode (the OpenCode runtime and its sign-in)", () => {
     renames.copies.length = 0;
     expect((await run(["restore", name])).logs.join("\n")).toContain("Restore complete.");
     const dataCopies = renames.copies.filter((c) => stagingOf(c.to));
-    expect(dataCopies.map((c) => c.options)).toEqual([{ recursive: true, dereference: false }]);
+    expect(dataCopies.map((c) => c.options)).toEqual([{ recursive: true, dereference: false, verbatimSymlinks: true }]);
 
     // With one in the backup, and only then, the copy leaves it out.
     mkdirSync(join(paths.backups, name, "data", "opencode"), { recursive: true });

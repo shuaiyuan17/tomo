@@ -318,11 +318,12 @@ export function setUnreadableReporter(fn: ((report: UnreadableReport) => void) |
 
 /**
  * Report a file's unreadable entries (`count` lines, for these reasons) once
- * per file for the life of the process; later reads of it stay quiet.
+ * per file; later reads of it stay quiet. Only the last MAX_REPORTED_FILES
+ * files are remembered: one reported longer ago is reported again.
  */
 export function reportUnreadable(file: string, view: UnreadableReport["view"], count: number, problems: readonly Problem[]): void {
   if (count < 1 || reported.has(file)) return;
-  if (reported.size >= MAX_REPORTED_FILES) reported.clear();
+  if (reported.size >= MAX_REPORTED_FILES) reported.delete(reported.values().next().value!);
   reported.add(file);
   try { reporter?.({ view, count, problems: [...new Set(problems)].sort() }); } catch { /* reporting is best effort */ }
 }

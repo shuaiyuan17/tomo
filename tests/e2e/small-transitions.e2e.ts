@@ -155,7 +155,7 @@ it("an icon swap cross-fades in place: pause → play, both icons there at once,
     const out: Array<{ n: number; opacities: number[]; scales: number[]; w: number; h: number }> = [];
     const confirm = [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].at(-1)!;
     const tick = () => {
-      const button = document.querySelector<HTMLElement>("li[id^=cron-job-] button[aria-label$='Morning brief']:not([aria-label^=Delete])");
+      const button = document.querySelector<HTMLElement>("li[id^=cron-job-] button[aria-label$='Morning brief']:not([aria-label^=Delete]):not([aria-label^=Edit])");
       const items = button ? [...button.querySelectorAll<HTMLElement>("[data-slot=icon-swap-item]")] : [];
       const r = button?.getBoundingClientRect();
       out.push({ n: items.length, opacities: items.map((el) => Number(getComputedStyle(el).opacity)),

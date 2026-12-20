@@ -7,7 +7,7 @@
  */
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
-import { formatTomoEvent } from "../../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { type SubsessionStore } from "./store.js";
 import { formatNoticeNote, messageNoteNameOf, noticeNoteName, type NoticeCause } from "./notes.js";
 import { type SubsessionRecord } from "./types.js";
@@ -48,7 +48,7 @@ export class TaskNotices {
     // and the notice straight to the chat, so neither is lost.
     if (this.noticeToMain(record.parentKey, notice, cause, record)) return;
     this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-unanswered",
-      `Sub-session ${record.id} ("${record.title}") is finished and could not answer what it was sent (it was stopped, or its turns kept failing). The task keeps these messages and gets them again with the owner's next message to it. What it was sent:\n\n${texts.join("\n\n")}`,
+      neutralizeTomoEventTags(`Sub-session ${record.id} ("${record.title}") is finished and could not answer what it was sent (it was stopped, or its turns kept failing). The task keeps these messages and gets them again with the owner's next message to it. What it was sent:\n\n${texts.join("\n\n")}`),
       { name: record.id }));
     this.host.outward(() => this.deps.wakeScope(record.parentKey, formatTomoEvent("subsession-unanswered",
       "A finished sub-session could not answer what it was sent; the messages are in a note above. Answer the owner yourself if you can, or tell them the task will get the messages again when they next write to it.",
@@ -79,10 +79,10 @@ export class TaskNotices {
    */
   handBack(record: SubsessionRecord): boolean {
     const unanswered = record.pendingInput.filter(isOwnerInput);
-    const note = formatTomoEvent("subsession-handback", [
+    const note = formatTomoEvent("subsession-handback", neutralizeTomoEventTags([
       `Sub-session ${record.id} ("${record.title}") failed before it answered ${unanswered.length === 1 ? "this message" : `these ${unanswered.length} messages`} passed on for the owner. Here in full; decide with the owner whether ${unanswered.length === 1 ? "it still needs" : "they still need"} doing:`,
       ...unanswered.map((i, n) => `${n + 1}. ${(i.words ?? i.text).trim()}`),
-    ].join("\n\n"), { name: record.id });
+    ].join("\n\n")), { name: record.id });
     if (!this.deps.queuePendingNote(record.parentKey, note)) {
       log.warn({ id: record.id }, "Could not write a failed sub-session's handback note; the record is kept and it is tried again");
       return false;
@@ -151,7 +151,7 @@ export class TaskNotices {
    */
   private tellDirect(record: SubsessionRecord, notice: OwnerText, told?: () => void): void {
     this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-activity",
-      `The harness told the owner about sub-session ${record.id} ("${record.title}"): ${truncate(notice, ACTIVITY_NOTE_EXCERPT)}`,
+      neutralizeTomoEventTags(`The harness told the owner about sub-session ${record.id} ("${record.title}"): ${truncate(notice, ACTIVITY_NOTE_EXCERPT)}`),
       { name: record.id }));
     this.host.outward(() => { void this.deps.noticeToScope(record.parentKey, notice).then(told).catch((err) => log.warn({ err, id: record.id }, "Sub-session notice failed")); });
   }

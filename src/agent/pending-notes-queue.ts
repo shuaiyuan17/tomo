@@ -1,5 +1,5 @@
 import { log } from "../logger.js";
-import { formatTomoEvent, isFullPromptNote, isOwnerAudienceNote } from "../tomo-event.js";
+import { formatTomoEvent, isFullPromptNote, isOwnerAudienceNote, neutralizeTomoEventTags } from "../tomo-event.js";
 
 export interface DurablePendingNotesStore {
   getPendingNotes(key: string): string[];
@@ -278,7 +278,7 @@ export class PendingNotesQueue {
       this.errorNotes.delete(sessionKey);
       parts.push(formatTomoEvent("errors", [
         "Recent Tomo errors before this turn (newest last, capped):",
-        ...errorNotes.map((note) => `- ${note.text}`),
+        ...errorNotes.map((note) => `- ${neutralizeTomoEventTags(note.text)}`),
         "Use this as operational context; do not repeat the raw error unless it helps the user.",
       ].join("\n")));
     }

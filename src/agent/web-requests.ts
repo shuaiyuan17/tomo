@@ -6,7 +6,7 @@
 import { log } from "../logger.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 
 /**
  * Which of these browser requests already have their user message in the
@@ -28,7 +28,7 @@ export function recordedWebRequests(router: Pick<OwnerRouter, "resolve">, sessio
 
 /** The owner session's note about browser messages a restart left unanswered (at least one). */
 export function interruptedWebRequestsNote(items: Array<{ timestamp: number; text?: string }>): string {
-  const quoted = items.slice(-3).map((item) => item.text ? `- "${item.text.replace(/\s+/g, " ").slice(0, 160)}"` : "- (text not kept)");
+  const quoted = items.slice(-3).map((item) => item.text ? `- "${neutralizeTomoEventTags(item.text.replace(/\s+/g, " ").slice(0, 160))}"` : "- (text not kept)");
   return formatTomoEvent("web",
     `${items.length} message${items.length === 1 ? "" : "s"} sent from the browser ${items.length === 1 ? "was" : "were"} accepted before Tomo restarted and never answered${items.length > 3 ? " (latest three)" : ""}:\n${quoted.join("\n")}\n`
     + "They were not re-run automatically: one may already have been partly acted on. The browser marks them interrupted. If one still matters, check what was done and mention it to the owner before acting on it.",

@@ -4,7 +4,7 @@
  * state is the retry timers and the marks that could not be written yet.
  */
 import { log } from "../../logger.js";
-import { formatTomoEvent } from "../../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { decisionLines, reportNoteName } from "./record-helpers.js";
 import type { SubsessionServiceDeps } from "./service-types.js";
 import type { SubsessionStore } from "./store.js";
@@ -90,7 +90,8 @@ export class ReportDelivery {
     const report = record.report ?? "";
     const excerpt = truncate(report, REPORT_NOTE_EXCERPT);
     const earlier = (record.earlierReports ?? []).map((e) => `#${e.seq}`);
-    const note = formatTomoEvent("subsession-report", [
+    // The report, its title and what it asks of the owner are a model's words.
+    const note = formatTomoEvent("subsession-report", neutralizeTomoEventTags([
       `Sub-session ${record.id} ("${record.title}") finished. Its report #${record.reportSeq ?? 1}${report.length > REPORT_NOTE_EXCERPT ? " (start; read the whole report with task_status)" : ""}:`,
       excerpt,
       ...decisionLines(record),
@@ -100,7 +101,7 @@ export class ReportDelivery {
         : "It needs nothing from the owner.",
       "",
       reportCheck(record.id),
-    ].join("\n"), { name: reportNoteName(record) });
+    ].join("\n")), { name: reportNoteName(record) });
     // The note and the delivered mark commit in one transaction, or neither
     // does (then nothing is held in memory, and the whole delivery is tried
     // again): no window with the note on disk and the record still saying
@@ -162,10 +163,10 @@ export class ReportDelivery {
       const ok = this.notePending(record.parentKey, name)
         // Found in memory: held after a failed write, so written again.
         ? this.deps.persistPendingNotes?.(record.parentKey) ?? false
-        : this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-report", [
+        : this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-report", neutralizeTomoEventTags([
           `Sub-session ${record.id} ("${record.title}") finished earlier. Its report #${e.seq}, replaced by a later one before it was read:`,
           e.text.length > REPORT_NOTE_EXCERPT ? `${e.text.slice(0, REPORT_NOTE_EXCERPT - 1)}… (read the whole report with task_status)` : e.text,
-        ].join("\n"), { name }));
+        ].join("\n")), { name }));
       if (!ok) return false;
     }
     const seqs = new Set(missing.map((e) => e.seq));

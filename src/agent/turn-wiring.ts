@@ -19,7 +19,7 @@ import { MemoryRuns, SKIP_FORCED_COMPACTION } from "../memory/runs.js";
 import { loadPeople, renderParticipantLabels } from "../people.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
+import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { UsageLedger } from "../usage/ledger.js";
 import type { VoiceReplier } from "../voice/reply.js";
 import { buildIdentityPrompt, promptContextSnapshot } from "../workspace/index.js";
@@ -119,7 +119,7 @@ export function buildTurnRunner(agent: Agent, w: TurnRunnerWiring): TurnRunner {
     // A durable pending note: a reply the owner never got must still be
     // known to the next turn if the daemon restarts first.
     queueDeliveryFailureNote: (sessionKey, note, ownerOnly) => {
-      const event = formatTomoEvent("errors", note, { name: "delivery" });
+      const event = formatTomoEvent("errors", neutralizeTomoEventTags(note), { name: "delivery" });
       w.queuePendingNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
     },
     runWithRetry: (req) => w.runWithRetry(req),

@@ -1,4 +1,4 @@
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 
 /** Audience identifier for an inbound message on a unified dm: session —
  *  "dm" for private messages, the raw "<channel>:<chatId>" key for (summoned)
@@ -20,8 +20,10 @@ export function audienceOf(channelName: string, message: { isGroup?: boolean; ch
 export function audienceSwitchNote(
   prev: string | undefined,
   audiences: string[],
-  label: (audience: string) => string,
+  labelOf: (audience: string) => string,
 ): string {
+  // A group's label carries its title, its members' words.
+  const label = (audience: string) => neutralizeTomoEventTags(labelOf(audience));
   const distinct = [...new Set(audiences)];
   const [audience] = distinct;
   if (audience === undefined) return "";

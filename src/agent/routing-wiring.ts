@@ -16,7 +16,7 @@ import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { seesAllMemory } from "../workspace/memory-index.js";
 import { createCredentialBroker, createPermissionBroker, type CredentialBrokerWiringDeps, type PermissionBrokerWiringDeps } from "./broker-wiring.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
@@ -94,7 +94,7 @@ export function buildRouting(agent: Agent, w: RoutingWiring) {
       `dm:${identity}`,
       formatTomoEvent(
         "summon-expired",
-        `Your summon into the group "${groupLabel}" expired after inactivity — its messages no longer reach this session; the group's own Tomo session has taken back over.`,
+        `Your summon into the group "${neutralizeTomoEventTags(groupLabel)}" expired after inactivity — its messages no longer reach this session; the group's own Tomo session has taken back over.`,
         { name: rawKey },
       ),
     );

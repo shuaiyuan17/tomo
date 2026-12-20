@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { INTERRUPTED_NOTE_MARKER } from "../pending-notes-queue.js";
-import { formatTomoEvent } from "../../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { failureHint } from "./failure.js";
 import { MAIN_RELEASABLE_PAUSES, type SubsessionRecord } from "./types.js";
 
@@ -74,7 +74,7 @@ export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, bod
   const repeat = retry
     ? ["", "Its previous turn did not complete and this one runs again: this may repeat something it already handed you. Don't tell the owner the same thing twice."]
     : [];
-  return formatTomoEvent("subsession-message", [head, body, "", tail, ...repeat].join("\n"), { name });
+  return formatTomoEvent("subsession-message", neutralizeTomoEventTags([head, body, "", tail, ...repeat].join("\n")), { name });
 }
 
 /** Why the harness gives a notice, for the owning session's note. */
@@ -131,7 +131,7 @@ export function formatNoticeNote(notice: string, cause: NoticeCause, name: strin
     lines.push("The harness has news about the sub-sessions and hands it to you instead of the owner's chat:", notice, "", `Why: ${cause.reason}.`, "Any /s command it names is the owner's to send.");
   }
   lines.push("Decide whether, when and how the owner hears it (send_message, in your own words). Nothing else tells them.");
-  return formatTomoEvent("subsession-message", lines.join("\n"), { name });
+  return formatTomoEvent("subsession-message", neutralizeTomoEventTags(lines.join("\n")), { name });
 }
 
 /** An idle reminder's name: the task, "idle", the `lastTurnAt` it is for, and a digest of the note. */
@@ -181,5 +181,5 @@ export function formatIdleNote(record: SubsessionRecord, facts: IdleNoteFacts, n
     `If it is likely to run again (it waits on a check-back or on the owner, or the owner may follow up on its report), task_compact ${id} now: while the cache is warm the compact costs little, and every later turn reads a much smaller context. If its work is over for good, leave it. task_compact only compacts: it does not wake the task or send it anything. task_status ${id} shows its record.`,
     "This note is for you: there is nothing to tell the owner. If you leave it, end with NO_REPLY.",
   );
-  return formatTomoEvent("subsession-message", lines.join("\n"), { name });
+  return formatTomoEvent("subsession-message", neutralizeTomoEventTags(lines.join("\n")), { name });
 }

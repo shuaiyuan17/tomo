@@ -3,7 +3,7 @@ import { isSingleFire, type StaleSkip } from "./schedule.js";
 import type { CronJob, CronOutcome, InterruptedRun } from "./types.js";
 import { log } from "../logger.js";
 import type { Agent } from "../agent.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { watchBus } from "../watch/bus.js";
 import { formatDuration } from "./format.js";
 import { formatDateTime, joinText, ownerT, type OwnerText } from "../i18n/index.js";
@@ -346,7 +346,7 @@ export class CronScheduler {
 
       const cronMessage = formatTomoEvent(
         "cron",
-        `Scheduled task "${name}" triggered. ${message}`,
+        neutralizeTomoEventTags(`Scheduled task "${name}" triggered. ${message}`),
         { name },
       );
       // The turn's outcome and the recording of it are separate failures with

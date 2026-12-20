@@ -136,7 +136,7 @@ export class InboxReplay {
           // have arrived. Only once that note is on disk is the record closed;
           // otherwise the next start tries again.
           const told = this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("inbox",
-            `Before Tomo restarted the owner sent this to sub-session ${id}, and it was too old to deliver after the restart, so the task ${delivered === false ? "never got it" : "may never have got it (its task list could not be read to check)"}. Tell the owner, and ask whether to send it again (/s ${id} <message>):\n\n${typed}`,
+            `Before Tomo restarted the owner sent this to sub-session ${id}, and it was too old to deliver after the restart, so the task ${delivered === false ? "never got it" : "may never have got it (its task list could not be read to check)"}. Tell the owner, and ask whether to send it again (/s ${id} <message>):\n\n${neutralizeTomoEventTags(typed)}`,
             { name: "stale-task-message" })));
           if (!told) {
             log.error({ task: id, inboxId: rec.id }, "Could not persist the note for a stale message to a sub-session; the inbox record is kept for the next start");

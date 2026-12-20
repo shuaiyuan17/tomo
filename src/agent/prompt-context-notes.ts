@@ -1,7 +1,7 @@
 import { log } from "../logger.js";
 import type { RuntimeSession } from "../runtime/session.js";
 import { isDmSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { classifyPromptContextChange, rereadNote, type PromptContextLines } from "../workspace/prompt-context-diff.js";
 import type { LiveSessionManagerDeps, PromptContextTicket } from "./live-session-manager-deps.js";
 
@@ -132,7 +132,7 @@ export class PromptContextNotes {
     if (!listed) {
       log.info({ key, reason: change.kind === "reread" ? change.reason : "unreadable" }, "Memory index / roster change not listed in a note; telling the session to read it again");
     }
-    const note = formatTomoEvent("memory", listed ?? rereadNote(isDmSessionKey(key)), { name: "changed" });
+    const note = formatTomoEvent("memory", listed !== undefined ? neutralizeTomoEventTags(listed) : rereadNote(isDmSessionKey(key)), { name: "changed" });
     const ticket: PromptContextTicket = { session, before, prefix: `${note}\n\n` };
     this.promptContextUntold.set(session, ticket);
     this.promptContext.set(session, now);

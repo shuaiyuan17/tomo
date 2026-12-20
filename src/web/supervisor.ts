@@ -54,8 +54,8 @@ export interface WebSupervisorOptions extends WebDataOptions {
   subsessionsViewed?: () => void;
   diagnostic?: (message: string, level?: DiagnosticLevel) => void;
 }
-/** Internal timing/entry overrides allow real-process failure tests without
- * exposing executable paths or arbitrary process options in web config.
+/** Timing and entry overrides for real-process failure tests, kept out of web
+ * config so it never exposes executable paths or process options.
  * `maxRestarts` caps attempts for tests only; production retries forever. */
 export interface SupervisorRuntime {
   childPath?: string; startupMs?: number; heartbeatMs?: number; maxRestarts?: number;
@@ -253,9 +253,9 @@ export class WebSupervisor implements WebLifecycle {
         execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import", "tsx"] : [])],
         // Do not give the HTTP process bot tokens, API keys, SDK hooks, or the
         // live daemon log destination through its inherited environment. HOME
-        // (USERPROFILE on Windows) is passed on: it is no secret, and without it `homedir()` in the child
-        // falls back to the account's home, not the one the daemon resolved its
-        // paths against (a test run's temp home, for one).
+        // (USERPROFILE on Windows) is passed on: it is no secret, and without it
+        // `homedir()` in the child falls back to the account's home, not the one
+        // the daemon resolved its paths against (a test run's temp home, say).
         env: { PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, LANG: process.env.LANG, TZ: process.env.TZ, TOMO_LOG_INLINE: "1", TOMO_LOG_FILE: "" },
       });
     } catch {
@@ -424,9 +424,8 @@ export class WebSupervisor implements WebLifecycle {
           const portInUse = value.reason === "port_in_use";
           this.fail(portInUse ? "port in use" : "child reported a startup failure");
           // A busy port is retried too (whatever holds it may go away), but
-          // it is reported at error level straight away: it usually needs a
+          // reported at error level, once per outage: it usually needs a
           // config change.
-          // Error level once per outage, not on every capped retry.
           this.report(portInUse ? "Web UI port is in use; choose another web.port and restart." : "Web UI could not start.",
             portInUse && !this.portInUseReported ? "error" : "warn");
           if (portInUse) this.portInUseReported = true;
@@ -593,7 +592,7 @@ export class WebSupervisor implements WebLifecycle {
           else failure(503, "service_unavailable");
         }).finally(() => { activeRpc--; });
       });
-      // Runs once per child, from "exit" or from a spawn failure — after which
+      // Runs once per child, from "exit" or from a spawn failure, after which
       // Node does not promise an "exit" event at all.
       let gone = false;
       const onGone = () => {

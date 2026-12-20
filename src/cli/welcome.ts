@@ -1,8 +1,7 @@
 /**
- * The welcome a new install sees. It used to be an npm `postinstall` echo,
- * which current npm does not run by default (it prints an allow-scripts
- * warning instead). So: the first time any `tomo` command runs without a
- * config, it says where to begin, every time until `tomo init` has run.
+ * The welcome a new install sees (not an npm `postinstall`, which current npm
+ * does not run by default): any `tomo` command run without a config says where
+ * to begin, until `tomo init` has run.
  */
 const QUIET = new Set(["init", "start", "help", "-h", "--help", "-V", "--version"]);
 

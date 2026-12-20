@@ -70,9 +70,9 @@ async function stopPidfileTomo(): Promise<void> {
     // the exit rather than report it. The daemon releases its own pid file;
     // a stale one is swept below so `~/.tomo` is left clean.
     const result = await stopRecordedDaemon(PID_FILE);
-    // Sweep a stale file — under the pid-file lock, which is what guarantees
-    // we never unlink a claim that a concurrent `tomo start` has just taken.
-    // (The daemon that just exited released its own.)
+    // Sweep a stale file under the pid-file lock, so a claim a concurrent
+    // `tomo start` has just taken is never unlinked. (The daemon that just
+    // exited released its own.)
     readLivePidFileRecord(PID_FILE);
     s.stop(result === null ? "Nothing to stop" : "Tomo stopped");
   } catch (err) {

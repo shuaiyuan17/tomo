@@ -31,11 +31,11 @@ export const LCM_DEFERRED_EXIT_CODE = 75;
  * the daemon both checks and marks the compact pending in one step, denying
  * new background launches until the reload (agent/compact-reservations.ts).
  *
- * Fails CLOSED: a daemon that may be running but gives no answer (timeout,
+ * Fails closed: a daemon that may be running but gives no answer (timeout,
  * an older version, a socket error) is a refusal. Only a provably absent
- * daemon — nothing listening, and no pid file or one naming a dead process —
- * lets the rewrite through unasked, because then there is no live session to
- * reload. An unreadable or malformed pid file counts as "may be running".
+ * daemon (nothing listening, and no pid file or one naming a dead process)
+ * lets the rewrite through unasked: then there is no live session to reload.
+ * An unreadable or malformed pid file counts as "may be running".
  *
  * Returns the function to call once the rewrite is over (success or not).
  */
@@ -160,10 +160,8 @@ function registerBlockLevel(level: BlockLevel, periodOpt: { flag: string; desc: 
     .option("--drop-unparseable", "Discard lines that cannot be parsed instead of preserving them verbatim. Destructive and not archived — only for corruption that is jamming a session.")
     .action(async (opts) => {
       const paths = await getRuntimeDirs();
-      // Option name is the part after `--`, converted to camelCase by commander.
-      // (The earlier version used /<(\w+)>/ on the placeholder, which failed
-      // on "YYYY-MM-DD" because \w+ doesn't cross hyphens — falling back to
-      // `opts.period`, which doesn't exist, so --date was silently ignored.)
+      // The option's name is the part after `--`, camelCased by commander. (Not
+      // the `<placeholder>`: "YYYY-MM-DD" has hyphens.)
       const flagMatch = periodOpt.flag.match(/^--(\S+)/);
       const rawKey = flagMatch?.[1] ?? "";
       const periodKey = rawKey.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
@@ -250,7 +248,6 @@ lcmCommand
       return;
     }
 
-    // Sort by timestamp (oldest first) so the output reads chronologically
     filtered.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 
     const totalEvents = filtered.reduce((s, b) => s + b.eventsSummarized, 0);
@@ -260,7 +257,6 @@ lcmCommand
       const when = b.timestamp ? new Date(b.timestamp).toLocaleString("en-US", { timeZoneName: "short" }) : "?";
       const header = `[${b.tag}] ${b.eventsSummarized} events · ${when}`;
       console.log(header);
-      // Strip the auto-generated prefix "[daily ... — N events summarized]\n\n" from content preview
       const body = withoutHeaderForPreview(b.content);
       if (opts.full) {
         console.log("  " + body.replace(/\n/g, "\n  "));
@@ -285,10 +281,8 @@ lcmCommand
   .option("--drop-unparseable", "Discard lines that cannot be parsed instead of preserving them verbatim. Destructive and not archived — only for corruption that is jamming a session.")
   .action(async (opts) => {
     const paths = await getRuntimeDirs();
-    // Does the session exist? `computeContextStats` answered this by parsing
-    // and tokenising the whole JSONL — a session file's worth of work whose
-    // only use here was the null check. The range resolution below re-reads
-    // the file anyway.
+    // An existence check only: parsing the session here would be wasted, as
+    // the range resolution below reads the file anyway.
     if (!existsSync(getSdkSessionPath(opts.sessionId, paths.sdkSessionsDir))) {
       console.error(JSON.stringify({ status: "error", error: "Session not found" }));
       process.exit(1);
@@ -297,19 +291,16 @@ lcmCommand
     const fromTime = opts.fromTime;
     const toTime = opts.toTime;
 
-    // Find the event index range that falls within the timestamps
     const resolved = resolveTimeRange(opts.sessionId, fromTime, toTime, paths.sdkSessionsDir);
     if (!resolved) {
       console.error(JSON.stringify({ status: "error", error: `No events found in time range ${fromTime} to ${toTime}` }));
       process.exit(1);
     }
 
-    // Archive file is keyed by SDK session id — matches store.searchArchive()
-    // and the pattern used by prune-tools. Previously an optional --channel-key
-    // branch wrote to `<channelKey>.jsonl`, colliding with the live transcript
-    // namespace (e.g. `dm:shuai.jsonl` next to `dm_shuai.jsonl`).
     const finish = await approveRewrite(opts.sessionId, "compact", opts.daemonCheck !== false);
 
+    // Keyed by SDK session id, as store.searchArchive() and prune-tools expect;
+    // a channel-key name would collide with the live transcripts' namespace.
     const transcriptPath = compactionArchivePath(paths.sessionsDir, opts.sessionId);
 
     const result = await runThenFinish(finish, () => compactSessionChecked({
@@ -357,7 +348,6 @@ lcmCommand
     const limit = opts.limit ?? 50;
     const results: Array<{ role: string; content: string; timestamp: number; seq?: number; source?: string }> = [];
 
-    // Search transcript if channel key provided
     if (opts.channelKey) {
       const transcriptResults = store.searchTranscript(opts.channelKey, {
         query: opts.query,
@@ -368,7 +358,6 @@ lcmCommand
       results.push(...transcriptResults.map(r => ({ ...r, source: "transcript" })));
     }
 
-    // Search archive if session ID provided
     if (opts.sessionId) {
       const remaining = limit - results.length;
       if (remaining > 0) {
@@ -445,7 +434,6 @@ lcmCommand
       return;
     }
 
-    // Group by label (tool name or "images")
     const byLabel = new Map<string, { count: number; chars: number }>();
     for (const p of result.pruned) {
       const label = p.category === "image" ? "images" : (p.tool ?? "unknown");

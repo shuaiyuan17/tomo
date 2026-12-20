@@ -55,10 +55,10 @@ const ANY_INDEX_OR_WORD = (k: string) => /^\d{1,4}$/.test(k) || /^[A-Za-z][A-Za-
 const SESSION_KEY = (k: string) => k.length <= 128 && /^[a-z]+:[A-Za-z0-9_.@+:;-]+$/.test(k);
 
 /**
- * The ONLY config paths whose string values are shown. An allowlist, not a
+ * The only config paths whose string values are shown. An allowlist, not a
  * denylist of secret-looking names: names that hide a credential cannot be
- * enumerated (`accesskey`, `signingkey`, …), so a string anywhere else —
- * including any field added later — shows as masked. Picked from the fields
+ * enumerated (`accesskey`, `signingkey`, …), so a string anywhere else,
+ * including any field added later, shows as masked. Picked from the fields
  * `config.ts` reads. A path with a wildcard (`*`, any one segment) shows its
  * keys, but its values only when they pass the path's value check (a model
  * id, a chat id, a file path, …); a wildcard path without one never shows a

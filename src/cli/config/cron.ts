@@ -32,8 +32,8 @@ function describeJob(job: CronJob): string {
 
 export async function configCron(): Promise<void> {
   for (;;) {
-    // Fresh store per pass: the daemon and `tomo cron` mutate the same
-    // the store, so re-read instead of browsing a startup-time snapshot.
+    // A fresh store per pass: the daemon and `tomo cron` change the same
+    // store, so re-read instead of browsing a startup-time snapshot.
     const store = new CronStore();
     let jobs;
     try {
@@ -89,8 +89,8 @@ export async function configCron(): Promise<void> {
     if (action === "enable" || action === "disable") {
       const updated = store.setEnabled(job.id, action === "enable");
       if (updated === "unschedulable") {
-        // Enabling would leave `enabled: true, nextRunAt: null` — shown here
-        // as "next run never", which is not a thing this menu should offer.
+        // Enabling would leave `enabled: true, nextRunAt: null`, which this
+        // menu must not offer.
         p.log.error(
           `"${job.name}" cannot be enabled: ${unschedulableReason(job.schedule, Date.now())}, ` +
           "so it could never fire. Remove it, or recreate it with a live schedule.",

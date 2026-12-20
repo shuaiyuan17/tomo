@@ -16,25 +16,18 @@ const PID_FILE = defaultRuntimePaths.pidFile;
  * How long the CLI waits for the daemon to exit, everywhere: `tomo stop`,
  * `tomo restart`, and the LaunchAgent restart in service.ts.
  *
- * 60s, not 10s. A graceful shutdown legitimately takes tens of seconds —
- * `agent.stop()` waits for the in-flight assistant response before closing, and
- * the documented budget is 23-33s. A 10s deadline reports failure on a HEALTHY
- * stop and advises `kill -9`, which destroys the in-flight turn's inbound
- * record and strands the pid file. service.ts already used 60s for exactly this
- * wait; this is that number, shared, so the three paths cannot drift again.
+ * A graceful shutdown legitimately takes tens of seconds (`agent.stop()` waits
+ * for the in-flight assistant response). A shorter deadline would report
+ * failure on a healthy stop and advise `kill -9`, which destroys the in-flight
+ * turn's inbound record and strands the pid file.
  */
 export const DAEMON_STOP_TIMEOUT_MS = 60_000;
 
 /**
  * The single liveness predicate for the whole CLI, re-exported from
- * `src/file-lock.ts` where the advisory file lock needs the same judgement.
- *
- * `kill(pid, 0)` fails with EPERM when the process exists but belongs to
- * another uid — which is ALIVE, not dead. Treating every error as dead (as
- * three separate copies of this function used to) meant a daemon running as
- * another user was reported gone: `tomo stop` sent no signal, declared success
- * and exited 0 while it kept polling, and `getRunningPid()` deleted its pid
- * file. Do not reintroduce a local copy of this.
+ * `src/file-lock.ts`. Do not add a local copy: `kill(pid, 0)` fails with EPERM
+ * for a process of another uid, which is alive, and treating every error as
+ * dead would report such a daemon gone and delete its pid file.
  */
 export { isPidAlive };
 
@@ -42,12 +35,10 @@ export { isPidAlive };
  * An opaque fingerprint of the process currently holding `pid`: its start time
  * and argv, from `ps`. Null when `ps` is unavailable or the pid is gone.
  *
- * Pids are recycled. Without this, a daemon that was SIGKILLed and whose pid
- * was inherited by some other long-lived process leaves a pid file that
- * `kill(pid, 0)` says is live forever — so `acquirePidFile` refuses to start,
- * permanently, and under `KeepAlive` launchd retries the doomed start on a
- * loop. Start time is what makes the identity unforgeable by reuse: a recycled
- * pid necessarily started later.
+ * Pids are recycled: a SIGKILLed daemon whose pid passed to another long-lived
+ * process would otherwise leave a pid file that looks live forever, and
+ * `acquirePidFile` would refuse every start (launchd retrying on a loop). A
+ * recycled pid necessarily started later, so the start time tells them apart.
  */
 export function processIdentity(pid: number): string | null {
   return ps(pid, "lstart=,command=");
@@ -100,8 +91,8 @@ function parsePidFile(raw: string): PidFileRecord | null {
 
 /**
  * Parse a pid file: line 1 is the pid, line 2 (optional) the identity from
- * {@link processIdentity}, line 3 (optional) the stable one. The pid stays on its own first line precisely so an
- * older reader doing `Number(first line)` is unaffected.
+ * {@link processIdentity}, line 3 (optional) the stable one. The pid stays on
+ * its own first line so an older reader doing `Number(first line)` still works.
  */
 export function readPidFileRecord(pidFile: string = PID_FILE): PidFileRecord | null {
   let raw: string;
@@ -114,7 +105,7 @@ export function readPidFileRecord(pidFile: string = PID_FILE): PidFileRecord | n
 }
 
 /**
- * Could a daemon be running? Only a pid file that does not EXIST, or one that
+ * Could a daemon be running? Only a pid file that does not exist, or one that
  * names a process that is provably gone, says no. A file that cannot be read
  * or does not parse is not evidence of absence: it answers yes, so a caller
  * deciding whether it may skip asking the daemon fails closed.
@@ -132,10 +123,8 @@ export function daemonMayBeRunning(pidFile: string = PID_FILE): boolean {
 
 /**
  * True when the process the pid file describes is still the one running.
- *
  * Degrades to plain liveness when no identity was recorded (a legacy pid file)
- * or when `ps` cannot answer — never stricter than the old behaviour, so an
- * environment without `ps` keeps working exactly as before.
+ * or when `ps` cannot answer, so an environment without `ps` still works.
  */
 export function isRecordedProcessLive(record: PidFileRecord): boolean {
   if (!isPidAlive(record.pid)) return false;
@@ -156,18 +145,12 @@ export function isRecordedProcessLive(record: PidFileRecord): boolean {
 
 /**
  * Poll until `pid` is gone, or `timeoutMs` elapses. Returns true iff the
- * process exited.
+ * process exited. `process.kill` returns once the signal is queued, so anything
+ * reporting "stopped" must observe the exit, not the send.
  *
- * Signals are asynchronous: `process.kill(pid, "SIGTERM")` returns as soon as
- * the signal is queued, long before the daemon has finished `agent.stop()`
- * (which can take tens of seconds when SIGTERM lands mid-turn) — and returns
- * just the same when the handler never runs at all. Anything reporting
- * "stopped" needs to observe the exit, not the send.
- *
- * The poll uses plain liveness rather than the full identity check: the latter
- * spawns `ps`, and at 100ms intervals over a 60s budget that is 600 processes.
+ * Plain liveness, not the identity check, which spawns `ps` on every poll.
  * Callers that care about pid reuse confirm once, at the end (see
- * `performStopWith`).
+ * `performStopWith` in daemon.ts).
  */
 export async function waitForExit(
   pid: number,
@@ -188,12 +171,10 @@ export async function waitForExit(
  * once the pid is gone (or was never ours to begin with); throws when it is
  * still the recorded daemon after `timeoutMs`.
  *
- * Deliberately does NOT unlink the pid file. The daemon releases its own claim
- * on exit, and a claim left by a crash is taken over by the next
- * `acquirePidFile`. Unlinking here — as `enableAutostart` used to, right after
- * sending SIGTERM — removed a LIVE daemon's exclusion claim while it was still
- * spending its 23–33s graceful-shutdown budget, so the launchd job bootstrapped
- * immediately afterwards started a second daemon alongside it.
+ * Does not unlink the pid file: the daemon releases its own claim on exit, and
+ * a crash's claim is taken over by the next `acquirePidFile`. Unlinking right
+ * after SIGTERM would remove a live daemon's claim during its graceful
+ * shutdown, and a daemon started then would run alongside it.
  */
 export async function stopRecordedDaemon(
   pidFile: string = PID_FILE,
@@ -219,11 +200,10 @@ export async function stopRecordedDaemon(
 }
 
 /**
- * An aged lock is examined more closely, not reclaimed: past this age a lock
- * whose owner pid is alive is checked for identity (`ps`), so a pid recycled
- * by an unrelated process cannot hold the lock forever. Below it, plain
- * liveness is trusted — the critical section is microseconds, and `ps` is not
- * something to spawn on every 5 ms poll.
+ * Past this age, a lock whose owner pid is alive is checked for identity
+ * (`ps`), so a recycled pid cannot hold it forever. Below it, plain liveness is
+ * trusted: the critical section is microseconds, and `ps` is too costly to
+ * spawn on every 5 ms poll.
  */
 const LOCK_IDENTITY_CHECK_AGE_MS = 10_000;
 /** How long a contender waits for the lock before giving up. */
@@ -247,12 +227,11 @@ function lockOwnerEntry(lockDir: string): { name: string; record: PidFileRecord 
 }
 
 /**
- * Is the lock at `lockDir` abandoned? Only two things say yes: its owner pid
- * is dead, or the lock is old AND the pid now belongs to a different process
- * (a recycled pid). A live owner that is merely slow — suspended, swapped,
- * a debugger attached — keeps its lock; contenders give up after
- * `LOCK_WAIT_MS` rather than steal it, because stealing is what reopens the
- * double-start this lock exists to prevent.
+ * Is the lock at `lockDir` abandoned? Only if its owner pid is dead, or the
+ * lock is old and the pid now belongs to a different process. A live owner
+ * that is merely slow (suspended, a debugger attached) keeps its lock:
+ * contenders give up after `LOCK_WAIT_MS` rather than steal it, since stealing
+ * reopens the double start this lock prevents.
  *
  * Returns the owner entry name to remove when abandoned, else null.
  */
@@ -269,31 +248,26 @@ function abandonedLockOwner(lockDir: string): string | null {
 /**
  * Run `fn` with `<pidFile>.lock` held.
  *
- * The lock exists because "read the pid file, judge it stale, unlink it" is a
- * check-then-act, and `link()` alone only makes the PUBLISH atomic. Without
- * it, two starters facing one stale file both judge it stale; A unlinks and
- * publishes, and B — having already decided to unlink — deletes A's live claim
- * and publishes its own. Both start. The same race let a concurrent `tomo
- * status` reap a claim that had just been re-taken. Every mutation of the pid
- * file goes through here so that judgement and unlink are one step.
+ * "Read the pid file, judge it stale, unlink it" is a check-then-act, and
+ * `link()` only makes the publish atomic: two starters facing one stale file
+ * would both judge it stale, and B's already-decided unlink would delete A's
+ * fresh claim, so both start (likewise a `tomo status` reaping a claim just
+ * re-taken). Every mutation of the pid file goes through here so judgement
+ * and unlink are one step.
  *
  * The lock is a directory whose sole entry, `owner.<token>`, names the owner
- * (same format as the pid file). It is only ever
- * created by `rename(prepared, lockDir)`, never by `mkdir` at the path:
- * rename onto a NON-EMPTY directory fails with ENOTEMPTY (held), onto an
- * EMPTY one atomically replaces it, and onto nothing succeeds. So the path is
- * never vacant, and a lock is never observable without its owner unless a
- * reclaim is mid-flight — in which case it is empty, and the next rename to
- * reach it wins.
+ * (same format as the pid file). It is only ever created by
+ * `rename(prepared, lockDir)`, never by `mkdir` at the path: rename onto a
+ * non-empty directory fails with ENOTEMPTY (held), onto an empty one
+ * atomically replaces it, and onto nothing succeeds. A lock is observable
+ * without its owner only mid-reclaim, when it is empty and the next rename
+ * wins.
  *
- * Reclaiming an abandoned lock is one `unlink` of its owner entry, whose name
- * carries a token unique to that lock INSTANCE. A reclaimer that judged
- * instance S abandoned and unlinks `owner.<S>` either removes exactly S's
- * entry (making S empty and replaceable) or gets ENOENT because the path now
- * holds a different instance — it can never empty a lock it did not examine.
- * That is what closes the ABA in the earlier rmdir/rename-based versions:
- * nothing here ever removes or moves the directory at the path, only its own
- * owner entry, and the transition to "held" is a single atomic rename.
+ * Reclaiming is one `unlink` of the owner entry, whose name carries a token
+ * unique to that lock instance: a reclaimer either removes exactly the entry
+ * it examined or gets ENOENT because the path now holds another instance. It
+ * can never empty a lock it did not examine (no ABA), since nothing here
+ * removes or moves the directory at the path.
  *
  * Returns `undefined` if the lock could not be taken within `waitMs`,
  * or if the pid file's directory does not exist (then there is no pid file to
@@ -335,10 +309,10 @@ function withPidFileLock<T>(pidFile: string, waitMs: number, fn: () => T): T | u
     return fn();
   } finally {
     if (held) {
-      // Our entry has a name only we know; after it is gone the (empty)
-      // directory is either removed here or atomically replaced by the next
-      // contender's rename — rmdir fails ENOTEMPTY in that case, which is fine.
-      try { unlinkSync(join(lockDir, ownerName)); } catch { /* reclaimed as abandoned — only possible if we are not us */ }
+      // Once our entry is gone, the empty directory is either removed here or
+      // atomically replaced by the next contender's rename (then rmdir fails
+      // with ENOTEMPTY, which is fine).
+      try { unlinkSync(join(lockDir, ownerName)); } catch { /* reclaimed as abandoned */ }
       try { rmdirSync(lockDir); } catch { /* replaced by a contender, or already gone */ }
     } else {
       rmSync(prepared, { recursive: true, force: true });
@@ -360,38 +334,25 @@ export type PidFileAcquisition =
   | { ok: false; holder: number | null };
 
 /**
- * Claim the daemon pid file, atomically.
+ * Claim the daemon pid file, atomically. A check-then-act here would let two
+ * daemons start (a login-time autostart racing `tomo start`), both polling the
+ * same bot token and writing the same registry, with the pid file naming only
+ * one, so `tomo stop` would orphan the other.
  *
- * This is the whole reason the function exists: `existsSync` + `readFileSync`
- * + `writeFileSync` is a check-then-act with a window between the two halves,
- * and the daemon's window used to be the entire startup sequence (config load,
- * mkdirs, a recursive skills copy, channel construction, `metricsExporter
- * .start()`). A login-time autostart firing while the user runs `tomo start`
- * put two daemons past the check — both long-polling the same bot token, both
- * reading chat.db, both writing the session registry — and the pid file named
- * only one of them, so `tomo stop` orphaned the other permanently.
+ * The pid is written into a private temp file that is then `link()`ed into
+ * place: `link` fails with EEXIST rather than overwriting, so exactly one racer
+ * wins, and unlike `open(…, "wx")` plus a separate write, the pid file is never
+ * observable as existing but empty (a racer reading it then would judge it
+ * stale and take over).
  *
- * The claim is made by writing the pid into a private temp file and then
- * `link()`ing it into place. `link` fails with EEXIST rather than overwriting,
- * so exactly one racer can win — and, unlike `open(…, "wx")` followed by a
- * separate `write`, the pid file is never observable as an EXISTING BUT EMPTY
- * file. That window is not theoretical: with six processes racing, a loser
- * that read the winner's file between its create and its write saw no pid,
- * concluded "stale", unlinked the live winner's claim and took over. Four of
- * six processes won that way.
+ * A file left by a crashed daemon (or garbage) is taken over: the recorded
+ * process is checked (liveness plus identity) and, if gone, the file is
+ * unlinked and the link retried, under {@link withPidFileLock}. The retry loop
+ * is bounded against a file churned by something outside this module.
  *
- * A file left behind by a crashed daemon (or one whose contents are garbage)
- * is taken over: the recorded process is checked (liveness plus identity) and,
- * if gone, the file is unlinked and the link retried. Judgement and unlink
- * happen under {@link withPidFileLock}: without it two starters that both
- * found the same stale file could both take it over — the second one's
- * already-decided unlink deleted the first one's freshly published claim. The
- * retry loop is still bounded, against a file being churned by something
- * outside this module.
- *
- * Call this as the FIRST action of daemon startup, before any `await`.
- * `opts.lockWaitMs` (default `LOCK_WAIT_MS`) exists so tests that hold the
- * lock on purpose need not wait the full budget.
+ * Call this as the first action of daemon startup, before any `await`.
+ * `opts.lockWaitMs` (default `LOCK_WAIT_MS`) lets tests that hold the lock on
+ * purpose skip the full wait.
  */
 export function acquirePidFile(
   pidFile: string = PID_FILE,
@@ -411,10 +372,9 @@ export function acquirePidFile(
         if (publishClaim(staging, pidFile)) return { ok: true, tookOverStale };
 
         const record = readPidFileRecord(pidFile);
-        // `record.pid === pid` is us: a pid file we already own (or one a
-        // recycled pid left behind that happens to be ours). Either way it is
-        // not a second daemon, so take it over — and do NOT report it as a
-        // stale takeover, which would print "left by PID <ourselves>".
+        // `record.pid === pid` is us (or a recycled pid that happens to be
+        // ours): not a second daemon, so take it over, without reporting a
+        // stale takeover "left by PID <ourselves>".
         if (record !== null && record.pid !== pid && isRecordedProcessLive(record)) {
           return { ok: false, holder: record.pid };
         }
@@ -431,10 +391,9 @@ export function acquirePidFile(
       // caller exits non-zero.
       return { ok: false, holder: null };
     });
-    // Could not take the lock: another process has been inside the critical
-    // section for longer than the whole wait budget. Refuse rather than start
-    // a daemon we cannot prove is alone — and say it was the lock, not a
-    // daemon, so the diagnosis does not point at a pid that is not running.
+    // Could not take the lock within the wait budget: refuse rather than start
+    // a daemon not proven alone, with no holder pid, so the diagnosis does not
+    // point at a pid that is not running.
     return outcome ?? { ok: false, holder: null };
   } finally {
     try { unlinkSync(staging); } catch { /* already gone */ }
@@ -445,13 +404,11 @@ export function acquirePidFile(
  * Publish `staging` as `pidFile` if and only if `pidFile` does not exist.
  * Returns false when someone else holds it.
  *
- * `link` is the primary because it publishes an already-complete file. Some
- * filesystems refuse hard links (EPERM on certain network mounts, ENOTSUP on
- * exFAT/FAT, EXDEV if TMPDIR semantics ever put the staging file on another
- * device, ENOSYS on exotic kernels). The fallback is `open(…, "wx")` + write,
- * NOT `rename`: rename would happily clobber a LIVE daemon's claim, which is
- * the exact failure this module exists to prevent. The fallback keeps
- * exclusion and gives up only the never-observably-empty property.
+ * `link` publishes an already-complete file. Some filesystems refuse hard
+ * links (EPERM on some network mounts, ENOTSUP on exFAT/FAT, EXDEV, ENOSYS);
+ * the fallback is `open(…, "wx")` + write, not `rename`, which would clobber a
+ * live daemon's claim. The fallback keeps exclusion and gives up only the
+ * never-observably-empty property.
  */
 function publishClaim(staging: string, pidFile: string): boolean {
   try {
@@ -480,12 +437,9 @@ function publishClaim(staging: string, pidFile: string): boolean {
 }
 
 /**
- * Remove `tomo.pid.<pid>.<uuid>` staging files whose owning process is gone.
- *
- * `acquirePidFile` unlinks its own staging file in a `finally`, but a daemon
- * SIGKILLed inside the few microseconds it exists leaves one behind forever,
- * and `~/.tomo` accumulates them across crashes. Best-effort: any error here
- * must not stop a daemon from starting.
+ * Remove `tomo.pid.<pid>.<uuid>` staging files whose owning process is gone (a
+ * daemon SIGKILLed while one existed). Best effort: any error here must not
+ * stop a daemon from starting.
  */
 function sweepAbandonedStaging(pidFile: string): void {
   try {
@@ -511,12 +465,9 @@ function sweepAbandonedStaging(pidFile: string): void {
 }
 
 /**
- * Drop the pid file — but only if it still names `pid`.
- *
- * The guard matters on the shutdown path: a slow-exiting daemon can still be
- * running its `shutdown()` when its replacement has already acquired the file,
- * and an unconditional `unlink` there would delete the live successor's claim
- * and re-open the double-start hole this module closes.
+ * Drop the pid file, but only if it still names `pid`: a slow-exiting daemon
+ * can still be in `shutdown()` when its replacement has acquired the file, and
+ * an unconditional unlink would delete the successor's claim.
  */
 export function releasePidFile(pidFile: string = PID_FILE, pid: number = process.pid): void {
   try {
@@ -525,15 +476,14 @@ export function releasePidFile(pidFile: string = PID_FILE, pid: number = process
       unlinkSync(pidFile);
     });
   } catch {
-    /* best effort — a missing or unreadable pid file needs no cleanup */
+    /* best effort: a missing or unreadable pid file needs no cleanup */
   }
 }
 
 /**
  * The record in the pid file if the recorded process is still live; otherwise
- * null, with the stale or garbage file removed — under the same lock the
- * daemon acquires with, so a `tomo status` cannot reap a claim that a starting
- * daemon has just re-taken (the judgement and the unlink are one step).
+ * null, with the stale or garbage file removed under the lock the daemon
+ * acquires with, so a `tomo status` cannot reap a claim just re-taken.
  *
  * If the lock cannot be taken the file is left alone and reported as it reads:
  * a reader must never delete what it could not examine exclusively.

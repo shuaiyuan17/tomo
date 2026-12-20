@@ -26,13 +26,12 @@ export const clackPrompts: PromptPort = {
 };
 
 /**
- * `tomo config` → Owner. Replaces the old Identities menu.
+ * `tomo config` → Owner.
  *
- * The owner's `name` is shown read-only: it IS the session id (`dm:<name>`),
+ * The owner's `name` is shown read-only: it is the session id (`dm:<name>`),
  * and renaming it would orphan the session, its transcripts, cron jobs and
- * model override. There is deliberately no rename and no "remove owner"
- * action — the old Identities "Remove" path rewrote the owner's cron jobs off
- * the dm: key, which is exactly the data loss this menu must never cause.
+ * model override. There is no rename and no "remove owner" action: removing
+ * the owner would move their cron jobs off the dm: key.
  */
 export async function configOwner(): Promise<void> {
   for (;;) {
@@ -145,9 +144,9 @@ async function convertWithConfirmation(cfg: Record<string, unknown>): Promise<vo
   p.log.success(`Converted. Owner "${result.owner.name}" keeps ${ownerSessionKey(result.owner)}.`);
   if (result.otherKeys.length === 0) return;
 
-  // The other identities' sessions stay on disk exactly as they were. Their
-  // cron jobs would keep firing into those sessions; offer to DISABLE them
-  // (never re-key them onto another session).
+  // The other identities' sessions stay on disk as they were. Their cron jobs
+  // would keep firing into those sessions: offer to disable them (never re-key
+  // them onto another session).
   let store: CronStore;
   let jobs;
   try {

@@ -255,11 +255,11 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       if (left <= 0) return Promise.reject(new WebError(503, "daemon_timeout"));
       return deps.rpc(input, Math.min(rpcTimeoutMs(input.method), left));
     };
-    // THE GATE OF EVERY WRITE, behind the exact Origin (checkRequest) and the
-    // login cookie (access.require). The login is the owner's, so a write needs
-    // one more thing: an owner conversation, whose id is returned. The routes
-    // differ in what they check first, and so in which refusal a request that
-    // is wrong twice gets: hence the parts beside `ownerWrite`.
+    // The gate of every write, behind the exact Origin (checkRequest) and the
+    // login cookie (access.require). The login is the owner's, so a write also
+    // needs an owner conversation, whose id is returned. The routes differ in
+    // what they check first, and so in which refusal a request that is wrong
+    // twice gets: hence the parts beside `ownerWrite`.
     const requireOwner = (): string => {
       const { ownerId } = deps.data.catalog();
       if (!ownerId) throw new WebError(409, "owner_setup_required");
@@ -288,9 +288,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     const api = req.url?.startsWith("/api/") ?? false;
     // An <img> cannot send our x-tomo-request header, so the media endpoint
     // (GET, read-only, cookie-authenticated like every API) instead requires
-    // a same-origin image fetch: a hostile page's <img> is cross-site.
-    // The same holds for a picture the agent sent (`/outgoing/<id>`).
-    // A home picture (`/home/assets/<name>`) is loaded the same way, by the renderer's image loader.
+    // a same-origin image fetch: a hostile page's <img> is cross-site. The
+    // same holds for a picture the agent sent (`/outgoing/<id>`) and a home
+    // picture (`/home/assets/<name>`, loaded by the renderer's image loader).
     const mediaRequest = req.method === "GET" && (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}$)/.test(req.url ?? "")
       // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
       || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(req.url ?? "")
@@ -301,9 +301,10 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     // the shelf file route (a sandboxed page navigating itself is cross-site),
     // and served only for an .html name, with shelfPageCsp. A shelf PDF loads
     // the same way from its own route (`/api/v1/shelf/pdf`, shelfPdfCsp); a
-    // fetch of that route only learns whether there is one. A browser that sends no Sec-Fetch-Dest (none current:
-    // Safari has it since 16.4) is not exempt: its iframe request is an
-    // ordinary API read without the header, refused.
+    // fetch of that route only learns whether there is one. A browser that
+    // sends no Sec-Fetch-Dest (no current one: Safari has it since 16.4) is not
+    // exempt: its iframe request is an ordinary API read without the header,
+    // refused.
     const shelfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(req.url ?? "");
     // A PDF in a chat (a file card's preview) loads the same way, from the
     // session's PDF route: the same gates as its file and outgoing routes,
@@ -439,7 +440,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           return;
         }
         if (url.pathname === "/api/v1/usage") {
-          // Cached for 30 minutes in the daemon; refresh=1 forces a read, at most every 30 s.
+          // Cached in the daemon (USAGE_TTL_MS); refresh=1 forces a read, at most every USAGE_REFRESH_MIN_MS.
           try { json(res, 200, await rpc({ method: "usage", refresh: url.searchParams.get("refresh") === "1" })); }
           catch (error) {
             // The daemon did not answer in time: a named state, not a dropped request.
@@ -636,9 +637,6 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           return;
         }
       } else if ((req.method === "PATCH" || req.method === "DELETE") && /^\/api\/v1\/cron\/[A-Za-z0-9-]{1,64}$/.test(url.pathname)) {
-        // Same guards as a message: exact Origin (checkRequest), cookie,
-        // CSRF and JSON; plus the daemon epoch the page was loaded under, and a
-        // configured owner.
         await ownerWrite();
         const raw = await body(req);
         const id = url.pathname.split("/").at(-1)!;
@@ -655,26 +653,25 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         json(res, 200, await deps.data.cron.change(id, parsed.data.revision, parsed.data.enabled));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/cron") {
-        // A new job, for the owner's own conversation: the gate of every
-        // write, then the store's own transaction (no RPC).
+        // A new job for the owner's own conversation, written in the store's
+        // own transaction (no RPC).
         await ownerWrite();
         const parsed = cronCreateSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_cron_change");
         json(res, 200, await deps.data.cron.create(parsed.data));
         return;
       } else if (req.method === "PUT" && PERSONA_PATH.test(url.pathname)) {
-        // A persona file saved whole (Memory → Core self): the gate of every
-        // write, then written here, in the web process (src/web/persona-files.ts).
-        // The daemon sees the new text by itself; no RPC.
+        // A persona file saved whole (Memory → Core self), written here in the
+        // web process (persona-files.ts). The daemon sees the new text by
+        // itself; no RPC.
         await ownerWrite();
         const parsed = personaWriteSchema.safeParse(await body(req, PERSONA_BODY_BYTES));
         if (!parsed.success) throw new WebError(400, "invalid_persona_write");
         json(res, 200, required(deps.data.persona).write(PERSONA_PATH.exec(url.pathname)![1], parsed.data.content, parsed.data.rev));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/models") {
-        // A model switch, guarded like a cron action: exact Origin, cookie,
-        // CSRF, JSON with confirm: true, the current daemon epoch; and only
-        // the owner's own conversation (groups are read-only in the browser).
+        // A model switch: only the owner's own conversation (groups are
+        // read-only in the browser).
         csrf.verify(req, session!);
         const epoch = await currentEpoch();
         const parsed = modelChangeSchema.safeParse(await body(req));
@@ -684,8 +681,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         json(res, 200, await rpc({ method: "model-switch", epoch, sessionId: parsed.data.sessionId, model: parsed.data.model, from: parsed.data.from }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/voice") {
-        // The voice language (config voice.language): exact Origin, cookie,
-        // CSRF, JSON with confirm: true, the current daemon epoch, a configured owner.
+        // The voice language (config voice.language).
         const epoch = await ownerWrite();
         const parsed = voiceLanguageChangeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_voice_language");
@@ -693,8 +689,6 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/mcp/reconnect") {
         // Reconnect one MCP server on the owner conversation's live session.
-        // The gate of every write: exact Origin (checkRequest), cookie, CSRF,
-        // JSON, the current daemon epoch, a configured owner.
         const epoch = await ownerWrite();
         const parsed = mcpReconnectSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_mcp_reconnect");
@@ -703,9 +697,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       } else if (req.method === "POST" && (url.pathname === "/api/v1/mcp/login" || url.pathname === "/api/v1/mcp/login/complete")) {
         // Sign in to one MCP server (the page opens the URL in a new tab), or
         // hand over the address a browser on another device ended on. The
-        // gate of every write: exact Origin, cookie, CSRF, the current daemon
-        // epoch, a configured owner. The pasted address carries a one-time
-        // code: it is never logged or echoed.
+        // pasted address carries a one-time code: it is never logged or echoed.
         const epoch = await ownerWrite();
         if (url.pathname === "/api/v1/mcp/login") {
           const parsed = mcpLoginSchema.safeParse(await body(req));
@@ -720,9 +712,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       } else if ((req.method === "POST" && url.pathname === "/api/v1/mcp/servers")
         || ((req.method === "PATCH" || req.method === "DELETE") && /^\/api\/v1\/mcp\/servers\/[^/]+$/.test(url.pathname))) {
         // Add, turn on or off, or remove an mcpServers entry: the daemon
-        // writes config.json (locked, backed up). The gate of every write:
-        // exact Origin, cookie, CSRF, the current daemon epoch, a configured
-        // owner, a JSON body with confirm: true.
+        // writes config.json (locked, backed up).
         const epoch = await ownerWrite();
         const raw = await body(req);
         let edit: McpConfigEdit;
@@ -749,9 +739,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         return;
       } else if ((req.method === "PATCH" || req.method === "POST") && GROUP_POLICY_PATH.test(url.pathname)) {
         // What a group may do on this machine: the daemon checks and writes it
-        // (permissions/policy-edit.ts). The gate of every write: exact Origin,
-        // cookie, CSRF, the current daemon epoch, a configured owner, a JSON
-        // body with confirm: true and the version the page showed.
+        // (permissions/policy-edit.ts), against the version the page showed.
         csrf.verify(req, session!);
         const [, id, move] = GROUP_POLICY_PATH.exec(url.pathname)!;
         if ((req.method === "POST") !== (move !== undefined)) throw new WebError(405, "method_not_allowed");
@@ -771,7 +759,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       } else if (req.method === "PATCH" && SETTING_PATH.test(url.pathname)) {
         // One config.json key (settings/web-settings.ts): the daemon checks
         // the value, writes under the config lock and refuses a key that
-        // changed since the page showed it. The gate of every write.
+        // changed since the page showed it.
         const epoch = await ownerWrite();
         const parsed = settingSaveSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_setting");
@@ -779,17 +767,15 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         json(res, 200, await rpc({ method: "setting-save", epoch, key, value: parsed.data.value, from: parsed.data.from }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/restart") {
-        // Restart Tomo (to apply mcpServers changes). The gate of every
-        // write: exact Origin, cookie, CSRF, the current daemon epoch, a
-        // configured owner; refused while the owner's turn runs.
+        // Restart Tomo (to apply mcpServers changes); refused while the
+        // owner's turn runs.
         const epoch = await ownerWrite();
         if (!restartSchema.safeParse(await body(req)).success) throw new WebError(400, "invalid_restart");
         json(res, 200, await rpc({ method: "restart", epoch }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/home/snapshot") {
-        // A picture of the room for Tomo: exact Origin, cookie, CSRF, the
-        // current daemon epoch, a configured owner, a JSON body of at most the
-        // schema's size (this route alone is allowed more than MAX_BODY_BYTES), a real PNG.
+        // A picture of the room for Tomo: a JSON body of at most the schema's
+        // size (more than MAX_BODY_BYTES), holding a real PNG.
         const epoch = await ownerWrite();
         const parsed = homeSnapshotSchema.safeParse(await body(req, HOME_SNAPSHOT_BODY_BYTES));
         if (!parsed.success) throw new WebError(400, "invalid_snapshot");
@@ -797,11 +783,10 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         json(res, 200, await rpc({ method: "home-snapshot", epoch, snapshot: parsed.data }));
         return;
       } else if (req.method === "POST" && CREDENTIAL_PATH.test(url.pathname)) {
-        // The credential card's answer. Its own route, NOT /messages: that one
-        // journals the request to requests.jsonl and draws a chat bubble. Same
-        // gate as every write: exact Origin (checkRequest), cookie, CSRF, the
-        // current daemon epoch, the owner. Nothing here echoes the body: every
-        // refusal is a fixed code, and the value is not logged.
+        // The credential card's answer. Its own route, not /messages, which
+        // journals the request to requests.jsonl and draws a chat bubble.
+        // Nothing here echoes the body: every refusal is a fixed code, and the
+        // value is not logged.
         const epoch = await ownerWrite();
         const parsed = credentialSubmitSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_credential");
@@ -809,15 +794,14 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         json(res, 200, await rpc({ method: "credential-submit", epoch, id, input: parsed.data }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/permissions/revoke") {
-        // Take back a group's Always allow: the owner only, same gate as the card.
+        // Take back a group's Always allow.
         const epoch = await ownerWrite();
         const parsed = permissionRevokeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_revoke");
         json(res, 200, await rpc({ method: "permission-revoke", epoch, grantId: parsed.data.grantId }));
         return;
       } else if (req.method === "POST" && PERMISSION_PATH.test(url.pathname)) {
-        // The permission card's answer: the credential route's gate (Origin,
-        // cookie, CSRF, epoch, owner), its own route so nothing is journaled.
+        // The permission card's answer, on its own route so nothing is journaled.
         const epoch = await ownerWrite();
         const parsed = permissionDecisionSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_decision");
@@ -825,7 +809,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         json(res, 200, await rpc({ method: "permission-decide", epoch, id, decision: parsed.data.decision }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/compact-request") {
-        // Same gate as sending a message: CSRF, the owner, the daemon epoch.
+        // The message route's gate.
         csrf.verify(req, session!);
         await body(req);
         requireOwner();
@@ -851,9 +835,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         json(res, 200, await rpc({ method: "task-action", epoch, sessionId, taskId, action: action as TaskAction }));
         return;
       } else if (req.method === "POST" && SUBSESSION_MESSAGE_PATH.test(url.pathname)) {
-        // The owner writes to one of their sub-sessions. Same gate as a message
-        // (CSRF, the owner, the daemon epoch); the daemon accepts only a task
-        // the owner's DM owns. Every other non-DM session stays read-only.
+        // The owner writes to one of their sub-sessions, through the message
+        // route's gate; the daemon accepts only a task the owner's DM owns.
+        // Every other non-DM session stays read-only.
         csrf.verify(req, session!);
         const parsed = subsessionMessageSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_message");
@@ -873,11 +857,10 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         json(res, 200, await rpc({ method: "subsession-done", epoch, id, input: parsed.data }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/uploads") {
-        // An image or file for the owner's next message: the same gate as
-        // sending one (CSRF, the owner, the daemon epoch), a raw body of at
-        // most MAX_UPLOAD_BYTES for an image / MAX_UPLOAD_FILE_BYTES for any
-        // other file, and the kind decided by its leading bytes. A file goes
-        // to disk as it arrives (receiveUpload).
+        // An image or file for the owner's next message: a raw body of at most
+        // MAX_UPLOAD_BYTES for an image or MAX_UPLOAD_FILE_BYTES for any other
+        // file, its kind decided by its leading bytes. A file goes to disk as
+        // it arrives (receiveUpload).
         csrf.verify(req, session!, "application/octet-stream");
         const ownerId = requireOwner();
         if (url.searchParams.get("targetId") !== ownerId) throw new WebError(403, "owner_dm_only");
@@ -890,7 +873,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         try {
           if (declaredBytes !== undefined && declaredBytes > maxUploadBytes) throw new UploadError("too_large");
           arriveWithin(req, uploadMs + Math.ceil((declaredBytes ?? maxUploadBytes) / UPLOAD_MIN_BYTES_PER_MS));
-          // Not destroyed when refused half-way: the answer still has to go out on this connection.
+          // Not destroyed when refused half-way: the answer still goes out on this connection.
           json(res, 201, await receiveUpload(dir, req.iterator({ destroyOnReturn: false }), { ...uploadKinds, declaredBytes, ...deps.uploadLimits }));
         } catch (error) {
           // Nothing more of it is wanted: what still comes is dropped unread, and
@@ -1150,9 +1133,9 @@ async function openWithin(dir: string, relative: string): Promise<FileHandle | u
 
 /**
  * `attachment` (or `inline`) with the name as given (RFC 6266 / 5987: a UTF-8
- * `filename*`) and an ASCII stand-in for old clients. A shelf name has no
- * quote, slash or control character (SHELF_NAME), but the stand-in is built
- * to be safe anyway.
+ * `filename*`) and an ASCII stand-in for old clients. The stand-in replaces
+ * every character outside a safe set, so any name (a shelf name may hold a
+ * quote) is safe in it.
  */
 export function contentDisposition(name: string, type: "attachment" | "inline" = "attachment"): string {
   const ascii = name.replace(/[^A-Za-z0-9 ._()+,@!~#&-]/g, "_");

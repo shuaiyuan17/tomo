@@ -64,8 +64,8 @@ async function readTail(path: string, max: number, limit?: number): Promise<{ te
  * on its next write, and the interrupted record is the log's last line).
  *
  * Visibility is the store's own rule (`canSeeTodo`) asked as the owner's
- * conversation: the browser shows what `/todo all` shows in the owner's DM —
- * the owner's items and every group's — and nothing when no owner is
+ * conversation: the browser shows what `/todo all` shows in the owner's DM
+ * (the owner's items and every group's), and nothing when no owner is
  * configured. The raw session key is not sent; a group item carries its
  * chat title instead.
  *

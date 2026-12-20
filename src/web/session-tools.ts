@@ -11,12 +11,12 @@ import type { CallItem, SessionTools, SubagentItem } from "./protocol.js";
 import { failureReason, toolOutcome } from "./activity.js";
 
 /**
- * The tool calls of a conversation's CURRENT SDK transcript
+ * The tool calls of a conversation's current SDK transcript
  * (`<sdkSessionsDir>/<sdkSessionId>.jsonl`), for the main chat to show
  * inline between its messages. It reuses the subagent view's line parser
- * and clipping, and applies #492's redaction to every input and output.
- * Calls LCM compacted out of the transcript (an earlier SDK session) are not
- * shown: a known limit.
+ * and clipping, and applies the secret redaction of redact-command.ts to every
+ * input and output. Calls LCM compacted out of the transcript (an earlier SDK
+ * session) are not shown.
  *
  * Two reads: `from` (ms epoch) scans back from the end until the calls
  * reach that time, at most MAX_SCAN_BYTES; `after` (a byte offset from an
@@ -33,11 +33,10 @@ export const PRIVATE_HIDDEN = "[private memory content hidden]";
 export const UNPAIRED_HIDDEN = "(output hidden — call not in view)";
 
 /**
- * Where memory/private is, for the #464 predicate (isPrivateMemoryAccess),
- * and whose conversation this is. `owner`: the owner's own DM — its private
- * memory is the reader's own, so nothing is withheld from its calls (#492's
- * secret redaction still applies). Every other conversation (a group) keeps
- * the withholding.
+ * Where memory/private is, for isPrivateMemoryAccess, and whose conversation
+ * this is. `owner`: the owner's own DM, whose private memory is the reader's
+ * own, so nothing is withheld from its calls (the secret redaction still
+ * applies). Every other conversation (a group) keeps the withholding.
  */
 export interface PrivateScope { workspaceDir?: string; owner?: boolean }
 function redaction(scope: PrivateScope): ToolRedaction {
@@ -64,10 +63,10 @@ function redaction(scope: PrivateScope): ToolRedaction {
     // and so no body in its summary either.
     input: (input, name) => PATH_TOOLS[name] && reaches(name, input) ? keptFields(input, name) : redactToolInput(input),
     output: redactText,
-    // Bash is judged by bashTouchesMemory on the command's words: BEST EFFORT,
+    // Bash is judged by bashTouchesMemory on the command's words: best effort,
     // not a security boundary (an alias, a variable or a symlink can reach
     // private/ unseen). The web UI is the owner's alone (token + tailnet);
-    // this is defence in depth, like #492's redaction.
+    // this is defence in depth, like the secret redaction.
     reachesPrivate: reaches,
     activities: true,
   };
@@ -134,7 +133,7 @@ export interface KnownCall { private: boolean; name: string }
 const knownCall = (item: CallItem): KnownCall => ({ private: item.kind === "tool" && item.privateOutput === true, name: item.kind === "tool" ? item.name : "TodoWrite" });
 
 /**
- * Pair every result with its call, ON THE SERVER, before anything is sent:
+ * Pair every result with its call, on the server, before anything is sent:
  * the output of a call that reached memory/private is replaced whole (its
  * input stays, redacted); a result whose call is not known is hidden too.
  * `owner` (the owner's DM): nothing is withheld, every output is kept.

@@ -18,9 +18,9 @@ import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runnin
 
 /**
  * What a daemon says when it cannot start because the maintenance lock is
- * taken. `signInOpen`: this install has the OpenCode runtime and its lock is held too, which a ChatGPT
- * sign-in (`tomo login openai`) does for as long as it waits; then it is
- * named, since it is no "maintenance command" and may sit there ten minutes.
+ * taken. `signInOpen`: the OpenCode lock is held too, as a ChatGPT sign-in
+ * (`tomo login openai`) holds it while it waits; then the sign-in is named,
+ * since it is no "maintenance command" and may sit there ten minutes.
  */
 export function maintenanceLockRefusal(lockPath: string, signInOpen: boolean): { line: string; reason: string } {
   const what = signInOpen
@@ -57,7 +57,7 @@ async function endFailedStart(problem: StartupProblem): Promise<{ code: number; 
     plistRestartsOnlyFailures = installedPlistRestartsOnlyFailures();
   }
   // Only starts launchd would retry count: a failed start from a terminal, or
-  // under an old plist, neither adds to the streak nor continues one.
+  // under an old plist, neither adds to the streak nor continues it.
   const counted = problem.setup === true && plistRestartsOnlyFailures;
   const prev = previousStartupReport;
   const count = counted && prev?.state === "failed" && prev.setupStreak?.key === key ? prev.setupStreak.count + 1 : 1;
@@ -66,8 +66,8 @@ async function endFailedStart(problem: StartupProblem): Promise<{ code: number; 
     waitingForFix: result.waitingForFix,
     ...(counted ? { setupStreak: { key, count } } : {}),
   }) ?? false;
-  // Stop retrying only if status and doctor can say why: otherwise keep the
-  // old behaviour (launchd retries).
+  // Stop retrying only if status and doctor can say why; otherwise launchd
+  // keeps retrying.
   if (result.waitingForFix && !written) return { code: 1, waitingForFix: false };
   return result;
 }
@@ -76,11 +76,10 @@ export const startCommand = new Command("start")
   .description("Start Tomo")
   .option("-f, --foreground", "Run in foreground (default: background)")
   .action(async (opts) => {
-    // cli.ts runs commander's synchronous `parse()`, so a rejection of this
-    // async action is an UNHANDLED rejection. Once the process error handlers
-    // are installed that would be "log and continue" — a half-started daemon
-    // (pid file held, one channel polling, no schedulers) running forever.
-    // Startup failure is fatal; say so and exit through the fatal path.
+    // cli.ts runs commander's synchronous `parse()`, so a rejection here would
+    // be unhandled, which the process error handlers log and survive: a
+    // half-started daemon (pid file held, no schedulers) would run forever.
+    // Startup failure is fatal.
     try {
       if (opts.foreground) await startForeground();
       else await startDaemon();
@@ -101,16 +100,10 @@ export const startCommand = new Command("start")
   });
 
 async function startForeground(): Promise<void> {
-  // FIRST action, before any await: claim the pid file with O_EXCL. Refuse to
-  // start if another tomo (manual daemon or launchd-managed) already owns it —
-  // two tomos fight over Telegram polling, the `imsg rpc` child, the metrics
-  // port and the session registry.
-  //
-  // This used to be a plain existsSync/kill(0) check here with the
-  // `writeFileSync(PID_FILE, …)` all the way down at the end of startup. The
-  // gap between them spanned config load, five mkdirs, a recursive skills
-  // copy, channel construction and `await metricsExporter.start()`, so a login
-  // autostart racing a manual `tomo start` put BOTH daemons past the check.
+  // First action, before any await: claim the pid file exclusively
+  // (acquirePidFile). Two tomos would fight over Telegram polling, the
+  // `imsg rpc` child, the metrics port and the session registry, and any
+  // await before the claim reopens the window for a second one.
   const acquired = acquirePidFile(PID_FILE);
   if (!acquired.ok) {
     console.error(
@@ -124,9 +117,8 @@ async function startForeground(): Promise<void> {
     console.error(`Removed a stale PID file left by PID ${acquired.tookOverStale} (no longer running); taking over.`);
   }
   // Release on every exit path, not just the signal handlers: the config
-  // validation below can `process.exit(1)`, and leaving our own dead pid on
-  // disk would make the next `tomo start` print a stale-takeover line for a
-  // daemon that never started.
+  // validation below can `process.exit(1)`, and our dead pid left on disk would
+  // make the next start report a stale takeover of a daemon that never ran.
   process.on("exit", () => releasePidFile(PID_FILE));
   // What `tomo start` / `tomo status` read to say how this start went. The
   // previous report first: how many starts in a row failed the same way.
@@ -134,13 +126,13 @@ async function startForeground(): Promise<void> {
   startupReporter = new StartupReporter(startupReportPath(TOMO_HOME));
   startupReporter.write();
 
-  // SECOND, still before any await: the lock the maintenance commands
-  // (`tomo db repair` / `db export`, `tomo backup restore`) take. A daemon
-  // launchd respawns while one of them runs must not start under it. Held
-  // until this process exits; the kernel releases it however that happens.
-  // Kept in a module variable: a lock object nothing references could be
-  // collected, and closing its connection would let go of the lock.
-  // (`??=`: a second start in one process, as the start tests do, already holds it.)
+  // Second, still before any await: the lock the maintenance commands
+  // (`tomo db repair` / `db export`, `tomo backup restore`) take, so a daemon
+  // launchd respawns meanwhile does not start under one. Held until this
+  // process exits; the kernel releases it however that happens. Kept in a
+  // module variable: an unreferenced lock object could be collected, and
+  // closing its connection would let go of the lock. (`??=`: a second start in
+  // one process, as in the start tests, already holds it.)
   daemonMaintenanceLock ??= acquireMaintenanceLock(maintenanceLockPath(TOMO_HOME), { waitMs: MAINTENANCE_LOCK_WAIT_MS });
   if (!daemonMaintenanceLock) {
     const refusal = maintenanceLockRefusal(maintenanceLockPath(TOMO_HOME), opencodeSignInMayBeOpen(TOMO_HOME));
@@ -149,13 +141,11 @@ async function startForeground(): Promise<void> {
     process.exit(1);
   }
 
-  // Before the config and agent imports, but AFTER the synchronous pid-file
-  // claim above (an await in front of the exclusion gate would re-open the
-  // double-start window): a module-level throw or a rejected top-level import
-  // in the block below happens before pino exists, and Node's default output
-  // carries no marker. Upgraded to the real logger (and given the
-  // inbound-salvage hook) a few lines down; installing twice is idempotent by
-  // replacement.
+  // Before the config and agent imports, but after the synchronous pid-file
+  // claim: a module-level throw or rejected import below happens before pino
+  // exists, and Node's default output carries no marker. Upgraded to the real
+  // logger (with the inbound-salvage hook) further down; installing twice
+  // replaces the first.
   const { installBootstrapErrorHandlers, installProcessErrorHandlers } = await import("../process-handlers.js");
   installBootstrapErrorHandlers();
 
@@ -168,10 +158,8 @@ async function startForeground(): Promise<void> {
   } = await import("../config.js");
   // An env override that is set but blank is ignored in favour of the config
   // file (config.ts envVar). Say so once, whichever way startup goes: nothing
-  // else prints the effective model/token, so a mistyped
-  // `CLAUDE_MODEL=$UNSET` is otherwise indistinguishable from a working
-  // override — and on the failure path, "set TELEGRAM_BOT_TOKEN" makes no
-  // sense to someone whose shell already has `TELEGRAM_BOT_TOKEN=` in it.
+  // else prints the effective values, and "set TELEGRAM_BOT_TOKEN" makes no
+  // sense to someone whose shell already has `TELEGRAM_BOT_TOKEN=`.
   const envNotice = ignoredEnvOverridesNotice();
   try {
     assertSetUp();
@@ -206,11 +194,10 @@ async function startForeground(): Promise<void> {
   await warnOnAutostartDrift(log);
 
   // Upgrade the bootstrap handlers to pino, and give the exception path its
-  // one salvage step. The hook is read through a mutable holder because the
-  // handlers are installed before `agent` exists — a crash between here and
-  // the assignment below simply has nothing to salvage yet.
-  // See src/process-handlers.ts for why a rejection is survived and an
-  // uncaught exception is not.
+  // one salvage step, through a mutable holder: `agent` does not exist yet, and
+  // a crash before the assignment below has nothing to salvage. See
+  // src/process-handlers.ts for why a rejection is survived and an uncaught
+  // exception is not.
   let salvageInbound: (() => void) | null = null;
   installProcessErrorHandlers({ logger: log, beforeExit: (err) => {
     startupReporter?.ended(startupReporter.current().state === "starting" ? "failed" : "crashed", explainStartupFailure(err));
@@ -221,7 +208,7 @@ async function startForeground(): Promise<void> {
   const { CronScheduler } = await import("../cron/scheduler.js");
   const { PetScheduler } = await import("../mcp/pet-scheduler.js");
 
-  // Ensure directories exist (handles upgrades where new dirs were added)
+  // Also on upgrades that added directories.
   const { mkdirSync } = await import("node:fs");
   mkdirSync(join(config.workspaceDir, "tmp"), { recursive: true });
   mkdirSync(join(config.workspaceDir, "memory"), { recursive: true });
@@ -229,7 +216,6 @@ async function startForeground(): Promise<void> {
   mkdirSync(join(TOMO_HOME, "data", "cron"), { recursive: true });
   mkdirSync(join(TOMO_HOME, "logs"), { recursive: true });
 
-  // Sync defaults on startup (handles upgrades)
   const { copyFileSync, existsSync: fileExists } = await import("node:fs");
   const { resolve } = await import("node:path");
   const { dirname: dirnameFn } = await import("node:path");
@@ -237,7 +223,7 @@ async function startForeground(): Promise<void> {
   const __dirname = dirnameFn(fileUrlFn(import.meta.url));
   const defaultsDir = resolve(__dirname, "../../defaults");
 
-  // Copy missing workspace files (CONTINUITY.md, etc.)
+  // Default workspace files, copied only when missing.
   for (const file of ["CONTINUITY.md"]) {
     const dest = join(config.workspaceDir, file);
     const src = join(defaultsDir, file);
@@ -246,19 +232,17 @@ async function startForeground(): Promise<void> {
     }
   }
 
-  // Sync tomo- skills (always overwrite to pick up updates; Markdown rendered
-  // so the home skill's lists come from the scene format).
+  // Bundled tomo- skills, always overwritten to pick up updates (rendered, so
+  // the home skill's lists come from the scene format).
   const { syncBundledSkills } = await import("../workspace/bundled-skills.js");
   try { syncBundledSkills(join(defaultsDir, "skills"), join(config.workspaceDir, ".claude", "skills")); }
   catch (err) { log.warn({ err }, "Bundled skills could not be synced"); }
 
-  // Drop restart requests that can no longer be honoured before any session
-  // can observe one. A request outlives the daemon whenever the process went
-  // away before its turn ended (which is the case a `tomo restart` request is
-  // most likely to produce), and without this the directory only ever grows.
+  // Drop restart requests that can no longer be honoured, before any session
+  // can observe one: a request outlives a daemon that went away before its turn
+  // ended (the usual case for a restart request).
   const { sweepStaleRestartRequests } = await import("../restart-request.js");
-  // Each one is a restart the owner was told would happen and now will not, so
-  // report them individually at warn rather than as a count.
+  // Each is a restart the owner was promised and will not get: warn for each.
   sweepStaleRestartRequests(undefined, undefined, (discarded) => {
     log.warn(
       {
@@ -279,8 +263,8 @@ async function startForeground(): Promise<void> {
   {
     const { importLegacyCronJobs } = await import("../cron/store.js");
     // A busy database (a CLI holding a write past the busy timeout) is
-    // transient: retry for about half a minute before the scheduler starts,
-    // since giving up here leaves every job off until the next restart.
+    // transient: retry for about half a minute, since giving up leaves every
+    // job off until the next restart.
     const attempts = 6;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
@@ -299,27 +283,25 @@ async function startForeground(): Promise<void> {
 
   const agent = new Agent();
   agent.setChannelHealthListener((name, health) => startupReporter?.channel(name, health));
-  // Owner notices, legacy adoption and the pre-created owner session entry —
+  // Owner notices, legacy adoption and the pre-created owner session entry,
   // before any channel can deliver a message.
   agent.prepareOwner();
   // The messages this daemon accepted and would now never answer are recorded
-  // in the transcript even on the crash path (#294).
+  // in the transcript even on the crash path.
   salvageInbound = () => agent.recordUnprocessedInboundOnCrash();
 
   const imageStoreBaseDir = config.saveInboundImages ? config.workspaceDir : undefined;
-  // Separate gate from images: the any-MIME store is path-only — the bytes are
-  // not attached to the message and are not sent to the API automatically, so
-  // keeping it on costs disk while leaving the assistant free to open the path
-  // deliberately. Defaults to the image setting in config.ts.
-  // `undefined` is load-bearing: it is what turns the store OFF in the channel,
-  // which no longer re-derives the value from `imageStoreBaseDir`.
+  // A separate gate from images: the any-MIME store is path-only (the bytes are
+  // not attached or sent to the API), so it costs disk only. Defaults to the
+  // image setting in config.ts. `undefined` is what turns the store off in the
+  // channel.
   const fileStoreBaseDir = config.saveInboundFiles ? config.workspaceDir : undefined;
   await clearPartialFiles(config.workspaceDir);
 
   // Voice messages are transcribed on this Mac (src/voice/), in the language
-  // `voice.language` names at the time. The helper is built in the
-  // background now so the first voice message does not wait for it; without
-  // the developer tools nothing is built and no dialog opens (speech.ts).
+  // `voice.language` names at the time. The helper is built in the background
+  // now so the first voice message does not wait; without the developer tools
+  // nothing is built and no dialog opens (speech.ts).
   const { AppleSpeechEngine } = await import("../voice/speech.js");
   const { createVoiceTranscriber } = await import("../voice/inbound.js");
   const { createVoiceSettings } = await import("../voice/settings.js");
@@ -346,10 +328,9 @@ async function startForeground(): Promise<void> {
       imageStoreBaseDir,
       fileStoreBaseDir,
       transcribeVoice,
-      // Path kept verbatim from the pre-2026-08-27 BlueBubbles channel: chat.db
-      // message GUIDs were identical across both backends, so the store carried
-      // over the cutover and messages already dispatched were not re-dispatched.
-      // Do not rename it — old installs still have GUIDs in this file.
+      // The name predates the imsg backend (chat.db GUIDs are the same across
+      // backends). Do not rename it: existing installs keep the GUIDs of
+      // already dispatched messages here.
       dedupeStorePath: join(config.tomoHome, "data", "imessage", "seen-message-guids.json"),
       cursorStorePath: join(config.tomoHome, "data", "imessage", "imsg-watch-cursor.json"),
       // Read at each use: `tomo config` may change the owner's handles.
@@ -487,11 +468,9 @@ async function startForeground(): Promise<void> {
   const { readCronJobsSafely } = await import("./cron-errors.js");
   // The same database the web process is given above.
   const cronStore = new CronStore(config.dbPath);
-  // The watch snapshot and the metrics scrape must not fail whole because
-  // the cron store is unreadable: dropping a `tomo watch` client or 500ing a
-  // scrape hides every other thing those surfaces report. Degrade the cron
-  // section only, and say so in the log (the scheduler surfaces the same
-  // failure properly, by refusing to scan until it can read the store).
+  // An unreadable cron store must not fail the whole watch snapshot or metrics
+  // scrape: only the cron section degrades, with a log line. (The scheduler
+  // itself refuses to scan until it can read the store.)
   const cronJobsForReporting = (): CronJob[] => {
     const { jobs, unreadablePath } = readCronJobsSafely(cronStore);
     if (unreadablePath) {
@@ -508,7 +487,6 @@ async function startForeground(): Promise<void> {
   const scheduler = new CronScheduler(agent, cronStore);
   const petScheduler = new PetScheduler(agent);
 
-  // Start continuity runner if enabled
   const { ContinuityRunner } = await import("../continuity.js");
   const continuity = new ContinuityRunner(agent, config.city, config.continuityScript, {
     intervalMs: config.continuityIntervalMs,
@@ -517,22 +495,22 @@ async function startForeground(): Promise<void> {
     continuity.start();
   }
 
-  // Start version checker (weekly check, daytime-only notification)
+  // Weekly check, daytime-only notification.
   const { VersionChecker } = await import("../version.js");
   const versionChecker = new VersionChecker(agent);
   versionChecker.start();
 
-  // Start LCM rollup runner (hourly check for due daily/weekly/monthly/yearly promotions)
+  // Hourly check for due daily/weekly/monthly/yearly rollups.
   const { RollupRunner } = await import("../lcm/runner.js");
   const rollupRunner = new RollupRunner(agent);
   rollupRunner.start();
 
   // The nightly memory check (src/memory/verify.ts), in shadow: once a day
   // from 03:00, an isolated read-only session judges the day's memory writes
-  // and records what it finds in tomo.db; nothing is sent. Started after the
-  // rollup runner (whose closeInterrupted leaves verify rows alone: they are
-  // told live or stale by their heartbeat, here and in the claim), and
-  // started (below) only once the agent is up: its recall reads through it.
+  // and records what it finds in tomo.db; nothing is sent. Built after the
+  // rollup runner (whose closeInterrupted leaves verify rows alone: their
+  // heartbeat tells live from stale), and started (below) only once the agent
+  // is up, since its recall reads through it.
   const { MemoryVerifyScheduler, tidyVerifyRows, memoryVerifyDue, runMemoryVerify } = await import("../memory/verify.js");
   const { configuredVerifyDeps, verifyOwnerKey } = await import("../memory/verify-wiring.js");
   const { sharedTomoDb } = await import("../db/index.js");
@@ -579,8 +557,8 @@ async function startForeground(): Promise<void> {
   });
   diskGuard.start();
 
-  // Watch server: event socket for the `tomo watch` TUI. The daemon never
-  // depends on clients — see src/watch/server.ts.
+  // Event socket for the `tomo watch` TUI. The daemon never depends on
+  // clients (src/watch/server.ts).
   const { WatchServer } = await import("../watch/server.js");
   const { buildWatchSnapshot } = await import("../watch/snapshot.js");
   const { getCurrentVersion } = await import("../version.js");
@@ -626,9 +604,6 @@ async function startForeground(): Promise<void> {
     }
   }
 
-  // NB: the pid file was already written at the top of this function. Writing
-  // it here (as this used to) is what allowed two daemons to start at once.
-
   const shutdown = async () => {
     profiles?.stop();
     activityLog?.stop();
@@ -645,10 +620,8 @@ async function startForeground(): Promise<void> {
     voiceSynth.stopSweeping();
     scheduler.stop();
     // `agent.stop()` bounds and swallows its own steps, but a throw escaping it
-    // must still not strand the process: the daemon would sit there with a
-    // stale PID file, holding the port and the imsg child, and `tomo restart`
-    // would find a pid that never dies. Exit is the one thing that always
-    // happens.
+    // must still not strand the process with its pid file, port and imsg child
+    // (`tomo restart` would wait on a pid that never dies). Exit always happens.
     await verifySettled;
     try {
       await agent.stop();
@@ -658,8 +631,8 @@ async function startForeground(): Promise<void> {
     startupReporter?.stopped();
     releasePidFile(PID_FILE);
     // A clean stop exits 0, which the LaunchAgent does not restart. A restart
-    // that could only signal itself (commands.ts scheduleRestart) asks for a
-    // non-zero exit so launchd brings it back.
+    // that could only signal itself (scheduleRestart in src/agent/commands.ts)
+    // asks for a non-zero exit so launchd brings it back.
     process.exit(process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0);
   };
   process.on("SIGINT", shutdown);
@@ -694,8 +667,8 @@ async function startDaemon(): Promise<void> {
     process.exit(ok ? 0 : 1);
   }
 
-  // Validate config before spawning: the detached child would die instantly
-  // with this error buried in tomo.err while we print "started in background".
+  // Validate config before spawning: the detached child would die at once
+  // with the error buried in tomo.err.
   const { assertConfigValid, assertAuthConfigured, assertChannelsConfigured, assertSetUp, ignoredEnvOverridesNotice } = await import("../config.js");
   try {
     assertSetUp();
@@ -704,8 +677,7 @@ async function startDaemon(): Promise<void> {
     assertChannelsConfigured();
   } catch (err) {
     console.error((err as Error).message);
-    // Same explanation the foreground path gives: a blank override is the
-    // likeliest reason "set X" reads as nonsense to someone who has `X=` set.
+    // As on the foreground path (see startForeground).
     const envNotice = ignoredEnvOverridesNotice();
     if (envNotice) console.error(envNotice);
     process.exit(1);
@@ -722,7 +694,6 @@ async function startDaemon(): Promise<void> {
   let errSizeBefore = 0;
   try { errSizeBefore = statSync(errFile).size; } catch { /* fresh file */ }
 
-  // Re-run ourselves in foreground mode as a detached child
   const child = spawn(process.execPath, [process.argv[1], "start", "--foreground"], {
     detached: true,
     stdio: ["ignore", "ignore", errFd],
@@ -732,11 +703,9 @@ async function startDaemon(): Promise<void> {
     },
   });
 
-  // Do not report success on the strength of having spawned. The child's
-  // first act is `acquirePidFile`, and it exits 1 if another daemon holds the
-  // file — so two concurrent `tomo start`s used to both print "started" while
-  // one child died with its message buried in tomo.err. Wait until the pid
-  // file names this child, or the child is gone.
+  // Spawning is not success: the child exits 1 if another daemon holds the pid
+  // file, with its message buried in tomo.err. Wait until the pid file names
+  // this child, or the child is gone.
   const exited = new Promise<number | null>((resolve) => {
     child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
     child.on("error", () => resolve(1));
@@ -802,7 +771,7 @@ export type BackgroundClaimOutcome =
 
 /**
  * Resolve once `pidFile` names `childPid`, the child has exited, or
- * `timeoutMs` passes — whichever is first. Exported for tests.
+ * `timeoutMs` passes, whichever is first.
  */
 export async function awaitBackgroundClaim(opts: {
   pidFile: string;

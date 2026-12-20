@@ -95,4 +95,6 @@ Your DM sees every item. A group sees only its own items (and only your `/todo` 
 
 ### `/summon` and `/dismiss`
 
-`/summon` in a group routes that group's messages into your main `dm:` session, so Tomo answers with your full personal context. Group-facing replies go through an explicit `send_message` direct call; plain output stays in your private DM. `/dismiss` hands back, and the summon auto-expires after `summonExpiryMinutes` (default 60) of group inactivity. While summoned, the group's turns stay under the [group privacy bar](permissions-and-privacy.md). Design notes: [summon-spike.md](summon-spike.md).
+`/summon` in a group routes that group's messages into your main `dm:` session, so Tomo answers with your full personal context. Only you can summon, and only your own session. The messages arrive tagged `[group "Title"] Sender:`. Nothing posts to the group by itself: a group-facing reply is an explicit `send_message` direct call, and plain output goes to your private DM (or is `NO_REPLY`). While summoned, the group's turns stay under the [group privacy bar](permissions-and-privacy.md). A group whose policy limits which memory it sees cannot be summoned.
+
+`/dismiss` hands back. A summon also ends after `summonExpiryMinutes` (default 60; `0` never expires) of group inactivity. Expiry is noticed when the group's next message arrives, so the "handed back" notice is posted then. `/status` in the group shows an active summon. Summons are kept in `~/.tomo/data/summons.json` and survive a restart.

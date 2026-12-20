@@ -753,7 +753,7 @@ function unrelatedSummaryConflict(
   if (isRawJsonlLine(event)) return null;
   if (!event.isCompactSummary) return null;
   if (event.blockTag === blockTag) return null;
-  return { index, tag: event.blockTag ?? "legacy" };
+  return { index, tag: typeof event.blockTag === "string" ? event.blockTag : "legacy" };
 }
 
 /**

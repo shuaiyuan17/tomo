@@ -75,7 +75,7 @@ export interface ResolvedRange {
 export interface BlockScanEvent extends TranscriptEvent {
   type: string;
   blockTag?: string;
-  [k: string]: any;
+  [k: string]: unknown;
 }
 
 /** The SDK transcript's records, [] when it does not exist. Lines that are JSON but not an object are skipped (`isJsonlRecord`). */

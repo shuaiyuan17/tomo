@@ -3,6 +3,7 @@ import { credentialSubmitSchema, messageInputSchema, modelChangeSchema, permissi
   type WebCompaction, type WebRequest } from "../protocol.js";
 import { LINK_URL_MAX } from "../link-kind.js";
 import type { ServedAsset } from "../link-preview/service.js";
+import { byteRange, rangeHeaders } from "./byte-range.js";
 import { body, capture, cursorParam, json, type RequestContext } from "./route.js";
 
 export function sessions({ deps, res }: RequestContext): void {
@@ -137,24 +138,12 @@ export async function linkTile({ deps, req, res, params: [z, x, y] }: RequestCon
 
 /** Checked bytes, never a page. Sounds are served in ranges (Safari plays nothing otherwise). */
 function sendLinkAsset(req: IncomingMessage, res: ServerResponse, asset: ServedAsset): void {
-  const headers = { "content-type": asset.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff",
-    "content-security-policy": "sandbox; default-src 'none'", "accept-ranges": "bytes" };
   const total = asset.bytes.length;
-  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ""));
-  if (range && (range[1] || range[2])) {
-    const start = range[1] ? Number(range[1]) : Math.max(0, total - Number(range[2]));
-    const end = range[1] && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
-    if (start >= total || start > end) {
-      res.writeHead(416, { ...headers, "content-range": `bytes */${total}` });
-      res.end();
-      return;
-    }
-    res.writeHead(206, { ...headers, "content-range": `bytes ${start}-${end}/${total}`, "content-length": end - start + 1 });
-    res.end(asset.bytes.subarray(start, end + 1));
-    return;
-  }
-  res.writeHead(200, { ...headers, "content-length": total });
-  res.end(asset.bytes);
+  const range = byteRange(req.headers.range, total);
+  const { status, headers } = rangeHeaders(range, total);
+  res.writeHead(status, { "content-type": asset.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff",
+    "content-security-policy": "sandbox; default-src 'none'", ...headers });
+  res.end(range.kind === "partial" ? asset.bytes.subarray(range.start, range.end + 1) : range.kind === "full" ? asset.bytes : undefined);
 }
 
 /** `ios/<version>` (or `ios`) is Tomo for iOS; anything else is the web UI. */

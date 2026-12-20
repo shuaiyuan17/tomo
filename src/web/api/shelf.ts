@@ -1,4 +1,7 @@
+import { closeSync, createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { WebError } from "../protocol.js";
+import { byteRange, rangeHeaders } from "./byte-range.js";
 import { contentDisposition, json, type RequestContext } from "./route.js";
 
 /**
@@ -49,4 +52,26 @@ export function shelfPdf({ deps, res, url, origin, frame }: RequestContext): voi
   res.writeHead(200, { "content-type": "application/pdf", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
     "content-disposition": contentDisposition(file.name, "inline"), "content-security-policy": shelfPdfCsp(origin, url.searchParams.get("viewer") !== "webkit") });
   res.end(file.bytes);
+}
+
+/**
+ * A shelf video for the page's `<video>` (a same-origin media read the front
+ * door lets through without the API header, or an ordinary API read), in the
+ * range asked for: Safari plays nothing and nobody can seek without ranges.
+ * Always the video type its extension names, `nosniff`, sandboxed, inline:
+ * never a page. Read from the file as it goes out, never whole.
+ */
+export async function shelfVideo({ server: { load }, deps, req, res, url }: RequestContext): Promise<void> {
+  if (load.downloading >= 8) throw new WebError(429, "request_limit");
+  const { file, type } = deps.data.shelfVideo(url.searchParams.get("name") ?? "");
+  const range = byteRange(req.headers.range, file.size);
+  const { status, headers } = rangeHeaders(range, file.size);
+  res.writeHead(status, { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff",
+    "content-disposition": contentDisposition(file.name, "inline"), "content-security-policy": DOWNLOAD_CSP, ...headers });
+  const span = range.kind === "partial" ? range : range.kind === "full" && file.size > 0 ? { start: 0, end: file.size - 1 } : undefined;
+  if (!span) { closeSync(file.fd); res.end(); return; }
+  // Counted as a download, like a chat file: a player holds its request open while it buffers.
+  load.downloading++; load.active--;
+  try { await pipeline(createReadStream("", { fd: file.fd, start: span.start, end: span.end }), res).catch(() => { res.destroy(); }); }
+  finally { load.downloading--; load.active++; }
 }

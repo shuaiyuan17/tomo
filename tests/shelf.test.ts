@@ -272,6 +272,87 @@ describe("the Shelf routes", () => {
     expect((await pdf("ok.pdf")).status).toBe(200);
   });
 
+  /** What a browser sends for the page's own <video src>: a same-origin media read, no API header. */
+  const VIDEO = { "x-tomo-request": undefined, "sec-fetch-site": "same-origin", "sec-fetch-dest": "video", "sec-fetch-mode": "no-cors" };
+  const video = (name: string, headers: Record<string, string | undefined> = VIDEO) => web.get(`/api/v1/shelf/video?name=${encodeURIComponent(name)}`, headers);
+  const MP4 = "\u0000\u0000\u0000\u0018ftypmp42-0123456789abcdefghij";
+
+  it("serves a shelf video to the page's <video> whole, with Accept-Ranges, as a video type that is never sniffed", async () => {
+    put("演练 demo.mp4", MP4);
+    const response = await video("演练 demo.mp4");
+    expect(response.status).toBe(200);
+    expect(response.text).toBe(MP4);
+    expect(response.headers).toMatchObject({ "content-type": "video/mp4", "content-length": String(MP4.length), "accept-ranges": "bytes",
+      "x-content-type-options": "nosniff", "cache-control": "no-store", "content-security-policy": "sandbox; default-src 'none'",
+      "content-disposition": contentDisposition("演练 demo.mp4", "inline") });
+    put("clip.mov", MP4); put("clip.m4v", MP4); put("clip.webm", MP4);
+    expect((await video("clip.mov")).headers["content-type"]).toBe("video/quicktime");
+    expect((await video("clip.m4v")).headers["content-type"]).toBe("video/mp4");
+    expect((await video("clip.webm")).headers["content-type"]).toBe("video/webm");
+  });
+
+  it("serves the byte range a player asks for (206), and says when it cannot (416)", async () => {
+    put("demo.mp4", MP4);
+    const total = MP4.length;
+    const middle = await video("demo.mp4", { ...VIDEO, range: "bytes=4-11" });
+    expect(middle.status).toBe(206);
+    expect(middle.text).toBe(MP4.slice(4, 12));
+    expect(middle.headers).toMatchObject({ "content-range": `bytes 4-11/${total}`, "content-length": "8", "accept-ranges": "bytes", "content-type": "video/mp4" });
+    const open = await video("demo.mp4", { ...VIDEO, range: "bytes=10-" });
+    expect({ status: open.status, text: open.text, range: open.headers["content-range"] }).toEqual({ status: 206, text: MP4.slice(10), range: `bytes 10-${total - 1}/${total}` });
+    const tail = await video("demo.mp4", { ...VIDEO, range: "bytes=-5" });
+    expect({ status: tail.status, text: tail.text }).toEqual({ status: 206, text: MP4.slice(-5) });
+    // An end past the file is cut to it.
+    const past = await video("demo.mp4", { ...VIDEO, range: `bytes=0-${total + 100}` });
+    expect({ status: past.status, text: past.text, range: past.headers["content-range"] }).toEqual({ status: 206, text: MP4, range: `bytes 0-${total - 1}/${total}` });
+    for (const range of [`bytes=${total}-`, `bytes=${total + 5}-${total + 9}`, "bytes=-0", "bytes=9-3"]) {
+      const response = await video("demo.mp4", { ...VIDEO, range });
+      expect({ range, status: response.status, text: response.text, contentRange: response.headers["content-range"] })
+        .toEqual({ range, status: 416, text: "", contentRange: `bytes */${total}` });
+    }
+    // What is not one byte range is read as none: the whole file.
+    for (const range of ["bytes=0-1,4-5", "items=0-1", "bytes=a-b"]) {
+      const response = await video("demo.mp4", { ...VIDEO, range });
+      expect({ range, status: response.status, text: response.text }).toEqual({ range, status: 200, text: MP4 });
+    }
+  });
+
+  it("serves the video route only to the logged-in app's own <video> or fetch", async () => {
+    put("demo.mp4", MP4);
+    expect((await video("demo.mp4", { ...VIDEO, cookie: undefined })).status).toBe(401);
+    expect((await video("demo.mp4", { ...VIDEO, "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await video("demo.mp4", { ...VIDEO, "sec-fetch-site": "same-site" })).status).toBe(403);
+    expect((await video("demo.mp4", { ...VIDEO, "sec-fetch-site": undefined })).status).toBe(403);
+    // A top-level visit, a frame or an image is not the page's <video>: refused like any API read without the header.
+    for (const dest of ["document", "iframe", "image", undefined]) {
+      expect((await video("demo.mp4", { ...VIDEO, "sec-fetch-dest": dest, "sec-fetch-mode": dest === "document" || dest === "iframe" ? "navigate" : "no-cors" })).status).toBe(403);
+    }
+    // The page's own fetch (with the header) reads it too.
+    expect((await video("demo.mp4", {})).status).toBe(200);
+  });
+
+  it("refuses on the video route anything not named a video, traversal and links with the same 404", async () => {
+    const secret = join(workspace, "memory", "private", "secret.mp4");
+    writeFileSync(secret, MP4);
+    put("ok.mp4", MP4);
+    put("page.html", "<script>alert(1)</script>");
+    put("notes.md", "# notes");
+    symlinkSync(secret, join(shelf, "link.mp4"));
+    linkSync(secret, join(shelf, "hard.mp4"));
+    mkdirSync(join(shelf, "folder", "deeper"), { recursive: true });
+    writeFileSync(join(shelf, "folder", "deeper", "inner.mp4"), MP4);
+    writeFileSync(join(shelf, "folder", "fine.mp4"), MP4);
+    symlinkSync(secret, join(shelf, "folder", "link.mp4"));
+    symlinkSync(join(workspace, "memory", "private"), join(shelf, "linked"));
+    for (const name of ["page.html", "notes.md", "../memory/private/secret.mp4", "link.mp4", "hard.mp4", "folder/deeper/inner.mp4", "folder/link.mp4", "linked/secret.mp4",
+      "folder/../ok.mp4", ".hidden.mp4", "missing.mp4", "", "/etc/passwd", "ok.mp4\u0000"]) {
+      const response = await video(name, { ...VIDEO, range: "bytes=0-1" });
+      expect({ name, status: response.status }).toEqual({ name, status: 404 });
+    }
+    expect((await video("ok.mp4")).status).toBe(200);
+    expect((await video("folder/fine.mp4")).status).toBe(200);
+  });
+
   it("the app's own CSP may frame same-origin pages and is never framed itself", () => {
     const csp = securityHeaders["content-security-policy"];
     expect(csp).toContain("frame-src 'self'");

@@ -33,7 +33,7 @@ import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
-import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, ShelfUnreadableError } from "../shelf/files.js";
+import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError, type ShelfFile } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
 import { buildCostReport, DEFAULT_RANGE_DAYS, MAX_RANGE_DAYS, type SessionLabel } from "../usage/cost-report.js";
@@ -529,6 +529,18 @@ export class WebData {
     const file = this.shelfFile(name);
     if (!isPdfBytes(file.bytes)) throw new WebError(404, "shelf_file_not_found");
     return file;
+  }
+
+  /**
+   * A shelf video for the page's `<video>`: shelfFile's checks and a video
+   * extension (shelfVideoType), the same 404 otherwise. The file stays open
+   * for the route to read the range it is asked for; it closes it.
+   */
+  shelfVideo(name: string): { file: ShelfFile; type: string } {
+    const type = shelfVideoType(name);
+    const file = type && this.options.workspaceDir ? openShelfFile(this.options.workspaceDir, name) : undefined;
+    if (!type || !file) throw new WebError(404, "shelf_file_not_found");
+    return { file, type };
   }
 
   /**

@@ -15,6 +15,7 @@ import { Thinking } from "./tool-calls.js";
 import { cn } from "@/lib/utils";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { framesPdf, pdfFrameSrc } from "./pdf-frame.js";
+import { isVideoName, VideoPlayer } from "./video-player.js";
 
 type SentPictures = ReadonlyArray<SentPicture | undefined>;
 
@@ -107,8 +108,12 @@ export function FileCard({ name, size, url, pdfUrl }: { name: string; size?: str
  * `pdfUrl`, or where a PDF is not framed (framesPdf: a touch screen, or the
  * browser's viewer off), it opens in a new tab from a `blob:` URL of the
  * bytes, as the Shelf's pane does there.
+ *
+ * A video with `videoUrl` (a route that serves it in ranges) plays in that
+ * overlay in the browser's own player; one the browser cannot show says
+ * there is no preview, beside Download. Without `videoUrl` it is downloaded.
  */
-export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void, pdfUrl?: string) {
+export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void, pdfUrl?: string, videoUrl?: string) {
   const [preview, setPreview] = useState<FilePreviewState | null>(null);
   const [failed, setFailed] = useState(false);
   // Which opening a read belongs to: one that answers after its preview was closed does not open it again.
@@ -125,9 +130,10 @@ export function useFileOpener(name: string, url: string | undefined, onPreviewCl
       setFailed(false);
     } catch { setFailed(true); }
   };
-  const kind = previewKind(name);
+  const kind = previewKind(name) ?? (videoUrl && isVideoName(name) ? "video" : undefined);
   const open = async () => {
     if (!kind) { await download(); return; }
+    if (kind === "video" && videoUrl) { opening.current++; setPreview({ kind, video: videoUrl }); return; }
     if (kind === "pdf" && pdfUrl && framesPdf()) {
       const mine = ++opening.current;
       setPreview({ kind });
@@ -163,7 +169,9 @@ export function useFileOpener(name: string, url: string | undefined, onPreviewCl
     if (opening.current === mine) setPreview(next);
   };
   const closePreview = () => { opening.current++; setPreview(null); onPreviewClosed?.(); };
-  const overlay = <FilePreview name={name} preview={preview} onClose={closePreview} onDownload={(blob) => void download(blob)} />;
+  // A video the player gave up on: only if it is still the one open.
+  const videoFailed = () => setPreview((shown) => shown?.kind === "video" ? { kind: "video", noPreview: true } : shown);
+  const overlay = <FilePreview name={name} preview={preview} onClose={closePreview} onDownload={(blob) => void download(blob)} onVideoFailed={videoFailed} />;
   /** Closes the preview without telling `onPreviewClosed` (the address already moved on). */
   const dismiss = () => { opening.current++; setPreview(null); };
   return { kind, failed, setFailed, open, download, overlay, read, dismiss };
@@ -184,9 +192,11 @@ export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: s
 }
 
 interface FilePreviewState {
-  kind: "markdown" | "text" | "pdf"; blob?: Blob; text?: string; truncated?: boolean; failed?: boolean;
-  /** A PDF: the PDF route's address for the frame, once it said there is one; `noPreview` when it is not a PDF. */
+  kind: "markdown" | "text" | "pdf" | "video"; blob?: Blob; text?: string; truncated?: boolean; failed?: boolean;
+  /** A PDF: the PDF route's address for the frame, once it said there is one; `noPreview` when it is not a PDF (or a video the browser cannot show). */
   frame?: string; noPreview?: boolean;
+  /** A video: the route it plays from. */
+  video?: string;
 }
 
 /**
@@ -222,7 +232,8 @@ function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
  * no browser shows a PDF in a sandboxed frame; the response's CSP sandboxes
  * it where the viewer allows, src/web/api/shelf.ts shelfPdfCsp).
  */
-function FilePreview({ name, preview, onClose, onDownload }: { name: string; preview: FilePreviewState | null; onClose: () => void; onDownload: (blob?: Blob) => void }) {
+function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
+  { name: string; preview: FilePreviewState | null; onClose: () => void; onDownload: (blob?: Blob) => void; onVideoFailed: () => void }) {
   const open = preview !== null;
   const motion = useMountedFor(open, 180);
   const last = useRef<FilePreviewState | null>(null);
@@ -233,6 +244,8 @@ function FilePreview({ name, preview, onClose, onDownload }: { name: string; pre
   const pdf = shown?.kind === "pdf";
   const body = shown?.failed ? <p className="m-0 p-4 text-[13px] text-destructive">{i18n.t("chat:file.failed")}</p>
     : shown?.noPreview ? <p className="m-0 p-4 text-[13px] text-muted-foreground" data-preview-none="">{i18n.t("chat:file.noPreview")}</p>
+    : shown?.video ? <div className="grid size-full place-items-center bg-black"><VideoPlayer src={shown.video} title={name} onFailed={onVideoFailed} data-preview-video=""
+      className="max-h-[calc(88vh-3rem)] max-w-full" /></div>
     : pdf && shown.frame ? <iframe src={shown.frame} title={name} referrerPolicy="no-referrer" data-preview-pdf="" className="block size-full border-0 bg-muted/30" />
     : pdf || shown?.text === undefined ? <p className="m-0 p-4 text-[13px] text-muted-foreground">{i18n.t("chat:file.loading")}</p>
     : shown.kind === "markdown" ? <div className="markdown px-6 py-5 max-phone:px-4" data-preview-markdown=""><Text>{shown.text}</Text></div>
@@ -252,7 +265,7 @@ function FilePreview({ name, preview, onClose, onDownload }: { name: string; pre
           className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button></div>
       {shown?.truncated && <p className="m-0 shrink-0 border-b bg-muted/40 px-4 py-1.5 text-[12px] text-muted-foreground" data-preview-truncated="">
         {i18n.t("chat:file.truncated", { shown: formatSize(PREVIEW_LIMIT), size: formatSize(shown.blob?.size ?? 0) })}</p>}
-      <div className={cn("min-h-24 flex-1", pdf && shown.frame ? "overflow-hidden" : "overflow-auto")}>{body}</div>
+      <div className={cn("min-h-24 flex-1", (pdf && shown.frame) || shown?.video ? "overflow-hidden" : "overflow-auto")}>{body}</div>
     </div>
   </div>;
 }

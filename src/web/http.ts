@@ -174,10 +174,15 @@ async function handle(front: FrontDoor, req: IncomingMessage, res: ServerRespons
   // served only when the bytes are a PDF, with shelfPdfCsp.
   const sessionPdfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/pdf\?[^#]*$/.test(req.url ?? "");
   const frame = shelfFrame || sessionPdfFrame;
-  const origin = checkRequest(req, front.port, api && !mediaRequest && !frame, front.externalOrigin);
+  // A shelf video, read by the page's <video> (which cannot send the header
+  // either, and asks in ranges): a same-origin video read only. Served only
+  // for a video name, as a video type with nosniff (api/shelf.ts shelfVideo).
+  const videoRequest = req.method === "GET" && req.headers["sec-fetch-dest"] === "video" && /^\/api\/v1\/shelf\/video\?[^#]*$/.test(req.url ?? "");
+  const origin = checkRequest(req, front.port, api && !mediaRequest && !frame && !videoRequest, front.externalOrigin);
   if (frame && (req.headers["sec-fetch-site"] !== "same-origin" || req.headers["sec-fetch-mode"] !== "navigate")) {
     throw new WebError(403, "same_origin_required");
   }
+  if (videoRequest && req.headers["sec-fetch-site"] !== "same-origin") throw new WebError(403, "same_origin_required");
   if (mediaRequest && (req.headers["sec-fetch-site"] !== "same-origin" || !["image", "empty", "audio"].includes(String(req.headers["sec-fetch-dest"] ?? "")))) {
     throw new WebError(403, "same_origin_required");
   }

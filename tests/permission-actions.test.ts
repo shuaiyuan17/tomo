@@ -391,7 +391,7 @@ describe("a group's memory write outside its folder", () => {
 
   function memoryTools(broker: Broker) {
     const store = new MemoryStore({ memoryDir: tree.mem, historyDir: join(tree.data, "memory-history") });
-    const list = buildMemoryTools({ store: () => store, access: () => GROUP_ACCESS, askOwner: askOwnerFor(broker, GROUP) }) as unknown as
+    const list = buildMemoryTools({ store: () => store, access: () => GROUP_ACCESS, askOwner: askOwnerFor(broker, GROUP) }) as
       Array<{ name: string; handler: (a: Record<string, unknown>, e: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> }>;
     return async (name: string, args: Record<string, unknown>) => {
       const r = await list.find((t) => t.name === name)!.handler(args, {});

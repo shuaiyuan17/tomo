@@ -33,7 +33,7 @@ function makeTool(store: SessionStore, sessionKey = SESSION_KEY, extra: Partial<
     recall: (opts) => store.recallTranscript(sessionKey, opts),
     now: () => NOW,
     ...extra,
-  }) as unknown as ToolHandle[];
+  }) as ToolHandle[];
   const found = tools.find((t) => t.name === "recall_conversation");
   if (!found) throw new Error("recall_conversation tool not found");
   return found;
@@ -366,7 +366,7 @@ describe("recall_conversation audience gate", () => {
       recall: (opts) => { searched++; return store.recallTranscript(SESSION_KEY, opts); },
       now: () => NOW,
       canSearch,
-    }) as unknown as ToolHandle[];
+    }) as ToolHandle[];
     const found = tools.find((t) => t.name === "recall_conversation");
     if (!found) throw new Error("recall_conversation tool not found");
     return Object.assign(found, { searchCount: () => searched }) as ToolHandle & { searchCount(): number };

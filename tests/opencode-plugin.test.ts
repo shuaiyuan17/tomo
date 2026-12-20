@@ -84,6 +84,9 @@ const call = (tool: string, input: unknown, over: Record<string, unknown> = {}) 
 const gate = (event: Record<string, unknown>) => harness.fire("tool execute.before", event);
 const gates = (...list: NamedGate[]) => { binding.set.gates = () => list; };
 
+/** A tool as the context hook hands it to the model: its JSON schema under `input`. */
+type ModelTool = { description: string; input: { required?: string[]; properties: Record<string, unknown> } };
+
 describe("setup", () => {
   it("puts the gate in place before anything else, and registers exactly the hooks it documents", () => {
     expect(harness.order).toEqual([
@@ -613,7 +616,7 @@ describe("the context hook", () => {
   });
 
   it("describes the session's own tools from the binding, not from the catalog", async () => {
-    const tools = (await harness.fire("session context", context())).tools as Record<string, { description: string; input: any }>;
+    const tools = (await harness.fire("session context", context())).tools as Record<string, ModelTool>;
     expect(tools["tomo-internal_todo_add"]!.description).toBe("Add a todo (owner).");
     expect(tools["tomo-internal_todo_add"]!.input.required).toEqual(["title"]);
   });
@@ -625,14 +628,14 @@ describe("the context hook", () => {
     const stable = defineTool("todo_add", "Add a todo (stable).", shape, async () => ({ content: [{ type: "text", text: "ok" }] }));
     binding.set.hostTools = () => [stable];
     const fresh = z.toJSONSchema(z.object({ title: z.string(), priority: z.number().default(3) }), { io: "input", unrepresentable: "any" });
-    const first = (await harness.fire("session context", context())).tools as Record<string, { input: any }>;
+    const first = (await harness.fire("session context", context())).tools as Record<string, ModelTool>;
     const afterFirst = reads;
     expect(afterFirst).toBeGreaterThan(0);
     expect(first["tomo-internal_todo_add"]!.input).toEqual(fresh);
     // What OpenCode does with its copy does not reach the next call's.
-    first["tomo-internal_todo_add"]!.input.required.push("priority");
+    first["tomo-internal_todo_add"]!.input.required!.push("priority");
     for (let i = 0; i < 3; i++) {
-      const next = (await harness.fire("session context", context())).tools as Record<string, { input: any }>;
+      const next = (await harness.fire("session context", context())).tools as Record<string, ModelTool>;
       expect(next["tomo-internal_todo_add"]!.input).toEqual(fresh);
     }
     expect(reads).toBe(afterFirst);
@@ -647,7 +650,7 @@ describe("the context hook", () => {
   });
 
   it("takes `timeout` and `background` out of what the model is told about `shell`, and nothing out of another tool", async () => {
-    const tools = (await harness.fire("session context", context())).tools as Record<string, { description: string; input: any }>;
+    const tools = (await harness.fire("session context", context())).tools as Record<string, ModelTool>;
     expect(Object.keys(tools.shell!.input.properties)).toEqual(["command"]);
     expect(tools.shell!.description).toMatch(/^shell tool In this session a command always runs in the foreground/);
     expect(Object.keys(tools.read!.input.properties)).toEqual(["command", "timeout", "background"]);

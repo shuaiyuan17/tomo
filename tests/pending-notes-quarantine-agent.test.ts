@@ -7,7 +7,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, mockConfig, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, mockConfig, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
 
@@ -123,7 +123,7 @@ describe("Tomo's database at start", () => {
     const agent = await boot();
     expect(existsSync(notesFile())).toBe(false);
     expect(readdirSync(mockConfig.sessionsDir).some((f) => f.startsWith("_pending_notes.json.migrated-"))).toBe(true);
-    expect((agent as unknown as { pendingNotesQueue: { peekNotes(k: string): string[] } }).pendingNotesQueue.peekNotes("imessage:700")).toEqual(["carried over from the file"]);
+    expect(peekPendingNotes(agent, "imessage:700")).toEqual(["carried over from the file"]);
     await agent.stop();
   });
 });

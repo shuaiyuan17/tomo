@@ -159,7 +159,7 @@ const profileProblems: string[] = [];
 function normalizeCommand(command: string, where: string): string {
   const m = WRAPPED.exec(command);
   if (!m) return unroot(command);
-  const [, fullPrefix, quotedProfile, rest] = m as unknown as [string, string, string, string];
+  const [, fullPrefix, quotedProfile, rest] = m;
   const ownTemp = OWN_TEMP_ENV.exec(fullPrefix)?.[0] ?? "";
   const envPrefix = fullPrefix.slice(0, fullPrefix.length - ownTemp.length);
   const profile = normalizeProfile(quotedProfile.split("'\\''").join("'"));

@@ -3,7 +3,7 @@
 // environment) can use the same definitions as the daemon.
 
 /** Subdir for DM-only memories. Files here are filtered out of MEMORY.md for
- *  group sessions and blocked by a PreToolUse hook (see sdk-options.ts). */
+ *  group sessions and blocked by a PreToolUse hook (private-memory-guard.ts). */
 export const PRIVATE_MEMORY_SUBDIR = "private";
 
 /** Matches markdown links pointing into the private subdir, with or without a

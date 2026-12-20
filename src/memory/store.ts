@@ -46,7 +46,7 @@ export class MemoryToolError extends Error {
 
 /**
  * What the turn in flight may do. Resolved per call by the caller (see
- * internal-server.ts): a dm: session's audience changes turn to turn.
+ * mcp/internal-server.ts): a dm: session's audience changes turn to turn.
  */
 export interface MemoryAccess {
   /** memory/private/ is closed: a group session, a summoned or mixed turn, a group-scoped task. */
@@ -130,7 +130,7 @@ export const HIDDEN_MEMORY_REFUSAL =
   "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.";
 export const OTHER_GROUP_REFUSAL =
   "That folder holds what another group chat saved; it is not available on this turn.";
-/** After an owner's write that put something new where group chats can read it (§8.2 of the design). */
+/** After an owner's write that put something new where group chats can read it. */
 export function sharedReminder(rel: string): string {
   return isCoreMemoryPath(rel)
     ? `${rel} is shared: group chats have it in every prompt. If what you added is private (see Layout), put it in private/MEMORY.md instead.`
@@ -163,7 +163,7 @@ function addsLines(before: string, after: string): boolean {
   return addedLines(before, after).length > 0;
 }
 
-/** A core's fact line with its source: `- YYYY-MM-DD [said|inferred|from:<source>] …` (§6.1 of the memory design). */
+/** A core's fact line with its source: `- YYYY-MM-DD [said|inferred|from:<source>] …`. */
 const PROVENANCE_LINE_RE = /^[-*]\s+\d{4}-\d{2}-\d{2}\s+\[(?:said|inferred|from:[^\]\s][^\]]*)\]\s+\S/;
 
 /**
@@ -317,7 +317,7 @@ export class MemoryStore {
       if (access.subsession !== undefined && (!isInsideMemoryFolder(rel, SUBSESSION_WRITE_FOLDER) || isCoreMemoryPath(rel))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
       if (isCoreMemoryPath(rel) && !access.canWriteCore) throw new MemoryToolError(CORE_WRITE_REFUSAL);
       if (access.privateBarred) {
-        // Unreachable today (refused above); kept as the fail-closed guard and for narrowing.
+        // Unreachable (refused above): the fail-closed guard, and narrowing.
         if (access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
         if (!isInsideMemoryFolder(rel, access.groupDir) && !access.outsideGroupAllowed) throw new MemoryToolError(groupWriteRefusal(access.groupDir), "outside_group");
       }
@@ -498,10 +498,10 @@ export class MemoryStore {
    */
   private provenanceNote(rel: string, before: string | null, after: string): string | undefined {
     if (!isCoreMemoryPath(rel)) return undefined;
-    // Each added occurrence by where it is: a subject under `## Don't keep` is a few
-    // neutral words, not a fact, so no source is asked of it; the same words
-    // added under another heading are a fact like any other.
-    // Compared as the check reads them, so a fact uncovered by removing the comment around it is a fact added.
+    // Each added occurrence by where it is: a subject under `## Don't keep` is
+    // a few neutral words, not a fact, so no source is asked of it; the same
+    // words under another heading are a fact. Compared as the check reads
+    // them, so a fact uncovered by removing the comment around it is added.
     const had = new Map<string, number>();
     for (const t of factView(before ?? "")) if (t) had.set(t, (had.get(t) ?? 0) + 1);
     let inDontKeep = false;
@@ -811,9 +811,9 @@ export class MemoryStore {
       if ((err as NodeJS.ErrnoException).code === "EEXIST") throw exists;
       throw err;
     }
-    // Unlink the source only while it is still the file just linked: one an
-    // editor saved over it meanwhile stays, and the new name is taken back.
-    // The bytes linked must be the ones checked above (an editor may have saved over the source).
+    // Unlink the source only while it is still the file just linked, with the
+    // bytes checked above: one an editor saved over it meanwhile stays, and
+    // the new name is taken back.
     const src = lstatSync(a.abs);
     const dst = lstatSync(b.abs);
     if (src.ino !== dst.ino || src.dev !== dst.dev || memoryVersion(readFileSync(b.abs)) !== cur.version) {

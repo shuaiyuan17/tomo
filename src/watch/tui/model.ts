@@ -4,7 +4,7 @@ import type { TurnSource, WatchEvent, WatchIssue, WatchSnapshot } from "../proto
 
 /**
  * Pure state logic for the `tomo watch` TUI: fold snapshot + live events into
- * a renderable state. No Ink imports — fully unit-testable.
+ * a renderable state. No Ink imports, so it is unit-testable.
  */
 
 export type FeedKind =
@@ -24,7 +24,7 @@ export interface FeedItem {
   kind: FeedKind;
   /** Main line content (already includes sender labels etc.). */
   text: string;
-  /** Dim suffix — durations, cost, channel. */
+  /** Dim suffix: durations, cost, channel. */
   meta?: string;
   sessionKey?: string;
   /** For tool/cron items that resolve later. */
@@ -46,10 +46,10 @@ export interface WatchState {
   conn: WatchConnectionState;
   snapshot: WatchSnapshot | null;
   feed: FeedItem[];
-  /** In-flight turns by session key — sessions run turns concurrently. */
+  /** In-flight turns by session key; sessions run turns concurrently. */
   inFlight: Record<string, InFlightTurn>;
-  /** turn.stats arrives BEFORE turn.end (stats are recorded when the SDK
-   *  query resolves, the turn ends after delivery) — stash per session until
+  /** turn.stats arrives before turn.end (stats are recorded when the SDK
+   *  query resolves, the turn ends after delivery): stashed per session until
    *  the turn.end feed row exists to attach them to. */
   pendingStats: Record<string, { costUsd: number; contextUsed: number; contextMax: number }>;
   contextUsed: number;
@@ -123,8 +123,8 @@ function statsMeta(stats: { costUsd: number; contextUsed: number; contextMax: nu
   return ` · $${stats.costUsd.toFixed(4)}${pct}`;
 }
 
-// Truncated, never rounded, like format.ts: rounding showed 90s as "2m30s"
-// and 59.99s as "60.0s".
+// Truncated, never rounded, like format.ts: rounding would show 90s as
+// "2m30s" and 59.99s as "60.0s".
 function fmtDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   if (ms < 60_000) return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
@@ -133,7 +133,7 @@ function fmtDuration(ms: number): string {
 
 /**
  * Fold one live event into the state. `backfill` marks snapshot-replay
- * events whose costs/turn counts are already inside the snapshot totals —
+ * events whose costs and turn counts are already inside the snapshot totals:
  * they build feed items but must not double-count vitals.
  */
 export function applyEvent(state: WatchState, event: WatchEvent, backfill = false): WatchState {
@@ -217,12 +217,12 @@ export function applyEvent(state: WatchState, event: WatchEvent, backfill = fals
         contextMax: event.contextMax,
         costTodayUsd: backfill ? state.costTodayUsd : state.costTodayUsd + event.costUsd,
       };
-      // Stats normally precede this turn's turn.end — while a turn is in
-      // flight for this session, ALWAYS stash for the row it will create.
-      // Scanning the feed here instead would annotate an older same-session
-      // row (e.g. a prior turn that failed before its stats fired). Only
-      // when nothing is in flight (replayed history with a different
-      // interleaving) is annotating an existing row safe.
+      // Stats normally precede this turn's turn.end: while a turn is in
+      // flight for this session, always stash for the row it will create.
+      // Scanning the feed instead would annotate an older same-session row
+      // (a prior turn that failed before its stats fired). Only when nothing
+      // is in flight (replayed history with a different interleaving) is
+      // annotating an existing row safe.
       if (!withVitals.inFlight[event.sessionKey]) {
         for (let i = withVitals.feed.length - 1; i >= 0; i--) {
           const item = withVitals.feed[i];

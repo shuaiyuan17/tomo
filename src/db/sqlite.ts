@@ -35,7 +35,7 @@ let cached: SqliteModule | null = null;
  * that touches the database, so left alone the warning lands in the daemon log
  * on every start and on stderr of commands whose output people read. Only that
  * one warning is swallowed, and only while the module loads; every other
- * warning goes through as before.
+ * warning goes through.
  */
 export function loadNodeSqlite(): SqliteModule {
   if (cached) return cached;

@@ -14,7 +14,7 @@ import { errorMessage } from "../error-text.js";
 /**
  * Usage ledger: one NDJSON line per SDK result, appended to
  * `<dir>/YYYY-MM.ndjson` (local month of the result). Append-only and never
- * rotated — the Study Cost page reads it as its history, so unlike the
+ * rotated: the Study Cost page reads it as its history, so unlike the
  * optional, size-rotated activity log it is always on and kept forever.
  *
  * Bookkeeping only: a failed write is a warn, never a failed turn.
@@ -31,14 +31,14 @@ export const USAGE_LEDGER_VERSION = 1;
  *  - `owner` / `group`: a message in the owner's DM (web, watch chat
  *    included) / in a group chat;
  *  - `cron`: a scheduled job (`jobId`, `jobName` set);
- *  - `system`: harness-made cron-path turns with no job — LCM rollups,
- *    context nudges, undelivered-reply restates;
+ *  - `system`: harness-made cron-path turns with no job (LCM rollups,
+ *    context nudges, undelivered-reply restates);
  *  - `delegate`: `send_message(mode: "delegate")` from another session;
  *  - `heartbeat` / `restart`: continuity turns;
  *  - `background`: a turn the CLI started itself (a background task's report);
  *  - `task`: a sub-session's own turn (`task:<id>` key; `taskId` set), its
  *    forced-compaction summary call included;
- *  - `task-relay`: a turn the OWNING session runs for its tasks (a task's
+ *  - `task-relay`: a turn the owning session runs for its tasks (a task's
  *    report, what a task handed it for the owner, the mirror of an exchange).
  *    `taskId` is set when one task caused it; a wake that carries several
  *    tasks' news at once has none.
@@ -100,7 +100,7 @@ export interface UsageLedgerRow {
   numTurns?: number;
   /**
    * First result after a resume with no usable baseline: `costUsd` is 0 and
-   * `tokens` are the main loop's only — an undercount, not a measurement.
+   * `tokens` are the main loop's only, an undercount, not a measurement.
    */
   noBaseline?: true;
   /**
@@ -116,16 +116,16 @@ export interface UsageLedgerRow {
    */
   tools?: number;
   /**
-   * Rebuilt from the activity log (`tomo usage backfill`, 0.17 and older), not written when
-   * the result arrived: cost, timings and attribution only — `tokens` are
-   * zeros (the activity log never had them) and there is no `models` or
-   * `snapshot`.
+   * Rebuilt from the activity log (`tomo usage backfill`, 0.17 and older), not
+   * written when the result arrived: cost, timings and attribution only.
+   * `tokens` are zeros (the activity log never had them) and there is no
+   * `models` or `snapshot`.
    */
   backfilled?: true;
   /**
-   * Before the fix of #389 (2026-09-23): a resumed session's first turn was
-   * charged the session's whole history, so `costUsd` is too high. Kept, shown
-   * marked, and left out of every comparison.
+   * A row from versions that charged a resumed session's first turn with the
+   * session's whole history, so `costUsd` is too high. Kept, shown marked, and
+   * left out of every comparison.
    */
   overcounted?: true;
   /**
@@ -146,7 +146,7 @@ export interface UsageLedgerRow {
   runtime?: "opencode";
   /**
    * The SDK's cumulative counters at the end of this turn (totals and per
-   * model): THE baseline a resume of `sdkSessionId` starts from (see
+   * model): the baseline a resume of `sdkSessionId` starts from (see
    * UsageLedger.lastSnapshot). Absent when they cannot be trusted as one (the
    * totals just reset, or the result carried none), which sends that resume
    * down the no-baseline path.
@@ -156,8 +156,8 @@ export interface UsageLedgerRow {
 
 /**
  * The ledger row of a forced compaction's summary call: a separate CLI,
- * outside LiveSession's recorder, charged to the session it compacted — to a
- * task's own turns (`task`) when that session is a sub-session — and split
+ * outside LiveSession's recorder, charged to the session it compacted (to a
+ * task's own turns, `task`, when that session is a sub-session) and split
  * per model like any other row, so "By model" is not left with an unsplit
  * remainder.
  */
@@ -202,7 +202,7 @@ export const TRIGGER_MAX_CHARS = 80;
  * DMs included, in one file.
  */
 export function triggerSnippet(prompt: string): string | undefined {
-  // Scrubbed BEFORE clipping: a credential cut in half at the 80th character
+  // Scrubbed before clipping: a credential cut in half at the 80th character
   // no longer has the shape the scrubber recognises.
   const text = scrubSecretValues((parseTomoEvent(prompt)?.body ?? prompt).replace(/\s+/g, " ").trim());
   if (!text) return undefined;
@@ -336,7 +336,7 @@ export class UsageLedger {
    * the no-baseline path). `undefined`: the ledger has no row for it within
    * the look-back (the caller may fall back to the registry's copy).
    *
-   * A torn or corrupt line — a crash mid-append — is skipped, so the lookup
+   * A torn or corrupt line (a crash mid-append) is skipped, so the lookup
    * falls back to the row before it. Rows that never landed are not here, so
    * a failed append leaves the baseline where it was and the next row
    * carries that turn. Call after `idle()` so rows still queued count.
@@ -403,7 +403,7 @@ export class UsageLedger {
   }
 }
 
-/** `<usage dir>/backfill.ndjson`: history from before the ledger, rebuilt by 0.17 and older (`tomo usage backfill`). Only read now. */
+/** `<usage dir>/backfill.ndjson`: history from before the ledger, rebuilt by 0.17 and older (`tomo usage backfill`). Read only; nothing writes it. */
 export const BACKFILL_FILE = "backfill.ndjson";
 
 /** `<usage dir>/ledger-started.json`: `{ v: 1, startedAt: <ms epoch> }`, written once ever. */
@@ -411,8 +411,8 @@ export const LEDGER_STARTED_FILE = "ledger-started.json";
 
 /**
  * Write the start marker unless it exists (O_EXCL: the first writer wins,
- * an existing marker is never moved). A ledger that already has rows — it
- * ran before the marker existed — is dated by its earliest row instead.
+ * an existing marker is never moved). A ledger that already has rows (it
+ * ran before the marker existed) is dated by its earliest row instead.
  * Returns the marker's time.
  */
 export function writeLedgerStarted(dir: string, now: number): number {
@@ -431,7 +431,7 @@ export function writeLedgerStarted(dir: string, now: number): number {
   } catch { /* no directory yet */ }
   mkdirSync(dir, { recursive: true, mode: LEDGER_DIR_MODE });
   // Whole or absent: written and synced under a temporary name, then linked
-  // into place — link(2) fails if the marker exists, so the first writer wins.
+  // into place; link(2) fails if the marker exists, so the first writer wins.
   const marker = join(dir, LEDGER_STARTED_FILE);
   const tmp = `${marker}.${process.pid}.tmp`;
   const fd = openSync(tmp, "w", LEDGER_FILE_MODE);

@@ -1,14 +1,13 @@
-// Edits made outside the memory tools (§7 of the memory-loop design): a
-// file under memory/ changed by hand or by a script, which the ledger never
-// sees. Once a night, before the check builds its input (memory/verify.ts),
-// every memory file's version on disk is compared with the version the last
-// scan saw, carried forward through the ledger's writes since (a write, an
-// append, a move, a delete made by the memory tools explains its change). A
-// file whose version is not accounted for gets one ledger row with origin
-// `outside`: created, changed or deleted, its versions before and after, and
-// NO text (the content before an outside edit is kept nowhere, and the
-// design records these rows without a diff). Such a row is `not-checked`:
-// the nightly check does not judge it; status counts it.
+// Edits made outside the memory tools: a file under memory/ changed by hand
+// or by a script, which the ledger never sees. Once a night, before the check
+// builds its input (memory/verify.ts), every memory file's version on disk is
+// compared with the version the last scan saw, carried forward through the
+// ledger's writes since (a write, an append, a move, a delete made by the
+// memory tools explains its change). A file whose version is not accounted
+// for gets one ledger row with origin `outside`: created, changed or deleted,
+// its versions before and after, and no text (the content before an outside
+// edit is kept nowhere). Such a row is `not-checked`: the nightly check does
+// not judge it; status counts it.
 //
 // Not a file watcher: one scan a night, its own walk of the folder (no
 // links followed, no people registry, no attachments, no hidden names),
@@ -33,16 +32,15 @@
 // ledger rows included. An `outside` row carries the time the scan found the
 // edit, not the time of the edit (which is not known).
 //
-// FIRST RUN: with no baseline yet (memory_outside_scan without a complete
-// scan: a new install, or one upgraded to this version) the scan only
-// records what it sees. An existing install's files are never reported as
-// outside edits all at once.
+// With no baseline yet (memory_outside_scan without a complete scan) the scan
+// only records what it sees, so an existing install's files are never
+// reported as outside edits all at once.
 //
-// KNOWN LIMIT: a file present but unreadable (version unknown), deleted by
+// Known limit: a file present but unreadable (version unknown), deleted by
 // hand and then made again by a memory tool before the next scan, is not
 // reported: nothing is known to compare the tool's before-state with.
 //
-// PRIVATE: paths and versions only, in tomo.db; the log gets counts.
+// Private: paths and versions only, in tomo.db; the log gets counts.
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { TomoDb } from "../db/index.js";
@@ -210,7 +208,6 @@ export function memoryFileKey(path: string): string {
   return foldPath(path);
 }
 
-/** One edit made outside the memory tools. */
 export interface OutsideEdit {
   path: string;
   kind: "created" | "changed" | "deleted";
@@ -228,7 +225,7 @@ export interface OutsidePlan {
   ledgerId: number;
 }
 
-/** Does the database have this stage's tables (migration 8)? */
+/** Does the database have the scan's tables (migration 8)? */
 export function hasOutsideSchema(db: TomoDb): boolean {
   return Number(db.get<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('memory_file_versions', 'memory_outside_scan', 'memory_rechecks')")?.n ?? 0) === 3;
 }
@@ -315,9 +312,9 @@ export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | un
       // Before the baseline, only what a tool wrote during this scan matters (below).
       if (!state && !late) continue;
       // The snapshot of a complete scan holds every covered file: a key it
-      // lacks (and no write since) was absent.
-      // A move's destination too: the move never overwrites, so a file known
-      // there was removed by something else first.
+      // lacks (and no write since) was absent. A move's destination is
+      // checked too: the move never overwrites, so a file known there was
+      // removed by something else first.
       if (state && tool && !underOpaque(key)) between(side.path, known?.version ?? null, side.before);
       expected.set(key, { path: side.path, version: side.after });
       if (late) inFlight.add(key);

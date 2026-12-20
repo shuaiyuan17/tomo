@@ -1,16 +1,16 @@
 // The memory write ledger: one row in tomo.db (`memory_writes`) per write the
-// memory tools made. Stage 1 of the memory-loop design (§3): the record the
-// nightly check and `tomo memory status` read. The Markdown files stay the
+// memory tools made: the record the nightly check and `tomo memory status`
+// read. The Markdown files stay the
 // only truth: deleting the ledger loses no memory.
 //
-// PRIVATE. A row holds the lines a write removed and added, private memory
+// Private: a row holds the lines a write removed and added, private memory
 // included. It lives in tomo.db under data/, which no group turn can reach
 // (file tools, the Bash sandbox), nothing under src/web reads it (the web's
 // Memory page gets only line numbers, times and kinds of turn for public
 // files, through memory/public-marks.ts), and it enters no prompt
 // (tests/memory-ledger-privacy.test.ts holds that).
 //
-// A LEDGER FAILURE NEVER FAILS THE WRITE. The memory write has landed by the
+// A ledger failure never fails the write: the memory write has landed by the
 // time the row is recorded; a row that cannot be written is logged and
 // counted in a small append-only file beside the database (the database may
 // be what failed), so `tomo memory status` can say how many writes the
@@ -26,7 +26,7 @@ import { MEMORY_HISTORY_DAYS } from "./history.js";
 /** The write tools, by the operation the store ran. */
 export type MemoryWriteTool = "write" | "str_replace" | "append" | "move" | "delete";
 
-/** Where a row stands with the nightly check (stage 2). `not-checked`: journal/ paths, and rows the check gave up on (too old, or no full verdict after its attempts). */
+/** Where a row stands with the nightly check. `not-checked`: journal/ paths, and rows the check gave up on (too old, or no full verdict after its attempts). */
 export type MemoryWriteVerified = "unverified" | "verified" | "not-checked";
 
 /** Each of `removed` and `added` is kept up to this many bytes (UTF-8). */

@@ -2,7 +2,7 @@
 // Memory; docs/permissions-and-privacy.md): which lines of a public file were
 // changed lately and by what kind of turn, which findings of the nightly check
 // point at a public file (lens, verdict, status, time, which lines), and
-// counts over public files. The ONLY way src/web reaches memory_writes,
+// counts over public files. The only way src/web reaches memory_writes,
 // memory_checks and memory_runs (tests/memory-ledger-privacy.test.ts).
 //
 // What never leaves this module: any text the tables hold (a write's removed

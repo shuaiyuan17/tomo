@@ -22,7 +22,7 @@ export interface MetricsExporterOptions {
   /** Own registry per instance so tests never share prom-client global state. */
   registry?: Registry;
   /** Point-in-time state read at scrape time (same sources as the watch
-   *  snapshot) — for things that aren't events, like upcoming cron runs. */
+   *  snapshot), for things that are not events, like upcoming cron runs. */
   collectors?: {
     cronJobs?: () => CronJob[];
     nextHeartbeatAt?: () => number | null;
@@ -179,19 +179,15 @@ export class MetricsExporter {
       labelNames: ["level"],
       registers,
     });
-    // Outgoing blocks in which the MODEL wrote a line shaped like one of the
-    // harness's inbound markers. The message still ships (marked, not
-    // truncated) — this counter is how often the guard fires. See
-    // src/agent/inbound-markers.ts.
+    // Outgoing blocks in which the model wrote a line shaped like one of the
+    // harness's inbound markers (src/agent/inbound-markers.ts): how often the
+    // guard fires.
     //
-    // SHAPE ONLY, NEVER THE SESSION KEY. prom-client retains every label
-    // combination for the lifetime of the daemon, and session keys are
-    // open-ended (`telegram:<chatId>` for any chat that ever talks to Tomo),
-    // so a `session` label would grow the series set without bound over a
-    // long-running process. `shape` has four values, forever. Session
-    // attribution is still there where it costs nothing and is actually
-    // useful for debugging one incident: the warn log line and the
-    // `fabricated-marker` watch event both carry it.
+    // Labelled by shape only, never by session key: prom-client retains every
+    // label combination for the daemon's lifetime, and session keys are
+    // open-ended, so a `session` label would grow the series set without
+    // bound. `shape` is the closed FabricatedMarkerShape set. The warn log
+    // line and the `fabricated-marker` watch event carry the session.
     this.fabricatedMarkers = new Counter({
       name: "tomo_fabricated_markers_total",
       help: "Fabricated inbound markers detected in outgoing assistant text, by marker shape.",
@@ -209,8 +205,8 @@ export class MetricsExporter {
     });
   }
 
-  /** Resolves once the HTTP listener is up (or errored — never rejects; a
-   *  taken port degrades to a warning, the bus subscription still counts). */
+  /** Resolves once the HTTP listener is up or has failed; never rejects. A
+   *  taken port degrades to a warning, and the bus subscription still counts. */
   start(port = DEFAULT_METRICS_PORT): Promise<void> {
     collectDefaultMetrics({ register: this.registry });
     this.buildInfo.set(

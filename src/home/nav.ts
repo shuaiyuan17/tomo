@@ -11,10 +11,11 @@ import type { HomeScene } from "./scene.js";
  * - the floor is a grid of NAV_CELL squares over the room (x right, z toward
  *   the viewer, as in the scene);
  * - an obstacle is a solid leaf (a shape; pictures, signs and windows are
- *   flat panels) whose world box reaches above NAV_STEP and starts below
- *   the walker's head room (NAV_HEADROOM for Tomo's size): rugs and a pet bed can be walked on, a wall shelf or a
- *   window sill is overhead, a desk top blocks (nobody walks under it). Its
- *   footprint is its box seen from above, so round parts count as squares;
+ *   flat panels) whose world box reaches above NAV_STEP and starts below the
+ *   walker's head room (NAV_HEADROOM for Tomo's size): rugs and a pet bed can
+ *   be walked on, a wall shelf or a window sill is overhead, a desk top blocks
+ *   (nobody walks under it). Its footprint is its box seen from above, so
+ *   round parts count as squares;
  * - a cell is blocked when any part of it is nearer than the walker's
  *   radius to an obstacle's footprint or to a wall (the open front of the
  *   room counts as a wall too), so everywhere on a free cell keeps the
@@ -52,9 +53,10 @@ export const NAV_WALKER: WalkerSize = { radius: NAV_RADIUS, headroom: NAV_HEADRO
 /**
  * A pet (the starter's cat is 0.34 m wide and 0.42 m to its ears, a tiny
  * crab smaller): it walks under a desk or a stool's seat, and through a
- * 0.4 m door under a 0.4 m lintel, such as the starter cat hut's.
+ * 0.4 m door under a 0.4 m lintel, such as the starter cat hut's. This is
+ * smaller than the cat itself, so it fits the hut door; its ears clip the
+ * lintel.
  */
-// Known limitation: smaller than the cat itself (half-width 0.17 m, ears 0.42 m), so it fits the hut door; its ears clip the 0.4 m lintel.
 export const NAV_PET: WalkerSize = { radius: 0.1, headroom: 0.35 };
 /** The longest hop (horizontal) between a perch and the floor. */
 export const NAV_MAX_HOP = 1.2;
@@ -68,7 +70,7 @@ export const NAV_APPROACH_SLACK = 0.3;
 export const NAV_HOP_COST = 1.5;
 /** An obstacle is what a perch is on when its top is within this of the perch's height (and its footprint holds it). */
 export const NAV_PERCH_TOLERANCE = 0.15;
-/** A hop rises this far above the perch; what starts higher than that is above it. */
+/** A hop rises this far above the perch; what starts higher than that plus the walker's head room is above it (clearHop). */
 export const NAV_HOP_ARC = 0.3;
 
 /** A point on the floor: [x, z]. */
@@ -236,10 +238,10 @@ function inRoom(grid: NavGrid, x: number, z: number): boolean {
 
 /**
  * Whether the straight hop between the perch `at` and a floor point crosses
- * no solid part that starts below its apex (NAV_HOP_ARC or the walker's
- * head room above the perch, whichever is more)
- * except what the perch is on: one whose footprint holds `at`
- * and whose top is within NAV_PERCH_TOLERANCE of its height. Both ends are
+ * no solid part that starts below its apex (NAV_HOP_ARC plus the walker's
+ * head room above the perch) except what the perch is on: one whose
+ * footprint holds `at` and whose top is within NAV_PERCH_TOLERANCE of its
+ * height. Both ends are
  * inside the room (the room is a rectangle), so the hop is too.
  */
 export function clearHop(grid: NavGrid, at: Vec3, point: FloorPoint): boolean {

@@ -79,12 +79,12 @@ export type WatchEvent =
   | { type: "read"; ts: number; sessionKey: string; uuids: string[]; requestIds: string[] }
   | { type: "turn.start"; ts: number; sessionKey: string; source: TurnSource; requestId?: string }
   | { type: "turn.end"; ts: number; sessionKey: string; source: TurnSource; ok: boolean; durationMs: number; requestId?: string; uncertain?: boolean }
-  /** Per-query stats from the SDK result (cost, context) — follows turn.end. */
+  /** Per-query stats from the SDK result (cost, context); follows turn.end. */
   | {
     type: "turn.stats"; ts: number; sessionKey: string; costUsd: number;
     contextUsed: number; contextMax: number;
     /** The SDK could not report usage this turn: `contextUsed` is a crude
-     *  approximation of the turn's OWN tokens over the last real window, so a
+     *  approximation of the turn's own tokens over the last real window, so a
      *  consumer must not present the ratio as the session's actual pressure. */
     contextEstimated?: boolean;
   }
@@ -95,19 +95,19 @@ export type WatchEvent =
   | { type: "heartbeat"; ts: number }
   /** `trigger`: "auto", the SDK compacted on its own (context near the window); "manual", a `/compact` asked for it. */
   | { type: "compact"; ts: number; sessionKey?: string; preTokens?: number; postTokens?: number; trigger?: "manual" | "auto" }
-  /** The session's live tasks after a change. REPLACE semantics, like the
-   *  SDK's `background_tasks_changed`. `ended` carries end reports for tasks
+  /** The session's live tasks after a change. Replaces the previous list,
+   *  like the SDK's `background_tasks_changed`. `ended` carries end reports for tasks
    *  that already left the set (the SDK does not order the two streams). */
   | { type: "tasks"; ts: number; sessionKey: string; tasks: WatchTask[]; ended?: { taskId: string; status: TaskEndStatus }[] }
   | { type: "issue"; ts: number; level: "warn" | "error"; msg: string }
   /** Something the SDK reported besides content: a retry, a rate-limit change,
    *  a refusal, tool progress, a typed error, the model, a suggestion, a stop. */
   | { type: "sdk"; ts: number; sessionKey?: string; signal: SdkSignal }
-  /** The MODEL wrote a line shaped like an inbound harness marker into its own
-   *  reply. The block still ships (marked, not truncated) — see
-   *  src/agent/inbound-markers.ts. `shape` is the closed union rather than
-   *  `string` so the compiler, not a comment, is what keeps the Prometheus
-   *  label set bounded (the exporter labels its counter with it). */
+  /** The model wrote a line shaped like an inbound harness marker into its own
+   *  reply. The block still ships, marked, not truncated (see
+   *  src/agent/inbound-markers.ts). `shape` is the closed union rather than
+   *  `string` so the compiler keeps the Prometheus label set bounded (the
+   *  exporter labels its counter with it). */
   | { type: "fabricated-marker"; ts: number; sessionKey?: string; shape: FabricatedMarkerShape; marker: string }
   /** One scored `recall_conversation` search ran. `matched` is how many
    *  messages passed the score filter (zero is what the exporter counts as
@@ -168,15 +168,15 @@ export type ClientFrame =
   /**
    * From `tomo lcm`, before it rewrites a session file: approve the rewrite
    * and mark a compact pending on the session behind this SDK session id, in
-   * one step — refused while it has background work (agent/compact-
-   * reservations.ts). The approval is not tied to this connection: only a
+   * one step; refused while it has background work
+   * (agent/compact-reservations.ts). The approval is not tied to this connection: only a
    * `compact-finish` (or the reservation's own timeout) resolves it.
    */
   | { kind: "compact-reserve"; sdkSessionId: string }
   /**
    * The rewrite is over (whatever its outcome); carries the approval from
-   * `compact-reserve`. Explicit on purpose — a dropped connection does not
-   * mean the rewrite stopped. Answered with a `send-result`.
+   * `compact-reserve`. Explicit, because a dropped connection does not mean
+   * the rewrite stopped. Answered with a `send-result`.
    */
   | { kind: "compact-finish"; sdkSessionId: string; reservation: CompactReservation };
 

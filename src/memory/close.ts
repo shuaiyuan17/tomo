@@ -1,49 +1,41 @@
-// Stage 3 of the memory loop (§5 and the end of §6 of the memory-loop
-// design): the nightly check's findings put in front of the one session
-// that can fix them, the owner's DM. Only with `memory.verify.act` on; with
-// it off (shadow, the default) nothing here is called and every prompt,
-// nudge, note and tool list is stage 2's (tests/memory-close-shadow.test.ts).
+// Closing the memory loop: the nightly check's findings put in front of the
+// one session that can fix them, the owner's DM. Only with `memory.verify.act`
+// on; with it off (shadow, the default) nothing here is called and every
+// prompt, nudge, note and tool list stays as it is without the loop
+// (tests/memory-close-shadow.test.ts).
 //
-// - The DAILY memory pass carries one fixed sentence with the number of open
+// - The daily memory pass carries one fixed sentence with the number of open
 //   findings (dailyFindingsSentence). The findings themselves come only from
-//   `memory_check_list` (mcp/memory-check-tools.ts, memoryCheckListAnswer and renderFindingsWithin), and
-//   each is closed with `memory_check_resolve`. A finding the list returned
-//   on MEMORY_CHECK_PARK_AFTER days and still open is parked
-//   (memoryCheckListAnswer: only the findings it rendered count, once a
-//   day, after rendering). ACCEPTED LIMIT: a showing counts when the tool
-//   returns its answer; a later hook that replaces the result before the
-//   model reads it (the credential redactor being unavailable) still counts
-//   it. Parked findings stay resolvable, and status and the weekly health
-//   line count them.
+//   `memory_check_list` (mcp/memory-check-tools.ts, memoryCheckListAnswer),
+//   and each is closed with `memory_check_resolve`. A finding the list
+//   rendered on MEMORY_CHECK_PARK_AFTER days and still open is parked; parked
+//   findings stay resolvable, and status and the weekly health line count
+//   them. Accepted limit: a showing counts when the tool returns its answer,
+//   so a later hook that replaces the result before the model reads it (the
+//   credential redactor being unavailable) still counts it.
 // - With `act` turned off, a waiting urgent note is dropped on the owner's
 //   next turn and the open urgent findings lose notified_at in the same write
 //   (Agent drain, clearUrgentMemoryChecksNotified), so turning it back on
 //   notes them again.
-// - URGENT findings (placement fails) are not left for the next pass: on the
-//   check scheduler's tick, open ones no note covers yet get ONE fixed-text
-//   note (notifyUrgentFindings), held for the owner's own turn on the full
-//   prompt. State-derived: a stop between the check and the note is retried
-//   by the next tick, and at most one such note is ever pending.
-// - A finding of the rotating re-check (stage 4, kind `recheck`: a file's
-//   existing content, no change behind it) is listed and closed like the
-//   others, with one more fixed line saying what settling it means
+// - Urgent findings (placement fails) are not left for the next pass: see
+//   notifyUrgentFindings.
+// - A re-check finding (kind `recheck`: a file's existing content, no change
+//   behind it) is listed and closed like the others, with one more fixed line
 //   (RECHECK_FINDING_NOTE).
-// - The WEEKLY upkeep gets one health line of counts (weeklyHealthLine) and,
-//   with the check on, no longer its `said` list: the nightly evidence lens
-//   covers it.
+// - The weekly upkeep gets one health line of counts (weeklyHealthLine) and,
+//   with the check on, not its `said` list: the nightly evidence lens covers it.
 //
-// PRIVATE: finding text (lines, reason, evidence, paths) quotes private
+// Private: finding text (lines, reason, evidence, paths) quotes private
 // memory and the owner's conversation. It appears only in memory_check_list's
 // result, a tool the harness gives the owner's DM and answers only on the
 // owner's own turn on the full prompt. Nudges, notes, the weekly line and the
-// log carry counts and fixed text only: nothing a nudge or note says comes
-// from a finding's text (processCronMessage logs every nudge verbatim, and
-// notes persist in pending_notes). The two tools' own calls are withheld
-// wherever tool calls are observed (agent/tool-summary.ts isMemoryCheckTool:
-// the daemon log, the watch bus and activity log, the web UI's views).
-// ACCEPTED LIMIT: in the owner's own web chat an unpaired resolve result (its
-// call outside the page read) can show its "Finding #N …" line: an id and an
-// outcome, not private text, in the owner's own view.
+// log carry counts and fixed text only (processCronMessage logs every nudge
+// verbatim, and notes persist in pending_notes). The two tools' own calls are
+// withheld wherever tool calls are observed (agent/tool-summary.ts
+// isMemoryCheckTool: the daemon log, the watch bus and activity log, the web
+// UI's views). Accepted limit: in the owner's own web chat an unpaired
+// resolve result (its call outside the page read) can show its "Finding #N …"
+// line: an id and an outcome, not private text, in the owner's own view.
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.js";
@@ -80,9 +72,7 @@ const TEXT_SHOWN_MAX = 2000;
 export const MEMORY_CHECK_LIST_BUDGET_CHARS = 20_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The tool that reads the open findings. */
 export const MEMORY_CHECK_LIST_TOOL = "memory_check_list";
-/** The tool that closes a finding. */
 export const MEMORY_CHECK_RESOLVE_TOOL = "memory_check_resolve";
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -191,8 +181,8 @@ function oneLine(s: string): string {
 
 /**
  * The line a re-check finding (kind `recheck`) carries in the list: it is
- * about the file's existing content, found by the rotating re-check, so it
- * says what settling it means for wording gone stale.
+ * about the file's existing content, so it says what settling it means for
+ * wording gone stale.
  */
 export const RECHECK_FINDING_NOTE = "From the re-check of the file's existing content (not a recent change): wording that says upcoming or current about something now past or changed is updated to what is known, or retired with its date. The date passing does not show it happened: do not write an outcome without a source.";
 
@@ -202,7 +192,6 @@ export function renderFinding(f: ListedFinding): string {
   const found = localDateTag(new Date(r.createdAt));
   const shownOn = `shown on ${f.shownOn} of ${MEMORY_CHECK_PARK_AFTER} days before it is parked`;
   const out = [`Finding #${r.id}: ${r.lens} ${r.verdict}, file ${oneLine(r.path)} (found ${found}; ${shownOn})`];
-  // A re-check finding is about what the file already held, not a change: its temporal rule differs.
   if (r.kind === "recheck") out.push(`  ${RECHECK_FINDING_NOTE}`);
   if (r.lines) {
     const shown = cut(r.lines, LINES_SHOWN_MAX);
@@ -356,11 +345,12 @@ export interface UrgentNoteDeps {
 /**
  * On the check scheduler's tick, with the loop closed: open urgent findings
  * no note covers yet (notified_at NULL) are covered by the note already
- * queued and persisted (marked now), or get ONE fixed-text note, written
- * together with their marks. Nothing is marked unless a note for them is on
- * disk and not yet taken, so whatever a stop or a failed write interrupted is
- * picked up by the next tick. Never throws; returns whether a note was
- * queued. In shadow, nothing is read or queued.
+ * queued and persisted (marked now), or get one fixed-text note, written
+ * together with their marks and held for the owner's own turn on the full
+ * prompt. Nothing is marked unless a note for them is on disk and not yet
+ * taken, so whatever a stop or a failed write interrupted is picked up by the
+ * next tick, and at most one such note is ever pending. Never throws; returns
+ * whether a note was queued. In shadow, nothing is read or queued.
  */
 export function notifyUrgentFindings(deps: UrgentNoteDeps): boolean {
   if (!deps.acts()) return false;

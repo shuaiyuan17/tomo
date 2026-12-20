@@ -21,7 +21,7 @@ export const HEAD_BYTES = 8 * 1024;
  * Read-only, bounded access to the workspace memory tree for the web Study.
  * Never writes memory or follows links.
  *
- * `memory/private/` is NEVER served, listed or searched — not even to the
+ * `memory/private/` is never served, listed or searched, not even to the
  * owner's browser. The containment test is the one the agent's PreToolUse
  * guard uses (`landsInPrivate`: lexical, real-path and case-folded), not a
  * second copy of the rule. A private path reads as "not found", so the

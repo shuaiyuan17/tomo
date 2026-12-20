@@ -26,9 +26,9 @@ export function syncBundledSkills(defaultSkillsDir: string, targetSkillsDir: str
       else copyFileSync(from, join(destDir, file));
     }
   }
-  // Prune retired tomo- skills (built-ins removed in an upgrade). Only touch
-  // `tomo-` directories — the prefix is reserved for built-ins; users are
-  // told to avoid it for custom skills, which therefore stay untouched here.
+  // Prune retired tomo- skills (built-ins removed in an upgrade). Only `tomo-`
+  // directories: the prefix is reserved for built-ins, so custom skills stay
+  // untouched.
   for (const entry of readdirSync(targetSkillsDir, { withFileTypes: true })) {
     if (!entry.isDirectory() || !entry.name.startsWith("tomo-") || expected.has(entry.name)) continue;
     rmSync(join(targetSkillsDir, entry.name), { recursive: true, force: true });

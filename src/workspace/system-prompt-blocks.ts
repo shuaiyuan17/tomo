@@ -2,7 +2,7 @@
  * Split of the session system prompt into a cross-session-cacheable prefix and
  * a per-session suffix, separated by the SDK's `SYSTEM_PROMPT_DYNAMIC_BOUNDARY`.
  *
- * Blocks before the marker are eligible for prompt caching ACROSS sessions:
+ * Blocks before the marker are eligible for prompt caching across sessions:
  * two sessions whose static prefix is byte-identical can share one cache entry,
  * so a fresh session (new group, a session rebuilt after a restart or a prompt
  * change) reads the workspace prompt from cache instead of re-writing it.
@@ -13,16 +13,17 @@
  * shared variant while a group chat is part of it / group) because group
  * sessions see MEMORY and PEOPLE with private entries stripped and no home
  * note (nor delegation note, which the DM variant carries when
- * `subsessions.enabled` is on: one value per process). Each variant is its own shared prefix. Nothing that names one session
- * (session key, SDK session id, group title, participants, listen mode) or
- * that can change per session (the model) may go before the marker — one such
- * byte and every session gets a private copy of the whole prefix again.
+ * `subsessions.enabled` is on: one value per process). Each variant is its
+ * own shared prefix. Nothing that names one session (session key, SDK session
+ * id, group title, participants, listen mode) or that can change per session
+ * (the model) may go before the marker: one such byte and every session gets
+ * a private copy of the whole prefix again.
  *
  * The CLI flattens the array back to a single string, joining elements with a
  * blank line, whenever it does not use the scoped cache (e.g. behind a gateway
- * base URL). The dynamic sections are therefore rendered WITHOUT a leading
- * blank line, so the flattened text is byte-identical to the old
- * `static + "\n\n# SESSION…" + "\n\n# RUNTIME…"` string.
+ * base URL). The dynamic sections are therefore rendered without a leading
+ * blank line, so the flattened text is
+ * `static + "\n\n# SESSION…" + "\n\n# RUNTIME…"`.
  */
 
 import { groupMemoryDir } from "./memory-index.js";
@@ -94,7 +95,7 @@ export function assembleSystemPrompt(staticPrompt: string, dynamicSections: stri
   ];
 }
 
-/** The blocks before the marker — the part shared across sessions. */
+/** The blocks before the marker: the part shared across sessions. */
 export function staticPromptBlocks(blocks: readonly string[]): string[] {
   const i = blocks.indexOf(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
   return i === -1 ? [...blocks] : blocks.slice(0, i);

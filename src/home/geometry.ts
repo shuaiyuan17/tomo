@@ -5,12 +5,12 @@ import type { HomePart, HomeReaction, HomeScene, HomeShape } from "./scene.js";
  * plan both need it. Pure, bounded, and never trusts the scene to be sane:
  * kind cycles are cut, and the walk stops at a node budget.
  *
- * The placement rules are scene.ts's PLACEMENT:
+ * The placement rules are scene.ts's, in detail:
  * - a part's `at` is its base centre in its parent's frame, then `turn`
  *   rotates it (degrees, three.js order X then Y then Z), then `scale`
  *   multiplies it and everything in it uniformly (sizes and positions);
- * - a shape, picture, sign or window occupies `size` (default [1, 1, 1]) standing on
- *   its base: y from 0 to size[1], x and z centred;
+ * - a shape, picture, sign or window occupies `size` (default [1, 1, 1])
+ *   standing on its base: y from 0 to size[1], x and z centred;
  * - a `kind` reference places that kind's parts as its children; a group
  *   (no shape, kind, picture, sign or window) is only a frame: its `size`
  *   means nothing (`scale` does);
@@ -91,7 +91,7 @@ export interface PlacedLeaf {
   object: number;
   part: HomePart;
   box: Box;
-  /** A shape (pictures and signs are flat panels, not solid). */
+  /** A shape (pictures, signs and windows are flat panels, not solid). */
   solid: boolean;
   /** The show and hide reactions on it and on what it is part of: when present, it is drawn only some of the time. */
   toggles?: HomeReaction[];
@@ -188,7 +188,7 @@ export function placeScene(scene: HomeScene): Placement {
 
 /**
  * The height of an object's top above its own base, in its own frame: its
- * size for a shape, picture or sign, else the top of what it draws.
+ * size for a shape, picture, sign or window, else the top of what it draws.
  */
 function topOf(object: PlacedObject): number {
   const what = whatOf(object.part);

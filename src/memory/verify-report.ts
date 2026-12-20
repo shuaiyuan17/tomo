@@ -18,7 +18,7 @@ export interface ReportedVerdict {
   reason?: string;
   evidence?: string;
   lines?: string;
-  /** Evidence only: the change is the owner correcting a value memory held (§7, correction attribution). */
+  /** Evidence only: the change is the owner correcting a value memory held (see attributeCorrection). */
   correction?: boolean;
 }
 

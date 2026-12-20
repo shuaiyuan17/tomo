@@ -1,12 +1,11 @@
-// `tomo memory status` (§6 of the memory-loop design, stages 1 to 3): the
-// memory jobs' last 14 days from `memory_runs` and `memory_writes`, what the
-// nightly check made of each day's writes (`memory_checks`), whether the
-// loop is in shadow or acts, its findings by status (open, parked, waiting
-// for the owner, closed), backlog and the writes it gave up on, and (stage 4)
-// edits made outside the memory tools, the rotating re-check and the owner's
-// corrections by what the check had made of the corrected lines; how many
-// writes the ledger is missing, both cores' sizes against their budget, and how many listed
-// topic files have no description. Read-only: the database is opened
+// `tomo memory status`: the memory jobs' last MEMORY_STATUS_DAYS days from
+// `memory_runs` and `memory_writes`, what the nightly check made of each
+// day's writes (`memory_checks`), whether the loop is in shadow or acts, its
+// findings by status, backlog and the writes it gave up on, edits made
+// outside the memory tools, the rotating re-check and the owner's corrections
+// by what the check had made of the corrected lines; how many writes the
+// ledger is missing, both cores' sizes against their budget, and how many
+// listed topic files have no description. Read-only: the database is opened
 // read-only (works while the daemon runs), memory files are read the way the
 // memory tools read them. Counts and sizes only: no memory text is printed.
 //
@@ -170,10 +169,7 @@ function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean, act
   ];
 }
 
-/**
- * Stage 4's lines (§7): edits made outside the memory tools, the rotating
- * re-check, and the owner's corrections attributed. Counts only.
- */
+/** Edits made outside the memory tools, the rotating re-check, and the owner's corrections attributed. Counts only. */
 function gapLines(db: TomoDb, today: Date, now: Date): string[] {
   if (!hasOutsideSchema(db)) return ["Outside edits, re-check and corrections: not in the database yet (restart Tomo)"];
   const since = dayStart(today, -(MEMORY_STATUS_DAYS - 1)).getTime();

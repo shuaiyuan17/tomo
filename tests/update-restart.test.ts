@@ -73,9 +73,9 @@ describe("fetchLatestVersion — registry response is remote input", () => {
 
 describe("spawnPostUpdateRestart", () => {
   it("passes the reason as a single argv entry", () => {
-    const spawnFn = vi.fn(() => ({ on: vi.fn() }));
+    const spawnFn = vi.fn((_file: string, _args: string[], _options: object) => ({ on: vi.fn() }));
     spawnPostUpdateRestart("0.8.14", "0.8.15", spawnFn as never);
-    const [, args] = spawnFn.mock.calls[0] as unknown as [string, string[], object];
+    const [, args] = spawnFn.mock.calls[0]!;
     expect(args).toContain("--reason");
     expect(args[args.indexOf("--reason") + 1]).toBe("Updated from v0.8.14 to v0.8.15");
     // The whole point: the reason must not have been split into positionals.
@@ -83,9 +83,9 @@ describe("spawnPostUpdateRestart", () => {
   });
 
   it("does not route the command line through a shell", () => {
-    const spawnFn = vi.fn(() => ({ on: vi.fn() }));
+    const spawnFn = vi.fn((_file: string, _args: string[], _options: { shell?: boolean }) => ({ on: vi.fn() }));
     spawnPostUpdateRestart("0.8.14", "0.8.15", spawnFn as never);
-    const [, , options] = spawnFn.mock.calls[0] as unknown as [string, string[], { shell?: boolean }];
+    const [, , options] = spawnFn.mock.calls[0]!;
     expect(options.shell).toBeUndefined();
   });
 });

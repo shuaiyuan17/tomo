@@ -20,9 +20,9 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 /** A fake exec: swiftc "builds" by writing the -o file; the helper answers from `helper`. */
-function fakeExec(helper: (args: readonly string[]) => ExecResult, ffmpeg?: (args: readonly string[]) => ExecResult): ExecFn & { calls: Array<{ file: string; args: readonly string[] }> } {
+function fakeExec(helper: (args: readonly string[]) => ExecResult | Promise<ExecResult>, ffmpeg?: (args: readonly string[]) => ExecResult): ExecFn & { calls: Array<{ file: string; args: readonly string[] }> } {
   const calls: Array<{ file: string; args: readonly string[] }> = [];
-  const fn = (async (file: string, args: readonly string[]) => {
+  const fn: ExecFn = async (file, args) => {
     calls.push({ file, args });
     if (file.endsWith("swiftc")) {
       writeFileSync(args[args.indexOf("-o") + 1]!, "#!/bin/sh\n", { mode: 0o755 });
@@ -30,9 +30,8 @@ function fakeExec(helper: (args: readonly string[]) => ExecResult, ffmpeg?: (arg
     }
     if (file.endsWith("ffmpeg")) return ffmpeg ? ffmpeg(args) : fail("");
     return helper(args);
-  }) as unknown as ExecFn & { calls: typeof calls };
-  fn.calls = calls;
-  return fn;
+  };
+  return Object.assign(fn, { calls });
 }
 
 describe("AppleSpeechEngine", () => {
@@ -110,7 +109,7 @@ describe("AppleSpeechEngine", () => {
       // Run B launched the same stale helper, but its refusal only lands after A's rebuild.
       if (launches === 3) return rebuiltOnce.then(() => refused);
       return ok('{"text":"hi","locale":"en-US"}');
-    }) as unknown as (args: readonly string[]) => ExecResult);
+    }));
     const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", developerTools: hasTools, source, exec, ffmpeg: null });
     expect(await engine.transcribe("/warm.caf", "en-US")).toMatchObject({ ok: true });
     const a = engine.transcribe("/a.caf", "en-US");

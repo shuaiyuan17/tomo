@@ -12,7 +12,7 @@ import { config } from "../config.js";
 import { log } from "../logger.js";
 import { forceCompactSession } from "../lcm/force-compact.js";
 import { sdkForceSummarizer } from "../lcm/force-summarizer.js";
-import { createTomoInternalMcpServer } from "../mcp/internal-server.js";
+import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "../mcp/internal-server.js";
 import type { McpOAuthManager } from "../mcp/oauth.js";
 import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "../mcp/connection-status-file.js";
 import { MemoryRuns, SKIP_FORCED_COMPACTION } from "../memory/runs.js";
@@ -45,6 +45,11 @@ import type { SubsessionWakes } from "./subsessions/wakes.js";
 import { TurnRunner, type RunWithRetryRequest, type TurnRunnerDeps } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
 import type { ShellCall } from "../runtime/session.js";
+import type { RuntimeTool } from "../runtime/types.js";
+import type { OwnerRouter } from "../router.js";
+import type { QuotaGateReader } from "../usage/limits-log.js";
+import { OpencodeHostService, opencodeContextNotice } from "./opencode-wiring.js";
+import { SubsessionWiring, type SubsessionWiringDeps } from "./subsessions/wiring.js";
 
 /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
 export function mirrorMediaToWeb(web: Channel | undefined, sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void {
@@ -273,4 +278,64 @@ function groupContext(sessions: SessionStore, routing: DeliveryRouting, sessionK
     ...(participants && participants.length > 0 ? { participants } : {}),
     isPassive: parsed ? routing.isPassiveListenGroup(parsed.channelName, parsed.chatId) : false,
   };
+}
+
+/** The OpenCode runtime's host. Its tool catalog is the owner's: each name once, shared names with the owner's schema, which also accepts task inputs. */
+export function buildOpencodeHost(agent: Agent, router: () => OwnerRouter): OpencodeHostService {
+  return new OpencodeHostService({
+    catalog: () => {
+      const owner = router().ownerSessionKey();
+      if (!owner) return [];
+      const tools = new Map<string, RuntimeTool>();
+      for (const tool of [...buildTomoInternalTools(agent, owner), ...ownerTaskToolCatalog(agent)]) {
+        if (!tools.has(tool.name)) tools.set(tool.name, tool);
+      }
+      return [...tools.values()];
+    },
+    onContextBroken: (broken) => {
+      void agent.notifyOwner(opencodeContextNotice(broken)).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
+    },
+  });
+}
+
+export interface SubsessionsWiring {
+  sessions: SessionStore;
+  router: OwnerRouter;
+  usageLedger: UsageLedger;
+  quotaGate: QuotaGateReader;
+  turnRunner: TurnRunner;
+  liveSessionManager: LiveSessionManager;
+  pendingNotesQueue: PendingNotesQueue;
+  wakes: SubsessionWakes;
+  runtime: ReturnType<typeof createSessionRuntime>;
+  sessionAccess: SessionAccess;
+  deliveryRouting: DeliveryRouting;
+  backgroundTurns: BackgroundTurns;
+  isStopping: () => boolean;
+  enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
+  queuePendingNote: (sessionKey: string, note: string) => boolean;
+}
+
+/** Sub-sessions: the service, its backends and the web Tasks rail (agent/subsessions/wiring.ts). */
+export function buildSubsessionWiring(agent: Agent, w: SubsessionsWiring): SubsessionWiring {
+  return new SubsessionWiring({
+    sessions: w.sessions,
+    router: w.router,
+    usageLedger: w.usageLedger,
+    quotaGate: w.quotaGate,
+    turnRunner: w.turnRunner,
+    liveSessionManager: w.liveSessionManager,
+    pendingNotesQueue: w.pendingNotesQueue,
+    wakes: w.wakes,
+    opencodeTasks: w.runtime.tasks,
+    taskScopeIsGroup: (key) => w.sessionAccess.taskScopeIsGroup(key),
+    parentKeyOf: (taskKey) => agent.subsessions?.parentKeyOf(taskKey),
+    enqueueForSession: w.enqueueForSession,
+    resolveDeliveryTargetForSession: (sessionKey, source) => w.deliveryRouting.resolveDeliveryTargetForSession(sessionKey, source),
+    notifyOwner: (text) => agent.notifyOwner(text),
+    queuePendingNote: w.queuePendingNote,
+    runRelayTurn: (body, parentKey, turnKind, taskId) => w.backgroundTurns.processContinuity(body, parentKey, undefined, turnKind, "task-relay", taskId).then(() => {}),
+    hasBackgroundWork: (key) => agent.hasBackgroundWork(key),
+    isStopping: w.isStopping,
+  } satisfies AllDeps<SubsessionWiringDeps>);
 }

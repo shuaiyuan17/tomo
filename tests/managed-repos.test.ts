@@ -650,9 +650,7 @@ describe("the report's repository lines", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// End to end: the service, the backend, the fake platform and fake GitHub
-// ---------------------------------------------------------------------------
+// End to end: the service, the backend, the fake platform and fake GitHub.
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-managed-repos-")); });

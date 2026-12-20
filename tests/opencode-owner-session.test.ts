@@ -376,7 +376,7 @@ describe("everything else stays on Claude", () => {
     await drainQueue(agent);
     await agent.stop();
     expect(tg.delivered.map((d) => d.text)).toEqual(["from claude"]);
-    // As before there was a second runtime: the override is handed on as it is.
+    // The override is handed on to Claude as it is.
     expect(claudeModels().at(-1)).toBe(GPT);
     expect(oc.moduleLoads).toBe(loadsBefore);
     expect({ starts: oc.hostStarts, warm: oc.warmLoads, status: oc.statusAsked }).toEqual({ starts: 0, warm: 0, status: 0 });
@@ -447,7 +447,7 @@ describe("/model and provider/model ids", () => {
     const off = setup({ runtimes: { opencode: { enabled: false, models: [GPT] } } });
     expect(await modelReply(off.tg, OWNER_CHAT)).not.toContain(GPT);
     expect(off.agent.webModelView(OWNER).options.map((option) => option.id)).not.toContain(GPT);
-    // Claude models only, as before: the picker's list is unchanged without the extra argument.
+    // Claude models only: the same list as the picker gives without the extra argument.
     expect(off.agent.webModelView(OWNER).options).toEqual(describeSessionModel(new Map(), OWNER, false).options);
     await off.agent.stop();
   });

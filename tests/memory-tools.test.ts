@@ -694,7 +694,7 @@ describe("the provenance reminder (§6.1): a fact line added to a core without i
       expect(r.error, line).toBe(false);
       expect(r.text, line).not.toContain("no source");
     }
-    // Rewording an index line's description (the case that was reminded).
+    // Rewording an index line's description is not a new fact: no reminder.
     const edit = await t.call("memory_str_replace", { path: "MEMORY.md", old: "- [Travel](travel.md) — trips", new: "- [Travel](travel.md) — trips, visas, loyalty numbers" });
     expect(edit.error).toBe(false);
     expect(edit.text).not.toContain("no source");

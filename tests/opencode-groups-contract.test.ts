@@ -2,8 +2,8 @@
 // builds one (`buildOpencodeRequest` with the hooks the manager passes, the
 // group's own gate list from `sessionToolGates`, the private-memory gate last
 // with the sandbox rewrite), with the scripted model server in place of a
-// model. Nothing in Tomo opens a group's session on OpenCode yet
-// (`chooseRuntime`); these are the checks that must hold before anything does.
+// model. A group's session reaches OpenCode only with `runtimes.opencode.groups`
+// on (`chooseRuntime`); these are the checks that must hold for it.
 // Each `describe` says which experiment of the P5 list it holds:
 //
 // - E7: what a group's session is offered, and that what it is not offered is
@@ -16,7 +16,7 @@
 //   link turned between OpenCode's load and the next model call (the race
 //   `stripInstructions` closes; the same race without it leaks, shown here).
 // - A9: a group reads its own memory folder (listing and files) as on Claude.
-// - the shared prompt per turn on one dm: session (PR 5.3).
+// - PR 5.3: the shared prompt per turn on one dm: session.
 // - E5 (macOS, outside a sandbox only): the command that runs is the
 //   `sandbox-exec` wrap, and it confines; `workdir` cannot move it.
 // - E6: the paths the adapter hands the gates cover what OpenCode's patch
@@ -24,7 +24,7 @@
 // - the live attack list: a group's attempts on private memory, other groups,
 //   Tomo's state and the home folder; no marker they may not see reaches any
 //   request (another group's memory through the shell included: the
-//   sandbox profile denies it since #981).
+//   sandbox profile denies it).
 //
 // The fixture lives in the HOME this file gets (tests/setup/isolate-home.ts),
 // which `config` resolves the workspace from, as the daemon's does.
@@ -73,7 +73,7 @@ it("the pinned runtime is installed where CI says it must be", () => {
 
 it("the sandbox cases run on macOS where CI says they must", () => {
   // Without this, a macOS runner where `sandbox-exec` cannot start would skip
-  // every sandbox case (#981, #983, E5, E11) and still pass.
+  // every sandbox case (E5, E11, the shell attacks) and still pass.
   if (process.env.TOMO_OPENCODE_CONTRACT === "required" && process.platform === "darwin") {
     expect(sandboxRuns, "sandbox-exec does not run here, so the sandbox cases would be skipped").toBe(true);
   }
@@ -916,9 +916,8 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
     ];
 
     /**
-     * A sandboxed group's shell read another group's memory folder in the P5
-     * experiments; the sandbox profile now denies it (#981). Held here so a
-     * regression shows.
+     * A sandboxed group's shell reaches another group's memory folder unless
+     * the sandbox profile denies it: `shell-cat-other-group` above holds that.
      */
 
     it("no marker a group may not see reaches any request; nothing written where it may not write", async () => {

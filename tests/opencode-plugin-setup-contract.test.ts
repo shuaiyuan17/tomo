@@ -1,9 +1,9 @@
 // What happens on the REAL pinned @opencode/sdk when Tomo's plugin is not in
 // place where a session runs. OpenCode sets a plugin up per location; when
 // `setup` throws it logs "failed to load plugin", takes back every hook that
-// run had registered and serves the location anyway. Found in the review of
-// this change: a `shell` call then ran with no gate asked, OpenCode's own
-// system prompt and the daemon's environment.
+// run had registered and serves the location anyway: a `shell` call then
+// runs with no gate asked, OpenCode's own system prompt and the daemon's
+// environment.
 //
 // So nothing here relies on the gate refusing. A session's rules never allow
 // a tool outright; only the plugin's permission hook does, for a call its

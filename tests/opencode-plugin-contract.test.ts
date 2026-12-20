@@ -415,8 +415,8 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
   }, 120_000);
 
   describe("the instruction files OpenCode loads after a read", () => {
-    // From the review of this change: an AGENTS.md beside or above a file that was read reached the model as a
-    // user message, through a symlink too, and no gate had been asked about it.
+    // OpenCode hands the model an AGENTS.md beside or above a file that was read as a user message, through a
+    // symlink too: each one must have been asked of the gates.
     const injected = (from: number) => [...JSON.stringify(model.requests.slice(from)).matchAll(/Instructions from: ([^\\"]+)/g)].map((match) => match[1]!);
     const asked = () => new Set(judged.filter((call) => call.kind === "read").map((call) => resolve(workspace, (call as { path: string }).path)));
     let ins = "";

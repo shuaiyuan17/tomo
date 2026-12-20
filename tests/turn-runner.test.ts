@@ -11,6 +11,7 @@ import {
   TurnRunner,
   injectTimestamp,
   originForSource,
+  type OwnerNoticeTarget,
   type RunWithRetryRequest,
   type TurnRunnerDeps,
   type TurnSpec,
@@ -20,6 +21,7 @@ import type { PromptContextTicket } from "../src/agent/live-session-manager.js";
 import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
 import { SteerDeclinedError } from "../src/agent/sdk-result.js";
 import { watchBus } from "../src/watch/bus.js";
+import { raw } from "../src/i18n/index.js";
 import type { WatchEvent } from "../src/watch/protocol.js";
 
 vi.mock("../src/logger.js", () => ({
@@ -1035,7 +1037,7 @@ describe("TurnRunner: bare specs", () => {
 });
 
 describe("TurnRunner: an error the policy kept out of the chat", () => {
-  const ownerNotice = { noticeKey: "cron:job-1", label: "Morning digest", turnKind: "scheduled job" } as unknown as NonNullable<TurnSpec["errors"]["ownerNotice"]>;
+  const ownerNotice: OwnerNoticeTarget = { noticeKey: "cron:job-1", label: raw("Morning digest"), turnKind: raw("scheduled job") };
   const noteOnly = (notice = ownerNotice): TurnSpec["errors"] => ({
     visibleError: "cron", response: "note-only", thrown: "note-only", thrownLogMessage: "Cron message handling failed", ownerNotice: notice,
   });

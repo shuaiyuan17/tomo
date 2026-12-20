@@ -28,17 +28,21 @@ describe("SessionStore", () => {
     expect(makeSessionStore(TEST_DIR).get("telegram:123").messages.map((m) => m.content)).toEqual(["before", "after"]);
   });
 
-  it("removes the temp files of a rewrite a killed process left, once they are old", () => {
+  it("removes the temp files of a rewrite a killed process left, once they are old, and nothing else", () => {
     const old = join(TEST_DIR, "dm_owner.jsonl.rotate-tmp.123.abcdef01");
+    const oldStaged = join(TEST_DIR, "_sessions.json.99.aaaaaaaa-1111-4222-8333-444444444444.tmp");
     const recent = join(TEST_DIR, "_sessions.json.123.00000000-1111-4222-8333-444444444444.tmp");
-    writeFileSync(old, "x");
-    writeFileSync(recent, "x");
-    const hourAgo = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
-    utimesSync(old, hourAgo, hourAgo);
+    // Old, but not a name a rewrite stages under.
+    const unrelated = join(TEST_DIR, "notes.tmp");
+    for (const path of [old, oldStaged, recent, unrelated]) writeFileSync(path, "x");
+    const hoursAgo = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
+    for (const path of [old, oldStaged, unrelated]) utimesSync(path, hoursAgo, hoursAgo);
     makeSessionStore(TEST_DIR);
     const names = readdirSync(TEST_DIR);
     expect(names).not.toContain("dm_owner.jsonl.rotate-tmp.123.abcdef01");
+    expect(names).not.toContain("_sessions.json.99.aaaaaaaa-1111-4222-8333-444444444444.tmp");
     expect(names).toContain("_sessions.json.123.00000000-1111-4222-8333-444444444444.tmp");
+    expect(names).toContain("notes.tmp");
   });
 
   it("appends messages and persists as JSONL", () => {

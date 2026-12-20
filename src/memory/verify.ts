@@ -695,7 +695,7 @@ export interface MemoryVerifySchedulerDeps {
 }
 
 /** How long a shutdown waits for an aborted check to save its verdicts and record itself interrupted. */
-const VERIFY_SETTLE_MS = 5000;
+export const VERIFY_SETTLE_MS = 3_000;
 
 /** The daemon's hourly tick for the nightly check. */
 export class MemoryVerifyScheduler {

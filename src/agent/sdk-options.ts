@@ -457,8 +457,21 @@ const ALWAYS_ON_SDK_ENV = {
  */
 const MCP_TOOL_TIMEOUT_MS = 10 * 60_000;
 
+/**
+ * Never below a `passSender` entry's own `timeout`: the CLI bounds an
+ * in-process server (its proxy, sender-proxy.ts) by MCP_TOOL_TIMEOUT, and the
+ * entry's `timeout` reaches only the proxy's own call upstream. Other entries
+ * are handed to the CLI with their `timeout`, which it applies itself.
+ */
+function mcpToolTimeoutMs(): number {
+  const own = Object.values(config.mcpServers ?? {})
+    .filter((entry) => entry.passSender === true)
+    .map((entry) => (entry.server as { timeout?: number }).timeout ?? 0);
+  return Math.max(MCP_TOOL_TIMEOUT_MS, ...own);
+}
+
 function withMcpToolTimeout(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  env.MCP_TOOL_TIMEOUT ??= String(MCP_TOOL_TIMEOUT_MS);
+  env.MCP_TOOL_TIMEOUT ??= String(mcpToolTimeoutMs());
   return env;
 }
 

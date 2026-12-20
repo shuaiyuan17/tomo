@@ -91,37 +91,15 @@ import { buildChatCommands, buildMcpAdmin, buildRewinds } from "./agent/command-
 import { buildSessionState, openDurableRecords } from "./agent/state-wiring.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
 import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
-import { boundedShutdownStep } from "./agent/shutdown-step.js";
+import {
+  ACP_SHUTDOWN_TIMEOUT_MS, CHANNEL_QUIESCE_TIMEOUT_MS, CHANNEL_TEARDOWN_TIMEOUT_MS, MCP_SWEEP_SHUTDOWN_TIMEOUT_MS,
+  OPENCODE_SHUTDOWN_TIMEOUT_MS, REWIND_SHUTDOWN_TIMEOUT_MS, USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, boundedShutdownStep,
+} from "./agent/shutdown-step.js";
 import { queueWatchChat, watchOverview } from "./agent/watch-chat.js";
 import { buildInboundTurns, buildRecovery } from "./agent/inbound-wiring.js";
 export { InboxPersistError };
 
 export type { SendResult, SessionCatalog } from "./agent/proactive-send.js";
-
-/**
- * Deadlines for the two channel-side shutdown steps. `start.ts` cannot call
- * `process.exit()` until `stop()` resolves, so an unbounded await here is a
- * daemon that will not die: `quiesce` waits on attachment IO and a download,
- * `teardown` on grammY's final `getUpdates` (client timeout 500 s by default).
- */
-const CHANNEL_QUIESCE_TIMEOUT_MS = 10_000;
-/**
- * How long shutdown waits for an in-flight OAuth refresh sweep. A token
- * exchange is one HTTP round-trip; anything slower is a hung endpoint.
- */
-const MCP_SWEEP_SHUTDOWN_TIMEOUT_MS = 3_000;
-/** The channel `teardown` deadline (see `CHANNEL_QUIESCE_TIMEOUT_MS`). */
-const CHANNEL_TEARDOWN_TIMEOUT_MS = 10_000;
-/** How long shutdown waits for queued usage-ledger rows (local appends). */
-const USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS = 2_000;
-/**
- * How long shutdown waits for an aborted /rewind to wind down. Abort is
- * honoured between steps, so this only covers one step already in flight
- * (a fork or transcript read); a stall past it is abandoned, never published.
- */
-const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
-/** How long shutdown waits for the OpenCode host to close (its sessions are closed before). */
-const OPENCODE_SHUTDOWN_TIMEOUT_MS = 3_000;
 
 export { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "./agent/subsessions/wakes.js";
 
@@ -1088,8 +1066,9 @@ export class Agent {
    * timeout).
    *
    * Hence the nested `finally`s: the recording and the manager stop run even
-   * if quiesce fails, and teardown runs even if they do. Both awaits are
-   * bounded, because `start.ts` cannot exit until this resolves.
+   * if quiesce fails, and teardown runs even if they do. Every await is
+   * bounded (agent/shutdown-step.ts), because `start.ts` cannot exit until
+   * this resolves, and the bounds add up to less than its deadline.
    */
   async stop(): Promise<void> {
     log.info("Shutting down");
@@ -1118,7 +1097,7 @@ export class Agent {
     await this.forceCompactor.stop();
     this.detachRunningAgents?.();
     this.detachRunningAgents = undefined;
-    await this.subsessionWiring.stopBackends();
+    await this.boundedShutdownStep("task backends", ACP_SHUTDOWN_TIMEOUT_MS, () => this.subsessionWiring.stopBackends());
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
     const sweep = this.maintenance.stop();
@@ -1158,6 +1137,9 @@ export class Agent {
         const opencodeClosing = this.opencodeHost.shutdown();
         if (opencodeClosing) await this.boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);
       } finally {
+        // The last turns' ledger rows are queued writes; let them land
+        // before the doorbell and teardown spend what is left of the deadline.
+        await this.boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.usageLedger.idle());
         // While the chats are still up, after the last turns drained: a
         // message already in the app conversation keeps its ping.
         await this.boundedShutdownStep("doorbell", DOORBELL_SHUTDOWN_TIMEOUT_MS, () => this.doorbell.flush());
@@ -1169,8 +1151,6 @@ export class Agent {
         this.inbox?.close();
         // After teardown, so a DM refused while channels wound down is kept.
         this.ignoredDms?.flushPending();
-        // The last turns' ledger rows are queued writes; let them land.
-        await this.boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.usageLedger.idle());
       }
     }
   }

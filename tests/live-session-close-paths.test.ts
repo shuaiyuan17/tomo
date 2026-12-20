@@ -23,6 +23,8 @@ const { mockState } = vi.hoisted(() => ({
     resumes: [] as unknown[],
     /** When set, setMcpServers() answers only once it resolves (a hot-mount in flight). */
     mcpGate: null as null | Promise<void>,
+    /** When set, stop() is a soft stop the CLI did not take: it falls back to the hard stop. */
+    hardStop: false,
   },
 }));
 
@@ -48,6 +50,10 @@ vi.mock("../src/agent/live-session.js", () => {
     lastActivityAt() { return this.lastActivity; }
     close() { this.closed = true; }
     interrupt(err: Error) { this.interruptedWith = err; this.closed = true; }
+    async stop() {
+      if (mockState.hardStop) this.interrupt(new Error("Turn stopped by the owner."));
+      return true;
+    }
     whenEventLoopDone() { return Promise.resolve(); }
     whenClosed() { return mockState.closeGate ?? Promise.resolve(); }
     steeredRequestCount() { return 0; }
@@ -222,6 +228,12 @@ const ROWS: Row[] = [
     act: (w) => { w.needShared(); void w.internals.sessionForTurn(KEY, false, { interrupted: false }); } },
   { name: "closeToResume (timeout, model switch, compact reload, retry)", seedStale: true,
     act: (w) => { w.manager.closeToResume(KEY); } },
+  { name: "Stop that fell back to the hard stop", seedStale: true,
+    act: async (w) => {
+      w.session.busy = true;
+      mockState.hardStop = true;
+      return String(await w.manager.stopTurn(KEY));
+    } },
   { name: "closeLiveSession (stopped task, lost conversation)", seedStale: true,
     act: (w) => { w.manager.closeLiveSession(KEY); } },
   { name: "closeForNewSession (/new)", seedStale: true,
@@ -365,6 +377,14 @@ const EXPECTED: Record<string, Expect> = {
     failedPersist: link === "unstored-write-fails" ? "logged-and-continued" : "-",
     unpersisted: link === "unstored-write-fails",
   }),
+  // The session closed itself; the manager then closes it as closeToResume does.
+  "Stop that fell back to the hard stop": (link, child) => closedClosing(child, {
+    ended: "interrupted",
+    persist: link === "stored" ? "none" : link === "unstored" ? "stored" : "write-failed",
+    failedPersist: link === "unstored-write-fails" ? "logged-and-continued" : "-",
+    unpersisted: link === "unstored-write-fails",
+    result: "true",
+  }),
   // Drop now, no persist.
   "closeLiveSession (stopped task, lost conversation)": (link, child) => closedNow({
     unpersisted: link !== "stored", ...dropAtCap(child),
@@ -383,6 +403,7 @@ beforeEach(() => {
   mockState.closeGate = null;
   mockState.resumes = [];
   mockState.mcpGate = null;
+  mockState.hardStop = false;
 });
 
 afterEach(() => {
@@ -435,6 +456,32 @@ describe("prompt-change retire, end to end", () => {
     expect(mockState.instances).toHaveLength(2);
     expect(next).toBe(mockState.instances[1]);
     expect(mockState.resumes).toEqual([undefined, LIVE_ID]);
+  });
+});
+
+describe("a Stop that fell back to the hard stop, end to end", () => {
+  it("the key's next session starts only once the stopped CLI child has exited", async () => {
+    let exit!: () => void;
+    mockState.closeGate = new Promise<void>((r) => { exit = r; });
+    const w = await world("stored", { rebuild: true });
+    w.internals.promptRetirement.promptStale.add(w.session);
+    w.session.busy = true;
+    mockState.hardStop = true;
+    expect(await w.manager.stopTurn(KEY)).toBe(true);
+    expect(w.session.interruptedWith).not.toBeNull();
+    expect(w.internals.closing.has(w.session)).toBe(true);
+    expect(w.internals.promptRetirement.promptStale.has(w.session)).toBe(false);
+    expect(w.internals.mcp.externalMcpServersBySession.has(KEY)).toBe(false);
+    let next: unknown;
+    const asked = w.manager.getOrCreateLiveSession(KEY).then((s) => { next = s; });
+    await flush();
+    expect(mockState.instances).toHaveLength(1);
+    expect(next).toBeUndefined();
+    exit();
+    await asked;
+    expect(mockState.instances).toHaveLength(2);
+    expect(next).toBe(mockState.instances[1]);
+    expect(mockState.resumes.at(-1)).toBe(LIVE_ID);
   });
 });
 

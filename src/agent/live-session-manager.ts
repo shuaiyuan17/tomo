@@ -105,6 +105,8 @@ function isRecoverableSessionError(errMsg: string): boolean {
  * exists to write).
  */
 export const SHUTDOWN_FLUSH_TIMEOUT_MS = Math.min(DELIVERY_TIMEOUT_MS, 5_000);
+/** How long shutdown waits for a hot-mount already inside `setMcpServers` before closing its session. */
+export const SHUTDOWN_MCP_DRAIN_TIMEOUT_MS = 2_000;
 
 /** Defined with the other transcript markers (block-transcript.ts) to keep
  *  this module free of import cycles. */
@@ -267,10 +269,19 @@ export class LiveSessionManager {
     return !!live?.isAlive() && live.isBusy();
   }
 
-  /** Soft-stop the key's running turn (SDK interrupt); the session stays. False when nothing runs. */
+  /**
+   * Soft-stop the key's running turn (SDK interrupt); the session stays. False when nothing runs.
+   * A stop the CLI did not take becomes the hard stop, which closes the session: it is then
+   * closed like a timed-out one, kept as closing until its child exits, so the next turn does
+   * not resume beside a CLI that may still append. Runs before the interrupted turn's
+   * rejection can reach the queue: `stop()` interrupts synchronously just before it returns.
+   */
   async stopTurn(key: string): Promise<boolean> {
     const live = this.liveSessions.get(key);
-    return live?.isAlive() && live.isBusy() ? live.stop() : false;
+    if (!live?.isAlive() || !live.isBusy()) return false;
+    const stopped = await live.stop();
+    if (!live.isAlive()) this.closeToResume(key, live);
+    return stopped;
   }
 
   /**
@@ -1810,7 +1821,7 @@ export class LiveSessionManager {
     // inside `setMcpServers`. Closing its session first would leave that
     // control request hanging until the drain budget expired. The queue never
     // rejects (hotMountExternalMcpServer installs a catch).
-    await this.mcp.drain(SHUTDOWN_FLUSH_TIMEOUT_MS);
+    await this.mcp.drain(SHUTDOWN_MCP_DRAIN_TIMEOUT_MS);
 
     // Prompt-stale sessions stay in the map until their idle-boundary
     // retirement, so this loop covers them too.

@@ -9,6 +9,7 @@ import type { ForceCompactReport } from "../lcm/force-compact.js";
 import type { ForceCompactHold } from "./live-session-manager-deps.js";
 import type { QueryResult } from "./sdk-result.js";
 import type { RunningTaskRecord } from "./running-agents-ledger.js";
+import { FORCE_COMPACT_SHUTDOWN_TIMEOUT_MS } from "./shutdown-step.js";
 
 /**
  * Forced compaction: the daemon half (the disk half is lcm/force-compact.ts).
@@ -98,7 +99,7 @@ export class ForceCompactor {
    * before its next rewrite (its summary call is aborted), and this waits for
    * it, bounded, so no rewrite is published after its slot is gone.
    */
-  async stop(timeoutMs = 20_000): Promise<void> {
+  async stop(timeoutMs = FORCE_COMPACT_SHUTDOWN_TIMEOUT_MS): Promise<void> {
     this.shutdown.abort();
     const runs = [...this.inFlight.values()];
     if (runs.length === 0) return;

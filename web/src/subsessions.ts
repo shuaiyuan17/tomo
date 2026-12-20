@@ -69,6 +69,22 @@ export function railSubsessionGroups<T extends ShownTask>(tasks: readonly T[]): 
   const asks = (task: T) => asksOwner(subsessionState(task));
   return { asking: tasks.filter(asks), rest: tasks.filter((task) => !asks(task)) };
 }
+type GroupedTask = ShownTask & Pick<WebSubsession, "group" | "lastActivityAt" | "endedAt">;
+/**
+ * The rail's split of the list: the owner's own tasks (`own`, for the day split and their section),
+ * every task that asks the owner something, theirs first, then the groups' (`asking`: one place to
+ * look, the topbar's count), and the groups' others (`inGroups`, folded under the owner's).
+ */
+export function railSubsessionSplit<T extends GroupedTask>(tasks: readonly T[], today: number): { own: { shown: T[]; earlier: T[] }; asking: T[]; rest: T[]; inGroups: T[] } {
+  const own = todaysSubsessions(tasks.filter((task) => !task.group), today);
+  const mine = railSubsessionGroups(own.shown);
+  const theirs = railSubsessionGroups(tasks.filter((task) => !!task.group));
+  return { own, asking: [...mine.asking, ...theirs.asking], rest: mine.rest, inGroups: theirs.rest };
+}
+/** The group a group's task belongs to, by its chat's name; one with no name known is "a group conversation". */
+export function subsessionGroupName(group: NonNullable<WebSubsession["group"]>): string {
+  return group.title || i18n.t("tasks:subsession.groupUntitled");
+}
 export function askingSubsessions(tasks: readonly ShownTask[]): number {
   return tasks.filter((task) => asksOwner(subsessionState(task))).length;
 }
@@ -175,8 +191,9 @@ export function useToday(): number {
   return today;
 }
 
+/** The owner's own at work, for the topbar: a group's task is its group's work (one that asks the owner counts as asking). */
 export function activeSubsessions(tasks: readonly WebSubsession[]): number {
-  return tasks.filter((task) => task.status === "active" || (task.status === "waiting" && task.background === true)).length;
+  return tasks.filter((task) => !task.group && (task.status === "active" || (task.status === "waiting" && task.background === true))).length;
 }
 
 /** Shown at the end of the chat until the task's conversation has it. */

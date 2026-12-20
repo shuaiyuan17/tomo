@@ -10,7 +10,7 @@ import { TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../src
 import type { OwnerConfig } from "../src/owner.js";
 import { rpcSchema, type WebEvent, type WebSubsession } from "../src/web/protocol.js";
 import { clipSearchQuery, SEARCH_QUERY_MAX } from "../src/web/protocol.js";
-import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, MAX_SEARCH_SUBSESSIONS, SEARCH_ANSWER_MAX_CHARS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionSearch, subsessionView } from "../src/web/subsessions-view.js";
+import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, MAX_SEARCH_SUBSESSIONS, SEARCH_ANSWER_MAX_CHARS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionSearch, subsessionView, runningSubsessions } from "../src/web/subsessions-view.js";
 
 const NOW = 1_800_000_000_000;
 const H = 3_600_000;
@@ -31,6 +31,39 @@ describe("the rail's view of sub-sessions", () => {
     expect(subsessionView(tasks[1], "dm:owner", NOW, false)).toBeUndefined();
     expect(subsessionDetail(tasks[1], "dm:owner", NOW, false)).toBeUndefined();
     expect(subsessionDetail(tasks[2], "dm:owner", NOW, false)).toBeUndefined();
+  });
+
+  it("shows the owner every group's tasks, each named by its group, and a group only its own", () => {
+    const tasks = [
+      record("s1"),
+      record("s2", { parentKey: "telegram:-100", title: "Club's" }),
+      record("s3", { parentKey: "telegram:-200", title: "Team's" }),
+      // A legacy raw DM key: neither the owner's nor a group's.
+      record("s4", { parentKey: "telegram:777", title: "Someone's" }),
+      record("s5", { parentKey: "telegram:-100", status: "archived", endedAt: NOW - H }),
+    ];
+    const names: Record<string, string> = { "telegram:-100": "  Book club  " };
+    const owner = { scope: "dm:owner", groups: (key: string) => ({ sessionId: `id-${key}`, ...(names[key] ? { title: names[key] } : {}) }) };
+    const list = subsessionList(tasks, owner, NOW, () => false);
+    expect(list.map((t) => [t.id, t.group])).toEqual([
+      ["s1", undefined], ["s2", { sessionId: "id-telegram:-100", title: "Book club" }], ["s3", { sessionId: "id-telegram:-200" }],
+    ]);
+    expect(subsessionDetail(tasks[1], owner, NOW, false)).toMatchObject({ id: "s2", group: { title: "Book club" } });
+    // The home shows the owner's own work only.
+    expect(runningSubsessions(list).map((t) => t.id)).toEqual(["s1"]);
+    expect(subsessionView(tasks[3], owner, NOW, false)).toBeUndefined();
+    expect(subsessionSearch(tasks, owner, NOW, "book club", () => false).map((t) => t.id)).toEqual(["s2"]);
+    expect(subsessionSearch(tasks, owner, NOW, "someone", () => false)).toEqual([]);
+    // A group it names no one for is not shown.
+    expect(subsessionList(tasks, { scope: "dm:owner", groups: (key) => (key === "telegram:-200" ? { sessionId: "x" } : undefined) }, NOW, () => false).map((t) => t.id)).toEqual(["s1", "s3"]);
+    // A group's own view: its tasks only, never the owner's or another group's, and never named as a group's.
+    for (const scope of ["telegram:-100", { scope: "telegram:-100" }]) {
+      expect(subsessionList(tasks, scope, NOW, () => false).map((t) => [t.id, t.group])).toEqual([["s2", undefined]]);
+      expect(subsessionSearch(tasks, scope, NOW, "task", () => false).map((t) => t.id)).toEqual([]);
+      expect(subsessionSearch(tasks, scope, NOW, "s", () => false).map((t) => t.id)).toEqual(["s2"]);
+      expect(subsessionDetail(tasks[0], scope, NOW, false)).toBeUndefined();
+      expect(subsessionDetail(tasks[2], scope, NOW, false)).toBeUndefined();
+    }
   });
 
   it("searches every task the owner may see, however old, by id, title, status, brief, step and ask", () => {

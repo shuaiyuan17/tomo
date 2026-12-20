@@ -53,9 +53,9 @@ const rail = () => page.getByRole("complementary", { name: "Tasks" });
 
 it("lists the owner's sub-sessions in their own group and opens one as a chat in the rail, beside the DM", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Draft the release notes", brief: "Draft the 1.9 notes.", quote: ["start the 1.9 notes"] }).ok).toBe(true);
-  // Another session's task never shows.
+  // A group's task is the group's work: folded away below (see the next test), not counted here.
   expect(agent.subsessions!.spawn("telegram:-1", { title: "A group's task", brief: "x" }).ok).toBe(true);
-  // The Tasks button counts the running task.
+  // The Tasks button counts the owner's running task.
   await browserExpect(page.getByRole("button", { name: /^Tasks/ })).toContainText("1");
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const group = rail().getByTestId("subsessions");
@@ -95,6 +95,56 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
 
   await chat.getByRole("button", { name: "Back to tasks" }).click();
   await browserExpect(rail().getByTestId("subsessions")).toBeVisible();
+});
+
+it("lists the groups' sub-sessions folded under the owner's, named by group, with a group's question under Needs you, answerable from the rail", async () => {
+  const service = agent.subsessions!;
+  mockConfig.subsessions = { ...mockConfig.subsessions, maxRunning: 5 };
+  const sessions = (agent as unknown as { sessions: { ensureEntry: (key: string) => unknown; setChatTitle: (key: string, title: string) => void } }).sessions;
+  sessions.ensureEntry("telegram:-1");
+  sessions.setChatTitle("telegram:-1", "Book club");
+  expect(service.spawn("dm:owner", { title: "My own work", brief: "b" }).ok).toBe(true);
+  expect(service.spawn("telegram:-1", { title: "Pick the next book", brief: "b" }).ok).toBe(true);
+  expect(service.spawn("telegram:-1", { title: "Find a venue", brief: "b" }).ok).toBe(true);
+  // Neither the owner's nor a group's: never shown.
+  expect(service.spawn("telegram:777", { title: "Someone else's", brief: "b" }).ok).toBe(true);
+  await browserExpect.poll(() => service.get("s3")!.status).toBe("active");
+  expect(await service.ask("task:s3", "Library or café?")).toMatchObject({ ok: true });
+
+  // The group's question is the owner's to answer: the topbar says so.
+  await browserExpect(page.getByTestId("tasks-badge")).toHaveAttribute("data-badge", "asking");
+  await browserExpect(page.getByTestId("tasks-badge")).toContainText("1");
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const asking = rail().getByTestId("subsessions-asking");
+  const question = asking.locator('[data-subsession-row="s3"]');
+  await browserExpect(question).toContainText("Library or café?");
+  await browserExpect(question.locator("[data-row-group]")).toHaveText("Book club");
+  await browserExpect(rail().getByTestId("subsessions").locator('[data-subsession-row="s1"]')).toBeVisible();
+  await browserExpect(rail().getByTestId("subsessions")).not.toContainText("Pick the next book");
+  // The rest of the groups' work starts folded, below the owner's own.
+  const groups = rail().getByTestId("subsessions-groups");
+  const toggle = groups.getByTestId("subsessions-groups-toggle");
+  await browserExpect(toggle).toHaveAttribute("aria-expanded", "false");
+  await browserExpect(toggle).toContainText(/Sub-sessions in groups · 1/i);
+  await browserExpect(groups.locator("[data-subsession-row]")).toHaveCount(0);
+  expect((await settledBox(rail().getByTestId("subsessions"))).y).toBeLessThan((await settledBox(groups)).y);
+  await toggle.click();
+  const other = groups.locator('[data-subsession-row="s2"]');
+  await browserExpect(other).toContainText("Pick the next book");
+  await browserExpect(other.locator("[data-row-group]")).toHaveText("Book club");
+  await browserExpect(rail()).not.toContainText("Someone else's");
+
+  // Answered from the rail: the owner's word reaches the group's task, which stays the group's.
+  await question.getByRole("button").click();
+  const chat = rail().locator('[data-subsession="s3"]');
+  await browserExpect(chat.getByTestId("subsession-group")).toHaveText("In Book club");
+  const input = chat.getByTestId("subsession-input");
+  await input.fill("The library");
+  await input.press("Enter");
+  await browserExpect.poll(() => service.get("s3")!.conversation.filter((e) => e.from === "owner").map((e) => e.text)).toEqual(["The library"]);
+  expect(service.get("s3")).toMatchObject({ parentKey: "telegram:-1" });
+  expect(service.get("s3")!.askViaMain).toBeUndefined();
+  await browserExpect(page.getByTestId("tasks-badge")).not.toHaveAttribute("data-badge", "asking");
 });
 
 it("puts the owner conversation's tasks first, then sub-sessions; an ended one from an earlier day is folded away until asked for", async () => {

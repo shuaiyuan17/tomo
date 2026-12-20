@@ -16,7 +16,7 @@ import { useToggleHeight } from "./motion.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { canRetrySend, compactionText, contextIsHigh, askEndsConversation, reportLeads, shownContext, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
+import { canRetrySend, compactionText, contextIsHigh, askEndsConversation, reportLeads, shownContext, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, subsessionGroupName, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 // i18n-dynamic: tasks:subsession.error.*
@@ -134,6 +134,8 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
         {...(shown.backend === "managed" ? { cloud: { ...(shown.spentUsd !== undefined ? { spentUsd: shown.spentUsd } : {}), ...(shown.budgetUsd !== undefined ? { budgetUsd: shown.budgetUsd } : {}) } } : {})}
         {...(shown.agent ? { agent: shown.agent } : {})} /></h2>
       <p className="m-0 mt-0.5 tracking-[0.02em] text-[11px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">
+        {/* A group's task: which group started it (its words and report go back there). */}
+        {shown.group ? <><span data-testid="subsession-group" className="font-medium">{t("subsession.inGroup", { group: subsessionGroupName(shown.group) })}</span> · </> : null}
         {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(shown)}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(shown)}</span>}
         {reason ? <> · <span data-testid="subsession-reason">{reason}</span></> : null}
         {/* How full its context window was when its last turn ended (see shownContext). */}

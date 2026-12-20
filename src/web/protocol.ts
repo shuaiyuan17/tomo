@@ -134,7 +134,15 @@ export interface WebSubsession {
   context?: { used: number; max?: number };
   /** The pull and merge requests it opened itself, oldest first (at most 10). Absent when none. */
   pullRequests?: WebPullRequest[];
+  /**
+   * Started by a group's own chat, not the owner's conversation: that group, as the
+   * sessions list names it (`sessionId` is its `WebSession.id`; `title` its chat's
+   * name, absent while unknown). Absent for the owner's own tasks and from an older Tomo,
+   * which lists only those.
+   */
+  group?: WebSubsessionGroup;
 }
+export interface WebSubsessionGroup { sessionId: string; title?: string }
 /** Fields after `number` are what `gh` / `glab` last said, all absent while unknown (only a link). */
 export interface WebPullRequest {
   /** https, checked: safe to open. */

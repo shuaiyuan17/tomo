@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -135,12 +135,26 @@ describe("restart request expiry", () => {
 
   it("counts only the requests it could remove", () => {
     createRestartRequest({ sessionKey: "dm:shuai", daemonPid: DAEMON, reason: "live" }, requestDir);
-    // A directory with a request's name reads as malformed and cannot be unlinked, for any uid.
+    // A directory with a request's name can be neither read nor unlinked, for any uid.
     mkdirSync(join(requestDir, "stuck.json"));
     writeFileSync(join(requestDir, "not-json.json"), "{ this is not json");
     const discards: string[] = [];
     expect(sweepStaleRestartRequests(requestDir, Date.now(), (d) => discards.push(d.path), DAEMON)).toBe(1);
     expect(discards).toEqual([join(requestDir, "not-json.json")]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("leaves a request it cannot read where it is, unreported: it is not malformed", () => {
+    const request = createRestartRequest({ sessionKey: "dm:shuai", daemonPid: DAEMON, reason: "live" }, requestDir);
+    const path = join(requestDir, `${request.id}.json`);
+    chmodSync(path, 0o000);
+    const discards: string[] = [];
+    expect(sweepStaleRestartRequests(requestDir, Date.now(), (d) => discards.push(d.reason), DAEMON)).toBe(0);
+    expect(takePendingRestartRequest("dm:shuai", requestDir, (d) => discards.push(d.reason))).toBeNull();
+    expect(drainRestartRequests("dm:shuai", "shutting-down", requestDir, (d) => discards.push(d.reason))).toBe(0);
+    expect(discards).toEqual([]);
+    expect(existsSync(path)).toBe(true);
+    chmodSync(path, 0o600);
+    expect(takePendingRestartRequest("dm:shuai", requestDir)).toEqual(request);
   });
 
   it("is a no-op when the request directory has never been created", () => {

@@ -7,12 +7,10 @@ import { agentEnv, mockConfig, mockSdk, mockWorkspace, queryState, resetMockSdk 
 import { OwnerRouter } from "../../src/router.js";
 import * as sdkMockModule from "@anthropic-ai/claude-agent-sdk";
 
-// ---------------------------------------------------------------------------
 // Shared Agent test harness: MockChannel, message/config helpers, and the
 // per-test setup/teardown hooks. Import this AFTER registering the module
 // mocks (see the header comment in agent-mocks.ts) — vi.mock calls are
 // hoisted above imports, so a plain import order in the test file is fine.
-// ---------------------------------------------------------------------------
 
 // These resolve to the mocked modules registered by the importing test file.
 export { Agent } from "../../src/agent.js";
@@ -21,10 +19,6 @@ export * as sdkMock from "@anthropic-ai/claude-agent-sdk";
 export { agentEnv, mockConfig, mockSdk, mockWorkspace, queryState } from "./agent-mocks.js";
 
 import type { Agent as AgentType } from "../../src/agent.js";
-
-// ---------------------------------------------------------------------------
-// MockChannel — tracks both send() and streaming deliveries
-// ---------------------------------------------------------------------------
 
 export interface Delivery {
   chatId: string;
@@ -111,8 +105,6 @@ export class MockChannel implements Channel {
     await this.teardown();
   }
 
-  // Test helpers
-
   /**
    * Deliver an inbound message, unless ingestion is closed — the real channels
    * refuse at exactly this point (telegram's `ingest` entry guard, imsg's
@@ -168,10 +160,6 @@ export class MockChannel implements Channel {
     this.reacted = [];
   }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 // Copy every field EXCEPT the `owner` accessor (spreading would freeze its
 // derived value into a data property and then call the setter with it).
@@ -268,8 +256,7 @@ export function peekPendingNotes(agent: AgentType, sessionKey: string): string[]
 
 // The ceiling only matters when the assertion never passes: a passing wait returns
 // on the first poll that succeeds (~30ms locally for the slowest steering test).
-// 250ms was calibrated on a fast Mac; loaded CI runners took >250ms for one
-// delivery after a gate release (agent-steering, 3 red runs on 2026-10-24/26),
+// A loaded CI runner can take over 250ms for one delivery after a gate release,
 // so the ceiling sits well above CI's tail instead of near local timings.
 export async function waitFor(assertion: () => void, timeoutMs = 2_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -296,21 +283,13 @@ export async function expectNoChangeFor(assertion: () => void, durationMs = 20):
   assertion();
 }
 
-// ---------------------------------------------------------------------------
-// Setup / Teardown
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Admission seam
-// ---------------------------------------------------------------------------
-
 /**
  * Admission fails closed in production: a DM must come from a configured
  * owner binding, a group must be activated. Most Agent tests are about
  * routing, batching, delivery or tooling, and send from arbitrary chat ids
  * ("12345", "-100…", iMessage GUIDs) on channels with no allowlist. Rather than
  * thread an owner binding through every one of them, the harness keeps those
- * tests on the old open-channel rule BY DEFAULT: a channel with no explicit
+ * tests on an open-channel rule BY DEFAULT: a channel with no explicit
  * allowlist admits every chat; a channel with one uses the real router logic.
  *
  * Any test that is about admission must call `useRealAdmission()` (see

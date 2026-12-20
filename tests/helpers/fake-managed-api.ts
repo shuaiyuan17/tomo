@@ -132,8 +132,6 @@ export class FakeManagedApi implements ManagedApi {
     return [...(this.streams.get(sessionId) ?? [])].filter((q) => !q.closed).length;
   }
 
-  // ManagedApi -----------------------------------------------------------
-
   async createAgent(params: unknown) {
     this.calls.push("createAgent");
     const agent = { id: `agent_${this.agents.length + 1}`, version: 1, params };

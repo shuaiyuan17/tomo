@@ -53,9 +53,6 @@ function literalText(node: ts.Node | undefined): string | undefined {
   return node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : undefined;
 }
 
-// ---------------------------------------------------------------------------
-// raw() and OwnerText casts
-
 export interface EscapeHatchUses {
   /** file → number of calls that resolve to the i18n module's `raw`. */
   raw: Record<string, number>;
@@ -101,9 +98,6 @@ export function findEscapeHatches(sources: readonly Source[], modulePath: string
   }
   return uses;
 }
-
-// ---------------------------------------------------------------------------
-// Translation keys used
 
 export interface KeyUses {
   /** namespace → keys used with a literal (base keys: `t("msgs", { count })` is `msgs`). */

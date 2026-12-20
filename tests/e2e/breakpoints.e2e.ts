@@ -1,8 +1,8 @@
 /**
  * The two shell widths at their edges: the script (layers.ts) and the stylesheet (`max-phone:`,
- * `max-overlay:`) must switch at the same pixel. When they did not (1024 and 600 wide), the Tasks
- * rail was a modal with a scrim over the page while the stylesheet still pinned it, and at 600 the
- * sidebar was shown but inert, with the menu button hidden.
+ * `max-overlay:`) must switch at the same pixel. When they disagree (at 1024 and 600 wide), the Tasks
+ * rail is a modal with a scrim over the page while the stylesheet still pins it, and at 600 the
+ * sidebar is shown but inert, with the menu button hidden.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";

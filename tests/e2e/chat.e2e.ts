@@ -181,7 +181,7 @@ it("silently reloads the first history page after rotation invalidates a cursor"
   });
   await page.reload();
   // Wait for the first page before introducing a rotation. The initial snapshot
-  // no longer reads it a second time, so only the 409 handler can reload it.
+  // reads it only once, so only the 409 handler can reload it.
   await browserExpect.poll(() => firstPages).toBeGreaterThanOrEqual(1);
   await browserExpect(page.getByRole("button", { name: "Load earlier messages" })).toBeVisible();
   let staleStatus = 0;
@@ -347,7 +347,7 @@ it("preserves a draft after an oversized or an uncertain response and does not a
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("Keep this draft");
   expect(mockSdk.promptsBySession).toHaveLength(0);
   // Accepted, but the answer is lost on the way back: once the stream shows the message arrived,
-  // its text leaves the composer and there is nothing left to check (#1066).
+  // its text leaves the composer and there is nothing left to check.
   oversized = false;
   await page.getByRole("textbox", { name: "Message Tomo" }).fill("A single submission");
   await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -598,7 +598,7 @@ it("renders channel images as thumbnails (never the path), keeps line breaks, an
     for (let a = el.parentElement; a; a = a.parentElement) if (getComputedStyle(a).transform !== "none") return a.tagName;
     return null;
   })).toBeNull();
-  // Nor is it clipped by an ancestor's mask or clip-path (a mask on the scroller once hid its backdrop and Close button).
+  // Nor is it clipped by an ancestor's mask or clip-path (a mask on the scroller hides its backdrop and Close button).
   expect(await page.getByRole("dialog", { name: "Image" }).evaluate((el) => {
     const clipped: string[] = [];
     for (let a = el.parentElement; a; a = a.parentElement) {
@@ -863,7 +863,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   await browserExpect(calm).toBeVisible();
   // The bubble is swapped (pending → recorded) right about now, so the element a locator resolved can be detached
   // before evaluate runs (closest() then finds no wrapper). Retry only that case; the first reading of a connected
-  // element is the one asserted, as before. (A rise that ran and ended is caught by the entrance log below.)
+  // element is the one asserted. (A rise that ran and ended is caught by the entrance log below.)
   const firstConnected = async <T>(read: () => Promise<T | "detached">): Promise<T> => {
     let value: T | "detached" = "detached";
     await browserExpect.poll(async () => (value = await read()) !== "detached").toBe(true);
@@ -1002,7 +1002,7 @@ it("the tray survives a reload: finished uploads come back (thumbnail and all) a
     { name: "typing.png", mimeType: "image/png", buffer: solidPng(3, 3) }]);
   const tray = page.getByRole("list", { name: "Attachments" });
   await browserExpect(tray.getByRole("listitem", { name: /attached$/ })).toHaveCount(2);
-  // iPad Safari reloads a backgrounded tab: the tray used to come back empty while the uploads sat staged.
+  // iPad Safari reloads a backgrounded tab: the tray must come back with the uploads still staged.
   await page.reload();
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
   await browserExpect(tray.getByRole("listitem", { name: "normal.png, attached" })).toBeVisible();
@@ -1182,7 +1182,7 @@ it("shows a turn's tool calls inline, folded, between the messages; INPUT/OUTPUT
   const read = history.getByRole("button", { name: /Read \/repo\/CHANGELOG\.md/ });
   await read.click();
   await browserExpect(history).toContainText("## 0.12.0 entries");
-  // #492's redaction runs on the server: the secret never reaches the page.
+  // The redaction runs on the server: the secret never reaches the page.
   await history.getByRole("button", { name: /gh pr list/ }).click();
   await browserExpect(history).toContainText("GH_TOKEN=•••");
   expect(await page.content()).not.toContain("supersecret");
@@ -2156,7 +2156,7 @@ it("overlays rise in on their very first open too: the phone drawer, ⌘K and th
   expect(between(screen, 0, 0.95)).toBe(true);
   await page.keyboard.press("Escape");
 
-  // A phone: the drawer slides in from the left (it used to be in place on the first frame).
+  // A phone: the drawer slides in from the left (it is not in place on the first frame).
   await page.setViewportSize({ width: 390, height: 844 });
   await browserExpect(page.locator("#sidebar")).toHaveAttribute("aria-hidden", "true");
   const width = await page.locator("#sidebar").evaluate((el) => el.getBoundingClientRect().width);
@@ -2261,7 +2261,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   expect(await page.evaluate(() => ({ attr: document.documentElement.hasAttribute("data-intro"), classes: document.querySelectorAll(".intro-rise, .intro-title, .intro-wait").length })))
     .toEqual({ attr: false, classes: 0 });
 
-  // Moving around: the Study, Home and back to the conversation come in as they always did.
+  // Moving around: the Study, Home and back to the conversation come in with their own view fades, not the entrance.
   const running = () => page.evaluate(() => document.getAnimations().filter((a) => ((a as CSSAnimation).animationName ?? "").startsWith("intro-")).length);
   await page.locator("#sidebar nav").getByRole("button", { name: "The Study" }).click();
   await browserExpect(page.getByRole("tabpanel")).toBeVisible();

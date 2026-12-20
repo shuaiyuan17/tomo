@@ -17,7 +17,7 @@ import { solidPng } from "../helpers/png.js";
 
 /**
  * When a message sent from the composer counts as accepted, and what leaves
- * the composer then (#1066): the POST's answer, the request stream, or
+ * the composer then: the POST's answer, the request stream, or
  * "Check message status", each the same way.
  */
 installAgentTestHooks();
@@ -156,7 +156,7 @@ it("after a reload, a confirmed send still leaves the handed-over draft (its tex
   await field().fill("keep me out");
   await field().press("Enter");
   await browserExpect(checkButton()).toBeVisible();
-  // Settled: the daemon no longer keeps the request's text.
+  // Settled: the daemon has dropped the request's text.
   await browserExpect.poll(lastSentState).toBe("completed");
   // The page reloads itself with the draft handed over (safe-reload.ts), and its stream now sees the request.
   await page.evaluate((key) => { sessionStorage.removeItem(key); sessionStorage.setItem("tomo-draft-handoff", "keep me out"); }, HOOK);

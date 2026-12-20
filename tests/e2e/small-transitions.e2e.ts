@@ -1,6 +1,6 @@
 /**
  * The small state changes, frame by frame in a real browser: a disclosure
- * that used to cut (a skill's More / Less) opens and closes through
+ * (a skill's More / Less) opens and closes through
  * intermediate heights and, toggled mid-way, turns back from where it is; an
  * icon swap cross-fades in place; the top bar's Tasks count rolls; the reply
  * strip leaves with the composer's height following; a deleted cron job

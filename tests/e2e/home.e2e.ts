@@ -326,7 +326,7 @@ it("the owner looks round the room: orbit all the way, zoom and pan within limit
     return settled(page);
   };
 
-  // Orbit: far past the old ±40° limit, round to the other side of the room.
+  // Orbit: far past ±40°, round to the other side of the room.
   const turned = await drag(-300, 0);
   const swing = Math.abs(((turned.azimuth - start.azimuth + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
   expect(swing).toBeGreaterThan(1.2);
@@ -476,7 +476,7 @@ it("below 1440px the room is never squeezed between both side columns: the one o
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
     await browserExpect(tasks).toHaveAttribute("aria-pressed", "true");
     // The conversation again: the rail waits, still open (mounted, so an unsent draft in it survives), and is back once the conversation closes.
-    // It slides out as the conversation slides in (not gone at once, which made the room jump wider first).
+    // It slides out as the conversation slides in (gone at once, it would make the room jump wider first).
     await browserExpect.poll(() => page.locator("#tasks-rail").evaluate((el) => getComputedStyle(el).marginRight)).toBe("0px");
     const railFull = (await page.locator("#tasks-rail").boundingBox())!.width;
     const swap = await slideFrames(page, '[data-testid="home-room"]', "#tasks-rail", () => chat.click());
@@ -519,7 +519,7 @@ it("the conversation and the room trade places on wide screens, remembered; neve
   await page.evaluate(() => { localStorage.setItem("tomo-home-chat-open", "1"); window.location.hash = "home"; });
   await page.reload();
   await drawn(page);
-  // Null until both columns are on the page: right after a reload the room view may not have rendered yet (#1082).
+  // Null until both columns are on the page: right after a reload the room view may not have rendered yet.
   const columns = () => page.evaluate(() => {
     const home = document.querySelector<HTMLElement>("#home"), main = document.querySelector("main#conversation");
     if (!home || !main) return null;

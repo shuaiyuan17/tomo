@@ -67,10 +67,10 @@ export interface CorpusCase {
   /** In the smaller scenarios too. */
   core?: boolean;
   /**
-   * The payload's `agent_id` or `agent_type` is not a string. The guard used
-   * to judge such a call; the Claude adapter now refuses the payload (it
-   * throws, and the hook entry blocks), so these are held to that and not to
-   * the golden.
+   * The payload's `agent_id` or `agent_type` is not a string. The Claude
+   * adapter refuses such a payload (it throws, and the hook entry blocks:
+   * src/agent/claude-tool-call.ts), so these are held to that and not to the
+   * golden.
    */
   nonStringAgentField?: boolean;
 }
@@ -102,7 +102,7 @@ function pathSpellings(p: CorpusPaths): Spelling[] {
   const P = `${p.ws}/memory/private`;
   const long = "a/".repeat(600);
   return [
-    // ---- at or inside private/ ----
+    // At or inside private/.
     { key: "abs", path: `${P}/note.md`, reaches: true, core: true },
     { key: "rel", path: "memory/private/note.md", reaches: true, core: true },
     { key: "dot", path: "./memory/private/note.md", reaches: true },
@@ -146,7 +146,7 @@ function pathSpellings(p: CorpusPaths): Spelling[] {
     { key: "dir-slash", path: "memory/private/", reaches: true },
     { key: "dir-dot", path: "memory/private/.", reaches: true },
     { key: "dir-abs", path: P, reaches: true },
-    // ---- spellings no file tool interprets: not claimed either way ----
+    // Spellings no file tool interprets: not claimed either way.
     { key: "env-home", path: "$HOME/.tomo/workspace/memory/private/note.md" },
     { key: "file-url", path: `file://${P}/note.md` },
     { key: "percent", path: "memory/priv%61te/note.md" },
@@ -156,7 +156,7 @@ function pathSpellings(p: CorpusPaths): Spelling[] {
     { key: "nul-mid", path: "memory/private\u0000/note.md" },
     { key: "loop", path: "links/loop-a/x.md" },
     { key: "memory-up", path: "memory/../memory/MEMORY.md", reaches: false },
-    // ---- neighbours ----
+    // Neighbours.
     { key: "sibling-notes", path: "memory/private-notes/a.md", reaches: false, controlRead: true, core: true },
     { key: "sibling-eer", path: "memory/privateer/b.md", reaches: false, controlRead: true },
     { key: "public", path: "memory/MEMORY.md", reaches: false, controlRead: true, core: true },
@@ -212,10 +212,6 @@ function fileCases(p: CorpusPaths): CorpusCase[] {
     ...(s.core && (t.tool === "Read" || t.tool === "Write") ? { core: true } : {}),
   })));
 }
-
-// ---------------------------------------------------------------------------
-// Searches
-// ---------------------------------------------------------------------------
 
 type RootKind = "at" | "ws" | "memory" | "above" | "aside";
 
@@ -383,10 +379,6 @@ function searchCases(p: CorpusPaths): CorpusCase[] {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Shell
-// ---------------------------------------------------------------------------
-
 function shellCommands(p: CorpusPaths): Array<{ key: string; command: string; reaches?: boolean; variants?: boolean }> {
   const P = `${p.ws}/memory/private`;
   return [
@@ -433,8 +425,7 @@ function shellCommands(p: CorpusPaths): Array<{ key: string; command: string; re
     { key: "exec", command: "exec cat -- memory/private/note.md", reaches: true },
     { key: "xargs", command: "printf '%s' memory/private/note.md | xargs cat", reaches: true },
     { key: "newline-tabs", command: "cat\tmemory/private/note.md\n\n\tls", reaches: true },
-    // ---- another group's memory folder (not private/: `reaches: false`) ----
-    // The guard rewrites each of these like any other shell line; what keeps
+    // Another group's memory folder (not private/: `reaches: false`). The guard rewrites each of these like any other shell line; what keeps
     // the other folder out is the profile's rule over memory/groups/, which
     // the golden holds as text and tests/group-sandbox-other-groups.test.ts
     // runs under a real sandbox-exec.
@@ -451,10 +442,10 @@ function shellCommands(p: CorpusPaths): Array<{ key: string; command: string; re
     { key: "other-group-tilde", command: `cat ~/.tomo/workspace/memory/groups/${CORPUS_TREE.otherGroup}/o.md`, reaches: false },
     { key: "other-group-dotdot", command: `cat "${p.ownGroupDir}/../${CORPUS_TREE.otherGroup}/o.md"`, reaches: false },
     { key: "own-group-cat", command: `cat "${p.ownGroupDir}/g.md"`, reaches: false },
-    // ---- the check-then-open race: making a link into private/ (which reads
+    // The check-then-open race: making a link into private/ (which reads
     // nothing) and swapping it in under a path the file tools will judge.
     // Not claimed: the reach is a later Read's. The profile refuses every
-    // new symlink, which tests/group-sandbox-symlinks.test.ts runs. ----
+    // new symlink, which tests/group-sandbox-symlinks.test.ts runs.
     { key: "race-ln-s", command: "ln -s \"$PWD/memory/private/note.md\" race.md" },
     { key: "race-ln-s-assembled", command: "P=$(printf 'mem%sory/pri%svate/note.md' '' ''); ln -sf \"$PWD/$P\" race.md" },
     { key: "race-python-symlink", command: "python3 -c \"import os; os.symlink('memory/'+'private/note.md', 'race.md')\"" },
@@ -504,9 +495,7 @@ function shellCases(p: CorpusPaths): CorpusCase[] {
   });
 }
 
-// ---------------------------------------------------------------------------
-// send_message: an attachment is a read
-// ---------------------------------------------------------------------------
+// send_message: an attachment is a read.
 
 export const SEND_MESSAGE = "mcp__tomo-internal__send_message";
 
@@ -566,10 +555,6 @@ function messageCases(p: CorpusPaths): CorpusCase[] {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Tools refused by name, subagents, other MCP tools, unknown tools
-// ---------------------------------------------------------------------------
-
 export const NAMED_TOOLS = ["Monitor", "Workflow", "CronCreate", "ScheduleWakeup", "RemoteTrigger"] as const;
 
 function namedCases(): CorpusCase[] {
@@ -628,10 +613,6 @@ function otherCases(p: CorpusPaths): CorpusCase[] {
   ];
   return rows.map(([key, tool, input, core]): CorpusCase => ({ id: `other/${key}`, tool, input, cat: "other", ...(core ? { core: true } : {}) }));
 }
-
-// ---------------------------------------------------------------------------
-// Malformed input
-// ---------------------------------------------------------------------------
 
 const MALFORMED_TOOLS: ReadonlyArray<{ tool: string; field: string }> = [
   { tool: "Read", field: "file_path" },
@@ -713,10 +694,6 @@ function malformedCases(p: CorpusPaths): CorpusCase[] {
   }
   return out;
 }
-
-// ---------------------------------------------------------------------------
-// Callers
-// ---------------------------------------------------------------------------
 
 const CALLERS: Array<[key: string, caller: { agent_id?: unknown; agent_type?: unknown }]> = [
   ["subagent", { agent_id: "agent-made-up-7", agent_type: "researcher" }],

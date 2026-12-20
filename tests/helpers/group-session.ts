@@ -4,11 +4,9 @@ import { createTomoInternalMcpServer } from "../../src/mcp/internal-server.js";
 import type { TurnAudienceRegistry } from "../../src/agent/audience.js";
 import type { GroupPolicyEntry } from "../../src/permissions/policy-config.js";
 
-// ---------------------------------------------------------------------------
 // A group's session as the SDK is handed it: its tools, its tool hooks and its
 // options, for the tests of what a group's policy turns on or off. Import it
 // after the module mocks (agent-mocks.ts), as agent-harness.ts is.
-// ---------------------------------------------------------------------------
 
 export const DM = "dm:alex";
 export const GROUP = "telegram:-100271";

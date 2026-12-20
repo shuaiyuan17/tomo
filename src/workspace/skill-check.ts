@@ -86,25 +86,27 @@ export function skillFrontMatterProblem(text: string, truncated = false): string
   if (lines[0]?.trim() !== "---") return "SKILL.md has no front matter (a --- block with a description), so Claude goes by its first line";
   const end = lines.findIndex((line, i) => i > 0 && line.trim() === "---");
   if (end < 0) return truncated ? `the front matter is not closed with --- in its first ${MAX_SKILL_HEAD_BYTES / 1024} KB (doctor reads no further)` : "the front matter is never closed with ---, so it is not read";
+  // The lines between the two ---, the first of them line 2 of the file.
+  const block = lines.slice(1, end);
   const keys = new Set<string>();
-  for (let i = 1; i < end; i++) {
-    const line = lines[i];
+  for (const [i, line] of block.entries()) {
     if (line.trim() === "" || /^\s*#/.test(line)) continue;
     if (/^\s/.test(line)) {
-      if (/^\t/.test(line)) return `the front matter does not parse (line ${i + 1} is indented with a tab), so all its fields are ignored`;
+      if (/^\t/.test(line)) return `the front matter does not parse (line ${i + 2} is indented with a tab), so all its fields are ignored`;
       continue;
     }
     if (line.startsWith("- ")) continue;
-    const key = /^([A-Za-z0-9_-]+)\s*:(?:\s|$)/.exec(line);
-    if (!key) return `the front matter does not parse (line ${i + 1} is not "key: value"), so all its fields are ignored`;
-    if (keys.has(key[1])) return `the front matter does not parse ("${key[1]}" appears twice), so all its fields are ignored`;
-    keys.add(key[1]);
+    const [, key] = /^([A-Za-z0-9_-]+)\s*:(?:\s|$)/.exec(line) ?? [];
+    if (key === undefined) return `the front matter does not parse (line ${i + 2} is not "key: value"), so all its fields are ignored`;
+    if (keys.has(key)) return `the front matter does not parse ("${key}" appears twice), so all its fields are ignored`;
+    keys.add(key);
   }
-  if (!keys.has("description")) return "no description in the front matter, so Claude goes by its first line";
-  const at = lines.findIndex((line, i) => i > 0 && i < end && /^description\s*:/.test(line));
-  const value = lines[at].replace(/^description\s*:\s*/, "").trim();
+  const at = block.findIndex((line) => /^description\s*:/.test(line));
+  const [descriptionLine, nextLine] = at < 0 ? [] : block.slice(at);
+  if (!keys.has("description") || descriptionLine === undefined) return "no description in the front matter, so Claude goes by its first line";
+  const value = descriptionLine.replace(/^description\s*:\s*/, "").trim();
   // A block scalar (| or >) or an indented continuation carries the value on the next lines.
-  const continues = /^[|>]/.test(value) || (at + 1 < end && /^\s+\S/.test(lines[at + 1]));
+  const continues = /^[|>]/.test(value) || (nextLine !== undefined && /^\s+\S/.test(nextLine));
   if ((value === "" || value === '""' || value === "''") && !continues) return "the description is empty, so Claude goes by its first line";
   return null;
 }

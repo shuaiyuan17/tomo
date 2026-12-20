@@ -83,7 +83,7 @@ export class MemoryReader {
         if (!cut && stat.size > max) throw new MemoryReadError("limit");
         const after = await this.ancestors(parts);
         const current = await lstat(candidate);
-        if (before.some((item, i) => item.dev !== after[i].dev || item.ino !== after[i].ino)
+        if (before.some((item, i) => item.dev !== after[i]?.dev || item.ino !== after[i]?.ino)
           || current.dev !== stat.dev || current.ino !== stat.ino || current.isSymbolicLink()) throw new MemoryReadError("invalid_path");
         // Checked again after open: the real path of what was opened, too.
         if (this.isPrivate(path)) throw new MemoryReadError("not_found");
@@ -159,7 +159,7 @@ export class MemoryReader {
           found.files.push({ path, modifiedAt: stat.mtimeMs, bytes: stat.size });
         }
         const after = await this.ancestors(chain);
-        if (before.some((item, i) => item.dev !== after[i].dev || item.ino !== after[i].ino)) throw new MemoryReadError("invalid_path");
+        if (before.some((item, i) => item.dev !== after[i]?.dev || item.ino !== after[i]?.ino)) throw new MemoryReadError("invalid_path");
         files.push(...found.files.sort((x, y) => x.path.localeCompare(y.path)));
         // Every subfolder listed is named, even when there is no time left to go into it.
         const subs = found.dirs.sort((x, y) => x.localeCompare(y));

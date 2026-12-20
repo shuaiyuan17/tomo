@@ -6,7 +6,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { join } from "node:path";
-import type { IncomingMessage, OutgoingMessage, SendResult } from "../src/channels/types.js";
+import type { IncomingMessage } from "../src/channels/types.js";
 import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
@@ -18,15 +18,6 @@ installAgentTestHooks();
 
 // Sub-sessions wired through the real Agent: a task's turns run on its own
 // task: key, silently; its scope (parentKey) decides its privacy.
-
-/** A channel that answers each send with provider ids, as Telegram and iMessage do. */
-class IdChannel extends MockChannel {
-  private next = 500;
-  override async send(msg: OutgoingMessage): Promise<SendResult> {
-    await super.send(msg);
-    return { messageIds: [String(this.next++)] };
-  }
-}
 
 async function boot(enabled = true, channel: MockChannel = new MockChannel("telegram")): Promise<{ agent: Agent; channel: MockChannel }> {
   resetConfig({
@@ -136,10 +127,11 @@ describe("sub-sessions through the Agent", () => {
   });
 
   it("keeps the text a task sent to the owner out of a summoned group's turn on the owner's session", async () => {
-    const channel = new IdChannel("telegram");
+    // Provider ids per send, as Telegram and iMessage return them.
+    const channel = new MockChannel("telegram");
+    channel.sendIds = true;
     const { agent } = await boot(true, channel);
-    (agent as unknown as { router: { summonGroup(ch: string, chatId: string, identity: string): void } })
-      .router.summonGroup("telegram", "-100271", "alex");
+    agent["router"].summonGroup("telegram", "-100271");
     let release!: () => void;
     const gate = new Promise<string>((r) => { release = () => r("NO_REPLY"); });
     mockSdk.responseFn = () => gate;
@@ -150,7 +142,7 @@ describe("sub-sessions through the Agent", () => {
     expect(await agent.subsessions!.notify("task:s1", "the private deploy plan")).toMatchObject({ ok: true, via: "main" });
     expect(channel.delivered.some((d) => d.text.includes("the private deploy plan"))).toBe(false);
     // A note on dm:alex (queued, or already taken by the silent wake turn it asked for).
-    const notes = (agent as unknown as { pendingNotesQueue: { hasNote(key: string, pred: (n: string) => boolean): boolean } }).pendingNotesQueue;
+    const notes = agent["pendingNotesQueue"];
     expect(notes.hasNote("dm:alex", (n) => n.includes("the private deploy plan"))).toBe(true);
 
     mockSdk.responseFn = () => "NO_REPLY";
@@ -180,7 +172,7 @@ describe("sub-sessions through the Agent", () => {
     };
     agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
     await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === "dm:alex" && p.text.includes('<tomo-event type="subsession-report"'))).toBe(true));
-    const ledgerIdle = () => (agent as unknown as { usageLedger: { idle(): Promise<void> } }).usageLedger.idle();
+    const ledgerIdle = () => agent["usageLedger"].idle();
     for (let i = 0; i < 100 && !ledger().some((r) => r.sessionKey === "dm:alex" && r.source === "task-relay"); i++) {
       await ledgerIdle();
       await new Promise((r) => setTimeout(r, 20));
@@ -246,7 +238,7 @@ describe("sub-sessions through the Agent", () => {
       mockSdk.responseFn = (text) => (text.includes("subsession-") ? new Promise(() => {}) : "owner reply");
       agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
       await waitFor(() => expect(taskPrompts("task:s1").length).toBeGreaterThan(0));
-      const manager = (agent as unknown as { liveSessionManager: { hasTurnInFlight(key: string): boolean } }).liveSessionManager;
+      const manager = agent["liveSessionManager"];
       const inFlight = manager.hasTurnInFlight.bind(manager);
       let turnEnds = false;
       manager.hasTurnInFlight = (key) => (key === "task:s1" ? !turnEnds : inFlight(key));
@@ -496,18 +488,14 @@ describe("sub-sessions through the Agent", () => {
 
   it("keeps a task's report out of a summoned group's turn on the owner's session, for the owner's next turn", async () => {
     const { agent, channel } = await boot();
-    const internals = agent as unknown as {
-      router: { summonGroup(channel: string, chatId: string, identity: string): void };
-      subsessions: { deps: { queuePendingNote(key: string, note: string): boolean } };
-    };
-    internals.router.summonGroup("telegram", "-100271", "alex");
+    agent["router"].summonGroup("telegram", "-100271");
     mockSdk.responseFn = () => "NO_REPLY";
     await channel.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
     await drainQueue(agent);
     mockSdk.promptsBySession = [];
     // A task finished: its report note waits on the owner's session (the
     // service's own dep, so the agent's wiring marks it).
-    internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-report", "Sub-session s1 finished. Its report:\nSECRET-REPORT", { name: "s1" }));
+    agent.subsessions!["deps"].queuePendingNote("dm:alex", formatTomoEvent("subsession-report", "Sub-session s1 finished. Its report:\nSECRET-REPORT", { name: "s1" }));
     // The summoned group's turn runs first, on dm:alex, with the group's audience.
     expect(await agent.handleCronMessage("Scheduled group task", "telegram:-100271", { waitForHandoff: true })).toBe(true);
     const groupTurn = mockSdk.promptsBySession.filter((p) => p.sessionKey === "dm:alex").map((p) => p.text).join("\n");

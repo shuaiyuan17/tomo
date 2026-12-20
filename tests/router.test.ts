@@ -248,7 +248,7 @@ describe("OwnerRouter", () => {
 
     it("routes a summoned group to the dm: session with the PRIVATE dm reply target", () => {
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
 
       const result = router.resolve("telegram", "-987", true);
       expect(result.sessionKey).toBe("dm:alice");
@@ -263,7 +263,7 @@ describe("OwnerRouter", () => {
       sessions.setReplyTarget("dm:alice", { channelName: "imessage", chatId: "+15551234567" });
 
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
 
       const result = router.resolve("telegram", "-987", true);
       expect(result.replyTarget).toEqual({ channelName: "imessage", chatId: "+15551234567" });
@@ -279,7 +279,7 @@ describe("OwnerRouter", () => {
       vi.useFakeTimers();
       try {
         vi.setSystemTime(1_000_000);
-        router.summonGroup("telegram", "-987", "Alice");
+        router.summonGroup("telegram", "-987");
 
         vi.setSystemTime(1_000_500);
         expect(router.resolve("telegram", "-987", true).sessionKey).toBe("dm:alice");
@@ -302,7 +302,7 @@ describe("OwnerRouter", () => {
       sessions.setReplyTarget("telegram:111", { channelName: "telegram", chatId: "111" });
 
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
 
       const result = router.resolve("telegram", "-987", true);
       expect(result.sessionKey).toBe("dm:alice");
@@ -321,7 +321,7 @@ describe("OwnerRouter", () => {
       vi.useFakeTimers();
       try {
         vi.setSystemTime(1_000_000);
-        router.summonGroup("telegram", "-987", "Alice");
+        router.summonGroup("telegram", "-987");
 
         // Past the inactivity window — a re-summon's "already summoned?" guard
         // (getSummonedIdentity) still fires the callback so the dm session's
@@ -332,7 +332,7 @@ describe("OwnerRouter", () => {
         expect(expired).toEqual(["telegram:-987:alice:false"]);
 
         // And the entry is gone, so a fresh summon proceeds cleanly.
-        router.summonGroup("telegram", "-987", "Alice");
+        router.summonGroup("telegram", "-987");
         expect(router.getSummonedIdentity("telegram", "-987")).toBe("alice");
         expect(expired).toEqual(["telegram:-987:alice:false"]);
       } finally {
@@ -387,7 +387,7 @@ describe("OwnerRouter", () => {
       sessions.setReplyTarget("dm:alice", { channelName: "telegram", chatId: "111" });
 
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
       router.resolve("telegram", "-987", true);
 
       // Cron/continuity must still deliver to the private DM
@@ -396,7 +396,7 @@ describe("OwnerRouter", () => {
 
     it("does not affect other groups or DMs", () => {
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
 
       expect(router.resolve("telegram", "-555", true).sessionKey).toBe("telegram:-555");
       expect(router.resolve("telegram", "111", false).sessionKey).toBe("dm:alice");
@@ -404,7 +404,7 @@ describe("OwnerRouter", () => {
 
     it("dismiss restores group routing", () => {
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
       expect(router.dismissGroup("telegram", "-987")).toBe(true);
 
       const result = router.resolve("telegram", "-987", true);

@@ -535,7 +535,7 @@ describe("transcript rotation never blocks the inbound path", () => {
     }
     // A record that can end the session: `new Date(undefined)` is an Invalid
     // Date and `.toISOString()` on it throws RangeError.
-    const undated = msg({ content: "no timestamp", seq: 601 }) as Record<string, unknown>;
+    const undated: Partial<SessionMessage> = msg({ content: "no timestamp", seq: 601 });
     delete undated.timestamp;
     lines.push(JSON.stringify(undated));
     lines.push(JSON.stringify(msg({ content: "now one", seq: 602 })));

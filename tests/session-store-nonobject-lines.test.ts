@@ -29,7 +29,7 @@ function line(msg: SessionMessage): string {
 }
 
 function user(content: string, seq: number, timestamp: number): SessionMessage {
-  return { role: "user", content, timestamp, seq };
+  return { role: "user", content, channel: "telegram", timestamp, seq };
 }
 
 const now = Date.now();
@@ -75,7 +75,7 @@ describe("SessionStore with non-object transcript lines", () => {
 
     // A fresh store has no cached seq, so this append reads the tail itself.
     const fresh = new SessionStore(dir, 20, join(dir, "sdk-sessions"));
-    fresh.append(KEY, { role: "user", content: "after", timestamp: now });
+    fresh.append(KEY, { role: "user", content: "after", channel: "telegram", timestamp: now });
     const written = readFileSync(join(dir, `${STEM}.jsonl`), "utf-8").trimEnd().split("\n");
     const appended = JSON.parse(written[written.length - 1]) as SessionMessage;
     expect(appended.content).toBe("after");

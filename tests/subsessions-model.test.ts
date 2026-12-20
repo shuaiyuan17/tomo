@@ -619,7 +619,7 @@ function checkInvariants(w: World): void {
     // A quota go-ahead holds until its window resets: a pass is granted only
     // on leaving a quota pause, so a quota pause made while one stands is the
     // gate pausing again too early.
-    const pausedAt = r.transitions.findLast((t) => t.event === "stuck")?.at;
+    const pausedAt = r.transitions.filter((t) => t.event === "stuck").at(-1)?.at;
     if (r.pausedBy?.kind === "quota" && r.quotaPass && pausedAt !== undefined && pausedAt < r.quotaPass.until) {
       w.violate(`${r.id}: paused for quota again before its go-ahead ran out`);
     }
@@ -765,7 +765,7 @@ const REGRESSIONS: Array<[Op[], Partial<SubsessionConfig>]> = [
   [[{ k: "ask", t: 0 }, { k: "end", t: 0, how: "fail" }, { k: "crash", downMs: 1_000 }], { maxRunning: 1 }],
 ];
 
-const cfgArb = fc.record({
+const cfgArb: fc.Arbitrary<Partial<SubsessionConfig>> = fc.record({
   maxRunning: fc.constantFrom(1, 2),
 });
 

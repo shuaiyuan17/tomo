@@ -363,7 +363,7 @@ describe("sdkOptions sub-session (task:) sessions", () => {
   it("loads no claude.ai connector and no external MCP server, even scoped to the owner's DM", () => {
     resetConfig();
     mockConfig.mcpServers = { gmail: { server: { type: "http", url: "https://example.invalid/mcp" } } } as never;
-    mockConfig.mcpAllowedTools = ["mcp__gmail__send"] as never;
+    Object.assign(mockConfig, { mcpAllowedTools: ["mcp__gmail__send"] });
     // A plugin that carries its own .mcp.json.
     const pluginDir = mkdtempSync(join(tmpdir(), "tomo-plugin-"));
     mkdirSync(join(pluginDir, "skills"));
@@ -372,9 +372,9 @@ describe("sdkOptions sub-session (task:) sessions", () => {
     try {
       for (const opts of [
         sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession }),
-        sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession }, undefined, external),
+        sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession }, external),
         // A task key without its context still fails closed.
-        sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1" }, undefined, external),
+        sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1" }, external),
       ]) {
         expect((opts.settings as { disableClaudeAiConnectors?: boolean }).disableClaudeAiConnectors).toBe(true);
         expect(Object.keys(opts.mcpServers)).toEqual(["tomo-internal"]);
@@ -386,7 +386,7 @@ describe("sdkOptions sub-session (task:) sessions", () => {
         expect(opts.plugins).toEqual([{ type: "local", path: pluginDir, skipMcpDiscovery: true }]);
       }
       // The owner's DM keeps both.
-      const dm = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }, undefined, external);
+      const dm = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }, external);
       expect(Object.keys(dm.mcpServers)).toContain("gmail");
       expect(dm.settings).not.toHaveProperty("disableClaudeAiConnectors");
       expect(dm).not.toHaveProperty("strictMcpConfig");
@@ -395,7 +395,7 @@ describe("sdkOptions sub-session (task:) sessions", () => {
       rmSync(pluginDir, { recursive: true, force: true });
       mockConfig.plugins = [];
       mockConfig.mcpServers = undefined;
-      mockConfig.mcpAllowedTools = undefined as never;
+      Object.assign(mockConfig, { mcpAllowedTools: undefined });
       resetConfig();
     }
   });
@@ -620,7 +620,7 @@ describe("subscription profile SDK options", () => {
     const resumed = sdkOptions(internalServer, "sdk-original", undefined, context);
     expect(resumed.env.CLAUDE_CONFIG_DIR).toBe("/profile-backup");
     expect(resumed.extraArgs).toHaveProperty("allow-account-switch", null);
-    expect(resumed.resume).toBe("sdk-original");
+    expect(resumed).toHaveProperty("resume", "sdk-original");
     expect(sdkOptions(internalServer, undefined, undefined, context).extraArgs ?? {}).not.toHaveProperty("allow-account-switch");
     expect(sdkOptions(internalServer, "sdk-original", undefined, { sessionKey: "dm:owner" }).extraArgs ?? {}).not.toHaveProperty("allow-account-switch");
   });
@@ -637,7 +637,7 @@ describe("sessionHookArgs: a task's own group folder", () => {
 
   it("the installed private-memory gate is built with it: the parent's folder reads, another group's does not", async () => {
     resetConfig();
-    const args = sessionHookArgs({ sessionKey: "task:s1", privateMemoryBar: () => "group-session", subsession: { staticPrompt: "task prompt", groupScope: true, groupKey: "telegram:-100123" },
+    const args = sessionHookArgs({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: true, groupKey: "telegram:-100123" },
       // The mocks keep memory/ outside the workspace.
       groupAccess: accessFrom(() => ({ groups: { "task:s1": { extraRead: [MEMORY_DIR], extraWrite: [], unsandboxed: false } } })) }, session);
     const gate = installedHooks(args).find((entry) => entry.name === PRIVATE_MEMORY_GATE)!;

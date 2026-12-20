@@ -125,6 +125,7 @@ function makeManagerDeps(buildExternalMcpServers?: Deps["buildExternalMcpServers
     handleMcpElicitation: async () => ({ action: "decline" as const }),
     createUnownedTurnRequest: () => undefined,
     maybeNudgeCompact: vi.fn(),
+    refreshExternalMcpToken: async () => "skipped" as const,
   };
 }
 

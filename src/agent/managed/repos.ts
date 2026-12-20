@@ -1,23 +1,11 @@
 /**
- * GitHub repositories for cloud tasks (Claude Managed Agents).
- *
- * A cloud task may work on one repository from the owner's list
- * (`managedAgents.repos`). Each repository has up to two fine-grained
- * tokens in the keychain (stored with request_credential):
- *
- * - a read-only one (Contents: Read). It goes to the session's
- *   `github_repository` resource, where Anthropic's git proxy clones with
- *   it. The sandbox never holds it, and since it can't push, nothing the
- *   sandbox runs can change the repository.
- * - for a `write` repository, a read-and-write one (Contents and Pull
- *   requests: Read and write). It never leaves this machine: Tomo uses it
- *   for push_branch (the task hands over the files it changed; Tomo makes
- *   the commit, on the task's own branch only) and open_pr.
- *
- * So a task can only ever change its own branch, `tomo/<id>-<slug>`, made
- * from the commit it was checked out at; never the default branch or any
- * other. Neither token is ever in a brief, a prompt, a tool result, a log
- * line or this process's environment.
+ * GitHub repositories for cloud tasks, from `managedAgents.repos`, each with
+ * up to two fine-grained tokens in the keychain: a read-only one for the
+ * session's `github_repository` resource (the git proxy clones with it; the
+ * sandbox never holds it), and for a `write` repository a read-write one that
+ * never leaves this machine, used by push_branch (Tomo commits on the task's
+ * own branch `tomo/<id>-<slug>`) and open_pr. Neither token ever appears in a
+ * brief, prompt, tool result, log line or this process's environment.
  */
 import { randomBytes } from "node:crypto";
 import { z } from "zod";

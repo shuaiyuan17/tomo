@@ -4,26 +4,12 @@ import { classifyTurnError, isNotLoggedIn, withoutLoginInstruction, type TurnErr
 import { truncate } from "../truncate.js";
 
 /**
- * Owner notices for errors kept out of a chat.
- *
- * Some turns fail where the failure is not shown: a passive group (the group
- * never asked for Tomo, and an `[error] …` line there is noise or a leak),
- * scheduled/background turns on a group, silent housekeeping turns and
- * heartbeats on the owner's own DM. Those policies keep the error out of the
- * chat (at most a pending note for the session's next turn), so a group
- * refused by the safety classifier on every turn, or every heartbeat and
- * housekeeping turn failing on an expired login, would go unnoticed outside
- * the logs.
- *
- * This sends the owner a short DM instead: which session, what kind of
- * failure, a one-line excerpt, and how to recover. Rate-limited per
- * (session, error class) so a session that fails on every turn produces one
- * notice per window, and the next notice says how many were folded into it.
- *
- * Callers decide eligibility (see OwnerNotices.ownerNoticeTarget): only errors
- * the turn's policy held back are reported; an error delivered visibly to a
- * chat is never reported a second time. A group's notice goes to the owner, never
- * to the group.
+ * Owner notices for errors a turn's policy kept out of the chat (a passive
+ * group, background turns, heartbeats and housekeeping), which would otherwise
+ * go unnoticed outside the logs. A short DM: which session, what kind, an
+ * excerpt, how to recover; rate-limited per (session, error class), the next
+ * notice counting those folded in. Eligibility is the caller's
+ * (OwnerNotices.ownerNoticeTarget); a group's notice goes to the owner only.
  */
 
 export const OWNER_NOTICE_WINDOW_MS = 30 * 60 * 1000;

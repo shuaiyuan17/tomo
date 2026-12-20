@@ -36,25 +36,13 @@ export class ContextNudger {
   ) {}
 
   /**
-   * Single context-pressure nudge path, evaluated once per completed turn:
-   * runWithRetry covers owned turns (user, cron, continuity); unowned SDK
-   * background turns call it from their resolve handler. Skips when SDK
-   * auto-compact owns this session.
-   *
-   * The prune → daily → compact ladder shares one hysteresis latch, so a turn
-   * queues exactly one housekeeping turn: first try deterministic
-   * `lcm_prune` when enough bulky tool output is reclaimable, then a daily
-   * `lcm_rollup`, then the lcm compact skill at COMPACT_NUDGE_PCT. The
-   * latch re-arms when usage drops back below nudgeResetPct.
-   *
-   * The nudge goes through handleCronMessage so it runs in the per-session
-   * queue: calling runWithRetry directly would overlap the next user
-   * message's send() and overwrite LiveSession's single currentRequest slot,
-   * silently swallowing one of the two responses.
-   *
-   * Callers that hold the turn's session pass its lastResult explicitly: the
-   * compact-trigger reload may already have dropped the session from
-   * liveSessions, and the latch must still see the result.
+   * The one context-pressure nudge, once per completed turn (owned turns via
+   * runWithRetry, SDK background turns from their resolve handler); skipped
+   * when SDK auto-compact owns the session. Prune, then daily rollup, then the
+   * compact skill at COMPACT_NUDGE_PCT share one latch, so a turn queues at
+   * most one housekeeping turn; it re-arms below nudgeResetPct. Queued through
+   * handleCronMessage: a direct runWithRetry would overlap the next send() and
+   * lose a response. `ctx` is passed because a reload may have dropped the session.
    */
   maybeNudgeCompact(key: string, ctx: QueryResult | null): void {
     if (!usesLcmCompact(key)) return;

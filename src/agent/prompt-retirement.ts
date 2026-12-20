@@ -74,30 +74,14 @@ export class PromptRetirement {
   }
 
   /**
-   * Detect changes to the prompt's identity parts (SOUL, AGENT, IDENTITY,
-   * harness rules: `buildIdentityPrompt`) and mark the live sessions that
-   * compact in-process prompt-stale (`compactsInProcess`). MEMORY.md and
-   * people-roster edits do not count: a live session is told about those as a
-   * note before its next turn (prompt-context-notes.ts).
-   *
-   * Why only those: the SDK records a conversation's system prompt and every
-   * resume sends that record, whatever prompt it is handed. A compaction
-   * inside a live process (SDK auto-compaction, `/compact`) writes a new
-   * record: the prompt that process was started with (checked on SDK
-   * 0.3.337). So for a session that compacts in-process, closing a stale
-   * process before its compaction is what lets the compaction record the new
-   * text. A session tomo's LCM compacts (on disk, then a reload: a new process
-   * built from the current files) gains nothing from a retirement (the
-   * resume replays the record either way) and would lose its background
-   * work, MCP connections and warm process for it. Those are left alone.
-   *
-   * A task session (`task:`) compacts in-process too, but is left out: its
-   * prompt does not include the identity parts.
-   *
-   * A stale session is not retired on the spot: yanking a busy one out of the
-   * map would orphan its in-flight turn as a steering target. Each is retired at
-   * its own next idle boundary (no turn in flight, no queued/steered work) by
-   * retireWhenIdle, so active conversations finish undisturbed.
+   * Mark prompt-stale the live sessions that compact in-process when the
+   * identity parts change (`buildIdentityPrompt`); memory and roster edits are
+   * told as notes instead. Why only those: an in-process compaction records the
+   * prompt its process started with (SDK 0.3.337), so closing a stale process
+   * first lets it record the new text; an LCM-compacted session gains nothing
+   * and would lose its background work and warm process. Tasks are left out (no
+   * identity parts). Each is retired at its own next idle boundary
+   * (retireWhenIdle), never on the spot: that would orphan an in-flight turn.
    */
   sweep(): void {
     const currentHash = createHash("sha256").update(flattenSystemPrompt(this.deps.buildIdentityPrompt())).digest("hex");

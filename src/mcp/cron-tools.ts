@@ -1,4 +1,4 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { CronStore, CronStoreReadError } from "../cron/store.js";
@@ -112,44 +112,26 @@ function scheduleCreateTool({ storePath, callerKey, canTarget }: CronCaller): Ru
     async ({ name, schedule, message, session, once, staleAfter }) => {
       const staleAfterMs = staleAfter === undefined ? undefined : parseStaleAfter(staleAfter);
       if (staleAfterMs === null) {
-        return {
-          content: [{ type: "text" as const, text: `schedule_create failed: invalid staleAfter "${staleAfter}": use a duration like 30m, 6h, 2d, or 0.` }],
-          isError: true,
-        };
+        return textResult(`schedule_create failed: invalid staleAfter "${staleAfter}": use a duration like 30m, 6h, 2d, or 0.`, true);
       }
       const target = session ?? callerKey();
       if (target === undefined) {
-        return {
-          content: [{ type: "text" as const, text: "schedule_create failed: no session to deliver to." }],
-          isError: true,
-        };
+        return textResult("schedule_create failed: no session to deliver to.", true);
       }
       // A mixed-audience turn resolves to a sentinel that owns nothing. It is
       // refused as "elsewhere", like any foreign session, not as a malformed
       // key (that message would coach the model on key shape).
       if (target === MIXED_AUDIENCE_KEY) {
-        return {
-          content: [{ type: "text" as const, text: `schedule_create failed: ${ELSEWHERE}` }],
-          isError: true,
-        };
+        return textResult(`schedule_create failed: ${ELSEWHERE}`, true);
       }
       // Shape before scope: a malformed target is a usage error and gets a
       // corrective message. Stored, it would be a job that can never deliver.
       if (!isStorableSessionKey(target)) {
-        return {
-          content: [{
-            type: "text" as const,
-            text: `schedule_create failed: "${target}" is not a session key. Use the session key from the system prompt — "dm:<identity>", or "<channel>:<chatId>" such as "telegram:-1001234567".`,
-          }],
-          isError: true,
-        };
+        return textResult(`schedule_create failed: "${target}" is not a session key. Use the session key from the system prompt — "dm:<identity>", or "<channel>:<chatId>" such as "telegram:-1001234567".`, true);
       }
       if (!canTarget(target)) {
         // Deliberately does not confirm whether the target session exists.
-        return {
-          content: [{ type: "text" as const, text: `schedule_create failed: ${ELSEWHERE}` }],
-          isError: true,
-        };
+        return textResult(`schedule_create failed: ${ELSEWHERE}`, true);
       }
       // Validate the schedule on its own, not via `store.add`, whose failures
       // are about the store. `parseCreatableSchedule` is shared with `tomo
@@ -159,19 +141,10 @@ function scheduleCreateTool({ storePath, callerKey, canTarget }: CronCaller): Ru
       // and never picked up by the scan.
       const parsed = parseCreatableSchedule(schedule);
       if (parsed.kind === "unparseable") {
-        return {
-          content: [{ type: "text" as const, text: `schedule_create failed: invalid schedule "${schedule}": ${parsed.detail}` }],
-          isError: true,
-        };
+        return textResult(`schedule_create failed: invalid schedule "${schedule}": ${parsed.detail}`, true);
       }
       if (parsed.kind === "unschedulable") {
-        return {
-          content: [{
-            type: "text" as const,
-            text: `schedule_create failed: invalid schedule "${schedule}": ${parsed.reason}, so the task could never fire. Pick a future time.`,
-          }],
-          isError: true,
-        };
+        return textResult(`schedule_create failed: invalid schedule "${schedule}": ${parsed.reason}, so the task could never fire. Pick a future time.`, true);
       }
       try {
         const store = new CronStore(storePath);
@@ -183,19 +156,14 @@ function scheduleCreateTool({ storePath, callerKey, canTarget }: CronCaller): Ru
           deleteAfterRun: once,
           ...(staleAfterMs !== undefined ? { staleAfterMs } : {}),
         });
-        return {
-          content: [{ type: "text" as const, text: JSON.stringify(summarizeJob(job), null, 2) }],
-        };
+        return textResult(JSON.stringify(summarizeJob(job), null, 2));
       } catch (err) {
         // The schedule was fine; the store was not. Said, or the agent would
         // keep rewriting a good schedule string.
         const detail = err instanceof CronStoreReadError
           ? `the schedule store could not be read (${err.path}) — the schedule itself is valid`
           : errorMessage(err);
-        return {
-          content: [{ type: "text" as const, text: `schedule_create failed: ${detail}` }],
-          isError: true,
-        };
+        return textResult(`schedule_create failed: ${detail}`, true);
       }
     },
     {
@@ -271,16 +239,10 @@ function scheduleEnableTool({ storePath, manageable }: CronCaller): RuntimeTool 
       const job = store.setEnabled(id, enabled ?? true, manageable);
       if (job === "refused") {
         // Deliberately does not name the owning session.
-        return {
-          content: [{
-            type: "text" as const,
-            text: `Job ${id} belongs to a different session; ${ELSEWHERE}`,
-          }],
-          isError: true,
-        };
+        return textResult(`Job ${id} belongs to a different session; ${ELSEWHERE}`, true);
       }
       if (!job) {
-        return { content: [{ type: "text" as const, text: `Job ${id} not found.` }] };
+        return textResult(`Job ${id} not found.`);
       }
       if (job === "unschedulable") {
         // The dead-job shape `schedule_create` refuses, reached from the
@@ -289,18 +251,10 @@ function scheduleEnableTool({ storePath, manageable }: CronCaller): RuntimeTool 
         // enabling re-arms it for the next poll.)
         const existing = store.get(id);
         const why = existing ? unschedulableReason(existing.schedule, Date.now()) : "it has no future occurrence";
-        return {
-          content: [{
-            type: "text" as const,
-            text: `schedule_enable failed: job ${id} cannot be enabled: ${why}, so it could never fire. ` +
-              "Remove it, or create a new task with a schedule that still has a future run.",
-          }],
-          isError: true,
-        };
+        return textResult(`schedule_enable failed: job ${id} cannot be enabled: ${why}, so it could never fire. `
+          + "Remove it, or create a new task with a schedule that still has a future run.", true);
       }
-      return {
-        content: [{ type: "text" as const, text: JSON.stringify(summarizeJob(job), null, 2) }],
-      };
+      return textResult(JSON.stringify(summarizeJob(job), null, 2));
     },
     {
       searchHint: "enable disable resume pause reactivate scheduled task reminder cron job interrupted",
@@ -329,19 +283,11 @@ function scheduleRemoveTool({ storePath, manageable }: CronCaller): RuntimeTool 
       const removed = store.remove(id, manageable);
       if (removed === "refused") {
         // Deliberately does not name the owning session.
-        return {
-          content: [{ type: "text" as const, text: `Job ${id} belongs to a different session; ${ELSEWHERE}` }],
-          isError: true,
-        };
+        return textResult(`Job ${id} belongs to a different session; ${ELSEWHERE}`, true);
       }
       // Not found is an expected outcome of list, pick, remove; isError would
       // push the agent toward retrying.
-      return {
-        content: [{
-          type: "text" as const,
-          text: removed ? `Removed job ${id}.` : `Job ${id} not found.`,
-        }],
-      };
+      return textResult(removed ? `Removed job ${id}.` : `Job ${id} not found.`);
     },
     {
       searchHint: "remove delete cancel scheduled task reminder cron job",

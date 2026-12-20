@@ -5,7 +5,7 @@ import { BLOCK_PERIOD_HINTS, summaryBudgetReport, type BlockLevel } from "../lcm
 import { DEFAULT_PRUNE_MIN_SIZE } from "../lcm/prune-tools.js";
 import type { OpencodeContext } from "../runtime/opencode/index.js";
 import type { RuntimeTool } from "../runtime/types.js";
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 
 /**
  * `lcm_rollup` and `lcm_prune` for a session on OpenCode: the same names,
@@ -19,11 +19,8 @@ import { defineTool } from "./define-tool.js";
  * `context` is read at each call: the conversation the key has open now.
  */
 export function buildOpencodeLcmTools(deps: { sessionKey: string; context: () => OpencodeContext | undefined }): RuntimeTool[] {
-  const fail = (error: string) => ({
-    content: [{ type: "text" as const, text: JSON.stringify({ status: "error", error }) }],
-    isError: true,
-  });
-  const ok = (body: Record<string, unknown>) => ({ content: [{ type: "text" as const, text: JSON.stringify({ status: "ok", ...body }) }] });
+  const fail = (error: string) => textResult(JSON.stringify({ status: "error", error }), true);
+  const ok = (body: Record<string, unknown>) => textResult(JSON.stringify({ status: "ok", ...body }));
   const open = (): OpencodeContext | undefined => deps.context();
 
   return [

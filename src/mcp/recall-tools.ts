@@ -1,4 +1,4 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import type { SessionMessage } from "../sessions/types.js";
@@ -498,19 +498,13 @@ export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
         // this transcript, the refusal is the only observable outcome,
         // whatever the arguments.
         if (deps.canSearch && !deps.canSearch()) {
-          return {
-            content: [{ type: "text" as const, text: `recall_conversation failed: ${RECALL_FOREIGN_AUDIENCE_REFUSAL}` }],
-            isError: true,
-          };
+          return textResult(`recall_conversation failed: ${RECALL_FOREIGN_AUDIENCE_REFUSAL}`, true);
         }
         // Next, and also before the arguments: whether this turn may read
         // other conversations at all.
         const scopeAll = scope === "all" ? deps.scopeAll : undefined;
         if (scope === "all" && (!scopeAll || !scopeAll.allowed())) {
-          return {
-            content: [{ type: "text" as const, text: `recall_conversation failed: ${scopeAll ? RECALL_SCOPE_ALL_SHARED_REFUSAL : RECALL_SCOPE_ALL_ELSEWHERE_REFUSAL}` }],
-            isError: true,
-          };
+          return textResult(`recall_conversation failed: ${scopeAll ? RECALL_SCOPE_ALL_SHARED_REFUSAL : RECALL_SCOPE_ALL_ELSEWHERE_REFUSAL}`, true);
         }
         let fromTime: number | undefined;
         let toTime: number | undefined;
@@ -518,31 +512,19 @@ export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
           fromTime = parseTimeBound(after, "after");
           toTime = parseTimeBound(before, "before");
         } catch (err) {
-          return {
-            content: [{ type: "text" as const, text: `recall_conversation failed: ${shortErrorMessage(err)}` }],
-            isError: true,
-          };
+          return textResult(`recall_conversation failed: ${shortErrorMessage(err)}`, true);
         }
         if (fromTime !== undefined && toTime !== undefined && fromTime > toTime) {
-          return {
-            content: [{ type: "text" as const, text: `recall_conversation failed: \`after\` (${after}) is later than \`before\` (${before}).` }],
-            isError: true,
-          };
+          return textResult(`recall_conversation failed: \`after\` (${after}) is later than \`before\` (${before}).`, true);
         }
 
         const phrasings = phrasingsOf(queries, query);
         if (phrasings.length === 0 && (queries !== undefined || query !== undefined)) {
-          return {
-            content: [{ type: "text" as const, text: "recall_conversation failed: the query is blank. Give a few distinctive words, or omit `query` and `queries` to browse by time range." }],
-            isError: true,
-          };
+          return textResult("recall_conversation failed: the query is blank. Give a few distinctive words, or omit `query` and `queries` to browse by time range.", true);
         }
 
         if (scopeAll && phrasings.length === 0) {
-          return {
-            content: [{ type: "text" as const, text: `recall_conversation failed: ${SCOPE_ALL_BROWSE_REFUSAL}` }],
-            isError: true,
-          };
+          return textResult(`recall_conversation failed: ${SCOPE_ALL_BROWSE_REFUSAL}`, true);
         }
 
         const defaultWindow = fromTime === undefined;
@@ -554,16 +536,12 @@ export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
           // Only reachable through the default window: an explicit inverted
           // range was refused above. Said plainly, and not counted as a search
           // that found nothing, because nothing was searched.
-          return {
-            content: [{ type: "text" as const, text: `No messages searched: \`before\` (${before}) is more than ${RECALL_DEFAULT_WINDOW_DAYS} days ago, and without \`after\` only the last ${RECALL_DEFAULT_WINDOW_DAYS} days are searched. Add \`after\` to reach that far back.` }],
-          };
+          return textResult(`No messages searched: \`before\` (${before}) is more than ${RECALL_DEFAULT_WINDOW_DAYS} days ago, and without \`after\` only the last ${RECALL_DEFAULT_WINDOW_DAYS} days are searched. Add \`after\` to reach that far back.`);
         }
 
         if (phrasings.length === 0) {
           const messages = deps.search({ fromTime: window.fromTime, toTime, limit });
-          return {
-            content: [{ type: "text" as const, text: formatRecallResults(messages, limit, window) }],
-          };
+          return textResult(formatRecallResults(messages, limit, window));
         }
         if (scopeAll) {
           const across = recallAcross(deps.recall, scopeAll, { queries: phrasings, fromTime: window.fromTime, toTime, limit });
@@ -571,15 +549,11 @@ export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
             matched: across.matched,
             stopped: across.sources.some((source) => !source.recall || source.recall.stopped !== undefined),
           });
-          return {
-            content: [{ type: "text" as const, text: formatRecallAcross(across, window, toTime) }],
-          };
+          return textResult(formatRecallAcross(across, window, toTime));
         }
         const recall = deps.recall({ queries: phrasings, fromTime: window.fromTime, toTime, limit });
         deps.onSearch?.({ matched: recall.matched, stopped: recall.stopped !== undefined });
-        return {
-          content: [{ type: "text" as const, text: formatRecallHits(recall, window, toTime) }],
-        };
+        return textResult(formatRecallHits(recall, window, toTime));
       },
       {
         alwaysLoad: true,

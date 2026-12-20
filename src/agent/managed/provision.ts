@@ -6,10 +6,11 @@
  * JSON file next to the task table.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { BetaManagedAgentsCustomToolParams } from "@anthropic-ai/sdk/resources/beta/agents/agents";
-import { writeJsonAtomicSync } from "../../fs-utils.js";
+import { isEnoent, writeJsonAtomicSync } from "../../fs-utils.js";
+import { isRecord } from "../../is-record.js";
 import { log } from "../../logger.js";
 import type { ManagedApi } from "./api.js";
 
@@ -68,22 +69,23 @@ export class ManagedProvisioner {
 
   constructor(private readonly path: string) {}
 
+  /** Throws when the file is there and cannot be read: provisioning afresh would write over the ids it holds. */
   read(): ManagedProvisionState {
-    if (!existsSync(this.path)) return {};
+    let raw: unknown;
     try {
-      const raw = JSON.parse(readFileSync(this.path, "utf8")) as Record<string, unknown>;
-      return {
-        ...(typeof raw.agentId === "string" ? { agentId: raw.agentId } : {}),
-        ...(typeof raw.agentVersion === "number" ? { agentVersion: raw.agentVersion } : {}),
-        ...(typeof raw.agentHash === "string" ? { agentHash: raw.agentHash } : {}),
-        ...(typeof raw.environmentId === "string" ? { environmentId: raw.environmentId } : {}),
-        ...(typeof raw.installId === "string" ? { installId: raw.installId } : {}),
-      };
+      raw = JSON.parse(readFileSync(this.path, "utf8"));
     } catch (err) {
-      // Unreadable: start over. The worst case is one more agent and environment in the Console.
-      log.warn({ err, path: this.path }, "Managed agents state unreadable; provisioning afresh");
-      return {};
+      if (isEnoent(err)) return {};
+      throw new Error(`${this.path} cannot be read (${err instanceof Error ? err.message : String(err)}); fix or delete it to provision afresh`, { cause: err });
     }
+    if (!isRecord(raw)) throw new Error(`${this.path} is not a JSON object; fix or delete it to provision afresh`);
+    return {
+      ...(typeof raw.agentId === "string" ? { agentId: raw.agentId } : {}),
+      ...(typeof raw.agentVersion === "number" ? { agentVersion: raw.agentVersion } : {}),
+      ...(typeof raw.agentHash === "string" ? { agentHash: raw.agentHash } : {}),
+      ...(typeof raw.environmentId === "string" ? { environmentId: raw.environmentId } : {}),
+      ...(typeof raw.installId === "string" ? { installId: raw.installId } : {}),
+    };
   }
 
   private write(state: ManagedProvisionState): void {

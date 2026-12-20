@@ -189,20 +189,22 @@ export function setEntryRuntime(entry: SessionEntry, runtime: RuntimeId): void {
 /**
  * Are these two names the same file (device and inode)? Tells another key's
  * live transcript from the hard link an interrupted move of ours left (see
- * `moveWithoutClobber`).
+ * `moveWithoutClobber`). Throws when either is there and cannot be examined.
  */
 export function sameFileOnDisk(from: string, to: string): "same" | "different" | "missing-source" {
   let source: ReturnType<typeof statSync>;
   try {
     source = statSync(from);
-  } catch {
-    return "missing-source";
+  } catch (err) {
+    if (isEnoent(err)) return "missing-source";
+    throw err;
   }
   try {
     const target = statSync(to);
     return source.dev === target.dev && source.ino === target.ino ? "same" : "different";
-  } catch {
-    return "different";
+  } catch (err) {
+    if (isEnoent(err)) return "different";
+    throw err;
   }
 }
 

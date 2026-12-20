@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { config } from "../config.js";
 import { isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import type { CallerScope } from "./caller-scope.js";
 
@@ -34,12 +34,7 @@ function listSessionsTool({ agent }: CallerScope): RuntimeTool {
     {},
     async () => {
       const catalog = agent.listSessionCatalog();
-      return {
-        content: [{
-          type: "text" as const,
-          text: JSON.stringify(catalog, null, 2),
-        }],
-      };
+      return textResult(JSON.stringify(catalog, null, 2));
     },
     {
       alwaysLoad: true,
@@ -89,16 +84,10 @@ function sendMessageTool({ agent, key: callerSessionKey }: CallerScope): Runtime
     },
     async ({ target, message, mode, reply_to, effect }) => {
       if (reply_to !== undefined && mode !== "direct") {
-        return {
-          content: [{ type: "text" as const, text: "send_message failed: reply_to requires mode \"direct\"" }],
-          isError: true,
-        };
+        return textResult("send_message failed: reply_to requires mode \"direct\"", true);
       }
       if (effect !== undefined && mode !== "direct") {
-        return {
-          content: [{ type: "text" as const, text: "send_message failed: effect requires mode \"direct\"" }],
-          isError: true,
-        };
+        return textResult("send_message failed: effect requires mode \"direct\"", true);
       }
       const result = mode === "direct"
         ? await agent.sendToSession(target, message, callerSessionKey, reply_to !== undefined || effect !== undefined
@@ -107,14 +96,9 @@ function sendMessageTool({ agent, key: callerSessionKey }: CallerScope): Runtime
         : await agent.delegateToSession(target, message, callerSessionKey);
 
       if (result.ok) {
-        return {
-          content: [{ type: "text" as const, text: result.note ? `OK (${mode}). ${result.note}` : `OK (${mode}).` }],
-        };
+        return textResult(result.note ? `OK (${mode}). ${result.note}` : `OK (${mode}).`);
       }
-      return {
-        content: [{ type: "text" as const, text: `send_message failed: ${result.error}` }],
-        isError: true,
-      };
+      return textResult(`send_message failed: ${result.error}`, true);
     },
     {
       alwaysLoad: true,
@@ -147,14 +131,9 @@ function renameGroupChatTool({ agent }: CallerScope): RuntimeTool {
       const result = await agent.renameGroupChat(target, title);
 
       if (result.ok) {
-        return {
-          content: [{ type: "text" as const, text: "OK. Group chat title renamed." }],
-        };
+        return textResult("OK. Group chat title renamed.");
       }
-      return {
-        content: [{ type: "text" as const, text: `rename_group_chat failed: ${result.error}` }],
-        isError: true,
-      };
+      return textResult(`rename_group_chat failed: ${result.error}`, true);
     },
     {
       searchHint: "rename group chat title telegram imessage imsg setChatTitle displayName",
@@ -208,14 +187,9 @@ function reactToMessageTool({ agent, key: callerSessionKey, isOwnAudience }: Cal
         const reacted = result.reacted?.session === callerSessionKey && (isOwnAudience() || fromTurnGroup(result.reacted))
           ? result.reacted : undefined;
         const target = reacted ? `\nTarget: ${JSON.stringify({ channel: reacted.channel, at: reacted.at, text: reacted.text })}` : "";
-        return {
-          content: [{ type: "text" as const, text: (remove ? "OK. Reaction removed." : "OK. Reaction sent.") + target }],
-        };
+        return textResult((remove ? "OK. Reaction removed." : "OK. Reaction sent.") + target);
       }
-      return {
-        content: [{ type: "text" as const, text: `react_to_message failed: ${result.error}` }],
-        isError: true,
-      };
+      return textResult(`react_to_message failed: ${result.error}`, true);
     },
     {
       searchHint: "react reaction tapback latest message match telegram imessage imsg like love laugh",
@@ -250,14 +224,9 @@ function editMessageTool({ agent }: CallerScope): RuntimeTool {
       const result = await agent.editSentMessage(target, new_text, match);
 
       if (result.ok) {
-        return {
-          content: [{ type: "text" as const, text: "OK. Message edited." }],
-        };
+        return textResult("OK. Message edited.");
       }
-      return {
-        content: [{ type: "text" as const, text: `edit_message failed: ${result.error}` }],
-        isError: true,
-      };
+      return textResult(`edit_message failed: ${result.error}`, true);
     },
     {
       searchHint: "edit sent message fix typo correct reword change text telegram imessage imsg",
@@ -289,14 +258,9 @@ function unsendMessageTool({ agent }: CallerScope): RuntimeTool {
       const result = await agent.unsendMessage(target, match);
 
       if (result.ok) {
-        return {
-          content: [{ type: "text" as const, text: "OK. Message unsent." }],
-        };
+        return textResult("OK. Message unsent.");
       }
-      return {
-        content: [{ type: "text" as const, text: `unsend_message failed: ${result.error}` }],
-        isError: true,
-      };
+      return textResult(`unsend_message failed: ${result.error}`, true);
     },
     {
       searchHint: "unsend delete retract undo sent message telegram imessage imsg",

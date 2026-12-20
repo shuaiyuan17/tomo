@@ -6,6 +6,7 @@ import {
   weatherOfCode, type FetchLike,
 } from "../src/home/weather.js";
 import { WEATHERS } from "../src/home/scene.js";
+import { log } from "../src/logger.js";
 
 // A hand-assembled answer in the shape of a live `wttr.in/seattle?format=j1`
 // (owner-supplied samples, hourly forecast trimmed). Never tested against
@@ -163,6 +164,16 @@ describe("weather source", () => {
     now += WANTED_FOR_MS + WEATHER_TTL_MS;
     source.sky();
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("an update hook that throws is logged, and the answer is kept", async () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const source = new HomeWeatherSource("Seattle", { fetch: async () => answer(FIXTURE), onUpdate: () => { throw new Error("status broke"); } });
+    source.want();
+    await source.settled();
+    expect(source.sky()).toMatchObject({ weather: "rain" });
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining("weather"));
+    warn.mockRestore();
   });
 
   it("a failure reads as no sky, is cached for WEATHER_FAILURE_TTL_MS, and never throws", async () => {

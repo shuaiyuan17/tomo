@@ -34,16 +34,16 @@ function readerFor(dir: string): LedgerReader {
  * this runs on the daemon's event loop for every `/cost` and `tomo watch`
  * attach.
  */
-export function readCostEntries(opts: { usageDir?: string; since?: number } = {}): CostEntry[] {
+export function readCostEntries(opts: { usageDir?: string; since?: number; strict?: boolean } = {}): CostEntry[] {
   const dir = opts.usageDir ?? DEFAULT_USAGE_DIR;
   const since = opts.since ?? 0;
   const reader = readerFor(dir);
   // A month file is named by the writer's local month; a day of slack covers a zone change.
   const firstMonth = since > 0 ? ledgerFileName(since - DAY_MS) : "";
-  const files = reader.files().filter((f) => f >= firstMonth);
-  const groups = reader.rows(files);
+  const files = reader.files(opts.strict).filter((f) => f >= firstMonth);
+  const groups = reader.rows(files, opts.strict);
   const startedAt = readLedgerStarted(dir);
-  if (startedAt !== undefined && since < startedAt) groups.unshift(reader.backfillRows());
+  if (startedAt !== undefined && since < startedAt) groups.unshift(reader.backfillRows(opts.strict));
   const entries: CostEntry[] = [];
   for (const rows of groups) {
     for (const row of rows) {

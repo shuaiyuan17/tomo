@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { inheritedEnv } from "../child-env.js";
+import { isEnoent } from "../fs-utils.js";
 
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
 /** Where Claude Code keeps credentials off macOS. */
@@ -102,7 +103,9 @@ async function readFileCredentials(): Promise<ClaudeCredentials> {
   let raw: string;
   try {
     raw = await readFile(CREDENTIALS_FILE, "utf-8");
-  } catch {
+  } catch (err) {
+    // Only a file that is not there means logged out; one that cannot be read is no answer.
+    if (!isEnoent(err)) throw err;
     throw new UsageCredentialError("file_missing", false);
   }
   let parsed: unknown;

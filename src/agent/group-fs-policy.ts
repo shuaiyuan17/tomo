@@ -487,7 +487,8 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   ];
   const loadedEnds = endsOf(loadedFiles);
   const underClaude = (dir: string) => foldPath(dir).split("/").includes(CLAUDE_FOLDER);
-  const unresolvable = links.unresolvable ?? fromClaude.unresolvable;
+  const signIns = input.checked ? signInPaths(home) : { paths: [] };
+  const unresolvable = links.unresolvable ?? fromClaude.unresolvable ?? signIns.unresolvable;
   return {
     readDirs: [...SYSTEM_READ_DIRS, ...extraRead, ...(input.readOnly ? [input.workspaceDir, ...extraWrite] : [])],
     // Nothing from the owner's home: a login shell's start-up files can export
@@ -512,7 +513,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
       ...links.targets,
       // Closed also inside a directory the owner listed: other conversations' command output.
       ...(input.ownTempDir === undefined ? [] : sharedCliTempDirs().filter((dir) => !(input.ownTempDir && isInside(input.ownTempDir, realOrSpelled(dir))))),
-      ...(input.checked ? signInPaths(home) : []),
+      ...signIns.paths,
       ...(input.entry?.deny ?? []).map(expandTilde),
     ],
     denyPrefixes: input.tomoHome ? TOMO_HOME_DENY_PREFIXES.map((name) => join(input.tomoHome!, name)) : [],

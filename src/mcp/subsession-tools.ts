@@ -1,4 +1,4 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult, type ToolText } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../config.js";
@@ -29,10 +29,8 @@ function heldText(heldUntil: number, now = Date.now()): string {
   return `Handed to the main session, but it is not woken for it: an unprompted message from you already woke it in the last ${NOTIFY_WAKE_WINDOW_MS / 60_000} minutes. It reads this one with its next turn, in ${min} minute${min === 1 ? "" : "s"} at the latest. Message the owner only with a result, a decision they must make, or a block; progress goes in task_plan and task_update, which wake nobody.`;
 }
 
-const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
-const fail = (name: string, text: string) => ({ content: [{ type: "text" as const, text: `${name} failed: ${text}` }], isError: true });
-/** A tool's text result, ok or failed. */
-export type ToolText = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
+const ok = (text: string) => textResult(text);
+const fail = (name: string, text: string) => textResult(`${name} failed: ${text}`, true);
 /**
  * Put a call a group's turn may not make by itself to the owner; `run` makes
  * it with their leave. Resolves to what the tool returns now, or undefined

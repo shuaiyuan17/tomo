@@ -1,4 +1,4 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { loadPeople, personTimeZone, upsertPerson, type PeopleDirs, type PersonRecord } from "../people.js";
@@ -61,7 +61,7 @@ export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
       ].join("\n"),
       {},
       async () => {
-        if (deps.hidden?.()) return { content: [{ type: "text" as const, text: PEOPLE_HIDDEN }], isError: true };
+        if (deps.hidden?.()) return textResult(PEOPLE_HIDDEN, true);
         const people = loadPeople({ includePrivate: includePrivate(), dirs: deps.dirs });
         const listing = people.map((p) => ({
           name: p.name,
@@ -74,9 +74,7 @@ export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
             ? `${p.notes.slice(0, NOTES_EXCERPT_CHARS)}… [truncated — read the file for the rest]`
             : p.notes,
         }));
-        return {
-          content: [{ type: "text" as const, text: JSON.stringify(listing, null, 2) }],
-        };
+        return textResult(JSON.stringify(listing, null, 2));
       },
       {
         alwaysLoad: true,
@@ -124,12 +122,9 @@ export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
         ),
       },
       async ({ name, match, aliases, replace_aliases, telegram, imessage, timezone, notes, private: isPrivate }) => {
-        if (deps.hidden?.()) return { content: [{ type: "text" as const, text: `upsert_person failed: ${PEOPLE_HIDDEN}` }], isError: true };
+        if (deps.hidden?.()) return textResult(`upsert_person failed: ${PEOPLE_HIDDEN}`, true);
         if (isPrivate !== undefined && !includePrivate()) {
-          return {
-            content: [{ type: "text" as const, text: "upsert_person failed: the `private` flag can only be used from a DM session." }],
-            isError: true,
-          };
+          return textResult("upsert_person failed: the `private` flag can only be used from a DM session.", true);
         }
         try {
           const { record, created } = upsertPerson(
@@ -154,17 +149,9 @@ export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
             ...(record.isPrivate ? { private: true } : {}),
             file: record.filePath,
           };
-          return {
-            content: [{
-              type: "text" as const,
-              text: `${created ? "Created" : "Updated"} person record:\n${JSON.stringify(summary, null, 2)}`,
-            }],
-          };
+          return textResult(`${created ? "Created" : "Updated"} person record:\n${JSON.stringify(summary, null, 2)}`);
         } catch (err) {
-          return {
-            content: [{ type: "text" as const, text: `upsert_person failed: ${shortErrorMessage(err)}` }],
-            isError: true,
-          };
+          return textResult(`upsert_person failed: ${shortErrorMessage(err)}`, true);
         }
       },
       {

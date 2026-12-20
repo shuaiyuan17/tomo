@@ -73,6 +73,7 @@ export interface ManagedBackendDeps {
   agentSpec(): AgentSpec;
   /** The task_* tools bound to one task's key (buildTaskSelfTools with `managed`). */
   tools(key: string): readonly TaskToolDefinition[];
+  /** Undefined when there is no such record or the store cannot be read: a check that guards a send falls back to the record it was handed. */
   getRecord(id: string): SubsessionRecord | undefined;
   /** Change the record's remote state (persisted before it returns); undefined when there is no such record. */
   updateRemote(id: string, patch: (remote: ManagedRemoteState) => void): ManagedRemoteState | undefined;
@@ -283,7 +284,7 @@ export class ManagedBackend implements TaskBackend {
    * session is never planned again.
    */
   async prepare(record: BackendRecord): Promise<void> {
-    const remote = this.deps.getRecord(record.id)?.remote;
+    const remote = (this.deps.getRecord(record.id) ?? record).remote;
     if (!remote?.pendingSend || !remote.sessionId || remote.deleted) return;
     const api = await this.api();
     const history = await api.listEvents(remote.sessionId);
@@ -299,7 +300,7 @@ export class ManagedBackend implements TaskBackend {
    * False: too soon to tell (it stays pending).
    */
   private reconcileSend(record: BackendRecord, history: readonly ManagedEvent[]): boolean {
-    const pending = this.deps.getRecord(record.id)?.remote?.pendingSend;
+    const pending = (this.deps.getRecord(record.id) ?? record).remote?.pendingSend;
     if (!pending) return true;
     const arrived = findSent(history, pending.marker) !== undefined;
     if (!arrived && Date.now() - pending.at < SEND_SETTLE_MS) return false;
@@ -414,7 +415,7 @@ export class ManagedBackend implements TaskBackend {
         // A message sent earlier may still land: nothing new goes out until
         // it is settled. One found here landed after this turn was planned:
         // the plan may repeat it, so it is planned again.
-        if (first && this.deps.getRecord(record.id)?.remote?.pendingSend) {
+        if (first && (this.deps.getRecord(record.id) ?? record).remote?.pendingSend) {
           const settled = this.reconcileSend(record, history);
           return { ok: false, failure: { detail: settled ? "an earlier message was found delivered; the turn is planned again" : "a message sent moments ago may still be landing; tried again shortly" } };
         }

@@ -203,13 +203,16 @@ export function mcpSecretLiterals(servers: Readonly<Record<string, ExternalMcpSe
   return [...out].sort((a, b) => b.length - a.length);
 }
 
-/** A URL's path segments and query values, for `mcpSecretLiterals`. */
+/**
+ * A URL's path segments and query values, for `mcpSecretLiterals`. One that
+ * does not parse (no scheme) is cut at every separator: its host goes too.
+ */
 function urlSegments(url: string | undefined): string[] {
   if (!url) return [];
   try {
     const parsed = new URL(url);
     return [...parsed.pathname.split("/"), ...parsed.searchParams.values(), parsed.username, parsed.password].filter(Boolean);
-  } catch { return []; }
+  } catch { return url.split(/[/?#&=:@\s]+/).filter(Boolean); }
 }
 
 /** A value's kind for a problem line. Never the value itself: it may be a secret. */

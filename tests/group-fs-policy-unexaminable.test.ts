@@ -6,6 +6,7 @@ import { join } from "node:path";
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 const { groupPathPolicy, hiddenMemoryDeny } = await import("../src/agent/group-fs-policy.js");
+const { policyPlaces, signInPaths } = await import("../src/permissions/policy-places.js");
 
 // What a group's sandbox denies is partly found by listing folders (links in
 // Tomo's home, in the workspace's .claude/, in memory/). A folder that exists
@@ -55,6 +56,22 @@ describe.runIf(process.getuid?.() !== 0)("a folder the group policy cannot exami
     symlinkSync(join(root, "real-token"), join(tomoHome, "web-token"));
     lock(tomoHome, 0o444);
     expect(policy().unresolvable).toMatch(/web-token cannot be examined/);
+  });
+
+  it("a sign-in folder that can be searched but not listed may link its contents elsewhere", () => {
+    const userHome = join(root, "user");
+    const synced = join(root, "synced-projects");
+    mkdirSync(synced, { recursive: true });
+    mkdirSync(join(userHome, ".claude"), { recursive: true });
+    symlinkSync(synced, join(userHome, ".claude", "projects"));
+    const checked = policyPlaces({ home: userHome, tomoHome, workspaceDir: ws, dataDirs: [] });
+    const withChecked = () => groupPathPolicy({ workspaceDir: ws, privateDir: join(ws, "memory", "private"), homeSceneDir: join(ws, "home"),
+      tomoHome, dataDirs: [], userHome, checked });
+    expect(withChecked().denyDirs).toContain(join(userHome, ".claude", "projects"));
+    expect(withChecked().unresolvable).toBeUndefined();
+    lock(join(userHome, ".claude"), 0o311);
+    expect(signInPaths(userHome, {}).unresolvable).toMatch(/\.claude cannot be listed/);
+    expect(withChecked().unresolvable).toMatch(/\.claude cannot be listed/);
   });
 
   it("an entry of memory/ that cannot be lstat'd may be a link to a hidden folder", () => {

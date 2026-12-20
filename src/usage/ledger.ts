@@ -341,6 +341,9 @@ export class UsageLedger {
    * falls back to the row before it. Rows that never landed are not here, so
    * a failed append leaves the baseline where it was and the next row
    * carries that turn. Call after `idle()` so rows still queued count.
+   *
+   * A month file that cannot be read is `undefined` too, never a step back to
+   * an older file: its row would be an older baseline than the registry's copy.
    */
   lastSnapshot(sessionKey: string, sdkSessionId: string): UsageBaseline | null | undefined {
     const key = snapshotKey(sessionKey, sdkSessionId);
@@ -348,15 +351,18 @@ export class UsageLedger {
     let files: string[];
     try {
       files = readdirSync(this.dir).filter((f) => LEDGER_FILE_RE.test(f)).sort().reverse().slice(0, SNAPSHOT_LOOKBACK_FILES);
-    } catch {
+    } catch (err) {
+      if (!isEnoent(err)) log.warn({ err, dir: this.dir }, "Cannot list the usage ledger; a resume takes its baseline from the session registry");
       return undefined;
     }
     for (const file of files) {
       let text: string;
       try {
         text = readFileSync(join(this.dir, file), "utf8");
-      } catch {
-        continue;
+      } catch (err) {
+        if (isEnoent(err)) continue;
+        log.warn({ err, file }, "Cannot read a usage ledger file; a resume takes its baseline from the session registry");
+        return undefined;
       }
       const lines = text.split("\n");
       for (let i = lines.length - 1; i >= 0; i--) {

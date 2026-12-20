@@ -641,6 +641,12 @@ describe("the report's repository lines", () => {
     expect(seen[0]).toMatch(/^Done\.\n\n\[Tomo\] Repository Owner\/Repo/);
     await withRepoTools([finish], "task:s3", { ...deps, repoOf: () => undefined })[0].handler({ report: "Plain." } as never, {});
     expect(seen[1]).toBe("Plain.");
+    // A summary that fails still finishes the task, and says why in the log.
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    await withRepoTools([finish], "task:s3", { ...deps, repoOf: () => { throw new Error("task table unreadable"); } })[0].handler({ report: "Bare." } as never, {});
+    expect(seen[2]).toBe("Bare.");
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining("repository's state"));
+    warn.mockRestore();
   });
 });
 

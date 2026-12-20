@@ -163,7 +163,7 @@ function moveOf(file: File, key: string, config: PolicyEditConfig, places: Polic
   const short = (p: string) => (p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p);
   // The older settings close the keychains and ~/.ssh as well: no change.
   const before = [join(home, ".ssh"), join(home, "Library", "Keychains")];
-  const signIns = signInPaths(home).filter((p) => !before.includes(p) && existsSync(p) && given.some((dir) => pathWithin(real(p), dir)));
+  const signIns = signInPaths(home).paths.filter((p) => !before.includes(p) && existsSync(p) && given.some((dir) => pathWithin(real(p), dir)));
   for (const path of signIns) if (!signIns.some((other) => other !== path && pathWithin(path, other))) changes.push({ kind: "signIn", path: short(path) });
   // What Tomo runs from inside the workspace, which every group can write: closed to a group with a policy.
   for (const path of places.runsLater) if (pathWithin(path, places.workspaceDir) && !pathWithin(places.workspaceDir, path)

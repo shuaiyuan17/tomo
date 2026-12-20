@@ -259,7 +259,6 @@ export const restartCommand = new Command("restart")
       }
       console.log(`Stopped Tomo (PID ${pid})`);
     }
-    const { spawn } = await import("node:child_process");
     const child = spawn(process.execPath, [process.argv[1], "start"], {
       stdio: "inherit",
     });

@@ -14,8 +14,9 @@ export function holdFor(shown: HistoryPage, next: HistoryPage, cameAt: ReadonlyM
   if (shown === next || shown.revision !== next.revision || !cameAt.size) return 0;
   const known = new Set(shown.messages.map((m) => m.id));
   let wait = 0;
-  for (let i = next.messages.length - 1; i >= 0 && !known.has(next.messages[i].id); i--) {
-    const at = next.messages[i].role === "assistant" ? cameAt.get(messageKey(next.messages[i])) : undefined;
+  for (const message of [...next.messages].reverse()) {
+    if (known.has(message.id)) break;
+    const at = message.role === "assistant" ? cameAt.get(messageKey(message)) : undefined;
     if (at !== undefined) wait = Math.max(wait, at + ENTER_MS - now);
   }
   return wait;

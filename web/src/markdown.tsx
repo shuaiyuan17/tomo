@@ -97,17 +97,19 @@ function remarkHideLinks(urls: ReadonlySet<string>) {
         const node = list[i];
         if (node?.type !== "link" || !urls.has(node.url)) continue;
         const [only] = node.children;
-        if (node.children.length !== 1 || only.type !== "text" || only.value !== node.url) continue;
+        if (node.children.length !== 1 || only?.type !== "text" || only.value !== node.url) continue;
         let end = i + 1;
-        while (end < list.length && list[end].type === "text" && LINE_REST.test((list[end] as MdText).value)) end++;
-        if (end < list.length && list[end].type !== "break") continue;
+        for (let next = list[end]; next?.type === "text" && LINE_REST.test(next.value); next = list[end]) end++;
+        const ender = list[end];
+        if (ender && ender.type !== "break") continue;
         let start = i;
-        while (start > 0 && list[start - 1].type !== "break") start--;
+        while (start > 0 && list[start - 1]?.type !== "break") start--;
         if (list.slice(start, i).some((other) => hasLink(other))) continue;
         list.splice(i, end - i);
         const before = list[i - 1];
         if (before?.type === "text") { dropColon(before); if (!before.value) list.splice(--i, 1); }
-        if (list[i - 1] && list[i - 1].type !== "break") dropColon(list[i - 1]);
+        const above = list[i - 1];
+        if (above && above.type !== "break") dropColon(above);
         // A line now empty: one of the breaks around it goes too.
         const lineStart = i === 0 || list[i - 1]?.type === "break";
         if (!lineStart) continue;
@@ -138,7 +140,9 @@ function dropColon(node: Nodes | undefined): void {
 function splitCjk(list: Nodes[], urls: ReadonlySet<string>): void {
   for (let i = list.length - 1; i >= 0; i--) {
     const node = list[i];
-    if (node.type !== "link" || node.children.length !== 1 || node.children[0].type !== "text" || node.children[0].value !== node.url) continue;
+    if (node?.type !== "link") continue;
+    const [only] = node.children;
+    if (node.children.length !== 1 || only?.type !== "text" || only.value !== node.url) continue;
     const at = node.url.search(CJK);
     if (at <= 0 || !urls.has(node.url.slice(0, at))) continue;
     const url = node.url.slice(0, at);
@@ -160,9 +164,12 @@ function markText(node: MdText): MdText[] {
   const out: MdText[] = [];
   let at = 0;
   for (const match of node.value.matchAll(MEMORY_MARK)) {
+    const [whole, tag, date] = match;
+    const value = tag ?? date;
+    if (value === undefined) continue;
     if (match.index > at) out.push({ type: "text", value: node.value.slice(at, match.index) });
-    out.push({ type: "text", value: match[1] ?? match[2], data: { hName: "span", hProperties: { className: match[1] ? ["memory-source"] : ["memory-date"] } } });
-    at = match.index + match[0].length;
+    out.push({ type: "text", value, data: { hName: "span", hProperties: { className: tag ? ["memory-source"] : ["memory-date"] } } });
+    at = match.index + whole.length;
   }
   if (!out.length) return [node];
   if (at < node.value.length) out.push({ type: "text", value: node.value.slice(at) });

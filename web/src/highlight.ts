@@ -11,7 +11,7 @@ const MAX_HIGHLIGHT_CHARS = 40_000;
 
 type Family = "c" | "py" | "sh" | "json" | "yaml" | "css" | "html" | "sql" | "diff";
 
-const LANG_FAMILY: Record<string, Family> = {
+const LANG_FAMILY = new Map(Object.entries<Family>({
   js: "c", jsx: "c", mjs: "c", cjs: "c", javascript: "c",
   ts: "c", tsx: "c", mts: "c", cts: "c", typescript: "c",
   c: "c", h: "c", cpp: "c", cxx: "c", cc: "c", "c++": "c", hpp: "c",
@@ -25,7 +25,7 @@ const LANG_FAMILY: Record<string, Family> = {
   html: "html", htm: "html", xml: "html", svg: "html",
   sql: "sql",
   diff: "diff", patch: "diff",
-};
+}));
 
 const C_KW = new Set([
   "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "default",
@@ -121,7 +121,7 @@ function scanCode(code: string, family: Exclude<Family, "diff">, pattern: RegExp
     const at = match.index, open = match.groups?.open;
     if (!open) { emit(at, pattern.lastIndex, classify(match)); continue; }
     const span = SPANS[family][open] ?? SPANS[family].name;
-    if (at >= (noEndBefore.get(span) ?? 0)) {
+    if (span && at >= (noEndBefore.get(span) ?? 0)) {
       // -1 when the body needs a character and has none (`${}`).
       const stop = matchEnd(span.body, code, at + open.length);
       const end = stop < 0 ? -1 : matchEnd(span.end, code, stop);
@@ -231,9 +231,7 @@ function tokenizeCode(code: string, family: Exclude<Family, "diff">): Token[] {
 /** Tokenizes `code` for `language`, or returns null when unsupported or over the size cap. */
 export function highlightCode(code: string, language?: string): Token[] | null {
   if (!language || !code || code.length > MAX_HIGHLIGHT_CHARS) return null;
-  const name = language.toLowerCase();
-  // Own keys only: a fence can be named "constructor" or "__proto__".
-  if (!Object.hasOwn(LANG_FAMILY, name)) return null;
-  const family = LANG_FAMILY[name];
+  const family = LANG_FAMILY.get(language.toLowerCase());
+  if (!family) return null;
   return family === "diff" ? tokenizeDiff(code) : tokenizeCode(code, family);
 }

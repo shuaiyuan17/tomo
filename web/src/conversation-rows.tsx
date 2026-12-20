@@ -56,11 +56,11 @@ function parseMessage(message: HistoryMessage): ParsedMessage {
  * Each message parsed (cached per message object, which the history keeps
  * while it is unchanged) and the id of the message it quotes (indexed by findQuoted). Indexed like `messages`.
  */
-export function parseHistory(messages: readonly HistoryMessage[]): Array<{ parsed: ParsedMessage; quotedId?: string }> {
+export function parseHistory(messages: readonly HistoryMessage[]): Array<{ message: HistoryMessage; parsed: ParsedMessage; quotedId?: string }> {
   return messages.map((message, index) => {
     const parsed = parseMessage(message);
     const target = parsed.tapback ? parsed.tapback.reply : parsed.reply;
-    return { parsed, quotedId: target && findQuoted(messages, index, target)?.id };
+    return { message, parsed, quotedId: target && findQuoted(messages, index, target)?.id };
   });
 }
 
@@ -223,7 +223,10 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
 });
 
 function sameReactions(a: readonly ShownReaction[], b: readonly ShownReaction[]): boolean {
-  return a === b || (a.length === b.length && a.every((r, i) => r.from === b[i].from && r.pending === b[i].pending && r.reaction.emoji === b[i].reaction.emoji && r.reaction.kind === b[i].reaction.kind && r.at === b[i].at && r.channel === b[i].channel));
+  return a === b || (a.length === b.length && a.every((r, i) => {
+    const s = b[i];
+    return s !== undefined && r.from === s.from && r.pending === s.pending && r.reaction.emoji === s.reaction.emoji && r.reaction.kind === s.reaction.kind && r.at === s.at && r.channel === s.channel;
+  }));
 }
 
 /** Previews this tab kept of what it sent with a request (its pending bubble shows them until the transcript has the message). */

@@ -35,9 +35,9 @@ const count = (noun: string) => (/^\d+/.test(noun) ? Number.parseInt(noun, 10) :
 const fileName = (path: string) => path.replace(/^.*\//, "");
 
 function savedPaths(rest: string): string[] {
-  const match = /saved to:? ([^;]+?)(?:;|$|\s—|\. )/.exec(rest);
-  if (!match) return [];
-  return match[1].split(/,\s+/).map((p) => p.trim()).filter((p) => p.startsWith("/") || p.startsWith("~"));
+  const list = /saved to:? ([^;]+?)(?:;|$|\s—|\. )/.exec(rest)?.[1];
+  if (list === undefined) return [];
+  return list.split(/,\s+/).map((p) => p.trim()).filter((p) => p.startsWith("/") || p.startsWith("~"));
 }
 
 /**
@@ -56,6 +56,7 @@ export function splitAttachments(content: string): MessagePart[] {
   let shown = 0;
   for (const match of content.matchAll(MARKER)) {
     const [whole, noun, rest] = match;
+    if (noun === undefined || rest === undefined) continue;
     const before = content.slice(last, match.index);
     if (before.trim()) parts.push({ kind: "text", text: before });
     last = match.index! + whole.length;
@@ -73,9 +74,9 @@ export function splitAttachments(content: string): MessagePart[] {
     } else {
       // fileStore's notice: "<name> (<type>, <size>) saved to …"; the name is sanitised to [A-Za-z0-9._-].
       const files = [...rest.matchAll(/(?:^:\s*|;\s*)([A-Za-z0-9._-]+) \((?:[^()]*), ([^(),]+)\)(?: saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$))?/g)]
-        .map((m) => ({ name: m[1], size: m[2].trim(), ...(m[3] ? { path: m[3] } : {}) }));
+        .flatMap(([, name, size, path]) => name === undefined || size === undefined ? [] : [{ name, size: size.trim(), ...(path ? { path } : {}) }]);
       const names = files.length ? files.map((file) => file.name)
-        : [...rest.matchAll(/(?:^:\s*|;\s*)([^;—]+?)\s+—/g)].map((m) => m[1].trim()).filter(Boolean);
+        : [...rest.matchAll(/(?:^:\s*|;\s*)([^;—]+?)\s+—/g)].map((m) => m[1]?.trim() ?? "").filter(Boolean);
       parts.push({ kind: "attachment", label: i18n.t("chat:file.files", { count: count(noun) }), names, ...(files.length ? { files } : {}) });
     }
   }
@@ -106,13 +107,14 @@ export function splitMessage(content: string): MessagePart[] {
   };
   for (const match of content.matchAll(SENT_TOKEN)) {
     text(content.slice(last, match.index));
-    last = match.index! + match[0].length;
-    if (match[2]) {
+    const [token, picture, fileId, bytes, name] = match;
+    last = match.index! + token.length;
+    if (fileId && name) {
       if (run?.kind !== "sentFiles") { flush(); run = { kind: "sentFiles", files: [] }; }
-      run.files.push({ id: match[2], size: Number(match[3]), name: match[4] });
+      run.files.push({ id: fileId, size: Number(bytes), name });
     } else {
       if (run?.kind !== "sent") { flush(); run = { kind: "sent", ids: [] }; }
-      run.ids.push(match[1] ?? null);
+      run.ids.push(picture ?? null);
     }
   }
   if (!parts.length && !run) return splitAttachments(content);

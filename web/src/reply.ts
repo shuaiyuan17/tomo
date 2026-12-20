@@ -29,7 +29,7 @@ export function parseReply(content: string): { reply?: ReplyContext; body: strin
   const match = PREFIX.exec(content);
   if (!match) return { body: content };
   const [whole, before, verb, raw] = match;
-  const excerpt = raw === undefined ? null : raw.replace(/[［］＜＞]/g, (c) => FULLWIDTH[c]);
+  const excerpt = raw === undefined ? null : raw.replace(/[［］＜＞]/g, (c) => FULLWIDTH[c] ?? c);
   const truncated = !!excerpt && (excerpt.endsWith("…") || Array.from(excerpt).length >= REPLY_EXCERPT_LIMIT);
   return { reply: { verb: verb as ReplyContext["verb"], excerpt, truncated },
     body: before + content.slice(whole.length) };
@@ -93,8 +93,8 @@ function quoteIndex(messages: readonly QuotedMessage[]): Map<string, number[]> {
   let index = indexes.get(messages);
   if (index) return index;
   index = new Map();
-  for (let i = 0; i < messages.length; i++) {
-    for (const form of quoteForms(messages[i])) {
+  for (const [i, message] of messages.entries()) {
+    for (const form of quoteForms(message)) {
       const key = form.slice(0, KEY_LENGTH);
       const positions = index.get(key);
       if (!positions) index.set(key, [i]);
@@ -121,8 +121,9 @@ export function quotedMatches<T extends QuotedMessage>(messages: readonly T[], r
   const same: T[] = [], partial: T[] = [];
   for (let i = (positions?.length ?? Math.min(replyIndex, messages.length)) - 1; i >= 0; i--) {
     const pos = positions ? positions[i] : i;
-    if (pos >= replyIndex || messages[pos].timestamp > replyAt) continue;
+    if (pos === undefined || pos >= replyIndex) continue;
     const message = messages[pos];
+    if (!message || message.timestamp > replyAt) continue;
     const forms = quoteForms(message);
     if (forms.includes(exact)) {
       same.push(message);

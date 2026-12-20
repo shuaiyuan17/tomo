@@ -47,12 +47,12 @@ const TAPBACK_UNQUOTED = /^\[tapback: ([^\]\n]+?) on an earlier message\]\s*$/;
 export function parseTapback(content: string): { reaction: ReactionKind; reply?: ReplyContext } | undefined {
   const { reply, body } = parseReply(content);
   if (reply?.verb === "reacting") {
-    const match = TAPBACK.exec(body.trim());
-    return match ? { reaction: reactionKind(match[1]), reply } : undefined;
+    const name = TAPBACK.exec(body.trim())?.[1];
+    return name === undefined ? undefined : { reaction: reactionKind(name), reply };
   }
   if (reply) return undefined;
-  const match = TAPBACK_UNQUOTED.exec(content.trim());
-  return match ? { reaction: reactionKind(match[1]) } : undefined;
+  const name = TAPBACK_UNQUOTED.exec(content.trim())?.[1];
+  return name === undefined ? undefined : { reaction: reactionKind(name) };
 }
 
 type ReactionFrom = "you" | "agent" | "participant";
@@ -156,7 +156,7 @@ export function agentReactCalls(items: readonly SubagentItem[]): AgentReactCall[
 
 /** The same calls (each poll of the tool calls makes a new list): the chat keeps the old one, and recomputes nothing. */
 export function sameReactCalls(a: readonly AgentReactCall[], b: readonly AgentReactCall[]): boolean {
-  return a === b || (a.length === b.length && a.every((call, i) => call.id === b[i].id));
+  return a === b || (a.length === b.length && a.every((call, i) => call.id === b[i]?.id));
 }
 
 const squeezed = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -187,7 +187,8 @@ function reactTargets(messages: readonly HistoryMessage[], calls: readonly Agent
   }
   for (const call of calls) {
     const fits = found.get(`${call.channel}\u0000${call.at}`)!.filter((m) => !parseTapback(m.content) && contentFits(m.content, call.text));
-    if (fits.length === 1) out.set(call.id, fits[0]);
+    const [fit, ...others] = fits;
+    if (fit && !others.length) out.set(call.id, fit);
   }
   return out;
 }

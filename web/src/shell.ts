@@ -60,17 +60,17 @@ export const SHORT_NAME_MAX = 40;
 
 /** A short, single-line name for a command line; at most SHORT_NAME_MAX characters. */
 export function shellShortName(command: string): string {
-  const firstLine = command.split("\n")[0];
+  const [firstLine = command] = command.split("\n");
   let list = segments(firstLine);
   // A leading subshell `( … )` is described by what runs inside it.
-  const sub = /^\(([\s\S]*)\)$/.exec(list[0]?.text ?? "");
-  if (sub && list.length === 1) list = segments(sub[1]);
-  else if (sub) list = [...segments(sub[1]), ...list.slice(1)];
-  const parts = list.map((s) => ({ ...s, name: describe(s.text) })).filter((s) => s.name);
-  if (!parts.length) return shortenPaths(firstLine).slice(0, SHORT_NAME_MAX) || "shell";
-  let name = parts[0].name!;
-  const next = parts[1];
-  if (next && parts[0].name!.startsWith("sleep") && next.joiner !== "|") name += `; ${next.name}`;
+  const sub = /^\(([\s\S]*)\)$/.exec(list[0]?.text ?? "")?.[1];
+  if (sub !== undefined && list.length === 1) list = segments(sub);
+  else if (sub !== undefined) list = [...segments(sub), ...list.slice(1)];
+  const parts = list.flatMap((s) => { const name = describe(s.text); return name ? [{ ...s, name }] : []; });
+  const [head, next] = parts;
+  if (!head) return shortenPaths(firstLine).slice(0, SHORT_NAME_MAX) || "shell";
+  let name = head.name;
+  if (next && head.name.startsWith("sleep") && next.joiner !== "|") name += `; ${next.name}`;
   else if (next && next.joiner === "|") name += ` | ${next.name}`;
   return name.length > SHORT_NAME_MAX ? `${name.slice(0, SHORT_NAME_MAX - 1)}…` : name;
 }

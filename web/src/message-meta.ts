@@ -116,12 +116,17 @@ export interface DayStamp { at?: number; late?: boolean; empty?: boolean }
  * divider follows the empty row); a page of nothing but empty rows has no `first`.
  */
 export function dayDividers(stamps: readonly DayStamp[], now = Date.now(), locale?: string): { first: string | null; after: (string | null)[] } {
-  const days = new Array<number>(stamps.length);
   let upcoming = now;
-  for (let i = stamps.length - 1; i >= 0; i--) { if (!stamps[i].empty) upcoming = stamps[i].at ?? upcoming; days[i] = upcoming; }
-  for (let i = 1; i < days.length; i++) if ((stamps[i].late && days[i] < days[i - 1]) || stamps[i].empty) days[i] = days[i - 1];
+  const timed = [...stamps].reverse().map((stamp) => { if (!stamp.empty) upcoming = stamp.at ?? upcoming; return { stamp, day: upcoming }; }).reverse();
+  const days: number[] = [];
+  let previous: number | undefined;
+  for (const { stamp, day } of timed) {
+    previous = previous !== undefined && ((stamp.late && day < previous) || stamp.empty) ? previous : day;
+    days.push(previous);
+  }
+  const [firstDay] = days;
   return {
-    first: stamps.some((stamp) => !stamp.empty) ? dayLabel(days[0], now, locale) : null,
-    after: days.map((day, i) => i + 1 < days.length && differentDay(day, days[i + 1]) ? dayLabel(days[i + 1], now, locale) : null),
+    first: firstDay !== undefined && stamps.some((stamp) => !stamp.empty) ? dayLabel(firstDay, now, locale) : null,
+    after: days.map((day, i) => { const next = days[i + 1]; return next !== undefined && differentDay(day, next) ? dayLabel(next, now, locale) : null; }),
   };
 }

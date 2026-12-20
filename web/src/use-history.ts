@@ -41,7 +41,8 @@ export function mergeLatest(old: HistoryPage, page: HistoryPage): HistoryPage {
   const messages = [...old.messages.filter((m) => !ids.has(m.id)), ...fresh];
   // The merged list starts where the loaded one did, unless the page reaches
   // further back: the cursor belongs to whichever holds its first message.
-  const nextCursor = old.messages.length === 0 || ids.has(old.messages[0].id) ? page.nextCursor : old.nextCursor;
+  const [first] = old.messages;
+  const nextCursor = !first || ids.has(first.id) ? page.nextCursor : old.nextCursor;
   const same = nextCursor === old.nextCursor && messages.length === old.messages.length && messages.every((m, i) => m === old.messages[i]);
   return same ? old : { revision: page.revision, messages, nextCursor };
 }

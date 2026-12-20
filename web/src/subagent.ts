@@ -111,8 +111,9 @@ export function transcriptReducer(state: TranscriptState, action: TranscriptActi
     const all = [...state.items, ...fresh];
     const items = all.length > MAX_KEPT_ITEMS ? keepLines(all, "newest") : all;
     const dropped = items.length < all.length;
+    const [oldest] = items;
     return { ...state, status: "ready", items, end: Math.max(state.end, page.end), size: Math.max(state.size, page.size),
-      start: dropped ? lineOf(items[0]) : state.start, hasEarlier: state.hasEarlier || dropped, unreadable: state.unreadable || !!page.unreadable };
+      start: dropped && oldest ? lineOf(oldest) : state.start, hasEarlier: state.hasEarlier || dropped, unreadable: state.unreadable || !!page.unreadable };
   }
   if (state.mode !== "browse") return state;
   const all = [...fresh, ...state.items];
@@ -257,7 +258,7 @@ export type ViewBlock =
   | { kind: "tool"; row: ToolRow }
   | { kind: "group"; key: string; tools: ToolRow[]; steps: Array<ToolRow | ThinkingRow> }
   /** One of Tomo's own calls that left something behind (activity-card.tsx): never folded, it splits a run like text does. */
-  | { kind: "card"; key: string; rows: ToolRow[] }
+  | { kind: "card"; key: string; rows: [ToolRow, ...ToolRow[]] }
   | { kind: "todos"; key: string; row: TodosRow }
   | { kind: "sources"; key: string; sources: WebSource[] }
   /** A turn's blocks past its first MAX_TURN_CARDS cards, folded under "N more activities" (`cards`: how many cards are in it). */
@@ -266,32 +267,30 @@ export type ViewBlock =
 export function groupRows(rows: ViewRow[]): ViewBlock[] {
   const blocks: ViewBlock[] = [];
   let run: Array<ToolRow | ThinkingRow> = [];
-  let turn: { todosAt?: number; todos: TodosRow[]; tools: ToolRow[]; afterTools: number; start: number } = { todos: [], tools: [], afterTools: 0, start: 0 };
+  let turn: { todos?: { at: number; rows: [TodosRow, ...TodosRow[]] }; tools: ToolRow[]; afterTools: number; start: number } = { tools: [], afterTools: 0, start: 0 };
   const flush = () => {
     const tools = run.filter((row): row is ToolRow => row.kind === "tool");
-    if (tools.length > 1) blocks.push({ kind: "group", key: tools[0].toolUseId, tools, steps: run });
+    const [first] = tools;
+    if (first && tools.length > 1) blocks.push({ kind: "group", key: first.toolUseId, tools, steps: run });
     else for (const row of run) blocks.push(row.kind === "tool" ? { kind: "tool", row } : { kind: "thinking", row });
     if (tools.length) turn.afterTools = blocks.length;
     run = [];
   };
   const endTurn = () => {
     flush();
-    if (turn.todosAt !== undefined) {
-      const first = turn.todos[0];
-      blocks[turn.todosAt] = { kind: "todos", key: `todos:${first.toolUseId}`, row: latestTodos(turn.todos) };
-    }
+    if (turn.todos) blocks[turn.todos.at] = { kind: "todos", key: `todos:${turn.todos.rows[0].toolUseId}`, row: latestTodos(turn.todos.rows) };
     const sources = sourcesOf(turn.tools);
     if (sources.length) {
       const first = turn.tools.find((tool) => sourcesOf([tool]).length)!;
       blocks.splice(turn.afterTools, 0, { kind: "sources", key: `sources:${first.toolUseId}`, sources });
     }
-    const cardsAt = blocks.flatMap((block, i) => i >= turn.start && block.kind === "card" ? [i] : []);
-    if (cardsAt.length > MAX_TURN_CARDS) {
-      const from = cardsAt[MAX_TURN_CARDS];
-      const rest = blocks.splice(from);
-      blocks.push({ kind: "more", key: `more:${(rest[0] as Extract<ViewBlock, { kind: "card" }>).rows[0].toolUseId}`, cards: cardsAt.length - MAX_TURN_CARDS, blocks: rest });
+    const cardsAt = blocks.flatMap((block, i) => i >= turn.start && block.kind === "card" ? [{ i, block }] : []);
+    const from = cardsAt[MAX_TURN_CARDS];
+    if (from) {
+      const rest = blocks.splice(from.i);
+      blocks.push({ kind: "more", key: `more:${from.block.rows[0].toolUseId}`, cards: cardsAt.length - MAX_TURN_CARDS, blocks: rest });
     }
-    turn = { todos: [], tools: [], afterTools: 0, start: blocks.length };
+    turn = { tools: [], afterTools: 0, start: blocks.length };
   };
   for (const row of rows) {
     if (row.kind === "tool" && isCardRow(row)) {
@@ -305,8 +304,8 @@ export function groupRows(rows: ViewRow[]): ViewBlock[] {
       if (row.kind === "tool") turn.tools.push(row);
     } else if (row.kind === "todos") {
       // Held in place by the first list; filled with the latest at the end of the turn.
-      if (turn.todosAt === undefined) { turn.todosAt = blocks.length; blocks.push({ kind: "todos", key: "", row }); }
-      turn.todos.push(row);
+      if (turn.todos) turn.todos.rows.push(row);
+      else { turn.todos = { at: blocks.length, rows: [row] }; blocks.push({ kind: "todos", key: "", row }); }
     } else if (row.kind === "message") { endTurn(); blocks.push({ kind: "message", row }); }
     else { flush(); blocks.push({ kind: "text", row }); }
   }

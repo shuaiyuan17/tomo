@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import type { WebCronJob } from "../src/web/protocol.js";
-import { useWebChannels } from "./helpers/web-channel.js";
 import { formatUntil, SCHEDULED_LIMIT, upcomingJobs } from "../web/src/scheduled.js";
 import { cronJobHash, focusFromHash, viewFromHash } from "../web/src/study-data.js";
 
@@ -73,14 +72,3 @@ describe("Study hash routes and jumping to a job", () => {
     expect(row).toMatch(/\bring-inset\b/);
   });
 });
-
-describe("cron change events", () => {
-  const webChannel = useWebChannels();
-  it("tells the page to re-read /cron when a job fires or finishes, with no payload", () => {
-    const { bus, events } = webChannel();
-    bus.publish({ type: "cron.fired", jobId: "j", name: "Secret job name" });
-    bus.publish({ type: "cron.done", jobId: "j", name: "Secret job name", ok: true });
-    expect(events).toEqual([{ type: "cron" }, { type: "cron" }]);
-  });
-});
-

@@ -10,15 +10,15 @@ import { WebChannel } from "../src/channels/web.js";
 import { webSessionId } from "../src/web/owner.js";
 import { checkRequest, CsrfTokens } from "../src/web/security.js";
 import type { WebBootstrap } from "../src/web/protocol.js";
-import { sendMessage } from "../web/src/api.js";
 import { request, type IncomingMessage } from "node:http";
 import { API_HEADERS, startWebService, WEB_TEST_TOKEN, type Headers, type WebService } from "./helpers/web-http.js";
 import { MAX_BUFFER_BYTES } from "../src/web/protocol.js";
+import type { MessageHandler } from "../src/channels/types.js";
 
 let root: string;
 let web: WebService;
 let channel: WebChannel;
-let handoff: ReturnType<typeof vi.fn>;
+let handoff: ReturnType<typeof vi.fn<MessageHandler>>;
 /** Every write RPC that reached the daemon (one carrying the page's epoch): a refused write must send none. The cron and upload routes write without an RPC, so for them only the response guards the refusal. */
 let writeRpcs: string[];
 let bootstrap: WebBootstrap;
@@ -64,7 +64,7 @@ beforeEach(async () => {
       if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input);
       if (input.method === "subsession-done") return channel.markSubsessionDone(input.id, input.input);
       snapshots++;
-      return { snapshot: channel.snapshot(), replay: input.cursor ? channel.events.after(input.cursor) : null };
+      return { snapshot: channel.snapshot(), replay: input.method === "snapshot" && input.cursor ? channel.events.after(input.cursor) : null };
     } });
   bootstrap = web.boot;
 });
@@ -592,18 +592,19 @@ describe("local HTTP boundary", () => {
     const response = await call("/api/v1/messages", { method: "POST", headers: mutationHeaders(), body: JSON.stringify({ requestId: randomUUID(), text }) });
     expect(response.status).toBe(202); expect(handoff).toHaveBeenCalledWith(expect.objectContaining({ text }));
   });
-  it("transparently re-bootstraps once after CSRF expiry without losing login or duplicating a send", async () => {
+  it("answers an expired CSRF token with invalid_csrf, keeps the login, and takes the same send once with a renewed token", async () => {
+    // The page's client resends once on exactly this answer (web-api.test.ts).
     now += 12 * 60 * 60_000 + 1;
-    const statuses: number[] = [];
-    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
-      const result = await call(path, { method: init.method, headers: { origin: web.base, ...init.headers as Record<string, string> }, body: init.body as string });
-      statuses.push(result.status);
-      return new Response(result.text, { status: result.status });
-    });
-    const refresh = vi.fn(async () => JSON.parse((await call("/api/v1/bootstrap")).text) as WebBootstrap);
-    await expect(sendMessage({ requestId: randomUUID(), text: "after expiry" }, bootstrap, refresh)).resolves.toMatchObject({ state: "queued" });
-    expect(statuses).toEqual([403, 202]);
-    expect(refresh).toHaveBeenCalledOnce(); expect(handoff).toHaveBeenCalledOnce();
+    const body = JSON.stringify({ requestId: randomUUID(), text: "after expiry" });
+    const stale = await call("/api/v1/messages", { method: "POST", headers: mutationHeaders(), body });
+    expect(stale.status).toBe(403); expect(JSON.parse(stale.text)).toMatchObject({ error: "invalid_csrf" });
+    expect(handoff).not.toHaveBeenCalled();
+    const renewed = await call("/api/v1/bootstrap");
+    expect(renewed.status).toBe(200);
+    const { csrfToken } = JSON.parse(renewed.text) as WebBootstrap;
+    const resent = await call("/api/v1/messages", { method: "POST", headers: { ...mutationHeaders(), "x-tomo-csrf": csrfToken }, body });
+    expect(resent.status).toBe(202); expect(JSON.parse(resent.text)).toMatchObject({ state: "queued" });
+    expect(handoff).toHaveBeenCalledOnce();
   });
   it("reports malformed and stale cursors separately from service failures", async () => {
     const path = `/api/v1/sessions/${bootstrap.ownerId}/messages?cursor=`;
@@ -736,7 +737,7 @@ it("expires CSRF capabilities and does not accept a token from another browser",
   let now = 0;
   const tokens = new CsrfTokens(() => now);
   const token = tokens.bootstrap("test-session");
-  const verified = { headers: { "x-tomo-csrf": token, "content-type": "application/json" } } as IncomingMessage;
+  const verified = { headers: { "x-tomo-csrf": token, "content-type": "application/json" } } as unknown as IncomingMessage;
   expect(() => tokens.verify(verified, "test-session")).not.toThrow();
   expect(() => tokens.verify(verified, "other-session")).toThrow();
   now = 12 * 60 * 60_000 + 1;

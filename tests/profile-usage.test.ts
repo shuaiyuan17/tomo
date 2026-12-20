@@ -6,7 +6,6 @@ import { SubscriptionProfileMonitor } from "../src/agent/subscription-profiles.j
 import { profileQuotaReading, profileUsageReport, profileUsageViews } from "../src/agent/profile-usage.js";
 import { LimitsLog, newestOAuthSampleAt, readLatestLimitSample, readQuotaGateReading } from "../src/usage/limits-log.js";
 import { profileWebUsage } from "../src/web/usage.js";
-import { localizeUsage } from "../web/src/usage.js";
 
 const primary = { name: "primary", configDir: "/private/test-primary" };
 const backup = { name: "backup", configDir: "/private/test-backup" };
@@ -35,7 +34,9 @@ describe("usage across the owner's Claude profiles", () => {
       ["primary", false, [13, 100]], ["backup", true, [14, 21]],
     ]);
     expect(JSON.stringify(data)).not.toContain("/private");
-    expect(localizeUsage(data, now + 9000).profiles?.[0].windows[0].resetsAt).toBe(reset + 9000);
+    // On the server's clock: the page moves it onto its own (web-usage-card.test.ts).
+    expect(data.serverNow).toBe(now);
+    expect(data.profiles?.[0].windows[0].resetsAt).toBe(reset);
     await get(true); await get(true);
     expect(refresh).toHaveBeenCalledTimes(1);
   });

@@ -5,6 +5,7 @@ import remarkBreaks from "remark-breaks";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { cjkFriendlyExtension } from "micromark-extension-cjk-friendly";
+import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gfm-strikethrough";
 import { CodeBlock, codeBlockInfo } from "./code-block.js";
 import { LINK_PROPS, safeHref } from "./links.js";
 import { i18n, useTranslation } from "./i18n/index.js";
@@ -19,7 +20,8 @@ function remarkGfm(this: { data(): object }) {
   // CommonMark decides whether "**" opens or closes emphasis by the letters and punctuation around it, with
   // spaces between words in mind: "**要点：**后面的话" stays four asterisks, since the closing pair follows a
   // colon and runs into a word. The extension counts CJK text beside a "*" or "_" run the way a space counts.
-  (data.micromarkExtensions ??= []).push(gfm(), cjkFriendlyExtension());
+  // The same for GFM's "~~" (after gfm(), whose own strikethrough it stands in for).
+  (data.micromarkExtensions ??= []).push(gfm(), cjkFriendlyExtension(), gfmStrikethroughCjkFriendly());
   (data.fromMarkdownExtensions ??= []).push(gfmFromMarkdown());
 }
 

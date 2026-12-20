@@ -53,12 +53,7 @@ export class DeliveryRouting {
     };
   }
 
-  /**
-   * A proactive message's target on the owner's session (agent/doorbell.ts):
-   * the app conversation when `proactiveDelivery` says so and the web UI is
-   * serving, else `target` unchanged. Only the owner's own session and one of
-   * the owner's own private handles: anything else is returned as it is.
-   */
+  /** A proactive message's target on the owner's session: the app conversation per `proactiveDelivery` while the web UI serves, else unchanged. */
   routeProactive(sessionKey: string, target: DeliveryTarget): DeliveryTarget {
     const owner = config.owner;
     if (!owner || sessionKey !== this.deps.router.ownerSessionKey()) return target;
@@ -67,12 +62,9 @@ export class DeliveryRouting {
   }
 
   /**
-   * Is a `send_message` to the owner from `callerKey` proactive? Not while
-   * the owner's own message is being answered on their session (a reply,
-   * whatever channel it came from), and not from a group or a summoned
-   * group's turn: what a group started is left as it was. Anything else (a
-   * heartbeat, a scheduled job, a sub-session, a background agent after the
-   * turn ended) is.
+   * Is a `send_message` to the owner from `callerKey` proactive? Not while the
+   * owner's message is being answered on their session, nor from a group's or
+   * summoned turn; anything else (heartbeat, job, task, late agent) is.
    */
   isProactiveToOwner(callerKey: string | undefined): boolean {
     if (callerKey === undefined) return true;
@@ -83,11 +75,9 @@ export class DeliveryRouting {
   }
 
   /**
-   * Append an assistant record to `sessionKey`'s transcript. A record routed
-   * to the app (agent/doorbell.ts) is the delivery of its text, so when it
-   * cannot be written the text goes to the owner's chat in full instead, the
-   * waiting ping is taken back, and nothing is thrown (it was delivered).
-   * Any other record's write error is thrown.
+   * Append an assistant record. One routed to the app is the delivery itself,
+   * so if it cannot be written the text goes to the owner's chat in full, the
+   * ping is taken back, and nothing throws; other write errors throw.
    */
   appendAssistantRecord(
     sessionKey: string,
@@ -155,10 +145,9 @@ export class DeliveryRouting {
   }
 
   /**
-   * Where a turn's reply goes: the router's reply target when its channel is
-   * registered. When it is not:
-   * - Inbound private chat: reply on the inbound chat (channel and chatId move together).
-   * - Inbound group: fail closed (`undefined`) so a summoned group turn never leaks into the group.
+   * Where a turn's reply goes: the router's target when its channel is
+   * registered; else the inbound private chat, or for a group, undefined
+   * (fail closed: a summoned turn never leaks into the group).
    */
   resolveReplyDestination(
     resolution: { replyTarget: { channelName: string; chatId: string } },
@@ -183,12 +172,7 @@ export class DeliveryRouting {
     return { channel: inboundChannel, chatId: inboundChatId };
   }
 
-  /**
-   * Where something private for the session `key` goes (an MCP login link,
-   * an elicitation, an auth failure). With an owner configured that is always
-   * the owner's DM; only an install with no owner falls back to the session's
-   * own private chat.
-   */
+  /** Where something private for `key` goes (MCP login link, elicitation, auth failure): the owner's DM; with no owner, the session's private chat. */
   resolvePrivateReplyTarget(key: string): ReplyTarget | undefined {
     if (config.owner) return this.ownerPrivateReplyTarget();
     if (!isGroupSessionKey(key)) return privateReplyTargetFromSessionKey(key);

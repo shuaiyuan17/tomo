@@ -95,11 +95,7 @@ export class SessionMcp {
     }
   }
 
-  /**
-   * SDK-reported MCP connection state of up to 32 live sessions (web Study).
-   * Never creates a session or probes a server. Each answer also feeds the
-   * health monitor, which only logs state changes (it never reconnects from a read).
-   */
+  /** MCP state of up to 32 live sessions (web Study); never creates a session or probes. Feeds the monitor's logs. */
   async readMcpStatuses(): Promise<Array<{ key: string; connections: McpConnection[] | null }>> {
     const sessions = [...this.host.liveSessions].filter(([, session]) => session.isAlive()).slice(0, 32);
     return Promise.all(sessions.map(async ([key, session]) => {
@@ -122,22 +118,13 @@ export class SessionMcp {
     return connections;
   }
 
-  /**
-   * Hand a status answer to the health monitor (logging only) if `session`
-   * is still the key's live session: a stale answer must not speak for its
-   * replacement.
-   */
+  /** Hand a status to the health monitor only if `session` is still the key's live one. */
   observeMcpStatus(key: string, session: RuntimeSession, connections: McpConnection[] | null, trigger: string): void {
     if (!this.isCurrent(key, session)) return;
     this.mcpHealth.observe(key, connections, trigger);
   }
 
-  /**
-   * An explicit reconnect of one server on the key's live session (never
-   * creates one). Only while no turn runs or is on its way: the session is
-   * then reserved, and a turn that arrives waits for the reconnect (bounded
-   * like the pre-turn one).
-   */
+  /** Reconnect one server on the live session, only with no turn running or due (a turn arriving waits, bounded). */
   async reconnectMcpServer(key: string, server: string): Promise<"reconnected" | "failed" | "busy" | "no-live-session"> {
     const session = this.host.liveSessions.get(key);
     if (!session?.isAlive()) return "no-live-session";
@@ -169,11 +156,9 @@ export class SessionMcp {
   }
 
   /**
-   * Before a turn, holding the session: wait out an explicit reconnect, then
-   * read the MCP state and let the monitor reconnect failed servers, all
-   * bounded (MCP_PRE_TURN_WAIT_MS) so a hung SDK call cannot hold the turn.
-   * Skipped on a session's first turn (its CLI may still be starting; the
-   * read would only time out). Never throws.
+   * Before a turn: wait out an explicit reconnect, read MCP state, let the
+   * monitor reconnect failed servers, bounded by MCP_PRE_TURN_WAIT_MS. Skipped
+   * on a session's first turn. Never throws.
    */
   async beforeTurn(key: string, session: RuntimeSession): Promise<void> {
     try {
@@ -222,12 +207,7 @@ export class SessionMcp {
     return proxies;
   }
 
-  /**
-   * Before a group's turn: when the owner opened or closed an MCP server for
-   * the group since its session got its servers, give it the new set. What a
-   * group may call is decided on the call, so this is only about what the
-   * model sees; a failure is logged and tried again before the next turn.
-   */
+  /** Before a group's turn: give it the server set its policy names now (visibility only; calls are judged per call). */
   private async syncGroupMcp(key: string, session: RuntimeSession): Promise<void> {
     const wanted = JSON.stringify(this.deps.groupMcpServers?.(key));
     if (wanted === undefined || this.groupMcpGiven.get(session) === wanted) return;
@@ -251,12 +231,9 @@ export class SessionMcp {
   }
 
   /**
-   * Add an authenticated external server to every live session that missed it
-   * at spawn time, and replace it where a session serves it with a stale
-   * token: a completed `/mcp login` or a background refresh reaches a running
-   * session only through here. Serialized because setMcpServers replaces the
-   * complete dynamic set: two simultaneous token completions must compose,
-   * not remove one another.
+   * Mount an authenticated external server on every live session that lacks
+   * it or holds a stale token (the only way a `/mcp login` or refresh reaches
+   * a running session). Serialized: setMcpServers replaces the whole set.
    */
   hotMountExternalMcpServer(serverName: string, server: McpServerConfig): Promise<void> {
     // Shutdown has closed every session and cleared the maps.
@@ -366,12 +343,9 @@ export class SessionMcp {
   }
 
   /**
-   * Push a complete MCP map to one live session and reconcile the mounted-name
-   * bookkeeping from what the runtime reports. `"unsupported"` means the SDK
-   * has no live-update capability; `"replaced"` means the session was swapped
-   * out or closed while the call was in flight, so its result must be
-   * discarded. Closed counts too: a closing entry stays in the map until its
-   * CLI has exited, and its state was already cleared.
+   * Push a complete MCP map to one live session and reconcile the mounted
+   * names from what it reports. `"unsupported"`: no live update; `"replaced"`:
+   * the session was swapped or closed meanwhile, so the result is discarded.
    */
   private async pushMcpServers(
     key: string,

@@ -19,11 +19,7 @@ const REFRESH_TIMEOUT_MS = 30_000;
 /** After the deadline's SIGTERM, how long a child gets before SIGKILL. */
 const REFRESH_KILL_GRACE_MS = 2_000;
 
-/**
- * What happened to the delegated refresh. "completed": Claude Code ran to exit
- * and had its chance, so a still-stale token afterwards is a real failure.
- * "timed_out" / "failed_to_start": it never got that chance.
- */
+/** "completed": Claude Code had its chance, so a stale token after is a real failure; the others: it never did. */
 export type RefreshOutcome = "completed" | "timed_out" | "failed_to_start";
 
 interface UsageDeps {
@@ -34,31 +30,17 @@ interface UsageDeps {
   /** Injectable token loader for tests; defaults to the real Keychain reader. */
   loadCredentials?: () => Promise<ClaudeCredentials>;
   /**
-   * Ask Claude Code itself to refresh its stored OAuth access token (it rotates
-   * the refresh token and persists both under its own cross-process lock).
-   * Resolves whether or not a refresh happened; callers re-read the
-   * credentials to find out. Tomo never refreshes or writes the credentials
-   * itself. Defaults to running the binary `/login` uses (`resolveClaudeExecutable`).
+   * Ask Claude Code to refresh its stored OAuth token (under its own lock);
+   * callers re-read the credentials to see. Tomo never writes them itself.
    */
   refreshCredentials?: () => Promise<RefreshOutcome>;
-  /**
-   * Anthropic auth mode for direct Claude sessions (`config.auth.method`).
-   * "api-key" has no subscription cap (usage is billed per token in the
-   * Console), so the report is a pointer instead of an empty subscription
-   * block. This is the authoritative signal: api-key mode is never inferred
-   * from the Keychain (a stale token can linger after switching modes).
-   */
+  /** `config.auth.method`: "api-key" has no cap, so the report is a pointer. Never inferred from the Keychain (a stale token lingers). */
   authMethod?: "subscription" | "api-key";
   /** Language of the `/usage` reply (default: config `locale`). */
   locale?: Locale;
 }
 
-/**
- * Reads the current Claude subscription usage (5-hour and 7-day windows) and
- * returns a multi-line chat report. Never throws: every failure (missing
- * Keychain entry, expired or invalid token, network error, non-200) resolves
- * to a one-line message.
- */
+/** The Claude subscription usage (5-hour and 7-day) as a chat report; every failure is a one-line message. Never throws. */
 export async function buildUsageReport(deps: UsageDeps = {}): Promise<OwnerText> {
   // No locale: English text, and the system default for clock times.
   const locale = deps.locale ?? formatLocale();
@@ -78,11 +60,7 @@ type UsageFailure =
   | "unauthorized" | "network" | "timeout" | "http_error" | "bad_response";
 export type UsageResult =
   | { ok: true; data: UsageResponse; subscriptionType?: string }
-  /**
-   * `message` is English (the web card's text); `render` writes it in any
-   * locale. `rateLimited`: the endpoint answered 429, with how long its
-   * `Retry-After` asks to wait, when it says.
-   */
+  /** `message`: English (the web card); `render`: any locale. `rateLimited`: a 429, with its `Retry-After` when given. */
   | { ok: false; reason: UsageFailure; message: string; render: (locale: Locale) => OwnerText; rateLimited?: { retryAfterMs?: number } };
 const fail = (reason: UsageFailure, text: (t: OwnerT<"usage">) => OwnerText): Extract<UsageResult, { ok: false }> =>
   ({ ok: false, reason, message: text(ownerT("usage", "en")), render: (locale) => text(ownerT("usage", locale)) });
@@ -90,11 +68,7 @@ const fail = (reason: UsageFailure, text: (t: OwnerT<"usage">) => OwnerText): Ex
 export const requestFailure = (kind: "timeout" | "network"): UsageResult =>
   kind === "timeout" ? fail("timeout", (t: OwnerT<"usage">) => t("failure.timeout")) : fail("network", (t: OwnerT<"usage">) => t("failure.network"));
 
-/**
- * The structured half of `/usage`: credentials (with Claude Code's delegated
- * refresh), the request, and the parsed body, or a classified failure whose
- * message is the same text `/usage` prints. Never throws.
- */
+/** The structured half of `/usage`: the parsed body or a classified failure with `/usage`'s text. Never throws. */
 export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? Date.now;
@@ -128,11 +102,9 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   }
   let token: string = initialToken;
 
-  // The access token is short-lived and Claude Code refreshes it (rotating the
-  // refresh token) only on its next API call, so an expired `expiresAt` is the
-  // normal state between turns. The refresh is delegated to Claude Code and
-  // the credentials re-read; refreshing here would risk writing a rotated
-  // refresh token back in a way Claude Code does not expect, breaking the agent.
+    // An expired `expiresAt` is normal between turns; Claude Code refreshes on
+    // its next call, so the refresh is delegated and the credentials re-read.
+    // Writing a rotated refresh token here could break the agent.
   let refreshAttempted = false;
   let lastOutcome: RefreshOutcome | undefined;
   if (isExpired(oauth?.expiresAt, now())) {
@@ -211,11 +183,7 @@ function isExpired(expiresAt: number | undefined, nowMs: number): boolean {
   return typeof expiresAt === "number" && expiresAt <= nowMs;
 }
 
-/**
- * GET the usage endpoint. Returns the Response, or a fixed chat message for a
- * network failure / timeout. The body must be read before the deadline too:
- * the signal is tied to the response stream, so a stalled body aborts as well.
- */
+/** GET the usage endpoint, or "timeout"/"network". The signal covers the body too, so a stalled body aborts. */
 async function requestUsage(fetchImpl: typeof fetch, token: string): Promise<Response | "timeout" | "network"> {
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   try {
@@ -236,12 +204,7 @@ async function requestUsage(fetchImpl: typeof fetch, token: string): Promise<Res
   }
 }
 
-/**
- * Have Claude Code refresh its token, then re-read the stored credentials.
- * `readFailed` means the re-read itself failed (so the token's state is
- * unknown); otherwise `oauth` is whatever is stored now (null if absent).
- * Never throws.
- */
+/** Have Claude Code refresh, then re-read the credentials; `readFailed`: the re-read failed. Never throws. */
 async function refreshAndReload(
   deps: UsageDeps,
   loadCredentials: () => Promise<ClaudeCredentials>,
@@ -266,13 +229,9 @@ export const CLAUDE_REFRESH_ARGS = ["-p", "/usage", "--safe-mode", "--no-session
 
 /**
  * Delegate the OAuth refresh to Claude Code: `claude -p /usage` refreshes an
- * expiring access token at startup (under its own refresh lock, in its own
- * storage format), and `/usage` is a local command, so no model call is made. `--safe-mode` keeps the user's
- * hooks, plugins and MCP servers from running.
- *
- * Resolves by `timeoutMs` at the latest, whatever the child does: at the
- * deadline it is sent SIGTERM and, if still alive `killGraceMs` later, SIGKILL.
- * Never throws; child output is discarded (it never reaches the chat).
+ * expiring token at startup under its own lock, with no model call
+ * (`--safe-mode`: no user hooks, plugins or MCP). Resolves by `timeoutMs`
+ * (SIGTERM, then SIGKILL after `killGraceMs`); never throws; output discarded.
  */
 export function runClaudeRefresh(
   binary: string,

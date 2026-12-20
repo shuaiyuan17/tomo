@@ -1,10 +1,8 @@
 /**
- * What a task is sent: a message the owner wrote to it, and a note or relay
- * from its owning session. Each input is stored with its origin, and only
- * the owner's own words count as theirs (they lift a wait for the owner,
- * pass the slot cap and the gate); the owning session's note lifts only a
- * pause the harness made at one of its limits. A task of another scope is
- * unknown to the session that writes. Nothing is kept here.
+ * What a task is sent: the owner's messages and its owning session's notes
+ * and relays, each stored with its origin. Only the owner's words lift an
+ * owner wait and pass the cap and gate; a session note lifts only a harness
+ * pause. Another scope's task is unknown here. Stateless.
  */
 import { log } from "../../logger.js";
 import { ownerT } from "../../i18n/index.js";
@@ -67,20 +65,14 @@ export class TaskInput {
       // doing.
       const released = this.releaseByMain(id, text);
       if (released) return released;
-      // Any other wait for the owner ends only with the owner's own words: a
-      // question (a note answering it would only make the task ask again, and
-      // the two could go round for good), a stop the owner made, a
-      // self-restart, and a wait that recorded nothing (fail closed). The note
-      // is held and goes to the task with the owner's word.
+    // Any other owner wait (a question, the owner's stop, a self-restart, an
+    // unrecorded wait) ends only with the owner's words: the note is held.
       const held = this.holdForAnswer(id, text);
       if (held) return held;
     }
-    // Only messages the harness copied from the owner's own turn
-    // (`ownerMessages`) are the owner's input, for everything gated on the
-    // owner (the wall-clock cap, the quota gate, the handback); the session's
-    // own words are its note. A task waiting on a question it handed to the
-    // main session is woken either way, and told whether the answer came with
-    // it.
+    // Only messages the harness copied from the owner's turn are the owner's
+    // input for the owner gates; the session's own words are a note. A task
+    // waiting on its question is woken either way.
     const origin: InputOrigin = ownerMessages.length > 0
       ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n"), saidAt: Math.max(...ownerMessages.map((m) => m.at)) }
       : { from: "main", words: text };
@@ -94,11 +86,9 @@ export class TaskInput {
   }
 
   /**
-   * Stop the task's turn in flight so the input just delivered goes in the
-   * next one (task_message's interrupt). The session and what the turn did
-   * stay; drive() reads the stopped turn as interrupted (no failure, no
-   * pause) and runs the next turn with its inputs and the new one. False
-   * when no turn of it runs (the input waits for its turn as usual).
+   * task_message's interrupt: stop the turn in flight so the new input joins
+   * the next; drive() reads it as interrupted (no failure, no pause). False
+   * when no turn runs.
    */
   private interruptTurn(id: string, turn: TurnInFlight): boolean {
     // That turn ended while the input was delivered: nothing to stop.
@@ -118,13 +108,10 @@ export class TaskInput {
   }
 
   /**
-   * relay() of a note alone to a task the harness paused at one of its limits
-   * (`MAIN_RELEASABLE_PAUSES`): the pause ends and the note goes with the
-   * task's next turn. Through the scheduler (`release` → queued): the
-   * session's own act takes a slot like its other notes. What made the pause
-   * is not left to make it again at once: a time cap counts from here, and a
-   * usage pause leaves a `quotaPass`. Undefined when the task is not in such
-   * a pause (the caller holds the note or delivers it as usual).
+   * relay() of a note alone to a task paused at a harness limit: the pause ends
+   * via the scheduler (`release` → queued), the note rides the next turn, and
+   * the cause is reset (time cap from here, a `quotaPass`). Undefined when not
+   * in such a pause.
    */
   private releaseByMain(id: string, text: string): (TransitionOutcome & { released?: MainRelease }) | undefined {
     const before = this.store.get(id);
@@ -171,12 +158,9 @@ export class TaskInput {
   }
 
   /**
-   * The owner wrote to a task (`/s <id> …`, or the web task panel).
-   * `scope` is the session the owner wrote from: a task owned by
-   * another scope is unknown here. `messageId` dedups a replayed delivery.
-   * The message is on disk (the task's pendingInput) when this returns ok.
-   * `also` runs inside that same write (a throw from it fails the delivery:
-   * nothing is written).
+   * The owner wrote to a task (`/s <id> …` or the web panel) from `scope`.
+   * `messageId` dedups a replay. On disk when it returns ok; `also` runs in
+   * the same write (a throw fails the delivery).
    */
   ownerMessage(scope: string, id: string, text: string, opts: { messageId?: string; files?: string[]; source?: "panel"; saidAt?: number; also?: () => void } = {}): OwnerMessageResult {
     // Not before restart recovery is done (the caller checks available() too).

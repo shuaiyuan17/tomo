@@ -44,11 +44,9 @@ function fullAccessSession(sessionKey: string | undefined): boolean {
   return sessionKey !== undefined && resolveGroupPolicy(sessionKey, config).own.ownerEquivalent;
 }
 
-/** True when the session uses Tomo's hierarchical LCM compaction (DMs always;
- *  groups unless config.lcm.groupCompactStyle="sdk"). SDK auto-compact is then
- *  off (DISABLE_AUTO_COMPACT), so it cannot collapse the rollup structure.
- *  When false, SDK auto-compact is in charge and the harness skips its
- *  compaction nudges. */
+/** Does the session use Tomo's LCM compaction (DMs always; groups unless
+ *  `lcm.groupCompactStyle="sdk"`)? Then SDK auto-compact is off, so it cannot
+ *  collapse the rollups; otherwise the harness skips its compaction nudges. */
 export function usesLcmCompact(sessionKey: string): boolean {
   // A sub-session follows the SDK's own auto-compaction (its window is
   // subsessions.maxContextTokens when set, see buildSdkEnv); the harness
@@ -64,11 +62,7 @@ export interface SessionContext {
   allowAccountSwitch?: boolean;
   sessionKey: string;
   sdkSessionId?: string;
-  /**
-   * The id a new conversation gets (the SDK's `sessionId` option), chosen by
-   * the caller so the link can be stored when the first turn starts.
-   * Ignored on a resume: the SDK refuses the two together.
-   */
+  /** The id a new conversation gets, chosen so its link can be stored at the first turn; ignored on a resume. */
   newSdkSessionId?: string;
   /** Receives the MEMORY.md / roster lines the system prompt was built from
    *  (buildSystemPrompt's `onContext`): the live session's snapshot. */
@@ -87,55 +81,30 @@ export interface SessionContext {
   };
   onMcpElicitation?: (request: ElicitationRequest) => Promise<ElicitationResult>;
   /**
-   * Does the turn in flight belong to this session? (`Agent.isOwnAudienceTurn`)
-   *
-   * A getter: the SDK options, and the hooks built from them, are assembled
-   * once when the live session is created, but a dm: session's audience
-   * changes turn to turn while a group is summoned into it. Undefined (tests,
-   * callers with no audience notion): every turn counts as the session's own.
+   * Does the turn in flight belong to this session? A getter: the options and
+   * hooks are built once, but a `dm:` session's audience changes turn to turn
+   * while a group is summoned. Undefined: every turn is the session's own.
    */
   isOwnAudienceTurn?: (agentId?: string) => boolean;
-  /**
-   * Does the turn in flight belong to a `groupFullAccess` group
-   * (`Agent.fullAccessGroup`)? Then nothing is barred, as on the owner's own
-   * turn. A getter, read per tool call; undefined: never.
-   */
+  /** Does the turn in flight belong to a `groupFullAccess` group (nothing barred)? Read per call; undefined: never. */
   fullAccess?: (agentId?: string) => boolean;
   /**
-   * The key the turn in flight is scoped to (`Agent.scopedCallerKey`): the
-   * session key for its own turns, the steering group's key on a summoned
-   * turn, `MIXED_AUDIENCE_KEY` for a mixed batch. A getter for the same reason
-   * as `isOwnAudienceTurn`. Read by the private-memory guard so a summoned turn
-   * inherits its group's access; undefined means it never does.
-   *
-   * These three are asked with the `agentId` of the subagent that makes the
-   * call, if one does: it is judged by the turn that started it
-   * (subagent-audiences.ts).
+   * The key the turn in flight is scoped to: the session's own, the steering
+   * group's on a summoned turn, `MIXED_AUDIENCE_KEY` for a mixed batch, so a
+   * summoned turn gets its group's access. These three getters take the calling
+   * subagent's `agentId`: it is judged by the turn that started it.
    */
   scopedCallerKey?: (agentId?: string) => string;
   /** Keeps whose each subagent is (subagent-audiences.ts). Undefined ⇒ its hooks are not installed. */
   subagents?: SubagentScope;
-  /**
-   * What the private-memory guard holds a group's barred turn on this
-   * session to, read per tool call: the group's policy
-   * (permissions/group-policy.ts) plus any Allow-once grants live on this
-   * session (`PermissionBroker.withOnceGrants`). Undefined ⇒ the policy alone.
-   */
+  /** What a group's barred turn is held to, per call: its policy plus this session's Allow-once grants. */
   groupAccess?: BarredGroupAccessFor;
   /** Told of each sandboxed Bash command and refused file-tool call (the
    *  trigger a later `request_permission` card shows). */
   noteSandboxedCall?: (text: string) => void;
-  /**
-   * Read-and-clear: did the model's last message land in a thinking block and
-   * get dropped (see LiveSession.takeUndeliveredReply)? Consulted after every
-   * tool batch so the model can be told before its next step.
-   */
+  /** Read-and-clear: was the model's last message dropped as a thinking block? Asked after every tool batch. */
   undeliveredReply?: () => boolean;
-  /**
-   * Per call: why a background launch must be refused right now (a compact is
-   * pending and its reload would kill the task), or null. Undefined ⇒ the
-   * guard is not installed. See compact-reservations.ts.
-   */
+  /** Why a background launch must be refused now (a pending compact's reload would kill it); undefined: no guard. */
   backgroundLaunchDenial?: () => string | null;
   /**
    * Per new background subagent launch: why it must be refused (context usage
@@ -144,24 +113,11 @@ export interface SessionContext {
   spawnDenial?: () => string | null;
   /** The SDK compacted the session (PostCompact hook): the spawn gate's reading is stale. */
   onCompacted?: () => void;
-  /**
-   * Per SendMessage: null to allow, or why a resume of an interrupted subagent
-   * is refused (running-agents-ledger.ts, the resume cap). Undefined ⇒ the hook is
-   * not installed.
-   */
+  /** Why a SendMessage resume of an interrupted subagent is refused (the resume cap), or null; undefined: no hook. */
   resumeGate?: (taskId: string) => string | null;
-  /**
-   * Is this agent id one of the session's resumable subagents from before
-   * this process (a restart, a new CLI)? Asked by the SendMessage gate for an
-   * id this process has not seen (cross-session-guard.ts). Undefined: none is
-   * known from before.
-   */
+  /** Is this agent id a resumable subagent of the session from before this process? Undefined: none is. */
   subagentFromBefore?: (agentId: string) => boolean;
-  /**
-   * Present on a sub-session (`task:` key) only. Its prompt is the fixed
-   * sub-session prompt, not buildSystemPrompt(): no SOUL/AGENT/IDENTITY, no
-   * memory index, no roster, so no `onPromptContext` either.
-   */
+  /** On a sub-session only: its fixed prompt has no identity, memory or roster, so no `onPromptContext`. */
   subsession?: {
     staticPrompt: string;
     /** The owning scope is a group: the same bar as a group session (private
@@ -228,16 +184,11 @@ export function sdkOptions(
   const effectiveModel = canonicalModelId(model ?? config.model);
 
   const promptBlocks = sessionPrompt.blocksFor(effectiveModel);
-  // By default the SDK records a conversation's system prompt on its first
-  // request and sends that record on every resume, whatever is passed here.
-  // `snapshot: false` sends this prompt and leaves the record alone:
-  // - the shared variant is normally a resume of the full one, whose record
-  //   the next full session resumes with;
-  // - a `groupFullAccess` group's prompt holds private memory and is never
-  //   recorded, so once the group is taken off the list a resume cannot bring
-  //   it back (the record may still hold the group prompt from before);
-  // - a group that sees part of memory (its `memory` policy): a resume after
-  //   the view changed must send the prompt built for the new view.
+  // The SDK records a conversation's prompt on its first request and resends
+  // that record on every resume; `snapshot: false` sends this prompt instead
+  // and leaves the record alone: the shared variant (the record is the full
+  // one's), a `groupFullAccess` group's prompt (private memory, never
+  // recorded), and a group with a partial memory view (it may have changed).
   const systemPrompt = sessionPrompt.sharedVariant || promptIsOwners(sessionContext?.sessionKey) || !seesAllMemory(groupMemoryView(sessionContext?.sessionKey))
     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
     : promptBlocks;
@@ -253,21 +204,15 @@ export function sdkOptions(
     groupSteered,
     ...(isGroup && groupSteered && sessionContext ? { cliTempDir: groupTempDir(subsession?.groupKey ?? sessionContext.sessionKey) ?? undefined } : {}),
   });
-  // Thinking display is the model-side half of config.showThinking (see
-  // adaptiveThinkingForModel). With the flag off LiveSession drops every
-  // thinking block, and flags a non-empty one so the model is told its reply
-  // was not delivered (block-render.ts renderBlock). Resolved at session spawn:
-  // a config change takes effect on the next session.
+  // The model-side half of `showThinking`; read at spawn.
   const thinking = adaptiveThinkingForModel(effectiveModel, config.showThinking);
   // Resolved at session spawn like `thinking` (a `/model` switch restarts the
   // session). Nothing calls `applyFlagSettings({ effortLevel })` mid-session.
   const effort = subsession?.effort ?? effectiveEffort(config, sessionContext?.sessionKey).level;
 
-  // Resolved at session spawn, not config load: CLI-installed plugin paths are
-  // version-pinned and change on `claude plugin update` (old dirs are GC'd).
-  // A sub-session keeps a plugin's skills, hooks and agents, never its MCP
-  // servers (the same fence as externalMcpServers above); so does a group
-  // that was given none of them.
+  // Resolved at spawn: plugin paths are version-pinned and change on update. A
+  // sub-session, and a group given none, keep skills, hooks and agents, never
+  // the plugins' MCP servers.
   const plugins = resolvePlugins(config.plugins ?? [], undefined, config.tomoHome || undefined)
     .map((entry) => (noPluginMcp ? { ...entry, skipMcpDiscovery: true } : entry));
 
@@ -316,12 +261,9 @@ export function sdkOptions(
       ...(config.credentialBroker?.enabled ? CREDENTIAL_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`) : []),
       ...externalMcpAllowedTools,
     ],
-    // Nobody can answer AskUserQuestion's dialog here, and schedule_create is
-    // the scheduler. Both descriptions would ride along on every request.
-    // A group whose policy says `fileWrite: false`, and its tasks, are not
-    // offered the file tools that write; the gate refuses them as well
-    // (private-memory-guard.ts).
-    // ListAgents lists other Claude sessions on the machine (cross-session-guard.ts).
+    // Nobody can answer AskUserQuestion here, and schedule_create is the
+    // scheduler. `fileWrite: false` groups get no writing file tools (the gate
+    // refuses them too). ListAgents: cross-session-guard.ts.
     disallowedTools: ["AskUserQuestion", "ScheduleWakeup", ...CROSS_SESSION_DISALLOWED_TOOLS, ...(writesOffFor(sessionContext, isGroup && !unattended) ? [...FILE_WRITE_TOOLS] : [])],
     // "Skill" in allowedTools is deprecated in favour of `skills`. The SDK
     // appends `"Skill"` (or `"Skill(name)"` per entry) to the CLI's
@@ -346,26 +288,18 @@ export function sdkOptions(
       // No session takes a message from another Claude session on the
       // machine: the CLI drops each one (cross-session-guard.ts).
       ...CROSS_SESSION_SETTINGS,
-      // Tomo keeps its own memory (workspace/memory, written into the system
-      // prompt with private/ lines stripped for groups). The SDK's auto memory
-      // is a second store under ~/.claude/projects/<cwd>/memory: it injects
-      // its own (possibly stale) notes every turn, would inject an unstripped
-      // index into group sessions if pointed at ours, and its extract/dream
-      // passes are gated by server flags Tomo cannot see.
+      // Tomo keeps its own memory: the SDK's auto memory would inject stale
+      // notes, an unstripped index into groups, and run passes Tomo cannot see.
       autoMemoryEnabled: false,
       // The commands in a skill (`!`…``) are run by the CLI itself, outside the
       // sandbox and past the tool hook, with the call's arguments pasted in:
       // `args: "; …"` to one of the owner's own skills would run anything. The
       // skill's text still works; its commands are left for the shell.
       ...(groupSteered ? { disableSkillShellExecution: true } : {}),
-      // claude.ai connectors (Gmail, Calendar, Drive, Claude Docs, ...) ride
-      // the CLI's claude.ai login, not mcpServers: `mcpServers: {}` would not
-      // drop them. They reach the owner's private accounts, so a
-      // group's own session never loads them. Session-level: a group
-      // summoned into the owner's DM leaves them loaded for the owner's own
-      // turns; its turns may use those its policy names (agent/mcp-access.ts).
-      // A sub-session never loads them, whatever its scope (see externalMcpServers).
-      // A `groupFullAccess` group's own session has the owner's reach, these included.
+      // claude.ai connectors ride the CLI's login, not mcpServers, and reach the
+      // owner's accounts: off for a group's own session (unless full access)
+      // and for every task. A summoned group's turns may use those its policy
+      // names (mcp-access.ts).
       ...((isGroup && !fullAccessSession(sessionContext?.sessionKey)) || unattended ? { disableClaudeAiConnectors: true } : {}),
       ...(closedProjectMcp.length > 0 ? { deniedMcpServers: closedProjectMcp.map((serverName) => ({ serverName })) } : {}),
       attribution: {
@@ -393,14 +327,9 @@ export function sdkOptions(
     // spares background agents. Without this declaration the CLI kills them on every interrupt.
     ...(sessionContext && isDmSessionKey(sessionContext.sessionKey) && config.web?.enabled ? { perTaskStopAffordance: true } : {}),
     ...(thinking ? { thinking } : {}),
-    // No maxTurns on any session: the SDK then passes no --max-turns and the
-    // CLI does not cap a turn's tool rounds. A turn runs until the
-    // model ends it, or goes silent past the live-session timeout; a task
-    // that keeps going is stopped between turns (the active-hours cap, the
-    // quota gate, the no-progress / failed-turn pauses).
-    // Resolved at spawn (above) and handed to the guard as a getter, so the
-    // barred-turn Bash arm can spot a plugin that ships PreToolUse hooks
-    // without re-resolving install paths on every tool call.
+    // No maxTurns: a turn runs until the model ends it or goes silent past the
+    // timeout; a task is stopped between turns. Plugin dirs go to the guard as
+    // a getter, for the barred Bash arm's foreign-hook scan.
     ...buildHooksOption(sessionHookArgs(sessionContext, { isGroup, pluginDirs: () => plugins.map((entry) => entry.path) })),
     ...(resumeSessionId ? { resume: resumeSessionId } : sessionContext?.newSdkSessionId ? { sessionId: sessionContext.newSdkSessionId } : {}),
     env: sdkEnv,
@@ -416,13 +345,9 @@ export function sdkOptions(
 }
 
 /**
- * Adaptive-thinking config for models that support it (Sonnet/Opus 4.6+).
- *
- * `display` is the only knob the SDK exposes (`ThinkingAdaptive` in
- * `sdk.d.ts`: `'summarized' | 'omitted'`, no `'full'`). `"omitted"` empties
- * the reasoning out of `thinking` blocks (signature only), which hides it by
- * default; `"summarized"` makes the SDK emit readable summaries, which
- * `showThinking` needs before LiveSession has anything to mark with 💭.
+ * Adaptive-thinking config (Sonnet/Opus 4.6+). `display` is the only knob:
+ * `"omitted"` empties thinking blocks; `"summarized"` gives the readable
+ * summaries `showThinking` needs.
  */
 function adaptiveThinkingForModel(
   model: string,
@@ -439,33 +364,23 @@ function adaptiveThinkingForModel(
     : undefined;
 }
 
-/** Env vars set on every SDK child, whatever the auth/routing branch.
- *
- *  CLAUDE_CODE_DISABLE_FILE_MENTIONS: the CLI expands `@path` mentions in a
- *  prompt straight into context, with no tool call, so the private-memory
- *  guard never sees them and a group member typing `@memory/private/...`
- *  would get the file inlined (verified against the SDK). With this set the
- *  CLI only passes the path on and the model has to read it with a tool,
- *  which the guard gates. Tomo never relies on @-mentions. */
+/** Env vars set on every SDK child. CLAUDE_CODE_DISABLE_FILE_MENTIONS: the CLI
+ *  inlines `@path` mentions with no tool call, so a group typing
+ *  `@memory/private/…` would get the file past the guard. */
 const ALWAYS_ON_SDK_ENV = {
   CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
 } as const;
 
 /**
- * `MCP_TOOL_TIMEOUT` (ms) for every SDK child, unless the environment sets
- * one. The CLI's default leaves an MCP call unbounded, so a server that never
- * answers holds the turn until the inactivity timeout closes the whole
- * session; bounded, the call fails as a tool error the model can work around.
- * Above the longest wait of Tomo's own tools (a permission or credential
- * request, 5 minutes).
+ * `MCP_TOOL_TIMEOUT` unless the environment sets one: unbounded, a dead server
+ * holds the turn until the session times out. Above the longest wait of
+ * Tomo's own tools (5 minutes).
  */
 const MCP_TOOL_TIMEOUT_MS = 10 * 60_000;
 
 /**
- * Never below a `passSender` entry's own `timeout`: the CLI bounds an
- * in-process server (its proxy, sender-proxy.ts) by MCP_TOOL_TIMEOUT, and the
- * entry's `timeout` reaches only the proxy's own call upstream. Other entries
- * are handed to the CLI with their `timeout`, which it applies itself.
+ * Never below a `passSender` entry's `timeout`: the CLI bounds the in-process
+ * proxy (sender-proxy.ts) by MCP_TOOL_TIMEOUT; other entries carry their own.
  */
 function mcpToolTimeoutMs(): number {
   const own = Object.values(config.mcpServers ?? {})
@@ -479,26 +394,15 @@ function withMcpToolTimeout(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Env vars set on a sub-session's SDK child only.
- *
- *  CLAUDE_CODE_SILENT_TURN_REMINDER: off. The CLI injects "The user hasn't
- *  heard from you in a while ..." into a long tool-only turn, telling the
- *  model to send the user an update. A sub-session's text reaches nobody, so
- *  the only way it can obey is task_reply, and every one of those is an
- *  unprompted message that wakes the main session, even from a task told not
- *  to send any. Its progress goes in task_plan / task_update, which wake
- *  nobody. */
+/** Env vars for a sub-session's child. The CLI's silent-turn reminder would
+ *  push the model to task_reply, an unprompted message that wakes the main
+ *  session; progress goes in task_plan / task_update. */
 const SUBSESSION_SDK_ENV = {
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
 } as const;
 
-/** Env vars set on the SDK child of a session a group steers.
- *
- *  CLAUDE_CODE_DISABLE_CLAUDE_MDS: the CLI loads `CLAUDE.md` files by itself,
- *  those beside a file a tool touches included, and expands the `@path`
- *  imports in them with no tool call. A group can write such a file in the
- *  workspace, and `@../memory/private/x.md` in it would put that note into
- *  the conversation. */
+/** Env vars for a session a group steers: the CLI loads `CLAUDE.md` files on
+ *  its own and expands their `@path` imports, and a group can write one. */
 const GROUP_SDK_ENV = {
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
 } as const;
@@ -552,11 +456,8 @@ export function buildSdkEnv(args: {
   if (args.groupSteered) Object.assign(env, GROUP_SDK_ENV);
   if (args.cliTempDir) env.CLAUDE_CODE_TMPDIR = args.cliTempDir;
   stampSessionIdentity(env, args.sessionKey);
-  // Keep the 1-hour prompt-cache TTL under api-key auth: without this flag it
-  // drops to the 5-minute default, and idle-but-alive sessions re-pay full
-  // cache writes on their large system-prompt prefixes. No-op on subscription
-  // auth; an explicit user value wins.
-  // See https://code.claude.com/docs/en/agent-sdk/cost-tracking
+  // Keep the 1-hour cache TTL under api-key auth (else 5 minutes, re-paying
+  // prompt writes). No-op on subscriptions; an explicit value wins.
   if (env.ENABLE_PROMPT_CACHING_1H === undefined) {
     env.ENABLE_PROMPT_CACHING_1H = "1";
   }
@@ -566,10 +467,8 @@ export function buildSdkEnv(args: {
 }
 
 /**
- * What a session's hooks are built from (`installedHooks`): the one place
- * that turns a `SessionContext` into `BuildHooksArgs`, for `sdkOptions` here
- * and for a runtime that takes the same gates as a list (`sessionToolGates`,
- * tool-gates.ts). `isGroup`: `isGroupSession(sessionContext)`.
+ * What a session's hooks are built from: the one place a `SessionContext`
+ * becomes `BuildHooksArgs`, for `sdkOptions` and `sessionToolGates`.
  */
 export function sessionHookArgs(
   sessionContext: SessionContext | undefined,
@@ -578,16 +477,8 @@ export function sessionHookArgs(
   const { isGroup } = session;
   const subsession = sessionContext?.subsession;
   const unattended = subsession !== undefined || (sessionContext !== undefined && isTaskSessionKey(sessionContext.sessionKey));
-  // Why `memory/private/` is closed for the turn in flight, or null when it is
-  // open. Installed on every session and resolved per tool call: these
-  // options and their hooks are assembled once when the live session is
-  // created, while a dm: session's entitlement changes turn to turn. Deciding
-  // from the session key alone would miss the turns a summoned group steers
-  // (`isGroupSessionKey("dm:owner")` is false).
-  //
-  // The rule itself is `privateMemoryBarFor`, which the outbound side
-  // (delivery-pipeline.ts, dropping private MEDIA: attachments on a barred
-  // turn) also asks.
+  // Resolved per tool call: the hooks are built once, a `dm:` session's
+  // entitlement changes turn to turn. The rule is `privateMemoryBarFor`.
   const ownAudienceTurn = sessionContext?.isOwnAudienceTurn;
   const fullAccess = sessionContext?.fullAccess;
   const privateMemoryBar = (agentId?: string): PrivateMemoryBar | null =>
@@ -650,10 +541,9 @@ export interface InstalledHooks {
 export const PRIVATE_MEMORY_GATE = "private-memory";
 
 /**
- * The private-memory gate must be the last producer of a `PreToolUse` entry
- * (see the comment at its place in {@link installedHooks}). Checked when the
- * option is built, so a gate added after it is a session that does not start,
- * not a sandbox rewrite that is silently dropped. Exported for tests.
+ * The private-memory gate must be the last `PreToolUse` producer: checked
+ * when the option is built, so a gate added after it fails to start instead
+ * of silently dropping the sandbox rewrite.
  */
 export function assertPrivateMemoryGateLast(installed: readonly InstalledHooks[]): void {
   const at = installed.findIndex((entry) => entry.name === PRIVATE_MEMORY_GATE);
@@ -708,11 +598,7 @@ export interface BuildHooksArgs {
   onCompacted?: () => void;
   /** Per-SendMessage reason to deny a resume (the resume cap), or null. */
   resumeGate?: (taskId: string) => string | null;
-  /**
-   * The session's own subagents, for the SendMessage gate
-   * (cross-session-guard.ts). Absent: the gate is not installed (sessionHookArgs
-   * always gives it).
-   */
+  /** The session's own subagents, for the SendMessage gate (absent: not installed). */
   crossSession?: { own: OwnSubagents; fromBefore?: (agentId: string) => boolean };
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
   subsessionMemoryGuard?: boolean;
@@ -725,11 +611,9 @@ export interface BuildHooksArgs {
 }
 
 /**
- * What this session installs, in order: the tool gates (each one `PreToolUse`
- * entry with one hook) and, among them, the hooks that are not gates
- * (`PostToolUse`, `PostToolBatch`, `PostCompact`). The CLI runs every hook and
- * combines their answers (a refusal from any wins, the last `updatedInput` is
- * kept). Exported for tests.
+ * What this session installs, in order: one `PreToolUse` entry per gate, plus
+ * the non-gate hooks. The CLI runs all: any refusal wins, the last
+ * `updatedInput` is kept.
  */
 export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   const installed: InstalledHooks[] = [];
@@ -791,13 +675,8 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   if (args.subagentTaskToolGuard || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
     install("subagent-task-tools", subagentTaskToolGuardHooks(args.sessionKey ?? "task", TOMO_INTERNAL_MCP_NAME));
   }
-  // The private-memory guard goes last: it returns `updatedInput` (the
-  // `sandbox-exec` rewrite, private-memory-guard.ts), and when two PreToolUse
-  // hooks both do, the CLI silently takes the last one (verified against the
-  // SDK). A rewriting hook after it would drop the sandbox wrap, which fails
-  // open. Deny precedence does not depend on order (a `deny` from any hook
-  // wins), and every guard above is deny-only. `assertPrivateMemoryGateLast`
-  // holds the list to it.
+  // Last: the CLI keeps the last `updatedInput`, so a rewriting hook after it
+  // would drop the sandbox wrap. Every guard above is deny-only.
   if (args.privateMemoryBar) {
     install(PRIVATE_MEMORY_GATE, privateMemoryGuardHooks(
       args.sessionKey,
@@ -829,30 +708,20 @@ export function mergeHooks(
 }
 
 /**
- * The global literal-value redactor: replaces any tool's output (Bash, Read,
- * MCP, subagent results alike) when it contains a credential the broker
- * stored, before the model or the session file gets it. It is what keeps a
- * value the agent reads with `$(security find-generic-password … -w)` from
- * reaching the transcript when a command echoes it. Literal only, and
- * successful calls only: the CLI cannot rewrite a failed tool's output, so a
- * Bash command that prints a value and then exits non-zero is not scrubbed
- * (pinned in tests/e2e/credential-hooks.e2e.ts). No matcher, so every tool.
+ * Replaces any tool's output that contains a credential the broker stored,
+ * before the model or the session file sees it. Literal values, successful
+ * calls only: the CLI cannot rewrite a failed tool's output
+ * (tests/e2e/credential-hooks.e2e.ts).
  */
 export function credentialRedactionHooks() {
   return {
     PostToolUse: [{
-      // Blocking adds a failure notice for the model, but it does not replace
-      // the output: with the SDK this was written against, a PostToolUse
-      // callback that throws under "block" still delivers the original tool
-      // result. So the callback itself must not throw past its own withhold
-      // path; this is the backstop for anything that escapes it.
+      // "block" adds a failure notice but still delivers the original output,
+      // so the callback must not throw past its own withhold path.
       onFailure: "block" as const,
       hooks: [async (input: { tool_input?: unknown; tool_response?: unknown }) => {
-        // Not ready (a restart could not load the stored values yet): retry,
-        // with backoff and a cap; still not ready, withhold every output. A
-        // value that is not registered yet passes the literal match, and it can
-        // arrive through any command (written to a file by one, read back by
-        // the next), so the command's input is no guide.
+        // Not ready (values not loaded after a restart): retry with backoff,
+        // then withhold every output: an unregistered value passes the match.
         const ready = await waitForRedaction();
         let rewritten: unknown;
         try {
@@ -887,13 +756,9 @@ export function credentialRedactionHooks() {
 }
 
 /**
- * What the model is told when its previous message was dropped. Reaches it
- * with the next request, after the tool batch that followed the dropped block.
- *
- * The words matter: this asks for a message to the user, and nothing else. It
- * must not name where the dropped words were written, nor ask for them back
- * word for word: a request to reproduce reasoning in the reply is what the
- * API refuses as `reasoning_extraction`.
+ * What the model is told when its previous message was dropped. It asks only
+ * for a message to the user: asking for the dropped words back is what the API
+ * refuses as `reasoning_extraction`.
  */
 export const UNDELIVERED_REPLY_NOTICE =
   "Your last message did not reach the user. " +
@@ -907,13 +772,9 @@ export const UNDELIVERED_REPLY_TURN_END_NOTICE =
   "If there is nothing to tell them, reply NO_REPLY.";
 
 /**
- * A PostToolBatch hook that fires only when the session reports a dropped
- * reply. With `showThinking` off a non-empty thinking block is dropped rather
- * than delivered (live-session.ts header), and every such block seen sat
- * directly before a tool call, so the batch that follows is the earliest point
- * the model can be told, and the next request the one that can repair it. `read()` is read-and-clear on the session
- * side, so the notice goes out once per episode. A block dropped with no tool
- * call after it is not reached here; that is the turn-end path's problem.
+ * PostToolBatch: tell the model its dropped reply never left, once per episode.
+ * Such blocks sit before a tool call, so this is the earliest repair; one with
+ * no tool call after it is the turn-end path's.
  */
 function undeliveredReplyHooks(read: () => boolean, sessionKey?: string) {
   return {

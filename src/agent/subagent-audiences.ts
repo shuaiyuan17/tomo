@@ -1,37 +1,20 @@
 /**
- * Whose a subagent is: the audiences of the turn that started it, kept for
- * as long as the agent can run.
+ * Whose a subagent is: the audiences of the turn that started it, kept while
+ * the agent can run. A background subagent outlives its turn, and judged by the
+ * turns live on a `dm:` session its later calls would pass for the owner's.
  *
- * Tomo judges a tool call by the turns live on its session (audience.ts). A
- * background subagent outlives its turn: started on a summoned group's turn,
- * its later calls would find no turn live on the owner's `dm:` session and be
- * judged as the owner's.
+ * Its `agent_id` is stable for life: backgrounded, resumed by SendMessage, or
+ * by a new process (CLI 2.1.346, tests/e2e/subagent-audience.e2e.ts). At a
+ * start: (1) PreToolUse of the launching call notes the launch with its
+ * caller's audiences; (2) `task_started` on the stream pairs call and agent id,
+ * exact but possibly late; (3) the `SubagentStart` hook, which the CLI awaits,
+ * gives the agent the union of the open launches until (2) settles it. A call
+ * whose result came with no (2) started nothing. A subagent's own launches
+ * carry its audiences, so a tree keeps its root's. A settled entry never widens.
  *
- * How an agent is recognised (checked on CLI 2.1.346, held by
- * tests/e2e/subagent-audience.e2e.ts): each tool call of a subagent carries
- * its `agent_id`, the same for its whole life: moved to the background,
- * resumed with SendMessage (by id; a name the CLI would also take is refused
- * before it, cross-session-guard.ts), resumed by a new process after a restart.
- * The order of events at a start is
- *   1. PreToolUse of the launching call (`Agent`, a `Skill` that forks, `SendMessage`);
- *   2. `task_started` on the stream: that call's id and the agent's;
- *   3. the `SubagentStart` hook: the agent's id, not the call's. The CLI waits
- *      for it before the agent's first request.
- * So 1 notes the launch with its caller's audiences, 3 gives the agent an
- * entry from the launches still open (of several, all their audiences
- * together, which is never more than any of them allows), and 2, exact but
- * possibly handled late (delivery can hold up the stream), settles it and any
- * other agent held to the same launch. A launch whose call has its result with
- * no 2 before it started nothing. A subagent's own launches are its
- * audiences', so a whole tree keeps those of its root. A settled entry is
- * never widened: whoever resumes the agent, it stays what it was.
- *
- * What is not known: an agent resumed, or making a call, with no entry (it
- * predates the file, or the file was lost). On a `dm:` session that has had a
- * group's turn it may be the group's, and is judged as a turn nobody can be
- * named for; on any other it is judged by the turns live. An agent that starts
- * with no launch noted came of a tool no group's turn has (a workflow), and is
- * the owner's if they ran one, else the live turns'.
+ * No entry (lost, or older): on a `dm:` session that has had a group's turn,
+ * judged as a turn nobody can be named for; elsewhere by the live turns. An
+ * agent starting with no launch came of a workflow: the owner's if they ran one.
  */
 import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
@@ -47,7 +30,7 @@ interface AgentEntry {
   sessionKey: string;
   agentId: string;
   audiences: string[];
-  /** The name it was started with. The CLI takes it in place of the id; Tomo's SendMessage gate does not (cross-session-guard.ts), so this only says which agent a name meant. */
+  /** The name it was started with: only says which agent a name meant (the SendMessage gate takes ids). */
   name?: string;
   at: number;
 }
@@ -209,14 +192,10 @@ export class SubagentAudiences {
   }
 
   /**
-   * Notes a launch, and refuses two things an agent's own gates cannot see:
-   * - a group's turn (or agent) that messages an agent which is not the
-   *   group's: it would steer the owner's agent, or another group's, and the
-   *   answer holds what that one was told. The conversation itself (`main`)
-   *   is one of those: a message starts a turn there that is the owner's;
-   * - a call to one of Tomo's own tools by a group's agent when its turn is no
-   *   longer live. Those tools judge by the turns live on the session, so they
-   *   would answer it as the owner.
+   * Notes a launch, and refuses what an agent's own gates cannot see: a group's
+   * turn or agent messaging an agent (or `main`) that is not the group's, which
+   * would steer the owner's or another group's; and a group's agent calling
+   * Tomo's own tools after its turn ended (they would answer it as the owner).
    */
   gate(sessionKey: string, isOwnTool: (call: ToolCall) => boolean): ToolGate {
     return (call) => {

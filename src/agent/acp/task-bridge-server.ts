@@ -1,16 +1,9 @@
 /**
- * The daemon side of `tomo task-bridge`: one unix socket per task whose
- * turns run in another vendor's agent CLI (the ACP backend). The CLI starts
- * `tomo task-bridge` as a stdio MCP server; that process forwards every
- * tools/list and tools/call here, and the task's `task_*` tools run in this
- * process against the same SubsessionService a local task uses: the same
- * tool objects (buildTaskSelfTools), validated and run like a cloud task's
- * (customToolsFrom / runTaskTool). The other side only sees names,
- * descriptions and schemas.
- *
- * Fenced to one task: the socket lives in a 0700 directory, is itself 0600,
- * and every request must carry that task's random token. A task's socket
- * serves only its own key's tools, so a token can never reach another task.
+ * The daemon side of `tomo task-bridge`: one unix socket per acp task. The
+ * CLI's stdio MCP server forwards tools/list and tools/call here, run against
+ * the same SubsessionService with the same tool objects as a cloud task
+ * (customToolsFrom / runTaskTool). Fenced to one task: 0700 directory, 0600
+ * socket, a random token per request, only its own key's tools.
  */
 import { createServer, type Server, type Socket } from "node:net";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";

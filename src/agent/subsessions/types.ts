@@ -1,11 +1,7 @@
 /**
- * Sub-sessions: one long task per `task:<id>` session. The task table
- * (rows in tomo.db, ./store.ts) is the one source of truth for a
- * task's lifecycle; the registry, the SDK session file, pending notes and
- * cron jobs follow it (see ./table-upkeep.ts for the reconcile rules).
- *
- * The persisted status is lifecycle only. Whether a turn is in flight is
- * runtime state, read from the live session, and never written here.
+ * Sub-session records. The task table (tomo.db, ./store.ts) is the truth for a
+ * task's lifecycle; registry, SDK file, pending notes and cron jobs follow it
+ * (./table-upkeep.ts). The status is lifecycle only: a turn in flight is never written.
  */
 
 export const SUBSESSION_STATUSES = ["queued", "active", "waiting", "finished", "cancelled", "failed", "archived"] as const;
@@ -18,19 +14,14 @@ export const OPEN_STATUSES: ReadonlySet<SubsessionStatus> = new Set(["queued", "
 
 export type WaitingOn = "owner" | "external";
 
-/**
- * One message the task sent out: task_reply (kind reply or notify), task_ask, or the
- * harness's fallback (an owner-triggered turn that called none of them).
- */
+/** One message the task sent: task_reply, task_ask, or the harness's fallback for a turn that called none. */
 interface SubsessionSentMessage {
   at: number;
   kind: "notify" | "reply" | "ask" | "fallback";
   text: string;
   /**
-   * "main": handed to the owning session as a note, which decides whether
-   * and how the owner hears it. "panel": an answer that stayed in the web
-   * task panel the owner wrote from. Unset: on an old record, sent straight
-   * to the owner's chat (the retired ownerMessages "direct").
+   * "main": handed to the owning session as a note. "panel": an answer that
+   * stayed in the web task panel. Unset (old records): sent straight to the owner.
    */
   via?: "main" | "panel";
   /** via "panel": the highest input seq its turn answered (a retried turn's same answer is kept once). */
@@ -38,10 +29,8 @@ interface SubsessionSentMessage {
 }
 
 /**
- * One line of the conversation between the owner and the task, as the owning
- * session sees it mirrored (task-mirror.ts): what the owner wrote to
- * the task, and what the task said back through its tools. Turns the task
- * ran on its own without speaking add nothing.
+ * One line of the owner–task conversation as the owning session sees it
+ * mirrored (task-mirror.ts); silent turns add nothing.
  */
 export interface SubsessionConversationEntry {
   /** Per task, increasing; compared with `mirrorSeenSeq`. */
@@ -55,10 +44,7 @@ export interface SubsessionConversationEntry {
   answeredAsk?: string;
   /** Files the owner sent with it (count only: their paths stay out of the mirror). */
   files?: number;
-  /**
-   * The task's words were handed to the owning session as a note: the
-   * mirror does not show them again.
-   */
+  /** Handed to the owning session as a note: the mirror does not repeat it. */
   noted?: true;
 }
 
@@ -67,26 +53,17 @@ export interface SubsessionInput {
   seq: number;
   text: string;
   /**
-   * "owner": the owner's own words: a message they wrote to the task, or a
-   * relay the owning session attached their messages to (copied by the
-   * harness from the turn they wrote them in, never typed by the model). A
-   * turn carrying one is never held by the wall-clock cap or the quota gate,
-   * and a failed task hands it back to the owner.
-   * "main": a relay that carries only the owning session's own note. It is
-   * not the owner's word: it answers no question, is not handed back, and by
-   * itself passes no gate and restarts no cap (lifting a harness pause is the
-   * `release` transition's doing, recorded as the session's own act).
-   * "harness": the harness's own (a check-back, a "continue", a background
-   * report), and every input read without an origin: only an input created
-   * as the owner's is ever theirs (never guessed from its text).
+   * "owner": the owner's own words (a message, or their messages the harness
+   * copied onto a relay): never held by the cap or quota gate, handed back by
+   * a failed task. "main": the owning session's own note: answers nothing,
+   * passes no gate, restarts no cap. "harness": the harness's own, and any
+   * input read without an origin: only input created as the owner's is theirs.
    */
   from: "owner" | "main" | "harness";
   /**
-   * Set on every owner input. Older records stored every relay as
-   * `from: "owner"`, the main session's own notes included, so an owner input
-   * without it is read as a main-session note (fail closed), unless it is an
-   * owner message (`OWNER_MESSAGE_MARKER`), which only the owner's `/s` or
-   * panel message ever was.
+   * Set on every owner input. Without it (older records stored every relay as
+   * "owner"), an owner input reads as a main note (fail closed), unless it is
+   * an owner message (`OWNER_MESSAGE_MARKER`).
    */
   checked?: true;
   /** For an owner input or a main-session note: what was said, without the event wrapper (quoted back if it is never answered). */
@@ -97,11 +74,7 @@ export interface SubsessionInput {
   saidAt?: number;
 }
 
-/**
- * How long a go-ahead after a quota pause lasts (ms epoch): until the window
- * that made the pause resets, or `QUOTA_PASS_FALLBACK_MS` from the go-ahead
- * when its reset time is not known.
- */
+/** How long a go-ahead after a quota pause lasts (ms epoch): the window's reset, or `QUOTA_PASS_FALLBACK_MS` from it. */
 export interface QuotaPass { until: number }
 export const QUOTA_PASS_FALLBACK_MS = 60 * 60_000;
 
@@ -110,10 +83,8 @@ export const PAUSE_KINDS = ["stopped_by_owner", "turns_failing", "no_progress", 
 export type PauseKind = typeof PAUSE_KINDS[number];
 
 /**
- * Pauses the owning session may lift with a task_message of its own (no
- * owner message attached): the limits the harness watches for the owner.
- * They are there so somebody knows, not to keep the owning session out,
- * which speaks for the owner. Not a stop the owner made themselves.
+ * Pauses the owning session may lift without the owner's words: the limits
+ * watched for the owner, there so somebody knows. Not a stop the owner made.
  */
 export const MAIN_RELEASABLE_PAUSES: ReadonlySet<PauseKind> = new Set<PauseKind>(["quota", "active_hours_cap", "no_progress", "turns_failing"]);
 // Not "budget": a cloud task at its spend cap goes on only on the owner's
@@ -161,11 +132,9 @@ export interface SubsessionDoneStep {
 }
 
 /**
- * A decision or a change the owner should know about (task_update): scope,
- * approach, blocked or unblocked. `kind: "plan"`: the reason task_plan gave
- * for dropping, rewording or reordering steps. `kind: "release"`: the
- * harness's own line, not the task's: a pause lifted, or an ask of its report
- * answered by the owner or put back by the owning session.
+ * A decision or change the owner should know about (task_update). `plan`: why
+ * task_plan changed steps. `release`: the harness's line for a lifted pause or
+ * a report's ask answered or put back.
  */
 export interface SubsessionUpdate {
   at: number;
@@ -174,12 +143,9 @@ export interface SubsessionUpdate {
 }
 
 /**
- * One compaction of the task's conversation. `by`: "main", the owning
- * session's task_compact; "limit", over the old `subsessions.maxContextTokens`
- * limit (older records only: Tomo does not compact a task for size); "auto",
- * the SDK's own mid-turn compaction, with the sizes its `compact_boundary`
- * gave. `before` / `after`: context readings in tokens, when known (`after`
- * is unset when the compact itself gave no fresh reading).
+ * One compaction. `by`: "main" (task_compact), "limit" (older records only),
+ * "auto" (the SDK's own, sizes from `compact_boundary`). `before`/`after`:
+ * token readings when known.
  */
 export interface SubsessionCompaction {
   at: number;
@@ -201,12 +167,7 @@ export interface SubsessionRecord {
   id: string;
   /** `task:<id>`. */
   sessionKey: string;
-  /**
-   * The session that opened the task and owns it: where its messages and its
-   * report go, whose audience it runs with, and who may address it. The
-   * owner's `dm:` key, or a group's key when that group may spawn tasks
-   * (see src/agent/subsessions/AGENTS.md).
-   */
+  /** The owning session: where messages and report go, whose audience the task runs with, who may address it. */
   parentKey: string;
   title: string;
   brief: string;
@@ -228,33 +189,18 @@ export interface SubsessionRecord {
   activeMs: number;
   /** Set while active: when the current active stretch began. */
   activeSince?: number;
-  /**
-   * Set while active: the last time this process saw the task's work going
-   * (a turn starting or ending, and a heartbeat while one runs). A restart
-   * banks active time only up to here, never the downtime after it.
-   */
+  /** While active: when this process last saw it work; a restart banks active time only up to here. */
   activeSeenAt?: number;
-  /**
-   * `activeTotalMs` when the owner last said something to the task (unset:
-   * never). The wall-clock cap (`subsessions.maxActiveHours`) counts the
-   * active time since then: the owner's word buys it another full stretch.
-   */
+  /** `activeTotalMs` at the owner's last word: `maxActiveHours` counts from here. */
   activeAtOwnerInputMs?: number;
-  /**
-   * A restart cut this task's work short: the next turn it gets is a resume
-   * (check side effects first), not a start. Set with the restart transition
-   * (active → queued), cleared by the first turn that completes.
-   */
+  /** A restart cut its work short: the next turn is a resume (check side effects first). Cleared by a completed turn. */
   resumeNeeded: boolean;
   /** The start event (brief + the owner's words) reached a completed turn. */
   startDelivered: boolean;
   /** Restarts in a row that cut it short with no completed turn between. */
   interruptStreak: number;
   failStreak: number;
-  /**
-   * The last failed turn's cause, for the notice when the failures pause or
-   * end the task. Kept until a turn completes.
-   */
+  /** The last failed turn's cause, for the notice when failures pause or end it; kept until a turn completes. */
   lastFailure?: { at: number; category?: string; refused?: boolean; detail?: string };
   /** Completed turns in a row with no tool call and no progress change. */
   turnsWithoutProgress: number;
@@ -271,51 +217,33 @@ export interface SubsessionRecord {
   /** Goal, progress, next step and side effects (task_checkpoint). */
   checkpoint?: string;
   /**
-   * Pull and merge requests its own shell calls opened, oldest first, at most
-   * OPENED_PULL_REQUESTS_KEEP (pull-request-refs.ts). Only the link and when
-   * the call started: their title and state are other people's words, read for
-   * the web UI alone and never kept here. `unsure`: shown only once the host
-   * says this account created it during that call. A cloud task's are in `remote.repo`.
+   * Pull requests its own shell calls opened, oldest first, capped
+   * (pull-request-refs.ts): link and time only, never title or state.
+   * `unsure`: shown once the host confirms this account made it then.
    */
   openedPullRequests?: Array<{ url: string; at: number; unsure?: true }>;
   report?: string;
   /**
-   * What the owner has to do with the report (task_finish `owner_action`:
-   * review and merge a PR, make a choice), one line. A finished task with one
-   * is the owner's ("Needs you") until they do it: `/s <id> done` or the
-   * owning session's task_done clears it (that report's ask only), so does the
-   * owner's own message to the task written after it (takeAnsweredAsk); the
-   * next task_finish sets it afresh or not, and the owning session can put it
-   * back (task_needs_owner). A reopen keeps it but hides it: read it only
-   * through `needsOwner`.
+   * What the owner has to do with the report (task_finish `owner_action`): the
+   * task is "Needs you" until `/s <id> done`, task_done, or the owner's next
+   * message to it clears it; task_needs_owner puts it back. A reopen hides it:
+   * read it through `needsOwner`.
    */
   ownerAction?: string;
   /** When `ownerAction` was asked (Unix ms): what the owner wrote before that does not answer it. Unset on an older record: `endedAt`. */
   ownerActionAt?: number;
   /** Counts the task's reports (a finished task can be woken and finish again); its report note is named by it. Read through `reportNumber`. */
   reportSeq?: number;
-  /**
-   * Earlier reports a later task_finish replaced while they were still
-   * unread (their note still waiting, or never written), oldest first, kept
-   * until read. task_status shows them; they go with the record.
-   * `noted`: its note was written (once that note is read, the entry may go).
-   */
+  /** Unread reports a later task_finish replaced, oldest first, kept until read. `noted`: its note was written. */
   earlierReports?: Array<{ seq: number; text: string; noted?: boolean }>;
-  /**
-   * A failed task's unanswered owner input was handed back in full (a pinned
-   * `subsession-handback` note on disk): until then the record is not forgotten.
-   */
+  /** Unanswered owner input of a failed task handed back (a pinned note): until then the record is kept. */
   handedBack?: boolean;
   reportDelivered: boolean;
   /** A `/compact` turn is due. Only older records still have one set (the old size limit). */
   compactPending: boolean;
   /** The next turn carries the task-record reminder and does not count. */
   postCompactReminder: boolean;
-  /**
-   * When its last turn (not a `/compact`) ended: the idle reminder counts
-   * from here (`subsessions.idleCompact`). Unset: no turn ended since this
-   * was kept.
-   */
+  /** When its last non-`/compact` turn ended, for the idle reminder. */
   lastTurnAt?: number;
   /** That turn's context reading, in tokens; unset when it was an estimate or not known. */
   lastContextTokens?: number;
@@ -326,21 +254,14 @@ export interface SubsessionRecord {
   /** Its compactions (`/compact` runs and the SDK's own), oldest first (at most COMPACTIONS_KEEP). */
   compactions?: SubsessionCompaction[];
   /**
-   * Prompts owed to the task (a cron check-back, a relay, a message), in the
-   * order they arrived. Append-only: a turn only reads them and remembers, in
-   * memory, the highest seq it carried. Entries leave the list only in the
-   * one atomic write that records that turn's completed result, so a crash at
-   * any point loses none (at-least-once), and nothing is written before a
-   * turn starts. Never trimmed: at PENDING_INPUT_MAX, new input is refused.
+   * Prompts owed to the task, in arrival order. Append-only: entries leave only
+   * in the write that records the completed turn that carried them (at least
+   * once, never dropped). At PENDING_INPUT_MAX new input is refused.
    */
   pendingInput: SubsessionInput[];
   /** The seq the next input gets (per task, never reused). */
   nextInputSeq: number;
-  /**
-   * Inbound message ids already delivered to it (at most OWNER_MESSAGE_IDS_KEEP):
-   * a crash between the delivery and the inbox's `done` replays the message,
-   * and this keeps it from arriving twice.
-   */
+  /** Inbound ids already delivered (capped), so an inbox replay does not deliver one twice. */
   ownerMessageIds: string[];
   /** The owner ↔ task conversation, newest last (at most CONVERSATION_KEEP). */
   conversation: SubsessionConversationEntry[];
@@ -349,41 +270,28 @@ export interface SubsessionRecord {
   /** The newest `seq` the owning session has seen (mirror), advanced only by a turn that completed. */
   mirrorSeenSeq: number;
   /**
-   * Inputs with seq up to this went out in a turn that did not complete (cut
-   * short by a restart, failed, or its result could not be saved): the task
-   * may have acted on them, and the next turn says so. Raised only, together
-   * with the outcome that justifies it (a failed turn's write, or startup
-   * recovery).
+   * Inputs up to this seq went out in a turn that did not complete: the task
+   * may have acted on them. Raised only with the outcome that justifies it.
    */
   seenThrough: number;
   /**
-   * Set by a pause that keeps what the task owes for the owner's wake (it was
-   * stopped, its turns kept failing, it restarted Tomo itself), in the same
-   * transition: inputs with seq up to this, and an undelivered start, are
-   * held on purpose. Unset: nothing was ever held. Startup recovery requeues
-   * a waiting task only for input above it, which a turn cut short (one that
-   * called task_ask) left unconsumed.
+   * Inputs up to this seq (and an undelivered start) held on purpose for the
+   * owner's wake by a pause, set in that transition. Recovery requeues a
+   * waiting task only for input above it.
    */
   heldThrough?: number;
   /**
-   * An earlier version's import read this record from `.bak`: its status may
-   * be older than what happened, so no cleanup acts on it (archive, forget,
-   * unlink, cron removal). Cleared by an ending this process saw (task_finish,
-   * a cancel, any move to a terminal status) or by the owner's `/s trust`;
-   * never by time. Never kept on a terminal record: cancelled, failed and
-   * archived never change again, so a backup cannot hold an older version.
+   * Read from `.bak` by an earlier import, so its status may be stale: no
+   * cleanup acts on it. Cleared by an ending this process saw or `/s trust`,
+   * never by time; never on a terminal record.
    */
   restored?: boolean;
   /** Recent messages the task sent out, newest last (at most SENT_KEEP). */
   sent: SubsessionSentMessage[];
   /**
-   * The question a task_ask is waiting on, kept while the task waits for
-   * the owner: handed to the owning session, which passes it on, and its
-   * task_message with the owner's answer ends the wait. A note from the main
-   * session alone does not end it. The store drops it on any transition out
-   * of waiting(owner). An old record's question that was sent straight to
-   * the owner (the retired ownerMessages "direct") has no note; it is
-   * answered the same way.
+   * The question a task_ask waits on, while waiting for the owner: only the
+   * owning session's task_message with the owner's answer ends it. Dropped on
+   * any transition out of waiting(owner).
    */
   askViaMain?: {
     at: number;
@@ -392,34 +300,21 @@ export interface SubsessionRecord {
     note?: string;
   };
   /**
-   * Why the harness paused it (`SubsessionService.pause`), kept while it
-   * waits for the owner. The owning session's task_message lifts only a kind
-   * in `MAIN_RELEASABLE_PAUSES`; any other waiting(owner) (a question, a stop
-   * the owner made, a self-restart, a wait that recorded nothing) ends only
-   * with the owner's own words. A quota pause keeps when its window resets
-   * (`resetsAt`, when the reading gave it), for the go-ahead's `quotaPass`.
-   * The store drops it on any transition out of waiting(owner), and when a
-   * question replaces the pause.
+   * Why the harness paused it, while waiting for the owner. The owning session
+   * lifts only a `MAIN_RELEASABLE_PAUSES` kind; other waits end with the owner's
+   * words. `resetsAt`: a quota window's reset. Dropped on leaving
+   * waiting(owner) or when a question replaces it.
    */
   pausedBy?: { kind: PauseKind; resetsAt?: number };
   /**
-   * A go-ahead after a quota pause (the owner's own word to the paused task,
-   * or the owning session lifting the pause): the quota gate does not pause
-   * this task for usage again, on either window, before `until` (see
-   * `QuotaPass`; a `pausedBy.resetsAt` already past counts as unknown).
-   * Without it the first turn the task gave itself after the go-ahead would
-   * pause again at once. A time, so nothing has to clear it; the store drops
-   * it when the task finishes or ends.
+   * After a quota go-ahead, the gate does not pause it for usage before
+   * `until`, or its first turn would pause again at once. A time: nothing has
+   * to clear it.
    */
   quotaPass?: QuotaPass;
   /** The newest status changes, oldest first. */
   transitions: SubsessionTransition[];
-  /**
-   * Where its turns run. Unset: this process (the Claude Agent SDK, `local`).
-   * `managed`: a Claude Managed Agents session in Anthropic's cloud
-   * (src/agent/managed/). `acp`: another vendor's agent CLI on this machine,
-   * over the Agent Client Protocol (src/agent/acp/). Set at spawn, never changed.
-   */
+  /** Where turns run: unset, here (`local`); `managed`, Claude Managed Agents; `acp`, another agent CLI. Fixed at spawn. */
   backend?: "managed" | "acp";
   /** backend `managed`: the remote session and what has crossed the wire (ManagedBackend owns it). */
   remote?: ManagedRemoteState;
@@ -449,10 +344,7 @@ export interface AcpTaskState {
   reopened?: number;
 }
 
-/**
- * A cloud-hosted task's remote side, kept on its record so a restart picks
- * the same session up again and never repeats what already went out.
- */
+/** A cloud task's remote side, kept so a restart resumes the same session and never repeats a send. */
 export interface ManagedRemoteState {
   /** The remote session (`sesn_…`), written before anything is sent to it. Unset: none created yet. */
   sessionId?: string;
@@ -476,21 +368,11 @@ export interface ManagedRemoteState {
   startSent?: boolean;
   /** Inputs with seq up to this reached the session. */
   deliveredThrough?: number;
-  /**
-   * A message being sent, written before the send: if this process never
-   * learns whether it landed, the session's history says (by the one-off
-   * `marker` the message carries). `at`: when it went out (ms epoch).
-   */
+  /** A send written before it goes out: if its fate is unknown, the history says, by its `marker`. */
   pendingSend?: { marker: string; at: number; start?: boolean; throughSeq?: number };
-  /**
-   * Custom tool calls this process has run whose result the API has not yet
-   * acknowledged, by event id: sent again, never run again.
-   */
+  /** Results of custom tool calls run but not yet acknowledged, by event id: resent, never rerun. */
   toolResults?: Record<string, { text: string; isError?: boolean }>;
-  /**
-   * The custom tool call being run right now. Still set after a restart: it
-   * may or may not have taken effect, and is answered as such, not run twice.
-   */
+  /** The custom tool call running now; still set after a restart, it is answered as possibly applied, not rerun. */
   toolInflight?: string;
   /** The remote session was deleted (the task ended). */
   deleted?: boolean;
@@ -532,12 +414,9 @@ export interface SubsessionTable {
   nextId: number;
   tasks: SubsessionRecord[];
   /**
-   * Set when this table may be missing tasks: an earlier version recovered it
-   * from `.bak`, or it was missing while the registry held task sessions.
-   * Kept across every write and restart, so no later start unlinks a registry
-   * entry the table does not know (it may be a task the lost table had), and
-   * no record is archived or forgotten. Only the owner's `/s trust` ends it
-   * (no time limit, no count of what is left).
+   * The table may be missing tasks (recovered from `.bak`, or missing while the
+   * registry held task sessions): no registry entry is unlinked and no record
+   * archived or forgotten until the owner's `/s trust`.
    */
   untrusted?: {
     since: number;
@@ -586,11 +465,7 @@ export function reportNumber(record: Pick<SubsessionRecord, "reportSeq">): numbe
   return record.reportSeq ?? 1;
 }
 
-/**
- * What a finished task still asks of the owner (its report's `owner_action`),
- * or undefined when it asks nothing or the task is not finished. A task that
- * returns one is the owner's: shown as "Needs you" and never archived.
- */
+/** What a finished task still asks of the owner, or undefined. Such a task is "Needs you" and never archived. */
 export function needsOwner(record: Pick<SubsessionRecord, "status" | "ownerAction">): string | undefined {
   return record.status === "finished" && record.ownerAction ? record.ownerAction : undefined;
 }
@@ -602,11 +477,9 @@ export function oneLine(text: string, max: number): string {
 }
 
 /**
- * Every line joined into one (each line break, \n, \r\n or \r, and the spaces
- * around it become one space), trimmed, at most `max` characters by code
- * point, trimmed again after the cut. For an
- * update the model may write over several lines, where `oneLine` would keep
- * only the first and drop the reason that follows it.
+ * Every line joined into one (breaks and their surrounding spaces become one
+ * space), trimmed, cut at `max` code points, trimmed again; `oneLine` would
+ * drop the reason on a later line.
  */
 export function joinedLine(text: string, max: number): string {
   return Array.from(text.trim().replace(/\s*[\r\n]\s*/g, " ")).slice(0, max).join("").trimEnd();

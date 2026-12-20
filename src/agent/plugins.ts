@@ -112,13 +112,10 @@ export type PluginResolution =
   | { ref: string; status: "install-missing"; key: string; path?: string }
   | { ref: string; status: "error"; error: string };
 
-/** Resolve configured plugin refs into SDK plugin configs.
- *
- *  Called at session spawn (not config load): CLI-installed plugin paths are
- *  version-pinned (cache/<mkt>/<name>/<version>) and change on update, with
- *  old dirs deleted after ~7 days; resolving late keeps a long-running
- *  daemon pointing at live paths. Unresolvable entries are skipped with a
- *  warning; a bad plugin ref should never take sessions down. */
+/**
+ * Resolve plugin refs into SDK plugin configs at spawn, since installed paths
+ * are version-pinned and old ones deleted. A bad ref is skipped with a warning.
+ */
 export function resolvePlugins(
   specs: readonly PluginSpec[],
   claudePluginsDir: string = join(homedir(), ".claude", "plugins"),
@@ -136,13 +133,7 @@ export function resolvePlugins(
   return resolved;
 }
 
-/**
- * Where each configured plugin ref resolves to, or why it does not. Reads
- * the filesystem only (stat, installed_plugins.json); logs nothing, so
- * `tomo doctor` can show the same answer the session start acts on.
- * `onInstalledReadError` is told once when installed_plugins.json exists but
- * cannot be read.
- */
+/** Where each plugin ref resolves, or why not; filesystem reads only and no logs, so `tomo doctor` shows what a session would do. */
 export function inspectPlugins(
   specs: readonly PluginSpec[],
   claudePluginsDir: string = join(homedir(), ".claude", "plugins"),

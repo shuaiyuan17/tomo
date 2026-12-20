@@ -45,11 +45,7 @@ export class RewindError extends Error {
   }
 }
 
-/**
- * The source transcript was written to while a rewind was reading it, or was
- * caught mid-write. Usually the CLI child of the session the rewind just
- * closed, appending its exit-time records; retrying once it is quiet works.
- */
+/** The source transcript changed during the read (usually the closed CLI's exit records); retry once quiet. */
 export class SessionHistoryChangedError extends RewindError {
   constructor(kind: "changed" | "writing" | "kept_changing" = "changed") {
     super({ kind });
@@ -196,11 +192,8 @@ export async function prepareSessionRewind(
   });
   const fileLine = new Map(entries.map((entry, line) => [entry.uuid, line]));
   const noCompletedTurn = () => new RewindError({ kind: "no_completed_turn" });
-  // A steered user message can sit between a tool call and its result, which
-  // then arrives later. Cutting there would resume a half-finished turn, so
-  // step back to the previous human message until the cut splits no turn.
-  // Tool calls whose result never appears (interrupted or blocked turns) are
-  // history the SDK already resumes past and do not count.
+    // A steered message can sit between a tool call and its result: step back
+    // until the cut splits no turn (results that never came do not count).
   const position = new Map(chain.map((message, index) => [message.uuid, index]));
   let index = human.length - count;
   let target: Entry;

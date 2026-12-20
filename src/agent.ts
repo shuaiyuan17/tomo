@@ -253,14 +253,9 @@ export class Agent extends AgentParts {
   }
 
   /**
-   * `send_message(mode: "delegate")`. The delegated turn runs on the target
-   * session, so the caller's audience is resolved here, while the calling turn
-   * is still live in the registry, and handed down: by the time the turn
-   * runs, the caller's registration is gone.
-   *
-   * Refuses when the caller's own turn is unattributable (a coalesced batch
-   * spanning the owner's DM and a summoned group, or two groups): a delegate
-   * would launder that ambiguity into full scope on another session.
+   * `send_message(mode: "delegate")`: the caller's audience is resolved now,
+   * while its turn is still registered, and handed down. Refused for an
+   * unattributable (mixed) caller, which would launder into full scope.
    */
   async delegateToSession(target: string, request: string, callerSessionKey?: string): Promise<SendResult> {
     let callerAudiences: string[] | undefined;
@@ -316,16 +311,9 @@ export class Agent extends AgentParts {
   }
 
   /**
-   * May the turn in flight on `sessionKey` search the group chats too
-   * (recall_conversation `scope: "all"`)? Only the owner's own private turn
-   * on their DM session, running on the full prompt.
-   *
-   * The same reading the prompt-variant dispatch makes (`promptVariantFor`),
-   * not a second one: a turn that needs the shared prompt is one a group can
-   * read, and group chat history must not be pulled into it. The live
-   * session must also have the full prompt: one built on the shared prompt
-   * is one a group has been, or is about to be, reading, and a session whose
-   * variant is unknown fails closed.
+   * May the turn search group chats too (recall_conversation `scope: "all"`)?
+   * Only the owner's own private turn on their DM, by the same reading as
+   * `promptVariantFor`, on a live session known to have the full prompt.
    */
   canRecallGroupChats(sessionKey: string): boolean {
     if (!config.owner || sessionKey !== ownerSessionKey(config.owner)) return false;
@@ -352,13 +340,9 @@ export class Agent extends AgentParts {
   }
 
   /**
-   * Queue the nightly memory check's urgent note (fixed text and a count:
-   * memory/close.ts notifyUrgentFindings) for the owner's DM, with `also`
-   * (marking the findings it covers) in the same database write: both
-   * commit, or neither does and nothing is held in memory either. Held for
-   * the owner's own turn on the full prompt (markOwnerPrivate): never a
-   * group's, a mixed or a shared-variant turn. False without an owner, or
-   * when nothing committed.
+   * Queue the memory check's urgent note for the owner's DM with `also` in the
+   * same write (both or neither), held for the owner's own full-prompt turn
+   * (markOwnerPrivate). False without an owner or when nothing committed.
    */
   queueMemoryCheckNoteWith(body: string, also: () => void): boolean {
     const owner = this.router.ownerSessionKey();
@@ -625,31 +609,13 @@ export class Agent extends AgentParts {
   }
 
   /**
-   * Shut down in five phases, ordered by what each one can lose.
-   *
-   * 1. `closeIngestion()` on every channel, before anything awaits:
-   *    synchronous, waiting on no I/O (Telegram's polling stop is awaited at
-   *    teardown), so every inbound door is shut within one turn of the event
-   *    loop. This bounds the set of messages owed an answer.
-   * 2. `quiesce()`: let work already inside a channel's parse path finish
-   *    landing in the batcher. A row refused at this stage would be lost, not
-   *    replayed: imsg may be seconds into attachment loading, and Telegram has
-   *    already told the server it has the update.
-   * 3. Drain the batcher into the transcript, against a set that cannot grow.
-   * 4. Stop the manager: reject in-flight turns and let them flush the blocks
-   *    they delivered.
-   * 5. Only now, channel teardown: the slow, fallible part.
-   *
-   * 4 must come before 5. Tearing a channel down first would drain the
-   * manager into a dead channel, recording `[delivery failed]` for blocks that
-   * would have shipped; awaiting teardown before the drain would stake every
-   * durable write on grammY's final `getUpdates` (500 s default client
-   * timeout).
-   *
-   * Hence the nested `finally`s: the recording and the manager stop run even
-   * if quiesce fails, and teardown runs even if they do. Every await is
-   * bounded (agent/shutdown-step.ts), because `start.ts` cannot exit until
-   * this resolves, and the bounds add up to less than its deadline.
+   * Shut down in phases ordered by what each can lose: (1) `closeIngestion()`
+   * on every channel before any await; (2) `quiesce()`, letting parses in
+   * progress land (a row refused now is lost, not replayed); (3) drain the
+   * batcher into the transcript; (4) stop the manager so turns flush what they
+   * delivered; (5) channel teardown. 4 before 5, or blocks would record as
+   * failed into a dead channel. Nested `finally`s keep later phases running if
+   * one fails; every await is bounded (shutdown-step.ts) within `start.ts`'s deadline.
    */
   async stop(): Promise<void> {
     log.info("Shutting down");
@@ -736,14 +702,7 @@ export class Agent extends AgentParts {
     }
   }
 
-  /**
-   * Crash-path entry point for `InboundDispatcher.recordUnprocessedInbound`.
-   *
-   * Called from the `uncaughtException` handler, where nothing may be awaited
-   * and no channel may be trusted. This step is a synchronous append to the
-   * local transcript, and it stops a crash turning an already-received
-   * message into a silent non-answer.
-   */
+  /** Crash path for `recordUnprocessedInbound`, from `uncaughtException`: a synchronous transcript append, no awaits, no channels. */
   recordUnprocessedInboundOnCrash(): void {
     this.inboundDispatcher.recordUnprocessedInbound();
   }

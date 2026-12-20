@@ -1,32 +1,19 @@
 import type { SubsessionStatus, WaitingOn } from "./types.js";
 
 /**
- * Every way a task's lifecycle can change, and the one table that says what
- * each does from each status. Pure: ./store.ts applies it under the table's
- * lock (compare-and-set on the status read inside the lock), and nothing else
- * writes `status`.
- *
- * Three rules shape the table:
- * - Autonomous work goes through the scheduler. A start, a cron check-back,
- *   a background report on a task waiting on something external and a
- *   resume after a restart all land in `queued`; `start` (the scheduler) is
- *   the only autonomous way to `active`, so the slot cap and the quota gate
- *   apply to every one of them in one place. The other routes there take no
- *   new slot: `owner_message` and `relay` from waiting carry the owner's
- *   words, and `reopen` is made inside a turn the task is already running.
- *   A finished task stays finished while it answers what it is sent; a turn
- *   of it with none of the owner's words (a `note`) waits for a slot in the
- *   service's driver (`waitsForSlot`), since no status change marks it.
- * - The owner is never queued. A message from the owner (or a relay from the
- *   owning session that carries the owner's own words) gets its turn
- *   whatever the slots say, and wakes a waiting task. Nothing autonomous
- *   wakes a waiting(owner) task: a cron firing there is kept for the owner's
- *   wake ("same"), not a turn of its own.
- * - The owning session's own note (`note`, no words of the owner's in it) is
- *   autonomous work: it wakes a task waiting on something external into
- *   `queued`, never past the slot cap. To a task the harness paused at one
- *   of its limits it is a `release`: the pause ends, into `queued` too. A
- *   question to the owner is never ended that way.
+ * Every way a task's lifecycle can change, and the table of what each does
+ * from each status. Pure: ./store.ts applies it under the lock (compare-and-set
+ * on the status), and nothing else writes `status`. Rules:
+ * - Autonomous work lands in `queued`, and `start` (the scheduler) is its only
+ *   way to `active`, so the slot cap and quota gate apply in one place.
+ *   `owner_message`/`relay` from waiting and `reopen` (inside a running turn)
+ *   take no slot; a finished task's turn without the owner's words waits in
+ *   the driver (`waitsForSlot`).
+ * - The owner is never queued, and only the owner wakes waiting(owner): a
+ *   cron firing there is kept ("same").
+ * - The owning session's `note` is autonomous: it wakes waiting(external)
+ *   into `queued`; to a task paused at a limit it is a `release`, also into
+ *   `queued`. A question to the owner never ends that way.
  */
 export const SUBSESSION_EVENTS = [
   "start",

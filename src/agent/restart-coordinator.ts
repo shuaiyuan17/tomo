@@ -48,32 +48,12 @@ export class RestartCoordinator {
   }
 
   /**
-   * A session-originated `tomo restart` is acknowledged only when its Bash
-   * result comes back through the SDK event stream. Starting the helper here
-   * gives an exact persistence boundary instead of racing daemon shutdown
-   * against an arbitrary timer.
-   *
-   * Assumption, unenforced: the arrival of the streamed `tool_result` event
-   * is taken as proof that the SDK child has already written that result to
-   * its transcript. There is no flush handshake: the event says the child
-   * produced the result, not that it durably recorded it. If the child
-   * batches its JSONL writes, a restart fired on this event could still race
-   * the write, and the transcript would get the CLI's interrupted/rejected
-   * fallback in place of the result. The end-of-turn fallback is safer on
-   * that axis (the turn is over, so the write has happened); this path exists
-   * because it is sooner. Revisit if the SDK ever exposes a flush.
-   *
-   * `BashOutput` is accepted alongside `Bash`: a backgrounded
-   * `tomo restart &`-style invocation returns its marker through the
-   * background-output tool, not the original call.
-   *
-   * `turn` is the reply context of the running turn whose own Bash call
-   * produced this result (LiveSession attributes it; anything it cannot tie to
-   * the turn arrives without one). When this result launches the restart and
-   * the helper has actually started, that turn is flagged as the initiator
-   * (ReplyContext.initiatedRestart), so the note after the restart says the
-   * turn restarted Tomo itself. Nothing else changes for it: the turn is
-   * still interrupted. Without a turn, nothing is flagged.
+   * A session's `tomo restart` is acknowledged when its Bash (or `BashOutput`,
+   * for a backgrounded one) result comes back on the stream, sooner than the
+   * end-of-turn fallback. Unenforced assumption: the streamed result is already
+   * in the child's transcript (no flush handshake exists). `turn`: the running
+   * turn whose own call this was; once the helper starts it is flagged
+   * (ReplyContext.initiatedRestart) so the note after says it restarted Tomo.
    */
   handleToolResult(
     sessionKey: string,
@@ -130,15 +110,9 @@ export class RestartCoordinator {
   }
 
   /**
-   * Throw away restart requests this daemon will not honour, and say so.
-   *
-   * `superseded`: a restart is not a queue: once one is in flight, every
-   * other request for that session is answered by it, and leaving a file
-   * behind means the daemon comes back up and restarts a second time off a
-   * request nobody is waiting on. `shutting-down`: a restart would resurrect a
-   * daemon that was deliberately stopped. Returns how many were dropped; every
-   * one is reported through the discard log, including the one that would
-   * otherwise have been acted on.
+   * Drop restart requests this daemon will not honour, each logged:
+   * `superseded` (one in flight answers them all; a leftover file would
+   * restart twice), `shutting-down` (would resurrect a stopped daemon).
    */
   private drainRestartRequests(sessionKey: string, reason: "superseded" | "shutting-down"): number {
     return drainRestartRequests(
@@ -168,16 +142,9 @@ export class RestartCoordinator {
   }
 
   /**
-   * Fallback for a restart whose marker never came back.
-   *
-   * The handshake in `handleToolResult` needs the marker line to survive into
-   * the Bash tool result, and the model writes the command: `tomo restart
-   * >/dev/null`, a redirect into a log, or `... | tail -1` all discard it. The
-   * CLI has already told the owner a restart is coming, so the turn ending is
-   * the backstop: later than the acknowledgement boundary, but still after the
-   * SDK recorded the tool result. A request claimed here is one that mid-turn
-   * acknowledgement missed, so log it: a rising rate means the model has
-   * settled on a redirecting invocation and the happy path has gone dark.
+   * Fallback when the restart marker never came back (the model redirected or
+   * piped it away): the turn's end, still after the tool result was recorded.
+   * Logged, since a rising rate means the mid-turn path has gone dark.
    */
   handleTurnComplete(sessionKey: string): void {
     if (this.stopping) {

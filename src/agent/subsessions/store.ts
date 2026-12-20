@@ -42,25 +42,13 @@ import {
 } from "./types.js";
 
 /**
- * The task table: rows of Tomo's database (`subsessions`, one per task, and
- * `subsessions_state`, the table-wide fields).
- *
- * It is the reconcile source for everything else a task touches (registry,
- * cron, pending notes). Every read-modify-write is one database transaction
- * (`BEGIN IMMEDIATE`, see src/db), so what was read is what is judged and
- * written, and a write changes only the rows that changed: a heartbeat is one
- * row, not the whole table twice. An unreadable table is not an empty one: a
- * table never written reads as empty (`missing`); a database that cannot be
- * opened, or a row that does not parse, refuses every read and write
- * (`unreadable`) rather than letting the startup reconcile see "no tasks" and
- * unlink every task's registry entry.
- *
- * The old file `data/subsessions.json` is never read for its tasks: no
- * released Tomo kept tasks there that the database lacks (sub-sessions
- * shipped in 0.16, in the database). A table file at that path (a development
- * build's, or an earlier version's rollback export, which froze the rows it
- * copied) is left as it is, with a warning (see warnAboutLeftoverFiles); the
- * placeholder an earlier version of this store left there is ignored.
+ * The task table (`subsessions` rows plus `subsessions_state`), the reconcile
+ * source for registry, cron and pending notes. Every read-modify-write is one
+ * `BEGIN IMMEDIATE` transaction writing only changed rows. Never written reads
+ * as `missing`; a database that cannot open or a row that does not parse is
+ * `unreadable` and refuses everything, so the startup reconcile never sees "no
+ * tasks". `data/subsessions.json` is never read for tasks; a table file there
+ * is left with a warning (warnAboutLeftoverFiles).
  */
 export type SubsessionStoreState = "ok" | "missing" | "unreadable";
 

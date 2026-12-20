@@ -12,7 +12,7 @@ export const MCP_PRE_TURN_WAIT_MS = 20_000;
 const MCP_FAILURES_BEFORE_NOTICE = 3;
 
 export interface McpHealthMonitorDeps {
-  /** The owner-notice path (Agent.notifyOwner): true once delivered. */
+  /** The owner-notice path (OwnerNotices.notifyOwner): true once delivered. */
   notifyOwner(text: OwnerText): Promise<boolean>;
   now?: () => number;
   intervalMs?: number;
@@ -41,22 +41,12 @@ interface ServerHealth {
 }
 
 /**
- * MCP health across live sessions, per server.
- *
- * Automatic reconnect happens in one place: before a turn starts
- * (`beforeTurn`), which the turn awaits, so it never runs under a turn.
- * It acts on the status it has just read, only on `failed` servers (never
- * `needs-auth`: that is the OAuth flow's), at most once per server per
- * interval across all sessions, and never concurrently with another
- * reconnect of the same server. A wait past `preTurnWaitMs` lets the turn
- * start; the reconnect keeps running and counts as in flight, so nothing
- * retries it meanwhile. No timers, no reconnect from a status read.
- *
- * After `failuresBeforeNotice` consecutive failures of a server the owner is
- * told once (marked only when delivered; reset by a success). In memory:
- * a restart can repeat the notice.
- *
- * Logs: connection state changes per session, and each reconnect's outcome.
+ * MCP health across live sessions, per server. The one automatic reconnect is
+ * `beforeTurn`, awaited by the turn: only `failed` servers (never
+ * `needs-auth`), at most once per server per interval, never two at once; past
+ * `preTurnWaitMs` the turn starts and the reconnect counts as in flight. No
+ * timers. After `failuresBeforeNotice` straight failures the owner is told once
+ * (marked when delivered, reset by success; in memory, so a restart may repeat it).
  */
 export class McpHealthMonitor {
   private readonly states = new Map<string, Map<string, McpConnectionState>>();

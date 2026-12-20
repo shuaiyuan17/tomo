@@ -27,32 +27,16 @@ export class SessionLinks {
   // The registry persists pending history across restarts. Only the current request can settle its ticket.
   private handoffTaken = new Map<string, { owed: OwedHandoff; ticket: HandoffTicket; req: RunWithRetryRequest; carried: boolean }>();
   /**
-   * Per key: a switch to OpenCode whose registry write failed at publish
-   * (setOpencodeLink), held until the write is retried: what the session set
-   * aside had seen when the switch was made, and the hand-off owed (undefined
-   * once told meanwhile). The session runs regardless, so its first turn must
-   * neither miss the hand-off nor move what the other session counts as seen.
+   * Per key: a switch to OpenCode whose registry write failed, held for retry:
+   * what the set-aside session had seen and the hand-off owed. The session runs
+   * anyway, so its first turn must neither miss nor double-count.
    */
   private unwrittenSwitch = new Map<string, { to: RuntimeId; seen: number; owed: OwedHandoff | undefined }>();
-  /**
-   * Per key: the transcript records of the turn being dispatched (its
-   * `transcriptSeqs`), while it is, for a turn that can take a hand-off. A
-   * session built meanwhile is built for it, and a switch made by that build
-   * knows exactly which records are that turn's input (see switchLink).
-   */
+  /** Per key: the records of the turn being dispatched, so a switch made by a build for it knows its input. */
   private turnInDispatch = new Map<string, readonly number[]>();
-  /**
-   * Per key: the records of the turn a switch was just made for, and the
-   * hand-off that switch recorded, until that turn's prompt reaches the
-   * session (skipHandedOver) or the next switch replaces it. Matched by the
-   * request's own `transcriptSeqs` array, so no other turn's hand-over uses it.
-   */
+  /** Per key: the switched-for turn's records and hand-off, until its prompt arrives or another switch; matched by array identity. */
   private skipOnHandOver = new Map<string, { seqs: readonly number[]; owed: OwedHandoff }>();
-  /**
-   * Per key: a hand-off that held nothing but the input of the turn being
-   * sent, and that turn's records: settled when its prompt reaches the
-   * session (see handoffPrompt), matched by the same array.
-   */
+  /** Per key: a hand-off holding only the sending turn's input, settled when its prompt arrives (matched by its array). */
   private settleOnHandOver = new Map<string, { seqs: readonly number[]; owed: OwedHandoff }>();
 
   constructor(
@@ -143,13 +127,7 @@ export class SessionLinks {
     }
   }
 
-  /**
-   * The prompt of the turn a switch was made for reached the session: its
-   * records are now that session's own, and the hand-off owed (if it is
-   * still the one that switch recorded) leaves them out from here on, in
-   * memory or in the registry. Bookkeeping: a write that fails is logged,
-   * and the records are at worst told once more.
-   */
+  /** The switched-for turn's prompt arrived: its records leave the owed hand-off. A failed write only means telling them again. */
   private skipHandedOver(key: string, seqs: readonly number[]): void {
     const pending = this.skipOnHandOver.get(key);
     if (pending?.seqs !== seqs) return;
@@ -244,12 +222,9 @@ export class SessionLinks {
   }
 
   /**
-   * The turn that carried this hand-off ended. `told`: it ran to its result
-   * and was not stopped or cut by shutdown (the turn runner's rule for the
-   * memory note). Told and carried by the prompt that last reached a session:
-   * settled, in the registry too. Otherwise it stays owed and the next turn
-   * renders it anew. A ticket the key no longer holds (another switch replaced
-   * it, /new dropped it) changes nothing.
+   * The turn carrying this hand-off ended. `told` (ran to its result, not
+   * stopped or cut) and carried by the last prompt: settled. Otherwise it stays
+   * owed. A replaced or dropped ticket changes nothing.
    */
   settleHandoff(ticket: HandoffTicket, told: boolean): void {
     const taken = this.handoffTaken.get(ticket.key);

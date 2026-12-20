@@ -7,18 +7,9 @@ import { childEnv, inheritedEnv } from "../child-env.js";
 import { CROSS_SESSION_CLI_ARGS } from "./cross-session-guard.js";
 
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
-/**
- * How long `claude auth login` may take to print its sign-in link. It prints
- * it within a second or two; past this the CLI is printing something we do not
- * recognize (a changed link format, say), and /login says so instead of
- * sitting silent through the whole flow.
- */
+/** How long `claude auth login` may take to print its link (normally a second); past it /login says so. */
 const LOGIN_URL_WAIT_MS = 60 * 1000;
-/**
- * The sign-in link, once the CLI has finished printing it (whitespace after
- * it): a link cut at a chunk boundary must not be taken, or a full link would
- * lose its `state` and with it the check of the pasted code.
- */
+/** The sign-in link once whitespace follows it: a link cut at a chunk boundary would lose its `state`. */
 const LOGIN_URL_RE = /https:\/\/[\w.-]*claude\.(?:com|ai)\/[\w/-]*oauth\/authorize\?[^\s]+(?=\s)/;
 /**
  * Newer CLIs print a shortened link (no `state`) unless this is set. The full
@@ -97,11 +88,7 @@ export interface ClaudeLoginCompletion {
   verificationFailure?: unknown;
 }
 
-/**
- * Owns the single machine-global Claude OAuth flow. The PKCE verifier lives in
- * the waiting `claude auth login` child, so the process must stay alive between
- * sending the URL and receiving the one-time code from the owner.
- */
+/** Owns the one machine-global OAuth flow; the PKCE verifier lives in the waiting child, which stays alive until the code comes. */
 export class ClaudeLoginManager {
   private pending: PendingLogin | null = null;
   private readonly spawnLogin: () => ChildProcessWithoutNullStreams;
@@ -298,12 +285,9 @@ function parseUrl(text: string): URL | null {
 }
 
 /**
- * The environment for `claude auth login` behind /login: ours, asking for the
- * full sign-in link, and for no browser window. The owner asked from a chat
- * and opens the link there; nobody may be at this machine. The CLI has no
- * switch for that, but it opens the page with the program BROWSER names, and
- * `true` does nothing. It prints the link either way. (`tomo login`, in a
- * terminal, runs the CLI itself and still opens the browser.)
+ * The env for `claude auth login` behind /login: full sign-in link, no
+ * browser (BROWSER=true), since the owner opens the link in a chat and nobody
+ * may be at this machine. `tomo login` runs the CLI itself.
  */
 export function claudeLoginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return { ...childEnv(env), [FULL_SIGN_IN_LINK_ENV]: "1", BROWSER: "true" };
@@ -335,16 +319,10 @@ export function verifyClaudeLogin(): Promise<void> {
 }
 
 /**
- * The Claude Code binary to run `auth login` and the verification prompt with.
- *
- * Not a bare "claude" from PATH first: under launchd PATH is minimal, so a
- * ~/.local/bin install is invisible and the login would fail with `spawn
- * claude ENOENT`, just when an expired token makes /login the only way back.
- * The SDK ships the platform binary it runs the sessions with, and logging in
- * through it writes the credentials the sessions read.
- *
- * Order: an explicit TOMO_CLAUDE_PATH, the SDK's bundled platform binary,
- * then "claude" from PATH.
+ * The Claude Code binary for `auth login` and verification: TOMO_CLAUDE_PATH,
+ * the SDK's bundled binary, then "claude" from PATH. Not PATH first: under
+ * launchd PATH is minimal and /login would fail exactly when it is the only
+ * way back; the bundled binary writes the credentials the sessions read.
  */
 export function resolveClaudeExecutable(
   env: NodeJS.ProcessEnv = process.env,
@@ -368,12 +346,7 @@ export function resolveClaudeExecutable(
   return "claude";
 }
 
-/**
- * The SDK's platform packages in the order the SDK's own resolver tries them,
- * Android included. On Linux npm installs both the glibc and the musl build,
- * and the glibc binary will not start on a musl system, so musl goes first
- * there.
- */
+/** The SDK's platform packages in its own resolver's order; on Linux musl first (a glibc build will not start there). */
 export function bundledPackageNames(platform: string, arch: string, isMusl: () => boolean): string[] {
   if (platform === "android") return [`claude-agent-sdk-linux-${arch}-android`];
   const base = `claude-agent-sdk-${platform}-${arch}`;

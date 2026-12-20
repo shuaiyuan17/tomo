@@ -4,19 +4,10 @@ import { asPreToolUseHook } from "../claude-tool-call.js";
 import { SUBSESSION_SELF_TOOL_NAMES } from "../../mcp/subsession-tools.js";
 
 /**
- * The task_* tools a sub-session speaks and reports through belong to its own
- * turns, never to a subagent it starts with the Agent tool. A subagent sees
- * the session's whole tool list, MCP tools included, so without this guard a
- * subagent could finish the task early with its own report, ask the owner, or
- * rewrite the plan.
- *
- * A call carries `caller.agentId` only when it comes from a subagent (Claude:
- * PreToolUse's `agent_id`, absent on the session's own thread), whatever the
- * subagent's type: a built-in, a fork, or one from .claude/agents. That is why
- * this is a hook and not per-agent `disallowedTools`, which only covers the
- * agents tomo defines.
- *
- * task_status stays open: it only reads the task's own record.
+ * The task_* tools belong to the task's own turns, never a subagent's (it sees
+ * the whole tool list and could finish, ask or replan). A call carries
+ * `caller.agentId` only from a subagent of any type, which is why this is a
+ * hook and not `disallowedTools` (Tomo's agents only). task_status stays open.
  */
 export const SUBAGENT_TASK_TOOL_DENIAL =
   "Only the sub-session itself reports on its task: a subagent can't call the task_* tools (task_reply, task_ask, task_plan, task_update, task_checkpoint, task_finish, task_reopen). Put what you found in your final answer; the sub-session reads it and decides what to do with it.";

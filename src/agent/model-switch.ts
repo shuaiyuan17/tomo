@@ -12,17 +12,10 @@ import { groupSpending } from "../permissions/group-policy.js";
 import { effectiveEffort } from "./effort.js";
 
 /**
- * One way to switch a session's model, shared by the `/model` chat command and
- * the web Study, so validation, persistence and the session restart cannot
- * drift between them:
- *
- *   resolve the name → persist
- *   `sessionModelOverrides[key]` to config.json under the config lock → update
- *   the in-memory override map → close the live session, so the next turn
- *   starts a fresh SDK child on the new model (the SDK session id is kept).
- *
- * Nothing is persisted or changed in memory when any step before the write
- * refuses, or when the write itself fails.
+ * The one way to switch a session's model, for `/model` and the web Study:
+ * resolve, persist `sessionModelOverrides[key]` under the config lock, update
+ * memory, close the live session (the SDK id is kept). Nothing changes if any
+ * step up to the write refuses or fails.
  */
 
 export type ModelSwitchRefusal =

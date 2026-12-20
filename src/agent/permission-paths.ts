@@ -4,26 +4,17 @@ import { dirname, isAbsolute, relative, resolve as pathResolve } from "node:path
 
 /**
  * Does a `path.relative` result climb out of its base? Only a `..` segment
- * does: `..` itself, or `../…`. A name that merely starts with two dots
- * (`..notes.md`, `...`, `..hidden/`) is a child like any other;
- * `rel.startsWith("..")` would read `memory/private/..notes.md` as outside
- * private/ and let a barred turn read it.
+ * does: `rel.startsWith("..")` would put `private/..notes.md` outside private/.
  */
 export function escapesUpward(rel: string): boolean {
-  // `/` only. On macOS (POSIX) `\` is an ordinary filename character:
-  // `..\secret.png` is a file named that, inside the dir, not a step out.
+  // `/` only: on macOS `\` is an ordinary filename character.
   return rel === ".." || rel.startsWith("../");
 }
 
 /**
- * Containment, case-sensitive: the opposite of {@link isInside}, deliberately.
- *
- * This side is an allow predicate: a comparison that fails to establish
- * containment denies, which is merely conservative, while one that over-matches
- * grants a write the SDK had protected. So `.claude/SKILLS/` is not treated as
- * `.claude/skills/`: on a case-sensitive volume it is a different directory
- * that must not be auto-approved, and on a case-insensitive one the caller
- * loses nothing by spelling it the way it is spelled on disk.
+ * Containment, case-sensitive, unlike {@link isInside}: this side allows, so
+ * over-matching would grant a write (`.claude/SKILLS/` is another directory on
+ * a case-sensitive volume), while missing only denies.
  */
 export function isInsideExact(child: string, parent: string): boolean {
   if (child === parent) return true;
@@ -32,20 +23,9 @@ export function isInsideExact(child: string, parent: string): boolean {
 }
 
 /**
- * The path-ish parts of one shell word.
- *
- * "Starts with `-`, so it names no path" is true of `-r` and `--recursive` and
- * false of the form long options use to carry an argument: `--flag=value` is
- * one word, and skipping it would judge
- * `tar -xf /ws/.claude/skills/x.tar --directory=/ws/.claude` or
- * `cp /ws/.claude/skills/a.md --target-directory=/ws/.claude/agents` by the
- * source path alone. The word is split at its first `=` and the right-hand
- * side judged as a path like any other. (The two-token form, `-C ../.claude`,
- * needs nothing here: the value is its own word.)
- *
- * A non-flag word is offered whole and split, so a `NAME=path` assignment is
- * judged on its value too rather than on the nonsense path `NAME=/x` resolves
- * to. Extra candidates only ever make an allow predicate stricter.
+ * The path-ish parts of one shell word: the word, and for `--flag=value` or
+ * `NAME=path` the right-hand side of the first `=` (a `--directory=/ws/.claude`
+ * would otherwise go unjudged). Extra candidates only make an allow stricter.
  */
 export function pathCandidates(word: string): string[] {
   if (word === "#") return [];
@@ -61,44 +41,22 @@ export function abs(p: string, cwd: string): string {
 }
 
 /**
- * The spelling a deny comparison is made in: NFKC, then lower-cased, then NFKC
- * again (lower-casing can leave a string that is no longer normalised).
- *
- * `toLowerCase()` alone is not a fold. APFS matches names under its own
- * case/normalisation-insensitive rules, which are wider than JS lower-casing:
- * `ſ` (U+017F LATIN SMALL LETTER LONG S) is already lower case, so
- * `toLowerCase()` leaves it alone, while the filesystem opens
- * `<ws>/memory/priſate/x.md` as `<ws>/memory/private/x.md`. NFKC maps `ſ` to
- * `s` (and the Kelvin sign to `K`, the `ﬁ` ligature to `fi`, …), and composes
- * NFD input, so an `é` typed as `e` + U+0301 compares equal to the
- * precomposed one.
- *
- * NFKC over-matches some names the filesystem would treat as distinct (a
- * full-width `／` becomes `/`). This is a deny predicate: that is the safe
- * direction. The real-path arm ({@link realResolve}, `realpathSync.native`) is
- * the one that reads the filesystem's own answer; this fold is what covers the
- * segments that do not exist yet and so cannot be resolved.
+ * The spelling a deny comparison is made in: NFKC, lower-cased, NFKC again.
+ * `toLowerCase()` alone is no fold: APFS opens `memory/priſate/` as
+ * `memory/private/`, and `ſ` is already lower case; NFKC maps it (and composes
+ * NFD input). Over-matching (a full-width `／` becomes `/`) is the safe
+ * direction for a deny. This covers segments that do not exist yet; the
+ * real-path arm reads the filesystem's own answer.
  */
 export function foldPath(p: string): string {
   return p.normalize("NFKC").toLowerCase().normalize("NFKC");
 }
 
 /**
- * True when `child` equals `parent` or sits inside it. Both must be absolute.
- *
- * Case-folded, unconditionally. This is a deny predicate: failing to
- * establish containment means the call is allowed, so any spelling that slips
- * past the comparison is a bypass. macOS ships APFS case-insensitive by
- * default and `realpathSync` preserves the caller's spelling
- * (`realpathSync("<ws>/memory/PRIVATE")` returns `.../PRIVATE`), so an exact
- * compare against `.../private` would let `Read memory/PRIVATE/secret.md`
- * through. {@link isInsideExact}, used by the `.claude/skills/` re-allow in
- * `skills-guard.ts`, goes the other way for the same reason: there a failed
- * comparison denies, so preserved casing is merely conservative.
- *
- * Folding over-matches on a case-sensitive volume, where `memory/PRIVATE/` is
- * a different directory that is then denied. That is the safe direction, and
- * a caller can always read a named public file instead.
+ * True when `child` equals `parent` or sits inside it (both absolute). Folded
+ * unconditionally, as a deny predicate must be: APFS is case-insensitive by
+ * default and `realpathSync` keeps the caller's spelling, so an exact compare
+ * would let `memory/PRIVATE/secret.md` through.
  */
 export function isInside(child: string, parent: string): boolean {
   const c = foldPath(child);
@@ -108,22 +66,14 @@ export function isInside(child: string, parent: string): boolean {
   return rel !== "" && !escapesUpward(rel) && !isAbsolute(rel);
 }
 
-/** The volume the owner's files are on, under its own mount point. macOS joins
- *  it into `/` with firmlinks: `/Users` and `/System/Volumes/Data/Users` are one
- *  directory. */
+/** The data volume under its own mount point: macOS firmlinks it into `/`, so
+ *  `/Users` and `/System/Volumes/Data/Users` are one directory. */
 const DATA_VOLUME = /^\/System\/Volumes\/Data(?=\/.)/i;
 
 /**
- * `real` (from `realpath(3)`) by the name the kernel gives it.
- *
- * A firmlink is not a symlink, so `realpath(3)` returns
- * `/System/Volumes/Data/Users/x` as it was typed, and no comparison with
- * `/Users/x` would match: the second name of a denied file sits inside the
- * readable `/System`. The sandbox judges the name without the prefix, and so
- * must everything here.
- *
- * Only when both names are the same file: a directory that is on the data
- * volume and has no firmlink is known by its long name alone.
+ * `real` (from `realpath(3)`) by the name the kernel gives it. A firmlink is
+ * not a symlink, so `/System/Volumes/Data/Users/x` comes back as typed and
+ * would match no deny on `/Users/x`. Only when both names are the same file.
  */
 export function kernelName(real: string): string {
   const short = real.replace(DATA_VOLUME, "");
@@ -157,18 +107,10 @@ function withoutLookupPrefix(segs: string[]): string[] {
 }
 
 /**
- * May two programs open two different files for `p`? Such a path is refused
- * on a barred turn, because judging it says nothing about what is read.
- *
- * - A `..` after a symlink: the kernel steps up from where the link leads, a
- *   program that tidies the text first (the CLI's own file tools do) from
- *   where it stands. `/System/…/link/../../x` can be a missing system file to
- *   one and the owner's file to the other.
- * - A lookup prefix ({@link hasLookupPrefix}), as typed or once tidied.
- * - White space around it: the CLI trims a search's `path` after the hook has
- *   seen it, so ` /x` is a name in the workspace to one and `/x` to the other.
- *
- * A `..` both read alike is an ordinary path.
+ * May two programs open two different files for `p`? Refused on a barred turn:
+ * a `..` after a symlink (the kernel steps up from the link's target, the CLI's
+ * file tools tidy the text first), a lookup prefix, or surrounding white space
+ * (the CLI trims a search's `path` after the hook saw it).
  */
 export function isAmbiguousPath(p: string, cwd: string): boolean {
   if (p.trim() !== p) return true;
@@ -177,16 +119,14 @@ export function isAmbiguousPath(p: string, cwd: string): boolean {
   return hasTraversalSegment(p) && realResolve(p, cwd, true) !== realResolve(tidy, cwd, true);
 }
 
-/** `dir` by the data volume's own path too: a search rooted at or above that
- *  volume's mount point walks into `dir` without ever naming it. */
+/** `dir` by the data volume's own path too: a search at or above that mount point walks into it. */
 export function withDataVolumeName(dir: string): string[] {
   return DATA_VOLUME.test(dir) ? [dir] : [dir, `/System/Volumes/Data${dir}`];
 }
 
 /**
- * Every place the way to `path` goes through: where each link on it lies, and
- * where it ends. Whoever may write at any of them decides what is opened, so
- * the last one alone is not enough (`a -> b/link -> c/file`).
+ * Every place the way to `path` goes through: each link on it and where it
+ * ends. Whoever may write at any of them decides what is opened.
  */
 export function placesOnTheWay(path: string): string[] {
   const out: string[] = [];
@@ -207,8 +147,7 @@ export function placesOnTheWay(path: string): string[] {
   return [...out, at || "/"].map((p) => kernelName(p));
 }
 
-/** How many symlink hops to follow before giving up, so a link cycle cannot
- *  spin here forever. Well above any real path. */
+/** Symlink hops to follow before giving up on a cycle. */
 const MAX_SYMLINK_HOPS = 32;
 
 /** Does `p` contain a `..` segment as spelled, before any normalisation? */
@@ -218,53 +157,28 @@ export function hasTraversalSegment(p: string): boolean {
 }
 
 /**
- * Resolve `p` to a real path, tolerating a target that does not exist yet.
- * Returns null when nothing resolves (which callers read as "no extra
- * evidence", never as "allowed").
- *
- * Shared with the `.claude/skills/` re-allow in `skills-guard.ts`, which
- * needs the same "resolve a path that may not exist yet" behaviour on the
- * allow side of the decision.
- *
- * `realpathSync` throws on a path that has not been created, and Write/Edit
- * name files that are about to exist, so the walk ({@link walkReal}) resolves
- * every existing prefix and attaches the rest below it, and follows a
- * dangling symlink through its target: `realpathSync` reports ENOENT for a
- * link whose target is missing, indistinguishable from "not there", and
- * judging the link's own path (outside private/) would allow a write that
- * follows the link into it.
+ * Resolve `p` to a real path, tolerating a target that does not exist yet
+ * (Write names files about to exist); null when nothing resolves, never read
+ * as "allowed". A dangling symlink is followed through its target: judging the
+ * link's own path would allow a write that lands in private/.
  */
 export function realResolve(p: string, cwd: string, canonical = false): string | null {
-  // `canonical` (every deny caller) uses `.native`: the JS realpath walks the
-  // path with lstat and keeps the caller's spelling of every component, so
-  // `realpathSync("/Uſers/x/workſpace")` comes back as typed and the
-  // containment test never sees the canonical name. The native call is
-  // realpath(3), which returns the names as stored on disk. The allow callers
-  // keep the JS spelling-preserving form on purpose: there a failed comparison
-  // denies, which is the conservative direction (see isInsideExact).
+  // `canonical` (every deny caller) uses realpath(3), which returns names as
+  // stored; the JS one keeps the caller's spelling (`/Uſers/…`). Allow callers
+  // keep the JS form: there a failed comparison only denies.
   const rp = canonical ? (path: string) => kernelName(realpathSync.native(path)) : realpathSync;
-  // Not `abs()`: `path.resolve` collapses `..` lexically, before any symlink
-  // is followed, and the kernel does the opposite. `link/../secret.png` with
-  // `link -> memory/private/sub` is `<ws>/secret.png` to path.resolve and
-  // `memory/private/secret.png` to open(2). The walk below resolves in the
-  // kernel's order instead.
+  // Not `abs()`: `path.resolve` folds `..` before following links, the kernel
+  // after (`link/../x` with `link -> memory/private/sub`).
   const raw = isAbsolute(p) ? p : `${cwd}/${p}`;
   const real = walkReal(canonical ? `/${withoutLookupPrefix(raw.split(/\/+/).filter((s) => s !== "" && s !== ".")).join("/")}` : raw, rp, { hops: 0 });
-  // Once more for a part that does not exist (yet), where there was no file to
-  // compare: whatever it becomes is not system content under that name.
+  // Again for a part that does not exist yet: whatever it becomes is not system content under that name.
   return canonical && real !== null ? real.replace(DATA_VOLUME, "") : real;
 }
 
 /**
- * Resolve `raw` (absolute, not normalised) segment by segment, the way the
- * kernel does: each existing prefix is real-pathed before the next segment is
- * applied, so a `..` steps to the parent of where a symlink really landed, not
- * to the parent of its name. Once a prefix does not exist the rest is attached
- * lexically: that is a path about to be created (Write/Edit), with nothing
- * further to follow. A dangling symlink (realpath reports ENOENT, the
- * same error as "no such name") is followed through its target, with the
- * remaining segments re-attached below it, so a write that follows the link
- * into private/ is judged by where it lands.
+ * Resolve `raw` (absolute, not normalised) segment by segment as the kernel
+ * does: a `..` steps to the parent of where a link landed. Once a prefix does
+ * not exist the rest is attached lexically; a dangling link is followed.
  */
 function walkReal(
   raw: string,
@@ -278,8 +192,7 @@ function walkReal(
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i]!;
     if (seg === "..") {
-      // `current` is already real while it exists, so this is the parent of
-      // the real directory, which is what the kernel's `..` lookup returns.
+      // `current` is real, so this is the kernel's `..`.
       current = dirname(current);
       continue;
     }
@@ -313,14 +226,8 @@ function walkReal(
 }
 
 /**
- * The real path of a guard-relevant directory, resolved once per distinct
- * spelling.
- *
- * `realResolve` walks the tree and can lstat several levels, on every guarded
- * call, for a value that does not change. Cached only once the directory
- * exists: before that, `realResolve` re-attaches a not-yet-created tail and
- * the answer can still change when `start.ts` creates the workspace, so
- * caching would pin a pre-creation guess for the life of the process.
+ * Real paths of guard-relevant directories, cached only once the directory
+ * exists: before that the answer can change when `start.ts` creates the workspace.
  */
 const realDirCache = new Map<string, string>();
 export function realDir(dir: string, cwd: string, canonical = false): string | null {
@@ -332,16 +239,9 @@ export function realDir(dir: string, cwd: string, canonical = false): string | n
   return real;
 }
 
-/** Split a command into path-ish tokens: shell operators and whitespace are
- *  separators, and quoting is stripped rather than honoured (a quoted glob is
- *  still a glob here: when the shell expands it is not modelled).
- *
- *  Backslash is a quoting operator too: `\` quotes the single character that
- *  follows it, so `cat mem\ory/priv\ate/x.md` opens the file those names
- *  spell, while `mem\ory` holds neither name at a word border for
- *  MEMORY_SEGMENT (private-memory-reach.ts). It is stripped alongside the
- *  quotes so the rules run on the word the shell will build rather than the
- *  one the caller typed. */
+/** Split a command into path-ish tokens: operators and whitespace separate, and
+ *  quotes and backslashes are stripped so the rules run on the word the shell
+ *  builds (`mem\ory/priv\ate`). A quoted glob is still a glob here. */
 export function bashTokens(cmd: string): string[] {
   return cmd
     .split(/[\s;|&()<>]+/)
@@ -349,17 +249,10 @@ export function bashTokens(cmd: string): string[] {
     .filter((t) => t.length > 0);
 }
 
-/**
- * The file tools that write one named path. Every guard asks this one set, so
- * a write tool added here is barred everywhere at once, never in one guard and
- * missed in another.
- */
+/** The file tools that write one named path; every guard asks this one set. */
 export const FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
-/**
- * The path a file-tool call names: `notebook_path` for NotebookEdit,
- * `file_path` otherwise. Returned as given; the caller checks it is a string.
- */
+/** `notebook_path` for NotebookEdit, `file_path` otherwise; the caller checks it is a string. */
 export function filePathOf(toolName: string, input: Record<string, unknown>): unknown {
   return toolName === "NotebookEdit" ? input.notebook_path : input.file_path;
 }

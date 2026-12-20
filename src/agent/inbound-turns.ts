@@ -31,12 +31,7 @@ import { isSilentReply } from "./text-utils.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
 
-/**
- * Per-turn reminder appended to summoned-group prompts. The reply-routing
- * inversion (text → private DM, group → explicit tool call) is the part the
- * model must not get wrong, and pending notes only fire once, so this rides
- * along with every summoned message.
- */
+/** Per-turn reminder on summoned-group prompts: the inverted reply routing must not go wrong, and notes fire only once. */
 export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boolean } = {}): string {
   const list = targets.map((t) => `"${t}"`).join(", ");
   // Where this turn may save (the memory tools hold it to the same folder):
@@ -196,11 +191,7 @@ export class InboundTurns {
     });
   }
 
-  /**
-   * Process 2+ messages that piled up behind an in-flight turn as a single
-   * follow-up turn. Handles DMs and passive groups; mention-required groups
-   * never reach this path.
-   */
+  /** Run 2+ messages that piled up behind a turn as one follow-up (DMs and passive groups only). */
   async handleBatchedMessages(
     items: InboundItem[],
     steer = false,

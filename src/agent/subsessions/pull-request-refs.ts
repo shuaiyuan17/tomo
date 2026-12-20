@@ -1,18 +1,10 @@
 /**
- * Which GitHub pull requests and GitLab merge requests a task opened ITSELF,
- * read from its own shell calls (its subagents' included): the command must
- * really run `gh pr create` or `glab mr create`, and the link must be in what
- * that call printed. A link in a chat, a report or any other command's output
- * never counts.
- *
- * Biased one way: a missed one is a chip that is not shown, a wrong one puts
- * somebody else's work on the task. So anything ambiguous gives nothing, and
- * what is taken here is checked once more against the pull request's creation
- * time (pull-request-watch.ts). Whether the create command really ran cannot
- * be read from the text: where another command of the call could have printed
- * the link, it is `unsure`, and not shown until that check has passed.
- *
- * Pure: strings in, links out.
+ * Which GitHub PRs and GitLab MRs a task opened itself: its own shell call
+ * (subagents' included) must run `gh pr create` or `glab mr create` and print
+ * the link; a link anywhere else never counts. Biased to miss rather than
+ * misattribute: anything ambiguous gives nothing, and results are checked
+ * against creation time (pull-request-watch.ts), with `unsure` ones (another
+ * command could have printed it) hidden until then. Pure.
  */
 import { OPENED_PULL_REQUESTS_KEEP, type SubsessionRecord } from "./types.js";
 
@@ -33,11 +25,7 @@ const NAME = /^(?!\.{1,2}$)[A-Za-z0-9_.][A-Za-z0-9_.-]{0,254}$/;
 /** GraphQL's Int, which both APIs take the number as (or compare it with). */
 const MAX_NUMBER = 2_147_483_647;
 
-/**
- * A pull or merge request's link, whole, or undefined. Only the request's own
- * page: https, a plain host (no port, no login), no query, no fragment, and
- * nothing after the number.
- */
+/** A pull or merge request's own page link (https, plain host, no query or fragment, nothing after the number), or undefined. */
 export function parsePullRequestUrl(text: string): PullRequestRef | undefined {
   if (text.length > 1000) return undefined;
   const [, rawHost, path, kind, digits] = /^https:\/\/([^/?#@:\\\s]+)\/([^?#\\\s%]+?)\/(pull|-\/merge_requests)\/([1-9]\d{0,9})$/.exec(text) ?? [];
@@ -67,11 +55,9 @@ type Words = string[];
 const READS_FILE = "\0<";
 
 /**
- * The simple commands a shell line runs, those inside `$(…)`, backticks,
- * `<(…)` and subshells included. Not a shell: quotes, comments, heredoc
- * bodies and redirections are told apart from commands, and that is all.
- * What it cannot see (a script, `eval`, `bash -c`, an alias, a variable
- * holding the command's name) is missed on purpose.
+ * The simple commands a shell line runs, substitutions and subshells
+ * included. Not a shell: only quotes, comments, heredocs and redirections are
+ * told apart; scripts, `eval`, `bash -c`, aliases are missed on purpose.
  */
 function simpleCommands(source: string): Words[] {
   const out: Words[] = [];
@@ -264,10 +250,9 @@ function outputText(content: unknown): string {
 }
 
 /**
- * The pull requests one finished shell call opened. A failed call counts too
- * (`gh pr create && npm test` with a red test), but what gh says about a
- * branch that already had one is not a link this call made. More links than
- * create commands: there is no telling which are its own, so none.
+ * The PRs one finished shell call opened (a failed call counts). gh's note
+ * about an existing PR is not a link this call made; more links than create
+ * commands means none.
  */
 export function openedPullRequests(command: string, output: unknown): OpenedPullRequest[] {
   // Cheap first: this runs on every shell call of every task.
@@ -317,11 +302,7 @@ export function addOpenedPullRequests(record: SubsessionRecord, refs: readonly O
   if (added.length) record.openedPullRequests = [...kept, ...added].slice(-OPENED_PULL_REQUESTS_KEEP);
 }
 
-/**
- * Every pull request a task opened, oldest first: those read from its shell
- * calls, and a cloud task's own (`open_pr` runs here and keeps them on its
- * repository). `at` is set only where the creation time is still to be checked.
- */
+/** Every PR a task opened, oldest first, shell-read and a cloud task's `open_pr` ones; `at` only where creation time is unchecked. */
 export function pullRequestsOf(record: Pick<SubsessionRecord, "openedPullRequests" | "remote">): Array<OpenedPullRequest & { at?: number }> {
   const byKey = new Map<string, OpenedPullRequest & { at?: number }>();
   const entries: Array<{ url: string; at?: number; unsure?: true }> = [...(record.remote?.repo?.pullRequests ?? []).map((p) => ({ url: p.url })), ...(record.openedPullRequests ?? [])];

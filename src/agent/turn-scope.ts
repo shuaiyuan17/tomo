@@ -55,12 +55,7 @@ export class TurnScope {
     return this.lastAudiences.get(key);
   }
 
-  /**
-   * Run a user turn with its web request id and audience registered for the
-   * duration of `run`. Registered per turn, not per session: turns overlap
-   * under steering, and a per-key slot would let the second cleanup unscope
-   * the first.
-   */
+  /** Run a user turn with its web request id and audience registered, per turn (turns overlap under steering). */
   async withUserTurn<T>(
     req: Pick<UserTurnRequest, "key" | "audiences" | "origins" | "ownerMessages" | "senders" | "webRequestId">,
     run: () => Promise<T>,
@@ -94,12 +89,7 @@ export class TurnScope {
     return note ? `${note}\n` : "";
   }
 
-  /**
-   * Undo noteAudienceSwitch for a turn that never ran (its steer was
-   * declined or shared prompt was unavailable), so the turn it is queued as
-   * gets the note instead. Only when no other turn has moved the session's
-   * last audience since.
-   */
+  /** Undo noteAudienceSwitch for a turn that never ran, so its requeued turn gets the note, unless another turn moved it since. */
   forgetAudienceSwitch(key: string, audiences: string[], before: string | undefined): void {
     if (!isDmSessionKey(key) || this.lastAudiences.get(key) !== audiences[audiences.length - 1]) return;
     if (before === undefined) this.lastAudiences.delete(key);
@@ -160,11 +150,7 @@ export class TurnScope {
     return this.subagentAudiences.ownToolRefusal(sessionKey, callId);
   }
 
-  /**
-   * Who sent the turn live on this session, when exactly one person did and the
-   * turn is the session's own audience's (TurnAudienceRegistry.soleSender).
-   * What an MCP server with `passSender` is told on each call; resolved per call.
-   */
+  /** The turn's sole sender when it is the session's own audience (soleSender), told to `passSender` servers per call. */
   soleSender(sessionKey: string, callId: string | undefined): TurnSender | undefined {
     // Only a call the session's own thread made: a subagent may have been started by another turn, another sender.
     const own = this.mainThreadCalls.get(sessionKey);
@@ -181,24 +167,14 @@ export class TurnScope {
     this.mainThreadCalls.set(sessionKey, own);
   }
 
-  /**
-   * The memory job the turn in flight on this session runs (`pass:<day>`,
-   * `upkeep:<week>`), for the write ledger's origin; undefined for any other
-   * turn, while an inbound turn runs beside it, and while the session has
-   * background work running.
-   */
+  /** The memory job the turn runs, for the write ledger; undefined beside an inbound turn or background work. */
   memoryOriginFor(sessionKey: string, hasBackgroundWork: boolean): string | undefined {
     const origin = this.turnAudiences.memoryRunOrigin(sessionKey);
     if (origin === undefined || hasBackgroundWork) return undefined;
     return origin;
   }
 
-  /**
-   * The chat the turn in flight on this session came in on, for a request that
-   * must be answered where the owner is typing (`request_credential`). Null
-   * for a cron, heartbeat or other background turn, and for a batch or
-   * concurrent turns spanning more than one chat.
-   */
+  /** The chat the turn in flight came in on (for `request_credential`); null for background turns and multi-chat batches. */
   turnOrigin(sessionKey: string): TurnOrigin | null {
     return this.turnAudiences.turnOrigin(sessionKey) ?? null;
   }

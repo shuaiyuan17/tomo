@@ -1,9 +1,7 @@
 /**
- * What the harness itself says about a task (a pause, a failure, input it
- * could not take) or about the task list as a whole: a pinned note on the
- * owning session with a wake, and straight to that scope's chat only when the
- * note cannot be saved. A group's task is told to that group, never to the
- * owner's DM. Its own state is the counter that labels a task's notices.
+ * What the harness says about a task or the task list: a pinned note on the
+ * owning session with a wake, straight to the scope's chat only when the note
+ * cannot be saved; a group's task never goes to the owner's DM.
  */
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
@@ -33,12 +31,7 @@ export class TaskNotices {
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
-  /**
-   * A finished task could not answer what it was sent (stopped, or its
-   * turns kept failing). The messages stay on the task, held for the
-   * owner's next message to it; the owning session gets a copy in a note
-   * and is woken, so it can tell the owner or answer them itself.
-   */
+  /** A finished task could not answer what it was sent: the messages stay held for the owner, and the owning session gets a copy. */
   handOverUnanswered(record: SubsessionRecord, texts: string[]): void {
     const notice = ownerT("subsessions")("finishedUnanswered", { id: record.id, title: record.title });
     const cause: NoticeCause = { kind: "finished_unanswered", reason: "it is finished and could not answer what it was sent (it was stopped, or its turns kept failing)", finished: true,
@@ -56,11 +49,7 @@ export class TaskNotices {
     this.tellDirect(record, notice);
   }
 
-  /**
-   * A task that failed may still hold what the owner said to it and it never
-   * answered: the notice hands that back (the record, and those inputs with
-   * it, is forgotten 30 days on).
-   */
+  /** A failed task's notice hands back what the owner said that it never answered (the record goes in 30 days). */
   reportFailure(record: SubsessionRecord, notice: OwnerText, cause: NoticeCause): void {
     const unanswered = record.pendingInput.filter(isOwnerInput);
     if (unanswered.length === 0) {
@@ -72,11 +61,7 @@ export class TaskNotices {
     this.handBack(record);
   }
 
-  /**
-   * The owner's unanswered input, in full, to the owning session as a pinned
-   * note: the one copy that outlives the record. Marked on the record once the
-   * note is on disk; until then the sweep keeps the record and tries again.
-   */
+  /** The owner's unanswered input in full as a pinned note (the copy that outlives the record); marked once on disk, else retried by the sweep. */
   handBack(record: SubsessionRecord): boolean {
     const unanswered = record.pendingInput.filter(isOwnerInput);
     const note = formatTomoEvent("subsession-handback", neutralizeTomoEventTags([
@@ -117,12 +102,9 @@ export class TaskNotices {
   }
 
   /**
-   * The notice as a pinned `subsession-message` note on `key` (never dropped
-   * by the note cap, kept across a restart, which wakes for it again), and a
-   * merged silent wake there. Named by the task and the notice's words: the
-   * same notice while the first is still unread adds nothing. False when it
-   * could not be saved (or nothing would wake for it): the caller sends it
-   * straight to the chat instead.
+   * The notice as a pinned `subsession-message` note on `key` plus a merged
+   * wake; the same unread notice adds nothing. False when unsaved (or nothing
+   * would wake): the caller sends it straight to the chat.
    */
   private noticeToMain(key: string, notice: OwnerText, cause: NoticeCause, record?: SubsessionRecord): boolean {
     if (!this.deps.messageWake) return false;
@@ -157,13 +139,9 @@ export class TaskNotices {
   }
 
   /**
-   * A notice about sub-sessions as a whole (no task): to the owner's main
-   * session, like a task's notice. Straight to the owner's DM when the
-   * session registry cannot be read (the main session cannot load its own
-   * conversation then either), when the owner's session is not known, or
-   * when the note cannot be saved.
-   * `sent`: called once the notice has gone out or its note is on disk (not
-   * when it could not be sent, or failed).
+   * A notice about tasks as a whole, to the owner's main session; straight to
+   * their DM when the registry is unreadable, the session unknown, or the note
+   * unsaved. `sent`: once it went out or is on disk.
    */
   noticeOwner(text: OwnerText, sent?: () => void): void {
     let ownerKey: string | undefined;
@@ -178,12 +156,7 @@ export class TaskNotices {
     });
   }
 
-  /**
-   * Why a task that has finished a turn is failed for having no
-   * conversation, and the owner's notice: `reason` and failedNoSession,
-   * except for a conversation on OpenCode while the switch is off, which
-   * says so.
-   */
+  /** Why a task with a completed turn is failed for having no conversation, and the notice (an OpenCode one while off says so). */
   noConversation(record: SubsessionRecord, reason: string): { reason: string; notice: OwnerText } {
     let off: boolean;
     try { off = this.deps.opencode?.strandedWhileOff(record.sessionKey) === true; } catch { off = false; }

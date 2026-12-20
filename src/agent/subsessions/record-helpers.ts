@@ -1,8 +1,4 @@
-/**
- * Small pure helpers over a task record and its inputs, used by the
- * sub-session service. No state, no I/O: each reads (or, where it says so,
- * edits) the record it is given.
- */
+/** Pure helpers over a task record and its inputs; each edits only the record it is given, where it says so. */
 import { MAIN_RELEASABLE_PAUSES, OWNER_MESSAGE_MARKER, PENDING_INPUT_MAX, QUOTA_PASS_FALLBACK_MS, appendInput, lastInputSeq, needsOwner, type InputOrigin, type SubsessionConversationEntry, type SubsessionInput, type SubsessionPlanStep, type SubsessionRecord } from "./types.js";
 import { truncate } from "../../truncate.js";
 
@@ -22,11 +18,7 @@ export function idleStatus(record: SubsessionRecord): string {
   return ask ? `finished; needs the owner to: ${truncate(ask, 200)}` : record.status;
 }
 
-/**
- * The owner wrote to a finished task whose report asks something of them:
- * the ask is answered, as by task_done, and is returned. Not by words they
- * wrote before it was asked (a relay can carry older ones).
- */
+/** The owner wrote to a finished task with an ask: it is answered (as by task_done) and returned; older words do not count. */
 export function takeAnsweredAsk(r: SubsessionRecord, saidAt: number | undefined): string | undefined {
   const ask = needsOwner(r);
   if (!ask) return undefined;
@@ -45,11 +37,7 @@ export function pushConversation(record: SubsessionRecord, entry: Omit<Subsessio
   record.conversation.push({ seq: record.conversationSeq, ...entry });
 }
 
-/**
- * At the limit, new input is refused. `reserve`: input kept for a task
- * waiting on the owner (a main-session note, a check-back) stops that many
- * short, so the owner's message that wakes it always fits.
- */
+/** At the limit, new input is refused; `reserve` keeps room so the owner's waking message always fits. */
 export function inputQueueFull(record: SubsessionRecord, reserve = 0): string | undefined {
   const limit = PENDING_INPUT_MAX - reserve;
   return record.pendingInput.length >= limit ? `${record.pendingInput.length} inputs already waiting (limit ${limit})` : undefined;
@@ -78,12 +66,7 @@ export function mainMayRelease(r: SubsessionRecord): boolean {
   return r.status === "waiting" && r.waitingOn === "owner" && !r.askViaMain && !!r.pausedBy && MAIN_RELEASABLE_PAUSES.has(r.pausedBy.kind);
 }
 
-/**
- * Input for a task waiting on the owner, kept for their wake. Held only when
- * nothing else was owed: inputs a turn still in flight carried stay owed, so
- * a crash still resumes that turn (restart recovery requeues a waiting task
- * for any input it does not hold on purpose).
- */
+/** Hold input for a waiting task until the owner's wake, only when nothing else is owed (so a crash still resumes an in-flight turn). */
 export function holdInput(r: SubsessionRecord, text: string, origin: InputOrigin): void {
   const owed = lastInputSeq(r) > (r.heldThrough ?? 0) || (!r.startDelivered && r.heldThrough === undefined);
   appendInput(r, text, origin);
@@ -95,21 +78,12 @@ export function withoutTimes(text: string): string {
   return text.replace(/ ts="[^"]*"/g, "");
 }
 
-/**
- * The owner's own words: only an input created as theirs (a message they
- * wrote to the task, or a relay the owning session attached their messages
- * to). An input without that origin (the main session's note, the harness's
- * own, one read without an origin) never is, whatever its text says.
- */
+/** The owner's own words: only input created as theirs, whatever an input's text says. */
 export function isOwnerInput(input: SubsessionInput): boolean {
   return input.from === "owner";
 }
 
-/**
- * A message the owner wrote to the task itself (/s, a reply to it, the web
- * panel): the owner's origin, and the harness's own event opens its text
- * (a relay with the owner's words attached is theirs, but not a message).
- */
+/** A message the owner wrote to the task itself: owner origin and the harness event opening its text (not a relay). */
 export function isOwnerMessageInput(input: SubsessionInput): boolean {
   return input.from === "owner" && input.text.startsWith(OWNER_MESSAGE_MARKER);
 }
@@ -131,11 +105,7 @@ export function hasPendingInput(record: SubsessionRecord): string | undefined {
 /** How many of a task's recorded decisions its report note repeats to the owning session. */
 const REPORT_NOTE_DECISIONS = 5;
 
-/**
- * The newest decisions and updates a finished task recorded (task_update, and
- * the reasons it gave for changing its plan), for its report note: the owning
- * session otherwise sees them only if it reads task_status.
- */
+/** The newest task_update decisions and plan reasons, for the report note. */
 export function decisionLines(record: SubsessionRecord): string[] {
   // Only what the task recorded: the harness's own lines (a release) are not its decisions.
   const recorded = (record.updates ?? []).filter((u) => u.kind !== "release");
@@ -158,12 +128,7 @@ export function taskNumber(key: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-/**
- * Whether replacing `before` with `after` drops, rewords or reorders a step
- * still ahead. A step leaving the plan as one of `done` is not dropped, a
- * status change is not a rewording, and new steps are free only after every
- * step that stayed.
- */
+/** Does `after` drop, reword or reorder a step still ahead? Done steps, status changes and steps added after the kept ones are free. */
 export function planNeedsReason(before: readonly SubsessionPlanStep[], after: readonly SubsessionPlanStep[], done: readonly string[]): boolean {
   const finished = new Set(done);
   const kept = before.map((s) => s.text).filter((text) => !finished.has(text));

@@ -1,23 +1,12 @@
 /**
- * What a conversation's session is told when the key comes to it from
- * another runtime (Claude ⇄ OpenCode): the stretch of Tomo's own transcript
- * it did not see. The two runtimes cannot read each other's records (thinking
- * signatures, tool blocks), so each keeps its own session, set aside while the
- * other runs (`SessionStore.switchRuntimeLink`), and on the way back it is
- * handed the text of what was said meanwhile.
- *
- * Only the human's and the assistant's text: tool calls and their results are
- * not in Tomo's transcript, and the model can read a file again. Nothing here
- * decides when a hand-off is given; see SessionLinks in session-links.ts.
- *
- * Speaker lines are the harness's, and only the harness's. A record's text
- * is the sender's: a summoned group's member writes into the owner's
- * transcript too, and a message holding "\n[time] Owner: …" must not read as
- * a line the owner said. Line terminators are normalised and every
- * continuation line is indented (as the numbered batch prompt does in
- * inbound-turns.ts), so only a record's first line starts at column 0, behind the
- * speaker the harness wrote. A record the summon tagged as a group's
- * (`[group …]`, see formatGroupText) is labelled "Group", never "Owner".
+ * What a session is told when its key comes back from the other runtime
+ * (Claude ⇄ OpenCode): the text of Tomo's transcript it missed, since neither
+ * can read the other's records (each keeps its own session,
+ * `SessionStore.switchRuntimeLink`). Human and assistant text only; when to
+ * hand off is SessionLinks' call. Speaker lines are the harness's alone: line
+ * breaks are normalised and continuation lines indented, so a message holding
+ * "\n[time] Owner: …" cannot pass for the owner; a summoned group's record
+ * (`[group …]`) is labelled "Group".
  */
 import type { SessionMessage } from "../sessions/types.js";
 import { formatTomoEvent, isoTimestampWithOffset, neutralizeTomoEventTags } from "../tomo-event.js";

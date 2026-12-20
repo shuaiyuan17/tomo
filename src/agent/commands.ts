@@ -93,19 +93,10 @@ export interface ChatCommandDeps {
   refreshPolicies: () => void;
 }
 
-/**
- * Handles slash commands typed in chat (/new, /model, /status, /pet,
- * /cost, /usage, /restore, /login, /mcp, /pause, /resume, /rewind, /tasks,
- * /todo, /summon, /dismiss).
- * Wired to Channel.onCommand by the Agent.
- */
+/** Handles slash commands typed in chat, wired to Channel.onCommand. */
 export class ChatCommandHandler {
   private restoringConfig = false;
-  /**
-   * Tomo is stopping. A /login let go of by its channel (command-handoff.ts)
-   * can still finish its verification afterwards; it must not then restart a
-   * Tomo that was stopped.
-   */
+  /** Tomo is stopping: a /login let go of by its channel must not then restart it. */
   private stopped = false;
   private readonly claudeLogin = new ClaudeLoginManager();
 
@@ -136,12 +127,8 @@ export class ChatCommandHandler {
       return;
     }
 
-    // In a group, only the owner's commands count. Anyone else's is not run
-    // and gets no reply, not even a refusal: a group can hold another
-    // person's bot (their own /summon, /pause or /new is meant for it), and
-    // a "⚠️ Only the owner…" answer to each of those is noise. The command
-    // never reaches the model either: channels hand commands only to this
-    // handler. Fails closed: with no owner configured, no group command runs.
+    // In a group only the owner's commands count; anyone else's gets no reply
+    // at all (it may be meant for another bot there). Fails closed with no owner.
     if (isGroupSessionKey(`${channel.name}:${chatId}`) && !this.isOwner(channel, senderId)) {
       log.info({ channel: channel.name, chat: redactChatIdForLog(chatId), command }, "Group command ignored (sender is not the owner)");
       return;
@@ -403,14 +390,11 @@ export class ChatCommandHandler {
   }
 
   /**
-   * /tasks (alias /task): the Tasks panel's list for this chat's own session,
-   * answered by the harness with no model call. A DM sees its own session. A
-   * group sees only its own session, never a DM's or another group's task
-   * text, except when it is summoned into the owner's session and the sender
-   * is the owner: the owner's list then goes to the owner's private DM, and
-   * the group sees only "Sent to your DM." (see groupScope). The owner's list
-   * starts with the sub-sessions that are working or wait on them. `/tasks
-   * all` lists every task that ended today instead of the last few.
+   * /tasks (alias /task), answered by the harness: the chat's own session's
+   * list. A group never sees another session's tasks, except summoned with the
+   * owner as sender, when the owner's list goes to their DM (groupScope). The
+   * owner's list starts with tasks working or waiting on them; `all` lists
+   * everything that ended today.
    */
   private async handleTasksCommand(channel: Channel, chatId: string, resolvedKey: string, args: string | undefined, senderId?: string): Promise<void> {
     const t = ownerT("commands");
@@ -441,12 +425,7 @@ export class ChatCommandHandler {
     await this.reply(channel, chatId, text);
   }
 
-  /**
-   * /todo: the todo list for this chat's scope, answered by the harness with
-   * no model call. Routed as /tasks: a DM sees the owner's scope (every item),
-   * a group only its own items, and a group summoned into the owner's session
-   * with the owner as sender gets the owner's scope, replied in the owner's DM.
-   */
+  /** /todo, answered by the harness: scoped and routed as /tasks (groupScope). */
   private async handleTodoCommand(channel: Channel, chatId: string, resolvedKey: string, args: string | undefined, senderId?: string): Promise<void> {
     const parsed = parseTodoArgs(args);
     if (!parsed) {
@@ -472,11 +451,9 @@ export class ChatCommandHandler {
   }
 
   /**
-   * The scope a group chat's /tasks or /todo works on: the group's own key, or,
-   * when the group is summoned into the owner's session and the sender is the
-   * owner, the owner's `dm:` key with `ownerDm` set: that answer must never be
-   * posted in the group, so it goes through `replyViaOwnerDm`. Undefined
-   * outside a group chat.
+   * The scope of a group's /tasks or /todo: its own key, or, summoned with the
+   * owner as sender, the owner's `dm:` key with `ownerDm` set (the answer goes
+   * via `replyViaOwnerDm`, never the group). Undefined outside a group.
    */
   private groupScope(channel: Channel, chatId: string, senderId?: string): { key: string; ownerDm?: OwnerConfig } | undefined {
     const groupKey = `${channel.name}:${chatId}`;
@@ -500,10 +477,9 @@ export class ChatCommandHandler {
   }
 
   /**
-   * /summon pulls the owner's main dm: session into a group: subsequent group
-   * messages run on the dm session (full personal context) while turn output
-   * still goes to the owner's private DM. Group-facing replies require an
-   * explicit send_message direct tool call to the raw group session key.
+   * /summon pulls the owner's dm: session into a group: group messages run on
+   * it (full context) while turn output goes to the owner's DM; replies to the
+   * group need an explicit send_message to the group key.
    */
   private async handleSummonCommand(
     channel: Channel,
@@ -556,10 +532,8 @@ export class ChatCommandHandler {
       return;
     }
 
-    // Without `runtimes.opencode.groups`, a session on OpenCode serves the
-    // owner's own turns only: a group's turn would be refused there
-    // (LiveSessionManager.refuseForeignTurn), so the summon is refused here,
-    // where the owner can do something about it.
+    // Without `runtimes.opencode.groups` an OpenCode session would refuse a
+    // group's turn, so the summon is refused here, where the owner can act.
     if (this.deps.providerModels?.servesSummons?.() !== true && this.deps.providerModels?.sessionOn(dmSessionKeyForIdentity(identity.name))) {
       log.info({ channel: channel.name, chatId, identity: identity.name }, "/summon refused (the owner's conversation runs on OpenCode)");
       await this.reply(channel, chatId, t("summon.otherRuntime"));
@@ -594,10 +568,9 @@ export class ChatCommandHandler {
   }
 
   /**
-   * /pause drops all of a group's inbound messages at receipt (nothing reaches
-   * the agent, its context or the transcript) until /resume. Group-only and,
-   * like every group command, the owner's alone. Slash commands keep flowing
-   * while paused, which is how /resume gets through.
+   * /pause drops a group's inbound messages at receipt (nothing reaches the
+   * agent or transcript) until /resume; group-only, owner-only. Commands still
+   * flow, which is how /resume gets through.
    */
   private async handlePauseCommand(
     channel: Channel,

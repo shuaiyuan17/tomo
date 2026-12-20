@@ -50,17 +50,11 @@ export class SessionSkills {
   }
 
   /**
-   * Before a turn, holding the session (never during one): when the skills
-   * folder changed since this session last loaded it, ask the SDK to reload
-   * its skills, so a skill added or edited is there from the next message
-   * without a new session. Skipped on a session's first turn (its CLI may
-   * still be starting; the change is caught on the next one). An unreadable
-   * folder is no reason to reload. The new state counts as loaded only once
-   * the SDK confirms it (or cannot reload at all): a reload that failed is
-   * tried again before the next turn, never in a loop. A reload that does not
-   * answer within SKILLS_RELOAD_WAIT_MS is left to finish and the turn goes
-   * ahead (a hung SDK call must not hold the conversation); no second one
-   * starts while it is out. Never throws.
+   * Before a turn: if the skills folder changed since this session loaded it,
+   * ask the SDK to reload skills. Skipped on the first turn; an unreadable
+   * folder is no reason. Counts as loaded only once confirmed, so a failure
+   * retries next turn; one slower than SKILLS_RELOAD_WAIT_MS is left running
+   * (no second starts). Never throws.
    */
   async preTurn(key: string, session: RuntimeSession): Promise<void> {
     try {

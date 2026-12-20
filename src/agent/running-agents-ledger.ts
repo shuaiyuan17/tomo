@@ -9,37 +9,20 @@ import type { WatchTask } from "../watch/protocol.js";
 import { asPreToolUseHook } from "./claude-tool-call.js";
 
 /**
- * Subagents and background commands that were running when the daemon went
- * away, kept on disk so the next start can tell each session what was cut off.
+ * Subagents and background commands running when the daemon went away, kept
+ * on disk so the next start can tell each session what was cut off. Written
+ * continuously (a crash runs no shutdown code): every session's live set is
+ * mirrored on each change, atomically, progress-only changes throttled. At
+ * start the previous run's `running` moves to `interrupted` at once; each is
+ * told once, then acknowledged. Frozen before shutdown closes sessions, so
+ * teardown does not read as "finished".
  *
- * Written continuously: a crash, SIGKILL or power loss runs no shutdown code,
- * so a list written only on the way down would cover just the graceful
- * restart. Every session's live set is mirrored on each start and end (the
- * `tasks` events the web Tasks panel reads: replace semantics, so a task that
- * ended normally, was stopped, or finished with its turn simply drops out).
- * Each change is an atomic write (tmp + rename); progress-only changes are
- * written at most every `activityWriteMs`.
- *
- * On start, whatever the previous run left under `running` moves to
- * `interrupted` (persisted at once, so a task of this run can never be mistaken
- * for one of the last). The daemon tells each session about its entries and
- * then acknowledges them: one notice per interruption, not one per restart.
- *
- * On shutdown the ledger is frozen before sessions are closed: tearing a
- * session down empties its task set, and that must not read as "finished".
- *
- * Resume cap (`autoResume` on). The startup notice tells the session to resume
- * its resumable subagents, and nothing else keeps track of offers: the one
- * gate is `gateResume`, called by a PreToolUse hook on every SendMessage. A
- * resumable agent found interrupted gets an entry in `resumes`; a SendMessage
- * to it while it is not running counts one more resume, written to disk
- * before the call is allowed (a failed write denies it). Past
- * MAX_AUTO_RESUMES the call is denied, whichever turn makes it, so a subagent
- * that itself brings the daemon down (`tomo restart`, a deploy, exhausting
- * the machine) cannot be revived on every start. An agent that disappears
- * without completing while the daemon runs (its CLI died, the session was
- * closed) is gated the same way. The entry is dropped only when the agent
- * completes.
+ * Resume cap (`autoResume`): `gateResume`, from a PreToolUse hook on every
+ * SendMessage, counts each resume of a resumable interrupted agent on disk
+ * before allowing it (a failed write denies), and denies past
+ * MAX_AUTO_RESUMES, so an agent that brings the daemon down is not revived
+ * every start. An agent vanishing mid-run is gated likewise; the entry goes
+ * only when the agent completes.
  */
 
 export type InterruptedKind = "agent" | "command";
@@ -192,14 +175,9 @@ export class RunningAgentsLedger {
   }
 
   /**
-   * The harness is about to close this session on purpose (a forced
-   * compaction): what it is running now is cut off exactly as by a restart.
-   * Its running entries move to `interrupted` (the same record a restart
-   * leaves, told to the session and resumed through the same notice and
-   * SendMessage gate) and, with `autoResume`, each resumable one gets a
-   * resume entry. Written before the caller closes anything; returns the
-   * records moved, or null when the write failed (the caller must not close
-   * the session then: the agents would be lost without a record).
+   * A forced compaction is about to close this session: its running entries
+   * move to `interrupted` as on a restart (resume entries with `autoResume`),
+   * written first. Null when the write failed: the caller must not close then.
    */
   markSessionInterrupted(sessionKey: string): RunningTaskRecord[] | null {
     if (this.frozen) return [];

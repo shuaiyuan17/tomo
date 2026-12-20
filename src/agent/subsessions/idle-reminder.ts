@@ -14,12 +14,7 @@ import type { SubsessionServiceDeps } from "./service-types.js";
 import type { SubsessionStore } from "./store.js";
 import { TERMINAL_STATUSES, type SubsessionRecord } from "./types.js";
 
-/**
- * How long a task's prompt cache lasts after its last turn. The idle
- * reminder (`subsessions.idleCompact`) is given only inside it: past it, a
- * compact reads the whole conversation at the full price, like the turn it
- * would save.
- */
+/** How long a task's prompt cache lasts after its last turn; past it a compact costs as much as it saves, so no reminder. */
 export const PROMPT_CACHE_TTL_MS = 60 * 60_000;
 /** A task whose idle reminder is due but could not be given yet (it was busy) is looked at again this soon. */
 const IDLE_RECHECK_MS = 60_000;
@@ -72,12 +67,7 @@ export class IdleReminder {
     return { ...DEFAULT_IDLE_COMPACT, ...this.deps.config().idleCompact };
   }
 
-  /**
-   * When the task's idle reminder is due (ms epoch), or undefined when it
-   * gets none for this stretch: told already, compacted since its last turn,
-   * too small (or its size not known), or a cloud or ended task. Whether it
-   * is running is asked when it is due (`isIdle`).
-   */
+  /** When the reminder is due, or undefined (told, compacted, too small or unknown, cloud or ended). Idleness is asked when due. */
   private dueAt(record: SubsessionRecord, cfg: IdleCompactConfig): number | undefined {
     if (!this.host.harnessCompact(record) || TERMINAL_STATUSES.has(record.status)) return undefined;
     const turnAt = record.lastTurnAt;
@@ -88,13 +78,10 @@ export class IdleReminder {
   }
 
   /**
-   * The idle reminder's one pass: every task whose reminder is due and whose
-   * prompt cache is still warm (less than PROMPT_CACHE_TTL_MS since its last
-   * turn: after a restart, nothing is said about stretches already past it),
-   * and that is idle now, gets one note on its owning session. Unread
-   * reminders that no longer hold (the task ran, was compacted, or its cache
-   * expired) are taken back. Then the timer is armed for the next one due.
-   * The timer and the service's five-minute recheck call it.
+   * One pass: every idle task whose reminder is due while its cache is still
+   * warm gets one note on its owning session; stale unread reminders are
+   * taken back; the timer is re-armed. Run by the timer and the service's
+   * five-minute recheck.
    */
   check(): void {
     if (!this.host.ready()) return;
@@ -113,11 +100,7 @@ export class IdleReminder {
     this.arm();
   }
 
-  /**
-   * Arms the timer for the earliest reminder still ahead. A task that was
-   * busy when its reminder came up is looked at again by the five-minute
-   * recheck; a new turn starts its stretch again.
-   */
+  /** Arm the timer for the earliest reminder ahead; a busy task is rechecked every five minutes. */
   arm(): void {
     this.stop();
     if (!this.host.ready()) return;
@@ -194,11 +177,7 @@ export class IdleReminder {
       { name: "check" }), record.id));
   }
 
-  /**
-   * Take back unread idle reminders on `parentKey` that no longer hold: the
-   * task is gone, ran again (another `lastTurnAt`), was compacted since, is
-   * running, or its cache has expired (a compact then saves nothing).
-   */
+  /** Take back unread idle reminders on `parentKey` that no longer hold (task gone, ran, compacted, running, cache expired). */
   withdrawStale(parentKey: string): void {
     const now = this.host.now();
     // Taken back only because it is busy for now, in the same warm stretch:
@@ -225,12 +204,7 @@ export class IdleReminder {
   }
 }
 
-/**
- * A `/compact` ran on the task since its turn that ended at `turnAt`. Never
- * the SDK's own compaction: that one happens in the middle of a turn, so it
- * is part of the turn (whose reading is taken after it), even when the two
- * carry the same millisecond.
- */
+/** A `/compact` ran since the turn that ended at `turnAt`; never the SDK's own, which is part of its turn. */
 function compactedSince(record: SubsessionRecord, turnAt: number): boolean {
   return (record.compactions ?? []).some((c) => c.ok && c.by !== "auto" && c.at >= turnAt);
 }

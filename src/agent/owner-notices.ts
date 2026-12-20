@@ -57,19 +57,10 @@ export class OwnerNotices {
   }
 
   /**
-   * Owner-notice target for a failure kept out of a chat (see
-   * agent/owner-error-notice.ts). `groupKey` names the group a summoned turn
-   * belongs to when it runs on the owner's dm: session.
-   *
-   * - a group: reported to the owner's DM (ownerNoticeTargets), never
-   *   the group; for a summoned group, to the dm: session it ran on;
-   * - an identity's dm: session: reported in that DM: the error was held
-   *   back there, so this is the only visible trace of it;
-   * - a raw private chat (not an identity): reported to the owner, not to
-   *   whoever that chat belongs to.
-   *
-   * Callers attach a target only where the turn's policy suppresses errors;
-   * an error delivered visibly is never reported again.
+   * Owner-notice target for a failure kept out of a chat (owner-error-notice.ts):
+   * a group's (or, via `groupKey`, a summoned group's) goes to the owner, never
+   * the group; an identity's dm: session's goes to that DM; a raw private
+   * chat's to the owner.
    */
   ownerNoticeTarget(sessionKey: string, turnKind: OwnerText, groupKey?: string): OwnerNoticeTarget {
     const t = ownerT("notices");
@@ -100,17 +91,10 @@ export class OwnerNotices {
   }
 
   /**
-   * Where an owner notice goes: resolved strictly through the configured
-   * owner, never through a raw session key. A notice carries a group's
-   * title, key, error text and session id; `sendNotification`'s fallback to
-   * "the first private chat with a session" could hand that to whoever else
-   * has messaged Tomo privately.
-   *
-   * `deliverTo` (a dm: session the turn ran on) must be the owner's session;
-   * any other dm: key (a former identity's) gets no notice.
-   *
-   * Every such chat, best first; empty when there is no owner or no owner DM
-   * on a loaded channel.
+   * Where an owner notice goes, strictly through the configured owner (its
+   * content is the owner's business, unlike `sendNotification`'s fallback),
+   * best first. `deliverTo` must be the owner's own dm: session. Empty with no
+   * owner or no owner DM on a loaded channel.
    */
   private ownerNoticeTargets(deliverTo: string | undefined): Array<{ channel: Channel; chatId: string }> {
     const owner = config.owner;
@@ -148,9 +132,8 @@ export class OwnerNotices {
   }
 
   /**
-   * Deliver an owner notice; false (nothing sent) when no owner target. A
-   * chat that refused it with nothing sent (a revoked token) hands it to the
-   * owner's next one; any other failure may have delivered it, and throws.
+   * Deliver an owner notice; false when there is no owner target. A chat that
+   * refused with nothing sent hands it to the next; any other failure throws.
    */
   async sendOwnerNotice(text: OwnerText, deliverTo: string | undefined): Promise<boolean> {
     const targets = this.ownerNoticeTargets(deliverTo);
@@ -170,11 +153,7 @@ export class OwnerNotices {
     return false;
   }
 
-  /**
-   * Send a notice to the owner's private chat, or, with the doorbell on, to
-   * the app conversation: recorded in the transcript first, then the ping. A
-   * notice that could not be recorded goes to the chat in full.
-   */
+  /** Send a notice to the owner's chat (or the app conversation, with the doorbell): transcript first, then the ping; unrecordable, sent in full. */
   private async deliver(target: { channel: Channel; chatId: string }, text: OwnerText): Promise<void> {
     const routed = this.deps.routeNotice?.(target) ?? target;
     if (routed.channel !== target.channel && this.deps.recordNotice) {
@@ -205,12 +184,7 @@ export class OwnerNotices {
     });
   }
 
-  /**
-   * DM the configured owner (no agent query). Unlike sendNotification it never
-   * falls back to some other private chat, so it is safe for content that is
-   * the owner's business only. Resolves false when nothing was sent (no
-   * owner, or no reachable owner DM).
-   */
+  /** DM the configured owner, no model call; never falls back to another chat. False when nothing was sent. */
   async notifyOwner(text: OwnerText): Promise<boolean> {
     return this.sendOwnerNotice(text, undefined);
   }

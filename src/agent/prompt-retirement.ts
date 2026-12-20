@@ -21,14 +21,7 @@ export const PROMPT_RETIRE_BACKGROUND_WAIT_MS = 2 * 60 * 60 * 1000;
  */
 export const TASK_REPORT_WAIT_MS = 10 * 60 * 1000;
 
-/**
- * Whether the session on `key` compacts inside its live process (SDK
- * auto-compaction is on for it: a group with `lcm.groupCompactStyle = "sdk"`)
- * rather than through tomo's LCM (an on-disk rewrite and a reload). Task
- * sessions compact in-process too (`/compact`), but are not counted here:
- * only the identity sweep asks, and a task's prompt has no identity parts.
- * See PromptRetirement.sweep.
- */
+/** Does `key` compact inside its live process (a group with `lcm.groupCompactStyle = "sdk"`)? Tasks are not counted (no identity parts). */
 function compactsInProcess(key: string): boolean {
   return !isTaskSessionKey(key) && !usesLcmCompact(key);
 }
@@ -74,30 +67,14 @@ export class PromptRetirement {
   }
 
   /**
-   * Detect changes to the prompt's identity parts (SOUL, AGENT, IDENTITY,
-   * harness rules: `buildIdentityPrompt`) and mark the live sessions that
-   * compact in-process prompt-stale (`compactsInProcess`). MEMORY.md and
-   * people-roster edits do not count: a live session is told about those as a
-   * note before its next turn (prompt-context-notes.ts).
-   *
-   * Why only those: the SDK records a conversation's system prompt and every
-   * resume sends that record, whatever prompt it is handed. A compaction
-   * inside a live process (SDK auto-compaction, `/compact`) writes a new
-   * record: the prompt that process was started with (checked on SDK
-   * 0.3.337). So for a session that compacts in-process, closing a stale
-   * process before its compaction is what lets the compaction record the new
-   * text. A session tomo's LCM compacts (on disk, then a reload: a new process
-   * built from the current files) gains nothing from a retirement (the
-   * resume replays the record either way) and would lose its background
-   * work, MCP connections and warm process for it. Those are left alone.
-   *
-   * A task session (`task:`) compacts in-process too, but is left out: its
-   * prompt does not include the identity parts.
-   *
-   * A stale session is not retired on the spot: yanking a busy one out of the
-   * map would orphan its in-flight turn as a steering target. Each is retired at
-   * its own next idle boundary (no turn in flight, no queued/steered work) by
-   * retireWhenIdle, so active conversations finish undisturbed.
+   * Mark prompt-stale the live sessions that compact in-process when the
+   * identity parts change (`buildIdentityPrompt`); memory and roster edits are
+   * told as notes instead. Why only those: an in-process compaction records the
+   * prompt its process started with (SDK 0.3.337), so closing a stale process
+   * first lets it record the new text; an LCM-compacted session gains nothing
+   * and would lose its background work and warm process. Tasks are left out (no
+   * identity parts). Each is retired at its own next idle boundary
+   * (retireWhenIdle), never on the spot: that would orphan an in-flight turn.
    */
   sweep(): void {
     const currentHash = createHash("sha256").update(flattenSystemPrompt(this.deps.buildIdentityPrompt())).digest("hex");
@@ -121,34 +98,17 @@ export class PromptRetirement {
   }
 
   /**
-   * Close a prompt-stale session once it is truly idle: the next message for
-   * its key then starts a process with the new prompt, which the session's
-   * next in-process compaction records. An already-idle
-   * session closes synchronously (its idle boundary is now). Closing a busy
-   * session instead would reject its in-flight turn, and runWithRetry's
-   * reset-and-retry branch would re-run the whole turn, repeating side effects
-   * its first half already performed, so the close waits for true idleness.
-   *
-   * Closed like any session whose conversation goes on (closeToResume): an
-   * SDK id the registry has not stored yet is stored first (a refused write
-   * is logged, and the session closes anyway), and the entry stays, closing,
-   * until the CLI child has exited. Dropping the entry at once and skipping
-   * the store would let the next session resume another conversation than
-   * this one, next to a child still writing.
+   * Close a prompt-stale session once truly idle (synchronously if it already
+   * is): closing a busy one would make runWithRetry re-run its turn and repeat
+   * side effects. Closed via closeToResume: a missing id is stored first and
+   * the entry stays, closing, until the child exits, so the next session
+   * resumes this conversation and not beside a live writer.
    */
   private async retireWhenIdle(key: string, session: RuntimeSession): Promise<void> {
-    // waitForIdle resolves when no turn is in flight, but a queued send()
-    // woken by the same turn-completion can start a new turn before this
-    // continuation runs: re-check so a live conversation is never cut.
-    //
-    // Background tasks count too. A turn that launched a background subagent
-    // ends while the subagent keeps working, and close() kills it mid-run, so
-    // an edit to a prompt file (SOUL.md…) would cut a long agent run off. Wait
-    // for the SDK to report the background set empty, but only up to a cap: a
-    // hung task must not keep a stale prompt alive forever.
-    // The cap starts at the first foreground-idle moment with background work,
-    // not when retirement was scheduled: a long turn must not use it up and
-    // leave a subagent it launched at the very end with no wait at all.
+    // Re-check after waitForIdle: a queued send() can start a turn first.
+    // Background tasks count too (close() kills them), up to a cap that starts
+    // at the first foreground-idle moment, so a hung task cannot keep a stale
+    // prompt forever and a late-launched agent still gets its wait.
     let backgroundDeadline: number | null = null;
     let backgroundCapHit = false;
     // Every exit from a wait re-checks isBusy(): a new turn can start during

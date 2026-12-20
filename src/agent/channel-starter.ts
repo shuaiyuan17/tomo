@@ -1,17 +1,9 @@
 /**
- * Starts the channels so that one that cannot start does not take the others
- * down.
- *
- * - A setup problem we recognise (imsg missing, no Full Disk Access, a
- *   Telegram token Telegram does not accept) is reported as down with a reason
- *   and a fix, torn down, and left out until the next start: fixing it takes
- *   the person, and a restart.
- * - A passing failure the channel retries by itself (it rejects with
- *   {@link ChannelStartRetrying}: Telegram unreachable) is reported as down,
- *   kept, and reported up when it recovers.
- * - Anything else (a failure nobody recognised, a bug) fails the start: the
- *   channel's state is unknown, a clean process is the safe retry, and the
- *   LaunchAgent paces it. So does a start where no channel came up at all.
+ * Starts the channels so one that cannot start does not take the others down.
+ * A recognised setup problem (no imsg, no Full Disk Access, a rejected token):
+ * reported with a fix and left out until restart. A passing failure the
+ * channel retries ({@link ChannelStartRetrying}): reported down, kept. Anything
+ * else, or no channel up at all, fails the start (the LaunchAgent paces retries).
  */
 import { ChannelStartRetrying, type Channel } from "../channels/types.js";
 import { log } from "../logger.js";

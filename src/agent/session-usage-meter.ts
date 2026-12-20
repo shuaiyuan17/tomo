@@ -87,19 +87,11 @@ export class SessionUsageMeter {
   }
 
   /**
-   * This result's usage-ledger row. It carries both the turn's delta and the
-   * cumulative snapshot it ends on, and the ledger is where a resume looks for
-   * its baseline first, so one append records both and they cannot disagree.
-   *
-   * The delta is measured against the last row that landed (`committedUsage`),
-   * computed only when this row's turn in the session's write queue comes
-   * (`build`), after every earlier row has landed or failed. A row that fails
-   * leaves the counters where they were: the next row carries its turn too.
-   *
-   * Every result goes through here, turns the CLI starts itself included.
-   * Attribution is captured now from the request that owns the turn; a turn
-   * the CLI started has none ("background"). Whatever goes wrong here, the
-   * turn goes on.
+   * This result's ledger row, with both the turn's delta and the cumulative
+   * snapshot a resume reads back, so they cannot disagree. The delta is
+   * against the last landed row, computed when its write comes up (`build`);
+   * a failed row leaves the counters, so the next carries its turn. Every
+   * result comes here; CLI-started turns are "background". Never fails the turn.
    */
   recordResult(result: SdkResultLike, sessionId: string | null, ctx: ReplyContext | undefined): void {
     const tools = this.toolUsesSinceResult;

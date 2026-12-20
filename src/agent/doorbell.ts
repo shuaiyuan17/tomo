@@ -1,44 +1,16 @@
 /**
- * The doorbell (config `proactiveDelivery`): where a message Tomo sends
- * the owner on its own goes.
+ * The doorbell (`proactiveDelivery`): where a message Tomo sends the owner
+ * unasked goes. `"chat"` (default): the last active private chat, untouched by
+ * this file. `"app"`: the text goes to the owner's conversation in the web UI
+ * and iOS app, and the chat gets one fixed line that never carries the text.
+ * `"app-only"`: the same without the line. Pictures and files still go to the
+ * chat, and so do prompts that need an answer there (permission, credential,
+ * MCP login). Who counts as proactive: `src/agent/AGENTS.md`.
  *
- * - `"chat"` (the default): the owner's last active private chat, full text,
- *   unchanged. Nothing in this file touches that path.
- * - `"app"`: the text goes to the owner's conversation in the web UI and the
- *   iOS app (the owner's transcript, which open pages read live), and the chat
- *   gets one fixed line saying there is something new. The line never carries
- *   the message text.
- * - `"app-only"`: the same without the line.
- *
- * Proactive means a message no owner message asked for: a scheduled job's or
- * any other harness turn's reply on the owner's session, a background turn
- * the SDK started after a turn ended, a `send_message` to the owner from
- * anything but the owner's own turn or a group's (a heartbeat, a sub-session
- * report, a scheduled job), and an owner notice. A reply to the owner's own
- * message, on whatever channel, is never routed here, and while a routed turn
- * runs the owner's messages do not steer into it (they get a turn of their
- * own). Groups, and turns a group started, never are either. Interactive
- * prompts that need an answer in the chat (permission, credential and MCP
- * login prompts) have paths of their own and stay in the chat, and so does
- * the turn that answers a credential request (pinned to the chat it was
- * asked in).
- *
- * Pictures and files are not text: they still go to the chat, so
- * nothing the owner needs is held back, and are mirrored into the app as
- * every non-web delivery's are.
- *
- * The route is taken only while the web UI is serving the owner's
- * conversation (`appReady`). With the web UI off or down, a proactive message
- * goes to the chat in full, as in `"chat"`, so it is never only somewhere the
- * owner cannot open. The transcript record is the delivery of a routed text:
- * when it cannot be written, the text goes to the chat in full and the
- * waiting ping is taken back (`DeliveryRouting.appendAssistantRecord`, the
- * notice and `send_message` paths). A routed turn's error text is recorded too.
- *
- * Several messages close together ring once: the first rings after a short
- * gather (so the conversation has the message before the phone does), and
- * then at most once a minute, with a trailing ring for anything that came in
- * the quiet minute.
+ * Routed only while the web UI serves the conversation (`appReady`), else in
+ * full to the chat. The transcript record is the delivery: when it cannot be
+ * written the text goes to the chat in full and the ring is taken back. A
+ * burst rings once after a short gather, then at most once a minute.
  */
 import type { Channel, OutgoingMessage, StopTyping } from "../channels/types.js";
 import type { ProactiveDeliveryMode } from "../config/turns.js";
@@ -53,11 +25,9 @@ export const DOORBELL_COOLDOWN_MS = 60_000;
 export const DOORBELL_SHUTDOWN_TIMEOUT_MS = 3_000;
 
 /**
- * The name a routed delivery carries, and the channel its transcript record
- * shows (the web UI labels it "App"). Not "web": code keyed on "web" means
- * the web channel's own request-bound turns (attachment mirroring, steering,
- * reply context), which a routed delivery is not. Like "terminal" (watch
- * chat), it is a record label, never a channel Tomo can look up.
+ * A routed delivery's channel name and record label (the web UI shows "App").
+ * Not "web": code keyed on "web" means the web channel's request-bound turns.
+ * Never a channel Tomo can look up.
  */
 export const DOORBELL_CHANNEL_NAME = "app";
 
@@ -89,13 +59,9 @@ export class Doorbell {
   constructor(private readonly deps: DoorbellDeps) {}
 
   /**
-   * Where a proactive message to the owner goes. Returns `target` itself when
-   * the mode is `"chat"`, the app is not being served, or the target is
-   * already the web. Otherwise an outlet whose text goes to the conversation
-   * (the caller writes the transcript, as for any delivery) and whose
-   * attachments go to `target`.
-   *
-   * Callers pass only the owner's own private chat.
+   * Where a proactive message to the owner goes: `target` itself unless the
+   * mode routes and the app is served; else an outlet whose text the caller
+   * records and whose attachments go to `target`. Only the owner's private chat.
    */
   route(target: DeliveryTarget): DeliveryTarget {
     if (this.deps.mode() === "chat" || target.channel.name === "web" || target.channel instanceof DoorbellOutlet) return target;
@@ -136,11 +102,7 @@ export class Doorbell {
     await Promise.all(waiting.map((pending) => pending.fire()));
   }
 
-  /**
-   * Take back the ring waiting for this chat: the message went to the chat in
-   * full after all (its record in the conversation failed), so the phone
-   * rings for that, and a ping after it would point at nothing new.
-   */
+  /** Take back the waiting ring: the message went to the chat in full after all. */
   cancel(channel: Channel, chatId: string): void {
     const state = this.rings.get(`${channel.name}:${chatId}`);
     if (!state?.pending) return;
@@ -160,16 +122,13 @@ export class Doorbell {
     state.sending = true;
     try {
       await channel.send({ chatId, text: this.deps.pingText(), plainText: true });
-      // Only a ping that went out starts the quiet minute: after a failed one
-      // the next message rings again as soon as it can.
+      // Only a ping that went out starts the quiet minute.
       state.lastAt = this.now();
     } catch (err) {
       log.warn({ err, channel: channel.name }, "Doorbell: the ping could not be sent (the message itself is in the conversation)");
     } finally {
       state.sending = false;
     }
-    // A message that came in during the send rings by the rule above, now
-    // that the send's outcome (and so the quiet minute) is known.
     if (state.rangWhileSending) {
       state.rangWhileSending = false;
       this.ring(channel, chatId);
@@ -192,10 +151,8 @@ function defaultClearTimer(handle: unknown): void {
 }
 
 /**
- * A delivery target routed to the app. Text is "delivered" by being recorded
- * (the caller's transcript write is what the app reads) and rings the chat;
- * a picture, sticker or file goes to the chat. Nothing else of the
- * chat's (typing, threading, effects, grouped sends) is offered.
+ * A target routed to the app: text is delivered by the caller's transcript
+ * write and rings the chat; a picture, sticker or file goes to the chat.
  */
 class DoorbellOutlet implements Channel {
   readonly name = DOORBELL_CHANNEL_NAME;
@@ -203,12 +160,9 @@ class DoorbellOutlet implements Channel {
   constructor(readonly chat: Channel, private readonly bell: Doorbell) {}
 
   async send(message: OutgoingMessage): Promise<void> {
-    // The ring first: a caption is the app's whatever becomes of its picture,
-    // so a picture that fails (or times out) in the chat does not take the
-    // ping with it. The caller still hears of the failure, and its record
-    // marks the piece as not known to have arrived, although the app shows the
-    // caption: freeing the caption would mean claiming the picture provably
-    // unsent, which could resend it.
+      // Ring first: a caption is the app's whatever becomes of its picture.
+      // The record still marks a failed picture as not known to have arrived:
+      // claiming it provably unsent could resend it.
     if (message.text.trim()) this.bell.ring(this.chat, message.chatId);
     if (message.photo !== undefined || message.sticker !== undefined) {
       await this.chat.send({ chatId: message.chatId, text: "", ...(message.photo !== undefined ? { photo: message.photo } : {}), ...(message.sticker !== undefined ? { sticker: message.sticker } : {}) });

@@ -7,18 +7,10 @@ import { log } from "../logger.js";
 import { localParts } from "../usage/local-time.js";
 
 /**
- * A group's daily cap (`budget.dailyUsd` in its policy): what it has spent
- * today, and whether a message from it may start a turn.
- *
- * Spend is the usage ledger's cost (an estimate at list price, what the Cost
- * page shows), of the group's own session and of the sub-sessions it owns,
- * over the owner's day (their time zone's midnight to midnight). A day whose
- * spend can't be read counts as over: the cap fails closed.
- *
- * Once over, the group is told so once a day, in one short fixed line, and the
- * owner once, in a private notice; every other message that day is recorded
- * and left unanswered. What was said is kept on disk, so a restart does not
- * say it again.
+ * A group's daily cap (`budget.dailyUsd`): the ledger's list-price cost of its
+ * own session and its tasks over the owner's day; an unreadable day counts as
+ * over. Once over, the group gets one fixed line and the owner one notice a
+ * day (kept on disk), and other messages that day go unanswered.
  */
 
 export interface GroupBudgetDeps {

@@ -43,24 +43,13 @@ export class InterruptedAgentNotices {
   private notifyOwner(text: OwnerText): Promise<boolean> { return this.deps.notifyOwner(text); }
 
   /**
-   * Tell each session which of its subagents and background commands the last
-   * restart or crash cut off, that session only (never rerouted: an agent id
-   * is only addressable from the SDK session that started it). Nothing is
-   * resumed; the model decides.
-   *
-   * Custody hand-off, as for the durable inbox's `interrupted` note: the list
-   * goes into the durable pending-notes store, which keeps a note until a turn
-   * that took it ran to its normal result (a turn that failed, was refused, or
-   * was cut short puts it back). Only once it is persisted there is the ledger
-   * entry dropped; a note that could not be persisted leaves the entry, so the
-   * next start tells the session again. A background turn is then queued so
-   * the note reaches the model now rather than at the next message.
-   *
-   * With `interruptedAgents.autoResume` the note and the turn ask for each
-   * resumable subagent to be resumed right away. They only remind: the resume
-   * cap is enforced by the SendMessage hook (RunningAgentsLedger.gateResume),
-   * so a repeated reminder is harmless. An agent found interrupted again past
-   * its limit is reported to the owner directly, until that send succeeds.
+   * Tell each session (only that one: agent ids are per SDK session) which of
+   * its subagents and commands the last restart cut off; the model decides. The
+   * ledger entry is dropped only once the note is in the pending-notes store
+   * (else the next start tells again); a background turn then delivers it now.
+   * With `autoResume` the note asks for resumes; the cap is the SendMessage
+   * hook's (gateResume). One past its limit is reported to the owner until
+   * that send succeeds.
    */
   notifyInterruptedAgents(): void {
     const ledger = this.runningAgents;

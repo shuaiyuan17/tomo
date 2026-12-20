@@ -19,11 +19,9 @@ export interface McpWebAdminDeps {
 }
 
 /**
- * What the web page (Study) may see and do about MCP servers and the owner's
- * live session: the SDK's connection state with every secret scrubbed, Tomo's
- * own OAuth state, the sign-in, `mcpServers` edits and the restart that makes
- * them take effect. Owns no state of its own. Nothing here starts a session,
- * and a failure is a fixed kind, never error text.
+ * What the Study page may see and do about MCP servers: scrubbed connection
+ * state, OAuth state and sign-in, `mcpServers` edits, the restart. Stateless;
+ * never starts a session; failures are fixed kinds, never error text.
  */
 export class McpWebAdmin {
   constructor(private readonly deps: McpWebAdminDeps) {}
@@ -56,11 +54,9 @@ export class McpWebAdmin {
   }
 
   /**
-   * Start (or reuse) the OAuth sign-in of one configured server for the web
-   * page, which opens the authorize URL in a new tab: the same flow as
-   * `/mcp login`. The callback lands on Tomo's own 127.0.0.1 listener; a
-   * browser on another device pastes the address it ended on
-   * (`completeLogin`). A failure is a fixed kind, never error text.
+   * Start or reuse a server's OAuth sign-in for the web page, as `/mcp login`.
+   * The callback lands on Tomo's 127.0.0.1 listener; another device pastes the
+   * address it ended on (`completeLogin`).
    */
   async startLogin(serverName: string): Promise<{ url: string; reused: boolean } | { error: McpLoginFailure | "failed" }> {
     try {
@@ -81,11 +77,7 @@ export class McpWebAdmin {
     return { status: result.status, ...("serverName" in result ? { server: result.serverName } : {}) };
   }
 
-  /**
-   * Add, turn on or off, or remove a `mcpServers` entry in config.json for
-   * the web page (backed up to config.json.bak first). Takes effect after a
-   * restart, which the page offers.
-   */
+  /** Add, toggle or remove a `mcpServers` entry (config.json.bak first); takes effect after a restart. */
   editConfig(edit: McpConfigEdit): McpConfigEditResult | { ok: false; error: "persist_failed" } {
     try {
       const result = editMcpServers(CONFIG_PATH, CONFIG_BACKUP_PATH, edit);
@@ -97,11 +89,7 @@ export class McpWebAdmin {
     }
   }
 
-  /**
-   * Restart Tomo from the web page, so `mcpServers` changes take effect.
-   * Refused while the owner's conversation has a turn running (it would be
-   * cut off); the reason goes back to that conversation after the restart.
-   */
+  /** Restart Tomo for `mcpServers` changes; refused while the owner's conversation runs a turn. */
   restart(): "restarting" | "busy" | "already-restarting" | "stopping" | "failed" {
     const key = this.deps.ownerSessionKey();
     if (key && this.deps.liveSessions().hasTurnInFlight(key)) return "busy";

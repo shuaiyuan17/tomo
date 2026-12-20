@@ -1,25 +1,12 @@
 /**
- * A task whose turns run on Claude Managed Agents (beta): the agent loop and
- * a fresh Linux sandbox in Anthropic's cloud. Tomo stays the client: it
- * opens the session's event stream, and when the agent calls one of its
- * task_* tools (declared as custom tools) it runs the same handler a local
- * task would, here, and sends the result back. Nothing listens for inbound
- * connections.
- *
- * One turn = from the user.message the service hands over to the session's
- * next idle that is not waiting on us (`requires_action`). On every connect
- * the stream is opened first and the history read after, de-duplicated by
- * event id (the stream does not replay), so a dropped connection or a
- * restart picks the session up where it is and never sends the same
- * message or runs the same tool call twice:
- * - a custom tool call with no result in the history is run (or, when this
- *   process already ran it, its stored result is sent again);
- * - one that was mid-run when the process died is answered as "may or may
- *   not have taken effect", never run a second time;
- * - a remote turn still running is drained before anything new is sent.
- *
- * The API key is read from the keychain per client and handed to the SDK
- * client explicitly, never through process.env (see ./api.ts).
+ * A task on Claude Managed Agents (beta): agent loop and sandbox in the cloud;
+ * Tomo stays the client, runs the task_* custom tools here, and listens for
+ * nothing inbound. One turn: from the handed-over user.message to the next
+ * idle not `requires_action`. Each connect opens the stream first, then reads
+ * the history, deduped by event id, so nothing is sent or run twice: an
+ * unanswered tool call is run (or its stored result resent), one mid-run at a
+ * crash is answered "may or may not have taken effect", a running remote turn
+ * is drained first. The API key is passed explicitly, never via process.env.
  */
 import { randomUUID } from "node:crypto";
 import { log } from "../../logger.js";

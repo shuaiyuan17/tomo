@@ -1,9 +1,7 @@
 /**
- * The gate a turn the task gives itself passes before it runs: the cap on
- * time active on its own (`maxActiveHours`) and the quota windows
- * (`quotaPauseAtPct`). The owner's word passes it. Its own state: the tasks
- * the owner started themselves whose first turn has not run, and, per task
- * paused for usage, the timer that lets it go on once that window resets.
+ * The gate a task's own turn passes: `maxActiveHours` and the quota windows
+ * (`quotaPauseAtPct`); the owner's word passes it. State: owner-started tasks
+ * not yet run, and per usage-paused task the resume timer.
  */
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
@@ -59,21 +57,13 @@ export class OwnTurnGate {
   /** The quota samples could not be read last time: logged once per failing stretch. */
   private quotaReadFailing = false;
 
-  /**
-   * Tasks the owner started themselves (`/s <id> start`) whose first turn has
-   * not run yet: that turn is the owner's word, so it passes the cap and the
-   * quota gate like a turn carrying their message.
-   */
+  /** Owner-started tasks (`/s <id> start`) whose first turn has not run: it counts as the owner's word. */
   readonly ownerStarted = new Set<string>();
 
   /**
-   * A task paused for usage (`pausedBy.kind` "quota") with its window's reset
-   * time known goes on by itself once that window resets: a timer releases
-   * the pause (→ queued, through the scheduler like any release), and the
-   * gate looks at the usage again before its turn. Armed at the pause and,
-   * for pauses made before a restart, at start(). A task no longer in that
-   * same pause when the timer fires (lifted, cancelled, paused anew) is left
-   * alone. Without a reset time it waits for a word.
+   * A quota pause with a known reset goes on by itself then: a timer releases
+   * it through the scheduler, and the gate rechecks usage. Armed at the pause
+   * and at start(); a task no longer in that same pause is left alone.
    */
   armQuotaResume(record: SubsessionRecord): void {
     const resetsAt = record.pausedBy?.kind === "quota" ? record.pausedBy.resetsAt : undefined;
@@ -135,13 +125,10 @@ export class OwnTurnGate {
   }
 
   /**
-   * A turn the task gives itself (no owner input in it) is held when it has
-   * been active on its own past `maxActiveHours`, or when the 5-hour or the
-   * weekly window is at `quotaPauseAtPct` or more: it pauses for the owner (one notice).
-   * The owner's word wakes it, or the owning session's note (`releaseByMain`);
-   * after either, a time cap counts from there and a usage pause is not made
-   * again until the window that made it resets (`quotaPass`). "again": the
-   * pause was refused (the owner's input just landed): plan the turn afresh.
+   * A task's own turn is held past `maxActiveHours` or at `quotaPauseAtPct`:
+   * it pauses for the owner, with one notice. The owner's word or a session
+   * note releases it (then the cap counts from there, and `quotaPass` blocks a
+   * repeat). "again": the pause was refused by new owner input; replan.
    */
   gateOwnTurn(record: SubsessionRecord, compact: boolean): "run" | "paused" | "again" {
     // The owner started it (/s start): its first turn is theirs, and a

@@ -22,11 +22,7 @@ interface UsageLimitScope {
   surface?: string | null;
 }
 
-/**
- * One entry of the `limits` array: the authoritative per-window / per-model
- * usage cap. `kind` is open-ended (session / weekly_all / weekly_scoped and
- * possibly others), so any kind is rendered generically rather than dropped.
- */
+/** One `limits` entry; `kind` is open-ended, so an unknown kind is rendered generically, never dropped. */
 interface UsageLimit {
   kind?: string | null;
   group?: string | null;
@@ -114,11 +110,7 @@ export interface UsageWindowView {
   elevated: boolean;
 }
 
-/**
- * The same windows `/usage` prints, as data: the authoritative `limits` array
- * when present (sorted session → weekly → other), else the legacy top-level
- * windows. Untrusted input is narrowed per field, as in formatUsageReport.
- */
+/** `/usage`'s windows as data: the `limits` array when present (session → weekly → other), else the legacy windows, narrowed per field. */
 export function usageWindows(data: UsageResponse | null | undefined): UsageWindowView[] {
   const d: UsageResponse = data && typeof data === "object" ? data : {};
   const resets = (value: string | null | undefined) => {

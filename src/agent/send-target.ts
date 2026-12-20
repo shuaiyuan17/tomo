@@ -16,18 +16,11 @@ export interface NormalizedSendTarget {
 }
 
 /**
- * - A bare name (no colon): the owner's `name` or `displayName`
- *   (case-insensitive), or the literal `"owner"`, gives the owner's dm key, the
- *   one the inbound path builds. Any other name gives `null`.
- * - `dm:<name>`: the name part is lowercased, so `dm:Alex` lands on the same
- *   `dm:alex` session as the inbound path instead of a differently cased shadow.
- * - `<channel>:<chatId>`: one of the owner's DM handles becomes the owner's
- *   `dm:` key, where that chat's inbound traffic lives; recording under the raw
- *   key would split the history across two transcripts and hide the message
- *   from `recall_conversation`. Other raw keys (groups, other chats) pass
- *   through unchanged.
- * - `task:<id>`: `null`. A sub-session has no chat; the owner reaches one
- *   through the task tools.
+ * A bare name (owner's `name`, `displayName` or `"owner"`) gives the owner's
+ * dm key, else null. `dm:<name>` is lowercased to match inbound. One of the
+ * owner's DM handles as `<channel>:<chatId>` becomes the owner's `dm:` key (or
+ * history would split across transcripts); other raw keys pass through.
+ * `task:<id>`: null (tasks are reached through the task tools).
  */
 export function normalizeSendTarget(
   target: string,

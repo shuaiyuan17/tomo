@@ -94,14 +94,10 @@ export type ScratchRemoval = "removed" | "absent" | "skipped";
 
 
 /**
- * Delete an ended acp task's own scratch directory (SubsessionServiceDeps.acpRemoveScratch).
- * Only the directory Tomo made for it: the record must say `scratch`, and
- * `scratchMade` must be the identity of the directory there now (Tomo created
- * that very directory; one put in its place later is not it), its cwd
- * must be exactly `<workspace>/tmp/tasks/<id>`, and that path must resolve to
- * itself under the workspace's real path (no link at it or at any directory
- * between the workspace and it). A cwd the owner gave is never touched.
- * Missing already: `absent`. Any other error throws (the sweep tries again).
+ * Delete an ended acp task's scratch directory, only the one Tomo made: the
+ * record says `scratch`, `scratchMade` matches the directory's identity, the
+ * cwd is exactly `<workspace>/tmp/tasks/<id>` with no link on the way. Missing:
+ * `absent`; other errors throw (the sweep retries).
  */
 export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
   if (record.backend !== "acp" || record.acp?.scratch !== true || !record.acp.scratchMade) return "skipped";

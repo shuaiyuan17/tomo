@@ -228,8 +228,8 @@ describe("proactiveDelivery: app", () => {
 
   it("routes a background turn the SDK started after a turn ended", async () => {
     const { agent, tg } = await setup("app");
-    const request = (agent as unknown as { createUnownedTurnRequest(key: string): { onBlock(b: string): Promise<void>; resolve(r: string): Promise<void> } })
-      .createUnownedTurnRequest(OWNER_KEY);
+    const request = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { onBlock(b: string): Promise<void>; resolve(r: string): Promise<void> } } })
+      .backgroundTurns.createUnownedTurnRequest(OWNER_KEY);
 
     await request.onBlock("the subagent finished: all tests pass");
     await request.resolve("the subagent finished: all tests pass");
@@ -326,8 +326,8 @@ describe("proactiveDelivery: app", () => {
 
   it("records a background turn's error in the conversation", async () => {
     const { agent, tg } = await setup("app");
-    const request = (agent as unknown as { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } })
-      .createUnownedTurnRequest(OWNER_KEY);
+    const request = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } } })
+      .backgroundTurns.createUnownedTurnRequest(OWNER_KEY);
 
     await request.resolve("API Error: 529 overloaded");
 
@@ -370,8 +370,8 @@ describe("proactiveDelivery: app", () => {
     const { agent, tg } = await setup("app");
     const sessions = (agent as unknown as { sessions: { append: (...args: unknown[]) => void } }).sessions;
     vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
-    const request = (agent as unknown as { createUnownedTurnRequest(key: string): { onBlock(b: string): Promise<void>; resolve(r: string): Promise<void> } })
-      .createUnownedTurnRequest(OWNER_KEY);
+    const request = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { onBlock(b: string): Promise<void>; resolve(r: string): Promise<void> } } })
+      .backgroundTurns.createUnownedTurnRequest(OWNER_KEY);
 
     await expect(request.onBlock("the subagent finished")).resolves.toBeUndefined();
     await request.resolve("the subagent finished");

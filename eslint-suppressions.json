@@ -1,12 +1,4 @@
 {
-  "src/agent.ts": {
-    "max-lines": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/agent/commands.ts": {
     "max-lines-per-function": {
       "count": 1

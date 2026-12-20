@@ -463,12 +463,15 @@ export function writeLedgerStarted(dir: string, now: number): number {
   return startedAt;
 }
 
-/** When the ledger first started (ms epoch); undefined: never, or the marker is unreadable. */
+/** When the ledger first started (ms epoch); undefined: never, or the marker is unreadable (logged). */
 export function readLedgerStarted(dir: string): number | undefined {
   try {
     const value = (JSON.parse(readFileSync(join(dir, LEDGER_STARTED_FILE), "utf8")) as { startedAt?: unknown }).startedAt;
-    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-  } catch {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    throw new Error("no startedAt time in it");
+  } catch (err) {
+    // Costs from before the marker are then left out of every total.
+    if (!isEnoent(err)) log.warn({ err }, "Could not read the usage ledger's start marker");
     return undefined;
   }
 }

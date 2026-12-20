@@ -10,6 +10,7 @@ const { recordedWebRequests } = await import("../src/agent/web-requests.js");
 const { WebRequestJournal } = await import("../src/web/request-journal.js");
 const { restoreMessage } = await import("../src/agent/durable-inbox.js");
 const { readStartupReport } = await import("../src/startup-report.js");
+const { LEDGER_STARTED_FILE, readLedgerStarted } = await import("../src/usage/ledger.js");
 
 // A read or write that fails where nothing breaks for it (the caller goes on
 // with less) still says so: a silent failure is one nobody can find.
@@ -54,6 +55,16 @@ describe("failures that are logged, not swallowed", () => {
   it("but not an attachment that is simply gone", () => {
     restoreMessage({ id: "m", chatId: "c", senderName: "s", text: "see", timestamp: 1, images: [{ mediaType: "image/png", savedPath: join(dir(), "gone.png") }] } as never);
     expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  // Without it the cost history before the ledger started drops out of /cost.
+  it("a usage ledger start marker that is there but cannot be read, not one that is not there yet", () => {
+    const d = dir();
+    expect(readLedgerStarted(d)).toBeUndefined();
+    expect(log.warn).not.toHaveBeenCalled();
+    mkdirSync(join(d, LEDGER_STARTED_FILE));
+    expect(readLedgerStarted(d)).toBeUndefined();
+    expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringMatching(/ledger/i));
   });
 });
 

@@ -11,30 +11,11 @@ import { findFfmpeg } from "../ffmpeg.js";
 import { isExecutableFile } from "../fs-utils.js";
 
 /**
- * On-device speech recognition (Apple SpeechAnalyzer + SpeechTranscriber).
- *
- * The recognizer is a small Swift program, `native/tomo-speech.swift`, shipped
- * as source in the npm package and compiled on first use with the Xcode
- * command line tools' `swiftc` (well under a few seconds). The binary is cached under
- * `<tomoHome>/cache/speech/tomo-speech-<hash of the source>`, so an upgrade
- * that changes the source builds a new one and an unchanged one is reused.
- *
- * Why compile on the owner's Mac rather than ship a binary: no signing or
- * notarization story for a prebuilt executable inside an npm tarball, no
- * architecture matrix, and the Speech framework is the OS's own anyway.
- *
- * Never the "Install developer tools" dialog. `/usr/bin/swiftc` is an `xcrun`
- * shim: on a Mac without the command line tools (or Xcode) running it opens
- * macOS's dialog offering to install them. The daemon builds the helper at
- * start, and a voice message or the web Config tab can ask for it again, so
- * before the shim is run `developerToolsInstalled` asks `xcode-select -p`
- * (which opens nothing) and looks for `swiftc` where it points. No tools: no
- * build, the engine is unavailable, as below.
- *
- * Degrades quietly: on a platform other than macOS, without `swiftc`, on a
- * macOS older than 26 (the helper reports `unsupported-os`), or whenever a
- * transcription fails or times out, the caller gets `{ ok: false }` and falls
- * back to the audio file's path only. Nothing here throws.
+ * On-device recognition via `native/tomo-speech.swift`, compiled on first use
+ * (no signing or architecture matrix for a shipped binary) and cached by
+ * source hash. Never the "Install developer tools" dialog: `xcode-select -p`
+ * is asked before the `swiftc` shim runs. Degrades quietly to `{ ok: false }`
+ * (not macOS 26, no tools, a failure); nothing throws.
  */
 
 /** What a transcription came to. `reason` is one of the helper's error codes, or a local one. */
@@ -92,11 +73,7 @@ export interface AppleSpeechEngineOptions {
   exec?: ExecFn;
   /** The compiler. Default: `/usr/bin/swiftc`, the `xcrun` shim (see the module header). */
   swiftc?: string;
-  /**
-   * Are the developer tools there, so that `swiftc` compiles instead of
-   * opening the install dialog? Asked before every build. Default: with the
-   * default `swiftc`, `developerToolsInstalled()`; with another, yes.
-   */
+  /** Asked before every build, so `swiftc` compiles instead of opening the dialog. */
   developerTools?: () => Promise<boolean>;
   /** ffmpeg to retry an unreadable file with; null: none. Default: found on PATH / Homebrew. */
   ffmpeg?: string | null;
@@ -107,13 +84,7 @@ export interface AppleSpeechEngineOptions {
 /** The `xcrun` shim, which opens the install dialog when there are no developer tools. */
 const SWIFTC_SHIM = "/usr/bin/swiftc";
 
-/**
- * Are Xcode or its command line tools installed? `xcode-select -p` names the
- * active developer directory (or `DEVELOPER_DIR`) and fails when there is
- * none; unlike the `swiftc` shim it opens no dialog. The directory it names
- * may have been deleted since, so `swiftc` must be in it: the command line
- * tools' `usr/bin`, or Xcode's default toolchain.
- */
+/** `xcode-select -p` opens no dialog; its directory must still hold `swiftc`. */
 export async function developerToolsInstalled(run: ExecFn = execWithTimeout): Promise<boolean> {
   // `execWithTimeout` gives the child its environment from child-env.ts.
   const result = await run("/usr/bin/xcode-select", ["-p"], 10_000);
@@ -135,13 +106,7 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | ty
   });
 }
 
-/**
- * Spawn errors that say the system was short of a resource at that moment
- * (processes, file descriptors, memory), not that the helper is bad: this one
- * call fails, and the helper is neither deleted nor rebuilt (a rebuild under
- * the same pressure would most likely fail too, and turn transcription off
- * for COMPILE_RETRY_MS).
- */
+/** Resource shortage: this call fails, no rebuild (it would fail too and disable transcription). */
 const TRANSIENT_SPAWN_ERRORS: ReadonlySet<string> = new Set(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"]);
 
 /** The helper itself would not start (missing, not executable, refused by the system): worth one rebuild. */
@@ -174,11 +139,7 @@ export class AppleSpeechEngine implements SpeechEngine {
   private locales: Promise<string[] | null> | null = null;
   /** The helper this run built or found, once it is known. */
   private built: string | null = null;
-  /**
-   * Bumped whenever the helper is dropped for a fresh build. A run that could
-   * not launch the helper it got from an older generation does not drop it
-   * again: another run already did, and what is there now is the new build.
-   */
+  /** A run holding an older generation's helper does not drop the new one. */
   private generation = 0;
 
   constructor(private readonly options: AppleSpeechEngineOptions) {
@@ -211,11 +172,7 @@ export class AppleSpeechEngine implements SpeechEngine {
     });
   }
 
-  /**
-   * The helper from generation `gen` would not start: drop it and build again,
-   * once per generation. Concurrent runs that hit the same failure share that
-   * one rebuild instead of each deleting the binary the other just built.
-   */
+  /** Once per generation, shared by concurrent runs. */
   private rebuild(bin: string, gen: number): Promise<string | null> {
     if (gen === this.generation) {
       this.generation++;
@@ -225,11 +182,7 @@ export class AppleSpeechEngine implements SpeechEngine {
     return this.binary();
   }
 
-  /**
-   * Run the helper; when it cannot even start (removed, not executable, a
-   * stale binary the system refuses), drop it, build it once more and run
-   * that. A helper that ran and failed is not retried.
-   */
+  /** Rebuilt once only when it cannot start; a helper that ran and failed is not retried. */
   private async runHelper(args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<ExecResult & { bin: string } | null> {
     const pending = this.binary();
     const gen = this.generation;

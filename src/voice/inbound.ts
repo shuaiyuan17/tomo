@@ -3,22 +3,10 @@ import { neutralizeMarkerDelimiters } from "../channels/text-utils.js";
 import type { SpeechEngine } from "./speech.js";
 
 /**
- * Inbound voice messages: transcribed on this Mac, the text handed to the
- * model beside the audio file's own notice.
- *
- * The model sees, for an iMessage voice note:
- *
- *   [Sent a file: Audio_Message.caf (audio/x-caf, 95.8 KB) saved to /…/Audio_Message.caf. Contents not attached …]
- *   [Voice message, transcribed on-device (zh-CN, may contain recognition errors): "我来试试给你发一段语音"]
- *
- * One bracketed line of the harness's own, so it never reads as words the
- * sender typed: whatever they typed (a caption) follows the markers. The recognized text is the sender's, so it goes through
- * `neutralizeMarkerDelimiters` like any sender text inside a marker: it can
- * not close the bracket or start a line of its own.
- *
- * A failure (no helper on this machine, the language's model not downloaded
- * in time, a format Core Audio cannot open, a timeout) yields no marker at
- * all: the message keeps its file notice, and the failure is logged. A voice message is never held back or dropped for its transcript.
+ * Inbound voice messages, transcribed on this Mac, as one bracketed harness
+ * line after the file notice. The text is the sender's, so it is neutralised
+ * like any sender text in a marker. A failure adds no marker (logged); a
+ * voice message is never held back for its transcript.
  */
 
 /** A recognized voice message. */
@@ -55,20 +43,12 @@ export function formatVoiceTranscriptMarker(transcript: VoiceTranscript): string
 }
 
 /**
- * The most a message waits for its transcripts, all of them together. The
- * iMessage watch is one FIFO: while a row waits here, no later row in any
- * chat is dispatched, so this bounds the stall a voice message can cause (a
- * first-use helper build or model download that runs past it carries on in
- * the background, and the next voice message gets its transcript). Shutdown
- * does not wait for it: a channel aborts its transcriptions when ingestion
- * closes (`signal`), and the message goes on with its file notice only.
+ * The iMessage watch is one FIFO, so this bounds the stall a voice message
+ * causes; a slow first-use build carries on in the background. Shutdown
+ * aborts via `signal`.
  */
 const VOICE_MESSAGE_BUDGET_MS = 45_000;
-/**
- * The web's budget: the browser's send waits on the daemon for at most
- * 20 seconds (`rpcTimeoutMs("message")`), and the message must be handed off
- * well inside that.
- */
+/** Well inside the browser's 20 s send timeout. */
 export const WEB_VOICE_MESSAGE_BUDGET_MS = 12_000;
 /** Audio files transcribed per message; any more keep their file notice only. */
 const MAX_TRANSCRIBED_PER_MESSAGE = 3;
@@ -76,12 +56,7 @@ const MAX_TRANSCRIBED_PER_MESSAGE = 3;
 /** A file a channel can offer for transcription: kept (`savedPath`) or only readable where it is (`localPath`). */
 export interface TranscribableFile { savedPath?: string; localPath?: string; mimeType?: string; filename?: string }
 
-/**
- * Markers for the transcribable files among `files`, in order, within the
- * budget (default {@link VOICE_MESSAGE_BUDGET_MS}) and until `signal` aborts.
- * Files that are not audio, have no readable copy, fail, or run past the
- * budget contribute nothing. Never throws.
- */
+/** Failures and files past the budget add nothing. Never throws. */
 export async function voiceTranscriptMarkers(
   files: ReadonlyArray<TranscribableFile>,
   transcribe: VoiceTranscriber | undefined,
@@ -124,12 +99,7 @@ export async function voiceTranscriptMarkers(
 /** Engine calls running at once (each is a helper process); more wait their turn. */
 const MAX_CONCURRENT_TRANSCRIPTIONS = 2;
 
-/**
- * A transcriber over `engine`, in whatever language `language()` names at the
- * time. At most {@link MAX_CONCURRENT_TRANSCRIPTIONS} run at once; a call whose
- * signal aborts while it waits for its turn leaves the queue and never runs
- * (one already running is stopped too: its helper is killed and its slot freed).
- */
+/** At most MAX_CONCURRENT_TRANSCRIPTIONS; an abort leaves the queue or kills the running helper. */
 export function createVoiceTranscriber(engine: SpeechEngine, language: () => string): VoiceTranscriber {
   let running = 0;
   const waiting: Array<() => void> = [];

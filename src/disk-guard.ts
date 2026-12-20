@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, statfsSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DiskGuardConfig } from "./config.js";
 import { log } from "./logger.js";
@@ -67,23 +67,6 @@ export interface DiskGuardState {
   checkedAt: number;
   lowFreeGB: number;
   criticalFreeGB: number;
-}
-
-/**
- * The last state another process wrote, or null (no file, unreadable, or
- * older than `maxAgeMs`, so a daemon that stopped long ago is not believed).
- * No production code calls this; only the tests read the file back.
- */
-export function readDiskGuardState(statePath: string, now = Date.now(), maxAgeMs = 60 * 60_000): DiskGuardState | null {
-  try {
-    const raw = JSON.parse(readFileSync(statePath, "utf8")) as Partial<DiskGuardState>;
-    if (raw.level !== "ok" && raw.level !== "low" && raw.level !== "critical") return null;
-    if (typeof raw.freeBytes !== "number" || typeof raw.checkedAt !== "number" || typeof raw.path !== "string") return null;
-    if (now - raw.checkedAt > maxAgeMs) return null;
-    return raw as DiskGuardState;
-  } catch {
-    return null;
-  }
 }
 
 export interface DiskGuardOptions {

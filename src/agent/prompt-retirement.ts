@@ -21,14 +21,7 @@ export const PROMPT_RETIRE_BACKGROUND_WAIT_MS = 2 * 60 * 60 * 1000;
  */
 export const TASK_REPORT_WAIT_MS = 10 * 60 * 1000;
 
-/**
- * Whether the session on `key` compacts inside its live process (SDK
- * auto-compaction is on for it: a group with `lcm.groupCompactStyle = "sdk"`)
- * rather than through tomo's LCM (an on-disk rewrite and a reload). Task
- * sessions compact in-process too (`/compact`), but are not counted here:
- * only the identity sweep asks, and a task's prompt has no identity parts.
- * See PromptRetirement.sweep.
- */
+/** Does `key` compact inside its live process (a group with `lcm.groupCompactStyle = "sdk"`)? Tasks are not counted (no identity parts). */
 function compactsInProcess(key: string): boolean {
   return !isTaskSessionKey(key) && !usesLcmCompact(key);
 }

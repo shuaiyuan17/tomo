@@ -16,14 +16,11 @@ export interface PromptContextNotesHost {
 }
 
 /**
- * What each live session's prompt showed of MEMORY.md and the people roster,
- * and the change notes that tell a session what changed since (a memory or
- * roster edit never retires a session). Owns the snapshot per session, the
- * one note in flight per session, and what a dm: conversation's full prompt
- * showed while its session runs on the shared variant.
- *
- * Only a turn of the session's own audience is ever handed a note, and a
- * session on the shared variant none: both are checked in `take`.
+ * What each live session's prompt showed of MEMORY.md and the roster, and the
+ * notes telling it what changed (an edit never retires a session): snapshot
+ * and one note in flight per session, plus what a dm: conversation's full
+ * prompt showed while on the shared variant. Only the session's own audience
+ * on the full prompt gets a note (`take`).
  */
 export class PromptContextNotes {
   /** The memory index and roster each live session was built with (or last told about). */
@@ -121,13 +118,9 @@ export class PromptContextNotes {
   }
 
   /**
-   * The prompt as `session` should get it. The change note is taken before
-   * the turn has its session, and the session can still be replaced after
-   * that (an identity change retires one that compacts in-process in
-   * getOrCreateLiveSession, a session error retries on a new one). A
-   * replacement is built from the current files, so a note written for its predecessor would tell it its prompt
-   * shows text it does not: strip it. The ticket travels with the request
-   * (`RunWithRetryRequest.contextNote`), so this never matches notes by text.
+   * The prompt as `session` should get it: a note taken for a session since
+   * replaced (retired or retried) is stripped, since the replacement is built
+   * from current files. Matched by ticket, never by text.
    */
   promptFor(key: string, ticket: PromptContextTicket | undefined, session: RuntimeSession, prompt: string): string {
     if (!ticket || ticket.session === session || !prompt.startsWith(ticket.prefix)) return prompt;
@@ -141,13 +134,9 @@ export class PromptContextNotes {
   }
 
   /**
-   * The turn that carried the last change note did not complete. The note is
-   * not kept anywhere durable: it describes one session's prompt, and replayed
-   * to a replacement session (built from the current files) it would claim
-   * lines that may since have changed again. Instead, the same live session
-   * goes back to its earlier snapshot, and its next turn describes the change
-   * again from the files as they are then. A replaced session has nothing to
-   * roll back.
+   * The note's turn did not complete: the same live session rolls back to its
+   * earlier snapshot and the next turn describes the change afresh (never
+   * replayed to a replacement, which is built from current files).
    */
   restore(ticket: PromptContextTicket): void {
     const { session } = ticket;

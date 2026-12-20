@@ -8,14 +8,9 @@ export function audienceOf(channelName: string, message: { isGroup?: boolean; ch
 }
 
 /**
- * Note injected when a dm session's inbound audience changes (private DM ↔
- * summoned group, or between two summoned groups). The per-message
- * [group ...] tags say where each message came from; this says the audience
- * changed, the moment tone or private context is most likely to carry across
- * by mistake. Returns "" when nothing changed.
- *
- * `audiences` lists this turn's inbound audiences in order (one entry for a
- * single message; several for a coalesced batch, which can mix audiences).
+ * Note for a dm session whose inbound audience changed (DM ↔ summoned group,
+ * or between groups), when tone or private context most easily carries over;
+ * "" when unchanged. `audiences`: this turn's, in order.
  */
 export function audienceSwitchNote(
   prev: string | undefined,
@@ -50,30 +45,16 @@ export function audienceSwitchNote(
 }
 
 /**
- * Stand-in caller key for a turn whose inbound messages span more than one
- * audience (a coalesced batch mixing the owner's DM with a summoned group, or
- * two summoned groups). It matches no session and no job, so every
- * session-scoped tool refuses rather than picking one of the audiences and
- * granting the widest scope on the riskiest turn.
- *
- * Not a valid session key by construction: the leading NUL cannot occur in a
- * channel name or a chat id.
+ * Caller key for a turn spanning several audiences: matches no session or job,
+ * so every scoped tool refuses. The leading NUL makes it no valid session key.
  */
 export const MIXED_AUDIENCE_KEY = "\u0000mixed-audience";
 
 /**
- * The session key a session-scoped tool should be judged against, given the
- * session a turn runs on and that turn's inbound audiences.
- *
- * Normally the session key, but not for a summoned group: its messages run on
- * the owner's `dm:` session, and handing that key to a scoped tool would give
- * the group the owner's own scope.
- *
- * - non-`dm:` session: itself.
- * - no audiences: the session (a cron, LCM or other background turn the owner
- *   owns outright).
- * - one audience: `dm` means the owner; a group key means that group.
- * - more than one: fail closed ({@link MIXED_AUDIENCE_KEY}).
+ * The key a session-scoped tool is judged against: the session itself, except
+ * on a `dm:` session, where one audience gives the owner (`dm`) or that group,
+ * none gives the owner (background turns), and several fail closed
+ * ({@link MIXED_AUDIENCE_KEY}).
  */
 export function scopedCallerKeyFor(sessionKey: string, audiences: readonly string[] | undefined): string {
   if (!sessionKey.startsWith("dm:")) return sessionKey;
@@ -178,14 +159,9 @@ export class TurnAudienceRegistry {
       turns = new Map();
       this.live.set(sessionKey, turns);
     }
-    // A registered turn whose audience is unknown must not read as "nothing is
-    // running" (that would fail open): record it as unattributable.
-    //
-    // A background turn with no carried audience (cron, continuity, watch chat)
-    // registers nothing, so alone it resolves to the session key, the owner's.
-    // Overlapping a live summoned-group turn it inherits that group's scope:
-    // narrower than its due, never wider (`TurnScope.scopedCallerKey` logs it
-    // at debug).
+    // An unknown audience records as unattributable, never "nothing running".
+    // A background turn registers nothing: alone it is the owner's; beside a
+    // summoned group's turn it inherits that narrower scope.
     turns.set(id, audiences?.length ? [...audiences] : [MIXED_AUDIENCE_KEY]);
     return id;
   }
@@ -222,13 +198,9 @@ export class TurnAudienceRegistry {
   }
 
   /**
-   * The one person who sent every message of the turns live on this session,
-   * or undefined. Undefined when no turn is live (a cron job, a heartbeat, a
-   * task: nobody sent anything), when a live turn registered no senders (a
-   * delegated or background turn), when the messages came from more than one
-   * sender, and when any live turn's audience is not the session's own (a
-   * summoned group on the owner's DM, a mixed batch). The union-of-live-turns
-   * rule again: concurrent turns that disagree give nobody.
+   * The one person who sent every message of the live turns, or undefined: no
+   * live turn, one with no senders, several senders, or any turn not the
+   * session's own audience.
    */
   soleSender(sessionKey: string): TurnSender | undefined {
     const turns = this.live.get(sessionKey);
@@ -363,15 +335,9 @@ export class TurnAudienceRegistry {
 }
 
 /**
- * Does a turn with these audiences belong to the session it runs on?
- *
- * True for an ordinary turn: a group session's own messages, the owner's own
- * DM messages, and background turns (cron, LCM) that record no audience.
- *
- * False exactly when the session key overstates the turn's audience: a
- * summoned group's messages on the owner's `dm:` session, and a mixed or
- * unattributable batch. On those turns the session's private surfaces (the
- * private people subtree, the DM transcript) must not be readable.
+ * Does a turn with these audiences belong to its session? False exactly when
+ * the key overstates it (a summoned group on the owner's `dm:`, a mixed
+ * batch): then the session's private surfaces must stay closed.
  */
 export function isOwnAudienceTurn(sessionKey: string, audiences: readonly string[] | undefined): boolean {
   return scopedCallerKeyFor(sessionKey, audiences) === sessionKey;

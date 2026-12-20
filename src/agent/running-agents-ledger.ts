@@ -175,14 +175,9 @@ export class RunningAgentsLedger {
   }
 
   /**
-   * The harness is about to close this session on purpose (a forced
-   * compaction): what it is running now is cut off exactly as by a restart.
-   * Its running entries move to `interrupted` (the same record a restart
-   * leaves, told to the session and resumed through the same notice and
-   * SendMessage gate) and, with `autoResume`, each resumable one gets a
-   * resume entry. Written before the caller closes anything; returns the
-   * records moved, or null when the write failed (the caller must not close
-   * the session then: the agents would be lost without a record).
+   * A forced compaction is about to close this session: its running entries
+   * move to `interrupted` as on a restart (resume entries with `autoResume`),
+   * written first. Null when the write failed: the caller must not close then.
    */
   markSessionInterrupted(sessionKey: string): RunningTaskRecord[] | null {
     if (this.frozen) return [];

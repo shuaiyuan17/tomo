@@ -236,14 +236,10 @@ export class OpencodeHostService {
   }
 
   /**
-   * The runtime. Rejects with what the owner is shown when it is not
-   * installed, is another version than this build runs on, or was not loaded
-   * when the daemon started. OpenCode is never loaded later than `warm()`:
-   * its import changes process-wide variables while it runs, and a Claude
-   * session or any other child started meanwhile would inherit them. So an
-   * install, or the switch turned on, after the start needs a restart, and
-   * the message says so. The host itself starts on the first session's
-   * `prepare()`.
+   * The runtime; rejects with the owner's message when missing, mismatched, or
+   * not loaded at start. Never loaded after `warm()` (its import changes
+   * process-wide variables a concurrent child would inherit), so a later
+   * install needs a restart. The host starts on the first `prepare()`.
    */
   runtime(): Promise<OpencodeSessionRuntime> {
     if (this.stopped) return Promise.reject(new Error("Session is closed"));
@@ -255,17 +251,11 @@ export class OpencodeHostService {
   }
 
   /**
-   * At daemon start, before any channel takes a message, and only with the
-   * switch on: import OpenCode now. Its import points four `XDG_*` variables
-   * and `TMPDIR` at Tomo's folders for as long as it runs
-   * (runtime/opencode/load.ts). No message is being handled yet, but parts of
-   * the daemon are already running (the continuity runner, the version
-   * check, recovered sub-sessions), so a child can be started in that
-   * window: `opencodeLoadStarts` makes every environment the daemon hands a
-   * child (child-env.ts) carry those variables as they were before, until
-   * the import has ended. A failure is logged and left to the first turn to
-   * report: the daemon starts either way. Undefined, with nothing done,
-   * while the switch is off.
+   * At daemon start, before channels ingest, with the switch on: import
+   * OpenCode, whose import points `XDG_*` and `TMPDIR` at Tomo's folders while
+   * it runs; `opencodeLoadStarts` keeps every child env the daemon hands out
+   * (child-env.ts) on the old values meanwhile. A failure is logged for the
+   * first turn to report. Undefined while off.
    */
   warm(): Promise<void> | undefined {
     if (!config.runtimes.opencode.enabled) return undefined;

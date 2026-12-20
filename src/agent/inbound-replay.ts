@@ -148,17 +148,11 @@ export class InboxReplay {
       const [first] = recs;
       if (first === undefined) continue;
       const oldest = new Date(first.receivedAt).toISOString();
-      // The messages themselves travel with the note: the turn may have died
-      // before the prompt ever reached the transcript, and a note that only
-      // says "something was interrupted" leaves nothing to answer.
-      //
-      // Custody hand-off, one transaction. From here the note is the
-      // message's only copy: every part of it goes into the durable
-      // pending-notes store (which keeps a note until the turn that carries
-      // it ends; see PendingNotesQueue) in the same transaction that closes
-      // the inbox record, so a crash leaves either both (told once) or
-      // neither (the next start tells it, once). A write that fails leaves
-      // the record started and no note: the next start tries again.
+      // The messages travel with the note (the prompt may never have reached
+      // the transcript). From here the note is their only copy: it is written
+      // to the pending-notes store in the same transaction that closes the
+      // inbox record, so a crash leaves both or neither; a failed write leaves
+      // the record started for the next start.
       const chunks = interruptedNoteChunks(recs);
       const inbox = this.inbox;
       const notes = chunks.map((chunk, i) => {

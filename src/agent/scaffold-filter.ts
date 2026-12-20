@@ -1,28 +1,17 @@
 /**
- * Outbound training-scaffold leak filter. Models occasionally leak dialog
- * scaffold into a reply (an `_end_of_dialog_` sentinel line, a narrator
- * paragraph like "Now the user turns to you and asks..."). It is never
- * legitimate output, so delivery cuts from the first such marker onward.
- *
- * Matches are anchored and conservative: a line that is only the sentinel, a
- * paragraph that begins with the narrator phrase, a line that begins with a
- * harness envelope. The same words mid-sentence are never touched.
+ * Outbound training-scaffold leak filter: delivery cuts from the first marker
+ * (an `_end_of_dialog_` line, a narrator paragraph, a harness envelope line).
+ * Anchored and conservative: the same words mid-sentence are untouched.
  */
 
 const END_OF_DIALOG_LINE_RE = /^\s*_?end_of_dialog_?\s*$/i;
 
 const NARRATOR_PARAGRAPH_START = "Now the user turns to you";
 
-// Harness envelope leak: the model emits the inbound framing it normally only
-// reads (a role marker, a system-reminder block, a task-notification) as if
-// composing the transcript, e.g. a whole `<system-reminder>` background-task
-// notice sent to a chat one bubble per line. Anchored to the start of a line,
-// so prose about "the system-reminder block" is untouched.
-//
-// `<tomo-event>` is deliberately absent: inbound-markers.ts owns that shape
-// (MARKER_SHAPES) and marks it instead of cutting, skipping code fences. This
-// filter runs first, so cutting it here would make that arm unreachable and
-// truncate a pasted log inside a fence.
+// Harness framing the model emits as if composing the transcript (a role
+// marker, a `<system-reminder>`, a task-notification), anchored at line start.
+// `<tomo-event>` is absent on purpose: inbound-markers.ts marks it (outside
+// fences), and cutting it here first would make that unreachable.
 const ENVELOPE_LINE_RES = [
   // `user<system-reminder>`, `assistant[...]`, `user[imessage · ...]`
   /^\s*(?:user|assistant|human)\s*[<[]/i,

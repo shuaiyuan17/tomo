@@ -344,17 +344,11 @@ export function validRepoPath(path: string): boolean {
 }
 
 /**
- * Where the task's branch really is, against what the record says: `ours`
- * at the task's last commit, or at a commit whose ref update Tomo started
- * but never saw land (a timeout, a restart; it is then recorded as the
- * last); `absent`; or `foreign` (someone else's commit: Tomo neither moves
- * it nor opens a pull request from it).
- *
- * Every commit Tomo made for the branch stays known (the last
- * MAX_KNOWN): an update GitHub is still working on may land after any
- * later look, even after a later push or a deletion of the branch. One
- * that lands late can't clobber anything: creating a branch that exists,
- * and moving it other than forward, both fail.
+ * Where the task's branch is versus the record: `ours` (its last commit, or
+ * one whose ref update Tomo started but never saw land), `absent`, or
+ * `foreign` (never moved, no PR from it). The last MAX_KNOWN commits stay
+ * known, since an update may land late; it cannot clobber (creating an
+ * existing branch or moving it backward fails).
  */
 type BranchState = { kind: "ours"; sha: string } | { kind: "absent" } | { kind: "foreign"; sha: string };
 

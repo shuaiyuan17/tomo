@@ -1,10 +1,10 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult, type ToolText } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { CONTENT_FILE_REFUSAL, LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, SUBSESSION_WRITE_FOLDER, type MemoryAccess } from "../memory/store.js";
 import { CONTENT_FILE_MAX_BYTES } from "../memory/content-file.js";
 import { permissionActionSummary } from "../permissions/broker.js";
-import type { AskOwner, ToolText } from "./subsession-tools.js";
+import type { AskOwner } from "./subsession-tools.js";
 
 export const MEMORY_READ_TOOL_NAMES = ["memory_list", "memory_read", "memory_search"] as const;
 export const MEMORY_WRITE_TOOL_NAMES = ["memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete"] as const;
@@ -69,8 +69,8 @@ interface MemoryToolDeps {
 
 type MemoryWrite = (name: string, describe: { summary: string; detail?: string }, paths: unknown[], fn: (access: MemoryAccess) => string) => Promise<ToolText>;
 
-const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
-const failed = (name: string, err: MemoryToolError) => ({ content: [{ type: "text" as const, text: `${name} failed: ${err.message}` }], isError: true });
+const ok = (text: string) => textResult(text);
+const failed = (name: string, err: MemoryToolError) => textResult(`${name} failed: ${err.message}`, true);
 const run = (name: string, fn: () => string) => {
   try {
     return ok(fn());

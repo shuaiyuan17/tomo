@@ -4,6 +4,7 @@ import { groupKeyFor, privateMemoryBarFor, type PrivateMemoryBar } from "../agen
 import { isGroupSessionKey } from "../sessions/keys.js";
 import { ownerSessionKey } from "../owner.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
+import { textResult } from "./define-tool.js";
 import type { AskOwner } from "./subsession-tools.js";
 
 /**
@@ -76,12 +77,12 @@ export function callerScope(agent: Agent, key: string): CallerScope {
     const groupKey = askingGroup();
     if (!groupKey || !agent.mayAskOwner(key, groupKey)) return undefined;
     const result = await agent.permissionBroker.requestAction({ sessionKey: key, groupKey, ...request, run });
-    if (result.status === "denied") return { content: [{ type: "text" as const, text: `${request.tool} was not run: ${result.reason}` }], isError: true };
+    if (result.status === "denied") return textResult(`${request.tool} was not run: ${result.reason}`, true);
     const pending = result.status === "pending" ? result : undefined;
-    return { content: [{ type: "text" as const, text: JSON.stringify({
+    return textResult(JSON.stringify({
       status: "pending_owner", id: pending?.id, code: pending?.code,
       note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request${pending?.note ? ` (${pending.note})` : ""}. This turn belongs to a group, so the group's permissions apply, even if it runs in the owner's private session. The owner sees the whole call privately; the group sees only that something of this kind waits for them (request ${pending?.code}). Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, without repeating what the call contains in the group, and end the turn.`,
-    }) }] };
+    }));
   };
   return {
     agent,

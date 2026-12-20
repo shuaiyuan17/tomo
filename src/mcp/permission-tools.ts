@@ -1,4 +1,4 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { MAX_REASON_LENGTH, type PermissionBroker } from "../permissions/broker.js";
@@ -32,11 +32,6 @@ export const permissionToolSchema = {
     .describe("One plain line shown to the owner: what you need it for. It is labelled as written by you."),
 };
 
-const text = (body: string, isError = false) => ({
-  content: [{ type: "text" as const, text: body }],
-  ...(isError ? { isError: true } : {}),
-});
-
 export function buildPermissionTools({ broker, sessionKey, scope }: PermissionToolDeps): RuntimeTool[] {
   return [
     defineTool(
@@ -51,10 +46,10 @@ export function buildPermissionTools({ broker, sessionKey, scope }: PermissionTo
       permissionToolSchema,
       async ({ path, access, reason }) => {
         const who = scope();
-        if ("refusal" in who) return text(who.refusal, true);
+        if ("refusal" in who) return textResult(who.refusal, true);
         const result = await broker.request({ sessionKey, groupKey: who.groupKey, path, access, reason });
-        if (result.status === "denied") return text(JSON.stringify(result), true);
-        return text(JSON.stringify(result.status === "pending"
+        if (result.status === "denied") return textResult(JSON.stringify(result), true);
+        return textResult(JSON.stringify(result.status === "pending"
           ? { status: "pending", id: result.id, code: result.code, path: result.path, expires_at: result.expiresAt, ...(result.note ? { note: result.note } : {}) }
           : result));
       },

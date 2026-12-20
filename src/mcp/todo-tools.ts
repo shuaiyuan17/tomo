@@ -1,4 +1,4 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { MIXED_AUDIENCE_KEY } from "../agent/audience.js";
@@ -27,11 +27,11 @@ export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => s
   const visible = (item: TodoItem): boolean => canSeeTodo(item, callerKey());
   const fail = (name: string, err: unknown) => {
     if (err instanceof TodoRuleError || err instanceof TodoStoreError) {
-      return { content: [{ type: "text" as const, text: `${name} failed: ${err.message}` }], isError: true };
+      return textResult(`${name} failed: ${err.message}`, true);
     }
     throw err;
   };
-  const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
+  const ok = (text: string) => textResult(text);
 
   return [
     defineTool(
@@ -55,7 +55,7 @@ export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => s
       async ({ title, next, waiting_on, review_in, ref }) => {
         const session = callerKey();
         if (session === undefined || session === MIXED_AUDIENCE_KEY || !isStorableSessionKey(session)) {
-          return { content: [{ type: "text" as const, text: "todo_add failed: this turn has no single conversation to file the todo under; add it from that conversation." }], isError: true };
+          return textResult("todo_add failed: this turn has no single conversation to file the todo under; add it from that conversation.", true);
         }
         try {
           const store_ = store();

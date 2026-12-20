@@ -1,4 +1,4 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import type { CredentialBroker, CredentialOrigin } from "../credentials/broker.js";
@@ -21,11 +21,6 @@ export interface CredentialToolDeps {
 export const CREDENTIAL_SCOPE_REFUSAL =
   "Credentials are only available on the owner's own private turn. This turn belongs to a group session, a group summoned into this session, or a batch that includes one, so the request was refused. Ask the owner to raise it in their own DM (`/dismiss` ends a summon).";
 
-const text = (body: string, isError = false) => ({
-  content: [{ type: "text" as const, text: body }],
-  ...(isError ? { isError: true } : {}),
-});
-
 export function buildCredentialTools({ broker, sessionKey, canUse, origin }: CredentialToolDeps): RuntimeTool[] {
   return [
     defineTool(
@@ -42,10 +37,10 @@ export function buildCredentialTools({ broker, sessionKey, canUse, origin }: Cre
         purpose: z.string().min(1).max(200).describe("One line shown to the owner saying what it is for. Plain and accurate."),
       },
       async ({ name, purpose }) => {
-        if (!canUse()) return text(CREDENTIAL_SCOPE_REFUSAL, true);
+        if (!canUse()) return textResult(CREDENTIAL_SCOPE_REFUSAL, true);
         const result = await broker.request(name, purpose, sessionKey, origin());
-        if (!result.ok) return text(result.error, true);
-        return text(JSON.stringify({
+        if (!result.ok) return textResult(result.error, true);
+        return textResult(JSON.stringify({
           status: "pending", secret_ref: result.ref, asked_on: result.channel, expires_at: result.expiresAt,
           read_with: `$(${keychainReadCommand(name)})`, note: result.note,
         }));

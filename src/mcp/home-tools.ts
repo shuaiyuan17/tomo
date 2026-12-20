@@ -1,4 +1,4 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { isAbsolute, normalize } from "node:path";
@@ -71,13 +71,13 @@ export function buildHomeTools(deps: HomeToolDeps): RuntimeTool[] {
         brief: z.boolean().optional().describe("Only the problems, the warnings and whether the home shows this scene; no floor plan and no picture."),
       },
       async ({ file, brief }) => {
-        if (!deps.allowed()) return { content: [{ type: "text" as const, text: HOME_TOOL_REFUSAL }], isError: true };
+        if (!deps.allowed()) return textResult(HOME_TOOL_REFUSAL, true);
         const target = resolveHomeFile(file, deps.workspaceDir);
-        if ("error" in target) return { content: [{ type: "text" as const, text: `home_check failed: ${target.error}` }], isError: true };
+        if ("error" in target) return textResult(`home_check failed: ${target.error}`, true);
         const live = target.name === SCENE_FILE;
         if (live) ensureStarterScene(deps.workspaceDir);
         const read = readHomeJson(deps.workspaceDir, target.name);
-        if (!read.ok) return { content: [{ type: "text" as const, text: `home_check: ${describeHomeReadError(target.name, read.error)}` }], isError: true };
+        if (!read.ok) return textResult(`home_check: ${describeHomeReadError(target.name, read.error)}`, true);
         const assets = listHomeAssets(deps.workspaceDir);
         const result = checkHomeSceneText(read.text, { assets: new Set(assets.usable.map((a) => a.name)), refusedAssets: assets.refused }, target.name);
         const lines: string[] = [];
@@ -91,7 +91,7 @@ export function buildHomeTools(deps: HomeToolDeps): RuntimeTool[] {
             : !shown ? "The home is not running in this daemon."
               : shown.problems ? `The home does not show this file; it keeps showing ${shown.starter ? "the starter room" : "the last good scene"}.`
                 : "The home shows this scene.");
-          return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+          return textResult(lines.join("\n"));
         }
         // The plan of what was checked, even with problems, as long as its shape is readable.
         const shape = result.scene ?? (() => { try { const parsed = homeSceneSchema.safeParse(JSON.parse(read.text.replace(/^\uFEFF/, ""))); return parsed.success ? parsed.data : undefined; } catch { return undefined; } })();

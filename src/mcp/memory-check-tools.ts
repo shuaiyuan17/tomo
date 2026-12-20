@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import type { TomoDb } from "../db/index.js";
 import { MEMORY_CHECK_OUTCOMES, resolveMemoryCheck } from "../memory/checks.js";
@@ -40,7 +40,7 @@ export interface MemoryCheckToolDeps {
 
 export const MEMORY_CHECK_TOOL_REFUSAL = "The memory check's tools are only available on the owner's own private turn, and only while the memory check's findings are being acted on. Nothing was read or changed.";
 
-const refusal = () => ({ content: [{ type: "text" as const, text: MEMORY_CHECK_TOOL_REFUSAL }], isError: true });
+const refusal = () => textResult(MEMORY_CHECK_TOOL_REFUSAL, true);
 
 export function buildMemoryCheckTools(deps: MemoryCheckToolDeps): RuntimeTool[] {
   return [
@@ -57,9 +57,9 @@ export function buildMemoryCheckTools(deps: MemoryCheckToolDeps): RuntimeTool[] 
         if (!deps.acts() || !deps.allowed()) return refusal();
         const now = (deps.now ?? Date.now)();
         try {
-          return { content: [{ type: "text" as const, text: memoryCheckListAnswer(deps.db(), deps.historyDir(), now).text }] };
+          return textResult(memoryCheckListAnswer(deps.db(), deps.historyDir(), now).text);
         } catch {
-          return { content: [{ type: "text" as const, text: `${MEMORY_CHECK_LIST_TOOL} failed: the findings could not be read just now. Try again later.` }], isError: true };
+          return textResult(`${MEMORY_CHECK_LIST_TOOL} failed: the findings could not be read just now. Try again later.`, true);
         }
       },
       { alwaysLoad: true, searchHint: "memory check findings list open nightly settle" },
@@ -85,9 +85,9 @@ export function buildMemoryCheckTools(deps: MemoryCheckToolDeps): RuntimeTool[] 
         try {
           r = resolveMemoryCheck(deps.db(), id, outcome, note, (deps.now ?? Date.now)());
         } catch {
-          return { content: [{ type: "text" as const, text: `${MEMORY_CHECK_RESOLVE_TOOL} failed: the findings could not be read or written just now. Nothing was changed; try again later.` }], isError: true };
+          return textResult(`${MEMORY_CHECK_RESOLVE_TOOL} failed: the findings could not be read or written just now. Nothing was changed; try again later.`, true);
         }
-        return r.ok ? { content: [{ type: "text" as const, text: r.text }] } : { content: [{ type: "text" as const, text: r.text }], isError: true };
+        return r.ok ? textResult(r.text) : textResult(r.text, true);
       },
       { alwaysLoad: true, searchHint: "memory check finding resolve close fixed dismissed ask owner nightly" },
     ),

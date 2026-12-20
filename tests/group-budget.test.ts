@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -95,6 +95,15 @@ describe("a day's spend", () => {
     spend(dir, OTHER, 1, NOON_TOKYO - 30_000);
     expect(budget().check(OTHER, 1)).toMatchObject({ over: true, reply: true, notify: true });
     expect(budget(NOON_TOKYO + 24 * 3600_000).check(GROUP, 5)).toEqual({ over: false, spentUsd: 0 });
+  });
+
+  it("never writes over a notices file it cannot read; this process still says it once", () => {
+    spend(dir, GROUP, 5, NOON_TOKYO - 60_000);
+    writeFileSync(join(dir, "budget-notices.json"), "{ not json");
+    const b = budget();
+    expect(b.check(GROUP, 5)).toMatchObject({ over: true, reply: true, notify: true });
+    expect(b.check(GROUP, 5)).toMatchObject({ over: true, reply: false, notify: false });
+    expect(readFileSync(join(dir, "budget-notices.json"), "utf8")).toBe("{ not json");
   });
 
   it("fails closed: a ledger it can't read counts as spent", () => {

@@ -154,6 +154,7 @@ function directSend(opts: { unsandboxed: boolean; barredTurn?: boolean; channel?
     setChatTitle: () => {},
     listActiveEntries: () => [],
     queuePendingNote: () => {},
+    originAudience: () => undefined,
     runDelegateTurn: async () => true,
   } as ConstructorParameters<typeof ProactiveSendService>[0]);
   const target = `${channel.name}:-100270`;

@@ -252,23 +252,8 @@ export class Agent extends AgentParts {
     return this.proactive.sendToSession(target, text, callerSessionKey, options);
   }
 
-  /**
-   * `send_message(mode: "delegate")`: the caller's audience is resolved now,
-   * while its turn is still registered, and handed down. Refused for an
-   * unattributable (mixed) caller, which would launder into full scope.
-   */
   async delegateToSession(target: string, request: string, callerSessionKey?: string): Promise<SendResult> {
-    let callerAudiences: string[] | undefined;
-    if (callerSessionKey !== undefined) {
-      callerAudiences = this.turnScope.turnAudiences.originAudience(callerSessionKey);
-      if (!callerAudiences) {
-        return {
-          ok: false,
-          error: "delegate mode is unavailable on this turn: its messages span more than one audience (a private DM and a summoned group, or two groups), so the delegated turn cannot be attributed to one of them. Reply in this conversation instead, or use mode \"direct\" to send verbatim text.",
-        };
-      }
-    }
-    return this.proactive.delegateToSession(target, request, callerAudiences);
+    return this.proactive.delegateToSession(target, request, callerSessionKey);
   }
 
   async renameGroupChat(target: string, title: string): Promise<SendResult> {

@@ -77,6 +77,8 @@ export interface ProactiveSendDeps {
   routeOwnerSend?(sessionKey: string, callerSessionKey: string | undefined, target: { channel: Channel; chatId: string }, named: boolean): { channel: Channel; chatId: string };
   listActiveEntries(): SessionEntry[];
   queuePendingNote(sessionKey: string, note: string): void;
+  /** The audience a turn the caller starts elsewhere carries (`TurnAudienceRegistry.originAudience`); undefined for a mixed caller. */
+  originAudience(callerSessionKey: string): string[] | undefined;
   /** Queue a delegate request as a system turn on the target session
    *  (BackgroundTurns.handleCronMessage: per-session queue, never rejects).
    *  `deliveryTarget` pins its delivery; `audiences`, the caller's
@@ -379,13 +381,21 @@ export class ProactiveSendService {
 
   /**
    * Delegate mode: queue a request for the target session to compose and send
-   * a message in its own voice; returns once dispatched. `callerAudiences`
-   * (`originAudienceFor`) registers the delegated turn under the caller's
-   * audience, so a summoned group's delegate stays group-scoped; undefined only
-   * for callers with no session (CLI, tests). Delegate-to-self is allowed: it
-   * queues one extra turn and cannot loop.
+   * a message in its own voice; returns once dispatched. The caller's audience
+   * is resolved now, while its turn is still registered, and the delegated
+   * turn runs under it, so a summoned group's delegate stays group-scoped; no
+   * caller (CLI, tests), no audience. Refused for a caller whose turn spans
+   * several audiences, which would launder into full scope. Delegate-to-self is
+   * allowed: it queues one extra turn and cannot loop.
    */
-  async delegateToSession(target: string, request: string, callerAudiences?: string[]): Promise<SendResult> {
+  async delegateToSession(target: string, request: string, callerSessionKey?: string): Promise<SendResult> {
+    const callerAudiences = callerSessionKey === undefined ? undefined : this.deps.originAudience(callerSessionKey);
+    if (callerSessionKey !== undefined && !callerAudiences) {
+      return {
+        ok: false,
+        error: "delegate mode is unavailable on this turn: its messages span more than one audience (a private DM and a summoned group, or two groups), so the delegated turn cannot be attributed to one of them. Reply in this conversation instead, or use mode \"direct\" to send verbatim text.",
+      };
+    }
     const resolved = this.resolveSendTarget(target);
     if (!resolved) {
       return { ok: false, error: `Unknown target "${target}". Call list_sessions to see the owner and valid groups.` };

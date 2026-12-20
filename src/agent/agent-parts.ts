@@ -535,6 +535,7 @@ export abstract class AgentParts {
     setChatTitle: (sessionKey, title) => this.sessions.setChatTitle(sessionKey, title),
     listActiveEntries: () => this.sessions.listActiveEntries(),
     queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
+    originAudience: (key) => this.turnScope.turnAudiences.originAudience(key),
     runDelegateTurn: (systemMsg, sessionKey, deliveryTarget, audiences) =>
       this.backgroundTurns.handleCronMessage(systemMsg, sessionKey, {
         usageSource: "delegate",

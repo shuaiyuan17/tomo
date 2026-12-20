@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -43,7 +43,7 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { attachmentBarredFor, privateMemoryGate, SHELL_OFF_DENIAL } = await import("../src/agent/private-memory-guard.js");
+const { attachmentBarredFor, attachmentRefusalReason, privateMemoryGate, SHELL_OFF_DENIAL } = await import("../src/agent/private-memory-guard.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
@@ -256,6 +256,39 @@ describe("attachments follow the preset's reach", () => {
   it("an unsandboxed group may not ship Tomo's config, logs or other files outside the workspace", () => {
     const paths = [join(fx.tomoHome, "config.json"), put(join(fx.tomoHome, "logs", "tomo.log")), put(join(fx.tomoHome, "credentials", "x.json"))];
     for (const path of paths) expect(barred(UNSANDBOXED, path), path).toBe(true);
+  });
+
+  it("an unsandboxed group may not ship a hard link, which may be another name for a credential or private memory", () => {
+    const dir = join(fx.ws, "notes");
+    mkdirSync(dir, { recursive: true });
+    const toKey = join(dir, "id-copy");
+    const toPrivate = join(dir, "note-copy.md");
+    rmSync(toKey, { force: true });
+    rmSync(toPrivate, { force: true });
+    linkSync(join(fx.home, ".ssh", "id"), toKey);
+    linkSync(PRIVATE, toPrivate);
+    try {
+      expect(barred(UNSANDBOXED, toKey)).toBe(true);
+      expect(barred(UNSANDBOXED, toPrivate)).toBe(true);
+      expect(attachmentRefusalReason([toKey])).toContain("more than one hard link");
+      expect(attachmentRefusalReason([SECRET])).not.toContain("hard link");
+    } finally {
+      rmSync(toKey, { force: true });
+      rmSync(toPrivate, { force: true });
+    }
+  });
+
+  it("an unsandboxed group ships nothing while a sign-in directory cannot be listed", () => {
+    expect(barred(UNSANDBOXED, SHELF_CLIP)).toBe(false);
+    const claude = join(fx.home, ".claude");
+    mkdirSync(claude, { recursive: true });
+    chmodSync(claude, 0o300);
+    try {
+      expect(barred(UNSANDBOXED, SHELF_CLIP)).toBe(true);
+    } finally {
+      chmodSync(claude, 0o755);
+      rmSync(claude, { recursive: true, force: true });
+    }
   });
 
   it("a sandboxed or work group ships neither the Shelf nor secrets/", () => {

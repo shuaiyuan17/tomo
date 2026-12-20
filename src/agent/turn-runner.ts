@@ -13,6 +13,7 @@ import type { MessageOrigin } from "../runtime/session.js";
 import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./sdk-result.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
+import { attachmentRefusalReason } from "./private-memory-guard.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { isNothingSent, partsSent } from "../channels/types.js";
 import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
@@ -187,7 +188,7 @@ function suppressedAttachmentsNote(paths: readonly string[]): string {
 function withheldAttachmentsNote(paths: readonly string[]): string {
   const shown = paths.slice(0, 5).map((path) => excerptOf(path, 120)).join(", ") + (paths.length > 5 ? `, and ${paths.length - 5} more` : "");
   return `[not delivered] Your reply named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}) that this turn's audience may not read `
-    + `(under \`memory/private/\`, or outside what this group may read), so ${paths.length === 1 ? "it was" : "they were"} not sent; the rest of the message was.`;
+    + `(${attachmentRefusalReason(paths)}), so ${paths.length === 1 ? "it was" : "they were"} not sent; the rest of the message was.`;
 }
 
 /** How one block's send went, for the post-turn `always` append (makeBlockSink). */

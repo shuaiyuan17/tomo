@@ -215,9 +215,9 @@ describe("files.deny", () => {
 });
 
 // An attachment is a read: what the group's file tools may read it may ship,
-// on its own session and summoned into the owner's alike. Private memory and
-// Tomo's state stay closed to an unsandboxed group; a sandboxed one also keeps
-// the permanent denies (the Shelf, secrets/).
+// on its own session and summoned into the owner's alike. Private memory,
+// Tomo's state and credentials stay closed to an unsandboxed group; a
+// sandboxed one also keeps the Shelf closed.
 describe("attachments follow the preset's reach", () => {
   const SHELF_CLIP = join(fx.ws, "shelf", "clip.mp4");
   const SECRET = join(fx.ws, "secrets", "token.txt");
@@ -245,10 +245,17 @@ describe("attachments follow the preset's reach", () => {
     expect(barred(UNSANDBOXED, DATA)).toBe(true);
   });
 
-  it("for an unsandboxed group an attachment is refused exactly where a Read is", () => {
-    for (const path of [SHELF_CLIP, SECRET, DATA, PRIVATE, join(PROJECT, "plan.txt"), join(fx.home, ".ssh", "id")]) {
-      expect(barred(UNSANDBOXED, path), path).toBe(!may(UNSANDBOXED, "Read", path));
+  it("an unsandboxed group may not ship a credential its file tools read", () => {
+    const signIns = [join(fx.home, ".ssh", "id"), put(join(fx.home, ".aws", "credentials")), put(join(fx.home, ".config", "gh", "hosts.yml")), put(join(fx.home, ".netrc"))];
+    for (const path of [SECRET, ...signIns]) {
+      expect(may(UNSANDBOXED, "Read", path), path).toBe(true);
+      expect(barred(UNSANDBOXED, path), path).toBe(true);
     }
+  });
+
+  it("an unsandboxed group may not ship Tomo's config, logs or other files outside the workspace", () => {
+    const paths = [join(fx.tomoHome, "config.json"), put(join(fx.tomoHome, "logs", "tomo.log")), put(join(fx.tomoHome, "credentials", "x.json"))];
+    for (const path of paths) expect(barred(UNSANDBOXED, path), path).toBe(true);
   });
 
   it("a sandboxed or work group ships neither the Shelf nor secrets/", () => {

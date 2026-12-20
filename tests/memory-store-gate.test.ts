@@ -574,7 +574,7 @@ async function everything() {
   return all;
 }
 
-describe("memoryStoreGuardHooks: the same outputs and log lines as before the move", () => {
+describe("memoryStoreGuardHooks: outputs and log lines", () => {
   it("equals the record, case by case", async () => {
     const now = await everything();
     expect(Object.keys(now)).toEqual(Object.keys(RECORDED));

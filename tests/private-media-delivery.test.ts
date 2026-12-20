@@ -139,7 +139,7 @@ describe("reply delivery on a barred turn", () => {
   });
 });
 
-describe("stickers on a barred turn (audit P0-2)", () => {
+describe("stickers on a barred turn", () => {
   // On iMessage a STICKER: value is a local file path, and sendSticker falls
   // back to a plain attachment send — so it is the same read MEDIA: is.
   const stickers = (channel: RecordingChannel) => channel.sent.filter((m) => m.sticker).map((m) => m.sticker);

@@ -467,7 +467,7 @@ describe("the rollback export (t-67: the mark commits before the file is written
 });
 
 describe("one row per note", () => {
-  it("a write for one session never touches another's (#649)", () => {
+  it("a write for one session never touches another's", () => {
     const dir = freshDir();
     const store = makeSessionStore(dir);
     store.setPendingNotes("dm:alice", ["a1"]);

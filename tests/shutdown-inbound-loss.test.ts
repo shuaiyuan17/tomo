@@ -49,7 +49,7 @@ function sessionTranscript(sessionKey: string): string {
   return existsSync(file) ? readFileSync(file, "utf8") : "";
 }
 
-describe("shutdown does not silently drop inbound messages (#294)", () => {
+describe("shutdown does not silently drop inbound messages", () => {
   it("records a message that lands in the settle window as stop() begins", async () => {
     // Nonzero settle window on the channel that has one: the message parks in
     // the batcher instead of dispatching synchronously.
@@ -271,7 +271,7 @@ describe("shutdown waits for in-flight parses before draining (#294 round 6)", (
 // the session queue, not the batcher: shutdown must record it from there, or
 // it is abandoned with the process.
 
-describe("shutdown records non-coalescing group messages parked in sessionQueue (#295)", () => {
+describe("shutdown records non-coalescing group messages parked in sessionQueue", () => {
   it("records the accepted mention once and cancels its queued callback", async () => {
     resetConfig();
     const agent = new Agent();
@@ -324,7 +324,7 @@ describe("shutdown records non-coalescing group messages parked in sessionQueue 
 // (`stopping`); the non-coalescing path reports custody unconditionally, so it
 // has to record instead.
 
-describe("inbound accepted after the drain is recorded, not parked (#295)", () => {
+describe("inbound accepted after the drain is recorded, not parked", () => {
   it("records a mention that arrives once the sweep has already run", async () => {
     resetConfig();
     const agent = new Agent();

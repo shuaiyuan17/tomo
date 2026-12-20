@@ -517,7 +517,7 @@ it("an Enter that confirms an IME candidate (Safari order) does not send", async
   await browserExpect(page.getByText("Got it.", { exact: true })).toBeVisible();
 });
 
-it("sends what the field holds, even text committed after the last change React saw (#1066)", async () => {
+it("sends what the field holds, even text committed after the last change React saw", async () => {
   mockSdk.responseFn = () => "Got it.";
   const input = page.getByRole("textbox", { name: "Message Tomo" });
   await input.fill("hello");

@@ -82,7 +82,7 @@ const biggestStep = (values: Array<number | null>) => Math.max(...values.slice(1
 
 const skillText = "li:has(> button[aria-expanded]) p";
 
-it("a skill's More / Less: the text opens and closes through the heights between (it used to cut), and toggled mid-way turns back from where it is", async () => {
+it("a skill's More / Less: the text opens and closes through the heights between, and toggled mid-way turns back from where it is", async () => {
   const page = await open("study/skills");
   const more = page.getByRole("button", { name: "More" });
   await browserExpect(more).toBeVisible();
@@ -115,7 +115,7 @@ it("a skill's More / Less: the text opens and closes through the heights between
   expect(values.at(-1)).toBeCloseTo(closed, 0);
 });
 
-it("a collapsible toggled mid-way turns back from where it is (it used to start over)", async () => {
+it("a collapsible toggled mid-way turns back from where it is, not from the start", async () => {
   const page = await open("study/cron");
   const row = page.locator("li[id^=cron-job-]").first();
   await browserExpect(row).toBeVisible();

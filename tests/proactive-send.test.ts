@@ -242,7 +242,7 @@ describe("ProactiveSendService.sendToSession", () => {
     expect(h.notes[0].note).toContain("You sent the following message to this conversation earlier");
   });
 
-  it("records a raw target bound to an identity DM under the dm session key (#203)", async () => {
+  it("records a raw target bound to an identity DM under the dm session key", async () => {
     mockConfig.identities = [{ name: "Shuai", channels: { telegram: "12345" } }];
     try {
       const h = makeHarness();
@@ -436,7 +436,7 @@ describe("ProactiveSendService.delegateToSession", () => {
     expect(h.delegated).toHaveLength(0);
   });
 
-  it("delegates a raw target bound to an identity DM on the unified dm session (#203)", async () => {
+  it("delegates a raw target bound to an identity DM on the unified dm session", async () => {
     mockConfig.identities = [{ name: "Shuai", channels: { telegram: "12345" } }];
     try {
       const h = makeHarness();

@@ -438,7 +438,7 @@ describe("OwnerRouter", () => {
       expect(routerOf([], sessions, {}).isOwnerSender("telegram", "111")).toBe(false);
     });
 
-    it("isOwnerSender resolves an iMessage owner bound to a DM chat GUID (#393)", () => {
+    it("isOwnerSender resolves an iMessage owner bound to a DM chat GUID", () => {
       const router = routerOf(
         [{ name: "Gina", channels: { imessage: "any;-;+15551234567" }, replyPolicy: "last-active" }],
         sessions,

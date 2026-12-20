@@ -388,7 +388,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
   });
 });
 
-describe("a scheduled group job waiting for the owner's session has not started (#1005)", () => {
+describe("a scheduled group job waiting for the owner's session has not started", () => {
   type Options = { whileWaiting: { release(): void; claim(): boolean }; onStopped(): void };
   /** A scheduler whose agent keeps the run waiting until the test settles it. */
   async function waitingRun(schedule: "once" | "hourly" = "once") {

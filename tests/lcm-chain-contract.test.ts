@@ -299,7 +299,7 @@ describe("LCM rewrite, checked by the SDK's own loader before it is published", 
     expectUntouched(broken, path);
   });
 
-  describe("records the open CLI writes after a compact that reached the end of the file (#665)", () => {
+  describe("records the open CLI writes after a compact that reached the end of the file", () => {
     /** Compact from day 1 through the leaf, then append `parents.length` turns' records as a CLI with the old context would. */
     async function compactToLeaf(f: Fixture) {
       const path = writeFixture(f);

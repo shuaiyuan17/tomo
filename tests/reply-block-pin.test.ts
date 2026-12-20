@@ -218,7 +218,7 @@ async function run(testCase: Case): Promise<Outcome> {
   return outcome;
 }
 
-describe("PIN (recorded on main): what one content block ships", () => {
+describe("PIN: what one content block ships", () => {
   it("has a unique name per case", () => {
     expect(new Set(CASES.map((c) => c.name)).size).toBe(CASES.length);
   });

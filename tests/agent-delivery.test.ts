@@ -86,8 +86,8 @@ describe("what a turn ships, block by block", () => {
     { name: "a multi-line cron reply ships as one message", ingress: "cron", response: "  first brief  \nsecond detail\n\n  third brief  ", expected: ["first brief  \nsecond detail\n\n  third brief"] },
     { name: "a line-formatted list stays together in an iMessage group", where: IM_GROUP, response: "List 🦀\n· Running shoes ×3\n· Winter coat ×1\n\nPickup: Saturday, in store.", expected: ["List 🦀\n· Running shoes ×3\n· Winter coat ×1\n\nPickup: Saturday, in store."] },
     // No word of the model's is treated as a control token.
-    { name: "a one-word `count` reply ships verbatim (#291)", where: IM_DM, response: "count", expected: ["count"] },
-    { name: "a text block that opens with Thinking: ships verbatim (#291)", where: IM_DM, response: "Thinking: I suggest two steps. First back up. Then migrate.", expected: ["Thinking: I suggest two steps. First back up. Then migrate."] },
+    { name: "a one-word `count` reply ships verbatim", where: IM_DM, response: "count", expected: ["count"] },
+    { name: "a text block that opens with Thinking: ships verbatim", where: IM_DM, response: "Thinking: I suggest two steps. First back up. Then migrate.", expected: ["Thinking: I suggest two steps. First back up. Then migrate."] },
     { name: "whitespace-only blocks are dropped, the others ship", where: IM_DM, response: ["   ", "real content", ""], expected: ["real content"] },
     // Filtering the JOINED response would truncate at the marker and lose B.
     { name: "a scaffold leak cuts only the leaking block", where: IM_DM, response: ["A", "<system-reminder>internal note</system-reminder>", "B"], expected: ["A", "B"] },

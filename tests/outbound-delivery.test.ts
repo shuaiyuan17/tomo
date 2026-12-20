@@ -86,7 +86,7 @@ describe("outbound delivery never inspects the model's own words", () => {
     { name: "a one-word `count` reply (#291 P1: was filtered to empty)", reply: "count" },
     { name: "a text block that starts with `Thinking:` (#291 P1: seam cut real prose)", reply: "Thinking: I suggest two steps. First back up. Then migrate." },
     { name: "a three-line reply, two embedded newlines kept", reply: "line one\nline two\nline three" },
-    { name: "a reply that merely mentions NO_REPLY mid-line (#222)", reply: "I answer with NO_REPLY when I have nothing to add." },
+    { name: "a reply that merely mentions NO_REPLY mid-line", reply: "I answer with NO_REPLY when I have nothing to add." },
   ])("delivers $name verbatim as one send", async ({ reply }) => {
     const { channel, deliver } = makePipeline();
 

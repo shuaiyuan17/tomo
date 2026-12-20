@@ -9,7 +9,7 @@ const page = (...messages: HistoryMessage[]): HistoryPage => ({ messages, nextCu
 const request = (requestId: string, extra: Partial<WebRequest> = {}): WebRequest =>
   ({ requestId, state: "queued", sessionId: "owner", text: `text of ${requestId}`, ...extra });
 
-describe("pending owner bubbles (#381)", () => {
+describe("pending owner bubbles", () => {
   it("keeps an interrupted message's bubble (its excerpt) until the transcript shows it", () => {
     expect(pendingUserMessages([request("i", { state: "interrupted" })], page(), "owner").map((r) => r.requestId)).toEqual(["i"]);
   });
@@ -110,7 +110,7 @@ describe("read receipts", () => {
   });
 });
 
-describe("draftAfterSend (#1066)", () => {
+describe("draftAfterSend", () => {
   it("clears exactly what was sent", () => {
     expect(draftAfterSend("你好 hello", "你好 hello")).toBe("");
     expect(draftAfterSend("  你好 hello\n", "你好 hello")).toBe("");
@@ -128,7 +128,7 @@ describe("draftAfterSend (#1066)", () => {
   });
 });
 
-describe("streamOutcome (#1066)", () => {
+describe("streamOutcome", () => {
   it("a request the stream shows as taken clears the draft and answers the question", () => {
     for (const state of ["queued", "running", "completed", "failed"] as const) expect(streamOutcome({ requestId: "a", state })).toEqual({ cleared: true, resolved: true });
   });

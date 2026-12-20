@@ -375,7 +375,7 @@ describe("tomo db export cron (rollback)", () => {
 });
 
 describe("the CLI and the daemon writing at once", () => {
-  it("a CLI change waits for the daemon's write and keeps the dispatch record it made (#356)", { timeout: 60_000 }, async () => {
+  it("a CLI change waits for the daemon's write and keeps the dispatch record it made", { timeout: 60_000 }, async () => {
     importLegacyCronJobs(dbPath);
     const job0 = new CronStore(dbPath).add({ name: "hourly", schedule: { kind: "every", everyMs: 3_600_000 }, message: "x", sessionKey: "dm:alice" });
 

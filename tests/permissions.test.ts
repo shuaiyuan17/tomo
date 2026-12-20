@@ -1574,7 +1574,7 @@ describe("agentProfileDenial — Bash by mode", () => {
   const bash = (cmd: string, profile: Profile) =>
     agentProfileDenial(profile, "Bash", { command: cmd }, "/ws");
 
-  it("holds a Monitor command to the same Bash rules (audit P0-3)", () => {
+  it("holds a Monitor command to the same Bash rules", () => {
     const monitor = (cmd: string, profile: Profile) =>
       agentProfileDenial(profile, "Monitor", { command: cmd, description: "d", timeout_ms: 1000 }, "/ws");
     expect(monitor("rm -rf x", REVIEWER)).toContain("`rm` writes");

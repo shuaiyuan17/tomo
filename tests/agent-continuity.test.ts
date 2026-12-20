@@ -129,7 +129,7 @@ describe("continuity delivery", () => {
    * to recall_conversation. A heartbeat's own text is never delivered, so
    * what a heartbeat sends through `send_message` is what must be recorded.
    */
-  it("records what a heartbeat sends via send_message, and nothing it merely wrote (#203)", async () => {
+  it("records what a heartbeat sends via send_message, and nothing it merely wrote", async () => {
     resetConfig({
       identities: [ownerIdentity("shuai", { telegram: "12345" })],
     });

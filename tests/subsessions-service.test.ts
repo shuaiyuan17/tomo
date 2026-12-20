@@ -620,7 +620,7 @@ describe("SubsessionService", () => {
     expect(h.turns[2].prompt).toContain('type="subsession-start"');
   });
 
-  describe("a query timeout (s58, s62)", () => {
+  describe("a query timeout", () => {
     const timedOut = { ok: false, failure: { detail: "Query timed out after 10 minutes" } };
 
     it("with the conversation kept, the task resumes on it, and two timeouts in a row pause it (never failed)", async () => {
@@ -1042,7 +1042,7 @@ describe("SubsessionService: task_finish never leaves input unread", () => {
   });
 });
 
-describe("SubsessionService: the task_finish refusal streak (after #635)", () => {
+describe("SubsessionService: the task_finish refusal streak", () => {
   it("a compact turn between refused turns does not start the streak over", async () => {
     const results: Array<{ ok: boolean }> = [];
     // A /compact owed after every turn (an older record's compactPending): one runs before each.

@@ -32,7 +32,7 @@ describe("normalizeSendTarget", () => {
     expect(normalizeSendTarget("telegram:-1001234567", owner)).toEqual({ sessionKey: "telegram:-1001234567" });
   });
 
-  it("canonicalizes a raw channel key that is one of the owner's DM handles (#203)", () => {
+  it("canonicalizes a raw channel key that is one of the owner's DM handles", () => {
     expect(normalizeSendTarget("telegram:12345", owner)).toEqual({
       sessionKey: "dm:alex",
       identityName: "Alex",

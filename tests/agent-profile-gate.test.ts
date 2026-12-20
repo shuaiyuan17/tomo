@@ -958,7 +958,7 @@ async function runCase(inputs: HookInput[]) {
   return { out, logs: logged.calls.map((call) => [...call]) };
 }
 
-describe("agentProfileGuardHooks: the same outputs and log lines as before the move", () => {
+describe("agentProfileGuardHooks: outputs and log lines", () => {
   it("has a record for every case", () => {
     expect(Object.keys(RECORDED)).toEqual(Object.keys(CASES));
   });

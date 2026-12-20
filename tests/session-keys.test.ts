@@ -163,7 +163,7 @@ describe("identity binding matchers", () => {
     expect(matchesChannelBinding("imessage", "any;-;+15551234567", undefined)).toBe(false);
   });
 
-  it("matches an iMessage binding given as a chat GUID against the bare sender handle (#393)", () => {
+  it("matches an iMessage binding given as a chat GUID against the bare sender handle", () => {
     // Owner checks (isOwnerHandle) pass the provider's bare sender handle.
     expect(matchesChannelBinding("imessage", "+15551234567", "any;-;+15551234567")).toBe(true);
     expect(matchesChannelBinding("imessage", "iMessage;-;+15551234567", "any;-;+15551234567")).toBe(true);

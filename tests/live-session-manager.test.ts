@@ -2530,7 +2530,7 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(manager.isAlive("telegram:1")).toBe(false);
   });
 
-  it("reloads an idle session whose file was rewritten from elsewhere BEFORE its next turn (#665)", async () => {
+  it("reloads an idle session whose file was rewritten from elsewhere BEFORE its next turn", async () => {
     const onCompacted = vi.fn();
     const manager = new LiveSessionManager(makeDeps({ getSdkSessionId: vi.fn(() => "sdk-1"), onCompacted }));
     const ranOn: FakeSession[] = [];
@@ -2565,7 +2565,7 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(onCompacted).toHaveBeenCalledTimes(1);
   });
 
-  it("re-links records orphaned by a compact before it resumes the session (#665)", async () => {
+  it("re-links records orphaned by a compact before it resumes the session", async () => {
     const { readFileSync, rmSync, writeFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const path = join(mockConfig.sdkSessionsDir, "sdk-1.jsonl");

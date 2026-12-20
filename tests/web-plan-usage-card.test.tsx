@@ -86,7 +86,7 @@ describe("the Plan usage card reads again by itself", () => {
   });
 });
 
-describe("the warning line and the bar say one percentage for one limit (#1021)", () => {
+describe("the warning line and the bar say one percentage for one limit", () => {
   const live = (utilization: number, limit = "seven_day"): WebRateLimit => ({ status: "allowed_warning", limit, utilization, resetsAt: Date.now() + 3 * 86_400_000, at: Date.now() });
   const percents = () => host.textContent!.match(/\d+%/g) ?? [];
 

@@ -66,7 +66,7 @@ describe("readSessionTools", () => {
     expect((await readSessionTools(root, "missing-id", { from: 0 })).items).toEqual([]);
   });
 
-  it("redacts inputs and outputs on the server (#492): secrets, env values, private paths", async () => {
+  it("redacts inputs and outputs on the server: secrets, env values, private paths", async () => {
     writeFileSync(file(), call("t1", "Bash", { command: "API_TOKEN=abc123 curl -H 'Authorization: Bearer sekret-value' https://x?token=zzz", description: "cat ~/.tomo/workspace/memory/private/notes.md" },
       "key sk-ant-abcdefghijkl and /w/memory/private/diary.md", 1_000));
     const page = await readSessionTools(root, SDK, { from: 0 });

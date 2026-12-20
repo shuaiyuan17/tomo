@@ -326,7 +326,7 @@ function serialize(recorded: Record<string, unknown>): string {
   return `${lines.join("\n")}\n`;
 }
 
-describe("PIN (recorded on main): the options sdkOptions builds for a session", () => {
+describe("PIN: the options sdkOptions builds for a session", () => {
   it("has a unique name per case", () => {
     expect(new Set(CASES.map((c) => c.name)).size).toBe(CASES.length);
   });
@@ -345,7 +345,7 @@ describe("PIN (recorded on main): the options sdkOptions builds for a session", 
   });
 });
 
-describe("PIN (recorded on main): buildSdkEnv called on its own", () => {
+describe("PIN: buildSdkEnv called on its own", () => {
   const CALLS: Array<{ name: string; args: Parameters<typeof buildSdkEnv>[0]; config?: Record<string, unknown>; env?: Record<string, string> }> = [
     { name: "nothing session-specific (pass-through)", args: { disableAutoCompact: false, model: "claude-sonnet-5" } },
     { name: "pass-through, inherited env", args: { disableAutoCompact: false, model: "claude-sonnet-5" }, env: INHERITED },

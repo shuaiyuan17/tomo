@@ -158,7 +158,7 @@ describe("send_message direct mode", () => {
     await agent.stop();
   });
 
-  it("records a raw bound-chat target under the dm session so recall sees it (#203)", async () => {
+  it("records a raw bound-chat target under the dm session so recall sees it", async () => {
     resetConfig({
       identities: [{ name: "shuai", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
     });
@@ -182,7 +182,7 @@ describe("send_message direct mode", () => {
     await agent.stop();
   });
 
-  it("delegate to a raw bound-chat target delivers on the named channel, not the reply policy's (#203)", async () => {
+  it("delegate to a raw bound-chat target delivers on the named channel, not the reply policy's", async () => {
     resetConfig({
       identities: [{
         name: "shuai",

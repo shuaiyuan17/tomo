@@ -536,7 +536,7 @@ describe("file tools on a sandboxed group turn", () => {
   });
 });
 
-describe("an unsandboxed group behaves as before", () => {
+describe("an unsandboxed group has no sandbox", () => {
   const h = hook({ unsandboxed: true });
 
   it("Bash is not rewritten", async () => {

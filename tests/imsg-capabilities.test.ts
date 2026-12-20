@@ -179,7 +179,7 @@ describe("imsg edit gating requires the full capability set", () => {
 // cached answer false: a bridge that appears later is picked up without a
 // restart, and a race that resolves itself logs nothing.
 
-describe("imsg capability re-probe (#258)", () => {
+describe("imsg capability re-probe", () => {
   // Running without the bridge is a supported setup: the notice is info, never a warning.
   const bridgeNotices = (spy: { mock: { calls: unknown[][] } }) =>
     spy.mock.calls.filter((c) => c.some((a) => typeof a === "string" && a.includes("imsg bridge not injected")));

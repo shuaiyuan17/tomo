@@ -1,7 +1,7 @@
 /**
  * Where the page shows a PDF in the browser's own viewer, in an iframe of a
  * PDF route (the Shelf's `/api/v1/shelf/pdf`, a chat's
- * `/api/v1/sessions/:id/pdf`; src/web/http.ts shelfPdfCsp), and where it
+ * `/api/v1/sessions/:id/pdf`; src/web/api/shelf.ts shelfPdfCsp), and where it
  * does not: one rule for the Shelf's pane and a chat file card's preview.
  */
 

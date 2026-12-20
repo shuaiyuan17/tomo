@@ -3,7 +3,8 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlin
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isPdfBytes, listShelf, MAX_SHELF_FILE_BYTES, parseShelfPath, readShelf, shelfKind, shelfPath, ShelfUnreadableError, titleOf } from "../src/shelf/files.js";
-import { contentDisposition, shelfPdfCsp } from "../src/web/http.js";
+import { contentDisposition } from "../src/web/api/route.js";
+import { shelfPdfCsp } from "../src/web/api/shelf.js";
 import { securityHeaders } from "../src/web/security.js";
 import { WebData } from "../src/web/data.js";
 import { WebChannel } from "../src/channels/web.js";

@@ -384,7 +384,7 @@ export function openShelfFile(workspaceDir: string, path: string): ShelfFile | u
 /**
  * A PDF by its bytes, not its name: the file starts with the `%PDF-` header.
  * The one test for serving a shelf file as `application/pdf`, which in Safari
- * is unsandboxed, in the app's own origin (src/web/http.ts shelfPdfCsp): an
+ * is unsandboxed, in the app's own origin (src/web/api/shelf.ts shelfPdfCsp): an
  * HTML file named `.pdf` never passes it.
  */
 export function isPdfBytes(bytes: Uint8Array): boolean {

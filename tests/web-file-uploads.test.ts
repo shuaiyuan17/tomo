@@ -11,7 +11,8 @@ import { messageInputSchema, type WebBootstrap } from "../src/web/protocol.js";
 import { buildFilePath, formatFileMarker } from "../src/channels/fileStore.js";
 import { MAX_STORED_FILE_BYTES } from "../src/channels/inbound-storage.js";
 import { WebRequestJournal } from "../src/web/request-journal.js";
-import { startWebHttp, UPLOAD_MIN_BYTES_PER_MS } from "../src/web/http.js";
+import { startWebHttp } from "../src/web/http.js";
+import { UPLOAD_MIN_BYTES_PER_MS } from "../src/web/api/files.js";
 import { WebData } from "../src/web/data.js";
 import { webSessionId } from "../src/web/owner.js";
 import type { IncomingMessage } from "../src/channels/types.js";
@@ -628,7 +629,7 @@ describe("GET /sessions/<id>/pdf: a chat's PDF for the browser's own viewer, onl
     const sessions = new SessionStore(sessionsDir, 20, sdkSessionsDir);
     sessions.setSdkSessionId("dm:owner", "sdk-1");
     const { OutgoingMediaStore, outgoingImagesDir } = await import("../src/web/outgoing-media.js");
-    const { shelfPdfCsp } = await import("../src/web/http.js");
+    const { shelfPdfCsp } = await import("../src/web/api/shelf.js");
     const store = new OutgoingMediaStore(outgoingImagesDir(workspace));
     writeFileSync(join(root, "report.pdf"), PDF);
     const sentPdf = store.file("dm:owner", ["r"], join(root, "report.pdf"));

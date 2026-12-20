@@ -1,0 +1,122 @@
+import { pipeline } from "node:stream/promises";
+import { discardUpload, peekUpload, receiveUpload, UploadError } from "../uploads.js";
+import { WebError } from "../protocol.js";
+import { shelfPdfCsp } from "./shelf.js";
+import { body, contentDisposition, json, required, type RequestContext } from "./route.js";
+
+/** 64 KB/s: 2 GB may take about nine hours (under UPLOAD_TTL_MS, so what was attached beside it is still there). */
+export const UPLOAD_MIN_BYTES_PER_MS = 64;
+/** How long a refused upload's sender has to read the answer before the connection goes. */
+const REFUSED_UPLOAD_GRACE_MS = 2_000;
+
+/** A picture in a chat: a same-origin image fetch (the front door's Fetch Metadata check), not the API header. */
+export async function media({ deps, res, url, params: [sessionId] }: RequestContext): Promise<void> {
+  const path = url.searchParams.get("path") ?? "";
+  if (!path || path.length > 1024) throw new WebError(400, "invalid_media");
+  const file = await deps.data.mediaFile(sessionId, path);
+  res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store" });
+  res.end(file.bytes);
+}
+
+/**
+ * A file or document the owner sent from a messaging channel or this page: an
+ * ordinary API read (cookie + x-tomo-request), fetched by the page and shown
+ * by it. As served, only ever a download.
+ */
+export async function inboundFile({ server: { load }, deps, res, url, params: [sessionId] }: RequestContext): Promise<void> {
+  const path = url.searchParams.get("path") ?? "";
+  if (!path || path.length > 1024) throw new WebError(400, "invalid_file");
+  if (load.downloading >= 8) throw new WebError(429, "request_limit");
+  const file = await deps.data.attachmentFile(sessionId, path);
+  res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.size, "cache-control": "no-store", "x-content-type-options": "nosniff",
+    "content-disposition": `attachment; filename="${file.name}"`, "content-security-policy": "sandbox; default-src 'none'" });
+  // Closes the file too when the reader goes away half-way.
+  load.downloading++; load.active--;
+  try { await pipeline(file.stream, res).catch(() => { res.destroy(); }); } finally { load.downloading--; load.active++; }
+}
+
+/**
+ * A PDF in a chat, for the browser's own viewer in the page's preview iframe:
+ * `?path=` a file the owner sent (the file route's gates), or `?sent=` one the
+ * agent sent (the outgoing route's), only when its bytes are a PDF. A fetch
+ * (with the API header) only asks whether there is one to frame: 204 or the
+ * 404, never the bytes.
+ */
+export async function sessionPdf({ server: { load }, deps, res, url, origin, frame, params: [sessionId] }: RequestContext): Promise<void> {
+  const path = url.searchParams.get("path");
+  const sentId = url.searchParams.get("sent");
+  const headers = (name: string, length: number) => ({ "content-type": "application/pdf", "content-length": length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+    "content-disposition": contentDisposition(name, "inline"), "content-security-policy": shelfPdfCsp(origin, url.searchParams.get("viewer") !== "webkit") });
+  if (sentId !== null && path === null) {
+    if (!/^[a-f0-9]{32}$/.test(sentId)) throw new WebError(404, "media_not_found");
+    const file = deps.data.outgoingPdf(sessionId, sentId);
+    if (!frame) { res.writeHead(204); res.end(); return; }
+    res.writeHead(200, headers(file.name, file.bytes.length));
+    res.end(file.bytes);
+    return;
+  }
+  if (!path || sentId !== null || path.length > 1024) throw new WebError(400, "invalid_file");
+  if (load.downloading >= 8) throw new WebError(429, "request_limit");
+  const file = await deps.data.attachmentFile(sessionId, path, { pdf: true });
+  if (!frame) { file.stream.destroy(); res.writeHead(204); res.end(); return; }
+  res.writeHead(200, headers(file.name, file.size));
+  load.downloading++; load.active--;
+  try { await pipeline(file.stream, res).catch(() => { res.destroy(); }); } finally { load.downloading--; load.active++; }
+}
+
+/** What the agent sent: a picture, or a file that is only ever a download (opaque bytes, never rendered, sandboxed should a browser open it anyway). */
+export function outgoing({ deps, res, params: [sessionId, sentId] }: RequestContext): void {
+  const file = deps.data.outgoingFile(sessionId, sentId);
+  res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+    ...(file.name !== undefined ? { "content-disposition": `attachment; filename="${file.name}"`, "content-security-policy": "sandbox; default-src 'none'" } : {}) });
+  res.end(file.bytes);
+}
+
+/** A staged upload, for a page restoring its tray after a reload. */
+export function stagedUpload({ deps, res, params: [uploadId] }: RequestContext): void {
+  const upload = deps.uploadsDir ? peekUpload(deps.uploadsDir, uploadId) : undefined;
+  if (!upload) throw new WebError(404, "upload_missing");
+  if (upload.kind === "claimed" || upload.kind === "unsettled") throw new WebError(409, `upload_${upload.kind}`);
+  if (upload.kind === "file") { json(res, 200, { kind: "file", size: upload.size }); return; }
+  res.writeHead(200, { "content-type": upload.type, "content-length": upload.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+  res.end(upload.bytes);
+}
+
+/**
+ * An image or file for the owner's next message: a raw body of at most
+ * MAX_UPLOAD_BYTES for an image or MAX_UPLOAD_FILE_BYTES for any other file,
+ * its kind decided by its leading bytes. A file goes to disk as it arrives
+ * (receiveUpload).
+ */
+export async function upload({ server, deps, req, res, url, requireOwner, currentEpoch }: RequestContext): Promise<void> {
+  const { uploadKinds, load } = server;
+  const ownerId = requireOwner();
+  if (url.searchParams.get("targetId") !== ownerId) throw new WebError(403, "owner_dm_only");
+  await currentEpoch();
+  if (!uploadKinds.images && !uploadKinds.files) throw new WebError(409, "uploads_disabled");
+  if (load.uploading >= 8) throw new WebError(429, "request_limit");
+  const dir = required(deps.uploadsDir);
+  const declaredBytes = req.headers["content-length"] === undefined ? undefined : Number(req.headers["content-length"]);
+  load.uploading++; load.active--;
+  try {
+    if (declaredBytes !== undefined && declaredBytes > server.maxUploadBytes) throw new UploadError("too_large");
+    server.arriveWithin(req, server.uploadMs + Math.ceil((declaredBytes ?? server.maxUploadBytes) / UPLOAD_MIN_BYTES_PER_MS));
+    // Not destroyed when refused half-way: the answer still goes out on this connection.
+    json(res, 201, await receiveUpload(dir, req.iterator({ destroyOnReturn: false }), { ...uploadKinds, declaredBytes, ...deps.uploadLimits }));
+  } catch (error) {
+    // Nothing more of it is wanted: what still comes is dropped unread, and
+    // soon the connection with it. Not closed at once (nor by "Connection:
+    // close"): a sender still writing would be reset before it read why.
+    server.arriveWithin(req, REFUSED_UPLOAD_GRACE_MS);
+    if (!(error instanceof UploadError)) throw error;
+    throw new WebError(({ not_image: 415, too_large: 413, no_space: 507, upload_limit: 429, upload_missing: 409 } as const)[error.code], error.code);
+  } finally { load.uploading--; load.active++; }
+}
+
+/** Give a staged upload back. Its body is never looked at, nor the epoch: an upload belongs to no epoch. */
+export async function discardStagedUpload({ deps, req, res, params: [uploadId], requireOwner }: RequestContext): Promise<void> {
+  await body(req).catch(() => undefined);
+  requireOwner();
+  discardUpload(required(deps.uploadsDir), uploadId);
+  json(res, 200, {});
+}

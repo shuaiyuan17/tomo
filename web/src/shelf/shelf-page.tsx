@@ -43,7 +43,7 @@ const card = "rounded-xl border bg-card shadow-(--shadow-card)";
 export const shelfFileUrl = (name: string) => `/api/v1/shelf/file?name=${encodeURIComponent(name)}`;
 /**
  * The route that shows a shelf PDF in the pane's iframe with the browser's
- * own viewer (src/web/http.ts shelfPdfCsp): only for a file whose bytes are a
+ * own viewer (src/web/api/shelf.ts shelfPdfCsp): only for a file whose bytes are a
  * PDF, only to an iframe of this page. Sandboxed, but for Safari (`webkit`),
  * whose viewer shows nothing in a sandboxed document. Fetched (with the API
  * header) it only says whether there is a PDF to frame: 204 or 404.
@@ -429,7 +429,7 @@ const ShelfCard = memo(function ShelfCard({ item, autoOpen, selected, select }: 
 
 /**
  * A page or small app, full size, in an iframe sandboxed twice: this
- * attribute and the response's CSP (src/web/http.ts shelfPageCsp). It runs
+ * attribute and the response's CSP (src/web/api/shelf.ts shelfPageCsp). It runs
  * in an opaque origin with no network and no storage.
  */
 function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
@@ -515,7 +515,7 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
       className="size-full rounded-xl border bg-white shadow-xs" />;
   } else if (item.kind === "pdf" && framesPdf && pdf === "pdf") {
     // The browser's own viewer, from the PDF route. No sandbox attribute: no browser shows a PDF in a
-    // sandboxed frame; the response's CSP sandboxes it where the viewer allows (src/web/http.ts shelfPdfCsp).
+    // sandboxed frame; the response's CSP sandboxes it where the viewer allows (src/web/api/shelf.ts shelfPdfCsp).
     content = <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={shelfPdfUrl(shelfPath(item), isWebKit())} title={item.title} referrerPolicy="no-referrer" data-testid="shelf-pdf"
       className="size-full rounded-xl border bg-muted/30 shadow-xs" />;
   } else if ((reads && read.state !== "ready") || (item.kind === "pdf" && framesPdf && pdf !== "other")) {

@@ -16,16 +16,16 @@ interface ExtraUsage {
   currency?: string | null;
 }
 
-/** Scope a limit applies to — a specific model and/or surface, or null (all). */
+/** Scope a limit applies to: a specific model and/or surface, or null (all). */
 interface UsageLimitScope {
   model?: { id?: string | null; display_name?: string | null } | null;
   surface?: string | null;
 }
 
 /**
- * One entry of the `limits` array — the authoritative per-window / per-model
+ * One entry of the `limits` array: the authoritative per-window / per-model
  * usage cap. `kind` is open-ended (session / weekly_all / weekly_scoped and
- * possibly others), so we render any kind generically rather than dropping it.
+ * possibly others), so any kind is rendered generically rather than dropped.
  */
 interface UsageLimit {
   kind?: string | null;
@@ -38,10 +38,10 @@ interface UsageLimit {
 }
 
 export interface UsageResponse {
-  /** Authoritative source of truth when present/non-empty. */
+  /** Authoritative when present and non-empty. */
   limits?: UsageLimit[] | null;
-  // Legacy top-level windows — fallback for older/other account shapes that
-  // don't return `limits`. These miss scoped (per-model) caps.
+  // Legacy top-level windows: the fallback for account shapes without
+  // `limits`. They miss scoped (per-model) caps.
   five_hour?: UsageWindow | null;
   seven_day?: UsageWindow | null;
   seven_day_opus?: UsageWindow | null;
@@ -57,10 +57,9 @@ export function formatUsageReport(
   locale?: Locale,
 ): OwnerText {
   const t = ownerT("usage", locale ?? "en");
-  // Endpoint data is untrusted: a JSON body of literal `null`, or fields with
-  // the wrong type (e.g. group: 7), must degrade gracefully rather than throw
-  // out of the never-throws boundary. Coerce to a safe object up front and
-  // normalize each field before any string/number method runs on it.
+  // Endpoint data is untrusted: a literal `null` body or a wrongly typed field
+  // (group: 7) must degrade, not throw out of the never-throws boundary. Every
+  // field is normalized before any string/number method runs on it.
   const d: UsageResponse = data && typeof data === "object" ? data : {};
 
   const planLabel = subscriptionLabel(subscriptionType);
@@ -70,11 +69,9 @@ export function formatUsageReport(
     .map(toSafeLimit)
     .filter((l): l is SafeLimit => l !== null);
   if (limits.length > 0) {
-    // Primary path: render every limit entry so nothing (esp. active scoped
-    // caps like a Fable weekly wall) is silently dropped.
+    // Every limit entry, so nothing (an active scoped cap above all) is dropped.
     lines.push(...renderLimits(t, limits, now, locale));
   } else {
-    // Fallback for account shapes that don't return `limits`.
     lines.push(...windowLines(t, t("window.session"), d.five_hour, now, locale));
     lines.push(...windowLines(t, t("window.weekly"), d.seven_day, now, locale));
     const opus = windowLines(t, t("window.opus"), d.seven_day_opus, now, locale, true);
@@ -164,8 +161,8 @@ export function usageWindows(data: UsageResponse | null | undefined): UsageWindo
  * Render a labeled window as up to two lines:
  *   `<label> 36%`
  *   `  resets in 5d 23h  (Aug 2, 7:59 AM)`
- * Returns an empty array for a null/absent window (used to omit per-model rows).
- * When `compact` is set, the two lines are joined so per-model rows stay tight.
+ * Empty for an absent window (per-model rows are omitted). `compact` joins the
+ * two lines so per-model rows stay tight.
  */
 function windowLines(t: OwnerT<"usage">, label: string, window: UsageWindow | null | undefined, now: number, locale: Locale | undefined, compact = false): OwnerText[] {
   if (!window || typeof window !== "object") return [];
@@ -200,10 +197,7 @@ interface SafeLimit {
   isActive: boolean;
 }
 
-/**
- * Normalize one raw `limits` entry into a SafeLimit, coercing every field with
- * a typeof check. Returns null for a non-object entry (dropped by the caller).
- */
+/** One raw `limits` entry as a SafeLimit; null for a non-object entry. */
 function toSafeLimit(raw: unknown): SafeLimit | null {
   if (!raw || typeof raw !== "object") return null;
   const l = raw as Record<string, unknown>;
@@ -226,8 +220,7 @@ function toSafeLimit(raw: unknown): SafeLimit | null {
  * (then anything else), with the label column padded so percents align.
  */
 function renderLimits(t: OwnerT<"usage">, limits: SafeLimit[], now: number, locale: Locale | undefined): OwnerText[] {
-  // Stable sort (V8 Array.sort is stable): session group first, weekly next,
-  // unknown groups last — original order preserved within each group.
+  // Stable sort: original order kept within each group.
   const sorted = [...limits].sort((a, b) => groupRank(a) - groupRank(b));
   const labels = sorted.map((limit) => limitLabel(limit, locale));
   const colWidth = Math.max(...labels.map((l) => l.length + 1)) + 2; // +1 colon, +2 gap
@@ -293,8 +286,7 @@ function isElevatedSeverity(severity: string): boolean {
   return s !== "normal" && s !== "none" && s !== "ok";
 }
 
-/** Format an ISO reset timestamp into a human countdown + local clock time. */
-/** `locale` undefined (unset): English, and the system's own clock format. */
+/** An ISO reset timestamp as a countdown and a local clock time. No `locale`: English, and the system's clock format. */
 export function formatReset(resetsAt: string, now: number, locale?: Locale): { countdown: string; clock: string } {
   const resetMs = Date.parse(resetsAt);
   if (!Number.isFinite(resetMs)) {
@@ -324,7 +316,7 @@ export function formatCountdown(ms: number, locale?: Locale): string {
  */
 function formatLocalClock(resetMs: number, now: number, locale: Locale | undefined): string {
   const reset = new Date(resetMs);
-  // Unset (undefined): the system's own conventions, as before.
+  // No locale: the system's own conventions.
   const time = reset.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
   const sameDay = new Date(now).toDateString() === reset.toDateString();
   if (sameDay) return time;

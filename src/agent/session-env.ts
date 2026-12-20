@@ -10,13 +10,11 @@ import { TOMO_DAEMON_PID_ENV, TOMO_SESSION_KEY_ENV } from "../restart-reason.js"
 import { withoutDaemonOwnedEnv } from "../child-env.js";
 
 /**
- * Variables that describe THIS daemon process and must not reach a session's
- * shell. `TOMO_LOG_FILE` is the one that bit: launchd sets it for the daemon,
- * every Bash command a session ran inherited it, and a development checkout
- * started from such a shell (`node dist/cli.js start --foreground` in a
- * worktree) wrote its whole log, test bot's fatal errors included, into the
- * production `~/.tomo/logs/tomo.log` — a second writer the log rotation would
- * otherwise have to share the file with.
+ * Variables that describe this daemon process and must not reach a session's
+ * shell. Launchd sets `TOMO_LOG_FILE` for the daemon; inherited by a session's
+ * Bash, it would make a development checkout started from that shell write its
+ * whole log into the production `~/.tomo/logs/tomo.log`, a second writer the
+ * log rotation does not expect.
  */
 export const DAEMON_ONLY_ENV = ["TOMO_LOG_FILE"] as const;
 
@@ -28,16 +26,12 @@ export function withoutDaemonOnlyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 
 /** Write the session's identity into `env` (in place); nothing without a key. */
 export function stampSessionIdentity(env: NodeJS.ProcessEnv, sessionKey: string | undefined): void {
-  // Stamp the session's own key into its SDK child env. The Bash tool
-  // inherits it, so CLI commands a session runs (`tomo restart --reason ...`)
-  // can attribute their initiator — that's how a restart reason finds its way
-  // back to the session that asked for the restart instead of a blessed
-  // default session. See src/restart-reason.ts.
+  // The Bash tool inherits these, so a CLI command a session runs (`tomo restart
+  // --reason ...`) is attributed to that session (src/restart-reason.ts).
   if (sessionKey) {
     env[TOMO_SESSION_KEY_ENV] = sessionKey;
-    // Pair it with our own PID so a `tomo restart` run from this session can
-    // prove the daemon that stamped it is the one still running, rather than
-    // trusting an env var that any descendant shell inherits forever.
+    // The pid lets `tomo restart` prove the daemon that stamped the key is the
+    // one still running; every descendant shell inherits the key forever.
     env[TOMO_DAEMON_PID_ENV] = String(process.pid);
   }
 }

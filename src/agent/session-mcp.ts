@@ -146,8 +146,8 @@ export class SessionMcp {
     if (!session.tooling) return "failed";
     if (this.host.hasTurnInFlight(key) || this.mcpReservations.has(key)) return "busy";
     // Re-checked after waiting on another reconnect of the server: the session
-    // must still be ours (reserved, idle, current), or we give up. Only
-    // called after an await, so `reservation` below is set by then.
+    // must still be ours (reserved, idle, current). Only called after an
+    // await, so `reservation` below is set by then.
     const stillAllowed = () => this.mcpReservations.get(key) === reservation && this.host.liveSessions.get(key) === session
       && session.isAlive() && !session.isBusy();
     const run = this.mcpHealth.reconnectNow(key, server, (name) => this.reconnectOn(key, session, name), stillAllowed);
@@ -170,7 +170,7 @@ export class SessionMcp {
 
   /**
    * Before a turn, holding the session: wait out an explicit reconnect, then
-   * read the MCP state and let the monitor reconnect failed servers — all
+   * read the MCP state and let the monitor reconnect failed servers, all
    * bounded (MCP_PRE_TURN_WAIT_MS) so a hung SDK call cannot hold the turn.
    * Skipped on a session's first turn (its CLI may still be starting; the
    * read would only time out). Never throws.
@@ -197,7 +197,7 @@ export class SessionMcp {
     }
   }
 
-  /** A new set of `passSender` proxies for a session of `key`, each naming the turn's sender by the call (Agent.soleSender). */
+  /** A new set of `passSender` proxies for a session of `key`, each naming the turn's sender by the call (`soleSender`). */
   private newSenderProxies(key: string): SenderProxies {
     return new SenderProxies({
       passes: (name) => config.mcpServers?.[name]?.passSender === true,
@@ -252,16 +252,14 @@ export class SessionMcp {
 
   /**
    * Add an authenticated external server to every live session that missed it
-   * at spawn time, AND replace it in sessions that are already serving it with
-   * a stale token — a completed `/mcp login` or a background refresh reaches a
-   * running session only through here. Calls are serialized because
-   * setMcpServers replaces the complete dynamic set: two simultaneous token
-   * completions must compose, rather than racing and removing one another.
+   * at spawn time, and replace it where a session serves it with a stale
+   * token: a completed `/mcp login` or a background refresh reaches a running
+   * session only through here. Serialized because setMcpServers replaces the
+   * complete dynamic set: two simultaneous token completions must compose,
+   * not remove one another.
    */
   hotMountExternalMcpServer(serverName: string, server: McpServerConfig): Promise<void> {
-    // Shutdown has already closed every session and cleared the maps; a mount
-    // enqueued now would run against a dead session and could only add work
-    // to a process on its way out.
+    // Shutdown has closed every session and cleared the maps.
     if (this.host.stopping()) {
       log.info({ serverName }, "Ignoring an external MCP hot-mount during shutdown");
       return Promise.resolve();
@@ -277,10 +275,10 @@ export class SessionMcp {
     // Re-checked here as well as at admission: a mount queued before shutdown
     // can reach the front of the queue after it.
     if (this.host.stopping()) return;
-    // If auth won the race just after a zero-wait build omitted the server,
-    // allow those already-started creations to publish their LiveSession
-    // before taking the target snapshot. The OAuth notification is detached
-    // from its build promise, so this cannot deadlock session creation.
+    // If auth completed just after a zero-wait build omitted the server, let
+    // the creations already started publish before taking the snapshot. The
+    // OAuth notification is detached from its build promise, so this cannot
+    // deadlock session creation.
     const creating = [...this.host.liveSessionCreates.values()];
     if (creating.length > 0) await Promise.allSettled(creating);
 
@@ -300,10 +298,9 @@ export class SessionMcp {
       const mountedHere = this.externalMcpServersBySession.get(key)?.has(serverName) ?? false;
       const prepared = this.senderProxiesOf(key, session).prepare({ [serverName]: server }, false);
       const pushed = prepared.servers[serverName]!;
-      // Already serving this exact config — a duplicate notification, not a
-      // new credential. Anything else (in particular a re-authenticated
-      // server whose only change is its Authorization header) MUST go
-      // through, or the session keeps using the token that just expired.
+      // Already serving this exact config: a duplicate notification. Anything
+      // else (a re-authenticated server whose only change is its Authorization
+      // header) must go through, or the session keeps the expired token.
       if (mountedHere && sameServerConfig(current[serverName], pushed)) { prepared.abort(); continue; }
 
       try {
@@ -369,7 +366,7 @@ export class SessionMcp {
   }
 
   /**
-   * Push a COMPLETE MCP map to one live session and reconcile the mounted-name
+   * Push a complete MCP map to one live session and reconcile the mounted-name
    * bookkeeping from what the runtime reports. `"unsupported"` means the SDK
    * has no live-update capability; `"replaced"` means the session was swapped
    * out or closed while the call was in flight, so its result must be

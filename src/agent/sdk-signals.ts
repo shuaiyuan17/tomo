@@ -1,9 +1,8 @@
 /**
  * What the SDK says about a running turn (or the account) besides its content:
  * retries, rate-limit changes, refusals, tool progress, typed API errors,
- * prompt suggestions. LiveSession used to drop all of these;
- * they are now read here, in one pure function, and published on the watch
- * bus for the web UI.
+ * prompt suggestions. Read here in one pure function and published on the
+ * watch bus for the web UI.
  *
  * Read by shape, never imported from the SDK's types: an SDK release that
  * renames a field must degrade to "no signal", not fail the event loop.
@@ -95,9 +94,9 @@ export function sdkSignalOf(event: unknown): SdkSignal | undefined {
         error: errorKind(e.error), ...(status !== undefined ? { status } : {}) };
     }
     if (e.subtype === "status" && (e.status === "compacting" || e.status === null)) {
-      // `compacting` while the SDK compacts, null once it is done. `requesting`
-      // (every API call) is left out: it would only flood the bus. The
-      // compact_boundary that follows a compaction also ends it (status-reducer.ts).
+      // `compacting` while the SDK compacts, null once done. `requesting` (every
+      // API call) would only flood the bus. The compact_boundary that follows a
+      // compaction also ends it (status-reducer.ts).
       return { kind: "compacting", active: e.status === "compacting" };
     }
     if (e.subtype === "model_refusal_fallback" || e.subtype === "model_refusal_no_fallback") {

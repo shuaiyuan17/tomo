@@ -9,21 +9,21 @@ import { log } from "../logger.js";
 import type { TurnSender } from "./audience.js";
 
 /**
- * An MCP server with `passSender: true` (#1073): Tomo, not the CLI, connects
- * to it, and hands the CLI an in-process server of the same name that passes
- * each `tools/list` and `tools/call` through. On a call it puts the turn's
- * sender in `params._meta`:
+ * An MCP server with `passSender: true`: Tomo, not the CLI, connects to it,
+ * and hands the CLI an in-process server of the same name that passes each
+ * `tools/list` and `tools/call` through. On a call it puts the turn's sender
+ * in `params._meta`:
  *
  *   { "tomo/sender": { "channel": "telegram", "id": "<sender id>", "person": "<name>" } }
  *
  * The sender is what the channel gave for the message (agent/audience.ts
- * `soleSender`), read when the call is made; it is there only when exactly one
+ * `soleSender`), read when the call is made. It is set only when exactly one
  * person sent the turn in flight, the turn is the session's own and the call
- * is its own thread's (Agent.soleSender: never a subagent's), and left
- * out otherwise (several senders, the owner and a group together, a summoned
- * group, a cron job or a background task), so a server can refuse a call
- * without it. A `tomo/sender` arriving from the CLI's side is dropped, so
- * nothing but Tomo can set it.
+ * is its own thread's (`TurnScope.soleSender`: never a subagent's); otherwise
+ * (several senders, the owner and a group together, a summoned group, a cron
+ * job or a background task) it is absent, so a server can refuse a call
+ * without it. A `tomo/sender` from the CLI's side is dropped, so nothing but
+ * Tomo can set it.
  */
 
 export const SENDER_META_KEY = "tomo/sender";
@@ -125,18 +125,17 @@ export function senderProxy(name: string, server: McpServerConfig, options: Send
 
 /**
  * A session's proxies, one per `passSender` server, made in one place for
- * every way its servers are handed over (when it is built, when a group's set
- * changes, when a server is mounted again after a sign-in): the same instance
- * while the server's config is the same, a new one when it changed. A set
- * pushed to a live session is {@link prepare}d, and committed only once the
- * push went through: the old proxy, which the CLI uses until then, is closed
- * when setMcpServers has returned (a call still running on it is cut off
- * then, not waited for), and kept when the push fails. Closed with the
- * session; a commit after that closes what it would have added.
+ * every way its servers are handed over (at build, when a group's set changes,
+ * on a remount after a sign-in): the same instance while the server's config
+ * is the same, a new one when it changed. A set pushed to a live session is
+ * {@link prepare}d and committed only once the push went through: the old
+ * proxy, which the CLI uses until then, is closed when setMcpServers has
+ * returned (a call still running on it is cut off, not waited for), and kept
+ * when the push fails. Closed with the session; a commit after that closes
+ * what it would have added.
  *
  * `prepare` … `commit`/`abort` must not overlap for one session: the
- * live-session manager runs every push through its `hotMountQueue`, one at a
- * time.
+ * live-session manager runs every push through its `hotMountQueue`.
  */
 export class SenderProxies {
   private readonly made = new Map<string, { config: string; proxy: McpSdkServerConfigWithInstance }>();

@@ -38,7 +38,7 @@ function duration(t: OwnerT<"tasks">, ms: number): string {
 }
 
 function clock(at: number, locale: Locale | undefined, timeZone?: string): string {
-  // Unset: the 24-hour US clock /tasks has always used.
+  // No locale: en-US, 24-hour.
   return new Date(at).toLocaleTimeString(locale ?? "en-US", { ...(timeZone ? { timeZone } : {}), hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
@@ -49,11 +49,11 @@ function describe(t: OwnerT<"tasks">, task: WebTask): string {
 }
 
 /**
- * The `/tasks` reply: plain text (no markdown — iMessage shows it raw), one
- * line per task. Every running task; then the RECENT_ENDED_LIMIT most recent
- * ended ones from `list.ended` (all of them with `all`).
+ * The `/tasks` reply: plain text (iMessage shows markdown raw), one line per
+ * task. Every running task, then the RECENT_ENDED_LIMIT most recent ended ones
+ * from `list.ended` (all of them with `all`). No `locale`: English and the
+ * en-US clock.
  */
-/** `locale`: config `locale`; undefined (unset) is English text and the clock /tasks always used. */
 export function formatTaskList(list: SessionTaskList, options: { now: number; all?: boolean; timeZone?: string; locale?: Locale }): OwnerText {
   const locale = options.locale;
   const t = ownerT("tasks", locale ?? "en");

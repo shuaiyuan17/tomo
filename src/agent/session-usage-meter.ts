@@ -6,9 +6,8 @@ import type { ReplyContext } from "./turn-request.js";
 import { initialUsageCounters, stepUsage, type UsageCounters, type UsageStep } from "./usage-counters.js";
 
 /**
- * Consecutive failed context readings before we say so out loud. One or two
- * is a blip worth ignoring; three in a row means the pressure nudges are off
- * for this session and nobody would otherwise find out.
+ * Consecutive failed context readings before a warning: a few in a row mean
+ * the pressure nudges are off for this session, which nothing else shows.
  */
 export const ESTIMATED_READING_WARN_AFTER = 3;
 
@@ -52,11 +51,7 @@ export class SessionUsageMeter {
    * figures in QueryResult (session stats). Advanced by every result.
    */
   private seenUsage: UsageCounters = initialUsageCounters();
-  /**
-   * The same counters as of the last result whose usage-ledger row is ON
-   * DISK. Advanced only when the row lands, so a row that failed to land
-   * leaves its turn to be counted by the next row.
-   */
+  /** The same counters as of the last result whose ledger row is on disk (see UsageCounters). */
   private committedUsage: UsageCounters = initialUsageCounters();
   /** Root tool calls since the last result: the usage row's `tools`. */
   private toolUsesSinceResult = 0;
@@ -92,21 +87,19 @@ export class SessionUsageMeter {
   }
 
   /**
-   * This result's usage-ledger row. The row carries both the turn's delta and
-   * the cumulative snapshot it ends on, and the ledger is where a resume
-   * looks for its baseline first — so one append records both, and they
-   * cannot disagree.
+   * This result's usage-ledger row. It carries both the turn's delta and the
+   * cumulative snapshot it ends on, and the ledger is where a resume looks for
+   * its baseline first, so one append records both and they cannot disagree.
    *
-   * The delta is measured against the last row that LANDED (`committedUsage`),
-   * not the last result seen, and is computed only when this row's turn in
-   * the session's write queue comes (`build`), after every earlier row of
-   * this session has landed or failed. A row that fails to land leaves the
-   * counters where they were: the next row carries its turn too.
+   * The delta is measured against the last row that landed (`committedUsage`),
+   * computed only when this row's turn in the session's write queue comes
+   * (`build`), after every earlier row has landed or failed. A row that fails
+   * leaves the counters where they were: the next row carries its turn too.
    *
    * Every result goes through here, turns the CLI starts itself included.
-   * Attribution is captured now, from the request that owns the turn; a turn
-   * the CLI started itself has none ("background"). Bookkeeping: whatever
-   * goes wrong here, the turn goes on.
+   * Attribution is captured now from the request that owns the turn; a turn
+   * the CLI started has none ("background"). Whatever goes wrong here, the
+   * turn goes on.
    */
   recordResult(result: SdkResultLike, sessionId: string | null, ctx: ReplyContext | undefined): void {
     const tools = this.toolUsesSinceResult;
@@ -181,14 +174,12 @@ export class SessionUsageMeter {
         }
         return `${ctx.totalTokens}/${ctx.maxTokens} (${pct}%)`;
       } catch {
-        // The SDK could not tell us. `approx` counts only this turn's own
-        // tokens, so it is far below the real total — and the window it is
-        // divided by used to be a hard-coded 1M. On a 200k model that reads as
-        // a session that has just been emptied: the nudge ladder's latch
-        // clears, and the next real reading re-issues housekeeping that has
-        // already been done. Keep the last window we actually saw (0 if we
-        // never saw one) and mark the reading estimated, so consumers can tell
-        // "low" from "unknown".
+        // The SDK could not say. `approx` counts only this turn's own tokens,
+        // far below the real total; read as real, it looks like a session just
+        // emptied, the nudge ladder's latch clears, and the next real reading
+        // re-issues housekeeping already done. Keep the last window seen (0 if
+        // none) and mark the reading estimated, so consumers can tell "low"
+        // from "unknown".
         const approx = input + cacheRead + cacheCreated;
         const lastResult = this.deps.lastResult();
         if (lastResult) {
@@ -196,12 +187,10 @@ export class SessionUsageMeter {
           lastResult.contextMax = this.lastContextMax;
           lastResult.contextEstimated = true;
         }
-        // Skipping the nudge ladder on an estimated reading is the right call
-        // per turn and the wrong thing to do in silence forever: a
-        // getContextUsage() that has stopped working for good disables the
-        // prune / daily / compact pressure nudges entirely, and the only
-        // outward sign is a `tomo status` percentage that looks plausible and
-        // low. Say so once the failure is clearly not transient.
+        // An estimated reading skips the nudge ladder. A getContextUsage() that
+        // stopped working for good would disable the prune / daily / compact
+        // nudges with no sign but a plausible, low `tomo status` percentage,
+        // so warn once the failure is clearly not transient.
         this.estimatedReadingStreak++;
         if (this.estimatedReadingStreak === ESTIMATED_READING_WARN_AFTER) {
           log.warn(

@@ -4,14 +4,10 @@ export function isSilentReply(text: string): boolean {
 
 /**
  * Peel trailing bare-NO_REPLY lines off a response and report whether any
- * were present.
- *
- * Only trailing lines are inspected, so prose that merely mentions NO_REPLY
- * inline (mid-line or followed by more text) never trips the flag (#222).
- * Consumers differ in what they do with the result: delivery paths treat
- * `hadTrailingNoReply` as "suppress the whole thing" (trailing NO_REPLY marks
- * the response as not-for-the-channel — owner decision 2026-07-08), while the
- * watch TUI shows `visible` so housekeeping narration stays readable locally.
+ * were present. Only trailing lines count, so prose that mentions NO_REPLY
+ * inline never trips the flag. Delivery paths treat `hadTrailingNoReply` as
+ * "suppress the whole response"; the watch TUI shows `visible` so housekeeping
+ * narration stays readable locally.
  */
 export function stripTrailingNoReply(response: string): { visible: string; hadTrailingNoReply: boolean } {
   const lines = response.split("\n");
@@ -31,10 +27,9 @@ export function stripTrailingNoReply(response: string): { visible: string; hadTr
 }
 
 /**
- * True iff the text's final non-empty line(s) are bare NO_REPLY — i.e. the
- * response is marked as not-for-the-channel and should be suppressed whole.
- * Inline mentions of NO_REPLY (mid-line, or followed by more prose) return
- * false; so does an empty/whitespace-only string.
+ * True iff the text's final non-empty line(s) are bare NO_REPLY: the response
+ * is not for the channel and is suppressed whole. False for inline mentions and
+ * for an empty or whitespace-only string.
  */
 export function endsWithTrailingNoReply(text: string): boolean {
   return stripTrailingNoReply(text).hadTrailingNoReply;
@@ -54,10 +49,9 @@ export function defuseAttachmentTags(text: string): string {
 }
 
 /**
- * Stands in for a removed attachment tag until the text is cleaned up, so we
- * can tell "this line held nothing but a tag" (drop the line — otherwise the
- * caption grows a blank line where the tag used to be) from "this line had a
- * tag at the end of a sentence" (keep the line, drop the tag).
+ * Stands in for a removed attachment tag until the text is cleaned up, to tell
+ * a line that held nothing but a tag (dropped, or the caption grows a blank
+ * line) from one with a tag at the end of a sentence (line kept, tag dropped).
  */
 const TAG_PLACEHOLDER = "\u0000";
 

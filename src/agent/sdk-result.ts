@@ -6,17 +6,16 @@ import type { SdkErrorKind } from "./sdk-signals.js";
 /**
  * Sentinel resolution for a steered message that merged into the in-flight
  * turn: that turn's owner request receives (and delivers) the combined
- * response, so the steered caller gets this empty marker instead. The empty
- * string is safe as a sentinel only because send()/steer() can never
- * legitimately resolve with "" — a turn with no text resolves EMPTY_REPLY.
+ * response. The empty string is safe as a sentinel only because send()/steer()
+ * never otherwise resolve with "": a turn with no text resolves EMPTY_REPLY.
  */
 export const STEER_MERGED = "";
 /**
  * Resolution of a turn that ended with no reply text anywhere (no text block,
- * no result text) and that the model did not answer with a literal NO_REPLY.
- * Silent to the channel like NO_REPLY, but NOT a successful outcome: the
- * runner reports it (TurnSpec.onEmpty) so cron records "empty", not "ok".
- * Never delivered or recorded as text: the runner swaps it for NO_REPLY.
+ * no result text) and no literal NO_REPLY. Silent to the channel like
+ * NO_REPLY, but not a successful outcome: the runner reports it
+ * (TurnSpec.onEmpty) so cron records "empty", not "ok". Never delivered or
+ * recorded as text: the runner swaps it for NO_REPLY.
  */
 export const EMPTY_REPLY = "[empty reply]";
 export const QUERY_TIMEOUT_ERROR_PREFIX = "Query timed out after";
@@ -27,17 +26,17 @@ export const MAX_BUDGET_RESPONSE = "I hit the spending limit for this turn befor
 export const EXECUTION_ERROR_RESPONSE = "Something went wrong while I was working on that and the turn stopped early.";
 
 /**
- * The slice of `SDKResultMessage` the result handler reads. Typed by hand
- * rather than imported so an SDK release that adds result subtypes keeps
- * compiling — `subtype` is compared as a string and unknown values fall into
- * the generic execution-error branch.
+ * The slice of `SDKResultMessage` the result handler reads. Typed by hand so
+ * an SDK release that adds result subtypes keeps compiling: `subtype` is
+ * compared as a string and unknown values fall into the generic
+ * execution-error branch.
  */
 export interface SdkResultLike {
   subtype: string;
   is_error?: boolean;
   /** Error subtypes: why the turn stopped. */
   errors?: string[];
-  /** `success` subtype: the final assistant text — or, with `is_error`, the API error text. */
+  /** `success` subtype: the final assistant text, or with `is_error` the API error text. */
   result?: string;
   num_turns?: number;
   /**
@@ -143,11 +142,11 @@ export function modelUsageDelta(
   return out;
 }
 
-/** `usage`: main agent loop only, but already per-turn. */
 export function tokenSum(t: TokenTotals): number {
   return t.input + t.output + t.cacheRead + t.cacheCreated;
 }
 
+/** `usage`: main agent loop only, but already per-turn. */
 export function mainLoopUsage(result: SdkResultLike): TokenTotals {
   const u = result.usage as Record<string, number> | undefined;
   return {
@@ -172,13 +171,12 @@ export interface TurnApiError {
 }
 
 /**
- * A turn the CLI ended on a non-success result. Thrown (rejected) from
- * send()/steer() so the failure travels the same path as any other turn
- * error and TurnRunner's `TurnErrorPolicy` decides what the chat sees —
- * delivered to a DM, note-only for a group cron, ignored for continuity —
- * and CronScheduler records the run as failed. `message` is owner-facing
- * (or, for an API-error result, the API error text, which the delivery
- * pipeline's `isAgentErrorResponse` already classifies).
+ * A turn the CLI ended on a non-success result. Rejected from send()/steer()
+ * so the failure travels the same path as any other turn error: TurnRunner's
+ * `TurnErrorPolicy` decides what the chat sees, and CronScheduler records the
+ * run as failed. `message` is owner-facing (or, for an API-error result, the
+ * API error text, which the delivery pipeline's `isAgentErrorResponse`
+ * classifies).
  */
 export class SdkResultError extends Error {
   constructor(
@@ -216,11 +214,11 @@ export class SdkResultError extends Error {
   }
 
   /**
-   * A resume that couldn't find its conversation, as current SDKs report it:
-   * an execution-error result with zero turns and the reason in `errors`,
-   * rather than a throw. Nothing ran, so the turn is safe to re-run on a
-   * fresh session. Every condition is required; a result that ran any turn,
-   * or failed for any other reason too, is not this.
+   * A resume that could not find its conversation, as the SDK reports it: an
+   * execution-error result with zero turns and the reason in `errors`. Nothing
+   * ran, so the turn is safe to re-run on a fresh session. Every condition is
+   * required; a result that ran any turn, or also failed for another reason,
+   * is not this.
    */
   get isResumeMissing(): boolean {
     return this.subtype === "error_during_execution"
@@ -233,10 +231,9 @@ export class SdkResultError extends Error {
 /**
  * Owner browser input that was going to join a running turn, but the turn
  * stopped being eligible (background work took over, a group was summoned in,
- * the turn ended) before injection. Thrown BEFORE anything reaches the SDK, so
- * the input is handed back to the session's FIFO queue as its own turn —
- * never sent around that queue. Not a failure: nothing is delivered or
- * recorded for it.
+ * the turn ended) before injection. Thrown before anything reaches the SDK, so
+ * the input goes back to the session's FIFO queue as its own turn, never
+ * around it. Not a failure: nothing is delivered or recorded for it.
  */
 export class SteerDeclinedError extends Error {
   constructor() {
@@ -261,8 +258,8 @@ export class SharedPromptUnavailableError extends Error {
 /**
  * The owner stopped this turn on purpose (/rewind). Not a session failure:
  * LiveSessionManager never retries it (a retry would repeat whatever the turn
- * already did), and TurnRunner delivers nothing for it — the command's own
- * reply says the turn was stopped. The message must not match the manager's
+ * already did), and TurnRunner delivers nothing for it (the command's own
+ * reply says the turn was stopped). The message must not match the manager's
  * "session closed" patterns.
  */
 export class TurnInterruptedError extends Error {
@@ -274,12 +271,8 @@ export class TurnInterruptedError extends Error {
 
 /**
  * Classify a turn-ending result. `null` for a clean success; otherwise the
- * typed error the turn should reject with.
- *
- * The SDK's result union (`SDKResultSuccess | SDKResultError`) is closed
- * today, but new error subtypes have been added before; every one so far is
- * `error_*`, so an unrecognised `error_*` subtype is treated as an execution
- * error rather than as success.
+ * typed error the turn should reject with. An unrecognised `error_*` subtype
+ * (the SDK has added such subtypes before) is an execution error, not success.
  */
 export function describeResultFailure(result: SdkResultLike, apiError?: TurnApiError): SdkResultError | null {
   const errors = result.errors ?? [];
@@ -295,10 +288,9 @@ export function describeResultFailure(result: SdkResultLike, apiError?: TurnApiE
         result.subtype, errors, result.num_turns, typed,
       );
     case "error_max_turns":
-      // No session sets maxTurns any more, so the CLI has no cap to hit. If a
-      // result says it hit one anyway, the turn simply ended: whatever it
-      // shipped stands, as for any other end of turn. An API error on the
-      // turn still fails it, as on a success result.
+      // No session sets maxTurns, so the CLI has no cap to hit. A result that
+      // says it hit one anyway just ended the turn: whatever it shipped stands.
+      // An API error on the turn still fails it, as on a success result.
       if (!apiError) return null;
       return new SdkResultError(apiError.text.trim() || "API Error: the turn ended on an API error", result.subtype, errors, result.num_turns, typed);
     case "error_max_budget_usd":
@@ -311,7 +303,7 @@ export function describeResultFailure(result: SdkResultLike, apiError?: TurnApiE
 }
 
 export interface QueryResult {
-  /** Cost of this turn only (delta of the SDK's cumulative per-process total) */
+  /** Cost of this turn only (delta of the SDK's cumulative per-process total). */
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
@@ -323,12 +315,12 @@ export interface QueryResult {
   /**
    * The SDK could not report context usage for this turn, so `contextUsed` is
    * a crude approximation from the turn's own token counts and `contextMax` is
-   * the last reading that WAS real (0 if there has never been one). Anything
-   * that acts on the ratio — the context-nudge ladder — must skip instead.
+   * the last real reading (0 if none). Anything that acts on the ratio (the
+   * context-nudge ladder) must skip instead.
    */
   contextEstimated?: boolean;
   /**
-   * The SDK's cumulative counters after this turn — what the next resume of
+   * The SDK's cumulative counters after this turn: what the next resume of
    * this SDK session must difference against. `null` when they cannot be
    * trusted as that baseline (the totals just reset, or the result carried no
    * `modelUsage`/session id), which makes the next resume take the

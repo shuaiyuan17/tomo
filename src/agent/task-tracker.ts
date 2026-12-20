@@ -38,9 +38,9 @@ function endStatus(value: string | undefined): TaskEndStatus | undefined {
 }
 const text = (value: string | undefined) => clip((value ?? "").replace(/\s+/g, " ").trim(), TASK_TEXT_LIMIT);
 /**
- * A task's description. A shell task's is its command line: redacted
- * (best effort, see web/redact-command.ts) on the FULL text before it is
- * clipped, so a cut can never leave half of a secret value unmasked.
+ * A task's description. A shell task's is its command line: redacted (best
+ * effort, web/redact-command.ts) on the full text before it is clipped, so a
+ * cut can never leave half of a secret value unmasked.
  */
 const describeTask = (value: string | undefined, taskType: string | undefined) =>
   text(taskType === "local_bash" ? redactCommand((value ?? "").replace(/\s+/g, " ")) : value);
@@ -48,8 +48,8 @@ const describeTask = (value: string | undefined, taskType: string | undefined) =
 /**
  * Merges the SDK's task streams into one per-session list.
  *
- * The background set comes from `background_tasks_changed`, a LEVEL with
- * REPLACE semantics: a background task is live exactly while it is in the
+ * The background set comes from `background_tasks_changed`, a level with
+ * replace semantics: a background task is live exactly while it is in the
  * latest payload, so a missed edge cannot leave a stale row. Foreground
  * subagents (a blocking Agent call) are not in that set; they are added on
  * `task_started` with `is_backgrounded: false` and dropped on their end report
@@ -127,7 +127,7 @@ export class TaskTracker {
   }
 
   /**
-   * Any frame naming a newer run moves the task to it — not only the level —
+   * Any frame naming a newer run moves the task to it (not only the level),
    * so that an end report of the older run, arriving after, is seen as late.
    * A new run starts clean: its clock, progress and end status are its own.
    */

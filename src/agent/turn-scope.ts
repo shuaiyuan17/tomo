@@ -21,12 +21,12 @@ export class TurnScope {
   readonly turnAudiences: TurnAudienceRegistry;
   readonly subagentAudiences: SubagentAudiences;
   /** Web requests whose turns are in flight per session. Several when owner
-   *  browser input joined a running turn (#382); provider batching never
-   *  steers into a session while this holds any. */
+   *  browser input joined a running turn; provider batching never steers into
+   *  a session while this holds any. */
   private readonly webRequestIds = new Map<string, Set<string>>();
   // Last inbound audience per dm: session ("dm" or a raw group key). With
-  // summoning, one session interleaves private and group traffic — this is
-  // how the harness detects the hop and reminds the model the audience changed.
+  // summoning, one session interleaves private and group traffic; this detects
+  // the hop so the model is told the audience changed.
   private readonly lastAudiences = new Map<string, string>();
   /** MCP calls the session's own thread made, by the CLI's id, until a `passSender` server asks (soleSender). */
   private readonly mainThreadCalls = new Map<string, Set<string>>();
@@ -57,7 +57,7 @@ export class TurnScope {
 
   /**
    * Run a user turn with its web request id and audience registered for the
-   * duration of `run`. Registered per TURN, not per session: turns overlap
+   * duration of `run`. Registered per turn, not per session: turns overlap
    * under steering, and a per-key slot would let the second cleanup unscope
    * the first.
    */
@@ -123,20 +123,15 @@ export class TurnScope {
     const scoped = this.turnsFor(sessionKey, agentId).scopedCallerKey(sessionKey);
     if (scoped !== sessionKey) {
       // Also fires for a background turn (cron, continuity, watch chat) that
-      // happens to overlap a live summoned-group turn on this session: those
-      // do not run through runUserTurn and so register no audience of their
-      // own, and pick up the group's. Narrower than they would otherwise get,
-      // never wider — but worth being able to see when a scheduled job
-      // reports that it could not touch its own scheduled task.
+      // overlaps a live summoned-group turn: it registers no audience of its
+      // own and picks up the group's. Narrower, never wider, but worth seeing
+      // when a scheduled job reports it could not touch its own task.
       log.debug({ sessionKey, scopedTo: scoped }, "Session-scoped tool call narrowed to the turn's audience");
     }
     return scoped;
   }
 
-  /**
-   * Is the turn in flight the session's own — i.e. may tools read this
-   * session's private surfaces?
-   */
+  /** Is the turn in flight the session's own, i.e. may tools read this session's private surfaces? */
   isOwnAudienceTurn(sessionKey: string, agentId?: string): boolean {
     return this.turnsFor(sessionKey, agentId).isOwnAudienceTurn(sessionKey);
   }

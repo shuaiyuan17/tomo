@@ -18,7 +18,7 @@ export type RewindFailure =
   | { kind: "unreadable" } | { kind: "too_few"; count: number } | { kind: "boundary" } | { kind: "no_completed_turn" }
   | { kind: "branch_not_removed" } | { kind: "stopping" } | { kind: "no_conversation" } | { kind: "in_progress" };
 
-/** The English text of each (the error's message, as before kinds). */
+/** The English text of each (the error's message). */
 export function rewindFailureMessage(failure: RewindFailure): string {
   switch (failure.kind) {
     case "usage": return "Use /rewind or /rewind <positive integer>.";
@@ -46,7 +46,7 @@ export class RewindError extends Error {
 }
 
 /**
- * The source transcript was written to while a rewind was reading it — or was
+ * The source transcript was written to while a rewind was reading it, or was
  * caught mid-write. Usually the CLI child of the session the rewind just
  * closed, appending its exit-time records; retrying once it is quiet works.
  */

@@ -14,10 +14,10 @@ import {
 
 /**
  * What a turn's delta is measured against: the SDK's cumulative counters as of
- * the previous result that was ACCOUNTED for. LiveSession keeps two of these —
- * one advanced by every result (session stats), one advanced only once that
- * result's ledger row is on disk (the ledger), so a row that failed to land
- * leaves its turn to be counted by the next one.
+ * the previous result that was accounted for. LiveSession keeps two: one
+ * advanced by every result (session stats), one only once that result's
+ * ledger row is on disk, so a row that failed to land leaves its turn to be
+ * counted by the next one.
  */
 export interface UsageCounters {
   totalCost: number;
@@ -67,28 +67,25 @@ export interface UsageStep {
 /**
  * Per-turn cost and tokens for `result`, measured against `prev`.
  *
- * `total_cost_usd` and `modelUsage` are cumulative per query() (and
- * `modelUsage` covers the whole pipeline, subagents included, where `usage`
- * is the MAIN AGENT LOOP ONLY), so a turn's own figures are the delta from
- * the previous result. A counter that went BACKWARDS is a reset, not a
- * refund — crash results carry zeroed totals and a mid-session /clear
- * restarts the running sum — so the cumulative value is then this turn's
- * own; never record a negative. A result without `modelUsage` (older CLIs,
- * zeroed crash results) falls back to `usage`, already per-turn.
+ * `total_cost_usd` and `modelUsage` are cumulative per query() (`modelUsage`
+ * covers subagents too; `usage` is the main agent loop only), so a turn's own
+ * figures are the delta from the previous result. A counter that went
+ * backwards is a reset, not a refund (crash results carry zeroed totals; a
+ * mid-session /clear restarts the sum), so the cumulative value is then this
+ * turn's own; never record a negative. A result without `modelUsage` (older
+ * CLIs, zeroed crash results) falls back to `usage`, already per-turn.
  *
- * THE FIRST RESULT AFTER A RESUME is different: the SDK continues from the
- * totals the transcript saved, so it already carries every earlier turn.
- *  - With a baseline, the counters were seeded from it and the delta is
- *    this turn's own. If the carried total is BELOW the baseline, the
- *    transcript saved an older total than tomo last recorded (e.g. a reload
- *    after compaction); that is not a reset — charging the whole carried
- *    total is exactly the over-count this exists to prevent — so it takes
- *    the no-baseline path below.
- *  - With NO baseline, the carried total is unknown. The SDK exposes no
- *    per-turn cost, so this turn's cost is recorded as 0 and its tokens as
- *    `usage` (per-turn, main loop only): a one-turn UNDERcount instead of
- *    charging the session's lifetime. The result then becomes the baseline
- *    for every later delta.
+ * The first result after a resume already carries every earlier turn (the SDK
+ * continues from the totals the transcript saved):
+ *  - With a baseline, the counters were seeded from it and the delta is this
+ *    turn's own. A carried total below the baseline means the transcript saved
+ *    an older total than Tomo last recorded (e.g. a reload after compaction).
+ *    That is not a reset: charging the whole carried total is the over-count
+ *    this exists to prevent, so it takes the no-baseline path.
+ *  - With no baseline, the carried total is unknown and the SDK exposes no
+ *    per-turn cost: this turn's cost is recorded as 0 and its tokens as
+ *    `usage`, a one-turn undercount instead of charging the session's
+ *    lifetime. The result becomes the baseline for later deltas.
  */
 export function stepUsage(prev: UsageCounters, result: SdkResultLike, sessionId: string | null | undefined): UsageStep {
   const totalCost = result.total_cost_usd ?? 0;
@@ -124,17 +121,16 @@ export function stepUsage(prev: UsageCounters, result: SdkResultLike, sessionId:
       : null;
 
   if (prev.resume === "unknown" || (prev.resume === "baseline" && (costWentBackwards || tokensWentBackwards))) {
-    // A zeroed crash result is no baseline at all — keep none. Judge
-    // "zeroed" by cost AND tokens: a zero-cost route (e.g. a gateway that
-    // reports no price) with real cumulative tokens is a valid baseline.
+    // A zeroed crash result is no baseline. Judged by cost and tokens: a
+    // zero-cost route (a gateway that reports no price) with real cumulative
+    // tokens is a valid baseline.
     const zeroed = totalCost <= 0 && !(cumulative && tokenSum(cumulative) > 0);
     return { costUsd: 0, totalCost, tokens: perTurnUsage, models: undefined, noBaseline: true, baseline: baselineFor(!zeroed), next };
   }
 
-  // A reset is decided ONCE for the whole result: after one (crash or
-  // /clear) every cumulative figure is this turn's own. Deciding per field
-  // would subtract the old total from any counter that happened to come
-  // back larger than before, undercounting that turn.
+  // A reset is decided once for the whole result: after one, every cumulative
+  // figure is this turn's own. Deciding per field would subtract the old total
+  // from any counter that came back larger, undercounting the turn.
   const reset = costWentBackwards || tokensWentBackwards;
   const costUsd = reset ? totalCost : totalCost - prev.totalCost;
   const tokens = cumulative

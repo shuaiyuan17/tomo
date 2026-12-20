@@ -54,17 +54,16 @@ export class SessionLinkStore {
 
   /**
    * Store a new conversation's link when the SDK's `init` event of its first
-   * turn arrives. Until then the registry learned the id only from that
-   * turn's result, so a daemon that died in the middle of a first turn
-   * started the next one on a blank conversation, and what the lost turn had
-   * already done could be done again. The id is ours (`plan`).
+   * turn arrives. Learned only from the result, a daemon that died mid first
+   * turn would start the next on a blank conversation and could redo what the
+   * lost turn had done. The id is ours (`plan`).
    *
    * At `init`, not at the send: the CLI has written the transcript by then
-   * (checked here), and no tool call has run yet. A link stored earlier
-   * could point at a conversation that was never written.
+   * (checked here) and no tool call has run. A link stored earlier could point
+   * at a conversation that was never written.
    *
-   * A registry that cannot be written must not fail the turn: the result's
-   * capture (the manager's recordTurnCompletion) is still there.
+   * A registry that cannot be written does not fail the turn: the result's
+   * capture (the manager's recordTurnCompletion) still runs.
    */
   linkAtInit(key: string, session: RuntimeSession): void {
     const planned = this.plannedIds.get(session);
@@ -111,7 +110,7 @@ export class SessionLinkStore {
   /**
    * Store the session's SDK id in the registry when `due` says it still
    * lacks it. The one place the link is written for a session about to be
-   * closed or after a turn; WHAT A REFUSED WRITE MEANS IS THE CALLER'S, in
+   * closed or after a turn. What a refused write means is the caller's, in
    * `onFailure`: forced compaction and the prompt-variant switch refuse to
    * go on, a close to resume logs and closes anyway, a turn's completion
    * remembers it for the next one. Success takes the key out of

@@ -16,6 +16,9 @@ import { PullRequestClient } from "../../src/agent/subsessions/pull-request-clie
 import { watchBus } from "../../src/watch/bus.js";
 import { settledBox } from "../helpers/e2e-box.js";
 
+/** A sub-session API path as the page asks for it (`?groups=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
+const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1)?$`);
+
 installAgentTestHooks();
 let agent: Agent;
 let channel: WebChannel;
@@ -53,9 +56,9 @@ const rail = () => page.getByRole("complementary", { name: "Tasks" });
 
 it("lists the owner's sub-sessions in their own group and opens one as a chat in the rail, beside the DM", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Draft the release notes", brief: "Draft the 1.9 notes.", quote: ["start the 1.9 notes"] }).ok).toBe(true);
-  // Another session's task never shows.
+  // A group's task is the group's work: folded away below (see the next test), not counted here.
   expect(agent.subsessions!.spawn("telegram:-1", { title: "A group's task", brief: "x" }).ok).toBe(true);
-  // The Tasks button counts the running task.
+  // The Tasks button counts the owner's running task.
   await browserExpect(page.getByRole("button", { name: /^Tasks/ })).toContainText("1");
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const group = rail().getByTestId("subsessions");
@@ -95,6 +98,59 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
 
   await chat.getByRole("button", { name: "Back to tasks" }).click();
   await browserExpect(rail().getByTestId("subsessions")).toBeVisible();
+});
+
+it("lists the groups' sub-sessions folded under the owner's, named by group, with a group's question under Needs you, answerable from the rail", async () => {
+  const service = agent.subsessions!;
+  mockConfig.subsessions = { ...mockConfig.subsessions, maxRunning: 5 };
+  const sessions = (agent as unknown as { sessions: { ensureEntry: (key: string) => unknown; setChatTitle: (key: string, title: string) => void } }).sessions;
+  sessions.ensureEntry("telegram:-1");
+  sessions.setChatTitle("telegram:-1", "Book club");
+  expect(service.spawn("dm:owner", { title: "My own work", brief: "b" }).ok).toBe(true);
+  expect(service.spawn("telegram:-1", { title: "Pick the next book", brief: "b" }).ok).toBe(true);
+  expect(service.spawn("telegram:-1", { title: "Find a venue", brief: "b" }).ok).toBe(true);
+  // Neither the owner's nor a group's: never shown.
+  expect(service.spawn("telegram:777", { title: "Someone else's", brief: "b" }).ok).toBe(true);
+  await browserExpect.poll(() => service.get("s3")!.status).toBe("active");
+  expect(await service.ask("task:s3", "Library or café?")).toMatchObject({ ok: true });
+
+  // The group's question is the owner's to answer: the topbar says so.
+  await browserExpect(page.getByTestId("tasks-badge")).toHaveAttribute("data-badge", "asking");
+  await browserExpect(page.getByTestId("tasks-badge")).toContainText("1");
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const asking = rail().getByTestId("subsessions-asking");
+  const question = asking.locator('[data-subsession-row="s3"]');
+  await browserExpect(question).toContainText("Library or café?");
+  await browserExpect(question.locator("[data-row-group]")).toHaveText("Book club");
+  await browserExpect(rail().getByTestId("subsessions").locator('[data-subsession-row="s1"]')).toBeVisible();
+  await browserExpect(rail().getByTestId("subsessions")).not.toContainText("Pick the next book");
+  // The rest of the groups' work starts folded, below the owner's own.
+  const groups = rail().getByTestId("subsessions-groups");
+  const toggle = groups.getByTestId("subsessions-groups-toggle");
+  await browserExpect(toggle).toHaveAttribute("aria-expanded", "false");
+  await browserExpect(toggle).toContainText(/Sub-sessions in groups · 1/i);
+  await browserExpect(groups.locator("[data-subsession-row]")).toHaveCount(0);
+  expect((await settledBox(rail().getByTestId("subsessions"))).y).toBeLessThan((await settledBox(groups)).y);
+  await toggle.click();
+  const other = groups.locator('[data-subsession-row="s2"]');
+  await browserExpect(other).toContainText("Pick the next book");
+  await browserExpect(other.locator("[data-row-group]")).toHaveText("Book club");
+  await browserExpect(rail()).not.toContainText("Someone else's");
+
+  // Answered from the rail: the owner's word reaches the group's task, which stays the group's.
+  await question.getByRole("button").click();
+  const chat = rail().locator('[data-subsession="s3"]');
+  await browserExpect(chat.getByTestId("subsession-group")).toHaveText("In Book club");
+  // Writing there is writing where the group can see it: the box says so, and a screen reader hears it with the field.
+  await browserExpect(chat.getByTestId("subsession-group-note")).toHaveText("Book club will see what you write here.");
+  await browserExpect(chat.getByTestId("subsession-input")).toHaveAccessibleDescription("Book club will see what you write here.");
+  const input = chat.getByTestId("subsession-input");
+  await input.fill("The library");
+  await input.press("Enter");
+  await browserExpect.poll(() => service.get("s3")!.conversation.filter((e) => e.from === "owner").map((e) => e.text)).toEqual(["The library"]);
+  expect(service.get("s3")).toMatchObject({ parentKey: "telegram:-1" });
+  expect(service.get("s3")!.askViaMain).toBeUndefined();
+  await browserExpect(page.getByTestId("tasks-badge")).not.toHaveAttribute("data-badge", "asking");
 });
 
 it("puts the owner conversation's tasks first, then sub-sessions; an ended one from an earlier day is folded away until asked for", async () => {
@@ -182,9 +238,9 @@ it("an ended task reads, but cannot be written to", async () => {
 
 it("a failed read of the list or of a chat is tried again, and a table that is briefly unreadable is not taken for a task that is gone", async () => {
   let listFails = 1, detailFails = 1;
-  await page.route("**/api/v1/subsessions", (route) => listFails-- > 0
+  await page.route(subsessionsRoute(""), (route) => listFails-- > 0
     ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ available: false, tasks: [] }) }) : route.fallback());
-  await page.route("**/api/v1/subsessions/s1", (route) => detailFails-- > 0
+  await page.route(subsessionsRoute("/s1"), (route) => detailFails-- > 0
     ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "subsessions_unavailable" }) }) : route.fallback());
   agent.subsessions!.spawn("dm:owner", { title: "Retry me", brief: "b" });
   await page.getByRole("button", { name: /^Tasks/ }).click();
@@ -503,9 +559,9 @@ it("a finished task opens at its report; a report that arrives while its view is
   const report = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1} of the write-up, long enough that the whole report is taller than the rail.`).join("\n\n");
   let status = "active", revision = 1, more: object[] = [];
   const summary = () => ({ id: "s1", title: "Write it up", status, working: false, createdAt: 1, lastActivityAt: Date.now() - 60_000, activeMs: 0, revision, writable: true });
-  await page.route("**/api/v1/subsessions", (route) => route.fulfill({ json: { available: true, tasks: [summary()] } }));
-  await page.route("**/api/v1/subsessions/s1", (route) => route.fulfill({ json: { ...summary(), brief: "Write up what changed.", conversation: [...said, ...more], ...(status === "finished" || more.length ? { report } : {}) } }));
-  await page.route("**/api/v1/subsessions/s1/messages", (route) => { revision += 1; return route.fulfill({ json: { status: "delivered", task: summary() } }); });
+  await page.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks: [summary()] } }));
+  await page.route(subsessionsRoute("/s1"), (route) => route.fulfill({ json: { ...summary(), brief: "Write up what changed.", conversation: [...said, ...more], ...(status === "finished" || more.length ? { report } : {}) } }));
+  await page.route(subsessionsRoute("/s1/messages"), (route) => { revision += 1; return route.fulfill({ json: { status: "delivered", task: summary() } }); });
   channel.publishSubsessionsChanged();
   await page.getByRole("button", { name: /^Tasks/ }).click();
   await rail().locator('[data-subsession-row="s1"]').getByRole("button").click();
@@ -544,7 +600,7 @@ it("a row says how long ago the task was active, whole at the end of its small l
   const title = "Audit every place a live transcript could be clobbered by a second writer during a restart, and again after it";
   expect(agent.subsessions!.spawn("dm:owner", { title, brief: "x" }).ok).toBe(true);
   const task = { id: "s1", title, status: "waiting", waitingOn: "external", step: "Check back when the nightly run ends and read every failure it left behind", working: false, createdAt: 1, lastActivityAt: Date.now() - 26 * 3_600_000, activeMs: 0, revision: 1, writable: true };
-  await page.route("**/api/v1/subsessions", (route) => route.fulfill({ json: { available: true, tasks: [task] } }));
+  await page.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks: [task] } }));
   watchBus.publish({ type: "subsessions" } as never);
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const row = rail().locator('[data-subsession-row="s1"]');

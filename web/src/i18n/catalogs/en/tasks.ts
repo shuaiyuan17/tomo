@@ -29,6 +29,7 @@ export const tasks = {
     group: "Sub-sessions", asking: "Needs you", asks: "{{state}}: {{ask}}", openTitle: "Open {{id}} to talk to it", activeNow: "now", activeNowTitle: "Active now", lastActive: "Last active {{when}}",
     cloud: "Runs in the cloud (Claude Managed Agents)", agentCli: "Runs in {{agent}} on this machine", agentQuota: "quota unknown (counts against your {{agent}} subscription)", cloudSpend: "{{spent}} of {{budget}} spent", cloudSpent: "{{spent}} spent",
     earlier_one: "{{n}} earlier", earlier_other: "{{n}} earlier",
+    groupUntitled: "Group conversation", inGroups_one: "Sub-sessions in groups · {{n}}", inGroups_other: "Sub-sessions in groups · {{n}}", inGroup: "In {{group}}", groupSees: "{{group}} will see what you write here.",
     state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
     conversation: "Conversation with {{id}}",
     you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", earlierReport: "Earlier report #{{seq}}",

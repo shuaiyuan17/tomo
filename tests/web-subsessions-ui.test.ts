@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activeSubsessions, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, compactionSizes, compactionText, contextIsHigh, shownContext } from "../web/src/subsessions.js";
+import { activeSubsessions, askingSubsessions, railSubsessionSplit, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, compactionSizes, compactionText, contextIsHigh, shownContext } from "../web/src/subsessions.js";
 import type { WebSubsession, WebSubsessionDetail } from "../src/web/protocol.js";
 
 const task = (extra: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s1", title: "T", status: "active", working: false,
@@ -97,6 +97,27 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(activeSubsessions([task(), task({ id: "s2", status: "waiting" }), task({ id: "s3", status: "finished" }), task({ id: "s4", status: "queued" })])).toBe(1);
     expect(isOpenSubsession(task({ status: "queued" }))).toBe(true);
     expect(isOpenSubsession(task({ status: "cancelled" }))).toBe(false);
+  });
+
+  it("splits the groups' tasks from the owner's: one that asks the owner joins Needs you, the rest fold away, and none counts as the owner's work", () => {
+    const group = { sessionId: "g" };
+    const tasks = [
+      task({ id: "s1" }),
+      task({ id: "s2", group }),
+      task({ id: "s3", group, status: "waiting", waitingOn: "owner", ask: "Which?" }),
+      task({ id: "s4", status: "finished", ownerAction: "Merge it", reportSeq: 1 }),
+      // Ended long ago: the owner's own fold under "earlier"; a group's stays in its fold.
+      task({ id: "s5", status: "finished", endedAt: 1, lastActivityAt: 1 }),
+      task({ id: "s6", group, status: "finished", endedAt: 1, lastActivityAt: 1 }),
+    ];
+    const split = railSubsessionSplit(tasks, Date.now());
+    const ids = (list: WebSubsession[]) => list.map((t) => t.id);
+    expect(ids(split.asking)).toEqual(["s4", "s3"]);
+    expect(ids(split.rest)).toEqual(["s1"]);
+    expect(ids(split.own.earlier)).toEqual(["s5"]);
+    expect(ids(split.inGroups)).toEqual(["s2", "s6"]);
+    expect(activeSubsessions(tasks)).toBe(1);
+    expect(askingSubsessions(tasks)).toBe(2);
   });
 
   it("lays out the chat: brief, the conversation in order, the report, then messages still on their way", () => {

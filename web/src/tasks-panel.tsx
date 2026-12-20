@@ -1,4 +1,4 @@
-import { lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ListChecks, X } from "lucide-react";
 import type { WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { ChunkBoundary } from "./chunk-boundary.js";
 import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate, formatNumber } from "./i18n/format.js";
-import { asksOwner, isOpenSubsession, isWorkingState, railSubsessionGroups, subsessionAsk, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
+import { asksOwner, isOpenSubsession, isWorkingState, railSubsessionSplit, subsessionAsk, subsessionGroupName, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestChips } from "./pull-requests.js";
@@ -50,6 +50,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   useEffect(() => { if (openedFromOutside !== undefined) setOpened(undefined); }, [openedFromOutside, openSubRequest]);
   /** Not kept: the rail opens tidy again. */
   const [showEarlier, setShowEarlier] = useState(false);
+  /** The groups' own tasks start folded each time the rail opens: they are the groups' work, not the owner's. */
+  const [showGroups, setShowGroups] = useState(false);
   const today = useToday();
   // As for a task: a sub-session that leaves the list (archived) keeps its last copy while open.
   const lastSub = useRef<WebSubsession | undefined>(undefined);
@@ -63,9 +65,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a conversation without a title is named in the active language
   const view = useMemo(() => buildTaskView(tasks, sessions, showAmbient), [tasks, sessions, showAmbient, language]);
   const ambient = useMemo(() => tasks.some((task) => task.ambient), [tasks]);
-  const subs = useMemo(() => todaysSubsessions(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
+  const { own: subs, asking, rest, inGroups } = useMemo(() => railSubsessionSplit(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
   const sections = useMemo(() => railSections(view.groups, !!subsessions?.tasks.length), [view.groups, subsessions?.tasks.length]);
-  const { asking, rest } = useMemo(() => railSubsessionGroups(subs.shown), [subs.shown]);
   const askingIds = useMemo(() => asking.map((task) => task.id), [asking]);
   // Only a row that moves while the rail is looked at animates, not the list as it first comes.
   const listed = (subsessions?.tasks.length ?? 0) > 0;
@@ -128,7 +129,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
                 {answered.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} motion={subMotion(task.id, exiting, arrived)} onOpen={() => setOpenedSub(task.id)} />)}
               </ul>
             </div>}
-            {sections.map((group) => group === "subsessions" ? (leaving.length > 0 || subs.earlier.length > 0) && <div className="[&+&]:mt-4" key="subsessions" data-testid="subsessions">
+            {sections.map((group) => group === "subsessions" ? <Fragment key="subsessions">{(leaving.length > 0 || subs.earlier.length > 0) && <div className="[&+&]:mt-4" data-testid="subsessions">
             <GroupHeading>{t("subsession.group")}</GroupHeading>
             <ul className="m-0 list-none space-y-0.5 p-0">
               {leaving.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} motion={subMotion(task.id, exiting, settled)} onOpen={() => setOpenedSub(task.id)} />)}
@@ -141,7 +142,17 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
                   </ul>
                 </CollapsibleContent></Collapsible></li>}
             </ul>
-          </div> : <div className="[&+&]:mt-4" key={group.sessionId}>
+          </div>}
+          {inGroups.length > 0 && <div className="[&+&]:mt-4" data-testid="subsessions-groups">
+            <button type="button" data-press="row" data-testid="subsessions-groups-toggle" aria-expanded={showGroups} onClick={() => setShowGroups((old) => !old)}
+              className="eyebrow mt-1 mb-1 flex w-full cursor-pointer items-center gap-1 rounded-lg px-2.5 text-left transition-colors hover:text-foreground focus-visible:outline-offset-0">
+              <ChevronRight aria-hidden="true" className={cn("-ml-0.5 size-3 shrink-0 transition-transform", showGroups && "rotate-90")} />{t("subsession.inGroups", { count: inGroups.length, n: formatNumber(inGroups.length) })}</button>
+            <Collapsible open={showGroups}><CollapsibleContent>
+              <ul className="m-0 list-none space-y-0.5 p-0">
+                {inGroups.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+              </ul>
+            </CollapsibleContent></Collapsible>
+          </div>}</Fragment> : <div className="[&+&]:mt-4" key={group.sessionId}>
             <GroupHeading tag={group.kind === "group" ? t("groupTag") : undefined}>{group.title}</GroupHeading>
             <GroupRows sessionId={group.sessionId} rows={group.rows} openFolds={openFolds} setOpenFolds={setOpenFolds}
               onOpen={handleOpenTask} />
@@ -326,13 +337,16 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   // At work on a step, the mark and the step say it; any other state is said in words.
   const quiet = (state === "working" || state === "active") && step !== undefined;
   const ask = subsessionAsk(task);
+  // A group's task names its group (its chat's name), cut short; whole in the hover text.
+  const groupName = task.group ? subsessionGroupName(task.group) : undefined;
+  const group = groupName !== undefined ? <><span data-row-group className="inline-block max-w-[9em] truncate align-bottom font-medium">{groupName}</span>{DOT}</> : null;
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} data-subsession-row={task.id} data-asks={asks || undefined}
     className={cn(chips && "rounded-xl transition-[background-color] duration-200 hover:bg-foreground/[0.06]", motion)}>
-    <button type="button" data-press="row" onClick={onOpen} title={[task.title, model, t("subsession.openTitle", { id: task.id })].filter(Boolean).join("\n\n")} className={cn(ROW, chips && "pb-0 hover:bg-transparent")}>
+    <button type="button" data-press="row" onClick={onOpen} title={[task.title, groupName !== undefined ? t("subsession.inGroup", { group: groupName }) : undefined, model, t("subsession.openTitle", { id: task.id })].filter(Boolean).join("\n\n")} className={cn(ROW, chips && "pb-0 hover:bg-transparent")}>
       <StatusMark status={subsessionMark(state)} progress={task.progress} />
       {asks ? <span className="block min-w-0 flex-1">
         <span className="flex min-h-[19.5px] items-center gap-2 text-[11px] leading-normal text-muted-foreground">
-          <span data-row-title className="min-w-0 flex-1 truncate">{id}{DOT}{task.title}</span>{time}</span>
+          <span data-row-title className="min-w-0 flex-1 truncate">{group}{id}{DOT}{task.title}</span>{time}</span>
         <span data-row-detail className="mt-px line-clamp-3 text-[13px] leading-normal text-foreground [overflow-wrap:anywhere]">
           {ask === undefined ? <span data-row-state>{label}</span>
             : <><span data-row-state className="sr-only">{t("subsession.asks", { state: label, ask })}</span><span aria-hidden="true">{ask}</span></>}</span>
@@ -340,7 +354,7 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
         <span data-row-title className={cn("line-clamp-2 min-w-0 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", !open && "text-muted-foreground")}>{task.title}</span>
         <span className="mt-px flex min-w-0 items-baseline gap-2 text-[11px] leading-normal text-muted-foreground tabular-nums">
           <span data-row-meta className="block min-w-0 flex-1 truncate">
-            {id}{where ? <>{DOT}{where}</> : null}
+            {group}{id}{where ? <>{DOT}{where}</> : null}
             {quiet ? <span data-row-state className="sr-only"> {label}</span> : <>{DOT}<span data-row-state className={cn(isWorkingState(state) && "shimmer")}>{label}</span></>}
             {step !== undefined ? <>{DOT}<span data-row-detail>{step}</span></> : null}</span>
           {time}</span>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
-import { api } from "./api.js";
+import { api, SUBSESSION_GROUPS } from "./api.js";
 import { i18n } from "./i18n/index.js";
 import { holdReload } from "./safe-reload.js";
 
@@ -68,6 +68,22 @@ export function subsessionAsk(task: ShownTask & Pick<WebSubsession, "ask">): str
 export function railSubsessionGroups<T extends ShownTask>(tasks: readonly T[]): { asking: T[]; rest: T[] } {
   const asks = (task: T) => asksOwner(subsessionState(task));
   return { asking: tasks.filter(asks), rest: tasks.filter((task) => !asks(task)) };
+}
+type GroupedTask = ShownTask & Pick<WebSubsession, "group" | "lastActivityAt" | "endedAt">;
+/**
+ * The rail's split of the list: the owner's own tasks (`own`, for the day split and their section),
+ * every task that asks the owner something, theirs first, then the groups' (`asking`: one place to
+ * look, the topbar's count), and the groups' others (`inGroups`, folded under the owner's).
+ */
+export function railSubsessionSplit<T extends GroupedTask>(tasks: readonly T[], today: number): { own: { shown: T[]; earlier: T[] }; asking: T[]; rest: T[]; inGroups: T[] } {
+  const own = todaysSubsessions(tasks.filter((task) => !task.group), today);
+  const mine = railSubsessionGroups(own.shown);
+  const theirs = railSubsessionGroups(tasks.filter((task) => !!task.group));
+  return { own, asking: [...mine.asking, ...theirs.asking], rest: mine.rest, inGroups: theirs.rest };
+}
+/** The group a group's task belongs to, by its chat's name; one with no name known is "a group conversation". */
+export function subsessionGroupName(group: NonNullable<WebSubsession["group"]>): string {
+  return group.title || i18n.t("tasks:subsession.groupUntitled");
 }
 export function askingSubsessions(tasks: readonly ShownTask[]): number {
   return tasks.filter((task) => asksOwner(subsessionState(task))).length;
@@ -175,8 +191,9 @@ export function useToday(): number {
   return today;
 }
 
+/** The owner's own at work, for the topbar: a group's task is its group's work (one that asks the owner counts as asking). */
 export function activeSubsessions(tasks: readonly WebSubsession[]): number {
-  return tasks.filter((task) => task.status === "active" || (task.status === "waiting" && task.background === true)).length;
+  return tasks.filter((task) => !task.group && (task.status === "active" || (task.status === "waiting" && task.background === true))).length;
 }
 
 /** Shown at the end of the chat until the task's conversation has it. */
@@ -295,7 +312,7 @@ export function useSubsessions(revision: number): WebSubsessionList {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopWaiting = () => {};
     const again = () => { if (!controller.signal.aborted) timer = setTimeout(() => setRetry((n) => n + 1), SUBSESSIONS_RETRY_MS); };
-    void api<WebSubsessionList>("/subsessions", { signal: controller.signal }).then((next) => {
+    void api<WebSubsessionList>(`/subsessions?${SUBSESSION_GROUPS}`, { signal: controller.signal }).then((next) => {
       // The table could not be read (or recovery is not done): keep what was shown, and look again.
       if (!next.available) { setList((old) => old.available ? old : next); again(); return; }
       setList(next);

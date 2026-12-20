@@ -233,7 +233,7 @@ export class SubsessionService {
     transition: (id, event, opts) => this.transition(id, event, opts),
   });
   /** What a finished task's report asks of the owner: done, or put back (owner-ask.ts). */
-  private readonly ownerAsk = new OwnerAsk({ ...this.host, available: () => this.available() });
+  private readonly ownerAsk = new OwnerAsk({ ...this.host, available: () => this.available(), wakeForMessages: (parentKey) => this.speech.wakeForMessages(parentKey) });
   /** Which backend a task's turns run on (task-backends.ts). */
   private readonly taskBackends: TaskBackends;
 
@@ -359,7 +359,7 @@ export class SubsessionService {
   }
 
   /** The owner did what a finished task's report asked (`/s <id> done`, task_done): OwnerAsk.markDone. */
-  markDone(scope: string, id: string, report?: number): ReturnType<OwnerAsk["markDone"]> { return this.ownerAsk.markDone(scope, id, report); }
+  markDone(scope: string, id: string, report?: number, opts?: Parameters<OwnerAsk["markDone"]>[3]): ReturnType<OwnerAsk["markDone"]> { return this.ownerAsk.markDone(scope, id, report, opts); }
 
   /** The owning session puts a finished task back under "Needs you" (task_needs_owner): OwnerAsk.putBackAsk. */
   putBackAsk(scope: string, id: string, action: string): ReturnType<OwnerAsk["putBackAsk"]> { return this.ownerAsk.putBackAsk(scope, id, action); }

@@ -1,9 +1,23 @@
 import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
-import { clipSearchQuery, type WebPullRequest, type WebSubsession, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
+import { isGroupSessionKey } from "../sessions/keys.js";
+import { clipSearchQuery, type WebPullRequest, type WebSubsessionGroup, type WebSubsession, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
 
-/** Pure: the caller says which scope is the owner's, so another session's task never reaches the browser. */
+/**
+ * Pure: the caller says who looks (`SubsessionViewer`), so another session's
+ * task never reaches the browser.
+ */
+
+/**
+ * Whose tasks a view shows: those `scope` owns, and, only when `groups` is
+ * given (the owner's view, never a group's), a group's own tasks, each named
+ * by what `groups` says of its group. `groups` answers undefined for a key it
+ * does not show.
+ */
+export interface SubsessionViewer { scope: string; groups?: (parentKey: string) => WebSubsessionGroup | undefined }
+/** A plain scope sees its own tasks only. */
+const viewerOf = (viewer: string | SubsessionViewer): SubsessionViewer => (typeof viewer === "string" ? { scope: viewer } : viewer);
 
 /** An ended task (finished, cancelled, failed) stays in the rail this long. It can still be opened by id until it is archived. */
 export const SUBSESSION_ENDED_VISIBLE_MS = 72 * 60 * 60 * 1000;
@@ -51,9 +65,21 @@ function progressOf(record: SubsessionRecord): WebSubsession["progress"] {
   return { done, total: done + ahead };
 }
 
-/** The browser's view of one record, or undefined when it is not one the owner may see (another scope, archived). */
-export function subsessionView(record: SubsessionRecord, scope: string, now: number, working: boolean, live: SubsessionLive = {}): WebSubsession | undefined {
-  if (record.parentKey !== scope || record.status === "archived") return undefined;
+/** The group a task shown to `viewer` belongs to, null for the viewer's own, undefined when the viewer may not see it. */
+function groupOf(record: SubsessionRecord, viewer: SubsessionViewer): WebSubsessionGroup | null | undefined {
+  if (record.parentKey === viewer.scope) return null;
+  if (!viewer.groups || !isGroupSessionKey(record.parentKey)) return undefined;
+  const group = viewer.groups(record.parentKey);
+  if (!group) return undefined;
+  const title = group.title?.trim();
+  return { sessionId: group.sessionId, ...(title ? { title: clip(title, TITLE_LIMIT).text } : {}) };
+}
+
+/** The browser's view of one record, or undefined when it is not one the viewer may see (another scope, archived). */
+export function subsessionView(record: SubsessionRecord, viewer: string | SubsessionViewer, now: number, working: boolean, live: SubsessionLive = {}): WebSubsession | undefined {
+  if (record.status === "archived") return undefined;
+  const group = groupOf(record, viewerOf(viewer));
+  if (group === undefined) return undefined;
   const status = record.status as WebSubsessionStatus;
   const step = currentStep(record);
   const action = needsOwner(record);
@@ -89,16 +115,22 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
     writable: WRITABLE.has(status),
     ...(context ? { context } : {}),
     ...(live.pullRequests?.length ? { pullRequests: live.pullRequests } : {}),
+    ...(group ? { group } : {}),
   };
 }
 
 /**
- * Open first (oldest first), then recently ended, newest first, within
- * MAX_RAIL_SUBSESSIONS. An open task is never left out, nor a finished one
- * whose report still needs the owner.
+ * The viewer's own tasks, then the groups' (each counted on its own, so a
+ * group's never pushes out one of the viewer's): open first (oldest first),
+ * then recently ended, newest first, within MAX_RAIL_SUBSESSIONS. An open task
+ * is never left out, nor a finished one whose report still needs the owner.
  */
-export function subsessionList(records: readonly SubsessionRecord[], scope: string, now: number, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
+export function subsessionList(records: readonly SubsessionRecord[], scope: string | SubsessionViewer, now: number, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
   const views = records.flatMap((r) => { const v = subsessionView(r, scope, now, working(r.sessionKey), live(r)); return v ? [v] : []; });
+  return [...railOf(views.filter((v) => !v.group), now), ...railOf(views.filter((v) => !!v.group), now)];
+}
+
+function railOf(views: readonly WebSubsession[], now: number): WebSubsession[] {
   const kept = (v: WebSubsession) => OPEN.has(v.status) || v.ownerAction !== undefined;
   const open = views.filter(kept).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const ended = views.filter((v) => !kept(v) && now - (v.endedAt ?? v.lastActivityAt) < SUBSESSION_ENDED_VISIBLE_MS)
@@ -117,19 +149,19 @@ function folded(text: string): string {
 }
 
 /**
- * Every task the owner may see however old, archived excepted. Every word must
- * be found in id, title, status, brief, current step or owner action. Most
+ * Every task the viewer may see however old, archived excepted. Every word must
+ * be found in id, title, status, brief, current step, owner action or its group's name. Most
  * recently active first, within MAX_SEARCH_SUBSESSIONS and
  * SEARCH_ANSWER_MAX_CHARS. No word: nothing found.
  */
-export function subsessionSearch(records: readonly SubsessionRecord[], scope: string, now: number, query: string, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
+export function subsessionSearch(records: readonly SubsessionRecord[], scope: string | SubsessionViewer, now: number, query: string, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
   const words = folded(clipSearchQuery(query)).split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const found: WebSubsession[] = [];
   for (const record of records) {
     const view = subsessionView(record, scope, now, working(record.sessionKey), live(record));
     if (!view) continue;
-    const text = folded([view.id, view.title, view.status, record.brief, view.step ?? "", view.ownerAction ?? ""].join("\n"));
+    const text = folded([view.id, view.title, view.status, record.brief, view.step ?? "", view.ownerAction ?? "", view.group?.title ?? ""].join("\n"));
     if (words.every((word) => text.includes(word))) found.push(view);
   }
   const last = (v: WebSubsession) => Math.max(v.lastActivityAt, v.endedAt ?? 0);
@@ -143,9 +175,9 @@ export function subsessionSearch(records: readonly SubsessionRecord[], scope: st
   return answer;
 }
 
-/** Those at work now (active, a turn running, or background work running). The brief never reaches the home. */
+/** The owner's own at work now (active, a turn running, or background work running); a group's are not the owner's work. The brief never reaches the home. */
 export function runningSubsessions(tasks: readonly WebSubsession[]): HomeSubsession[] {
-  return tasks.filter((t) => t.status === "active" || t.working || t.background === true)
+  return tasks.filter((t) => !t.group && (t.status === "active" || t.working || t.background === true))
     .map((t) => ({ id: t.id, title: t.title, startedAt: t.createdAt, ...(t.context?.max ? { fill: t.context.used / t.context.max } : {}) }));
 }
 
@@ -178,7 +210,7 @@ export function subsessionUpdates(record: SubsessionRecord): WebSubsessionUpdate
 }
 
 /** One task, opened: what the list shows plus its brief, the conversation and the report. */
-export function subsessionDetail(record: SubsessionRecord, scope: string, now: number, working: boolean, live: SubsessionLive = {}): WebSubsessionDetail | undefined {
+export function subsessionDetail(record: SubsessionRecord, scope: string | SubsessionViewer, now: number, working: boolean, live: SubsessionLive = {}): WebSubsessionDetail | undefined {
   const view = subsessionView(record, scope, now, working, live);
   if (!view) return undefined;
   const brief = clip(record.brief, BRIEF_LIMIT);

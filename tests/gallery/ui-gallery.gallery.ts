@@ -45,6 +45,9 @@ import type { WebPermissionRequest, WebPullRequest, WebSubsession } from "../../
 import { machineFixture } from "../helpers/machine-fixture.js";
 import { mcpEntryFingerprints } from "../../src/mcp/external-config.js";
 
+/** A sub-session API path as the page asks for it (`?groups=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
+const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1)?$`);
+
 const OUT = resolve(process.env.GALLERY_DIR || "test-results/gallery");
 const ONLY = (process.env.GALLERY_ONLY ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 /** The browser's language (GALLERY_LOCALE, default en-US): `zh-CN` shoots the UI in Simplified Chinese. Steps find controls by their English names, so some fail under another language. */
@@ -1223,7 +1226,7 @@ for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEME
     await composerSteps(page, vp, theme);
     // Last: its ended tasks stay on the board for a minute, and no later step of this page opens the rail.
     await step(page, vp, theme, "tasks", "full", async (snap) => {
-      await page.route("**/api/v1/subsessions", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(fullSubsessions()) }));
+      await page.route(subsessionsRoute(""), (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(fullSubsessions()) }));
       publishFullTasks();
       try {
         // Taller than the viewport's own height, so the whole list is in the shot.
@@ -1233,13 +1236,13 @@ for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEME
         await page.locator('[data-subsession-row="s9"]').filter({ visible: true }).first().waitFor();
         await page.getByRole("button", { name: /earlier/ }).filter({ visible: true }).first().click();
         await snap();
-      } finally { await page.unroute("**/api/v1/subsessions"); publishTasks(); await page.setViewportSize(VIEWPORTS[vp]); }
+      } finally { await page.unroute(subsessionsRoute("")); publishTasks(); await page.setViewportSize(VIEWPORTS[vp]); }
     });
     await step(page, vp, theme, "tasks", "pullrequests", async (snap) => {
       const list = fullSubsessions();
       const detail = { ...list.tasks[0], brief: "One row style for the whole rail.", conversation: [], compactions: [{ at: BASE - 30 * 60_000, by: "auto", before: 366_000, after: 15_000 }] };
-      await page.route("**/api/v1/subsessions", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(list) }));
-      await page.route("**/api/v1/subsessions/s9", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(detail) }));
+      await page.route(subsessionsRoute(""), (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(list) }));
+      await page.route(subsessionsRoute("/s9"), (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(detail) }));
       try {
         await reset(page);
         await openTasks(page);
@@ -1247,7 +1250,7 @@ for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEME
         await page.getByTestId("subsession-pull-requests").filter({ visible: true }).first().waitFor();
         await page.waitForTimeout(600);
         await snap();
-      } finally { await page.unroute("**/api/v1/subsessions/s9"); await page.unroute("**/api/v1/subsessions"); }
+      } finally { await page.unroute(subsessionsRoute("/s9")); await page.unroute(subsessionsRoute("")); }
     });
     await page.close();
     await step(page, vp, theme, "home", "nowebgl", async (snap) => {

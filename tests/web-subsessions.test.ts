@@ -10,7 +10,7 @@ import { TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../src
 import type { OwnerConfig } from "../src/owner.js";
 import { rpcSchema, type WebEvent, type WebSubsession } from "../src/web/protocol.js";
 import { clipSearchQuery, SEARCH_QUERY_MAX } from "../src/web/protocol.js";
-import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, MAX_SEARCH_SUBSESSIONS, SEARCH_ANSWER_MAX_CHARS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionSearch, subsessionView } from "../src/web/subsessions-view.js";
+import { BRIEF_LIMIT, EARLIER_REPORTS_LIMIT, ENTRY_LIMIT, MAX_RAIL_SUBSESSIONS, MAX_SEARCH_SUBSESSIONS, SEARCH_ANSWER_MAX_CHARS, SUBSESSION_ENDED_VISIBLE_MS, UPDATES_LIMIT, subsessionDetail, subsessionUpdates, subsessionList, subsessionSearch, subsessionView, runningSubsessions } from "../src/web/subsessions-view.js";
 
 const NOW = 1_800_000_000_000;
 const H = 3_600_000;
@@ -31,6 +31,52 @@ describe("the rail's view of sub-sessions", () => {
     expect(subsessionView(tasks[1], "dm:owner", NOW, false)).toBeUndefined();
     expect(subsessionDetail(tasks[1], "dm:owner", NOW, false)).toBeUndefined();
     expect(subsessionDetail(tasks[2], "dm:owner", NOW, false)).toBeUndefined();
+  });
+
+  it("shows the owner every group's tasks, each named by its group, and a group only its own", () => {
+    const tasks = [
+      record("s1"),
+      record("s2", { parentKey: "telegram:-100", title: "Club's" }),
+      record("s3", { parentKey: "telegram:-200", title: "Team's" }),
+      // A legacy raw DM key: neither the owner's nor a group's.
+      record("s4", { parentKey: "telegram:777", title: "Someone's" }),
+      record("s5", { parentKey: "telegram:-100", status: "archived", endedAt: NOW - H }),
+    ];
+    const names: Record<string, string> = { "telegram:-100": "  Book club  " };
+    const owner = { scope: "dm:owner", groups: (key: string) => ({ sessionId: `id-${key}`, ...(names[key] ? { title: names[key] } : {}) }) };
+    const list = subsessionList(tasks, owner, NOW, () => false);
+    expect(list.map((t) => [t.id, t.group])).toEqual([
+      ["s1", undefined], ["s2", { sessionId: "id-telegram:-100", title: "Book club" }], ["s3", { sessionId: "id-telegram:-200" }],
+    ]);
+    expect(subsessionDetail(tasks[1], owner, NOW, false)).toMatchObject({ id: "s2", group: { title: "Book club" } });
+    // The home shows the owner's own work only.
+    expect(runningSubsessions(list).map((t) => t.id)).toEqual(["s1"]);
+    expect(subsessionView(tasks[3], owner, NOW, false)).toBeUndefined();
+    expect(subsessionSearch(tasks, owner, NOW, "book club", () => false).map((t) => t.id)).toEqual(["s2"]);
+    expect(subsessionSearch(tasks, owner, NOW, "someone", () => false)).toEqual([]);
+    // A group it names no one for is not shown.
+    expect(subsessionList(tasks, { scope: "dm:owner", groups: (key) => (key === "telegram:-200" ? { sessionId: "x" } : undefined) }, NOW, () => false).map((t) => t.id)).toEqual(["s1", "s3"]);
+    // A group's own view: its tasks only, never the owner's or another group's, and never named as a group's.
+    for (const scope of ["telegram:-100", { scope: "telegram:-100" }]) {
+      expect(subsessionList(tasks, scope, NOW, () => false).map((t) => [t.id, t.group])).toEqual([["s2", undefined]]);
+      expect(subsessionSearch(tasks, scope, NOW, "task", () => false).map((t) => t.id)).toEqual([]);
+      expect(subsessionSearch(tasks, scope, NOW, "s", () => false).map((t) => t.id)).toEqual(["s2"]);
+      expect(subsessionDetail(tasks[0], scope, NOW, false)).toBeUndefined();
+      expect(subsessionDetail(tasks[2], scope, NOW, false)).toBeUndefined();
+    }
+  });
+
+  it("keeps the owner's own recently ended tasks however many of the groups' ended too: each is capped on its own", () => {
+    const ended = (id: string, i: number, extra: Partial<SubsessionRecord> = {}) => record(id, { status: "finished", endedAt: NOW - H - i, lastActivityAt: NOW - H - i, ...extra });
+    // The groups' ended more recently than all of the owner's.
+    const groups = Array.from({ length: MAX_RAIL_SUBSESSIONS + 5 }, (_, i) => ended(`s${100 + i}`, -1000 + i, { parentKey: "telegram:-100" }));
+    const mine = Array.from({ length: MAX_RAIL_SUBSESSIONS }, (_, i) => ended(`s${i + 1}`, i));
+    const owner = { scope: "dm:owner", groups: () => ({ sessionId: "g" }) };
+    const list = subsessionList([...groups, ...mine], owner, NOW, () => false);
+    expect(list.filter((t) => !t.group).map((t) => t.id)).toEqual(mine.map((r) => r.id));
+    expect(list.filter((t) => t.group)).toHaveLength(MAX_RAIL_SUBSESSIONS);
+    // The owner's own come first.
+    expect(list.slice(0, MAX_RAIL_SUBSESSIONS).every((t) => !t.group)).toBe(true);
   });
 
   it("searches every task the owner may see, however old, by id, title, status, brief, step and ask", () => {
@@ -304,7 +350,7 @@ describe("WebChannel: the owner's sub-sessions", () => {
     const { channel, handler } = setup({ message });
     const requestId = randomUUID();
     expect(channel.messageSubsession("s1", { requestId, text: "use plan B" })).toEqual({ status: "delivered", task: summary("s1") });
-    expect(message).toHaveBeenCalledWith("s1", "use plan B", requestId);
+    expect(message).toHaveBeenCalledWith("s1", "use plan B", requestId, {});
     expect(handler).not.toHaveBeenCalled();
   });
 
@@ -326,7 +372,7 @@ describe("WebChannel: the owner's sub-sessions", () => {
     const done = vi.fn(() => ({ ok: true as const, task: summary("s1") }));
     const { channel, handler } = setup({ done });
     expect(channel.markSubsessionDone("s1", { report: 2 })).toEqual({ task: summary("s1") });
-    expect(done).toHaveBeenCalledWith("s1", 2);
+    expect(done).toHaveBeenCalledWith("s1", 2, {});
     expect(handler).not.toHaveBeenCalled();
     const codes: Array<[string, number, string]> = [["unknown", 404, "subsession_not_found"], ["nothing", 409, "subsession_nothing_to_do"], ["newer", 409, "subsession_newer_report"], ["unreadable", 503, "subsessions_unavailable"]];
     for (const [reason, status, code] of codes) {

@@ -4,7 +4,7 @@ Rules that hold everywhere, and where to read the rest. Each area keeps its own 
 
 ## What is Tomo
 
-Tomo is a personal AI assistant that lives in messaging apps (Telegram, iMessage). It runs as a long-running Node.js daemon on the user's machine, powered by the Claude Agent SDK. The optional local web channel shares the owner's DM session; group conversations are read-only in the browser, and the owner's own sub-sessions (`task:` keys) can be written from the Tasks rail.
+Tomo is a personal AI assistant that lives in messaging apps (Telegram, iMessage). It runs as a long-running Node.js daemon on the user's machine, powered by the Claude Agent SDK. The optional local web channel shares the owner's DM session; group conversations are read-only in the browser, and the owner's sub-sessions (`task:` keys), their own and those groups started, can be written from the Tasks rail.
 
 Published to npm as `tomo-ai` (`npm install -g tomo-ai`). Runtime data lives at `~/.tomo/`.
 

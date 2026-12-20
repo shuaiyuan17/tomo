@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
+import { writeFileAtomicSync } from "./fs-utils.js";
 
 /**
  * Restart-reason persistence with initiator attribution.
@@ -67,16 +68,19 @@ export function resolveRestartInitiator(
 
 /** Persist a restart reason: plain-text reason file (always), plus the
  *  attribution sidecar when a session key is known. An unattributed write
- *  removes any stale sidecar so it can never attach to the new reason. */
+ *  removes any stale sidecar so it can never attach to the new reason.
+ *  The sidecar goes first and each file is replaced whole: a write cut
+ *  short leaves the previous reason, or a sidecar with no reason of its
+ *  own, never half a reason delivered unattributed. */
 export function writeRestartReasonFile(file: string, entry: RestartReason): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, entry.reason, "utf-8");
   const sidecar = restartReasonSessionFile(file);
   if (entry.sessionKey) {
-    writeFileSync(sidecar, JSON.stringify({ sessionKey: entry.sessionKey, reason: entry.reason }), "utf-8");
+    writeFileAtomicSync(sidecar, JSON.stringify({ sessionKey: entry.sessionKey, reason: entry.reason }));
   } else {
     removeQuietly(sidecar);
   }
+  writeFileAtomicSync(file, entry.reason);
 }
 
 /**

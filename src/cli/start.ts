@@ -745,14 +745,29 @@ async function startObservers(
   return { watchServer, metricsExporter, activityLog };
 }
 
-/** On SIGINT or SIGTERM: stop every part (`stopParts`, which hands back what is still settling), then the agent, then exit. */
+/**
+ * On SIGINT or SIGTERM: stop every part (`stopParts`, which hands back what
+ * is still settling), then the agent, then exit.
+ *
+ * The process always exits, with the code a clean stop has: a stop that
+ * throws partway must not strand the process with its pid file, port and imsg
+ * child (`tomo restart` would wait on a pid that never dies), and a non-zero
+ * code would have the LaunchAgent restart a daemon that was told to stop. A
+ * part that fails to stop is logged and does not keep the agent from stopping.
+ */
 function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): void {
-  const shutdown = async () => {
-    const verifySettled = stopParts();
-    // `agent.stop()` bounds and swallows its own steps, but a throw escaping it
-    // must still not strand the process with its pid file, port and imsg child
-    // (`tomo restart` would wait on a pid that never dies). Exit always happens.
-    await verifySettled;
+  // A clean stop exits 0, which the LaunchAgent does not restart. A restart
+  // that could only signal itself (scheduleRestart in src/agent/commands.ts)
+  // asks for a non-zero exit so launchd brings it back.
+  const exitCode = (): number => (process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0);
+  const shutdown = async (): Promise<void> => {
+    try {
+      await stopParts();
+    } catch (err) {
+      log.error({ err }, "A part of Tomo failed to stop; stopping the agent anyway");
+    }
+    // `agent.stop()` bounds and swallows its own steps; a throw escaping it
+    // is logged, and the exit still happens.
     try {
       await agent.stop();
     } catch (err) {
@@ -760,13 +775,16 @@ function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): v
     }
     startupReporter?.stopped();
     releasePidFile(PID_FILE);
-    // A clean stop exits 0, which the LaunchAgent does not restart. A restart
-    // that could only signal itself (scheduleRestart in src/agent/commands.ts)
-    // asks for a non-zero exit so launchd brings it back.
-    process.exit(process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0);
+    process.exit(exitCode());
   };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  const onSignal = (): void => {
+    shutdown().catch((err: unknown) => {
+      log.error({ err }, "Shutdown failed; exiting anyway");
+      process.exit(exitCode());
+    });
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
 }
 
 async function startDaemon(): Promise<void> {

@@ -75,11 +75,6 @@
       "count": 1
     }
   },
-  "src/cli/start.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
-    }
-  },
   "src/continuity.ts": {
     "@typescript-eslint/no-floating-promises": {
       "count": 2

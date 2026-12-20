@@ -156,7 +156,9 @@ export class CronStore {
     }
     return this.mutate((jobs) => {
       const now = Date.now();
-      const nextRunAt = computeNextRun(opts.schedule, now);
+      let nextRunAt: number | null;
+      // croner throws on an expression it cannot read: a bad schedule, not a store failure.
+      try { nextRunAt = computeNextRun(opts.schedule, now); } catch (err) { throw new InvalidScheduleError(errorMessage(err)); }
       if (requireNextRun && nextRunAt === null) return "unschedulable";
       const job: CronJob = {
         id: randomUUID().slice(0, 8),
@@ -305,7 +307,7 @@ export class CronStore {
         try { reason = unschedulableReason(edit.schedule!, now); } catch (err) { throw new InvalidScheduleError(errorMessage(err)); }
         if (reason !== null) return "unschedulable";
         if (job.enabled) {
-          nextRunAt = computeNextRun(edit.schedule!, now);
+          try { nextRunAt = computeNextRun(edit.schedule!, now); } catch (err) { throw new InvalidScheduleError(errorMessage(err)); }
           if (nextRunAt === null) return "unschedulable";
         }
       }

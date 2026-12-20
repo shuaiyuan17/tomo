@@ -1065,6 +1065,7 @@ describe("CronStore.update", () => {
     expect(added).toMatchObject({ enabled: true, nextRunAt: expect.any(Number) });
     expect(store.addSchedulable({ name: "b", schedule: { kind: "at", at: "2020-01-01T00:00:00Z" }, message: "m", sessionKey: "dm:o" })).toBe("unschedulable");
     expect(store.addSchedulable({ name: "c", schedule: { kind: "cron", expr: "0 0 30 2 *" }, message: "m", sessionKey: "dm:o" })).toBe("unschedulable");
+    expect(() => store.addSchedulable({ name: "d", schedule: { kind: "cron", expr: "99 99 * * *" }, message: "m", sessionKey: "dm:o" })).toThrow(InvalidScheduleError);
     expect(store.list().map((job) => job.name)).toEqual(["a"]);
   });
 });

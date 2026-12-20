@@ -175,6 +175,7 @@ describe("WebCron.edit and create", () => {
     await expect(cron.edit("missing", revision, { name: "x" })).rejects.toMatchObject({ status: 404, code: "job_not_found" });
     await expect(cron.edit(job.id, revision, { schedule: { kind: "at", local: "2020-01-01T09:00", tz: "UTC" } })).rejects.toMatchObject({ status: 422, code: "unschedulable" });
     await expect(cron.edit(job.id, revision, { schedule: { kind: "cron", expr: "0 9 * * 9" } })).rejects.toMatchObject({ status: 422, code: "invalid_schedule" });
+    await expect(cron.edit(job.id, revision, { schedule: { kind: "cron", expr: "99 99 * * *" } })).rejects.toMatchObject({ status: 422, code: "invalid_schedule" });
     await expect(cron.edit(job.id, revision, { schedule: { kind: "every", everyMs: 1_000 } })).rejects.toMatchObject({ status: 422, code: "invalid_schedule" });
     expect(new CronStore(path).get(job.id)).toMatchObject({ name: "Example task", schedule: { kind: "every", everyMs: 3_600_000 } });
   });
@@ -219,6 +220,7 @@ describe("WebCron.edit and create", () => {
     const input = { name: "Stretch", message: "m", schedule: { kind: "every" as const, everyMs: 1_800_000 } };
     await expect(new WebCron(path, () => undefined).create(input)).rejects.toMatchObject({ status: 409, code: "owner_setup_required" });
     await expect(new WebCron(path, ownerKey).create({ ...input, schedule: { kind: "at", local: "2020-01-01T09:00", tz: "UTC" } })).rejects.toMatchObject({ status: 422, code: "unschedulable" });
+    await expect(new WebCron(path, ownerKey).create({ ...input, schedule: { kind: "cron", expr: "99 99 * * *" } })).rejects.toMatchObject({ status: 422, code: "invalid_schedule" });
     expect(new CronStore(path).list()).toEqual([]);
     closeCronStoreConnections();
     chmodSync(path, 0o444);
@@ -322,6 +324,12 @@ describe("cron edits over HTTP", () => {
       expect(await send("PATCH", `/cron/${jobId}`, { revision, confirm: true, name: "x" })).toEqual({ status: 503, value: { error: "cron_unavailable" } });
     } finally { closeCronStoreConnections(); chmodSync(path, 0o644); }
     expect((await job()).name).toBe("Morning briefing");
+  });
+
+  it("answers a cron expression the scheduler cannot read with invalid_schedule, adding nothing", async () => {
+    expect(await send("POST", "/cron", { confirm: true, name: "n", message: "m", schedule: { kind: "cron", expr: "99 99 * * *" } })).toEqual({ status: 422, value: { error: "invalid_schedule" } });
+    expect(await send("POST", "/cron", { confirm: true, name: "n", message: "m", schedule: { kind: "cron", expr: "0 9 * * 9" } })).toEqual({ status: 422, value: { error: "invalid_schedule" } });
+    expect((await service.get("/api/v1/cron")).json<{ jobs: unknown[] }>().jobs).toHaveLength(1);
   });
 
   it("answers a new schedule for a running job with cron_running, changing nothing", async () => {

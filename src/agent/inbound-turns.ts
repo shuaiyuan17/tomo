@@ -15,6 +15,7 @@ import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import type { SummonedGroupOrigin } from "../sessions/types.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { voiceReplyNote, type VoiceReplier } from "../voice/reply.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
@@ -25,7 +26,7 @@ import type { DeferredGroupTurns } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import type { GroupBudget } from "./group-budget.js";
 import type { InboundItem } from "./inbound-batcher.js";
-import { formatGroupSender, formatGroupTag, stampSource } from "./inbound-markers.js";
+import { formatGroupLineHead, formatGroupTag, stampSource } from "./inbound-markers.js";
 import { SteerDeclinedError } from "./sdk-result.js";
 import { isSilentReply } from "./text-utils.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
@@ -70,7 +71,7 @@ export interface InboundTurnsDeps {
     channel: Pick<Channel, "name">,
     message: IncomingMessage,
     content: string,
-    opts: { webRequestId: boolean; inboxId?: string },
+    opts: { webRequestId: boolean; inboxId?: string; groupOrigin?: SummonedGroupOrigin },
   ) => number | undefined;
   deferInbound: (key: string, items: readonly InboundItem[], refused: boolean) => void;
   voiceReplier: () => VoiceReplier | undefined;
@@ -157,7 +158,8 @@ export class InboundTurns {
     this.deps.recordLatestInboundMessage(key, channel, message, textForAgent);
 
     if (!userRecorded) {
-      const seq = this.deps.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true, ...(item?.inboxId ? { inboxId: item.inboxId } : {}) });
+      const groupOrigin = this.summonedGroupOrigin(channel, message, key, people);
+      const seq = this.deps.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true, ...(item?.inboxId ? { inboxId: item.inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
       if (item) item.recordedSeq = seq;
     }
 
@@ -225,7 +227,8 @@ export class InboundTurns {
           log.error({ sessionKey: key, messageId: message.id }, "Web message reached the batch path; its transcript record has no requestId (canCoalesce should exclude web)");
         } catch { /* ignore */ }
       }
-      if (!userRecorded) item.recordedSeq = this.deps.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false, ...(item.inboxId ? { inboxId: item.inboxId } : {}) });
+      const groupOrigin = userRecorded ? undefined : this.summonedGroupOrigin(channel, message, key, people);
+      if (!userRecorded) item.recordedSeq = this.deps.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false, ...(item.inboxId ? { inboxId: item.inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
     }
 
     if (!destination) return;
@@ -263,12 +266,39 @@ export class InboundTurns {
     people: PeopleSnapshot,
   ): string {
     if (!message.isGroup) return message.text;
-    const canonical = senderCanonicalName(people.scoped(false), channel.name, message.senderName, message.senderId);
+    const canonical = this.canonicalSender(channel, message, people);
     // The name the group sees first: that is who Tomo addresses.
-    const prefixed = `${formatGroupSender(message.senderName)}${canonical ? ` (${canonical})` : ""}: ${message.text}`;
+    const prefixed = `${formatGroupLineHead(message.senderName, canonical)}${message.text}`;
     if (!isDmSessionKey(sessionKey)) return prefixed;
-    const label = message.chatTitle ?? this.deps.sessions.getEntry(`${channel.name}:${message.chatId}`)?.chatTitle;
-    return `${formatGroupTag(label)} ${prefixed}`;
+    return `${formatGroupTag(this.groupLabel(channel, message))} ${prefixed}`;
+  }
+
+  /**
+   * What the owner's transcript records beside a summoned group's message, so
+   * the owner's own apps show it as the group's and not as the owner's: the
+   * same title and name formatGroupText put in its text, and whether the
+   * owner said it (by the provider-verified sender id only). Undefined
+   * for anything else.
+   */
+  summonedGroupOrigin(
+    channel: Pick<Channel, "name">,
+    message: IncomingMessage,
+    sessionKey: string,
+    people: PeopleSnapshot,
+  ): SummonedGroupOrigin | undefined {
+    if (!message.isGroup || !isDmSessionKey(sessionKey)) return undefined;
+    const title = this.groupLabel(channel, message);
+    const canonical = this.canonicalSender(channel, message, people);
+    const owner = this.deps.router.isOwnerSender(channel.name, message.senderId);
+    return { ...(title ? { title } : {}), ...(canonical ? { canonical } : {}), ...(owner ? { owner: true } : {}) };
+  }
+
+  private canonicalSender(channel: Pick<Channel, "name">, message: IncomingMessage, people: PeopleSnapshot): string | undefined {
+    return senderCanonicalName(people.scoped(false), channel.name, message.senderName, message.senderId);
+  }
+
+  private groupLabel(channel: Pick<Channel, "name">, message: IncomingMessage): string | undefined {
+    return message.chatTitle ?? this.deps.sessions.getEntry(`${channel.name}:${message.chatId}`)?.chatTitle;
   }
 
   private async runInboundTurn(turn: {

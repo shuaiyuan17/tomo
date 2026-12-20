@@ -20,6 +20,20 @@ export interface SessionMessage {
   toolsUsed?: string[];
   /** For tool_summary: number of tool calls summarized */
   toolCallCount?: number;
+  /** A summoned group's message in the owner's conversation (`dm:` keys only). */
+  groupOrigin?: SummonedGroupOrigin;
+}
+
+/**
+ * Where a summoned group's message recorded in the owner's transcript was
+ * said: the group's title and the sender's people-registry name exactly as
+ * its `[group …] <name> (<canonical>): ` head shows them (absent when the
+ * head has none), and `owner` when the channel verified the owner sent it.
+ */
+export interface SummonedGroupOrigin {
+  title?: string;
+  canonical?: string;
+  owner?: true;
 }
 
 export interface Session {

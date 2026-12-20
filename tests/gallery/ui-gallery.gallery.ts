@@ -28,6 +28,7 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
 import { solidPng } from "../helpers/png.js";
 import { seedCostLedger } from "../helpers/cost-fixture.js";
+import { formatGroupLineHead, formatGroupTag } from "../../src/agent/inbound-markers.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { formatReactionMarker } from "../../src/channels/text-utils.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -312,6 +313,16 @@ function seedConversation(store: SessionStore): void {
   // A second turn: memory writes (one card) after a read and a search (lines).
   add("user", "Remember the Kyoto trip moved to June, and file the old packing list.", "web", q + 270_000);
   add("assistant", "Updated: Kyoto is June now, and the packing list is archived.", "web", q + 290_000);
+  // A group summoned into the conversation: someone's line on the left under their name, the
+  // owner's own on the right, another agent's on the left too; each says which group.
+  const summoned = (senderName: string, canonical: string, text: string, timestamp: number, owner = false) => store.append("dm:owner", {
+    role: "user", channel: "imessage", senderName, timestamp,
+    content: `${formatGroupTag("Climbing crew")} ${formatGroupLineHead(senderName, canonical)}${text}`,
+    groupOrigin: { title: "Climbing crew", canonical, ...(owner ? { owner: true as const } : {}) },
+  });
+  summoned("+15550101", "Sam", "what's for lunch? linner?", q + 300_000);
+  summoned("+15550100", "Owner", "linner is lunch + dinner", q + 310_000, true);
+  summoned("+15550102", "claw", '[replying to: "linner is lunch + dinner"] Exactly: one meal at 3 pm, so it counts 😄', q + 320_000);
   store.updateStats("dm:owner", { costUsd: 0.4, inputTokens: 1000, outputTokens: 400, cacheReadTokens: 0, cacheCreationTokens: 0, contextUsed: 128_400, contextMax: 200_000,
     // The SDK's real shape: what counts (sums to contextUsed), deferred tool schemas, the reserve and the free rest.
     contextBreakdown: [{ name: "System prompt", tokens: 9_200 }, { name: "System tools", tokens: 14_400 }, { name: "MCP tools", tokens: 3_400 },

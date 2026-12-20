@@ -35,9 +35,11 @@ const parsedCache = new WeakMap<HistoryMessage, ParsedMessage>();
 function parseMessage(message: HistoryMessage): ParsedMessage {
   let parsed = parsedCache.get(message);
   if (!parsed) {
-    const { sent, body: content } = parseSendMarker(message.role, message.content);
+    // A summoned group's line: its words, without the head naming group and sender (shown apart).
+    const words = message.group?.text ?? message.content;
+    const { sent, body: content } = parseSendMarker(message.role, words);
     const { reply, body } = parseReply(content);
-    const tapback = message.role === "user" ? parseTapback(message.content) : undefined;
+    const tapback = message.role === "user" ? parseTapback(words) : undefined;
     parsed = { sent, reply, body, tapback };
     parsedCache.set(message, parsed);
   }
@@ -142,11 +144,16 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   // A tapback its pill says, or a silence (rowHidden).
   if (rowHidden(message.role, parsed, pilled, !!interrupted)) return null;
+  // Said in a group summoned into this conversation: the owner's own words there stay on the owner's
+  // side, anyone else's (another agent's too) are theirs; both say which group.
+  const groupLine = message.role === "user" && !group ? message.group : undefined;
+  const fromOther = !!groupLine && !groupLine.owner;
+  const groupBadge = groupLine && <Badge variant="outline" className={metaBadge} title={groupWhere(groupLine)}><span className="truncate">{groupWhere(groupLine)}</span></Badge>;
   if (tapback) {
-    const line = <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
-      meta={<span className="flex shrink-0 items-baseline gap-3 text-[11px] tracking-[0.02em]">{when}</span>} onQuote={onQuote} />;
+    const line = <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : fromOther ? groupLine.sender : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
+      meta={<span className="flex shrink-0 items-baseline gap-3 text-[11px] tracking-[0.02em]">{when}{groupBadge}</span>} onQuote={onQuote} />;
     return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-5")}>
-      {message.role === "user" && !group ? <OwnerTapback>{line}</OwnerTapback> : line}
+      {message.role === "user" && !group && !fromOther ? <OwnerTapback>{line}</OwnerTapback> : line}
       {interruptedActions}</article>;
   }
   const user = message.role === "user";
@@ -156,26 +163,28 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const own = request ? [request] : [];
   const badge = user ? historyBadge(message.requestId, own) : undefined;
   // The owner's own message in their conversation sits on the right; a group's participants (the owner
-  // among them, but not told apart) stay on the left under their header.
+  // among them, but not told apart) stay on the left under their header, as does someone else's line
+  // from a summoned group.
   // Its meta line is right-aligned, so a quiet part goes first (to the left), keeping what shows flush right.
-  const ownerSide = user && !group;
+  const ownerSide = user && !group && !fromOther;
   const content = <div className={cn("markdown", user && (ownerSide ? ownerBubble : userBubble), message.role === "assistant" && "reading")}>
     <MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} sent={user ? sentPictures(message.requestId) : undefined} thinking={message.role === "assistant" ? "joined" : undefined} /></div>;
   const badges = <>
     {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
     {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge} title={sendMarkerLabel(sent)}><span className="truncate">{sendMarkerLabel(sent)}</span></Badge>}
+    {groupBadge}
     {badge && <Badge variant="outline" className={metaBadge}>{badge}</Badge>}</>;
   const messageActions = actionable && <MessageActions aria-label={i18n.t("chat:message.actions")} className={ownerSide ? "-my-1.5" : "-my-1.5 ml-auto self-center"}>
     {writable && live && <>
       <ReplyAction onReply={() => actions.startReply(message)} />
       <ReactAction current={mine} onReact={(kind) => actions.react(quoteFor(message), kind)} /></>}
-    <CopyAction text={messageText(message.role, message.content)} /></MessageActions>;
+    <CopyAction text={messageText(message.role, groupLine?.text ?? message.content)} /></MessageActions>;
   const bubble = user && <OwnBubble receipts={receipts} receipt={readReceipt(message.requestId, own)} agent={agent} className={ownerSide ? "max-w-full" : undefined}>{content}</OwnBubble>;
   if (ownerSide) return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-4")}>
     <OwnerColumn bubble={bubble} pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 max-w-[calc(100%-0.75rem)] self-start" />}
       meta={<>{messageActions}{badges}{!showChannel ? [channel, time] : [time, channel]}</>} after={interruptedActions} /></article>;
   return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-7")}>
-    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="min-w-0 truncate font-sans text-[13px] font-semibold text-foreground">{message.role === "assistant" ? agent : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
+    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className={cn("min-w-0 truncate font-sans text-[13px] font-semibold text-foreground", fromOther && "max-w-[50%] shrink-0")}>{message.role === "assistant" ? agent : fromOther ? groupLine.sender : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
       {badges}
       {messageActions}</div>
     {user ? bubble : content}
@@ -188,6 +197,10 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   }
   return true;
 });
+
+function groupWhere(line: NonNullable<HistoryMessage["group"]>): string {
+  return line.title ? i18n.t("chat:message.inGroup", { title: line.title }) : i18n.t("chat:message.inAGroup");
+}
 
 function sameReactions(a: readonly ShownReaction[], b: readonly ShownReaction[]): boolean {
   return a === b || (a.length === b.length && a.every((r, i) => {

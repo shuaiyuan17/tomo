@@ -98,6 +98,15 @@ export function formatGroupSender(label: string): string {
   return MARKER_LIKE_SENDER_RE.test(label) || LINE_BREAKING_RE.test(label) ? quoteLabel(label) : label;
 }
 
+/**
+ * The head of a group sender's line, up to the text: `<label>: ` or
+ * `<label> (<people-registry name>): `. The history reader rebuilds it to find
+ * where a summoned group message's own words start.
+ */
+export function formatGroupLineHead(senderName: string, canonical?: string): string {
+  return `${formatGroupSender(senderName)}${canonical ? ` (${canonical})` : ""}: `;
+}
+
 /** Control characters, and the two separators a reader may take as a line break. */
 const LINE_BREAKING_RE = /[\p{Cc}\u2028\u2029]/u;
 

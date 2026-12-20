@@ -204,7 +204,12 @@ export class LegacyTranscriptMigration {
     const stem = transcriptFileStem(key);
     // Not `safeKey`: that would re-enter the migration we are reporting on.
     if (stem !== legacyTranscriptFileStem(key)) return false;
-    return this.host.quarantinedNamesFor(stem).length === 0;
+    try {
+      return this.host.quarantinedNamesFor(stem).length === 0;
+    } catch {
+      // Whether the family was parked is unknown: keep withholding.
+      return true;
+    }
   }
 
   /**
@@ -582,16 +587,16 @@ export class LegacyTranscriptMigration {
     // record, in any other process, that some stem's owners were unreadable
     // (see `CorruptLedgerHold`).
     const heldBy = this.host.ledger.heldByCorrupt(target, ledger.stems);
+    if (heldBy === this.host.dir) return { kind: "unknown", source: heldBy };
     if (heldBy !== null) {
-      const file = join(this.host.dir, heldBy);
       warnOnce(this.legacyStemLedgerCorruptWarned, `${heldBy}\u0000${target}`, () => log.warn(
-        { file, stem: target },
+        { file: heldBy, stem: target },
         "Deferring legacy transcript migration: a quarantined copy of the legacy transcript stem ledger may name "
         + "another owner of this transcript's stem, and the healed ledger no longer records that it ever did. "
         + "RELEASE THE HOLD BY DELETING THAT `.corrupt-` FILE once its rows have been read (or by repairing it into "
         + "valid JSON); until then every migration it covers stays deferred",
       ));
-      return { kind: "unknown", source: file };
+      return { kind: "unknown", source: heldBy };
     }
     return { kind: "sole" };
   }

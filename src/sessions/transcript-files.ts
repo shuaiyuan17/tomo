@@ -1,5 +1,6 @@
 import { existsSync, linkSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { renameIfPresent, sameFileOnDisk, unlinkIfPresent, type TranscriptReadFile } from "./store-support.js";
 import {
@@ -95,17 +96,23 @@ export class TranscriptFiles {
     return { files, hasSidecars: files.some((file) => file.sidecar), listed: listing !== undefined };
   }
 
-  /** The sessions directory's names, or `[]` when it cannot be listed. Its
-   *  callers accept reading an unlistable directory as empty; a caller that
-   *  must not uses `listDir`. */
+  /** The sessions directory's names; `[]` only when it does not exist. Any
+   *  other failure throws: what a mover carries, parks or calls settled must
+   *  not be decided off a listing it never got. */
   dirNames(): string[] {
-    return this.listDir() ?? [];
-  }
-
-  /** The sessions directory's names, or undefined when it cannot be listed. */
-  listDir(): string[] | undefined {
     try {
       return readdirSync(this.dir);
+    } catch (err) {
+      if (isEnoent(err)) return [];
+      throw err;
+    }
+  }
+
+  /** `dirNames`, or undefined when the directory exists and cannot be listed:
+   *  for a reader that can fall back to the files it names without a listing. */
+  listDir(): string[] | undefined {
+    try {
+      return this.dirNames();
     } catch {
       return undefined;
     }

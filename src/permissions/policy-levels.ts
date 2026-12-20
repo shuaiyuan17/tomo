@@ -2,11 +2,8 @@ import { GROUP_POLICY_PRESETS, groupPolicyProblems, policySettings, type GroupPo
 
 /**
  * How the web page speaks of a group's policy: three levels, and what a save
- * gives that the owner must say yes to. Pure, like policy-config.ts: the page
- * asks before it sends, and the daemon asks again before it writes.
- *
- * `work` has no level of its own: its limits are exactly `sandboxed`'s, it only
- * insists on a directory.
+ * opens that the owner must confirm. Pure; the page and the daemon both ask.
+ * `work` has no level: its limits are `sandboxed`'s.
  */
 export type PolicyLevel = "basic" | "mac" | "me";
 export const POLICY_LEVELS: readonly PolicyLevel[] = ["basic", "mac", "me"];
@@ -17,11 +14,9 @@ export function policyLevel(entry: GroupPolicyEntry): PolicyLevel {
 }
 
 /**
- * The same policy, written as its level and what differs from it. An editor
- * takes a setting back by leaving it out; on an entry like `{ preset:
- * "unsandboxed", shell: "sandboxed", localhost: false, … }` that would fall back
- * to the preset's open value. Here what is left out is always the closed one.
- * An entry the check refuses is returned as it is: what it means is not settled.
+ * The level plus what differs from it, so a setting left out falls back to the
+ * closed value, never a preset's open one. An entry the check refuses comes
+ * back as it is.
  */
 export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
   // Spending and the model ride along at any level, the owner's equal's too.
@@ -55,12 +50,7 @@ function sameNames(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((name) => b.includes(name));
 }
 
-/**
- * What a change opens that the owner confirms by itself: a wider level, private
- * memory no longer blocked, an MCP server, services on this machine, the
- * sub-session tools. A folder is not one: adding it is already a plain, whole
- * step of its own.
- */
+/** A folder is not one: adding it is already a whole step of its own. */
 export type PolicyOpening = { kind: "mac" | "me" | "memory" | "localhost" | "subsessions" } | { kind: "server"; name: string };
 
 export function policyOpenings(from: GroupPolicyEntry, to: GroupPolicyEntry): PolicyOpening[] {

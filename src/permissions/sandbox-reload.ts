@@ -10,18 +10,12 @@ import { log } from "../logger.js";
 export type PolicyReloadNotice = { kind: "refused"; problems: string[] } | { kind: "restart"; groups: string[] };
 
 /**
- * `groupPolicies`, `groupSandbox` and the older `groupShellAllowlist`,
- * followed in config.json while Tomo runs: an edit by hand applies from the
- * group's next tool call, in either direction, instead of at the next restart.
- *
- * Only these three settings. `groupFullAccess` (and preset `owner`, which is
- * added to it at the start) decides a session's prompt and tools when it is
- * built, so it stays a restart setting, like the rest.
- *
- * A file that is missing, unreadable, half written or holds an invalid value
- * is not an empty one: what is in force stays, and the log says so. The
- * settings change together or not at all. A `groupPolicies` that cannot be
- * used is told to the owner too: it may have been meant to close something.
+ * Follows `groupPolicies`, `groupSandbox` and `groupShellAllowlist` in
+ * config.json while Tomo runs, from the group's next tool call.
+ * `groupFullAccess` shapes a session's prompt and tools when built, so it
+ * stays a restart setting. A file that cannot be read or used keeps what is in
+ * force; the settings change together or not at all, and an unusable
+ * `groupPolicies` is told to the owner (it may have meant to close something).
  */
 export class GroupSandboxReload {
   /** The file as last read. Unset at first: it may have changed since the start read it. */
@@ -45,11 +39,7 @@ export class GroupSandboxReload {
   /** What this run was started to run: still running, whatever the file says now. */
   private readonly startedWith: readonly string[];
 
-  /**
-   * The file as it is cannot be used. Told to the owner when group policies
-   * are in play, whichever setting is at fault: the edit may have been meant
-   * to close something, and nothing of it is in force.
-   */
+  /** Told to the owner when group policies are in play, whatever is at fault: nothing of the edit is in force. */
   private refused(problems: string[], text = ""): void {
     this.wrong = problems;
     if (text.includes('"groupPolicies"') || Object.keys(this.live.groupPolicies ?? {}).length > 0) this.tell({ kind: "refused", problems });
@@ -110,9 +100,8 @@ export class GroupSandboxReload {
     }
     const programPaths = [...new Set([...this.startedWith, ...configuredPrograms(file, process.env, undefined, this.live.workspaceDir)])];
     let policies: ReturnType<typeof parseGroupPolicies> = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...this.live, programPaths }, { deep: true, file }));
-    // The setting this run started with, wrong by the disk in the very places
-    // the start found and told: again what the start made of it, whatever has
-    // been in force between. Anything else is refused.
+    // The start's setting, wrong by the disk in the places the start already
+    // told: again what the start made of it. Anything else is refused.
     const start = this.live.groupPolicyStart;
     if (!policies.ok && policies.fromDisk && start?.withheld.length && JSON.stringify(file.groupPolicies) === start.raw) {
       const again = withoutFromDisk(policies.fromDisk);
@@ -131,9 +120,8 @@ export class GroupSandboxReload {
     this.live.groupSandbox = sandbox.data;
     this.live.groupShellAllowlist = allowlist.data;
     this.live.groupPolicies = policies.policies;
-    // Compared with who this run treats as the owner, not with the last look: a
-    // grant may have loaded this file already. The older list by itself says
-    // nothing here.
+    // Against who this run treats as the owner, not the last look: a grant may
+    // have loaded this file already.
     const owners = ownerPolicyGroups(policies.policies);
     const listed = Array.isArray(file.groupFullAccess) ? file.groupFullAccess as unknown[] : [];
     const running = this.live.groupFullAccess ?? [];

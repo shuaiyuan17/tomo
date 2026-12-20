@@ -5,99 +5,41 @@ import { MAX_DAILY_USD, policySettings, type PolicyOutside, type PolicyShell } f
 import { resolveModelName } from "../models.js";
 
 /**
- * One resolved policy per group: the one reader of the settings that say what
- * a group may do: `groupPolicies`, and the three older ones (`groupSandbox`,
- * `groupShellAllowlist`, `groupFullAccess`). Everything that enforces or
- * composes asks the policy; nothing else looks at the settings, except the
- * files that validate, reload and write them, and the grant records in
- * `groupSandbox`, which are not access.
+ * One resolved policy per group, from `groupPolicies` and the three older
+ * settings (`groupSandbox`, `groupShellAllowlist`, `groupFullAccess`).
+ * Everything that enforces asks the policy; only the files that validate,
+ * reload and write the settings read them. Plain JSON-safe data.
  *
- * Plain data, JSON-safe: a UI can be handed it as it is.
- *
- * Resolved on every question, never kept. The settings take effect at
- * different times: `groupPolicies`, `groupSandbox` and `groupShellAllowlist`
- * from the next tool call (permissions/sandbox-reload.ts changes the live
- * config object; `Agent.barredGroupAccess` has it look at the file first),
- * `groupFullAccess` at the next start (the groups `groupPolicies` gives preset
- * `owner` are added to it when config.ts reads the file, and at no other
- * time). Each policy is built from the config in memory, so both hold without
- * this module knowing about either; a kept policy would freeze the first two.
- *
- * ## What each setting translates to
+ * Resolved on every question, never kept: the first three settings change
+ * live from the next tool call (sandbox-reload.ts), `groupFullAccess` (with
+ * preset `owner` added to it) only at a start.
  *
  * | setting | `own` | `barred` |
  * |---|---|---|
- * | none, or an entry with extra directories | sandboxed, the extras, private memory blocked | the same |
- * | `unsandboxed` (or the allowlist, for a group with no entry) | any file, unsandboxed, private memory not loaded | the same |
- * | `groupFullAccess` | the owner's equal | what the other two settings give |
+ * | none / entry with extras | sandboxed, extras, private memory blocked | same |
+ * | `unsandboxed` (or allowlist) | any file, unsandboxed, private not loaded | same |
+ * | `groupFullAccess` / preset `owner` | the owner's equal | as with no such setting |
+ * | a `groupPolicies` entry | what it says (policy-config.ts) | same |
  *
- * | a `groupPolicies` entry | what it says (policy-config.ts) | the same |
- * | preset `owner` | the owner's equal | a group with no setting |
+ * MCP servers run outside the sandbox with the owner's access: none unless an
+ * entry lists them, all for unsandboxed groups and the owner's equal.
  *
- * A group named both in `groupPolicies` and in an older setting is refused
- * before it gets here (config-group-policies.ts).
+ * The owner's equal: a turn of the group (its session, or summoned into the
+ * owner's DM) is the owner's own: no private-memory bar, the owner's tools
+ * and, on its own session, the owner's prompt. Still not: slash commands from
+ * others, `request_credential`, and turns another conversation steers.
  *
- * MCP servers (`mcpServers`): none, unless a `groupPolicies` entry lists them;
- * all of them for an unsandboxed group and for the owner's equal. They run
- * outside the sandbox with the owner's access, so nothing else here holds one.
- * Asked on every call (agent/mcp-access.ts, through the private-memory gate).
- *
- * ## The owner's equal (`groupFullAccess`)
- *
- * A turn that belongs to a listed group (`Agent.fullAccessGroup`: the
- * group's own session, or the group summoned into the owner's DM) is
- * handled as the owner's own turn:
- * - no private-memory bar (`privateMemoryBarFor` returns null): the shell is
- *   not sandboxed, the file tools and the memory tools reach everything the
- *   owner's do (`memory/private/`, `data/`, other groups' memory, MEMORY.md),
- *   attachments are not filtered, and nothing is put to the owner as a
- *   permission request (there is nothing left to ask for);
- * - the owner's tools: on the group's own session the sub-session tools
- *   (its tasks are the group's and report to it), Tomo's home and the
- *   claude.ai connectors; summoned into the owner's DM, the owner's tasks
- *   and private people records (mcp/caller-scope.ts `isOwnAudience`);
- * - on its own session the owner's prompt, private memory included
- *   (`session-prompt.ts`). Summoned into the DM it keeps the shared prompt
- *   the owner's own turns get during a summon, and `Agent.isOwnAudienceTurn`
- *   stays false: notes for the owner alone and web steering wait for the
- *   owner's own turn.
- *
- * What stays: slash commands from anyone but the owner are ignored (that is
- * about who the owner is, not about access), and `request_credential` is the
- * owner's own DM only (the value is typed as the next message in the chat the
- * turn came from, which for a group is the group). A turn another
- * conversation is steering (another group's delegate, which proactive-send
- * refuses; a mixed batch) gets nothing from the list.
- *
- * Off by default. Meant for an instance that keeps nothing private, or a
- * group whose members the owner trusts with everything.
- *
- * ## A group's tasks
- *
- * A task is judged under its own `task:` key, which no group setting names.
- * Its parent group's `own.ownerEquivalent` passes to it (`SessionAccess.taskScopeIsGroup`).
- * Otherwise it gets {@link taskAccess}: the parent's `barred` access, MCP
- * servers aside, while the parent has `subsessions` on (it is the group's own
- * chat that starts its tasks then, and a task may do what that chat may, no
- * more); without the switch only what its parent's policy takes away
- * ({@link limitsOnly}), extras and unsandboxed shell never included.
- *
- * ## Sub-sessions (`tasks`)
- *
- * Whether the group's own chat has the sub-session tools (task_spawn,
- * task_status, …), its tasks belonging to it: the owner's equal, or a
- * `groupPolicies` entry with `subsessions: true` that is not closed. Cloud and
- * agent CLI tasks stay the owner's equal's (subsessions/service.ts).
+ * A group's task is judged under its own `task:` key: `taskAccess`, or the
+ * owner's equal when the parent is one.
  */
 export interface GroupPolicy {
   groupKey: string;
   /** On turns that are the group's alone. */
   own: GroupAccess;
   /**
-   * On a turn behind the private-memory bar, the one thing the guards read:
-   * every turn of an ordinary group (then it equals `own`), and for an owner's
-   * equal only a turn another conversation has a part in, which must not get
-   * `own`. Never `ownerEquivalent`, never `open`.
+   * What the guards read on a turn behind the private-memory bar: `own` for an
+   * ordinary group; for an owner's equal, a turn another conversation has a
+   * part in. Never `ownerEquivalent`, never `open`.
    */
   barred: BarredGroupAccess;
   /** The group's own chat may start and manage sub-sessions of its own. */
@@ -114,11 +56,7 @@ interface GroupAccess {
     write: readonly string[];
     /** Closed whatever else opens them: the file tools and the sandboxed shell. */
     deny: readonly string[];
-    /**
-     * From `groupPolicies`: sign-ins are closed and a directory that fails the
-     * configuration check grants nothing, judged again on each call
-     * (group-fs-policy.ts). The older settings keep what they always gave.
-     */
+    /** From `groupPolicies`: sign-ins closed, and a directory failing the configuration check grants nothing, judged on each call. */
     checked: boolean;
   };
   shell: PolicyShell;
@@ -127,9 +65,8 @@ interface GroupAccess {
   /** A request outside the policy: put to the owner, or refused without asking. */
   outside: PolicyOutside;
   /**
-   * `blocked`: nothing on the turn reaches `memory/private/`. `not-loaded`:
-   * left out of the prompt and refused by the tools, but the shell could read
-   * it, so never call that blocked. `open`: as for the owner.
+   * `not-loaded`: out of the prompt and refused by the tools, but the shell
+   * could read it, so never call it blocked.
    */
   privateMemory: "blocked" | "not-loaded" | "open";
   /** The MCP servers it may use, Tomo's own tools aside: by name, or every one. */
@@ -140,11 +77,7 @@ interface GroupAccess {
   tomoToolsDeny: readonly string[];
   /** The file tools may write; false: Write, Edit and NotebookEdit are refused, and the sandboxed shell writes only its temp directory. */
   fileWrite: boolean;
-  /**
-   * The shared memory it sees (`memory`): the folders under memory/, or all of
-   * them; whether MEMORY.md is in it. Held by the prompt's memory index, the
-   * memory tools, the file tools, attachments and the sandboxed shell alike.
-   */
+  /** Held alike by the memory index, memory tools, file tools, attachments and the sandboxed shell. */
   memory: MemoryView;
 }
 
@@ -171,9 +104,9 @@ function sharedMcpServers(parts: readonly GroupMcpServers[]): GroupMcpServers {
 export type BarredGroupAccess = GroupAccess & { privateMemory: "blocked" | "not-loaded"; ownerEquivalent: false };
 
 /**
- * What the guards are handed: a group's `barred` access, read per call.
- * `once`: with the session's live Allow-once grants added. `agentId`: the subagent that asks (agent/subagent-audiences.ts). Undefined: the
- * default, nothing but the sandbox. The type keeps `own` out of their hands.
+ * A group's `barred` access, read per call; the type keeps `own` out of the
+ * guards' hands. `once`: with live Allow-once grants. Undefined: nothing but
+ * the sandbox.
  */
 export type BarredGroupAccessFor = (groupKey: string, opts: { once: boolean; agentId?: string }) => BarredGroupAccess | undefined;
 
@@ -232,10 +165,9 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
 }
 
 /**
- * What the groups' policies take away, with nothing they give: for a turn that
- * several groups have a part in, and for a group's task. Neither gets any
- * group's directories; neither may be a way past one group's "no shell" or deny.
- * An MCP server is there when every one of the groups has it.
+ * What the policies take away, with nothing they give: for a turn several
+ * groups share, and for a group's task. No group's directories; an MCP server
+ * only when every group has it.
  */
 export function limitsOnly(groupKeys: readonly string[], settings: GroupPolicySettings): BarredGroupAccess {
   const parts = groupKeys.map((key) => barredAccess(key, settings));
@@ -263,11 +195,7 @@ export function resolveGroupPolicy(groupKey: string, settings: GroupPolicySettin
   return { groupKey, own, barred, tasks: full || subsessionsOn(groupKey, settings) };
 }
 
-/**
- * A `groupPolicies` entry turns the sub-session tools on, and is not closed.
- * Preset `owner` gives them through `groupFullAccess`, decided at the start
- * only (as `barredAccess` reads it): written in since, it gives nothing yet.
- */
+/** Preset `owner` gives them through `groupFullAccess`, decided only at a start: written in since, it gives nothing yet. */
 function subsessionsOn(groupKey: string, settings: GroupPolicySettings): boolean {
   const policies = settings.groupPolicies;
   const policy = isGroupSessionKey(groupKey) && policies && Object.hasOwn(policies, groupKey) ? policies[groupKey] : undefined;
@@ -275,12 +203,9 @@ function subsessionsOn(groupKey: string, settings: GroupPolicySettings): boolean
 }
 
 /**
- * What a task whose owning scope is the group `parentKey` may reach (not the
- * owner's equal's, whose tasks are the owner's equal). With `subsessions` on:
- * the group's own `barred` access (its shell, its directories, private memory
- * no more open than for the group), never an MCP server (a task loads none).
- * Without it: {@link limitsOnly}. Read on every call, so a switch turned off
- * narrows a running task from its next tool call.
+ * With `subsessions` on, the group's own `barred` access without MCP servers
+ * (a task loads none); without it, {@link limitsOnly}. Read on every call, so
+ * turning the switch off narrows a running task from its next call.
  */
 export function taskAccess(parentKey: string, settings: GroupPolicySettings): BarredGroupAccess {
   if (!subsessionsOn(parentKey, settings)) return limitsOnly(isGroupSessionKey(parentKey) ? [parentKey] : [], settings);
@@ -295,12 +220,7 @@ export interface GroupSpending {
   model?: string;
 }
 
-/**
- * A group's `budget` and `model`: what it may spend in a day and what it runs
- * on. Not access, so read for any entry, closed or the owner's equal. A cap the
- * check would refuse (only a hand-edited file that skipped it) reads as 0:
- * nothing to spend, never no cap.
- */
+/** Not access, so read for any entry. A cap the check would refuse reads as 0: nothing to spend, never no cap. */
 export function groupSpending(groupKey: string, settings: GroupPolicySettings): GroupSpending {
   const policies = settings.groupPolicies;
   const policy = isGroupSessionKey(groupKey) && policies && Object.hasOwn(policies, groupKey) ? policies[groupKey] : undefined;

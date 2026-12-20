@@ -15,47 +15,25 @@ import { isGroupSessionKey, normalizeImessageHandle } from "../sessions/keys.js"
 import { errorMessage } from "../error-text.js";
 
 /**
- * `request_permission`: a sandboxed group turn asks the owner for one more
- * path, and the owner answers Allow once / Always allow / Deny.
- *
- * Asynchronous, like the credential broker: the tool returns `pending` at
- * once, the owner answers later, and the session is told how it ended with a
+ * `request_permission`: a sandboxed group turn asks the owner for one more path
+ * (or a held action), answered Allow once / Always allow / Deny. Asynchronous:
+ * the tool returns `pending`, and the session later gets a
  * `<tomo-event type="permission">` turn. Nothing waits on the owner.
  *
- * The request is shown in full (path, reason, the held call) only where the
- * owner alone reads it: their private chat and the web card. The group the
- * turn belongs to gets one line naming the code and the kind of thing that
- * waits, never a path, title, reason or text of the request
- * ({@link permissionGroupText}): everyone there reads it. When neither the
- * private chat nor the card can show the owner the request, nothing is posted
- * and it is denied, so a group line never asks for an approval the owner
- * could not read up on.
+ * The request is shown in full only where the owner alone reads it (private
+ * chat, web card). The group gets one line with the code and the kind, never
+ * a path, reason or text ({@link permissionGroupText}); when the owner cannot
+ * be shown the request at all, nothing is posted and it is denied.
  *
- * Only the owner answers: on the web card (owner-only UI), or with one simple
- * word ({@link parseApprovalWord}: "ok", "可", "永久", "不"…) sent as a real
- * reply (the app's Reply, so the provider names the message it threads onto)
- * to one of the request's two messages, the private one or the group's line.
- * The reply is matched by provider id and by the normalized, unedited parent
- * text. The first answer counts and closes the other message. The same word
- * not threaded onto the request, a reply by anyone else, or a reply to
- * another message goes on as an ordinary message. Several open requests never
- * get mixed up: each reply names its own.
+ * Only the owner answers: on the card, or with one approval word
+ * ({@link parseApprovalWord}) sent as a real reply to one of the request's two
+ * messages, matched by provider id and unedited parent text. The first answer
+ * counts; anything else goes on as an ordinary message.
  *
- * Grants:
- * - Allow once: in memory only, bound to the one turn that carries the
- *   answer (see {@link OnceGrant}), and to the main agent's file tools: never
- *   a Bash profile (`mayUseOnceGrants`).
- * - Always allow: written to the group's `extraRead` / `extraWrite` in
- *   config.json, through the config writer (lock, backup, atomic write), and
- *   into the live config, so the next Bash or file-tool call sees it. Revoked
- *   with {@link PermissionBroker.revoke}.
- * - Deny, and a request nobody answered in time: nothing.
- *
- * At most {@link MAX_OPEN_PER_GROUP} open requests per group. Pending requests
- * live in memory; on the next start {@link PermissionBroker.reconcileAfterRestart}
- * records each one the ledger shows as never ended as denied (restart) and
- * tells its session. Revocation: `revoke G-XXXXXX` (the grant id) in the
- * owner's DM, or the web route.
+ * Allow once lives in memory, bound to one turn ({@link OnceGrant}) and to the
+ * file tools, never a Bash profile. Always allow is written to config.json
+ * (`persistAlways`) and the live config, revoked by grant id. Pending requests
+ * are in memory: after a restart `reconcileAfterRestart` records them denied.
  */
 
 export type PermissionAccess = "read" | "write";
@@ -69,11 +47,7 @@ export const MAX_REASON_LENGTH = 300;
 const MAX_SUMMARY_LENGTH = 2_500;
 /** Members choose the group's title: one line of it, no more. */
 const MAX_GROUP_TITLE = 80;
-/**
- * An action's detail: the held call in full (a brief, a file's content),
- * shown uncut on the web card. In UTF-8 bytes: every open request rides in
- * one web event (capped at 256 KiB), so a few of these must fit together.
- */
+/** In UTF-8 bytes: every open request rides in one web event (256 KiB cap), so several must fit. */
 const MAX_ACTION_DETAIL_BYTES = 24_000;
 /** All open action details together, serialized: well inside the web event's 256 KiB. */
 const MAX_OPEN_DETAIL_BYTES = 160_000;
@@ -132,11 +106,7 @@ export interface PermissionRequestView {
   /** The last sandboxed call of the turn, when there is a recent one; for an action, what it would do in full. */
   command?: string;
   expiresAt: number;
-  /**
-   * Set for an ACTION request: a tool call a group turn may not make by
-   * itself (`tool`), described by the harness (`summary`). `path` is empty
-   * and `access` meaningless; it can only be allowed once.
-   */
+  /** An action request: a tool call the turn may not make itself, described by the harness. `path` is empty; allowed once only. */
   action?: { tool: string; summary: string };
 }
 
@@ -170,14 +140,11 @@ function chatKey(channelName: string, chatId: string): string {
 }
 
 /**
- * An Allow once, bound to exactly one turn: the one that delivers the answer
- * to the requesting session (its id is reported when that turn begins, see
- * `notifySession`'s `onTurnBegin`). Not the turn that asked, not a turn running
- * beside it, not the turn after it. It applies only while that turn is the
- * only one live on the session (a tool call cannot be attributed to one of
- * several concurrent turns, so concurrency fails closed), and is dropped when
- * that turn ends. Turn ids are global and never reused. If the answer turn has
- * not begun within the request timeout, the grant is dropped.
+ * Bound to exactly one turn: the one that delivers the answer to the
+ * requesting session (`notifySession`'s `onTurnBegin`). It applies only while
+ * that turn is the only one live on the session (a call cannot be attributed
+ * among concurrent turns, so concurrency fails closed) and is dropped when it
+ * ends, or when it has not begun within the request timeout.
  */
 interface OnceGrant {
   groupKey: string;
@@ -245,10 +212,7 @@ export interface PermissionBrokerDeps {
   grantForRequest(requestId: string): string | undefined;
   /** Take a permanent grant back (file and live). False when it could not be written. */
   revokeAlways(groupKey: string, path: string): boolean;
-  /**
-   * Tell the session how its request ended (a `<tomo-event type="permission">` turn).
-   * `onTurnBegin` is called with the id of the turn that carries the answer, when it begins.
-   */
+  /** `onTurnBegin` gets the id of the turn that carries the answer. */
   notifySession(sessionKey: string, groupKey: string, outcome: PermissionOutcome, body: string, onTurnBegin?: (turnId: number) => void): void;
   liveTurnIds(sessionKey: string): readonly number[];
   isTurnLive(id: number): boolean;
@@ -271,11 +235,9 @@ export class PermissionLedger {
   }
 
   /**
-   * Every record, oldest first; unreadable lines skipped. Empty when there is
-   * no ledger, and also when it cannot be read: that is safe here because the
-   * ledger is only ever appended to, never rewritten from what this returns.
-   * The one reader (`reconcileAfterRestart`) then just leaves requests the
-   * last run left open unreported.
+   * Oldest first; unreadable lines skipped. Empty also when unreadable: safe,
+   * since the ledger is only appended to, never rewritten from this; a restart
+   * then leaves the last run's open requests unreported.
    */
   read(): Record<string, unknown>[] {
     let text: string;
@@ -299,11 +261,7 @@ export function permissionLedgerPath(tomoHome: string): string {
   return join(tomoHome, "data", "permissions", "group-requests.jsonl");
 }
 
-/**
- * `p` as the harness will grant it: `~` expanded, relative to the workspace,
- * resolved the way the kernel sees it (a missing tail is kept). Null when it
- * cannot be: a `..` segment, a dangling link, a loop.
- */
+/** `~` expanded, relative to the workspace, resolved as the kernel sees it (missing tail kept). Null for `..`, a dangling link, a loop. */
 function resolveRequestedPath(p: string, workspaceDir: string): string | null {
   const trimmed = p.trim();
   if (!trimmed || trimmed.includes("\0")) return null;
@@ -385,9 +343,8 @@ function kindWords(t: OwnerT<"permissions">, tool: string): OwnerText {
 }
 
 /**
- * The one line the group gets. It takes the kind and the code and nothing
- * else of the request, so a path, title, reason or text cannot get in.
- * `onWeb`: the owner has no private message about it, only the web card.
+ * Takes only the kind and the code from the request, so a path, title, reason
+ * or text cannot get in. `onWeb`: the owner has only the web card.
  */
 export function permissionGroupText(request: { code: string; access: PermissionAccess; tool?: string; onWeb?: boolean }, minutes: number, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("permissions", locale);
@@ -536,11 +493,9 @@ export class PermissionBroker {
   }
 
   /**
-   * A group turn's tool call it may not make by itself (spawning a task, a
-   * memory write outside its folder…), held for the owner and
-   * put to them like a path request. Allowed (once; "always" counts as once), the
-   * harness runs `run` and tells the session its result; denied or unanswered,
-   * nothing runs.
+   * A tool call a group turn may not make itself (a task, a memory write
+   * outside its folder), put to the owner like a path. Allowed ("always" counts
+   * as once), the harness runs `run` and tells the session; otherwise nothing runs.
    */
   async requestAction(input: PermissionActionInput): Promise<PermissionRequestResult> {
     // What is shown (in the owner's private chat and on the card) has known secrets masked first, and is measured as shown.
@@ -601,9 +556,8 @@ export class PermissionBroker {
       }
     }
     if (request.action) return this.decideAction(request, decision === "deny" ? "deny" : "once", via);
-    // Config first, ledger second. A crash in between leaves a grant in config
-    // whose request the ledger shows as open; reconcileAfterRestart finds it by
-    // its request id and records it as allowed, not denied.
+    // Config first, ledger second: after a crash between them,
+    // reconcileAfterRestart finds the grant by request id and records it allowed.
     const grantId = decision === "always" ? this.deps.newGrantId() : undefined;
     if (grantId && !this.deps.persistAlways(request.groupKey, request.access, request.path, { id: grantId, requestId: request.id })) {
       // The request stays open: the owner can try again, or allow once.
@@ -666,24 +620,14 @@ export class PermissionBroker {
     return ok;
   }
 
-  /**
-   * Revoke an Always allow by its grant id (`G-XXXXXX`, shown when it was
-   * granted and stored with it in config). Ids are unique across groups and
-   * never reused while the grant exists, so this names exactly one grant.
-   * Null when no grant has that id.
-   */
+  /** By grant id (`G-XXXXXX`), unique across groups while the grant exists. Null when none has it. */
   revokeGrant(grantId: string, via: DecisionChannel): { groupKey: string; path: string; ok: boolean } | null {
     const found = this.deps.findGrant(grantId);
     if (!found) return null;
     return { ...found, ok: this.revoke(found.groupKey, found.path, via, grantId) };
   }
 
-  /**
-   * A group's access with this session's live Allow-once grants for it added.
-   * Called on every tool call of a barred turn (`Agent.barredGroupAccess`),
-   * so a grant takes effect on the next call and is gone on the first call
-   * after its turns end.
-   */
+  /** Called on every tool call of a barred turn, so a grant applies from the next call and is gone after its turn. */
   withOnceGrants(access: BarredGroupAccess, groupKey: string, sessionKey: string): BarredGroupAccess {
     this.prune();
     if (this.grants.length === 0) return access;
@@ -706,10 +650,9 @@ export class PermissionBroker {
   }
 
   /**
-   * After a restart: every request the ledger shows as asked but never ended
-   * was lost with the process. Record it as denied (reason: restart), tell its
-   * session, and remember its code so a late reply is told it is closed. The
-   * card starts empty (pending lives in memory) and is republished empty.
+   * Every request asked but never ended was lost with the process: record it
+   * denied (restart), tell its session, and keep its code so a late reply is
+   * told it is closed.
    */
   reconcileAfterRestart(): number {
     const records = this.deps.ledger.read();
@@ -799,11 +742,9 @@ export class PermissionBroker {
   }
 
   /**
-   * True when the message was an answer (or a late answer) and must go no
-   * further. Runs in `InboundDispatcher.enqueueMessage` after admission,
-   * beside the credential broker. A non-owner, a tapback, a message with attachments, and anything
-   * that is not one approval word sent as a reply to a request's own message
-   * return false: the message goes on as an ordinary one.
+   * True when the message was an answer (or a late one) and must go no further.
+   * Runs after admission, beside the credential broker. Anything but one
+   * approval word from the owner as a reply to a request's message is false.
    */
   async handleInbound(channel: Channel, message: IncomingMessage): Promise<boolean> {
     if (!CHAT_CHANNELS.includes(channel.name)) return false;

@@ -42,15 +42,17 @@ export function splitThinking(body: string, mode: "block" | "joined"): ReplySegm
   };
   let reply: string[] = [];
   let i = 0;
-  while (i < lines.length) {
-    if (!lines[i].startsWith(THINKING_MARKER)) { reply.push(lines[i++]); continue; }
+  let line: string | undefined;
+  while ((line = lines[i++]) !== undefined) {
+    if (!line.startsWith(THINKING_MARKER)) { reply.push(line); continue; }
     if (reply.length) { push("reply", reply.join("\n")); reply = []; }
-    const thought = [lines[i++].slice(THINKING_MARKER.length)];
-    while (i < lines.length && !lines[i].trim()) {
+    const thought = [line.slice(THINKING_MARKER.length)];
+    while (i < lines.length && !lines[i]?.trim()) {
       // A blank-line break: the next paragraph is still this block's, unless it opens another thinking block.
       let next = i;
-      while (next < lines.length && !lines[next].trim()) next++;
-      if (next >= lines.length || lines[next].startsWith(THINKING_MARKER)) break;
+      while (next < lines.length && !lines[next]?.trim()) next++;
+      const opener = lines[next];
+      if (opener === undefined || opener.startsWith(THINKING_MARKER)) break;
       thought.push(...lines.slice(i, next + 1));
       i = next + 1;
     }

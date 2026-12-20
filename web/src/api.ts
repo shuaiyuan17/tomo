@@ -130,8 +130,9 @@ export async function stream(cursor: string, signal: AbortSignal, handlers: Stre
         const fields = Object.fromEntries(frame.split("\n").map((line) => {
           const at = line.indexOf(":"); return [line.slice(0, at), line.slice(at + 1).trimStart()];
         }));
-        if (fields.event === "snapshot") handlers.snapshot(JSON.parse(fields.data) as WebStreamSnapshot);
-        if (fields.event === "update") handlers.update(JSON.parse(fields.data) as EventEnvelope["event"]);
+        const { event, data } = fields;
+        if (event === "snapshot" && data !== undefined) handlers.snapshot(JSON.parse(data) as WebStreamSnapshot);
+        if (event === "update" && data !== undefined) handlers.update(JSON.parse(data) as EventEnvelope["event"]);
         if (fields.id) handlers.cursor(fields.id);
       }
     }

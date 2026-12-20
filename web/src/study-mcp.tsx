@@ -282,7 +282,7 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
             : server?.pending === "added" ? <span className="text-muted-foreground">{t("mcp.pendingNote")}</span>
             : !live.length ? <span className="text-muted-foreground">{!value.live.available ? t("mcp.statusUnknown") : value.live.sessions.length ? t("mcp.notLoaded") : t("mcp.noSession")}</span>
             : <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0">{live.map((item) => <li key={item.sessionId} className="flex items-center gap-1.5">
-              <i className={cn("size-1.5 rounded-full", MCP_TONE[item.status] ?? "bg-border")} /><span>{MCP_LABEL[item.status] ? t(MCP_LABEL[item.status]) : t("mcp.status.noAnswer")}</span>
+              <i className={cn("size-1.5 rounded-full", MCP_TONE[item.status] ?? "bg-border")} /><span>{t(MCP_LABEL[item.status] ?? "mcp.status.noAnswer")}</span>
               <span className={meta}>{item.sessionId === ownerId ? (live.length > 1 ? t("mcp.yourConversation") : "") : item.sessionId.slice(0, 6)}</span></li>)}</ul>}
             {error && !server?.problem && <p className="mt-1.5 mb-0 text-[12px] text-destructive [overflow-wrap:anywhere]">
               {isCommandNotFound(error) ? server?.target ? t("mcp.error.commandNotFound", { command: server.target }) : t("mcp.error.commandNotFoundBare") : t("mcp.error.reason", { error })}</p>}

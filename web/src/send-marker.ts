@@ -16,7 +16,8 @@ export function parseSendMarker(role: string, content: string): { sent?: SendMar
   if (role !== "assistant") return { body: content };
   const match = PREFIX.exec(content);
   if (!match) return { body: content };
-  return { sent: match[1] ? { kind: "proactive" } : { kind: "summoned", from: match[2] }, body: content.slice(match[0].length) };
+  const [whole, , from] = match;
+  return { sent: from === undefined ? { kind: "proactive" } : { kind: "summoned", from }, body: content.slice(whole.length) };
 }
 
 /** The label a marked message carries in its header. */

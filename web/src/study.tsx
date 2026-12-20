@@ -173,7 +173,8 @@ function Config({ reload, mutator }: { reload: number; mutator: Mutator }) {
   const groups = useMemo(() => {
     const map = new Map<string, WebConfigField[]>();
     for (const field of value?.fields ?? []) {
-      const group = field.path.length > 1 ? field.path[0] : "general";
+      const [top, ...below] = field.path;
+      const group = top !== undefined && below.length ? top : "general";
       let bucket = map.get(group);
       if (!bucket) { bucket = []; map.set(group, bucket); }
       bucket.push(field);

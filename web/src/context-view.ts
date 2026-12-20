@@ -136,23 +136,21 @@ export function rollupTitle(tag: string, locale: string = activeLocale()): strin
   if (tag === "legacy") return i18n.t("context:rollups.legacy");
   const text = (date: Date, options: Intl.DateTimeFormatOptions) => formatDate(date, { ...options, timeZone: "UTC" }, locale);
   const valid = (date: Date) => !Number.isNaN(date.getTime());
-  let match = /^daily (\d{4})-(\d{2})-(\d{2})$/.exec(tag);
-  if (match) {
-    const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
-    if (valid(date) && date.getUTCMonth() === +match[2] - 1) return text(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  const [, year, month, day] = /^daily (\d{4})-(\d{2})-(\d{2})$/.exec(tag) ?? [];
+  if (year && month && day) {
+    const date = new Date(Date.UTC(+year, +month - 1, +day));
+    if (valid(date) && date.getUTCMonth() === +month - 1) return text(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
   }
-  match = /^weekly (\d{4})-W(\d{2})$/.exec(tag);
-  if (match && +match[2] >= 1 && +match[2] <= 53) {
-    const from = isoWeekStart(+match[1], +match[2]);
+  const [, weekYear, week] = /^weekly (\d{4})-W(\d{2})$/.exec(tag) ?? [];
+  if (weekYear && week && +week >= 1 && +week <= 53) {
+    const from = isoWeekStart(+weekYear, +week);
     const to = new Date(from); to.setUTCDate(from.getUTCDate() + 6);
     const sameYear = from.getUTCFullYear() === to.getUTCFullYear();
     return i18n.t("common:format.range", { lng: matchLocale(locale) ?? undefined, from: text(from, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }), to: text(to, { month: "short", day: "numeric", year: "numeric" }) });
   }
-  match = /^monthly (\d{4})-(\d{2})$/.exec(tag);
-  if (match && +match[2] >= 1 && +match[2] <= 12) return text(new Date(Date.UTC(+match[1], +match[2] - 1, 1)), { month: "long", year: "numeric" });
-  match = /^yearly (\d{4})$/.exec(tag);
-  if (match) return match[1];
-  return tag;
+  const [, monthYear, monthOf] = /^monthly (\d{4})-(\d{2})$/.exec(tag) ?? [];
+  if (monthYear && monthOf && +monthOf >= 1 && +monthOf <= 12) return text(new Date(Date.UTC(+monthYear, +monthOf - 1, 1)), { month: "long", year: "numeric" });
+  return /^yearly (\d{4})$/.exec(tag)?.[1] ?? tag;
 }
 
 /** "2 daily · 1 weekly": how many blocks of each level, smallest period first; unknown levels last. */

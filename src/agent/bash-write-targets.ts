@@ -9,7 +9,7 @@
 // does not repoint a segment; and the verb list is a list, with gaps.
 import { homedir } from "node:os";
 import { isAbsolute, resolve as pathResolve } from "node:path";
-import { type AgentProfile } from "../config.js";
+import type { AgentProfile } from "../config/agent-profiles.js";
 import { isInsideExact, pathCandidates, abs, isInside, realResolve, realDir, bashTokens } from "./permission-paths.js";
 
 // The verb list: commands that write. Matched by whole token anywhere in the

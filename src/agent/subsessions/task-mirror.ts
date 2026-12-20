@@ -1,9 +1,4 @@
-/**
- * The mirror: the owning session sees the conversation the owner had with
- * its tasks. Everything is read from the task table (each record's
- * `conversation` and `mirrorSeenSeq`), and only a scope's own tasks are shown
- * to it; nothing is kept here.
- */
+/** The mirror: the owning session sees the owner's conversations with its own tasks, read from the table. Stateless. */
 import { log } from "../../logger.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import { type SubsessionStore } from "./store.js";
@@ -25,13 +20,7 @@ export class TaskMirror {
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
-  /**
-   * What the owning session has not seen yet of its tasks' conversations
-   * with the owner, as one event (undefined when nothing is new). Read from
-   * the table at the moment a turn takes it, so rounds that piled up while
-   * the session was busy arrive as one note. Nothing is marked seen here:
-   * `markMirrorSeen` does that once the turn that carried it completed.
-   */
+  /** The owning session's unseen task conversation as one event, read when a turn takes it; `markMirrorSeen` marks it after that turn completes. */
   mirrorNote(scope: string): MirrorNote | undefined {
     if (!this.host.available()) return undefined;
     let tasks: SubsessionRecord[];
@@ -79,12 +68,9 @@ export class TaskMirror {
   }
 
   /**
-   * A round ended (a task turn, or its fallback send): in "turn" mode, wake
-   * the owning session to see it. Only when the owner wrote to the task
-   * directly (words the owning session has no other way to learn): what the
-   * task itself said, the owner has already read, and it waits, as the
-   * mirror note, for the session's next turn. Nor at the quota pause
-   * (mirrorTurnAllowed).
+   * After a round, in "turn" mode, wake the owning session only when the owner
+   * wrote to the task directly (the task's own words wait for the next turn);
+   * never at the quota pause.
    */
   mirrorAfterRound(id: string): void {
     if (this.deps.config().mirror !== "turn" || !this.deps.mirrorWake) return;
@@ -94,12 +80,7 @@ export class TaskMirror {
     this.host.safely(() => this.deps.mirrorWake!(record.parentKey), "mirror wake");
   }
 
-  /**
-   * May a mirror turn run now? Not while the quota window is at the quota
-   * pause: that headroom is kept for the main conversation, not a silent
-   * turn. Asked when the wake is queued and again when it runs (the window can
-   * fill while it waits behind the session's other turns).
-   */
+  /** May a mirror turn run now? Not at the quota pause (asked at queue time and again at run time). */
   mirrorTurnAllowed(): boolean {
     const reading = this.host.quotaAtPause();
     if (reading) {

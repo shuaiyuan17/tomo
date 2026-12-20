@@ -710,14 +710,10 @@ export abstract class AgentParts {
   }
 
   /**
-   * Will the turn about to run on this session get the owner's full prompt?
-   * Asked when its notes are drained, before the session is handed over (and
-   * before any reload for the variant): the owner's own turn with no group
-   * summoned in, on a live session already on the full prompt. One still on
-   * the shared prompt counts as shared even though this turn may reload it
-   * (it may also run on it as it is, when it cannot be closed): a note held
-   * here waits one turn. With no live session the turn builds one on the
-   * variant it wants, the full one. Never for a group or a task session.
+   * Will the turn about to run get the owner's full prompt? Asked when notes
+   * are drained: the owner's own turn, no group summoned, on a live session
+   * already full (one on shared counts as shared: a note waits a turn) or no
+   * live session. Never for groups or tasks.
    */
   private turnRunsOnFullPrompt(sessionKey: string): boolean {
     if (!isDmSessionKey(sessionKey)) return false;

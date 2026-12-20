@@ -24,20 +24,10 @@ export const DELIVERY_FAILED_MARKER = "[delivery failed] ";
 export const DELIVERY_UNKNOWN_MARKER = "[delivery status unknown] ";
 
 /**
- * Transcript entry, and `runWithRetry` resolution, for a turn shutdown
- * refused: the prompt never reached the model.
- *
- * Resolved, not rejected: rejecting routes the turn through TurnRunner's
- * thrown-error path, which queues an error note and sends `[error] …` to the
- * chat, over channels `Agent.stop()` is about to shut down, once per message
- * that lands during the exit.
- *
- * Not a bare `NO_REPLY` either: that is the manager's conversion for a turn
- * that did run and died mid-flight, and reads back as "Tomo chose to stay
- * silent". The transcript has to say the message was dropped.
- *
- * Here rather than in live-session-manager so turn-runner and the manager can
- * both import it without a cycle: this module imports nothing.
+ * Transcript entry and `runWithRetry` resolution for a turn shutdown refused
+ * before the model saw it. Resolved, not rejected (that would send `[error]`
+ * over channels about to close), and not a bare `NO_REPLY` (which reads as
+ * chosen silence). Here so turn-runner and the manager share it without a cycle.
  */
 export const SHUTDOWN_NOT_PROCESSED = "[not processed — shutting down]";
 

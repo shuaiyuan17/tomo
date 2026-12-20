@@ -13,20 +13,14 @@ const SKILLS_ROOT = `${config.workspaceDir}/.claude/skills`;
  *  the first of them; nothing else in either is ever auto-approved. */
 const PROTECTED_ROOTS = [`${config.workspaceDir}/.claude`, `${config.workspaceDir}/.git`];
 
-/** SDK canUseTool callback. The SDK auto-approves most tools under
- *  `bypassPermissions`, but writes to `.claude/`, `.git/`, etc. are protected
- *  and fall through to canUseTool. Only `.claude/skills/` is re-allowed, so
- *  Tomo can manage its own skill library. See
- *  https://code.claude.com/docs/en/agent-sdk/permissions#permission-modes.
- *
- *  This is an allow predicate, so it tests containment, never
- *  `startsWith`/`includes`: an over-matching string test hands back what the
- *  SDK protected (`<ws>/.claude/skills/../settings.local.json` starts with the
- *  skills prefix and lands in `.claude/`; a Bash command that merely mentions
- *  the skills path, after the `rm` that does the damage, would pass whole).
- *  Paths go through {@link realResolve} (collapses `..`, follows symlinks,
- *  including one whose target does not exist yet, the normal case for a file
- *  about to be written) and then an exact containment test. */
+/**
+ * SDK canUseTool callback: under `bypassPermissions` writes to `.claude/`,
+ * `.git/` etc. still fall through here, and only `.claude/skills/` is allowed
+ * back, for Tomo's skill library. An allow predicate tests containment after
+ * {@link realResolve} (`..` collapsed, symlinks followed, even to a missing
+ * target), never `startsWith`/`includes`, which `skills/../settings.local.json`
+ * or a mention after an `rm` would pass.
+ */
 export async function skillsCanUseTool(
   toolName: string,
   input: Record<string, unknown>,

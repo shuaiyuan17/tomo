@@ -98,34 +98,17 @@ export class PromptRetirement {
   }
 
   /**
-   * Close a prompt-stale session once it is truly idle: the next message for
-   * its key then starts a process with the new prompt, which the session's
-   * next in-process compaction records. An already-idle
-   * session closes synchronously (its idle boundary is now). Closing a busy
-   * session instead would reject its in-flight turn, and runWithRetry's
-   * reset-and-retry branch would re-run the whole turn, repeating side effects
-   * its first half already performed, so the close waits for true idleness.
-   *
-   * Closed like any session whose conversation goes on (closeToResume): an
-   * SDK id the registry has not stored yet is stored first (a refused write
-   * is logged, and the session closes anyway), and the entry stays, closing,
-   * until the CLI child has exited. Dropping the entry at once and skipping
-   * the store would let the next session resume another conversation than
-   * this one, next to a child still writing.
+   * Close a prompt-stale session once truly idle (synchronously if it already
+   * is): closing a busy one would make runWithRetry re-run its turn and repeat
+   * side effects. Closed via closeToResume: a missing id is stored first and
+   * the entry stays, closing, until the child exits, so the next session
+   * resumes this conversation and not beside a live writer.
    */
   private async retireWhenIdle(key: string, session: RuntimeSession): Promise<void> {
-    // waitForIdle resolves when no turn is in flight, but a queued send()
-    // woken by the same turn-completion can start a new turn before this
-    // continuation runs: re-check so a live conversation is never cut.
-    //
-    // Background tasks count too. A turn that launched a background subagent
-    // ends while the subagent keeps working, and close() kills it mid-run, so
-    // an edit to a prompt file (SOUL.md…) would cut a long agent run off. Wait
-    // for the SDK to report the background set empty, but only up to a cap: a
-    // hung task must not keep a stale prompt alive forever.
-    // The cap starts at the first foreground-idle moment with background work,
-    // not when retirement was scheduled: a long turn must not use it up and
-    // leave a subagent it launched at the very end with no wait at all.
+    // Re-check after waitForIdle: a queued send() can start a turn first.
+    // Background tasks count too (close() kills them), up to a cap that starts
+    // at the first foreground-idle moment, so a hung task cannot keep a stale
+    // prompt forever and a late-launched agent still gets its wait.
     let backgroundDeadline: number | null = null;
     let backgroundCapHit = false;
     // Every exit from a wait re-checks isBusy(): a new turn can start during

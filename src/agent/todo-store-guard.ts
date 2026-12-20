@@ -7,15 +7,11 @@ import { landsInPrivate } from "./private-memory-reach.js";
 import { storeCommandSegments, commandWordIndex, expandTilde, writerAt, landsIn, redirectTargets } from "./bash-write-targets.js";
 
 /**
- * The todo store is written only by the todo tools, on every session, so their
- * rules hold (required fields, limits, caps, four actions): an agent with Edit
- * fixes a JSON file by hand the moment a tool says no. Groups and summoned
- * turns are already kept out of `data/`; this adds the owner's own turns.
- * Refuses file-tool writes at or inside the store (the `landsInPrivate` rules)
- * and Bash writes (a redirection, `tee`, `cp`/`mv`/`rm`/`ln`, `sed -i`,
- * `truncate`, `dd of=`) whose target is in it, or for `rm`/`mv` an ancestor;
- * `cd` between segments is followed. A text filter against habit, not an
- * adversary; registered `onFailure: "block"`.
+ * The todo store is written only by the todo tools, on every session, so
+ * their rules hold (an agent with Edit hand-fixes JSON the moment a tool says
+ * no). Refuses file-tool writes into it and Bash writes targeting it (or, for
+ * `rm`/`mv`, an ancestor), following `cd`. A text filter against habit;
+ * registered `onFailure: "block"`.
  */
 
 export const TODO_STORE_WRITE_DENIAL =

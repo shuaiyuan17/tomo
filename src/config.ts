@@ -17,7 +17,7 @@ import { configuredPrograms, placesFor } from "./permissions/policy-places.js";
 import { groupSandboxSchema, groupShellAllowlistSchema } from "./config-group-sandbox.js";
 import { block, boolLike, describeValue, envVar, issues, nonNegativeInt, positiveInt, positiveNumber, validated } from "./config/validate.js";
 import { RETIRED_GATEWAY_ENV, retireGateway, retireKey } from "./config/retired.js";
-import { configFileInaccessible, loadConfigFile } from "./config/file.js";
+import { loadConfigFile } from "./config/file.js";
 import { resolveOwnerConfig, type OwnerSettings } from "./config/owner.js";
 import { groupLists, imessageSettings, parseChannels, type ImessageSettings } from "./config/channels.js";
 import { effortSchema, keepListedOverrides, parseModelSettings, type EffortLevel, type RuntimesConfig } from "./config/models.js";
@@ -238,8 +238,7 @@ function checkWorkspaceDirRenderable(workspaceDir: string): void {
 function buildConfig(): TomoConfig {
   const issuesBeforeFile = issues.length;
   const file = loadConfigFile();
-  const inaccessible = configFileInaccessible();
-  const fileProblems = [...issues.slice(issuesBeforeFile), ...(inaccessible ? [inaccessible] : [])];
+  const fileProblems = issues.slice(issuesBeforeFile);
   if (file.maxTurns !== undefined && file.maxTurns !== null) retireKey("maxTurns");
   if (envVar("TOMO_MAX_TURNS") !== undefined) retireKey("TOMO_MAX_TURNS");
   const paths = defaultRuntimePaths;

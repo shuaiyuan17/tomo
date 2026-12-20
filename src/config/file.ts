@@ -1,19 +1,19 @@
-import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { errorMessage } from "../error-text.js";
+import { isEnoent } from "../fs-utils.js";
 import { issues } from "./validate.js";
 
 const CONFIG_PATH = defaultRuntimePaths.configPath;
 
 /**
- * Why config.json could not be looked at, when `loadConfigFile` would read
- * that as "no config file". `existsSync` is false for a missing file, but
- * also for a dangling symlink (a config kept on a disk that is not mounted)
- * or an untraversable directory. Only `backup.dir` asks: elsewhere "no file"
- * means defaults, but here the default is the disk the setting avoids.
+ * Why config.json could not be looked at, or null when it can be (or is
+ * simply absent). A read fails ENOENT for a missing file, but also behind a
+ * dangling symlink (a config kept on a disk that is not mounted): that is not
+ * "no config", or the daemon would start on defaults.
  */
-export function configFileInaccessible(): string | null {
+function configFileInaccessible(): string | null {
   try {
     statSync(CONFIG_PATH);
     return null;
@@ -55,13 +55,14 @@ export function configFileUnreadable(): boolean {
 
 /** config.json as an object; a file that cannot be read or parsed is one issue and counts as empty. */
 export function loadConfigFile(): Record<string, unknown> {
-  if (!existsSync(CONFIG_PATH)) return {};
   let text: string;
   try {
     text = readFileSync(CONFIG_PATH, "utf-8");
   } catch (err) {
+    const why = isEnoent(err) ? configFileInaccessible() : `${CONFIG_PATH} could not be read: ${errorMessage(err)}`;
+    if (why === null) return {};
     configReadError = true;
-    issues.push(`${CONFIG_PATH} could not be read: ${errorMessage(err)} (ignoring the file)`);
+    issues.push(`${why} (ignoring the file)`);
     return {};
   }
   let parsed: unknown;

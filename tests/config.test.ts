@@ -1208,9 +1208,12 @@ describe("backup", () => {
       vi.resetModules();
       vi.stubEnv("HOME", home);
       vi.stubEnv("TOMO_HOME", undefined as unknown as string);
-      const { config } = await import("../src/config.js");
+      const { config, configIssues, configFileUnreadable } = await import("../src/config.js");
       expect(config.backup.dir).toBeNull();
       expect(config.backup.error).toContain("dangling symlink");
+      // Nor the daemon start on defaults: it is an issue, and a retryable one.
+      expect(configIssues.join("\n")).toContain("dangling symlink");
+      expect(configFileUnreadable()).toBe(true);
 
       // And when the dangling link is a directory on the way, not the file.
       rmSync(join(home, ".tomo"), { recursive: true });
@@ -1222,6 +1225,22 @@ describe("backup", () => {
     } finally {
       vi.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)("does not read a config.json behind a folder it may not enter as no file", async () => {
+    const { chmodSync } = await import("node:fs");
+    await load({ model: "claude-sonnet-5" });
+    const tomoDir = join(currentHome(), ".tomo");
+    // A fresh load against the same home, with ~/.tomo untraversable.
+    chmodSync(tomoDir, 0o000);
+    try {
+      vi.resetModules();
+      const { config, configIssues } = await import("../src/config.js");
+      expect(configIssues.join("\n")).toMatch(/config\.json could not be read: .*EACCES/);
+      expect(config.backup.error).toContain("EACCES");
+    } finally {
+      chmodSync(tomoDir, 0o700);
     }
   });
 

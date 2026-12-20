@@ -2,6 +2,7 @@ import { Command } from "commander";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import {
+  copyFileSync,
   cpSync,
   accessSync,
   constants as fsConstants,
@@ -413,13 +414,22 @@ export function opencodeRestoreLines(result: KeptOpencodeData): string[] {
   return lines;
 }
 
+/**
+ * Copy the tree `src` names into `dest`. A link at `src` itself is followed:
+ * the configured path is the leg, wherever it is kept (a workspace on another
+ * disk). Links inside are copied as the links they are, their text unchanged:
+ * nothing outside the tree is pulled in, and a relative one still resolves
+ * inside the backup. `filter` is given paths spelled under `src`.
+ */
 export function copyIfExists(src: string, dest: string, opts?: { filter?: (src: string, dest: string) => boolean }): boolean {
   if (!existsSync(src)) return false;
+  const root = realpathSync(src);
   mkdirSync(dest, { recursive: true });
   const userFilter = opts?.filter;
-  cpSync(src, dest, {
+  cpSync(root, dest, {
     recursive: true,
-    filter: (s, d) => isCopyableEntry(s) && (userFilter ? userFilter(s, d) : true),
+    verbatimSymlinks: true,
+    filter: (s, d) => isCopyableEntry(s) && (userFilter ? userFilter(join(src, relative(root, s)), d) : true),
   });
   return true;
 }
@@ -635,7 +645,8 @@ backupCommand
       // 1. config.json
       const configSrc = join(TOMO_HOME, "config.json");
       if (existsSync(configSrc)) {
-        cpSync(configSrc, join(tmpDest, "config.json"));
+        // What the file says, also when it is a link (a dotfiles checkout).
+        copyFileSync(configSrc, join(tmpDest, "config.json"));
         console.log("  [ok] config.json");
       } else {
         console.log("  [--] config.json (not found)");
@@ -655,7 +666,7 @@ backupCommand
       const skillsDest = join(workspaceDest, ".claude", "skills");
       if (existsSync(skillsSrc)) {
         mkdirSync(join(workspaceDest, ".claude"), { recursive: true });
-        cpSync(skillsSrc, skillsDest, { recursive: true, dereference: false, filter: isCopyableEntry });
+        cpSync(skillsSrc, skillsDest, { recursive: true, verbatimSymlinks: true, filter: isCopyableEntry });
         console.log("  [ok] workspace/.claude/skills/");
       }
 

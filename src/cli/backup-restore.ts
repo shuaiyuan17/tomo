@@ -85,9 +85,13 @@ export interface StagedRestoreIo {
   onWarning?: (message: string) => void;
 }
 
-/** Copy preserving symlinks: see `manifestTree` for why that matters here. */
+/**
+ * Copy keeping symlinks as the links they are, their text unchanged: never
+ * followed, and a relative one is not made to point into the backup. See
+ * `manifestTree` for why that matters here.
+ */
 function defaultCopy(src: string, dest: string, filter?: (path: string) => boolean): void {
-  cpSync(src, dest, { recursive: true, dereference: false, ...(filter ? { filter } : {}) });
+  cpSync(src, dest, { recursive: true, dereference: false, verbatimSymlinks: true, ...(filter ? { filter } : {}) });
 }
 
 /** Whether `path`, inside `root`, is under one of the top-level names in `leaveOut`. */
@@ -184,12 +188,10 @@ function allocatedSize(st: Stats): number {
  * A structural manifest of a tree: every entry, its kind, and its size or link
  * target, in a fixed order. This is the verification of a staged copy.
  *
- * It is a real check only because the copy passes `dereference: false`, so
- * source and staging have identical structure (the default would turn one
- * symlink into a whole subtree). `backup create` copies these legs with
- * `cpSync`'s default (`copyIfExists` in backup.ts; only the skills copy passes
- * `dereference: false`), so a backup made by tomo has no symlinks here: this
- * matters only for a hand-assembled backup.
+ * It is a real check only because the copy keeps links as written
+ * (`defaultCopy`), so source and staging have identical structure, link
+ * texts included. `backup create` keeps them the same way (`copyIfExists` in
+ * backup.ts).
  *
  * Not a checksum: backups carry no manifest to check against, so a hash would
  * only prove the copy matches a source just read, at the cost of reading every

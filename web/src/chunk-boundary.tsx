@@ -33,7 +33,7 @@ function Waiting({ className }: { className?: string }) {
  * stays. An error of the view itself is never a reason to reload on its own.
  */
 export class ChunkBoundary extends Component<{ what: string; className?: string; children: ReactNode }, { failed: false | "reloading" | "held" }> {
-  state = { failed: false as false | "reloading" | "held" };
+  override state = { failed: false as false | "reloading" | "held" };
   private left = new AbortController();
   private place = createRef<HTMLDivElement>();
 
@@ -41,15 +41,15 @@ export class ChunkBoundary extends Component<{ what: string; className?: string;
     return { failed: error instanceof ChunkLoadError ? "reloading" : "held" };
   }
 
-  componentDidCatch(error: unknown): void {
+  override componentDidCatch(error: unknown): void {
     if (!(error instanceof ChunkLoadError)) return;
     this.left = new AbortController();
     void reloadWhenSafe(this.left.signal, () => !!this.place.current?.getClientRects().length, () => { if (this.state.failed !== "held") this.setState({ failed: "held" }); });
   }
 
-  componentWillUnmount(): void { this.left.abort(); }
+  override componentWillUnmount(): void { this.left.abort(); }
 
-  render() {
+  override render() {
     if (!this.state.failed) return <Suspense fallback={<Waiting className={this.props.className} />}>{this.props.children}</Suspense>;
     if (this.state.failed === "reloading") return <div ref={this.place} className={this.props.className} aria-hidden="true"><i className="block size-px" /></div>;
     return <div ref={this.place} role="note" className={cn("flex flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground", this.props.className)}>

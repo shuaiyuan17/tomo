@@ -11,36 +11,18 @@ export interface SubsessionConfig {
   maxRunning: number;
   /** Tasks not yet finished, cancelled or failed; task_spawn refuses beyond it. Default 5. */
   maxOpen: number;
-  /** A task's auto-compact window in tokens, handed to the SDK as
-   *  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (at least 100000; the CLI caps it at
-   *  the model's window and compacts a little below it). Null (the default)
-   *  passes nothing: the SDK's own default window. Tomo never compacts a
-   *  task by itself for size; task_compact and the idle reminder stay. */
+  /** `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for a task (at least 100000). Null: the SDK's default. Tomo never compacts a task for size. */
   maxContextTokens: number | null;
   /** Model for a task that names none; unset follows `model`. */
   defaultModel: string | null;
   /** How the owning session sees the owner ↔ task conversation: `turn` (a
    *  silent turn after each round) or `note` (with its next turn). Default turn. */
   mirror: "turn" | "note";
-  /**
-   * Hours a task may spend active (running turns) on its own before it is
-   * paused for the owner, counted since the owner's last word to it. 0 = no
-   * cap. Default 24.
-   */
+  /** Active hours on its own, since the owner's last word, before it pauses. 0: no cap. Default 24. */
   maxActiveHours: number;
-  /**
-   * A task's own turns (and the mirror's silent turns) pause for the owner
-   * once the fuller of the 5-hour and weekly (all models) quota windows is at
-   * this share used, 0–100. An account with no 5-hour window is gated on the
-   * week alone. Default 85.
-   */
+  /** Pause a task's own turns at this share of the fuller quota window (5-hour or weekly). Default 85. */
   quotaPauseAtPct: number;
-  /**
-   * The idle reminder: a local task whose last turn ended `idleMinutes` ago
-   * with at least `minTokens` of context, while its prompt cache (1 hour)
-   * is still warm, is brought to the owning session once, which decides
-   * whether to compact it (task_compact). Default on, 55 minutes, 150000.
-   */
+  /** An idle task with a big, still-warm context is brought once to the owning session, which decides on task_compact. */
   idleCompact: IdleCompactConfig;
 }
 

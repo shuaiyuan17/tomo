@@ -13,11 +13,7 @@ export interface TurnSettings {
   /** Steer messages that arrive while a turn is in flight into that turn at the
    *  next tool-call boundary, instead of queueing them behind it. Default true. */
   steering: boolean;
-  /** Where a message Tomo sends the owner on its own goes (scheduled jobs,
-   *  heartbeats, sub-session reports, notices; src/agent/doorbell.ts):
-   *  "chat" (default) the last active private chat, full text; "app" the
-   *  web/app conversation plus one fixed line in that chat; "app-only" the
-   *  conversation alone. Falls back to "chat" while the web UI is not serving. */
+  /** Where Tomo's own messages to the owner go: "chat" (default), "app" (plus one line in chat), "app-only". "chat" while the web UI is down. */
   proactiveDelivery: ProactiveDeliveryMode;
   /** Persist inbound messages to a durable inbox before acknowledging them, so
    *  messages waiting behind a turn survive a crash or restart and are
@@ -27,38 +23,17 @@ export interface TurnSettings {
    *  minutes. Older ones are recorded in the transcript as not processed
    *  instead of being answered late. Default 360 (6 hours). */
   inboxReplayMaxAgeMinutes: number;
-  /** Keep a running list of each session's subagents and background commands
-   *  on disk (~/.tomo/data/running-agents.json), and on the next start tell
-   *  each session which ones a restart or crash cut off. Default true.
-   *  File key: `interruptedAgents: true|false`, or an object
-   *  `{ enabled?, autoResume? }`. */
+  /** Track subagents and background commands on disk and tell each session which a restart cut off. Also `{ enabled?, autoResume? }`. */
   interruptedAgents: boolean;
-  /** With `interruptedAgents` on: the startup notice tells the session to
-   *  resume each resumable subagent right away (unless the owner said not
-   *  to), up to a per-agent cap of consecutive automatic resumes. Off: the
-   *  model is only told, and decides. File key `interruptedAgents.autoResume`.
-   *  Default true. */
+  /** Tell the session to resume each resumable subagent at once (per-agent cap); off: it is only told. */
   interruptedAgentsAutoResume: boolean;
-  /** Deliver the model's `thinking` content blocks to the chat alongside its
-   *  `text` blocks, each prefixed with a marker. Default false.
-   *
-   *  Decided by content-block type only: outbound text is never
-   *  pattern-matched to guess what is "thinking", and a `text` block always
-   *  ships. */
+  /** By content-block type only: text is never pattern-matched as "thinking". Default false. */
   showThinking: boolean;
-  /** Tell the owner when an error is kept out of a chat (passive group
-   *  turns, group cron/background turns, silent housekeeping and heartbeat
-   *  turns on the owner's DM), rate-limited to one notice per session and
-   *  error class per 30 minutes. Default true. */
+  /** At most one notice per session and error class per 30 minutes. Default true. */
   notifyOwnerOnSuppressedErrors: boolean;
   /** Inactivity timeout for one LiveSession send()/steer() turn. Default 10 minutes. */
   liveSessionTimeoutMs: number;
-  /**
-   * Close a live session (its CLI child and MCP servers) after this long with
-   * no activity, no background or ambient tasks and no pending compact. The
-   * next message resumes it from disk. 0 keeps idle sessions forever.
-   * Default 60 minutes.
-   */
+  /** With no activity, background or ambient tasks or pending compact; the next message resumes from disk. 0: never. Default 60 minutes. */
   liveSessionIdleTimeoutMs: number;
 }
 

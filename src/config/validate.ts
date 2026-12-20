@@ -4,11 +4,8 @@ import { redactSecrets } from "../redact.js";
 import { zodIssueDetail } from "../zod-issues.js";
 import { parseBoolLike } from "../bool-like.js";
 
-// Every config value is checked by a zod schema. Invalid values fall back to
-// their defaults, so CLI repair commands (`tomo init`, `tomo config`) keep
-// working on a broken file, but each fallback is recorded in `configIssues`
-// and `assertConfigValid()` (called at daemon startup, next to
-// assertAuthConfigured) refuses to start with the full list.
+// Invalid values fall back to defaults so repair commands keep working; each
+// is recorded in `configIssues`, and `assertConfigValid()` refuses daemon start.
 
 /** The one list every config section records its problems in, in the order `buildConfig` meets them. */
 export const issues: string[] = [];
@@ -18,18 +15,9 @@ interface Validator<T> {
 }
 
 /**
- * Render a config value for a `configIssues` entry.
- *
- * `configIssues` is printed by `tomo status`, the `tomo config` banner, and
- * `assertConfigValid()`'s throw (which lands in `~/.tomo/logs/launchd.err.log`
- * under launchd), so anything it stringifies is effectively published. The
- * validators run against whole objects (`parseChannels` checks a channel entry
- * in one go), so a mistyped `allowlist` would print its sibling `token`.
- *
- * Secret-named fields are therefore reduced to `***` plus their last four
- * characters. The message stays actionable: `label` and the zod path name the
- * failing field, and the operator can tell which token is on disk. `label` also
- * covers a value that is itself the secret (`groupSecret: 42`).
+ * `configIssues` is printed and logged, and validators see whole objects (a
+ * bad `allowlist` would print its sibling `token`), so secret-named fields,
+ * or a `label` that is itself a secret, show as `***` plus the last four.
  */
 export function describeValue(value: unknown, label?: string): string {
   const safe = redactSecrets(value, label === undefined ? undefined : fieldNameOf(label));
@@ -62,38 +50,19 @@ export function validated<T>(label: string, schema: Validator<T>, raw: unknown, 
   return fallback;
 }
 
-/**
- * Environment overrides that were set but blank, and so were ignored.
- *
- * Not a startup blocker: falling back to the config file is right. It is
- * recorded because nothing (`tomo status`, `tomo config`) prints the effective
- * model or token, so `CLAUDE_MODEL=$TYPO` would look like a working override.
- * The daemon logs it once at startup.
- */
+/** Not a blocker, but nothing prints the effective value, so `CLAUDE_MODEL=$TYPO` would look like a working override. */
 const ignoredEnvOverrides: string[] = [...defaultRuntimePaths.ignoredEnvOverrides];
 export const ignoredEnvOverrideNames: readonly string[] = ignoredEnvOverrides;
 
-/**
- * One line naming the blank overrides that were ignored, or undefined when
- * there were none. `tomo start` prints it whichever way startup goes: as a log
- * line on success, and after the error when a config assertion fails ("set
- * TELEGRAM_BOT_TOKEN" baffles someone whose shell has `TELEGRAM_BOT_TOKEN=`).
- */
+/** `tomo start` prints it either way ("set TELEGRAM_BOT_TOKEN" baffles a shell with `TELEGRAM_BOT_TOKEN=`). */
 export function ignoredEnvOverridesNotice(): string | undefined {
   if (ignoredEnvOverrides.length === 0) return undefined;
   return `Ignoring blank environment overrides (${ignoredEnvOverrides.join(", ")}); using the config file or default value`;
 }
 
 /**
- * Env var for a setting; empty string counts as unset.
- *
- * `FOO=` is how a shell, a launchd plist or a `.env` line blanks a variable,
- * and what `FOO=$UNSET` expands to. `process.env.FOO ?? file.foo` would let
- * that empty string win over the config file, so every env override the
- * config reads goes through here.
- *
- * `src/runtime-paths.ts` cannot import this (this module imports it) and keeps
- * its own copy of the rule.
+ * Empty counts as unset: `FOO=` blanks a variable, and `??` would let "" beat
+ * the file. src/runtime-paths.ts keeps its own copy (it cannot import this).
  */
 export function envVar(name: string): string | undefined {
   const value = process.env[name];

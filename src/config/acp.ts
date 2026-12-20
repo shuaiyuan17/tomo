@@ -4,11 +4,7 @@ import { z } from "zod";
 import { extraPathSchema } from "../config-group-sandbox.js";
 import { block, boolLike, issues, validated } from "./validate.js";
 
-/**
- * One agent CLI an `acp` task can run on: started as `command args` with
- * `env` added, speaking ACP v1 on stdio. It signs in and talks to its vendor
- * itself; Tomo never handles its credentials.
- */
+/** Started as `command args` with `env`, ACP v1 on stdio; it handles its own sign-in, Tomo never its credentials. */
 export interface AcpAgentConfig {
   /** The executable (an absolute path is safest: the daemon's PATH may be short). Never `npx`. */
   command: string;
@@ -16,11 +12,7 @@ export interface AcpAgentConfig {
   env: Record<string, string>;
   /** What the owner sees (the web UI's label for the task). */
   label: string;
-  /**
-   * Session config options set after every session/new and session/resume
-   * and checked against what the agent reports back; a turn never runs
-   * when one did not take (the sandbox mode is the fence).
-   */
+  /** Set after every session/new and resume and checked back; a turn never runs when one did not take (the sandbox mode is the fence). */
   sessionOptions: Record<string, string>;
 }
 
@@ -31,12 +23,7 @@ export interface AcpConfig {
   roots: string[];
 }
 
-/**
- * The built-in entries. Codex (codex-acp): its sandbox mode is pinned; the
- * agent's own default mode approves escalations by itself. Antigravity
- * (Google's `agy acp`): read-only, its arguments and mode fixed
- * (acpFenceProblem); what else fences it is in src/agent/acp/antigravity.ts.
- */
+/** Codex: sandbox mode pinned (its default approves escalations itself). Antigravity: read-only, arguments and mode fixed. */
 const DEFAULT_ACP_AGENTS: Record<string, AcpAgentConfig> = {
   codex: {
     command: "codex-acp",
@@ -66,14 +53,9 @@ export function acpAgentKind(name: string, agent: Pick<AcpAgentConfig, "command"
 const CODEX_FENCED_MODES = ["read-only", "workspace-write"];
 
 /**
- * Why an agent entry would run without its sandbox fence, or undefined.
- * Every agent pins at least one session option (its sandbox mode); a Codex
- * agent (named codex, or started through codex-acp) pins a mode Codex keeps
- * a sandbox in. Antigravity's arguments are the built-in ones and nothing
- * else (`--dangerously-skip-permissions`, `--add-dir`, `--gemini-dir` and
- * others each open the fence), its mode is `default` (`accept-edits` and
- * `auto` approve steps without asking), and no variable of the CLI's own
- * can be set besides the built-in one.
+ * Every agent pins its sandbox mode; Codex a mode that keeps a sandbox.
+ * Antigravity takes only the built-in arguments (others open the fence), mode
+ * `default`, and no CLI variable but the built-in one.
  */
 function acpFenceProblem(name: string, agent: AcpAgentConfig): string | undefined {
   if (Object.keys(agent.sessionOptions).length === 0) return "pins no sessionOptions (its sandbox mode), so nothing fences it";

@@ -8,10 +8,8 @@ const DEFAULT_IMESSAGE_PASSIVE_TYPING_START_DELAY_MS = 4000;
 
 const channelEntrySchema = z.looseObject({
   token: z.string().optional(),
-  // A bare string, not an enum: an unrecognized provider must not fail the
-  // whole channel entry (which would fall the allowlist back to {} too). It is
-  // checked on its own where `imessageProvider` is built, so a stale
-  // `"bluebubbles"` yields one targeted issue.
+  // A bare string: an unknown provider must not fail the whole entry (and
+  // its allowlist); it gets its own issue where `imessageProvider` is built.
   provider: z.string().optional(),
   cliPath: z.string().optional(),
   dbPath: z.string().optional(),
@@ -24,15 +22,7 @@ const channelEntrySchema = z.looseObject({
 });
 export type ChannelEntry = z.output<typeof channelEntrySchema>;
 
-/**
- * `channels.imessage.provider`: `"imsg"` is the only backend.
- *
- * An absent key means iMessage is off (`validated()` takes the fallback
- * without an issue), so an install that never opted in never spawns an `imsg`
- * child. `"bluebubbles"` raises a startup issue rather than being quietly
- * switched to a backend the owner never chose, or quietly losing its iMessage
- * channel.
- */
+/** Absent: iMessage off, no `imsg` child. `"bluebubbles"` raises an issue rather than switch backends or drop the channel quietly. */
 const imessageProviderSchema = z.unknown().transform((value, ctx): "imsg" | null => {
   if (value === "imsg") return "imsg";
   if (value === "bluebubbles") {
@@ -56,10 +46,7 @@ export function parseChannels(raw: unknown): Record<string, ChannelEntry> {
 }
 
 export interface ImessageSettings {
-  /** iMessage backend, from `channels.imessage.provider`. `"imsg"` (the only
-   *  backend) enables the channel; `null` means iMessage is off. Kept as a
-   *  named provider rather than a boolean because it is what existing config
-   *  files already carry on disk. */
+  /** `null`: iMessage off. A named provider because existing files carry it. */
   imessageProvider: "imsg" | null;
   /** Path to the imsg binary (provider "imsg"). Defaults to "imsg" on PATH. */
   imsgCliPath: string;

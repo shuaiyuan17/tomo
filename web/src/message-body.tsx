@@ -75,14 +75,9 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
 }
 
 /**
- * A file in a message (not an image): icon, name, size — never the path.
- * With `url` (the session's route for it) the card opens it: Markdown and
- * other text in an overlay like the Lightbox, a PDF in the browser's own
- * viewer in that overlay (`pdfUrl`, useFileOpener), anything else as a
- * download; Download is always there.
- * The bytes are read with fetch (same origin, the session's cookie and the
- * API header), never by navigating to the route: they stay opaque to the
- * page until the owner asks, and are handed over as a blob.
+ * A file in a message (not an image): icon, name, size, never the path.
+ * With `url` (the session's route for it) the card opens it (useFileOpener);
+ * Download is always there.
  */
 export function FileCard({ name, size, url, pdfUrl }: { name: string; size?: string; url?: string; /** The session's PDF route for it, to frame a PDF. */ pdfUrl?: string }) {
   const file = useFileOpener(name, url, undefined, pdfUrl);
@@ -371,7 +366,6 @@ function Slide({ src, alt, turn, onCurrent, onTap }: { src: string; alt: string;
  * enough it carries on out at that speed while the next one springs in;
  * otherwise it springs back. The first and the last are ends, not a loop
  * (they give a little, then spring back). It says where it is ("2 / 4").
- * One picture alone looks as it always did.
  */
 export function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pictures: readonly string[]; onShow: (src: string) => void; onClose: () => void }) {
   const open = !!src;
@@ -419,8 +413,8 @@ export function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pic
   if (!motion.mounted || !shown) return null;
   const sideButton = "absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white transition-[background-color,scale] hover:bg-black/60 max-phone:size-9";
   // On <body>, not in the message: an overlay inside `.markdown` would be its last child, and the
-  // text above it would get back the bottom margin `:last-child` takes away (the bubble grew while
-  // the picture was open). The message's own styles do not reach it there either.
+  // text above it would get back the bottom margin `:last-child` takes away (the bubble would grow
+  // while the picture is open). The message's own styles do not reach it there either.
   const alt = paged ? i18n.t("chat:image.position", { index: at + 1, count: pictures.length }) : i18n.t("chat:image.alt");
   return createPortal(<div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:image.alt")} data-lightbox=""
     onClick={() => { if (swiped.current) { swiped.current = false; return; } onClose(); }}

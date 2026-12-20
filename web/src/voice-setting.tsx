@@ -74,7 +74,6 @@ export function VoiceSetting({ reload, mutator }: { reload: number; mutator: Mut
         {error && <p role="alert" className={cn(meta, "mt-1 mb-0 text-destructive")}>{errorText}</p>}
       </div>
       <CardAction className="self-center max-phone:col-start-1 max-phone:row-start-auto max-phone:mt-1 max-phone:justify-self-start">
-        {/* Non-modal: modal Radix menus/selects inject an inline <style> blocked by CSP. */}
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild disabled={!canPick}>
             <Button ref={trigger} id="voice-picker" variant="outline" aria-labelledby="voice-heading voice-value" disabled={!canPick}

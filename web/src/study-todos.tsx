@@ -16,7 +16,6 @@ import { useWaitShown } from "./motion.js";
 import { card, Empty, meta } from "./study-ui.js";
 import { closedLabel, groupTodos, isDue, refTarget, reviewLabel, snoozeLabel, summarizeTodos, type TodoSummary, type WaitingOn } from "./todos.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: todos:recent.done
 // i18n-dynamic: todos:recent.dropped
 

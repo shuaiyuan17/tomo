@@ -29,7 +29,6 @@ import { LanguageSetting } from "./language-setting.js";
 import { VoiceSetting } from "./voice-setting.js";
 import { SPRING, useArrival } from "./motion.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:intro.*
 
 

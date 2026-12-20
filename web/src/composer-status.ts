@@ -36,8 +36,10 @@ export function requestStamp(latest: WebRequest | undefined): string {
   return latest ? `${latest.requestId}:${latest.state}` : "";
 }
 
-/** A one-off note from the page (sending, a refusal, a failed check), and the request stamp it was written at. */
-/** `warn`: the note says something failed (shown in the destructive colour, `text-destructive`). */
+/**
+ * A one-off note from the page (sending, a refusal, a failed check), and the request stamp it was written at.
+ * `warn`: the note says something failed (shown in the destructive colour).
+ */
 export interface ComposerNote { text: Message | null; at: string; warn?: boolean }
 
 /** A turn status as the page holds it: `at` is when it arrived (local clock). */
@@ -114,12 +116,11 @@ function resetsIn(resetsAt: number | undefined, now: number): string {
   if (minutes < 48 * 60) return i18n.t("chat:limit.inSpan", { span: formatElapsed(minutes * 60_000) });
   return i18n.t("chat:limit.inDays", { count: Math.round(minutes / 1440) });
 }
-/** The live rate-limit line for the Plan usage card; "" while all is well. `shift`: daemon clock → local. */
 /**
+ * The live rate-limit line for the Plan usage card; "" while all is well.
  * `bare`: the percentage and the reset time are left out, because a bar
- * beside it already says them (the Plan usage card): the line and the bar are
- * two readings taken at different times, and would show two numbers for one
- * limit.
+ * beside it already says them: the line and the bar are two readings taken at
+ * different times, and would show two numbers for one limit.
  */
 export function rateLimitNotice(limit: WebRateLimit | undefined, now: number, bare = false): string {
   if (!limit || limit.status === "allowed") return "";
@@ -134,7 +135,7 @@ export function rateLimitNotice(limit: WebRateLimit | undefined, now: number, ba
 }
 
 /**
- * The composer's ONE status line. Live tool/typing activity first; then a
+ * The composer's one status line. Live tool/typing activity first; then a
  * note the page produced, but only while the latest request is still where
  * it was when the note was written (any change of request or state retires
  * it, so a note can never hold back "Queued" or a request's end); then the
@@ -163,9 +164,8 @@ export function composerStatus(input: ComposerStatusInput): string {
   if (outcome) return outcome;
   if (!latest) return "";
   if (latest.state === "running") return detail;
-  // A turn that simply finished says nothing: the reply is the news. Only an
-  // outcome worth knowing (stopped, an error, a decline) is shown, above, and
-  // "Completed" only as the answer to a check the owner asked for.
+  // A plain finish says nothing (the reply is the news); "Completed" only
+  // answers a check the owner asked for.
   if (latest.state === "completed") return input.checked === latest.requestId ? labels.completed : "";
   return labels[latest.state];
 }
@@ -182,8 +182,6 @@ export function composerStatusSpoken(input: ComposerStatusInput): string {
   const quiet = !input.activity && !(input.note.text && input.note.at === requestStamp(latest));
   const running = input.activity === TYPING_ACTIVITY || (quiet && latest?.state === "running");
   if (running) return requestLabels(input.agent).running;
-  // A plain finish shows nothing, but a screen reader still hears that the
-  // turn ended (until it settles), as it heard that it was working.
   if (quiet && latest?.state === "completed" && input.settled !== latest.requestId && input.checked !== latest.requestId && !turnOutcome(input.turn)) return requestLabels(input.agent).completed;
   return "";
 }

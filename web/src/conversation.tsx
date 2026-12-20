@@ -119,7 +119,6 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const [sent, setSent] = useState<Record<string, SentAttachments>>({});
   const sentRef = useRef(sent);
   sentRef.current = sent;
-  // Revoke any remaining preview ObjectURLs when the conversation unmounts.
   useEffect(() => () => {
     for (const [id, entry] of Object.entries(sentRef.current)) revokeSentImages(id, entry);
   }, []);
@@ -242,9 +241,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   // Until the running turn shows a step or a word, dots hold its place under the last message
   // (they ride in its row and never make one: an empty conversation keeps its greeting).
   const thinking = historyStatus !== "loading" && awaitingOutput(turnActive, timeline.trailing.length, blocks.length);
-  // A day divider rides at the top of the row it introduces (rows only grow at their ends; see chat-rows.ts).
   // New rows and new reply blocks rise in as they arrive; what the conversation opened with (a load, a
-  // reload, "Load earlier") never does. The entrance is the ROW's: a sent message keeps its row from
+  // reload, "Load earlier") never does. The entrance is the row's: a sent message keeps its row from
   // pending bubble to recorded message, so recording it mid-rise swaps the bubble inside, not the animation.
   // Once its first page is there, also while a later read of it fails: what comes then is as new.
   const settled = historyStatus !== "loading" && (historyStatus !== "error" || history.revision !== undefined || history.messages.length > 0);
@@ -367,7 +365,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             continued={i > 0 && blockKey(blocks[i - 1]) === blockKey(block)} />)}
           {thinking && <ThinkingDots afterTapback={lastIsTapback(row)} />}
         </>}
-        {/* A change of day: at the END of the earlier row, so no row ever changes at its top. */}
+        {/* A change of day: at the end of the earlier row, so no row ever changes at its top (chat-rows.ts). */}
         {dividers.after[rowIndex] && <DayDivider label={dividers.after[rowIndex]!} />}</ChatRow>)}
     </ChatScroller>
     </LinkCardsEnabled.Provider>

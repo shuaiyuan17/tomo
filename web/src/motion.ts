@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import type { Transition } from "motion/react";
 
 /**
- * Small helpers so things animate when they APPEAR, not when a page first
+ * Small helpers so things animate when they appear, not when a page first
  * renders or reloads (no page-entrance animation), and the presets every
  * Motion animation takes its timing from.
  */
@@ -47,7 +47,7 @@ export function motionLoaded(): void { canAnimate = true; }
  * nothing would play. Every `initial` goes through this, read as the element renders, never once at load.
  *
  * - With reduced motion. Motion's instant animations are not enough: React commits the starting style first
- *   and Motion sets the final one a frame or more later (an effect, then its own frame), so an overlay was
+ *   and Motion sets the final one a frame or more later (an effect, then its own frame), so an overlay would be
  *   painted see-through and small until then, longer on a busy machine.
  * - Until Motion's features have loaded, or if they never do (the chunk's request failed). Nothing would move
  *   the element on from its start: a dialog would hold the page, invisible.
@@ -224,7 +224,7 @@ export function appendedIds(known: ReadonlySet<string>, ids: readonly string[]):
   return new Set(ids.filter((id, index) => index > firstKnown && !known.has(id)));
 }
 
-/** A new bubble's rise: `--motion-rise` in styles.css (a test keeps the two equal). */
+/** A new bubble's rise. */
 export const ENTER_MS = MOTION_MS.rise;
 
 /** How long an id stays "appeared": longer than any entrance (see the `--motion-*` durations in styles.css). */
@@ -241,8 +241,8 @@ export function heldIds(appearedAt: ReadonlyMap<string, number>, now: number, ho
  * scope, animates nothing.
  *
  * Nor does what comes while the page is in the background: it is simply there
- * on return. (The browser holds a hidden page's animations, so whether it
- * played used to hang on how long before the return it came.)
+ * on return (the browser holds a hidden page's animations, so whether it
+ * played would hang on how long before the return it came).
  *
  * An id stays in the set for APPEARED_HOLD_MS, not for one render: the
  * entrance class must outlive the renders that follow at once (a streamed
@@ -344,11 +344,11 @@ export function useExiting<T>(items: readonly T[], key: (item: T) => string, ms 
   const [leaving, setLeaving] = useState<Map<string, { item: T; index: number }>>(new Map());
   const previous = useRef<readonly T[]>(items);
   // One removal timer per leaving item, kept across renders. A parent that re-renders with a fresh
-  // `items` array (the Tasks panel does every second) must not cancel them: an item whose timer was
-  // cancelled stayed in the list for good, as an invisible row holding open a gap.
+  // `items` array (the Tasks panel does every second) must not cancel them: an item whose timer is
+  // cancelled stays in the list for good, as an invisible row holding open a gap.
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  // Compute newly departed items synchronously so they stay mounted on the very frame they leave
-  // (updating only in useEffect unmounted them for one frame and made the list jump before exiting).
+  // Newly departed items are computed during render so they stay mounted on the frame they leave;
+  // computed only in the effect, they would unmount for one frame and the list would jump.
   const nowKeys = new Set(items.map(key));
   const freshGone = previous.current.map((item, index) => ({ item, index })).filter(({ item }) => !nowKeys.has(key(item)));
   useEffect(() => {
@@ -395,7 +395,7 @@ export function listMotion(exiting: boolean, appeared: boolean): string | undefi
  * Mounted while open plus `ms` after closing, so a panel can animate out.
  *
  * Something already open when it first renders is simply shown (a rail the
- * page reopens with: no page-entrance animation). `enter`: it is mounted BY
+ * page reopens with: no page-entrance animation). `enter`: it is mounted by
  * being opened (a lazy chunk that arrives with `open` already true, the
  * command palette's first ⌘K), so it starts closed and plays its entrance.
  * `toggled` says it has been opened or closed since: an entrance from
@@ -405,7 +405,6 @@ export function listMotion(exiting: boolean, appeared: boolean): string | undefi
 export function useMountedFor(open: boolean, ms = 220, { enter = false }: { enter?: boolean } = {}): { mounted: boolean; shown: boolean; toggled: boolean } {
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(open && !enter);
-  // `toggled`: opened or closed at least once since the first render (so not just what the page loaded with).
   const [first] = useState(open);
   const [toggled, setToggled] = useState(false);
   if (!toggled && open !== first) setToggled(true);

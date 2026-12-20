@@ -9,8 +9,8 @@ import { formatUnit, formatUnitPair } from "./i18n/format.js";
 /** Render logic for the Tasks panel, kept pure so it is testable. */
 
 /**
- * A task row, or — for two or more finished shell commands under the same
- * parent — one folded row ("3 shell commands done") listing them in `folded`.
+ * A task row, or, for two or more finished shell commands under the same
+ * parent, one folded row ("3 shell commands done") listing them in `folded`.
  */
 export interface TaskRow { task: WebTask; depth: number; folded?: WebTask[];
   /** Stable key of a folded row: its parent's id (listed or not), or "root". */
@@ -179,9 +179,9 @@ function tree(list: WebTask[]): TaskRow[] {
     visitAll(children.get(task.taskId) ?? [], depth + 1, task.taskId);
   };
   // Finished shell commands under one parent fold into a single row after
-  // their running siblings; running ones always show.
-  // Top-level tasks whose parent left the list are grouped by that parent,
-  // never merged with another parent's or with true roots.
+  // their running siblings; running ones always show. Top-level tasks whose
+  // parent left the list are grouped by that parent, never merged with another
+  // parent's or with true roots.
   const visitAll = (siblings: WebTask[], depth: number, parentKey: string) => {
     const done = siblings.filter((t) => isShellTask(t.taskType) && t.state !== "running" && !children.has(t.taskId));
     const byParent = new Map<string, WebTask[]>();
@@ -209,8 +209,8 @@ function tree(list: WebTask[]): TaskRow[] {
 }
 
 /**
- * The tree lines of a list of rows drawn top to bottom, given each row's depth. For each row:
- * `last` — no later sibling, so its own line stops at its elbow; `through` — the shallower
+ * The tree lines of a list of rows drawn top to bottom, given each row's depth. For each row,
+ * `last`: no later sibling, so its own line stops at its elbow; `through`: the shallower
  * levels (1 … depth-1) whose line passes this row on its way to a later sibling.
  */
 export interface TreeGuide { last: boolean; through: number[] }

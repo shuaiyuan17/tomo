@@ -19,8 +19,8 @@ import { toolInputView, toolTitleView } from "./tool-input.js";
 
 /**
  * What the agent does in a turn, as the task view and the main chat both
- * show it: every step is one Trace line (components/ui/trace.tsx) — icon,
- * title, optional description, running / error state — that opens to its
+ * show it: every step is one Trace line (components/ui/trace.tsx: icon,
+ * title, optional description, running / error state) that opens to its
  * detail. A call opens to its INPUT / OUTPUT (rendered only once opened); a
  * run of calls is one folded group whose summary names the running call,
  * shimmering; thinking opens to its text; the turn's todo list and the pages
@@ -107,7 +107,6 @@ function ImageOutput({ count }: { count: number }) {
     <ImageIcon className="size-3.5" aria-hidden="true" />{t("trace.images", { count })}</span>;
 }
 
-/** A thinking block: one folded, muted line (sans, never the reply serif), opening in place to the text. */
 /**
  * Thinking rows the reader has open, by their text. A reply's thinking shows
  * first in its streamed block, then in the recorded message that replaces
@@ -116,6 +115,7 @@ function ImageOutput({ count }: { count: number }) {
 const openThinking = new Set<string>();
 const OPEN_THINKING_KEPT = 50;
 
+/** A thinking block: one folded, muted line (sans, never the reply serif), opening in place to the text. */
 export const Thinking = memo(function Thinking({ text, truncated = false, className }: { text: string; truncated?: boolean; className?: string }) {
   const { t } = useTranslation("chat");
   const [open, setOpen] = useState(() => openThinking.has(text));
@@ -241,8 +241,8 @@ export type TurnStep = Extract<ViewBlock, { kind: "tool" | "group" | "thinking" 
 const isTurnStep = (block: ViewBlock): block is TurnStep => block.kind !== "text" && block.kind !== "message";
 
 /**
- * A turn's blocks past its sixth card: "4 more activities", opening to them
- * in order (cards and lines). Folded unless the reader opened it.
+ * A turn's blocks past its first MAX_TURN_CARDS cards: "4 more activities",
+ * opening to them in order (cards and lines). Folded unless the reader opened it.
  */
 function MoreActivity({ block, running, choices, onChoice }: { block: Extract<ViewBlock, { kind: "more" }>; running: boolean;
   choices: Readonly<Record<string, boolean>>; onChoice: (key: string, open: boolean) => void }) {
@@ -257,7 +257,7 @@ function MoreActivity({ block, running, choices, onChoice }: { block: Extract<Vi
   </TraceCollapsible>;
 }
 
-/** Whether `choices` changed for any key this block (or its open children) reads. */
+/** Whether `choices` is unchanged for every key this block (or its open children) reads. */
 function sameTurnBlockChoice(block: TurnStep, a: Readonly<Record<string, boolean>>, b: Readonly<Record<string, boolean>>): boolean {
   if (a === b) return true;
   switch (block.kind) {

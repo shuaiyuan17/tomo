@@ -50,7 +50,7 @@ export function skyLight(sky: Sky): { factor: number; tint: string; tintAmount: 
 
 const WORDS = { clear: "home:weather.clear", clouds: "home:weather.clouds", overcast: "home:weather.overcast", fog: "home:weather.fog",
   rain: "home:weather.rain", snow: "home:weather.snow", storm: "home:weather.storm" } as const satisfies Record<HomeSky["weather"], string>;
-/** "12°C, raining" — only when the daemon reported the weather. */
+/** "12°C, raining", only when the daemon reported the weather. */
 export function weatherWords(sky: Sky): string {
   if (!sky.known) return "";
   const words = i18n.t(WORDS[sky.weather]);

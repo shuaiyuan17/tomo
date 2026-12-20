@@ -18,7 +18,6 @@ import { useTranslation } from "./i18n/index.js";
 /** Each Study page its own mark, so the eight rows are told apart at a glance. */
 const STUDY_ICONS: Record<StudyPage, LucideIcon> = { todos: ListTodo, memory: Brain, context: Gauge, model: Cpu, cost: Coins, cron: Clock, mcp: Plug, skills: Sparkles, machine: Server, groups: ShieldCheck, config: Settings2 };
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: common:nav.*
 // i18n-dynamic: common:theme.*
 // i18n-dynamic: common:command.group.*

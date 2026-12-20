@@ -18,7 +18,6 @@ import { useWaitShown } from "./motion.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatDate, formatNumber } from "./i18n/format.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: cost:error.*
 
 const ERRORS: Record<string, "error.cost_unavailable" | "error.invalid_range"> = { cost_unavailable: "error.cost_unavailable", invalid_range: "error.invalid_range" };
@@ -97,7 +96,7 @@ function CostSkeleton() {
 /**
  * The plan's 5-hour and 7-day quota from the newest sample in limits.ndjson; nothing without one.
  * Shown on a phone only: wider, the sidebar's Plan usage is on the same screen, live and refreshable,
- * and a second, older reading beside it only disagreed with it.
+ * and a second, older reading beside it would only disagree with it.
  */
 export const QuotaBar = memo(function QuotaBar({ limits }: { limits: WebCostLimits }) {
   const { t } = useTranslation(["cost", "common"]);
@@ -197,7 +196,7 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
   </div>);
 }
 
-/** A's "Who started it" and "Scheduled jobs", over the last 7 or 30 days. */
+/** "Who started it" and "Scheduled jobs", over the last 7 or 30 days. */
 const PeriodCards = memo(function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>; range: Range; onRange: (range: Range) => void }) {
   const { t } = useTranslation(["cost", "common"]);
   const openModels = useOpenModels();

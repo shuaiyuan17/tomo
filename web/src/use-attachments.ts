@@ -28,7 +28,7 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   /** Why some files were not added, worded when shown (see noteText). */
   const [note, setNote] = useState<Message[]>([]);
   /**
-   * The ONE source of truth for the tray. Every change goes through `commit`,
+   * The one source of truth for the tray. Every change goes through `commit`,
    * which updates it synchronously and only then schedules the render, so two
    * changes in one tick (remove then add, a send's take then a paste) each
    * see the other. React state is only its rendered copy.
@@ -121,7 +121,7 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
 
   /**
    * Resend, atomically: the items in `dropKeys` (the previous resend's) leave
-   * and `filed` (this one's already-filed files) come in — one change, so
+   * and `filed` (this one's already-filed files) come in, in one change, so
    * nothing removed can come back and nothing added can be lost. Returns the
    * new items' keys.
    */
@@ -151,9 +151,9 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   }, [upload, commit, readBack]);
 
   /**
-   * After a send is accepted: the attachments it CAPTURED (keys taken when
-   * Send was pressed) leave the tray — their previews now belong to the
-   * pending bubble. Anything added while it was sending stays for the next message.
+   * After a send is accepted: the attachments it captured (keys taken when
+   * Send was pressed) leave the tray; their previews belong to the pending
+   * bubble. Anything added while it was sending stays for the next message.
    */
   const take = useCallback((keys: readonly string[]): Attachment[] => {
     const { taken, kept } = takeSent(list.current, keys);
@@ -168,7 +168,7 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
    * waits), then is read back from the server: done with its thumbnail;
    * gone (sent, discarded, expired: 404) and it leaves; anything else (a
    * network error, a send still filing it: 409) and it shows as failed with
-   * Retry — kept, and Send stays off until the owner retries or removes it.
+   * Retry: kept, and Send stays off until the owner retries or removes it.
    */
   const restored = useRef<string | undefined>(undefined);
   useEffect(() => {

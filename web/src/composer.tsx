@@ -52,7 +52,7 @@ export interface ComposerHandle {
   focus(options?: FocusOptions): void;
 }
 
-/** 503s that mean "not accepted, and why" — the draft stays, nothing ran. */
+/** 503s that mean "not accepted, and why": the draft stays, nothing ran. */
 type Refusal = "interrupted_backlog" | "journal_unavailable" | "persist_failed";
 const REFUSALS: readonly string[] = ["interrupted_backlog", "journal_unavailable", "persist_failed"] satisfies Refusal[];
 const refusal = (err: unknown): Refusal | undefined => err instanceof ApiError && err.status === 503 && REFUSALS.includes(err.code) ? err.code as Refusal : undefined;
@@ -223,7 +223,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     if (!element || typeof ResizeObserver === "undefined") return;
     let width = element.clientWidth;
     const observer = new ResizeObserver(() => {
-      if (element.clientWidth === width) return; // our own height change
+      if (element.clientWidth === width) return; // its own height change
       width = element.clientWidth;
       fitComposer(element);
     });
@@ -231,8 +231,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
     return () => observer.disconnect();
   }, []);
 
-  // (After a reload, kept uploads come back as tray items still "uploading": canSendWith waits for them.)
-  // What a reload would lose (the draft itself is handed over, finished uploads are kept by their ids).
+  // What a reload would lose (the draft itself is handed over, finished uploads are kept by their ids;
+  // after a reload those come back as tray items still "uploading", and canSendWith waits for them).
   const unsafe = sending || !!resending || !!replyingTo;
   const { survivesReload } = attachments;
   const reloadState = useRef({ unsafe, draft });
@@ -381,7 +381,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
         return new File([blob], path.split("/").at(-1) || `image-${i + 1}`, { type: blob.type });
       } catch { return null; }
     }));
-    // Another resend, a cancel or a send since: this result is stale — nothing goes in the tray, nothing changes.
+    // Another resend, a cancel or a send since: this result is stale; nothing goes in the tray, nothing changes.
     if (restoreToken.current !== restored.token) return;
     const found = files.filter((file): file is File => !!file);
     const keys = attachments.add(found);
@@ -406,7 +406,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     setDraft(request.text ?? ""); input.current?.focus();
     setReplyingTo(request.reply ? { id: "", who: deferred.t("chat:composerWho.earlier"), text: request.reply.text } : null);
     // Its images come back too: read from where they were filed, attached (uploaded) again.
-    // Until every one is back, Send stays off — a send now would leave them behind.
+    // Until every one is back, Send stays off: a send now would leave them behind.
     if (restoringImages) void reattach(request.images!, { fileKeys, expected, token });
     setFeedback(deferred.t("chat:composer.resendReview"));
   };
@@ -415,13 +415,12 @@ export const Composer = memo(function Composer({ handle, store, session, session
     if (!uncertain) return;
     try {
       const request = await api<WebRequest>(`/messages/${uncertain}`);
-      // The answer goes into the request stream, so the status line shows it
-      // live (and follows it to Completed) instead of a frozen copy.
-      // A plain completion shows nothing on its own; marking it checked makes
-      // the line answer "Completed" (an outcome like Stopped still wins, and
-      // it settles like any other end).
       // Answered as the stream would answer it: taken, what was sent leaves (typing since stays);
       // unknown stays unresolved; refused and interrupted were not answered, so the draft is kept.
+      // The answer also goes into the request stream, so the status line follows it live (to
+      // Completed) instead of showing a frozen copy. A plain completion shows nothing on its own;
+      // marking it checked makes the line answer "Completed" (an outcome like Stopped still wins,
+      // and it settles like any other end).
       const outcome = streamOutcome(request);
       if (outcome.cleared) finishSend(outgoingFor(request.requestId, request.text));
       else if (outcome.resolved) remember(null);

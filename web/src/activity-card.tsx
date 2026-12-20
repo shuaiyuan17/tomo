@@ -200,7 +200,7 @@ function quietState(state: SubsessionShownState): Exclude<SubsessionShownState, 
   return state === "waitingOwner" ? "waiting" : state === "needsYou" ? "finished" : state;
 }
 
-/** The footer of a task's card: what it is doing NOW (not when it was started), and the way to it. */
+/** The footer of a task's card: what it is doing now (not when it was started), and the way to it. */
 function TaskFooter({ task }: { task: WebSubsession | null | undefined }) {
   const { t } = useTranslation("activity");
   const { openTask } = useActivityEnv();

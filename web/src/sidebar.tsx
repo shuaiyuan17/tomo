@@ -19,7 +19,6 @@ import { formatNumber } from "./i18n/format.js";
 import { useIntro } from "./intro.js";
 import { cn } from "@/lib/utils";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: common:nav.*
 // i18n-dynamic: common:theme.*
 

@@ -32,8 +32,7 @@
    browser. Text fields keep theirs: you type there. An outline or a ring (box-shadow) takes no room. */
 @custom-variant focus-visible (&:focus-visible:not(:where([data-input="pointer"] :not(input, textarea, select, [contenteditable]))));
 
-/* The paper palette, expressed as shadcn tokens. Light and dark keep the
-   values the UI has always used. */
+/* The paper palette, as shadcn tokens. */
 :root {
   /* The top bar: 45px on every screen, plus the status bar's inset on a phone. Layers that sit
      under it (the drawers, the Tasks rail and the chat beside Home on narrow screens) start here. */
@@ -175,10 +174,9 @@
   }
 }
 
-/* Motion: one ease-out curve, short durations (120–250 ms); everything is
-   switched off under prefers-reduced-motion (see the end of this file). */
+/* Motion: every entrance, exit and move below takes one of these durations (mirrored as MOTION_MS in
+   motion.ts). Everything is switched off under prefers-reduced-motion (see the end of this file). */
 :root {
-  /* The shared durations: every entrance, exit and move below is one of these. */
   --motion-quick: 150ms; /* something closing */
   --motion-enter: 180ms; /* something appearing: a card, a panel, a placeholder */
   --motion-rise: 260ms; /* a new message bubble or reply block rising in (slower, so it reads) */
@@ -285,10 +283,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   /* Eyebrow: the small mono caps used for section labels. */
   .eyebrow { @apply m-0 text-[10.5px] font-medium uppercase leading-relaxed tracking-[0.08em] text-muted-foreground; }
 
-  /* "Working" sweeps a soft highlight, like the old slide-to-unlock. */
-  /* A bright glint sweeping across dim text, like the old slide-to-unlock:
-     the band is about a third of the word wide, with soft edges. */
-  /* A running Trace line (components/ui/trace.tsx) shimmers its title the same way. */
+  /* "Working": a bright glint sweeping across dim text, like the old slide-to-unlock. The band is about
+     a third of the word wide, with soft edges. A running Trace line (components/ui/trace.tsx) shimmers
+     its title the same way. */
   .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
     @apply animate-shimmer bg-clip-text text-transparent;
     background-image: linear-gradient(100deg, var(--shimmer-base) 0%, var(--shimmer-base) 43%, var(--shimmer-glint) 50%, var(--shimmer-base) 57%, var(--shimmer-base) 100%);
@@ -342,11 +339,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .tok-del { color: var(--tok-del); }
   .markdown code { @apply font-mono text-[0.86em]; }
   .markdown :not(pre) > code { @apply rounded-[5px] bg-foreground/[0.07] px-[0.35em] py-[0.1em] ring-1 ring-foreground/[0.06] ring-inset; }
-  /* Inside your own bubble the chip darkens against the bubble (it was the bubble's own colour). */
+  /* Inside your own bubble the chip darkens against the bubble. */
   .message.user .markdown :not(pre) > code { @apply bg-foreground/[0.08]; }
-  /* Tables: hairline grid, left-aligned header on a tint; a cell never breaks a
-     word mid-way (the table scrolls sideways instead). */
-  /* A table sits in a rounded frame (lines inside it only), like a card, not a grid of hard boxes. */
+  /* Tables: a rounded frame like a card, hairlines inside it only, a left-aligned header on a tint; a
+     cell never breaks a word mid-way (the table scrolls sideways instead). */
   .markdown table { @apply my-4 block w-fit max-w-full overflow-x-auto rounded-xl border border-separate border-spacing-0 bg-card/50 text-[0.9em] leading-normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
   .markdown td, .markdown th { @apply border-0 border-r border-b px-3 py-1.5 text-left align-top; overflow-wrap: normal; }
   .markdown tr > :last-child { @apply border-r-0; }
@@ -358,7 +354,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown li { @apply my-1; }
   .markdown li > ul, .markdown li > ol { @apply my-1; }
   .markdown li::marker { @apply text-muted-foreground; }
-  /* Headings scaled for a chat column; h3–h6 had no size and read as body text. */
+  /* Headings scaled for a chat column. */
   .markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 { @apply mt-6 mb-2 font-serif leading-snug text-foreground; }
   .markdown h1 { @apply text-[24px] font-normal; }
   .markdown h2 { @apply text-[20px] font-normal; }
@@ -452,7 +448,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @supports (animation-timeline: scroll()) {
   .markdown pre, .markdown table { animation: md-edge linear both; animation-timeline: scroll(self inline); animation-range: calc(100% - 2.5rem) 100%; }
   .markdown pre { mask-image: linear-gradient(to left, rgb(0 0 0 / var(--md-edge)), #000 2.5rem); }
-  /* The table's frame (#873) stays whole: the fade is drawn inside its border, the border ring kept opaque. */
+  /* The table's frame stays whole: the fade is drawn inside its border, the border ring kept opaque. */
   .markdown table {
     mask-image: linear-gradient(to left, rgb(0 0 0 / var(--md-edge)), #000 2.5rem), linear-gradient(#000 0 0), linear-gradient(#000 0 0);
     mask-clip: padding-box, padding-box, border-box; mask-origin: padding-box, padding-box, border-box; mask-composite: add, exclude, add;
@@ -469,7 +465,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @keyframes motion-pop-out { to { opacity: 0; transform: scale(0.8); } }
 @keyframes motion-from-right { from { opacity: 0; transform: translateX(16px); } }
 @keyframes motion-from-left { from { opacity: 0; transform: translateX(-16px); } }
-/* Snappy highlight in, gentle fade out — scoped to active flash only so theme switches never ghost. */
+/* A quick highlight in, a gentle fade out. Scoped to an active flash only, so theme switches never ghost. */
 .flash-message { animation: flash-message 1600ms var(--ease-soft) both; }
 @keyframes flash-message {
   0% { background-color: transparent; outline: 8px solid transparent; }
@@ -498,10 +494,9 @@ html[data-intro] .intro-wait { opacity: 0; }
 /* A name that comes with its view's chunk (the Study's tabs): a name's rise, on the same terms as content. */
 .intro-title { --intro-y: 4px; animation: intro-rise var(--intro-title) var(--ease-enter) var(--intro-delay, 0ms) backwards; }
 
-/* The theme switch (switchTheme in theme.ts) is one surface changing: while it is in flight no element runs
-   its own colour transition (each would trail the page by its ~120 ms, and the crossfade's new picture
-   would catch it half-way). Where the browser has view transitions the old and new page crossfade
-   (`data-theme-switch="fade"`, set only for this switch, so no other view transition is touched). */
+/* While a theme switch is in flight (switchTheme in theme.ts) no element runs its own colour transition:
+   the crossfade's new picture would catch it half-way. `data-theme-switch="fade"` is set only for this
+   switch, so no other view transition is touched. */
 html[data-theme-switch], html[data-theme-switch] *, html[data-theme-switch] *::before, html[data-theme-switch] *::after { transition: none !important; }
 html[data-theme-switch="fade"]::view-transition-group(root),
 html[data-theme-switch="fade"]::view-transition-old(root),
@@ -536,8 +531,8 @@ html[data-theme-switch="fade"]::view-transition-new(theme-toggle) { animation: n
   }
 }
 
-/* Everything clickable says so (Tailwind v4 buttons default to the arrow). */
-/* Not while the Tasks rail is being dragged: its col-resize cursor must win over a button under the pointer. */
+/* Everything clickable says so (Tailwind v4 buttons default to the arrow). Not while the Tasks rail is
+   being dragged: its col-resize cursor must win over a button under the pointer. */
 body:not(.rail-resizing) button:not(:disabled),
 body:not(.rail-resizing) [role="button"]:not([aria-disabled="true"]),
 body:not(.rail-resizing) [role="tab"]:not([disabled]) { cursor: pointer; }
@@ -556,8 +551,8 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
    nothing around it moves; nothing left on after (no will-change). Never on a disabled control, nor
    on a container while a control of its own inside it is the one held. Never on an element that holds
    a position: fixed overlay (a scaled ancestor would trap it, also while it scales back). Reduced motion: nothing
-   scales: what would have scaled dims a little instead, at once (iOS draws no tap box any more, so
-   a tap still shows), and the row tint stays. The element needs `scale` in its transition list. */
+   scales: what would have scaled dims a little instead, at once (iOS's own tap box is off, so a tap
+   still shows), and the row tint stays. The element needs `scale` in its transition list. */
 :root {
   --press-scale: 0.97;
   --press-scale-icon: 0.94;

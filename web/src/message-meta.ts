@@ -20,7 +20,7 @@ const formatters = new Map<string, Intl.DateTimeFormat>();
 /**
  * One Intl formatter per shape and locale. `toLocaleTimeString` /
  * `toLocaleString` with these options format exactly the same, but build a
- * new formatter on every call: a long history's meta lines paid for that.
+ * new formatter on every call, which a long history's meta lines would pay for.
  *
  * A formatter keeps the time zone it was made in, while the day dividers
  * read the live local clock: at most once a minute the system time zone is
@@ -96,15 +96,18 @@ export function dayLabel(timestamp: number, now = Date.now(), locale: string = a
   return formatDate(date, { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }, locale);
 }
 
-/** A scroller row's time: `late` rows (pending / live, always rendered after the history) never date earlier than the row before them. */
-/** `empty`: a row that shows nothing (a silence with no tool rows): it announces no day of its own. It takes the day of the row before it, or, first, of the shown row after it. */
+/**
+ * A scroller row's time. `late` rows (pending / live, always rendered after the history) never date
+ * earlier than the row before them. `empty`: a row that shows nothing (a silence with no tool rows)
+ * announces no day of its own; it takes the day of the row before it, or, first, of the shown row after it.
+ */
 export interface DayStamp { at?: number; late?: boolean; empty?: boolean }
 
 /**
  * Day labels for the chat's rows, placed so no row ever changes at its top
  * (rows may only grow at their ends; see chat-rows.ts):
  * `first` names the first row's day and sits above the rows (outside them);
- * `after[i]` is the divider at the END of row i, naming the day row i+1 starts.
+ * `after[i]` is the divider at the end of row i, naming the day row i+1 starts.
  * A row without a time takes the next timed row's day (else `now`). A late
  * row (an old interrupted request is kept, and shown, after newer history)
  * is moved up to the previous row's day instead of announcing an earlier one,

@@ -80,7 +80,6 @@ export function wanders(character: Wanderer, conditions: Conditions, options: { 
  */
 export function startWander(wander: HomeWander, at: string, now: number, random: Random, options: { first?: boolean; allowed?: Allowed } = {}): WanderState {
   const allowed = options.allowed ?? (() => true);
-  // Its own spot too only if allowed (someone else may be standing there); none allowed: its own spot, as without wander.
   const spot = options.first ? pickNext(wander.spots, undefined, random, (to) => allowed(at, to)) ?? at : at;
   return { spot, leaveAt: now + stayFor(wander.every, random) };
 }
@@ -108,8 +107,8 @@ export interface Placing {
  * Where a character goes now. The first rule that holds wins (and drops the
  * wander: it goes there at once); otherwise it wanders if it may, else it
  * stands at its own spot. `at` is the spot it is at or heading to now
- * (undefined: it is new on the page, so `first`). `hold`: a wander under
- * way stays as it is (rules still win).
+ * (undefined: it is new on the page, so `first`). `hold` (the page is
+ * hidden): a wander under way stays as it is, however late (rules still win).
  */
 export function placeCharacter(character: Wanderer, conditions: Conditions, previous: WanderState | null, now: number, random: Random,
   options: { tomo: boolean; reduced: boolean; at?: string; allowed?: Allowed; travel?: Travel; hold?: boolean }): Placing {
@@ -117,7 +116,6 @@ export function placeCharacter(character: Wanderer, conditions: Conditions, prev
   if (rule) return { spot: rule.spot, by: "rule", wander: null };
   if (!character.wander || !wanders(character, conditions, options)) return { spot: character.spot, by: "spot", wander: null };
   const state = previous ?? startWander(character.wander, options.at ?? character.spot, now, random, { first: options.at === undefined, allowed: options.allowed });
-  // `hold` (the page is hidden): a wander under way does not move on, however late it is.
   const next = options.hold && previous ? previous : stepWander(state, character.wander, now, random, { allowed: options.allowed, travel: options.travel });
   return { spot: next.spot, by: "wander", wander: next };
 }

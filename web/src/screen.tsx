@@ -76,9 +76,7 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
 
   useEffect(() => { try { localStorage.setItem("tomo-screen-fps", String(rate)); } catch { /* Optional. */ } }, [rate]);
   useEffect(() => { root.current?.focus(); }, []);
-  // Keep the window inside the viewport when the browser window shrinks.
   useEffect(() => {
-    // Mid-drag, the drag re-clamps its own place (so what is shown and what is let go stay the same).
     const onResize = () => { if (dragging.current) dragging.current(); else setGeometry((old) => clampGeometry(old, viewport())); };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);

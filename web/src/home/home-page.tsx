@@ -31,11 +31,10 @@ type RoomModule = typeof import("./room-view.js");
 const loadRoom = chunk(() => import("./room-view.js"));
 /** While the page shows in a visible tab, /home is read at least this often. */
 export const HOME_READ_EVERY_MS = 60_000;
-/** A read of /home is due: the tab is visible and the last read, for any reason, is a minute old. */
 export function homeReadDue(lastRead: number, now: number, hidden: boolean): boolean { return !hidden && now - lastRead >= HOME_READ_EVERY_MS; }
 type Loaded = { state: "loading" } | { state: "ready"; home: WebHome } | { state: "error"; code: string };
 
-/** Keeps `now` fresh enough for the caption: every second while a cron flash runs, else every 15 s. */
+/** `now`, fresh enough for the caption (and a cron flash). */
 function useNow(fast: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -58,7 +57,6 @@ export function HomePage({ events, bootstrap, refresh, inert, side }: {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [fetched, setFetched] = useState<LocalHomeStatus>();
   const [local, setLocal] = useState(0);
-  /** When /home was last read, for whatever reason. */
   const lastRead = useRef(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -72,9 +70,9 @@ export function HomePage({ events, bootstrap, refresh, inert, side }: {
     });
     return () => controller.abort();
   }, [events.revision, local]);
-  // The daemon takes a recent read of /home as "someone is looking": while
-  // this page shows in a visible tab, it is read at least once a minute
-  // (counting the reads it makes anyway, on open, on `home` and on reconnect).
+  // The daemon takes a recent read of /home as "someone is looking"
+  // (src/home/AGENTS.md, Presence). Every read counts, also those on open, on
+  // `home` and on reconnect.
   useEffect(() => {
     const check = () => { if (homeReadDue(lastRead.current, Date.now(), document.hidden)) setLocal((n) => n + 1); };
     const timer = setInterval(check, 5_000);
@@ -87,7 +85,6 @@ export function HomePage({ events, bootstrap, refresh, inert, side }: {
   const now = Math.max(useNow(!!status && cronFlashing(status, Date.now())), status?.at ?? 0);
   const caption = status ? homeCaption(status, now) : loaded.state === "error" ? i18n.t("home:unknownStatus", { agent }) : "…";
 
-  // three.js arrives in its own chunk, only now.
   const [room, setRoom] = useState<RoomModule | null>(null);
   const [failure, setFailure] = useState<RoomFailure | "chunk" | null>(null);
   const [attempt, setAttempt] = useState(0);

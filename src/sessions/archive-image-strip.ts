@@ -86,20 +86,16 @@ export interface LineStripResult {
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
-function isObj(v: unknown): v is Record<string, Json> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
 /** Walk a parsed line and blank every image payload in place. */
 function stripValue(v: Json, acc: { images: number; removedChars: number }): void {
   if (Array.isArray(v)) {
     for (const x of v) stripValue(x, acc);
     return;
   }
-  if (!isObj(v)) return;
+  if (!isRecord(v)) return;
   if (v.type === "image") {
     const source = v.source;
-    if (isObj(source) && source.type === "base64" && typeof source.data === "string" && source.data.length > 0) {
+    if (isRecord(source) && source.type === "base64" && typeof source.data === "string" && source.data.length > 0) {
       acc.images++;
       acc.removedChars += source.data.length;
       source.tomo_original_length = source.data.length;
@@ -107,7 +103,7 @@ function stripValue(v: Json, acc: { images: number; removedChars: number }): voi
       source.tomo_stripped = true;
     }
     const file = v.file;
-    if (isObj(file) && typeof file.base64 === "string" && file.base64.length > 0) {
+    if (isRecord(file) && typeof file.base64 === "string" && file.base64.length > 0) {
       acc.images++;
       acc.removedChars += file.base64.length;
       file.tomo_original_length = file.base64.length;
@@ -405,7 +401,7 @@ async function readState(path: string | undefined): Promise<CleanState> {
   if (!path) return empty;
   try {
     const parsed = JSON.parse(await readFile(path, "utf-8")) as Partial<CleanState>;
-    if (parsed?.version === 1 && isObj(parsed.clean)) return { version: 1, clean: parsed.clean };
+    if (parsed?.version === 1 && isRecord(parsed.clean)) return { version: 1, clean: parsed.clean };
   } catch { /* missing or unreadable: scan everything, which is only slower */ }
   return empty;
 }

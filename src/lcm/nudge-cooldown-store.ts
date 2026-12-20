@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
+import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 
 /**
@@ -28,10 +29,7 @@ interface NudgeCooldownFile {
 const FILE_VERSION = 1;
 
 function isCooldownFile(raw: unknown): raw is NudgeCooldownFile {
-  if (typeof raw !== "object" || raw === null) return false;
-  const { version, nudged } = raw as Partial<NudgeCooldownFile>;
-  return version === FILE_VERSION
-    && typeof nudged === "object" && nudged !== null && !Array.isArray(nudged);
+  return isRecord(raw) && raw.version === FILE_VERSION && isRecord(raw.nudged);
 }
 
 /** Is this timestamp usable as a cooldown start at `now`? */

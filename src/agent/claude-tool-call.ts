@@ -10,6 +10,7 @@
  * the guards that still read the raw payload cannot disagree.
  */
 import type { GateDecision, ToolCall, ToolCallKind, ToolCaller, ToolGate } from "../runtime/tool-gate.js";
+import { parseMcpToolName } from "../mcp/names.js";
 import { FILE_WRITE_TOOLS, filePathOf } from "./permission-paths.js";
 import { agentRunsInBackground, ALWAYS_BACKGROUND_TOOLS, SUBAGENT_TOOLS } from "./spawn-gate.js";
 
@@ -23,13 +24,6 @@ export interface ClaudeHookCallInput {
   agent_type?: unknown;
 }
 
-/**
- * `mcp__<server>__<tool>`: the server ends at the first `__`, the tool is the
- * rest. The same split as `mcpTitle` (tool-summary.ts) and
- * `mcpServerFromToolName` (mcp-auth-refresh.ts).
- */
-const MCP_TOOL_NAME = /^mcp__(.+?)__(.+)$/;
-
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 
 function kindOf(toolName: string, fields: Record<string, unknown>): ToolCallKind {
@@ -42,8 +36,8 @@ function kindOf(toolName: string, fields: Record<string, unknown>): ToolCallKind
     case "Grep": return { kind: "grep", path: str(fields.path), glob: str(fields.glob) };
     case "LS": return { kind: "list", path: str(fields.path) };
   }
-  const mcp = MCP_TOOL_NAME.exec(toolName);
-  return mcp ? { kind: "mcp", server: mcp[1]!, tool: mcp[2]! } : { kind: "other" };
+  const mcp = parseMcpToolName(toolName);
+  return mcp ? { kind: "mcp", ...mcp } : { kind: "other" };
 }
 
 /**

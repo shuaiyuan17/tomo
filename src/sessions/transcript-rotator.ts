@@ -1,7 +1,7 @@
 import { closeSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
-import { appendFileDurableSync, fsyncDirQuietly, fsyncFileSync, pathStillOnInode } from "../fs-utils.js";
+import { appendLinesSync, fsyncDirQuietly, fsyncFileSync, pathStillOnInode } from "../fs-utils.js";
 import {
   isRawJsonlLine, iterateJsonlBackwardsSync, parseJsonl, reportRawJsonlLines, serializeJsonlRecord, type RawJsonlLine,
 } from "../jsonl.js";
@@ -181,7 +181,7 @@ export class TranscriptRotator {
       }
       const fresh = lastArchived ? msgs.filter((m) => isAfterMessage(m, lastArchived)) : msgs;
       if (fresh.length === 0) continue;
-      appendFileDurableSync(archivePath, fresh.map((m) => JSON.stringify(m)).join("\n") + "\n");
+      appendLinesSync(archivePath, fresh.map((m) => JSON.stringify(m)).join("\n") + "\n", { durable: true });
     }
 
     // A unique temp name per pass, so two rotators never share one (pid +

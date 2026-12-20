@@ -5,7 +5,7 @@ import {
 import { dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { getSdkSessionPath } from "../sessions/index.js";
-import { appendFileDurableSync, FileReplacedError, pathStillOnInode, refuseIfReplaced, writeFileAtomicSync, isEnoent } from "../fs-utils.js";
+import { appendLinesSync, FileReplacedError, pathStillOnInode, refuseIfReplaced, writeFileAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
@@ -853,5 +853,5 @@ function archiveEvents(
   // With nothing new to write it still syncs: the lines found there may be from a try whose sync failed.
   // On disk before the rewrite drops them from the session (a power loss must not take both).
   // Under the archive lock: the image strip swaps this file by rename.
-  withArchiveLockSync(transcriptPath, () => appendFileDurableSync(transcriptPath, archiveLines.map((line) => `${line}\n`).join("")));
+  withArchiveLockSync(transcriptPath, () => appendLinesSync(transcriptPath, archiveLines.map((line) => `${line}\n`).join(""), { durable: true }));
 }

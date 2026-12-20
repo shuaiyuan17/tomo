@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { dirname } from "node:path";
-import { appendFileDurableSync, FileReplacedError, refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
+import { appendLinesSync, FileReplacedError, refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
 import { getSdkSessionPath } from "../sessions/index.js";
 import { appendCompactTrigger } from "./compact.js";
 import { log } from "../logger.js";
@@ -271,6 +271,6 @@ function archiveOriginals(archivePath: string, snapshotText: string, sessionId: 
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   // Under the archive lock: the image strip swaps this file by rename.
   withArchiveLockSync(archivePath, () => {
-    appendFileDurableSync(archivePath, `# pre-prune snapshot of ${sessionId} at ${new Date().toISOString()}\n${snapshotText}`);
+    appendLinesSync(archivePath, `# pre-prune snapshot of ${sessionId} at ${new Date().toISOString()}\n${snapshotText}`, { durable: true });
   });
 }

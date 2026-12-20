@@ -21,18 +21,15 @@ import {
   serviceLookupOf,
 } from "./helpers/fake-imsg.js";
 
-// ImsgChannel tests, split by concern (fakes in tests/helpers/fake-imsg.ts).
-// Inbound rows from the watch stream: mapping to IncomingMessage, reply
-// context, echo/replay dedupe, tapbacks, at-least-once cursor ordering, FIFO
-// processing, shutdown quiesce, admission, satellite detection, and what the
-// credential broker reads off a row.
+// ImsgChannel inbound rows from the watch stream: mapping to IncomingMessage,
+// reply context, echo/replay dedupe, tapbacks, at-least-once cursor ordering,
+// FIFO processing, shutdown quiesce, admission, satellite detection, and what
+// the credential broker reads off a row (fakes in tests/helpers/fake-imsg.ts).
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-// --- Inbound mapping ---------------------------------------------------------
 
 describe("imsg inbound message mapping", () => {
   it("maps a DM to an IncomingMessage with the chat.db chat_guid as chatId", async () => {
@@ -149,10 +146,10 @@ describe("imsg inbound message mapping", () => {
 
   it("attaches NO reply context when thread_originator_guid is absent (reply_to_guid alone is not a reply)", async () => {
     // chat.db populates message.reply_to_guid on virtually every row (it
-    // points at the preceding message — usually our own last outbound), and
-    // imsg resolves reply_to_text from it. Keying reply context on it tagged
-    // every plain inbound send as [replying to: "<our latest message>"].
-    // Only thread_originator_guid marks a genuine long-press → Reply.
+    // points at the preceding message, usually our own last outbound), and
+    // imsg resolves reply_to_text from it: keyed on it, every plain inbound
+    // send would read as [replying to: "<our latest message>"]. Only
+    // thread_originator_guid marks a genuine long-press → Reply.
     const { channel, children, handler } = await startChannel();
 
     children[0].notifyMessage(inboundMessage({
@@ -255,8 +252,6 @@ describe("imsg inbound message mapping", () => {
   });
 });
 
-// --- Echo + dedupe -----------------------------------------------------------
-
 describe("imsg echo and replay dedupe", () => {
   it("never dispatches is_from_me rows but records them for substring targeting", async () => {
     const { channel, children, handler } = await startChannel();
@@ -293,8 +288,6 @@ describe("imsg echo and replay dedupe", () => {
 
 });
 
-// --- Inbound tapbacks ---------------------------------------------------------
-
 describe("imsg inbound tapbacks", () => {
   it("surfaces another sender's tapback add with the original excerpt", async () => {
     const { channel, children, handler } = await startChannel();
@@ -311,8 +304,6 @@ describe("imsg inbound tapbacks", () => {
     }));
     await waitFor(() => expect(handler).toHaveBeenCalledTimes(2));
 
-    // Reaction rows dispatch synchronously while regular rows await
-    // attachment loading, so select by id rather than call order.
     const reaction = handler.mock.calls.map((c) => c[0]).find((m) => m.id === "react-1");
     expect(reaction?.text).toBe('[reacting to: "pizza tonight?"] [tapback: love]');
     expect(reaction?.isMentioned).toBe(false);
@@ -336,8 +327,6 @@ describe("imsg inbound tapbacks", () => {
   });
 });
 
-// --- recentMessages addressing ---------------------------------------------------
-
 describe("imsg recent-message cache addressing", () => {
   it("resolves a bare DM handle to its chat-GUID ring, but never a group", async () => {
     const { channel, children } = await startChannel();
@@ -356,10 +345,6 @@ describe("imsg recent-message cache addressing", () => {
     await channel.stop();
   });
 });
-
-// --- Session-key passthrough (Codex adjudication: no normalization) --------------
-
-// --- The service a row arrived on (chat.db message.service) ---------------------
 
 describe("imsg message service", () => {
   it.each([
@@ -455,8 +440,6 @@ describe("imsg message service", () => {
     });
   });
 });
-
-// --- At-least-once cursor / GUID ordering (Codex HIGH #1) ------------------------
 
 describe("imsg at-least-once persist ordering", () => {
   it("advances the cursor and records the GUID only AFTER a successful dispatch", async () => {
@@ -673,7 +656,6 @@ describe("imsg at-least-once persist ordering", () => {
       await channel.start();
       const seen: string[] = [];
       channel.onMessage(async (m) => { seen.push(m.id); return true; });
-      // A slash-command handler that throws.
       channel.onCommand(async (command) => { if (command === "model") throw new Error("cmd boom"); });
 
       children[0].notifyMessage(inboundMessage({ id: 400, guid: "good-1", text: "hi" }));
@@ -808,8 +790,6 @@ describe("imsg at-least-once persist ordering", () => {
   });
 });
 
-// --- FIFO watch serialization (Codex MED #3) ------------------------------------
-
 describe("imsg watch FIFO serialization", () => {
   it("processes watch rows strictly in order even when an earlier row blocks", async () => {
     const { channel, children } = makeChannel();
@@ -839,15 +819,13 @@ describe("imsg watch FIFO serialization", () => {
   });
 });
 
-// --- Shutdown: rows already inside processWatchRow (round-6 #1) --------------
-//
 // The entry guard in `handleWatchMessage` only refuses rows that have not
-// STARTED. A row that is already parsing — attachment load can park it for
-// seconds — is past that guard, and killing the channel under it used to lose
-// it in both directions at once: never dispatched (the generation bump made it
-// stale), and never replayed (nothing said it had failed). The phase split
-// exists for exactly this row: `closeIngestion()` shuts the door, `quiesce()`
-// holds shutdown open until the row lands, `teardown()` runs afterwards.
+// STARTED. A row that is already parsing (attachment load can park it for
+// seconds) is past that guard, and killing the channel under it would lose it
+// both ways at once: never dispatched (the generation bump makes it stale),
+// and never replayed (nothing says it failed). The phase split exists for
+// exactly this row: `closeIngestion()` shuts the door, `quiesce()` holds
+// shutdown open until the row lands, `teardown()` runs afterwards.
 
 describe("imsg shutdown quiesces rows that are mid-parse", () => {
   it("lets a row parked in attachment loading finish into the agent, then advances its cursor", async () => {
@@ -914,8 +892,8 @@ describe("imsg shutdown quiesces rows that are mid-parse", () => {
       await channel.start();
 
       // The agent answers `false` only past its shutdown drain: nothing
-      // downstream is holding the message. A refusal is not a delivery, and
-      // reading it as one is what acknowledged a message into oblivion.
+      // downstream is holding the message. A refusal is not a delivery: read
+      // as one, it would acknowledge a message nobody holds.
       let refuse = true;
       const handler = vi.fn(async () => !refuse);
       channel.onMessage(handler);

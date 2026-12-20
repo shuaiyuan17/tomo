@@ -47,7 +47,7 @@ describe("buildInitConfig: tomo init writes `owner`, never `identities`", () => 
     });
     expect(config.owner).toEqual(owner);
     expect(config).not.toHaveProperty("identities");
-    // Allowlists only list groups now; init writes none.
+    // Allowlists only list groups; init writes none.
     const ch = config.channels as Record<string, Record<string, unknown>>;
     for (const entry of Object.values(ch)) expect(entry).not.toHaveProperty("allowlist");
     expect(Boolean(ch.telegram)).toBe(channels.includes("telegram"));
@@ -329,7 +329,7 @@ describe("tomo init --force merges onto the existing config", () => {
   const EXISTING = {
     auth: { method: "api-key", apiKey: "sk-test-existing" },
     sessionModelOverrides: { "dm:alex": "claude-opus-5-5[1m]" },
-    // A key Tomo no longer reads (the removed LiteLLM gateway) is carried over like any other.
+    // A key Tomo does not read (a retired LiteLLM gateway's) is carried over like any other.
     litellm: { baseUrl: "http://localhost:4000" },
     web: { port: 9999 },
     groupSecret: "tomo-existing",

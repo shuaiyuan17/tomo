@@ -7,10 +7,8 @@ const require = createRequire(import.meta.url);
 import type { RuntimeSession } from "../src/runtime/session.js";
 import type { ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
 
-// ---------------------------------------------------------------------------
-// Module mocks — a controllable LiveSession double so the manager's lifecycle
-// and retry policy can be tested without the SDK.
-// ---------------------------------------------------------------------------
+// A controllable LiveSession double, so the manager's lifecycle and retry
+// policy are tested without the SDK.
 
 interface FakeSession {
   key: string;
@@ -82,7 +80,8 @@ const { mockState } = vi.hoisted(() => ({
 
 vi.mock("../src/agent/live-session.js", () => {
   class FakeLiveSession implements FakeSession {
-    // RuntimeSession's capability groups, as the real LiveSession: its own methods.
+    // RuntimeSession's capability groups. `tasks` is the session itself, as on
+    // the real LiveSession; `tooling` is a QueryTooling there, its own methods here.
     get tasks() { return this; }
     get tooling() { return this; }
     key: string;
@@ -196,8 +195,8 @@ vi.mock("../src/agent/sdk-options.js", () => ({
   },
 }));
 
-// A private SDK sessions dir per run (a shared /tmp/sdk-sessions collided
-// across parallel runs and leaked compact triggers between them).
+// A private SDK sessions dir per run: a shared one would collide across
+// parallel runs and leak compact triggers between them.
 vi.mock("../src/config.js", async () => {
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -832,9 +831,9 @@ describe("LiveSessionManager session lifecycle", () => {
     expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["docs"]));
   });
 
-  // Issue #299 defect 2: after `/mcp login`, the server is already in the
-  // session's mounted set, so the hot-mount used to be skipped outright and
-  // the session kept the expired Bearer token until a daemon restart.
+  // After `/mcp login` the server is already in the session's mounted set: a
+  // skipped hot-mount would leave the session on the expired Bearer token
+  // until a daemon restart.
   it("re-mounts an already-mounted server when its OAuth header changed", async () => {
     const docs = {
       type: "http" as const,
@@ -849,11 +848,10 @@ describe("LiveSessionManager session lifecycle", () => {
 
     await manager.mcp.hotMountExternalMcpServer("docs", refreshed);
 
-    // Codex review, objection 2: ONE call, so there is no window in which an
-    // in-flight tool call finds the server missing. Verified against the CLI
-    // bundle (2.1.251): a name present in both maps whose config fingerprint
-    // changed goes on the reconcile's "will replace" list, and the
-    // fingerprint covers `headers`.
+    // ONE call, so there is no window in which an in-flight tool call finds
+    // the server missing. In the CLI bundle (2.1.251), a name present in both
+    // maps whose config fingerprint changed goes on the reconcile's "will
+    // replace" list, and the fingerprint covers `headers`.
     expect(mockState.mcpSetCalls).toHaveLength(1);
     expect(mockState.mcpSetCalls[0].servers).toMatchObject({ docs: refreshed });
     expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["docs"]));
@@ -879,13 +877,12 @@ describe("LiveSessionManager session lifecycle", () => {
       headers: { Authorization: "Bearer refreshed" },
     });
 
-    // The invariant the outage window would have broken.
+    // A map without it, even for a moment, fails an in-flight tool call.
     for (const call of mockState.mcpSetCalls) {
       expect(call.servers).toHaveProperty("docs");
     }
   });
 
-  // Codex review, objection 4.
   it("refuses new hot-mounts once shutdown has started", async () => {
     const manager = new LiveSessionManager(makeDeps());
     await manager.getOrCreateLiveSession("telegram:1");
@@ -1471,9 +1468,9 @@ describe("LiveSessionManager memory change notes", () => {
     expect(manager.promptNotes.take("dm:owner")?.prefix).toContain("read the current version");
   });
 
-  // A prompt-stale session takes no note (it is about to be replaced). The DM
-  // is no longer marked stale by an identity change, so its notes are not
-  // held behind a retirement that waits on background work.
+  // A prompt-stale session takes no note (it is about to be replaced). An
+  // identity change does not mark the DM stale, so its notes are not held
+  // behind a retirement that waits on background work.
   it("keeps telling the DM about memory changes after an identity change, background work running", async () => {
     let identity = "identity-v1";
     const { manager, set } = setup(mem("- a"), { identity: () => identity });
@@ -1761,10 +1758,10 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   it("retries once when the SDK reports the missing conversation as an error result", async () => {
-    // Current SDKs don't throw on a failed resume: they yield an
-    // error_during_execution result with turns 0 and put the reason in
-    // `errors`, while the message is our generic execution-error text. A group
-    // whose stored session had been archived failed every turn this way.
+    // The SDK does not throw on a failed resume: it yields an
+    // error_during_execution result with turns 0 and puts the reason in
+    // `errors`, while the message is our generic execution-error text. Without
+    // this retry, a group whose stored session was archived fails every turn.
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);
     let calls = 0;
@@ -1832,17 +1829,14 @@ describe("LiveSessionManager.runWithRetry", () => {
   /**
    * Delivery is IRREVERSIBLE, so the retry policy has to know about it.
    *
-   * A recoverable session error re-runs the whole prompt. That was free while
-   * delivery happened at end of turn — nothing had left the machine, so the
-   * re-run produced the one message the owner ever saw. With per-block
-   * delivery a turn can die AFTER putting text on his phone, and the re-run
-   * regenerates that text. Asked the same question twice, the model says the
-   * same thing twice.
+   * A recoverable session error re-runs the whole prompt. With per-block
+   * delivery a turn can die AFTER putting text on the owner's phone, and the
+   * re-run regenerates that text: asked the same question twice, the model
+   * says the same thing twice.
    *
-   * Skipping the first N blocks of the retry by index was rejected: the retry
-   * is a fresh sampling, not a replay, so index is not identity. Refusing to
-   * retry cannot double-send by construction, which is the property that
-   * matters here.
+   * Skipping the retry's first N blocks by index would not do: the retry is a
+   * fresh sampling, not a replay, so index is not identity. Refusing to retry
+   * cannot double-send by construction, which is the property that matters.
    */
   it("refuses to retry once a block has shipped, so the owner receives it exactly once", async () => {
     const deps = makeDeps();
@@ -1871,17 +1865,16 @@ describe("LiveSessionManager.runWithRetry", () => {
     // THE assertion: the owner has exactly one copy of A. Without the guard
     // this reads ["A", "A"].
     expect(received).toEqual(["A"]);
-    // Because there was no second attempt...
     expect(attempts).toBe(1);
-    // ...and the failure is surfaced instead. He already has A, and an error
-    // note beats a duplicate he cannot tell apart from the original.
+    // The failure is surfaced instead: he already has A, and an error note
+    // beats a duplicate he cannot tell apart from the original.
     expect(outcome).toBe("rejected: process exited");
   });
 
   it("still retries a recoverable error that happens before anything shipped", async () => {
     // The overwhelmingly common case: the child dies while starting or
-    // resuming, before any content block exists. Refusing to retry there would
-    // be a regression, so the guard must be about DELIVERY, not about failure.
+    // resuming, before any content block exists. The guard is about DELIVERY,
+    // not about failure, so this one still retries.
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);
     const received: string[] = [];
@@ -2149,9 +2142,8 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   describe("query timeouts keep the conversation (s58 2026-11-28, s62 2026-11-29)", () => {
-    // A registry with one link per key, so unlinking it (clear, or the
-    // retire the timeout path used to call) really drops it and the next
-    // session really starts without it, as in the store.
+    // A registry with one link per key, so an unlink really drops it and the
+    // next session really starts without it, as in the store.
     function linkedDeps() {
       const links = new Map<string, string>([["task:s1", "sdk-1"]]);
       const unlinked: string[] = [];
@@ -2273,12 +2265,11 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   it("refuses a turn admitted after stop(), instead of building a session and running it", async () => {
-    // This test used to assert `NO_REPLY` and one constructed session, which
-    // LOOKED like refusal but wasn't: the mock's `send` threw "Session is
-    // closed", so the NO_REPLY came from the shutdown CONVERSION, not from the
-    // manager declining the work. A real newly-constructed LiveSession has a
-    // live SDK child and would have run the turn to completion while the
-    // daemon was trying to exit. Admission is what has to close.
+    // NO_REPLY alone does not prove a refusal: a send that throws "Session is
+    // closed" gets the same answer from the shutdown CONVERSION. A real
+    // newly-constructed LiveSession has a live SDK child and would run the
+    // turn to completion while the daemon exits, so admission is what has to
+    // close: the reply is SHUTDOWN_NOT_PROCESSED, and no session is built.
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);
     let ran = false;
@@ -2290,7 +2281,7 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(response).toBe(SHUTDOWN_NOT_PROCESSED);
     expect(ran).toBe(false);
     expect(deps.clearSdkSessionId).not.toHaveBeenCalled();
-    // Not "one session and no retry" — NO session. The turn never reached one.
+    // NO session: the turn never reached one.
     expect(mockState.instances).toHaveLength(0);
   });
 
@@ -2369,7 +2360,7 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   it("keeps draining turns that join the in-flight set after the first snapshot", async () => {
-    // Admission is closed, so a late arrival should now be unreachable — this
+    // Admission is closed, so a late arrival should be unreachable — this
     // is defence in depth, and it is injected directly for exactly that
     // reason: the drain must not depend on the set being COMPLETE at snapshot
     // time, so that a future path which finds a way in is still waited on
@@ -3752,7 +3743,7 @@ describe("LiveSessionManager: the runtime of a published session", () => {
     await manager.runWithRetry({ key: "dm:owner", prompt: "hi" });
     expect(mockState.instances).toHaveLength(2);
     for (const session of mockState.instances) expect(runtimeOf(manager).get(session)).toBe("claude");
-    // No runtime argument: the registry writes a Claude link exactly as it did.
+    // No runtime argument: setSdkSessionId gets the key and the id only, a plain Claude link.
     expect(vi.mocked(deps.setSdkSessionId).mock.calls.map(([key, id]) => [key, id])).toEqual([["telegram:1", "sdk-1"], ["dm:owner", "sdk-1"]]);
     expect(vi.mocked(deps.setSdkSessionId).mock.calls.every((call) => call.length <= 3)).toBe(true);
     await manager.stop();

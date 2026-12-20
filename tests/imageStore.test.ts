@@ -306,7 +306,7 @@ describe("unconverted-attachment note on the inline markers", () => {
     );
   });
 
-  // Without the third argument the shapes are unchanged: "pluralizes multiple
+  // Calls without the third argument are covered by "pluralizes multiple
   // stickers" in formatStickerMarker above.
 });
 

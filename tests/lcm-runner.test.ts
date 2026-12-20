@@ -5,19 +5,13 @@
  * (Cooldown persistence is rollup-cooldown.test.ts; the default store's
  * wiring is rollup-cooldown-wiring.test.ts.)
  *
- * LCM rollup nudge turns are silent by CONSTRUCTION.
- *
- * The rollup prompt ends with "After the rollup finishes, reply NO_REPLY so we
- * don't send a user-facing message for this housekeeping turn". Under #292's
- * end-of-turn delivery that was enough: the turn was joined into one response
- * and the trailing token suppressed all of it.
- *
- * With per-block delivery the token comes too late to stop an earlier
- * narration block ("Rolling up 2026-08-27…"), which is already on the owner's
- * phone. So the nudge sets `suppressDelivery` unconditionally rather than
- * trusting the model to say the right word — and, crucially, it does so for
- * DM sessions too. It used to pass `isGroupSessionKey(sessionKey)`, which is
- * exactly `false` for the owner's DM: the one session that leaked.
+ * LCM rollup nudge turns are silent by construction. The rollup prompt ends
+ * with "reply NO_REPLY", but each completed block ships as it closes, so the
+ * token comes too late to stop an earlier narration block ("Rolling up
+ * 2026-08-27…"), which is already on the owner's phone. So the nudge sets
+ * `suppressDelivery` unconditionally rather than trusting the model to say the
+ * right word, and for DM sessions too: a flag computed as
+ * `isGroupSessionKey(sessionKey)` is `false` for the owner's DM and leaks there.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,7 +131,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("rollup nudge delivery suppression", () => {
-  // "dm:owner" is the session that used to leak.
+  // "dm:owner" is the session a group-only suppression leaks in.
   it.each(["dm:owner", "telegram:-1001234567"])("suppresses delivery for the rollup turn of %s", async (sessionKey) => {
     const { runner, nudges } = runnerFor(sessionKey);
     await checkAll(runner);
@@ -214,8 +208,8 @@ describe("which period a tick nudges", () => {
     ];
     const { runner, nudges } = runnerFor("dm:owner");
     await checkAll(runner);
-    // Within the 6h cooldown the first is skipped, so the second is asked for
-    // at once on the next tick.
+    // The first period landed (no longer due) and its cooldown is armed, so the
+    // second is asked for at once on the next tick.
     vi.setSystemTime(new Date("2026-08-28T13:00:00"));
     await checkAll(runner);
 
@@ -376,7 +370,7 @@ describe("the memory step never costs the rollup (§4.2)", () => {
     const { runner, nudges, cooldowns } = runnerFor("dm:owner", { memory: { memoryDir: () => memDir } });
     await checkAll(runner);
     expect(nudges[0].text).toContain("No calls before 9.");
-    // The cooldown is untouched: a completed turn holds it as before.
+    // The cooldown holds: a completed turn arms it whether or not the rollup landed.
     expect(cooldowns.get("dm:owner:weekly:2026-W34", Date.now())).toBeDefined();
     cooldowns.clear("dm:owner:weekly:2026-W34");
     fixture.rollupLands = true;
@@ -460,7 +454,7 @@ describe("the memory step's run record (memory_runs) and the ledger origin", () 
     const { runner, runs, nudges, cooldowns } = runnerFor("dm:owner");
     await checkAll(runner);
     expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "ran", reason: "could not confirm the rollup landed" }]);
-    // Unchanged nudge behaviour: the cooldown holds, and the next ask still carries the step (no rollup-only retry).
+    // The nudge treats it as landed: the cooldown holds, and the next ask still carries the step (no rollup-only retry).
     expect(cooldowns.get("dm:owner:daily:2026-08-27", Date.now())).toBeDefined();
     fixture.dueThrowsFrom = 0;
     vi.setSystemTime(new Date("2026-08-28T19:00:00"));

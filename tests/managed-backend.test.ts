@@ -610,7 +610,7 @@ describe("ManagedBackend: review follow-ups", () => {
     api.afterList = (sid) => { api.afterList = undefined; api.emit(sid, { type: "session.status_idle", stop_reason: { type: "end_turn" } }); };
     api.script = (a, sess, sent) => {
       if (sent.type !== "user.message") return;
-      // A second, stale idle queued behind the first, before the echo is processed.
+      // The answer comes only after the stale idle has reached the stream.
       setTimeout(() => replyTurn(a, sess.id, sent, "the real answer"), 20);
     };
     const outcome = await h.backend.runTurn(r, { prompt: "new", bare: false });

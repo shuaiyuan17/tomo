@@ -14,28 +14,24 @@ import {
   waitFor,
 } from "./helpers/fake-imsg.js";
 
-// ImsgChannel tests, split by concern (fakes in tests/helpers/fake-imsg.ts).
-// Capability gating: how a closed gate is diagnosed, edit gating, and the
-// startup / on-demand capability re-probe.
+// ImsgChannel capability gating: how a closed gate is diagnosed, edit gating,
+// and the startup and on-demand capability re-probe (fakes in
+// tests/helpers/fake-imsg.ts).
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-// --- Capability gate diagnosis ---------------------------------------------
-//
-// A closed gate must say WHAT it read and WHAT it saw, because a key's
-// absence from the probe output is otherwise indistinguishable from "probed
-// and refused" — the exact misreading that once had both humans and agents
-// concluding "the bridge lacks stickerSend" from a 0.12.x bridge that was
-// simply never going to mention it. Provenance the verdicts encode (verified
-// against imsg v0.13.4 source): rpc_methods is a static list compiled into
-// the CLI (kSupportedRPCMethods); selectors come from the dylib actually
-// running inside Messages.app, and 0.13+ dylibs emit every key they know as
-// explicit true/false — so ABSENT means "running dylib predates the
-// feature" (heals via a real relaunch) while FALSE means "the bridge asked
-// the OS and the surface is gone" (nothing heals it).
+// A closed gate must say WHAT it read and WHAT it saw: a key's absence from
+// the probe output otherwise reads as "probed and refused" (a 0.12.x bridge
+// never mentions stickerSend at all). Provenance the verdicts encode (imsg
+// v0.13.4 source): rpc_methods is a static list compiled into the CLI
+// (kSupportedRPCMethods); selectors come from the dylib actually running
+// inside Messages.app, and 0.13+ dylibs emit every key they know as explicit
+// true/false. So ABSENT means "running dylib predates the feature" (a real
+// relaunch heals it) and FALSE means "the bridge asked the OS and the surface
+// is gone" (nothing heals it).
 
 describe("imsg capability gate diagnosis", () => {
   const stickerFile = async (fn: (stickerPath: string) => Promise<void>) => {
@@ -138,8 +134,8 @@ describe("imsg capability gate diagnosis", () => {
   });
 
   it("logs the edit gate's reads (selectors probed FALSE on macOS 26) before throwing", async () => {
-    // Ground truth for macOS 26.5: editMessageItem and editMessage both
-    // probed unavailable — calling message.edit blindly is what #227 was.
+    // Ground truth for macOS 26.5: editMessageItem and editMessage both probe
+    // unavailable, so message.edit must not be called at all.
     const warnSpy = vi.spyOn(log, "warn");
     const { channel, requests } = makeChannel({ caps: CAPS_FULL }); // editMessageItem/editMessage: false
     await channel.start();
@@ -158,8 +154,6 @@ describe("imsg capability gate diagnosis", () => {
   });
 });
 
-// --- Edit gating (Codex LOW #5) -------------------------------------------------
-
 describe("imsg edit gating requires the full capability set", () => {
   // The allowed case (bridge + message.edit + a live selector) is
   // "edits via message.edit when a selector probe confirms support" in
@@ -177,14 +171,13 @@ describe("imsg edit gating requires the full capability set", () => {
   });
 });
 
-// --- Capability re-probe: startup retry + on-demand (#258) -----------------------
-// A boot-order race (daemon up before Messages.app has the bridge injected —
-// every macOS-update reboot) used to freeze a degraded startup snapshot for the
-// whole process lifetime. The channel now retries the probe silently with
-// backoff at startup, warns only once the schedule is exhausted, and re-probes
+// A boot-order race (daemon up before Messages.app has the bridge injected, as
+// on every macOS-update reboot) must not freeze a degraded startup snapshot for
+// the whole process lifetime. The channel retries the probe silently with
+// backoff at startup, logs once the schedule is exhausted, and re-probes
 // (rate-limited, in the background) whenever a capability-gated call finds the
-// cached answer false — so a bridge that appears later is picked up without a
-// restart, and a race that resolves itself resolves without a warning.
+// cached answer false: a bridge that appears later is picked up without a
+// restart, and a race that resolves itself logs nothing.
 
 describe("imsg capability re-probe (#258)", () => {
   // Running without the bridge is a supported setup: the notice is info, never a warning.
@@ -269,7 +262,7 @@ describe("imsg capability re-probe (#258)", () => {
     expect(bridgeNotices(infoSpy)).toHaveLength(0); // silent while retries are pending
     expect(bridgeNotices(warnSpy)).toHaveLength(0);
 
-    await vi.advanceTimersByTimeAsync(1_000); // last retry fails → the warning fires ONCE
+    await vi.advanceTimersByTimeAsync(1_000); // last retry fails → the notice is logged ONCE
     expect(probe).toHaveBeenCalledTimes(2);
     expect(bridgeNotices(infoSpy)).toHaveLength(1);
 
@@ -287,7 +280,7 @@ describe("imsg capability re-probe (#258)", () => {
     await settle();
     await stopTyping();
     expect(requests().some((r) => r.method === "typing")).toBe(true);
-    expect(bridgeNotices(infoSpy)).toHaveLength(1); // still exactly one warning
+    expect(bridgeNotices(infoSpy)).toHaveLength(1); // still exactly one notice
     await channel.stop();
   });
 
@@ -402,9 +395,9 @@ describe("imsg capability re-probe (#258)", () => {
 
   it("reports a probe that kept THROWING as a probe failure, not as a missing bridge", async () => {
     // A missing/broken imsg binary, spawn error, or timeout is operationally
-    // different from a healthy probe answering advanced_features=false —
+    // different from a healthy probe answering advanced_features=false:
     // telling the operator to run `imsg launch` for it points at the wrong
-    // subsystem (the same confidently-wrong-message shape #258 is about).
+    // subsystem.
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(log, "warn");
     const infoSpy = vi.spyOn(log, "info");

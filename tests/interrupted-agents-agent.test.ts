@@ -28,10 +28,8 @@ function durableNotes(agent: InstanceType<typeof Agent>, key: string): string {
   return (agent as unknown as { sessions: { getPendingNotes(k: string): string[] } }).sessions.getPendingNotes(key).join("\n");
 }
 
-// ---------------------------------------------------------------------------
 // Subagents running when the daemon went away: on the next start, the session
 // that owned them is told (once), with their ids, and nothing is resumed.
-// ---------------------------------------------------------------------------
 
 const ledgerPath = () => join(mockConfig.tomoHome, "data", "running-agents.json");
 

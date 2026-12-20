@@ -4,9 +4,8 @@
  * the keys of its record and its extras (alwaysLoad, searchHint, annotations).
  *
  * The expected values are in tests/fixtures/internal-tools-pin.json, recorded
- * with `npx vitest run tests/internal-tools-pin.test.ts -u` before the tool
- * builders in src/mcp/ were split into one function per tool. A change to
- * that file is a change to what some caller sees: review it as one.
+ * with `npx vitest run tests/internal-tools-pin.test.ts -u`. A change to that
+ * file is a change to what some caller sees: review it as one.
  *
  * Which tools a session gets is decided when its list is built, from the
  * config and from what the agent has on (sub-sessions, the credential

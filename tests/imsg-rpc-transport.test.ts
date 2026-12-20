@@ -19,17 +19,15 @@ import {
   waitFor,
 } from "./helpers/fake-imsg.js";
 
-// ImsgChannel tests, split by concern (fakes in tests/helpers/fake-imsg.ts).
-// JSON-RPC transport to the `imsg rpc` child: framing, child lifecycle and
-// restarts (incl. -32004 mutation-lane recovery), stdin backpressure, and
-// cleanup after a failed subscribe.
+// ImsgChannel's JSON-RPC transport to the `imsg rpc` children: framing, child
+// lifecycle and restarts (incl. -32004 mutation-lane recovery), stdin
+// backpressure, and cleanup after a failed subscribe (fakes in
+// tests/helpers/fake-imsg.ts).
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-// --- RPC framing -----------------------------------------------------------
 
 describe("imsg RPC framing", () => {
   it("writes each request as one newline-terminated JSON-RPC 2.0 line", async () => {
@@ -64,7 +62,7 @@ describe("imsg RPC framing", () => {
     await channel.stop();
   });
 
-  // P0-5: only a send that put NOTHING on the wire may be re-sent whole.
+  // Only a send that put NOTHING on the wire may be re-sent whole.
   it("marks an RPC refusal of the first chunk nothing-sent, and of a later chunk partly-sent", async () => {
     let sends = 0;
     let failOn = 0;
@@ -110,7 +108,6 @@ describe("imsg RPC framing", () => {
     // The structured payload stays out of the message (which can be shown)
     // and travels as a field the log serializer writes.
     expect(err!.message).toBe("imsg rpc send failed (-32004) Mutation lane blocked");
-    // Kept structured for the log line, too.
     expect(err!.rpcCode).toBe(-32004);
     expect(err!.rpcData).toEqual(data);
     // What a chat may be shown leaves the payload out.
@@ -149,17 +146,14 @@ describe("imsg RPC framing", () => {
   });
 });
 
-// --- Child lifecycle --------------------------------------------------------------
-
 describe("imsg rpc child lifecycle", () => {
   it("survives an 'error' on the child's stdin instead of taking the daemon down", async () => {
-    // A write onto the pipe of a child that has just died — `killChild` or
-    // gap recovery racing an in-flight read receipt or typing tick — emits
-    // 'error' on `child.stdin`. Nothing listened on that stream, and an
-    // unhandled 'error' on an EventEmitter throws: as an uncaughtException it
-    // reaches the daemon's process handler, which logs and exits 1. The whole
-    // assistant went down because one fire-and-forget write lost a race with
-    // a restart it had itself provoked.
+    // A write onto the pipe of a child that has just died (`killChild` or gap
+    // recovery racing an in-flight read receipt or typing tick) emits 'error'
+    // on `child.stdin`. Unhandled, an 'error' on an EventEmitter throws: as an
+    // uncaughtException it reaches the daemon's process handler, which logs and
+    // exits 1, so one fire-and-forget write that loses a race with a restart
+    // takes the whole assistant down.
     const debugSpy = vi.spyOn(log, "debug");
     const { channel, children } = makeChannel();
     await channel.start();
@@ -308,9 +302,9 @@ describe("imsg rpc child lifecycle", () => {
     });
     await channel.start();
 
-    // killChild() nulls this.child before kill(), so the exit event is a stale
-    // no-op in handleChildDown — stop() itself must reject what's in flight,
-    // else this send never settles (its timeout timer is unref'd).
+    // killChild() kills each connection without an onDown, so no exit handler
+    // settles what's in flight: the kill itself must reject it, else this send
+    // never settles (its timeout timer is unref'd).
     const inFlight = channel.send({ chatId: DM_GUID, text: "in flight at shutdown" }).catch((e: Error) => e);
     await settle();
     await channel.stop();
@@ -721,8 +715,6 @@ describe("imsg rpc restart on -32004 Mutation lane blocked", () => {
   });
 });
 
-// --- stdin backpressure (Codex MED #4) ------------------------------------------
-
 describe("imsg stdin backpressure", () => {
   it("holds the next write until 'drain' when a write signals a full pipe", async () => {
     // Hold send responses: an immediate response would (correctly) release the
@@ -764,7 +756,7 @@ describe("imsg stdin backpressure", () => {
 
   it("fails a request cleanly once the pending queue is saturated", async () => {
     // Every send stays pending forever. watch.unsubscribe is still answered:
-    // left unanswered, stop() waited out its 3 s request timeout.
+    // left unanswered, stop() would wait out its 3 s request timeout.
     const { channel } = makeChannel({ responder: leavingPending("send") });
     await channel.start();
 
@@ -892,8 +884,6 @@ describe("imsg stdin backpressure", () => {
     await channel.stop();
   });
 });
-
-// --- Child leak on failed subscribe (Codex HIGH #2) -----------------------------
 
 describe("imsg failed-subscribe child cleanup", () => {
   it("kills the spawned child when the initial watch.subscribe fails", async () => {

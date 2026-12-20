@@ -1,12 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
 // Controllable mock SDK — the test pushes events by hand and inspects the
 // user messages LiveSession feeds through its input generator. Mirrors the
 // real SDK's eager input pump: messages are consumed from the generator as
 // soon as they're yielded, independent of turn state (that's what makes
 // mid-turn steering possible).
-// ---------------------------------------------------------------------------
 
 type AnyEvent = Record<string, unknown>;
 
@@ -486,10 +484,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// Issue #299 defect 1: a live session's Bearer header is minted once, at
-// session build time. When the mounted server rejects a call because that
-// token expired, the host has to hear about it or the session stays broken
-// until a restart.
+// A live session's Bearer header is minted once, at session build time. When
+// the mounted server rejects a call because that token expired, the host has
+// to hear about it or the session stays broken until a restart.
 describe("LiveSession MCP authorization errors", () => {
   const errorResult = (id: string, content: string) => ({
     type: "user",
@@ -507,9 +504,9 @@ describe("LiveSession MCP authorization errors", () => {
     session.close();
   });
 
-  // Codex review, objection 3: the latch used to be set before the outcome
-  // was known, so a 401 arriving during /mcp login (or a transient token
-  // endpoint failure) permanently consumed the session's only attempt.
+  // A skipped refresh (a login owns the credential, or there is nothing to
+  // refresh) leaves the budget untouched: 401s arriving during /mcp login must
+  // not use up the session's attempts.
   it("does not charge the retry budget when the host skips the refresh", async () => {
     const onMcpAuthError = vi.fn(async () => "skipped");
     const { session, harness } = makeSession({ onMcpAuthError });
@@ -561,9 +558,9 @@ describe("LiveSession MCP authorization errors", () => {
     session.close();
   });
 
-  // Codex round 3, finding 3: a lifetime quota would strand a long-lived
-  // session forever — a token stored without `expiresAt` is invisible to the
-  // proactive sweep, so this backstop is the only thing that can renew it.
+  // A lifetime quota would strand a long-lived session forever: a token stored
+  // without `expiresAt` is invisible to the proactive sweep, so this backstop
+  // is the only thing that can renew it.
   it("allows refreshes again once the rate window has rolled over", async () => {
     let clock = 1_000_000;
     const onMcpAuthError = vi.fn(async () => "refreshed");
@@ -861,7 +858,7 @@ describe("LiveSession steering", () => {
     const { session, harness } = makeSession();
 
     // No silentDelivery: an ordinary user (or plain cron) turn ships its
-    // reply text, so the steered question is answered in the chat as before.
+    // reply text, so the steered question is answered in the chat.
     const p1 = session.send({ text: "first" });
     await waitFor(() => harness.inputs.length === 1);
 
@@ -1145,10 +1142,7 @@ describe("LiveSession subagent events", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Thinking blocks
-//
-// Delivery is decided by SDK content-block TYPE, never by inspecting text.
+// Thinking blocks: delivery is decided by SDK content-block TYPE, never by inspecting text.
 // `text` blocks always ship, even when their text happens to look like
 // thinking (`Thinking:`) or like tool debris (`count`). A `thinking` block with the
 // flag OFF is dropped whatever its length, still never judged by its prose:
@@ -1156,7 +1150,6 @@ describe("LiveSession subagent events", () => {
 // under `omitted` is a summary of what the model wrote, not its words, so
 // shipping it would put words in the model's mouth. With the flag ON,
 // thinking is kept and marked.
-// ---------------------------------------------------------------------------
 
 describe("LiveSession thinking blocks", () => {
   it("drops an empty thinking block, keeping only the text block", async () => {
@@ -1229,15 +1222,10 @@ describe("LiveSession thinking blocks", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Per-block filtering
-//
 // The scaffold filter and the bare-NO_REPLY rule run on each block BEFORE the
-// join, because that is where the streaming predecessor ran them (one block,
-// one channel send). Applied to the joined string instead, the scaffold cut
-// swallows every later block and the NO_REPLY drop only fires when the token
-// is the whole turn.
-// ---------------------------------------------------------------------------
+// join (one block, one channel send). Applied to the joined string instead,
+// the scaffold cut swallows every later block and the NO_REPLY drop only fires
+// when the token is the whole turn.
 
 describe("LiveSession per-block filtering", () => {
   const multiBlockTurn = async (blockTexts: string[]) => {
@@ -1250,8 +1238,8 @@ describe("LiveSession per-block filtering", () => {
   };
 
   // A trailing NO_REPLY stays on the END of the response; stripTrailingNoReply
-  // then silences the whole turn, narration included (owner decision
-  // 2026-07-08). Only a mid-turn NO_REPLY block is dropped here.
+  // then silences the whole turn, narration included. Only a mid-turn
+  // NO_REPLY block is dropped here.
   it.each([
     ["drops a mid-turn block whose trailing line is NO_REPLY, keeping the rest", ["A", "housekeeping\nNO_REPLY", "B"], "A\nB"],
     ["drops a mid-turn NO_REPLY block that also carried an attachment tag", ["A", "MEDIA:/tmp/x.png\nNO_REPLY", "B"], "A\nB"],
@@ -1305,14 +1293,12 @@ describe("LiveSession close during an outstanding block delivery", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // Turn-ending results that are NOT clean successes. The SDK yields these like
 // any other result (nothing throws), so the handler has to read `subtype` /
-// `is_error` itself — before, every one of them resolved as an ordinary turn.
-// The turn REJECTS with a typed SdkResultError so the failure travels the
-// same path as any other turn error: TurnRunner's error policy decides what
-// the chat sees, and cron records the run as failed.
-// ---------------------------------------------------------------------------
+// `is_error` itself, or each one resolves as an ordinary turn. The turn
+// REJECTS with a typed SdkResultError so the failure travels the same path as
+// any other turn error: TurnRunner's error policy decides what the chat sees,
+// and cron records the run as failed.
 
 describe("LiveSession error results", () => {
   const errorResult = (subtype: string, extra: Record<string, unknown> = {}) => ({
@@ -1323,7 +1309,7 @@ describe("LiveSession error results", () => {
     ...extra,
   });
 
-  // No session sets maxTurns any more, so the CLI has no cap to hit. A result
+  // No session sets maxTurns, so the CLI has no cap to hit. A result
   // that says it hit one anyway is an ordinary end of turn: what shipped
   // stands, nothing fails, and the session takes the next message.
   it("ends an error_max_turns turn like any other, with the blocks that did ship", async () => {
@@ -1674,8 +1660,8 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
     await flushMicrotasks(20);
     expect(session.isBusy()).toBe(true);
 
-    // The context nudge arrives now. Before the fix the session looked idle
-    // here, the nudge took the turn, and the real reply resolved IT (output
+    // The context nudge arrives now. Were the session to look idle here, the
+    // nudge would take the turn and the real reply would resolve IT (output
     // suppressed) while the web got the fallback line.
     const p2 = session.send({ text: "<tomo-event type=\"context-nudge\">", onBlock: (b) => { nudge.push(b); } });
     await flushMicrotasks(20);
@@ -1696,10 +1682,10 @@ describe("LiveSession: which request a result belongs to (2026-11-14 lost reply)
   });
 
   it("a task-notification result that NAMES our message is ours: it ends the request (s58/s62 hung 10 minutes on it)", async () => {
-    // The CLI folded the wake prompt into the turn it ran for a background
-    // task's notification and stamped that result with our uuid. Dropped on
-    // origin alone, the request stayed open while the CLI sat idle waiting
-    // on the next background job, until the query timeout fired.
+    // The CLI can fold the wake prompt into the turn it runs for a background
+    // task's notification and stamp that result with our uuid. Dropped on
+    // origin alone, the request stays open while the CLI sits idle waiting
+    // on the next background job, until the query timeout fires.
     const { session, harness } = makeSession();
     const p1 = session.send({ text: "<tomo-event type=\"subsession-relay\">a background task reported back" });
     await flushMicrotasks();

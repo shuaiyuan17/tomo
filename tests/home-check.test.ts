@@ -3,7 +3,7 @@ import { checkHomeScene, checkHomeSceneText, MAX_LISTED } from "../src/home/chec
 import { CONDITION, CONDITIONS, MAX_OBJECTS, MAX_SCENE_BYTES, type HomeScene } from "../src/home/scene.js";
 import { STARTER_SCENE } from "../src/home/starter.js";
 
-/** A small fixed room (not the starter, which is being redesigned elsewhere). */
+/** A small fixed room, so these tests do not move when the starter changes. */
 function room(): HomeScene {
   return {
     version: 1,
@@ -36,7 +36,7 @@ describe("home scene check", () => {
   });
 
   // checkHomeScene runs the schema first, so this also covers the starter
-  // being a valid scene (home-scene.test.ts used to check that separately).
+  // being a valid scene.
   it("the starter room passes with no problems and no warnings: it is the example Tomo learns from", () => {
     const result = checkHomeScene(STARTER_SCENE);
     expect(result.problems).toEqual([]);
@@ -201,7 +201,7 @@ describe("home scene check", () => {
   });
 
   it("scale grows a part and everything in it: bounds, far outside and overlaps follow it", () => {
-    // A kind instance near the wall, fine at scale 1 and far outside at 10.
+    // A kind instance near the ceiling, fine at scale 1 and far outside at 10.
     expect(check((s) => { s.objects.push({ kind: "guest", at: [0, 1.8, 0] }); }).ok).toBe(true);
     expect(one((s) => { s.objects.push({ kind: "guest", at: [0, 1.8, 0], scale: 10 }); })).toContain("beyond the ceiling");
     // Child positions scale too: a part 0.5 m out becomes 4 m out.

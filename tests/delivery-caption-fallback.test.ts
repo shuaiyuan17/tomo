@@ -130,7 +130,7 @@ function pipeline(): DeliveryPipelineType {
 }
 
 /** Run a deliver that is expected to fail and hand back the error. */
-async function failing(promise: Promise<void>): Promise<unknown> {
+async function failing(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;
   } catch (err) {

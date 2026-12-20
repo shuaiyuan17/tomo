@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessFrom } from "./helpers/group-access.js";
+import type { GroupSandboxConfig } from "../src/agent/group-fs-policy.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -447,7 +448,7 @@ type Hook = (input: { tool_name: string; tool_input: unknown }) => Promise<Resul
 
 const GROUP = "group:test-1";
 function hook(entry?: { extraRead?: string[]; extraWrite?: string[]; unsandboxed?: boolean }): Hook {
-  const groups = entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: entry.extraWrite ?? [], unsandboxed: entry.unsandboxed ?? false } } : {};
+  const groups: GroupSandboxConfig["groups"] = entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: entry.extraWrite ?? [], unsandboxed: entry.unsandboxed ?? false } } : {};
   const hooks = privateMemoryGuardHooks(GROUP, () => "group-session", () => [], accessFrom(() => ({ groups }))) as unknown as { PreToolUse: Array<{ hooks: Hook[] }> };
   return hooks.PreToolUse[0].hooks[0];
 }
@@ -760,7 +761,7 @@ describe("attachments from a group turn", () => {
     "group-session",
     GROUP,
     () => undefined,
-    accessFrom(() => ({ groups: entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {} })),
+    accessFrom((): GroupSandboxConfig => ({ groups: entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {} })),
   );
 
   it("drops a file outside the group's read policy, ships one inside it", () => {

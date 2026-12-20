@@ -96,8 +96,9 @@ function build(opts: { perDay?: number; chars?: number; giantToolResult?: number
 }
 
 /** Splice records into a chain at `at`, re-linking parentUuid so they stay on it. */
-function insertOnChain(events: Array<Record<string, any>>, at: number, ...records: Array<Record<string, any>>): void {
-  let parent = at > 0 ? events[at - 1].uuid : null;
+type ChainRecord = { uuid?: unknown; parentUuid?: unknown; [key: string]: unknown };
+function insertOnChain(events: ChainRecord[], at: number, ...records: ChainRecord[]): void {
+  let parent: unknown = at > 0 ? events[at - 1].uuid : null;
   for (const r of records) { r.parentUuid = parent; parent = r.uuid; }
   if (events[at]) events[at].parentUuid = parent;
   events.splice(at, 0, ...records);

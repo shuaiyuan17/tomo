@@ -9,6 +9,7 @@ import {
   ONE_SHOT_MAX_RETRIES,
   ONE_SHOT_RETRY_DELAY_MS,
 } from "../src/cron/store.js";
+import type { CronJob } from "../src/cron/types.js";
 import { MAX_EVERY_MS, MIN_EVERY_MS, parseScheduleString, unschedulableReason } from "../src/cron/schedule.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readCronJobsSafely } from "../src/cli/cron-errors.js";
@@ -17,6 +18,12 @@ import { openTomoDb } from "../src/db/index.js";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
+
+/** The job `setEnabled` hands back; anything else fails the test. */
+function enabledJob(result: ReturnType<CronStore["setEnabled"]>): CronJob {
+  if (result === undefined || typeof result === "string") throw new Error(`setEnabled returned ${String(result)}`);
+  return result;
+}
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), "tomo-test-cron-"));
 // The root is unique to this run, so nothing else will clean it up.
@@ -277,7 +284,7 @@ describe("CronStore", () => {
     const store = new CronStore(TEST_PATH);
     const job = addEvery(store);
 
-    const disabled = store.setEnabled(job.id, false)!;
+    const disabled = enabledJob(store.setEnabled(job.id, false));
     expect(disabled.enabled).toBe(false);
     // No stale "next run" on a job that will not fire
     expect(disabled.nextRunAt).toBeNull();
@@ -285,7 +292,7 @@ describe("CronStore", () => {
     expect(new CronStore(TEST_PATH).get(job.id)!.enabled).toBe(false);
 
     const before = Date.now();
-    const enabled = store.setEnabled(job.id, true)!;
+    const enabled = enabledJob(store.setEnabled(job.id, true));
     expect(enabled.enabled).toBe(true);
     expect(enabled.nextRunAt).toBeGreaterThanOrEqual(before + 60_000);
   });
@@ -299,7 +306,7 @@ describe("CronStore", () => {
     expect(store.get(job.id)!.enabled).toBe(false);
 
     const before = Date.now();
-    const enabled = store.setEnabled(job.id, true)!;
+    const enabled = enabledJob(store.setEnabled(job.id, true));
     expect(enabled.enabled).toBe(true);
     expect(enabled.retryCount).toBeUndefined();
     expect(enabled.nextRunAt).toBeGreaterThanOrEqual(before);
@@ -349,7 +356,7 @@ describe("CronStore", () => {
 
     const job = addEvery(store);
     const next = job.nextRunAt;
-    const same = store.setEnabled(job.id, true)!;
+    const same = enabledJob(store.setEnabled(job.id, true));
     expect(same.enabled).toBe(true);
     expect(same.nextRunAt).toBe(next);
   });
@@ -833,9 +840,9 @@ describe("CronStore clock independence and unacked outcomes", () => {
     new CronStore(TEST_PATH).recoverInterrupted();
     expect(new CronStore(TEST_PATH).list()[0].enabled).toBe(false);
 
-    const reenabled = new CronStore(TEST_PATH).setEnabled(job.id, true);
-    expect(reenabled?.enabled).toBe(true);
-    expect(reenabled?.lastStatus).toBeNull();
+    const reenabled = enabledJob(new CronStore(TEST_PATH).setEnabled(job.id, true));
+    expect(reenabled.enabled).toBe(true);
+    expect(reenabled.lastStatus).toBeNull();
 
     // Without clearing the token, the next daemon start would settle this as
     // interrupted all over again and disable the job the operator just fixed.

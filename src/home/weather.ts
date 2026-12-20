@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { log } from "../logger.js";
 import type { HomeWeather } from "./scene.js";
 import type { HomeSky } from "./status.js";
 
@@ -249,6 +250,7 @@ export class HomeWeatherSource {
       this.failedAt = this.now();
       this.answer = undefined;
     }
-    try { this.onUpdate?.(); } catch { /* the status path never fails on this */ }
+    // The status path never fails on this.
+    try { this.onUpdate?.(); } catch (err) { log.warn({ err }, "Home status: the weather update was not applied"); }
   }
 }

@@ -635,7 +635,10 @@ function withRepoSummary(tool: TaskToolDefinition, summary: () => Promise<string
   return {
     ...tool,
     handler: (async (args: { report: string; owner_action?: string }, extra: unknown) => {
-      const added = await summary().catch(() => undefined);
+      const added = await summary().catch((err: unknown) => {
+        log.warn({ err }, "Managed task: could not add the repository's state to its report");
+        return undefined;
+      });
       return tool.handler((added ? { ...args, report: `${args.report}\n\n${added}` } : args) as never, extra);
     }) as TaskToolDefinition["handler"],
   };

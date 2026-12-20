@@ -35,21 +35,13 @@ export interface ContextCategory {
 }
 
 export interface SessionStats {
-  /** Total number of queries in this session */
   totalQueries: number;
-  /** Cumulative cost in USD */
   totalCostUsd: number;
-  /** Cumulative input tokens */
   totalInputTokens: number;
-  /** Cumulative output tokens */
   totalOutputTokens: number;
-  /** Cumulative cache read tokens */
   totalCacheReadTokens: number;
-  /** Cumulative cache creation tokens */
   totalCacheCreationTokens: number;
-  /** Current context window usage */
   contextUsed: number;
-  /** Context window max */
   contextMax: number;
   contextEstimated?: boolean;
   /** Context window breakdown by category */
@@ -67,18 +59,16 @@ export interface UsageDelta {
 }
 
 /**
- * The SDK's cumulative usage counters as of the last result tomo recorded for
- * one SDK session — the baseline per-turn deltas are computed from.
+ * The SDK's cumulative usage counters as of the last result recorded for one
+ * SDK session: the baseline per-turn deltas are computed from.
  *
- * WHY IT IS PERSISTED. `result.total_cost_usd` and `result.modelUsage` are
- * cumulative per query(), and a RESUMED session continues from the totals its
- * transcript saved, so the first result after a resume already carries every
- * earlier turn. A new LiveSession (process restart, /model switch, prompt-stale
- * retirement, compact reload) resumes the same SDK session id; without this
- * baseline its first turn was charged the session's whole lifetime.
- *
- * Tied to `sdkSessionId` so a baseline can never be applied to a different SDK
- * session than the one it was measured on.
+ * `result.total_cost_usd` and `result.modelUsage` are cumulative per query(),
+ * and a resumed session continues from the totals its transcript saved, so the
+ * first result after a resume already carries every earlier turn. A new
+ * LiveSession (restart, /model switch, prompt-stale retirement, compact reload)
+ * resumes the same SDK session; without the persisted baseline its first turn
+ * would be charged the session's whole lifetime. Keyed by `sdkSessionId` so it
+ * is never applied to another session.
  */
 export interface UsageBaseline {
   sdkSessionId: string;
@@ -92,10 +82,9 @@ export interface UsageBaseline {
     cacheCreated: number;
   };
   /**
-   * Last cumulative `modelUsage`, per model — what the first result after a
-   * resume differences against to split its turn by model. Absent on
-   * baselines written before per-model usage was recorded; that resume's
-   * first turn then has no per-model split (its totals are still exact).
+   * Last cumulative `modelUsage`, per model: what the first result after a
+   * resume is differenced against to split its turn by model. May be absent;
+   * that turn then has no per-model split (its totals are still exact).
    */
   models?: Record<string, ModelCounters>;
 }
@@ -165,8 +154,8 @@ export interface SessionLink {
 
 export interface SessionEntry {
   /** The session id of this entry's runtime (see `runtime`). Empty on a
-   *  metadata-only stub. The name predates runtimes; renaming it would need a
-   *  file migration. */
+   *  metadata-only stub. Named before there were other runtimes; renaming it
+   *  would need a file migration. */
   sdkSessionId: string;
   /**
    * The runtime `sdkSessionId` belongs to. Read it only through
@@ -180,16 +169,16 @@ export interface SessionEntry {
    * The links of the OTHER runtimes this conversation has run on, one per
    * runtime, kept so a switch back resumes that session instead of starting a
    * new one. Written only by `switchRuntimeLink`; read only through
-   * `parkedLink`. Absent on every entry that never switched, so files from
-   * before it do not change. An older build keeps the field as it finds it.
+   * `parkedLink`. Absent on an entry that never switched, so such a file is
+   * never rewritten for it. An older build keeps the field as it finds it.
    */
   parked?: Partial<Record<RuntimeId, ParkedLink>>;
   /**
    * The hand-off owed to the session the key moved to on its last runtime
    * switch, until a turn that carried it completed. Written only by
    * `switchRuntimeLink` (set or removed with the move) and removed by
-   * `settleHandoff`; read only through `owedHandoff`. Absent on every entry
-   * that never switched, so files from before it do not change.
+   * `settleHandoff`; read only through `owedHandoff`. Absent on an entry that
+   * never switched.
    */
   handoff?: OwedHandoff;
   /**
@@ -198,25 +187,22 @@ export interface SessionEntry {
    * before it. Written by `markConversationStart` only while the OpenCode
    * runtime is on, and carried by every write that moves the key's
    * conversation to a new entry; read only through `conversationStartSeq`.
-   * Absent otherwise, so files from before it do not change.
+   * Absent otherwise.
    */
   startSeq?: number;
-  /** Channel session key (e.g. "telegram:12345" or "dm:shuai") */
+  /** The session key, e.g. "telegram:12345" or "dm:alex". */
   channelKey: string;
-  /** When this session was created */
   createdAt: number;
-  /** When this session was last used */
   lastActiveAt: number;
-  /** If unlinked, when it was unlinked. Null if active. */
+  /** Null while active. */
   unlinkedAt: number | null;
-  /** When this session should be deleted (unlinkedAt + TTL). Null if active. */
+  /** When the entry is deleted (unlinkedAt + TTL). Null while active. */
   expiresAt: number | null;
-  /** Cumulative session statistics */
   stats: SessionStats;
   /**
    * SDK cumulative-usage baseline for `sdkSessionId` (see UsageBaseline).
-   * Absent on entries written before it existed, after a result that reset
-   * the SDK's totals, and on fresh/cleared/retired links.
+   * Absent on old entries, after a result that reset the SDK's totals, and on
+   * fresh, cleared or retired links.
    */
   usageBaseline?: UsageBaseline;
   /** Reply routing target for unified multi-channel sessions */
@@ -224,14 +210,14 @@ export interface SessionEntry {
   /**
    * The raw `<channel>:<chatId>` key this entry lived under before it was
    * re-keyed to a `dm:` identity key (kept across chained migrations). The
-   * identity's removal hands cron jobs back to this key — for iMessage it is
-   * the GUID-shaped key inbound traffic uses, which cannot be rebuilt from
-   * the configured handle.
+   * identity's removal hands cron jobs back to this key: for iMessage it is the
+   * GUID-shaped key inbound traffic uses, which cannot be rebuilt from the
+   * configured handle.
    */
   migratedFrom?: string;
   /** Display title for groups (or any session that has a friendly name). */
   chatTitle?: string;
-  /** Known participants (sender names seen) — used to disambiguate groups. */
+  /** Sender names seen; used to tell groups apart. */
   participants?: string[];
   /**
    * Stable sender id → display names seen for that id (oldest first). Joins

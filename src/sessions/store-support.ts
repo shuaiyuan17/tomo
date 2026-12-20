@@ -4,12 +4,10 @@ import { DEFAULT_RUNTIME, parseRuntimeId, SESSION_RUNTIMES, type RuntimeId } fro
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 
-/**
- * Shared private types and small filesystem helpers for SessionStore (store.ts).
- */
+/** Shared private types and small filesystem helpers for SessionStore (store.ts). */
 
-/** Rename `from` onto `to`, treating "it is already gone" as done: another
- *  process running the same migration is the expected reason. */
+/** Rename `from` onto `to`; false when `from` is already gone (another
+ *  process running the same migration got there first). */
 export function renameIfPresent(from: string, to: string): boolean {
   try {
     renameSync(from, to);
@@ -29,19 +27,14 @@ export interface PendingNotesFile {
  * `_legacy_stems.json`: legacy transcript filename stem → every session key
  * ever seen to own it.
  *
- * WHY A FILE AND NOT A DERIVATION. Deciding whether a legacy-named transcript
- * belongs to one key or several is a question about the PAST, and the registry
- * is a record of the present: `cleanupExpiredLocked` drops an unlinked entry
- * 30 days on (the transcript file outlives it), `clearSdkSessionId` removes a
- * metadata-only stub outright, and `migrateSessionKeyLocked` re-keys an entry
- * in place, keeping `migratedFrom` only for a non-DM→DM unification. Every one
- * of those erases the evidence that a second key ever shared the file, so an
- * inference from the live registry alone answers "only this key" for a file
- * that holds two people's messages — and `store.get()` then serves one
- * person's history to the other with no warning at all. So each of those
- * paths writes the key down here BEFORE forgetting it, and
- * `LegacyTranscriptMigration.probeLegacyStemOwnership` reads this as well as
- * the registry.
+ * Whether a legacy-named transcript belongs to one key or several is a
+ * question about the past, and the registry records only the present:
+ * `cleanupExpiredLocked` drops an unlinked entry (the transcript outlives it),
+ * `clearSdkSessionId` removes a metadata-only stub, `migrateSessionKeyLocked`
+ * re-keys in place. Inferred from the registry alone, a file holding two
+ * people's messages would read as one key's, and `store.get()` would serve one
+ * person's history to the other. So each of those paths records the key here
+ * before forgetting it, and `probeLegacyStemOwnership` reads both.
  */
 export interface LegacyStemLedgerFile {
   version: 1;
@@ -50,11 +43,9 @@ export interface LegacyStemLedgerFile {
 }
 
 /**
- * What `probeLegacyStemOwnership` concluded.
- *
- * `unknown` is the whole reason this is a union rather than a `string[]`: an
- * empty answer and an unanswerable one are different states, and conflating
- * them is what adopts a shared transcript off an unreadable registry.
+ * What `probeLegacyStemOwnership` concluded. `unknown` (a source could not be
+ * read) is not `sole`: taking it for one would adopt a shared transcript off an
+ * unreadable registry.
  */
 export type OwnershipProbe =
   | { kind: "sole" }
@@ -62,24 +53,21 @@ export type OwnershipProbe =
   | { kind: "unknown"; source: string };
 
 /**
- * What the `_legacy_stems.json.corrupt-*` copies in the sessions directory
- * still hold hostage.
+ * The stems the `_legacy_stems.json.corrupt-*` copies still hold.
  *
- * A QUARANTINE IS NOT A RESOLUTION, AND IT OUTLIVES THE PROCESS THAT MADE ONE.
- * Healing a malformed row moves it into a `.corrupt-` copy and rewrites the
- * ledger without it, so from then on the LEDGER looks clean while the fact that
- * some stem's owners were once unreadable lives only in that copy — and a stem
- * whose partner was named in the moved row would otherwise read as
- * single-owner to the next process, which adopts the shared file. So the copies
- * are part of the read path: `stems` maps every case-folded stem a copy still
- * names to the copy naming it, and `unparseable` is a copy that could not be
- * read row-wise at all (a crash mid-write, a mangled repair), which may name
- * ANY stem and therefore holds every stem the healed ledger has no row for.
+ * Healing a malformed row moves it to a `.corrupt-` copy and rewrites the
+ * ledger without it, so the ledger then looks clean while the copy is the only
+ * record that the stem's owners were unreadable. Without reading the copies, a
+ * stem named in a moved row would look single-owner to the next process, which
+ * would adopt the shared file. `stems` maps each case-folded stem a copy names
+ * to that copy. `unparseable` is a copy that cannot be read row by row (a crash
+ * mid-write, a mangled repair); it may name any stem, so it holds every stem
+ * the healed ledger has no row for.
  */
 export type CorruptLedgerHold = { stems: Map<string, string>; unparseable: string | null };
 
-/** No `.corrupt-` copy on disk — the steady state, and the one the scan must
- *  reach with a readdir and no file read. */
+/** No `.corrupt-` copy on disk: the steady state, which the scan reaches with
+ *  one readdir and no file read. */
 export const NO_CORRUPT_LEDGER_HOLD: CorruptLedgerHold = { stems: new Map(), unparseable: null };
 
 /** What one pass of `carryLegacyTranscriptFamily` did, with the lock held. */
@@ -91,7 +79,7 @@ export type CarryOutcome =
   /** An ownership source became unreadable; nothing was moved, retry later. */
   | { kind: "deferred" };
 
-/** Emit `body` the first time `token` is seen — one line per collision per
+/** Run `body` the first time `token` is seen: one line per collision per
  *  process, not one per inbound message. */
 export function warnOnce(seen: Set<string>, token: string, body: () => void): void {
   if (seen.has(token)) return;
@@ -204,11 +192,9 @@ export function setEntryRuntime(entry: SessionEntry, runtime: RuntimeId): void {
 }
 
 /**
- * Are these two names the SAME FILE — same device, same inode?
- *
- * This is what tells "the destination is another key's live transcript" from
- * "the destination is the hard link this very migration created before it was
- * interrupted" (see `moveWithoutClobber`).
+ * Are these two names the same file (device and inode)? Tells another key's
+ * live transcript from the hard link an interrupted move of ours left (see
+ * `moveWithoutClobber`).
  */
 export function sameFileOnDisk(from: string, to: string): "same" | "different" | "missing-source" {
   let source: ReturnType<typeof statSync>;
@@ -225,8 +211,8 @@ export function sameFileOnDisk(from: string, to: string): "same" | "different" |
   }
 }
 
-/** Unlink `path`, treating "it is already gone" as success — the second half of
- *  a link+unlink move is idempotent by construction. */
+/** Unlink `path`; already gone counts as success, so the second half of a
+ *  link+unlink move is idempotent. */
 export function unlinkIfPresent(path: string): void {
   try {
     unlinkSync(path);
@@ -236,9 +222,9 @@ export function unlinkIfPresent(path: string): void {
 }
 
 /**
- * One file in a key's read set, and whether it is a READ-ONLY LEGACY SIDECAR —
- * a different seq run that no writer will touch again, and one whose position
- * in time cannot be read off its filename.
+ * One file in a key's read set. `sidecar`: a read-only legacy sidecar, with its
+ * own seq run that no writer touches again, and whose position in time cannot
+ * be read off its filename.
  */
 export interface TranscriptReadFile {
   path: string;

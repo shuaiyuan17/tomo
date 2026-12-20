@@ -105,6 +105,8 @@ function isRecoverableSessionError(errMsg: string): boolean {
  * exists to write).
  */
 export const SHUTDOWN_FLUSH_TIMEOUT_MS = Math.min(DELIVERY_TIMEOUT_MS, 5_000);
+/** How long shutdown waits for a hot-mount already inside `setMcpServers` before closing its session. */
+export const SHUTDOWN_MCP_DRAIN_TIMEOUT_MS = 2_000;
 
 /** Defined with the other transcript markers (block-transcript.ts) to keep
  *  this module free of import cycles. */
@@ -1819,7 +1821,7 @@ export class LiveSessionManager {
     // inside `setMcpServers`. Closing its session first would leave that
     // control request hanging until the drain budget expired. The queue never
     // rejects (hotMountExternalMcpServer installs a catch).
-    await this.mcp.drain(SHUTDOWN_FLUSH_TIMEOUT_MS);
+    await this.mcp.drain(SHUTDOWN_MCP_DRAIN_TIMEOUT_MS);
 
     // Prompt-stale sessions stay in the map until their idle-boundary
     // retirement, so this loop covers them too.

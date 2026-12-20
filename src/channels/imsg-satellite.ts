@@ -3,24 +3,20 @@ import { log } from "../logger.js";
 import { isTransientSqliteError } from "./imsg-attachment-lookup.js";
 
 /**
- * Resolves a message GUID to its chat.db `message.service` value.
+ * Resolves a message GUID to its chat.db `message.service` value: "iMessage",
+ * "iMessageLite" (Apple's satellite relay), "SMS", "RCS".
  *
- * Satellite messages (Apple's low-bandwidth emergency relay) are identified by
- * `service = "iMessageLite"`. imsg's JSON (v0.12.3) exposes no service field on
- * message rows, so the channel reads it straight from chat.db (imsg already
- * needs Full Disk Access).
+ * The channel admits an owner DM only on an iMessage row (isImessageService)
+ * and marks satellite rows. imsg's JSON (through v0.22) exposes no service on
+ * message rows, and a chat GUID's prefix is "any;" whatever the service, so
+ * the channel reads it straight from chat.db (Tomo already needs Full Disk
+ * Access).
  */
 export interface ServiceLookup {
   /** chat.db `message.service` for a GUID, or undefined when unknown/unavailable. */
   serviceForGuid(guid: string): string | undefined;
   close(): void;
 }
-
-/** No-op lookup: service is never resolved (satellite detection degrades off). */
-export const NULL_SERVICE_LOOKUP: ServiceLookup = {
-  serviceForGuid: () => undefined,
-  close: () => {},
-};
 
 // The node:sqlite surface used here, so this file type-checks without @types
 // for the experimental built-in.
@@ -39,10 +35,9 @@ export interface SqliteModule {
  * chat.db-backed `ServiceLookup`. Opens the database read-only on first use
  * (lazy, so construction never throws), prepares one statement, and caches
  * results in a small LRU so a hot chat doesn't re-hit sqlite per message. Any
- * failure (no Full Disk Access, missing DB, schema drift) degrades to
- * `undefined`: satellite tagging is best-effort and must never block delivery.
- * A busy/locked database is retried on the next call; anything else disables
- * the lookup, logged once. Once closed it stays closed: a straggling caller
+ * failure (no Full Disk Access, missing DB, schema drift) answers `undefined`:
+ * the channel retries such a row and never admits it. A busy/locked database is retried on the next
+ * call; anything else disables the lookup, logged once. Once closed it stays closed: a straggling caller
  * must not reopen the handle after channel teardown.
  */
 export class ChatDbServiceLookup implements ServiceLookup {

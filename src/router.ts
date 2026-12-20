@@ -12,6 +12,8 @@ import { SummonStore } from "./sessions/summon-store.js";
 import { log } from "./logger.js";
 import { isOwnerHandle, ownerBindings, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "./owner.js";
 
+const NON_IMESSAGE_DM_GUID_RE = /^(?:SMS|RCS);-;/i;
+
 export interface SessionResolution {
   sessionKey: string;
   replyTarget: ReplyTarget;
@@ -103,6 +105,11 @@ export class OwnerRouter {
       }
       return false;
     }
+    // The owner writes over iMessage only: an SMS or RCS sender number can be
+    // spoofed. A GUID naming either service is refused here; on current macOS
+    // every GUID reads "any;", so the imsg channel also drops each DM row whose
+    // own service is not iMessage (ImsgChannel.rowOrigin).
+    if (channelName === "imessage" && NON_IMESSAGE_DM_GUID_RE.test(chatId)) return false;
     return isOwnerHandle(this.ownerConfig, channelName, chatId);
   }
 

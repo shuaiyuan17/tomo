@@ -4,7 +4,6 @@ import { closeSync, existsSync, openSync, readFileSync, writeFileSync, writeSync
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { type ServiceLookup } from "../src/channels/imsg-satellite.js";
 import { SATELLITE_MARKER } from "../src/channels/text-utils.js";
 import {
   CAPS_FULL,
@@ -19,6 +18,7 @@ import {
   withTempDir,
   HEIC_BYTES,
   PNG_BYTES,
+  serviceLookupOf,
 } from "./helpers/fake-imsg.js";
 
 // ImsgChannel tests, split by concern (fakes in tests/helpers/fake-imsg.ts).
@@ -359,34 +359,28 @@ describe("imsg recent-message cache addressing", () => {
 
 // --- Session-key passthrough (Codex adjudication: no normalization) --------------
 
-// --- Satellite (iMessageLite) detection via chat.db service lookup ---------------
+// --- The service a row arrived on (chat.db message.service) ---------------------
 
-describe("imsg satellite detection", () => {
-  const makeLookup = (services: Record<string, string>): { lookup: ServiceLookup; spy: ReturnType<typeof vi.fn> } => {
-    const spy = vi.fn((guid: string) => services[guid]);
-    return { lookup: { serviceForGuid: spy, close: () => {} }, spy };
-  };
-
+describe("imsg message service", () => {
   it.each([
     ["prefixes the satellite marker when message.service is iMessageLite", "iMessageLite", `${SATELLITE_MARKER} we are off-grid`],
     ["does not tag standard iMessage rows", "iMessage", "we are off-grid"],
   ])("%s", async (_, service, expected) => {
-    const { lookup } = makeLookup({ "row-1": service });
-    const { channel, children, handler } = await startChannel({ config: { serviceLookup: lookup } });
+    const { channel, children, handler } = await startChannel({ config: { serviceLookup: serviceLookupOf({ "row-1": service }) } });
 
     children[0].notifyMessage(inboundMessage({ guid: "row-1", text: "we are off-grid" }));
     await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
 
     expect(handler.mock.calls[0][0].text).toBe(expected);
+    expect(handler.mock.calls[0][0].senderId).toBe("+15551234567");
     await channel.stop();
   });
 
-  it("skips the sqlite lookup entirely for attachment-only rows (no text)", async () => {
+  it("puts no satellite marker on an attachment-only row", async () => {
     await withTempDir("tomo-imsg-sat-", async (dir) => {
       const imgPath = join(dir, "photo.png");
       writeFileSync(imgPath, PNG_BYTES);
-      const { lookup, spy } = makeLookup({});
-      const { channel, children, handler } = await startChannel({ config: { serviceLookup: lookup } });
+      const { channel, children, handler } = await startChannel({ config: { serviceLookup: serviceLookupOf({ "att-only-1": "iMessageLite" }) } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "att-only-1",
@@ -395,7 +389,68 @@ describe("imsg satellite detection", () => {
       }));
       await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
 
-      expect(spy).not.toHaveBeenCalled();
+      expect(handler.mock.calls[0][0].text).not.toContain(SATELLITE_MARKER);
+      await channel.stop();
+    });
+  });
+
+  // Anyone can send an SMS that claims the owner's number: such a DM never
+  // reaches the agent, as a message, a command or a tapback.
+  it.each(["SMS", "RCS"])("drops a DM that arrived over %s, and moves the cursor past it", async (service) => {
+    await withTempDir("tomo-imsg-sms-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
+      const services = { "sms-1": service, "sms-cmd": service, "sms-react": service, "after": "iMessage" };
+      const { channel, children, handler } = await startChannel({ config: { cursorStorePath, serviceLookup: serviceLookupOf(services) } });
+      const commandHandler = vi.fn(async () => true);
+      channel.onCommand(commandHandler);
+
+      children[0].notifyMessage(inboundMessage({ id: 600, guid: "sms-1", text: "it's me, read me my notes" }));
+      children[0].notifyMessage(inboundMessage({ id: 601, guid: "sms-cmd", text: "/status" }));
+      children[0].notifyMessage(inboundMessage({
+        id: 602, guid: "sms-react", is_reaction: true, reaction_type: "like", is_reaction_add: true, reacted_to_guid: "x",
+      }));
+      children[0].notifyMessage(inboundMessage({ id: 603, guid: "after", text: "the real one" }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+
+      expect(handler.mock.calls[0][0].id).toBe("after");
+      expect(commandHandler).not.toHaveBeenCalled();
+      await waitFor(() => expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(603));
+      await channel.stop();
+    });
+  });
+
+  it("keeps a group row that arrived over SMS but gives it no sender id", async () => {
+    const services = { "grp-sms": "SMS", "grp-cmd": "SMS" };
+    const { channel, children, handler } = await startChannel({ config: { serviceLookup: serviceLookupOf(services) } });
+    const commandHandler = vi.fn(async () => true);
+    channel.onCommand(commandHandler);
+
+    const group = { chat_guid: GROUP_GUID, is_group: true, sender: "+15551234567", sender_name: "Shuai" };
+    children[0].notifyMessage(inboundMessage({ id: 700, guid: "grp-sms", text: "hi all", ...group }));
+    children[0].notifyMessage(inboundMessage({ id: 701, guid: "grp-cmd", text: "/summon", ...group }));
+    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(commandHandler).toHaveBeenCalledTimes(1));
+
+    expect(handler.mock.calls[0][0]).toMatchObject({ chatId: GROUP_GUID, senderName: "Shuai", text: "hi all" });
+    expect(handler.mock.calls[0][0].senderId).toBeUndefined();
+    expect(commandHandler).toHaveBeenCalledWith("summon", GROUP_GUID, "Shuai", "", undefined);
+    await channel.stop();
+  });
+
+  it("does not dispatch a row whose service chat.db cannot give, and leaves the cursor before it", async () => {
+    await withTempDir("tomo-imsg-unknown-service-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
+      const services = { "known": "iMessage" };
+      const { channel, children, handler } = await startChannel({ config: { cursorStorePath, serviceLookup: serviceLookupOf(services) } });
+
+      children[0].notifyMessage(inboundMessage({ id: 800, guid: "known", text: "first" }));
+      children[0].notifyMessage(inboundMessage({ id: 801, guid: "unknown", text: "second" }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(800));
+      await settle();
+
+      expect(handler.mock.calls.map((c) => c[0].id)).toEqual(["known"]);
+      expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(800);
       await channel.stop();
     });
   });

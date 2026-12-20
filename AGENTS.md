@@ -64,7 +64,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 
 Never parse a key or build a transcript path by hand: use `src/sessions/keys.ts` (`isDmSessionKey`, `isGroupSessionKey`, `parseRawSessionKey`, `sessionKind`) and the store or `transcriptFileStem`.
 
-**Admission fails closed** (`OwnerRouter.isAllowed`): a DM only from one of the owner's handles (channel allowlists govern groups only), a group only when allowlisted. A channel with no allowlist is not open. Owner-only commands go through `isOwnerSender`. Compare iMessage handles only with `matchesChannelBinding` / `isOwnerHandle` / `normalizeImessageHandle`, never `===`. Agent tests skip admission by default; a test about it calls `useRealAdmission()`.
+**Admission fails closed** (`OwnerRouter.isAllowed`): a DM only from one of the owner's handles (channel allowlists govern groups only), a group only when allowlisted. A channel with no allowlist is not open. The owner writes over iMessage, never SMS or RCS, whose sender number can be spoofed: the imsg channel drops a DM row chat.db does not say came over iMessage, and gives such a row in a group no `senderId` (`ImsgChannel.rowOrigin`). Owner-only commands go through `isOwnerSender`. Compare iMessage handles only with `matchesChannelBinding` / `isOwnerHandle` / `normalizeImessageHandle`, never `===`. Agent tests skip admission by default; a test about it calls `useRealAdmission()`.
 
 ## Message flow
 
@@ -81,7 +81,7 @@ Never parse a key or build a transcript path by hand: use `src/sessions/keys.ts`
 - **Read-modify-write holds the lock** (file lock or `BEGIN IMMEDIATE`) from read to write: the daemon, the CLI and the web process share these files.
 - **Never retry a failed write in a loop**: wait for a timer or the next save. A failure that persists would spin.
 - **Schema migrations in `src/db/schema.ts` are append only.** A running process never moves a damaged `tomo.db`: it throws `DbDamagedError`, and `tomo db repair` fixes it with Tomo stopped (`~/.tomo/tomo.lock` proves that). Only `db/sqlite.ts` loads `node:sqlite`.
-- **Only `formatTomoEvent()` (`src/tomo-event.ts`) composes harness messages** (cron, heartbeats, nudges, delegates). It escapes the body so user text cannot close the envelope. Readers accept the old `System:` / `[System: …]` forms too: old transcripts are never migrated.
+- **Only `formatTomoEvent()` (`src/tomo-event.ts`) composes harness messages** (cron, heartbeats, nudges, delegates). It escapes the body so user text cannot close the envelope. Readers accept the old `System:` / `[System: …]` forms too (old transcripts are never migrated), but the prompt gives a new message in those forms no harness standing: anyone can type one.
 - **Private memory never reaches a group**, on any path: prompt, tools, shell, attachments, delivery. An unknown audience counts as a group. The one exception is a group the owner set to `unsandboxed`: its shell has full trust.
 - **The Managed Agents API key never goes into `process.env`**: every local session would bill to it.
 - **How Tomo works goes in code-side prompts, events or tool descriptions**, not in `defaults/` workspace files: those are copied once and are the owner's from then on (`tests/workspace-defaults.test.ts`).

@@ -2,6 +2,7 @@
 
 Tomo runs the Claude Agent SDK with permissions bypassed, so in your own DM the model can do most of what your user account can. The controls on this page narrow that where it matters: group chats, subagents, and passwords. For the overall trust model and how to report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
+- [Who counts as you](#who-counts-as-you)
 - [Private memory and group turns](#private-memory-and-group-turns)
 - [Group policies (`groupPolicies`)](#group-policies-grouppolicies)
 - [Per-group sandbox settings](#per-group-sandbox-settings)
@@ -10,6 +11,10 @@ Tomo runs the Claude Agent SDK with permissions bypassed, so in your own DM the 
 - [Credential broker](#credential-broker)
 - [Per-agent permission scoping (`agentProfiles`)](#per-agent-permission-scoping-agentprofiles)
 - [Agent CLI tasks](#agent-cli-tasks)
+
+## Who counts as you
+
+Only your own handles reach your conversation; everyone else gets no reply ([Channels](channels.md#one-owner-one-conversation)). On iMessage that holds only for messages sent over iMessage, which Apple ties to an account. A text message (SMS) or RCS message carries a sender number the network does not check, so anyone can send one that claims to be from you: Tomo ignores such a message sent to it directly, and in a group it reads one as from an unknown member, never from you (it cannot `/summon` or approve a request). If Tomo cannot read from the Messages database how a message arrived, it tries that message again, and tells you if it gives up.
 
 ## Private memory and group turns
 

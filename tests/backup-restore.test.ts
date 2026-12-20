@@ -713,6 +713,22 @@ describe("acquireRestoreLock", () => {
 
     expect(readFileSync(join(dir, "restore.lock"), "utf-8").trim()).toBe("3333");
   });
+
+  it.skipIf(process.getuid?.() === 0)("does not take over a lock it cannot read: it may be a live restore's", () => {
+    const dir = join(paths.unit, "tomo");
+    mkdirSync(dir, { recursive: true });
+    const lock = join(dir, "restore.lock");
+    writeFileSync(lock, "1111\n");
+    chmodSync(lock, 0o000);
+    try {
+      expect(() => acquireRestoreLock(dir, { pid: 2222, isAlive: () => false })).toThrow(/remove .*restore\.lock/);
+      expect(existsSync(lock)).toBe(true);
+      expect(readdirSync(dir)).toEqual(["restore.lock"]);
+    } finally {
+      chmodSync(lock, 0o600);
+    }
+    expect(readFileSync(lock, "utf-8").trim()).toBe("1111");
+  });
 });
 
 describe("sweepRestoreLeftovers", () => {

@@ -76,7 +76,7 @@ export class ManagedProvisioner {
       raw = JSON.parse(readFileSync(this.path, "utf8"));
     } catch (err) {
       if (isEnoent(err)) return {};
-      throw new Error(`${this.path} cannot be read (${err instanceof Error ? err.message : String(err)}); fix or delete it to provision afresh`);
+      throw new Error(`${this.path} cannot be read (${err instanceof Error ? err.message : String(err)}); fix or delete it to provision afresh`, { cause: err });
     }
     if (!isRecord(raw)) throw new Error(`${this.path} is not a JSON object; fix or delete it to provision afresh`);
     return {

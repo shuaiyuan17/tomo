@@ -5,7 +5,6 @@ import { defaultRuntimePaths } from "./runtime-paths.js";
 import { log } from "./logger.js";
 import { canonicalTimeZone, validTimeZone } from "./timezone.js";
 import { normalizeImessageHandle } from "./sessions/keys.js";
-import { formatGroupSender } from "./agent/inbound-markers.js";
 
 /**
  * People registry: one markdown file per person, with `key: value`
@@ -369,22 +368,15 @@ export function resolveSenderTimeZone(
   return personTimeZone(resolveSender(people, channel, senderName, senderId));
 }
 
-/**
- * Sender prefix for group transcript lines: the wire display name, annotated
- * with the canonical name when they differ: `ja 🚀 (John Appleseed)`. The name the
- * group sees comes first; that is who Tomo should address. A display name
- * that could pass for a harness marker is quoted (formatGroupSender).
- */
-export function annotateSenderName(
+/** The name on a group sender's people record, when it is not their display name: `ja 🚀` is John Appleseed. */
+export function senderCanonicalName(
   people: PersonRecord[],
   channel: string,
   senderName: string,
   senderId?: string,
-): string {
+): string | undefined {
   const person = resolveSender(people, channel, senderName, senderId);
-  const label = formatGroupSender(senderName);
-  if (!person || normalizeName(person.name) === normalizeName(senderName)) return label;
-  return `${label} (${person.name})`;
+  return person && normalizeName(person.name) !== normalizeName(senderName) ? person.name : undefined;
 }
 
 function slugForName(name: string): string {

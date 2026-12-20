@@ -3,11 +3,11 @@ import { config } from "../config.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import {
-  annotateSenderName,
   autoBindHandle,
   createPeopleSnapshot,
   findPersonByHandle,
   resolveSenderTimeZone,
+  senderCanonicalName,
   type PeopleSnapshot,
 } from "../people.js";
 import { groupSpending, resolveGroupPolicy } from "../permissions/group-policy.js";
@@ -25,7 +25,7 @@ import type { DeferredGroupTurns } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import type { GroupBudget } from "./group-budget.js";
 import type { InboundItem } from "./inbound-batcher.js";
-import { formatGroupTag, stampSource } from "./inbound-markers.js";
+import { formatGroupSender, formatGroupTag, stampSource } from "./inbound-markers.js";
 import { SteerDeclinedError } from "./live-session.js";
 import { isSilentReply } from "./text-utils.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
@@ -270,8 +270,9 @@ export class InboundTurns {
     people: PeopleSnapshot,
   ): string {
     if (!message.isGroup) return message.text;
-    const sender = annotateSenderName(people.scoped(false), channel.name, message.senderName, message.senderId);
-    const prefixed = `${sender}: ${message.text}`;
+    const canonical = senderCanonicalName(people.scoped(false), channel.name, message.senderName, message.senderId);
+    // The name the group sees first: that is who Tomo addresses.
+    const prefixed = `${formatGroupSender(message.senderName)}${canonical ? ` (${canonical})` : ""}: ${message.text}`;
     if (!isDmSessionKey(sessionKey)) return prefixed;
     const label = message.chatTitle ?? this.deps.sessions.getEntry(`${channel.name}:${message.chatId}`)?.chatTitle;
     return `${formatGroupTag(label)} ${prefixed}`;

@@ -824,7 +824,7 @@ describe("durable inbox: a channel still retrying at start", () => {
     let comeUp!: () => void;
     const recovered = new Promise<void>((resolve) => { comeUp = resolve; });
     channel.start = async () => { throw new ChannelStartRetrying("not yet", recovered); };
-    channel.reachable = () => up;
+    Object.assign(channel, { reachable: () => up });
     const send = channel.send.bind(channel);
     channel.send = async (msg) => {
       if (!up) throw new Error("not reachable yet");

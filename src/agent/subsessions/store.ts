@@ -65,7 +65,7 @@ import {
 export type SubsessionStoreState = "ok" | "missing" | "unreadable";
 
 export class SubsessionStoreError extends Error {
-  constructor(message: string, readonly cause?: unknown) {
+  constructor(message: string, override readonly cause?: unknown) {
     super(message);
     this.name = "SubsessionStoreError";
   }

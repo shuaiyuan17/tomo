@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { chromium, expect as browserExpect, type Browser } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
+
+import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { WebChannel } from "../../src/channels/web.js";
+import { WebSupervisor } from "../../src/web/supervisor.js";
+import { watchBus } from "../../src/watch/bus.js";
+import { CronStore } from "../../src/cron/store.js";
+
+installAgentTestHooks();
+let agent: Agent;
+let browser: Browser;
+beforeEach(() => {
+  watchBus.reset();
+  mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
+});
+afterEach(async () => { await browser?.close(); await agent?.stop(); });
+
+it("the Study's Cron page edits a job in its card and adds one, by keyboard, through the cron store", async () => {
+  const dbPath = resolve(mockConfig.tomoHome, "data", "tomo.db");
+  const store = new CronStore(dbPath);
+  const job = store.add({ name: "Morning briefing", schedule: { kind: "every", everyMs: 3_600_000 }, message: "Summarise the news", sessionKey: "dm:owner" });
+
+  agent = new Agent();
+  const channel = new WebChannel(mockConfig.owner, undefined, { stop: (key) => agent.stopTurn(key) });
+  const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, cronDbPath: dbPath });
+  channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
+  await channel.start();
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  const refused: string[] = [];
+  page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) refused.push(message.text()); });
+  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/cron`);
+  const study = page.locator("#study");
+  const row = study.locator(`#cron-job-${job.id}`);
+  await browserExpect(row.getByRole("heading", { name: "Morning briefing" })).toBeVisible();
+
+  // Edit opens the form in the card, focus in its name; Esc closes it and gives the focus back.
+  const edit = row.getByRole("button", { name: "Edit Morning briefing" });
+  await edit.click();
+  const form = row.getByTestId("cron-editor");
+  await browserExpect(form.getByLabel("Name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await browserExpect(form).toHaveCount(0);
+  await browserExpect(edit).toBeFocused();
+
+  // A new name, then every weekday at 7:30, saved with Enter: the card shows it at once.
+  await page.keyboard.press("Enter");
+  await browserExpect(form.getByLabel("Name")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.type("Weekday briefing");
+  await form.getByRole("radio", { name: "On days" }).click();
+  await form.getByLabel("Time").fill("07:30");
+  for (const day of ["Saturday", "Sunday"]) await form.getByRole("button", { name: day }).click();
+  await browserExpect(form.getByTestId("cron-preview")).toHaveText("Weekdays at 7:30 AM");
+  await form.getByLabel("Name").press("Enter");
+  await browserExpect(form).toHaveCount(0);
+  await browserExpect(row.getByRole("heading", { name: "Weekday briefing" })).toBeVisible();
+  await browserExpect(row.locator("[data-cron-schedule]")).toContainText("Weekdays at 7:30 AM");
+  const edited = new CronStore(dbPath).get(job.id)!;
+  expect(edited).toMatchObject({ name: "Weekday briefing", schedule: { kind: "cron", expr: "30 7 * * 1-5" }, message: "Summarise the news", sessionKey: "dm:owner" });
+  const next = new Date(edited.nextRunAt!);
+  expect([next.getHours(), next.getMinutes(), next.getDay() % 6 !== 0]).toEqual([7, 30, true]);
+
+  // A schedule with no future run is refused by the server, and the form keeps what was typed.
+  await row.getByRole("button", { name: "Edit Weekday briefing" }).click();
+  await form.getByRole("radio", { name: "Cron" }).click();
+  await form.getByLabel("Cron expression").fill("0 0 30 2 *");
+  await form.getByRole("button", { name: "Save" }).click();
+  await browserExpect(form.getByRole("alert")).toHaveText("This schedule has no future run.");
+  await browserExpect(form.getByLabel("Cron expression")).toHaveValue("0 0 30 2 *");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  expect(new CronStore(dbPath).get(job.id)!.schedule).toEqual({ kind: "cron", expr: "30 7 * * 1-5", tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+
+  // A new job: refused until it has a name, then added for the owner's conversation and listed.
+  await study.getByRole("button", { name: "New job" }).click();
+  const add = study.getByRole("form", { name: "New job" });
+  await add.getByRole("button", { name: "Add job" }).click();
+  await browserExpect(add.getByRole("alert")).toHaveText("Give it a name.");
+  await add.getByLabel("Name").fill("Stretch");
+  await add.getByLabel("Message").fill("Time to stand up and stretch");
+  await add.getByRole("radio", { name: "Repeat" }).click();
+  await add.getByLabel("Every").fill("45");
+  await add.getByRole("radio", { name: "minutes" }).click();
+  await browserExpect(add.getByTestId("cron-preview")).toHaveText("Every 45 minutes");
+  await add.getByLabel("Message").press("ControlOrMeta+Enter");
+  await browserExpect(add).toHaveCount(0);
+  await browserExpect(study.getByRole("heading", { name: "Stretch" })).toBeVisible();
+  const added = new CronStore(dbPath).list().find((j) => j.name === "Stretch")!;
+  expect(added).toMatchObject({ sessionKey: "dm:owner", enabled: true, schedule: { kind: "every", everyMs: 45 * 60_000 }, message: "Time to stand up and stretch" });
+  expect(added.nextRunAt! - Date.now()).toBeGreaterThan(44 * 60_000);
+
+  // Deleting still asks first.
+  await study.getByRole("button", { name: "Delete Stretch" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click();
+  await browserExpect(study.getByRole("heading", { name: "Stretch" })).toHaveCount(0);
+  expect(new CronStore(dbPath).list().map((j) => j.name)).toEqual(["Weekday briefing"]);
+  expect(refused).toEqual([]);
+});

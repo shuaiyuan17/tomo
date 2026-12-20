@@ -320,7 +320,32 @@ export function parseScheduleString(input: string): CronSchedule {
   }
 
   // Assume cron expression
-  return { kind: "cron", expr: input, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  return { kind: "cron", expr: input, tz: defaultCronZone() };
+}
+
+/** The zone a cron expression is pinned to when its creator gave none: this machine's, fixed at creation. */
+export function defaultCronZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/**
+ * The instant a wall-clock time ("YYYY-MM-DDTHH:mm") names in `tz`, as an ISO
+ * string, resolved by croner as cron expressions are: a time in a spring-forward
+ * gap moves forward to the first real minute after it. Null when croner cannot
+ * place it, or when the date does not exist (Feb 30).
+ */
+export function localTimeIn(local: string, tz: string): string | null {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
+  if (!parts) return null;
+  const [y, mo, d, h, mi] = parts.slice(1).map(Number);
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d || h > 23 || mi > 59) return null;
+  try {
+    const next = new Cron(`${local}:00`, { timezone: tz }).nextRun(new Date(0));
+    return next ? next.toISOString() : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseAtSchedule(at: string): number {

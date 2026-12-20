@@ -29,4 +29,23 @@ export const cron = {
     everyDays_other: "每 {{count}} 天", everyHours_other: "每 {{count}} 小时",
     everyMinutes_other: "每 {{count}} 分钟", everySeconds_other: "每 {{count}} 秒",
   }, working: "处理中…", offline: "连接后才能修改。",
+  edit: "编辑", editLabel: "编辑 {{name}}", add: "新建任务",
+  form: {
+    addTitle: "新建任务", editTitle: "编辑 {{name}}", name: "名称", when: "时间", message: "消息",
+    messagePlaceholder: "运行时发给 Tomo 的话",
+    mode: { days: "按星期", every: "重复", once: "一次", custom: "Cron" },
+    at: "日期和时间", time: "时间", days: "星期", every: "每", expr: "Cron 表达式",
+    unit: { minutes: "分钟", hours: "小时", days: "天" }, unitLabel: "单位",
+    exprHint: "分 时 日 月 星期",
+    save: "保存", saving: "保存中…", create: "添加任务", creating: "添加中…",
+    problem: {
+      name: "起个名字。", message: "写上要发的消息。", at: "选一个日期和时间。", past: "这个时间已经过了。",
+      time: "选一个时间。", days: "至少选一天。", every: "填整数，1 分钟到 366 天之间。", expr: "五或六段，用空格隔开。",
+    },
+    error: {
+      invalid_schedule: "调度器读不懂这个计划。", unschedulable: "这个计划之后不会再运行。",
+      cron_running: "正在运行，稍后再改。",
+      invalid_cron_change: "表单里有内容没被接受，检查一下名称和消息。",
+    },
+  },
 } satisfies Translation<typeof en>;

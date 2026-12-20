@@ -28,4 +28,23 @@ export const cron = {
     everyDays_one: "Every day", everyDays_other: "Every {{count}} days", everyHours_one: "Every hour", everyHours_other: "Every {{count}} hours",
     everyMinutes_one: "Every minute", everyMinutes_other: "Every {{count}} minutes", everySeconds_one: "Every second", everySeconds_other: "Every {{count}} seconds",
   }, working: "Working…", offline: "Changes are available while connected.",
+  edit: "Edit", editLabel: "Edit {{name}}", add: "New job",
+  form: {
+    addTitle: "New job", editTitle: "Edit {{name}}", name: "Name", when: "When", message: "Message",
+    messagePlaceholder: "What Tomo is asked when it runs",
+    mode: { days: "On days", every: "Repeat", once: "Once", custom: "Cron" },
+    at: "Date and time", time: "Time", days: "Days", every: "Every", expr: "Cron expression",
+    unit: { minutes: "minutes", hours: "hours", days: "days" }, unitLabel: "Unit",
+    exprHint: "minute hour day month weekday",
+    save: "Save", saving: "Saving…", create: "Add job", creating: "Adding…",
+    problem: {
+      name: "Give it a name.", message: "Write what it should say.", at: "Pick a date and time.", past: "That time has passed.",
+      time: "Pick a time.", days: "Pick at least one day.", every: "Use a whole number, from 1 minute to 366 days.", expr: "Five or six fields, separated by spaces.",
+    },
+    error: {
+      invalid_schedule: "The scheduler cannot read this schedule.", unschedulable: "This schedule has no future run.",
+      cron_running: "It's running now. Change the schedule after it finishes.",
+      invalid_cron_change: "Something in the form was not accepted. Check the name and message.",
+    },
+  },
 } as const;

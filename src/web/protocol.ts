@@ -1219,6 +1219,37 @@ const settingValueSchema = z.union([z.string().max(200), z.boolean(), z.null()])
 export const settingSaveSchema = z.object({ value: settingValueSchema, from: settingValueSchema, confirm: z.literal(true) }).strict();
 /** A confirmed cron change: PATCH sets `enabled`, DELETE removes. */
 export const cronChangeSchema = z.object({ revision: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true), enabled: z.boolean().optional() }).strict();
+/** No control characters (a name is one line); a message may hold line breaks and tabs. */
+// eslint-disable-next-line no-control-regex
+const NO_CONTROL = /^[^\u0000-\u001f\u007f]*$/;
+// eslint-disable-next-line no-control-regex
+const NO_CONTROL_BUT_LINES = /^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/;
+const validZone = (tz: string) => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } };
+/** A job's name and message, as `schedule_create` bounds them. */
+export const cronNameSchema = z.string().trim().min(1).max(80).regex(NO_CONTROL);
+export const cronMessageSchema = z.string().max(4000).regex(NO_CONTROL_BUT_LINES).refine((text) => text.trim().length > 0);
+/**
+ * A schedule the Study sends: a date-time (with or without an offset; without
+ * one the daemon's zone applies), an interval, or a five- or six-field cron
+ * expression with an optional IANA zone. Whether it has a future run is the
+ * store's check.
+ */
+export const cronScheduleSchema = z.discriminatedUnion("kind", [
+  // A wall-clock time and the zone it is read in; the daemon resolves the instant (DST included).
+  z.object({ kind: z.literal("at"), local: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), tz: z.string().min(1).max(64).refine(validZone) }).strict(),
+  z.object({ kind: z.literal("every"), everyMs: z.number().int().positive() }).strict(),
+  z.object({ kind: z.literal("cron"), expr: z.string().trim().min(9).max(120).regex(/^[0-9A-Za-z*/,?#LW-]+(?: [0-9A-Za-z*/,?#LW-]+){4,5}$/),
+    tz: z.string().min(1).max(64).refine(validZone).optional() }).strict(),
+]);
+/** A confirmed edit of a job's intent (PATCH /cron/<id> without `enabled`): at least one field. */
+export const cronEditSchema = z.object({ revision: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true),
+  name: cronNameSchema.optional(), message: cronMessageSchema.optional(), schedule: cronScheduleSchema.optional() }).strict()
+  .refine((edit) => edit.name !== undefined || edit.message !== undefined || edit.schedule !== undefined);
+/** A new job (POST /cron), always for the owner's own conversation. */
+export const cronCreateSchema = z.object({ confirm: z.literal(true), name: cronNameSchema, message: cronMessageSchema, schedule: cronScheduleSchema }).strict();
+export type WebCronScheduleInput = z.infer<typeof cronScheduleSchema>;
+/** What a cron edit or creation answers: the job as it now is. */
+export interface WebCronWriteResult { ok: true; job: WebCronJob }
 export class WebError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
 }

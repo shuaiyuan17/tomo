@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, CalendarClock, ChevronRight, Clock, Pause, Play, Repeat, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertCircle, CalendarClock, ChevronRight, Clock, Pause, Pencil, Play, Plus, Repeat, Trash2 } from "lucide-react";
 import type { WebCronJob, WebSession } from "../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconSwap } from "@/components/ui/icon-swap";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, Reveal } from "@/components/ui/collapsible";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ApiError, mutate } from "./api.js";
 import { formatWhen, useResource } from "./study-data.js";
 import { describeSchedule } from "./cron-schedule.js";
+import { CronEditor } from "./cron-editor.js";
 import { formatUntil } from "./scheduled.js";
 import { useNow } from "./use-now.js";
 import { listMotion, measureExit, useAppeared, useExiting } from "./motion.js";
@@ -29,8 +30,9 @@ export function cronStatus(job: WebCronJob): { label: string; tone: "ok" | "warn
   return { label: i18n.t("cron:status.never"), tone: "muted" };
 }
 
-export function CronJobRow({ job, actions, highlighted, sessions, motion }: { job: WebCronJob; actions?: ReactNode; highlighted?: boolean; sessions?: readonly WebSession[];
-  /** A row coming in or going (`listMotion`). */ motion?: string }) {
+export function CronJobRow({ job, actions, highlighted, sessions, motion, editor }: { job: WebCronJob; actions?: ReactNode; highlighted?: boolean; sessions?: readonly WebSession[];
+  /** A row coming in or going (`listMotion`). */ motion?: string;
+  /** The job's form, open in its card in place of its run state and message. */ editor?: ReactNode }) {
   const { t } = useTranslation("cron");
   const status = cronStatus(job);
   const showsNext = job.enabled && !!job.nextRunAt;
@@ -76,13 +78,16 @@ export function CronJobRow({ job, actions, highlighted, sessions, motion }: { jo
         </div>
         {actions}
       </div>
-      {cells.length > 0 && <dl className="mt-3 mb-0 flex flex-wrap gap-x-10 gap-y-2 text-[13px]">
-        {cells.map((cell) => <div key={cell.label}><dt className={meta}>{cell.label}</dt>
-          <dd className={cn("m-0", "warn" in cell && cell.warn && "text-destructive")} title={"title" in cell ? cell.title : undefined}>{cell.value}</dd></div>)}
-      </dl>}
-      <CollapsibleTrigger className="group mt-3 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-        <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />{t("message")}</CollapsibleTrigger>
-      <CollapsibleContent><p className="mt-2 mb-0 rounded-lg bg-muted px-4 py-3 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{job.message}</p></CollapsibleContent>
+      <Reveal open={!editor}>
+        {cells.length > 0 && <dl className="mt-3 mb-0 flex flex-wrap gap-x-10 gap-y-2 text-[13px]">
+          {cells.map((cell) => <div key={cell.label}><dt className={meta}>{cell.label}</dt>
+            <dd className={cn("m-0", "warn" in cell && cell.warn && "text-destructive")} title={"title" in cell ? cell.title : undefined}>{cell.value}</dd></div>)}
+        </dl>}
+        <CollapsibleTrigger className="group mt-3 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+          <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />{t("message")}</CollapsibleTrigger>
+        <CollapsibleContent><p className="mt-2 mb-0 rounded-lg bg-muted px-4 py-3 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{job.message}</p></CollapsibleContent>
+      </Reveal>
+      <Reveal open={!!editor}><div className="mt-4 border-t pt-4">{editor}</div></Reveal>
     </Collapsible>
   </li>;
 }
@@ -95,7 +100,8 @@ export function cronRowId(id: string): string { return `cron-job-${id}`; }
 /** How long a linked job stays highlighted. */
 const HIGHLIGHT_MS = 2500;
 
-export function CronList({ jobs, actions, focus = null, sessions }: { jobs: WebCronJob[]; actions?: (job: WebCronJob) => ReactNode; focus?: string | null; sessions?: readonly WebSession[] }) {
+export function CronList({ jobs, actions, focus = null, sessions, editor }: { jobs: WebCronJob[]; actions?: (job: WebCronJob) => ReactNode; focus?: string | null; sessions?: readonly WebSession[];
+  /** The form open in a job's card, if any. */ editor?: (job: WebCronJob) => ReactNode }) {
   const { t } = useTranslation("cron");
   const sorted = useMemo(() => [...jobs].sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)), [jobs]);
   const [highlighted, setHighlighted] = useState<string | null>(null);
@@ -117,7 +123,7 @@ export function CronList({ jobs, actions, focus = null, sessions }: { jobs: WebC
   if (!shown.length) return <Empty icon={<Clock strokeWidth={1.75} />}>{t("empty")}</Empty>;
   return <>
     {focus && !present && <p className={cn(meta, "mt-0 mb-3")} role="status">{t("gone")}</p>}
-    <ul className="m-0 list-none space-y-3 p-0">{shown.map(({ item: job, exiting }) => <CronJobRow key={job.id} job={job} motion={listMotion(exiting, appeared.has(job.id))} actions={actions?.(job)} highlighted={highlighted === job.id} sessions={sessions} />)}</ul>
+    <ul className="m-0 list-none space-y-3 p-0">{shown.map(({ item: job, exiting }) => <CronJobRow key={job.id} job={job} motion={listMotion(exiting, appeared.has(job.id))} actions={actions?.(job)} highlighted={highlighted === job.id} sessions={sessions} editor={editor?.(job)} />)}</ul>
   </>;
 }
 
@@ -134,7 +140,8 @@ const CRON_ERRORS: Record<string, `cron:error.${string}`> = {
 type CronAction = "pause" | "resume" | "delete";
 
 /** Pause / resume / delete, each behind a confirmation naming the job. */
-export function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator: Mutator; onDone: () => void }) {
+export function CronActions({ job, mutator, onDone, onEdit, editing }: { job: WebCronJob; mutator: Mutator; onDone: () => void;
+  /** Open the job's form; absent: no Edit button. */ onEdit?: () => void; editing?: boolean }) {
   const { t } = useTranslation(["cron", "common"]);
   const [open, setOpen] = useState<CronAction | null>(null);
   // Keep the last action's copy while Radix plays its closing animation.
@@ -165,10 +172,23 @@ export function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator
     delete: { title: t("confirm.deleteTitle", { name: job.name }), action: t("confirm.delete"), body: t("confirm.deleteBody") },
   };
   const toggle: CronAction = job.enabled ? "pause" : "resume";
+  // The form closing takes the focus with it: back to the button that opened it, unless it went somewhere on purpose.
+  const editButton = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    // (The form fades out still mounted: a field in it may hold the focus until it is gone.)
+    const active = document.activeElement;
+    if (wasEditing.current && !editing && (!active || active === document.body || !active.isConnected || !!active.closest("[data-testid=cron-editor]"))) editButton.current?.focus({ preventScroll: true });
+    wasEditing.current = !!editing;
+  }, [editing]);
   const shown = open ?? lastAction;
   const iconButton = "size-8 rounded-lg text-muted-foreground max-phone:size-10 hover:bg-foreground/[0.07] hover:text-foreground";
   return <>
     <div className="flex shrink-0 items-center gap-1">
+      {onEdit && <Tip label={t("edit")}>
+        <Button ref={editButton} type="button" variant="ghost" size="icon" className={cn(iconButton, editing && "bg-foreground/[0.07] text-foreground")} disabled={disabled} onClick={onEdit}
+          aria-label={t("editLabel", { name: job.name })} aria-expanded={editing ?? false}><Pencil strokeWidth={1.75} /></Button>
+      </Tip>}
       <Tip label={job.enabled ? t("pause") : t("resume")}>
         <Button type="button" variant="ghost" size="icon" className={iconButton} disabled={disabled} onClick={() => show(toggle)}
           aria-label={job.enabled ? t("pauseLabel", { name: job.name }) : t("resumeLabel", { name: job.name })}><IconSwap swap={job.enabled ? "pause" : "play"}>{job.enabled ? <Pause strokeWidth={1.75} /> : <Play strokeWidth={1.75} />}</IconSwap></Button>
@@ -203,8 +223,21 @@ export function CronActions({ job, mutator, onDone }: { job: WebCronJob; mutator
 export function Cron({ reload, mutator, focus }: { reload: number; mutator: Mutator; focus: string | null }) {
   const { t } = useTranslation("cron");
   const [resource, refetch] = useResource<{ jobs: WebCronJob[] }>("/cron", reload);
+  /** The job whose form is open, or "new"; one at a time. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const writable = !!mutator.bootstrap && mutator.live;
+  const done = () => { setEditing(null); refetch(); };
   return <Status resource={resource}>{resource.state === "ready" && <>
     {!mutator.live && <p className={cn(meta, "mt-0 mb-3")}>{t("offline")}</p>}
-    <CronList jobs={resource.value.jobs} focus={focus} sessions={mutator.bootstrap?.sessions} actions={(job) => <CronActions job={job} mutator={mutator} onDone={refetch} />} />
+    {/* The button and the new job's form take each other's place. */}
+    <Reveal open={editing !== "new"} className="pb-3"><Button variant="outline" size="sm" className="h-8 rounded-lg px-3 text-[12px] max-phone:h-10" disabled={!writable}
+      onClick={() => setEditing("new")}><Plus className="size-3.5" />{t("add")}</Button></Reveal>
+    <Reveal open={editing === "new"} className="pb-3"><section className={cn(card, "px-5 py-4")} aria-label={t("form.addTitle")}>
+      <h2 className="m-0 mb-4 text-[15px] font-medium">{t("form.addTitle")}</h2>
+      <CronEditor mutator={mutator} onSaved={done} onCancel={() => setEditing(null)} />
+    </section></Reveal>
+    <CronList jobs={resource.value.jobs} focus={focus} sessions={mutator.bootstrap?.sessions}
+      editor={(job) => editing === job.id ? <CronEditor key={job.id} job={job} mutator={mutator} onSaved={done} onCancel={() => setEditing(null)} onStale={refetch} /> : null}
+      actions={(job) => <CronActions job={job} mutator={mutator} onDone={refetch} editing={editing === job.id} onEdit={() => setEditing((open) => open === job.id ? null : job.id)} />} />
   </>}</Status>;
 }

@@ -1010,3 +1010,62 @@ describe("CronStore stale-run skips", () => {
     expect(() => new CronStore(TEST_PATH).setStaleAfter(job.id, -5)).toThrow(RangeError);
   });
 });
+
+describe("CronStore.update", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tomo-test-cron-update-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  let store: CronStore;
+  beforeEach(() => { store = new CronStore(join(dir, `${Math.random().toString(36).slice(2)}.db`)); });
+
+  it("changes the intent it is given and nothing else, never the session", () => {
+    const job = store.add({ name: "a", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "telegram:-5" });
+    const updated = store.update(job.id, { name: "b" });
+    expect(updated).toMatchObject({ name: "b", message: "m", sessionKey: "telegram:-5", nextRunAt: job.nextRunAt, schedule: job.schedule });
+  });
+
+  it("moves an enabled job's next run to the new schedule and forgets a one-shot's retries and hold", () => {
+    const job = store.add({ name: "a", schedule: { kind: "at", at: new Date(Date.now() + 60_000).toISOString() }, message: "m", sessionKey: "dm:o" });
+    editJobs(store.dbPath, (jobs) => { jobs[0].retryCount = 2; jobs[0].heldAt = Date.now(); });
+    const at = new Date(Date.now() + 7_200_000).toISOString();
+    const updated = store.update(job.id, { schedule: { kind: "at", at } });
+    expect(updated).toMatchObject({ nextRunAt: Date.parse(at), heldAt: null });
+    expect((updated as { retryCount?: number }).retryCount).toBeUndefined();
+  });
+
+  it("leaves a paused job without a next run", () => {
+    const job = store.add({ name: "a", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:o" });
+    store.setEnabled(job.id, false);
+    expect(store.update(job.id, { schedule: { kind: "every", everyMs: 60_000 } })).toMatchObject({ enabled: false, nextRunAt: null });
+  });
+
+  it("refuses, writing nothing: a guard that fails, a schedule with no future run, an interval out of bounds, a bad expression", () => {
+    const job = store.add({ name: "a", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:o" });
+    expect(store.update(job.id, { name: "b" }, () => false)).toBe("refused");
+    expect(store.update(job.id, { name: "b", schedule: { kind: "at", at: "2020-01-01T00:00:00Z" } })).toBe("unschedulable");
+    expect(store.update(job.id, { name: "b", schedule: { kind: "cron", expr: "0 0 30 2 *" } })).toBe("unschedulable");
+    expect(() => store.update(job.id, { schedule: { kind: "every", everyMs: 1_000 } })).toThrow(InvalidScheduleError);
+    expect(() => store.update(job.id, { schedule: { kind: "cron", expr: "not a cron" } })).toThrow(InvalidScheduleError);
+    expect(store.get(job.id)).toMatchObject({ name: "a", schedule: { kind: "every", everyMs: 3_600_000 } });
+    expect(store.update("missing", { name: "b" })).toBeUndefined();
+  });
+
+  it("refuses a new schedule or lifecycle while a run is in flight, but takes a new name or message", () => {
+    const job = store.add({ name: "a", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:o" });
+    expect(store.markStarted(job.id)).toBeDefined();
+    expect(store.update(job.id, { schedule: { kind: "every", everyMs: 60_000 } })).toBe("running");
+    expect(store.update(job.id, { deleteAfterRun: true })).toBe("running");
+    expect(store.get(job.id)).toMatchObject({ schedule: { kind: "every", everyMs: 3_600_000 }, deleteAfterRun: false });
+    expect(store.update(job.id, { name: "b", message: "n" })).toMatchObject({ name: "b", message: "n" });
+    store.markRun(job.id, "ok");
+    expect(store.update(job.id, { schedule: { kind: "every", everyMs: 60_000 } })).toMatchObject({ schedule: { kind: "every", everyMs: 60_000 } });
+  });
+
+  it("adds a schedulable job with its next run, and adds nothing for one with no future run", () => {
+    const added = store.addSchedulable({ name: "a", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:o" });
+    expect(added).toMatchObject({ enabled: true, nextRunAt: expect.any(Number) });
+    expect(store.addSchedulable({ name: "b", schedule: { kind: "at", at: "2020-01-01T00:00:00Z" }, message: "m", sessionKey: "dm:o" })).toBe("unschedulable");
+    expect(store.addSchedulable({ name: "c", schedule: { kind: "cron", expr: "0 0 30 2 *" }, message: "m", sessionKey: "dm:o" })).toBe("unschedulable");
+    expect(() => store.addSchedulable({ name: "d", schedule: { kind: "cron", expr: "99 99 * * *" }, message: "m", sessionKey: "dm:o" })).toThrow(InvalidScheduleError);
+    expect(store.list().map((job) => job.name)).toEqual(["a"]);
+  });
+});

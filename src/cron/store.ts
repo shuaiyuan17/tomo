@@ -7,7 +7,8 @@ import { deleteMeta, digestOf, isPlaceholder, keepAside, metaValue, setMeta, wri
 import { writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
-import { computeNextRun, everyIntervalReason, isSingleFire, missedSlots, staleWindowMs, type StaleSkip } from "./schedule.js";
+import { computeNextRun, everyIntervalReason, isSingleFire, missedSlots, staleWindowMs, unschedulableReason, type StaleSkip } from "./schedule.js";
+import { errorMessage } from "../error-text.js";
 
 /** Failed one-shot ("at") jobs retry this many times before being disabled. */
 export const ONE_SHOT_MAX_RETRIES = 2;
@@ -25,6 +26,14 @@ export class InvalidScheduleError extends Error {
     super(`invalid schedule: ${reason}`);
     this.name = "InvalidScheduleError";
   }
+}
+
+/** What `CronStore.update` may change: a job's intent, never its session or run state. */
+export interface CronJobEdit {
+  name?: string;
+  message?: string;
+  schedule?: CronSchedule;
+  deleteAfterRun?: boolean;
 }
 
 /**
@@ -122,6 +131,20 @@ export class CronStore {
     deleteAfterRun?: boolean;
     staleAfterMs?: number;
   }): CronJob {
+    return this.insert(opts, false) as CronJob;
+  }
+
+  /**
+   * As `add`, for someone asking for a new job (the web Study): the schedule
+   * must have a run after now, checked in the same write transaction as the
+   * insert, so an enabled job never lands without a next run.
+   * `"unschedulable"`, writing nothing, when it has none.
+   */
+  addSchedulable(opts: Parameters<CronStore["add"]>[0]): CronJob | "unschedulable" {
+    return this.insert(opts, true);
+  }
+
+  private insert(opts: Parameters<CronStore["add"]>[0], requireNextRun: boolean): CronJob | "unschedulable" {
     // The one schedule check the store itself owes: an unusable `every`
     // interval is not a state this store may represent at all (unlike a past
     // `at` time, which every fired one-shot is). A caller that skipped
@@ -131,26 +154,32 @@ export class CronStore {
       const bad = everyIntervalReason(opts.schedule.everyMs);
       if (bad !== null) throw new InvalidScheduleError(bad);
     }
-    const now = Date.now();
-    const job: CronJob = {
-      id: randomUUID().slice(0, 8),
-      name: opts.name,
-      enabled: true,
-      schedule: opts.schedule,
-      message: opts.message,
-      sessionKey: opts.sessionKey,
-      deleteAfterRun: opts.deleteAfterRun ?? (opts.schedule.kind === "at"),
-      createdAt: now,
-      nextRunAt: computeNextRun(opts.schedule, now),
-      lastRunAt: null,
-      lastStatus: null,
-      lastStartedAt: null,
-      lastRunId: null,
-      lastCompletedRunId: null,
-      ...(opts.staleAfterMs !== undefined ? { staleAfterMs: opts.staleAfterMs } : {}),
-    };
-    this.mutate((jobs) => jobs.push(job));
-    return job;
+    return this.mutate((jobs) => {
+      const now = Date.now();
+      let nextRunAt: number | null;
+      // croner throws on an expression it cannot read: a bad schedule, not a store failure.
+      try { nextRunAt = computeNextRun(opts.schedule, now); } catch (err) { throw new InvalidScheduleError(errorMessage(err)); }
+      if (requireNextRun && nextRunAt === null) return "unschedulable";
+      const job: CronJob = {
+        id: randomUUID().slice(0, 8),
+        name: opts.name,
+        enabled: true,
+        schedule: opts.schedule,
+        message: opts.message,
+        sessionKey: opts.sessionKey,
+        deleteAfterRun: opts.deleteAfterRun ?? (opts.schedule.kind === "at"),
+        createdAt: now,
+        nextRunAt,
+        lastRunAt: null,
+        lastStatus: null,
+        lastStartedAt: null,
+        lastRunId: null,
+        lastCompletedRunId: null,
+        ...(opts.staleAfterMs !== undefined ? { staleAfterMs: opts.staleAfterMs } : {}),
+      };
+      jobs.push(job);
+      return job;
+    });
   }
 
   /** Rewrite sessionKey on all jobs matching oldKey. Returns count changed. */
@@ -233,6 +262,63 @@ export class CronStore {
         // Clear rather than leave a stale timestamp that list/detail views
         // would show as a "next run" that will never fire.
         job.nextRunAt = null;
+      }
+      return job;
+    });
+  }
+
+  /**
+   * Change what a job is: its name, its message, its schedule (and with it
+   * whether it is deleted after a successful run). Never the session it
+   * delivers to. Returns the job, `undefined` when it is gone, `"refused"`
+   * when `guard` (checked inside the write transaction, as for setEnabled)
+   * rejects it, and `"unschedulable"`, writing nothing, when the new schedule
+   * has no future run: unlike `add`, this is always someone asking for a
+   * schedule, so a time that has passed is refused rather than stored.
+   *
+   * A new schedule moves an enabled job's `nextRunAt` to its first run from
+   * now and drops a one-shot's retry count and hold: they belonged to the old
+   * time. A paused job stays paused, with no next run, until it is resumed. A
+   * run already in flight is not touched; its completion schedules from the
+   * new schedule.
+   */
+  update(id: string, edit: CronJobEdit): CronJob | undefined | "unschedulable" | "running";
+  update(id: string, edit: CronJobEdit, guard: (job: CronJob) => boolean): CronJob | undefined | "refused" | "unschedulable" | "running";
+  update(id: string, edit: CronJobEdit, guard?: (job: CronJob) => boolean): CronJob | undefined | "refused" | "unschedulable" | "running" {
+    if (edit.schedule?.kind === "every") {
+      const bad = everyIntervalReason(edit.schedule.everyMs);
+      if (bad !== null) throw new InvalidScheduleError(bad);
+    }
+    // Checked, computed and written in one transaction: what is checked is what is written.
+    return this.mutate((jobs) => {
+      const job = jobs.find((j) => j.id === id);
+      if (!job) return undefined;
+      if (guard && !guard(job)) return "refused";
+      const reschedule = !!edit.schedule && JSON.stringify(edit.schedule) !== JSON.stringify(job.schedule);
+      const relifecycle = edit.deleteAfterRun !== undefined && edit.deleteAfterRun !== job.deleteAfterRun;
+      // A run in flight is completed by markRun against the job's schedule and
+      // lifecycle: changing them under it would advance an interval twice, or
+      // delete or park the job. Its name and message do not matter to it.
+      if ((reschedule || relifecycle) && isInterrupted(job)) return "running";
+      const now = Date.now();
+      let nextRunAt = job.nextRunAt;
+      if (reschedule) {
+        let reason: string | null;
+        try { reason = unschedulableReason(edit.schedule!, now); } catch (err) { throw new InvalidScheduleError(errorMessage(err)); }
+        if (reason !== null) return "unschedulable";
+        if (job.enabled) {
+          try { nextRunAt = computeNextRun(edit.schedule!, now); } catch (err) { throw new InvalidScheduleError(errorMessage(err)); }
+          if (nextRunAt === null) return "unschedulable";
+        }
+      }
+      if (edit.name !== undefined) job.name = edit.name;
+      if (edit.message !== undefined) job.message = edit.message;
+      if (edit.deleteAfterRun !== undefined) job.deleteAfterRun = edit.deleteAfterRun;
+      if (reschedule) {
+        job.schedule = edit.schedule!;
+        delete job.retryCount;
+        if (job.heldAt != null) job.heldAt = null;
+        job.nextRunAt = nextRunAt;
       }
       return job;
     });

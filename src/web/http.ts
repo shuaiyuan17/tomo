@@ -18,7 +18,7 @@ import { webConfigSchema } from "./config.js";
 import { mcpView } from "./config-view.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { clipSearchQuery, credentialSubmitSchema, groupPolicyMoveSchema, groupPolicySaveSchema, permissionDecisionSchema, permissionRevokeSchema, personaWriteSchema, cronChangeSchema, settingSaveSchema, WEB_SETTING_KEYS, type WebSettingKey, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
+import { clipSearchQuery, credentialSubmitSchema, groupPolicyMoveSchema, groupPolicySaveSchema, permissionDecisionSchema, permissionRevokeSchema, personaWriteSchema, cronChangeSchema, cronCreateSchema, cronEditSchema, settingSaveSchema, WEB_SETTING_KEYS, type WebSettingKey, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebStreamSnapshot, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import type { WebSkillsLive } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
@@ -640,9 +640,27 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // CSRF and JSON; plus the daemon epoch the page was loaded under, and a
         // configured owner.
         await ownerWrite();
-        const parsed = cronChangeSchema.safeParse(await body(req));
+        const raw = await body(req);
+        const id = url.pathname.split("/").at(-1)!;
+        // A PATCH with `enabled` pauses or resumes; one without edits the
+        // job's name, message or schedule; a DELETE has neither.
+        if (req.method === "PATCH" && !(typeof raw === "object" && raw !== null && "enabled" in raw)) {
+          const edit = cronEditSchema.safeParse(raw);
+          if (!edit.success) throw new WebError(400, "invalid_cron_change");
+          json(res, 200, await deps.data.cron.edit(id, edit.data.revision, { name: edit.data.name, message: edit.data.message, schedule: edit.data.schedule }));
+          return;
+        }
+        const parsed = cronChangeSchema.safeParse(raw);
         if (!parsed.success || (req.method === "PATCH") !== (parsed.data.enabled !== undefined)) throw new WebError(400, "invalid_cron_change");
-        json(res, 200, await deps.data.cron.change(url.pathname.split("/").at(-1)!, parsed.data.revision, parsed.data.enabled));
+        json(res, 200, await deps.data.cron.change(id, parsed.data.revision, parsed.data.enabled));
+        return;
+      } else if (req.method === "POST" && url.pathname === "/api/v1/cron") {
+        // A new job, for the owner's own conversation: the gate of every
+        // write, then the store's own transaction (no RPC).
+        await ownerWrite();
+        const parsed = cronCreateSchema.safeParse(await body(req));
+        if (!parsed.success) throw new WebError(400, "invalid_cron_change");
+        json(res, 200, await deps.data.cron.create(parsed.data));
         return;
       } else if (req.method === "PUT" && PERSONA_PATH.test(url.pathname)) {
         // A persona file saved whole (Memory → Core self): the gate of every

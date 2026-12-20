@@ -41,6 +41,8 @@ const confirm = true;
 const ROUTES: Record<string, Route> = {
   "change a cron job": { method: "PATCH", path: "/cron/job-1", body: { revision: "a".repeat(64), confirm, enabled: false }, checks: FULL },
   "delete a cron job": { method: "DELETE", path: "/cron/job-1", body: { revision: "a".repeat(64), confirm }, checks: FULL },
+  "edit a cron job": { method: "PATCH", path: "/cron/job-1", body: { revision: "a".repeat(64), confirm, name: "Renamed" }, checks: FULL },
+  "add a cron job": { method: "POST", path: "/cron", body: { confirm, name: "New", message: "Hello", schedule: { kind: "every", everyMs: 3_600_000 } }, checks: FULL },
   "home snapshot": { method: "POST", path: "/home/snapshot", body: { requestId: ID, revision: "r1", png: png() }, checks: FULL },
   "save a persona file": { method: "PUT", path: "/persona/SOUL.md", body: { content: "soul", rev: null, confirm }, checks: FULL },
   "voice": { method: "POST", path: "/voice", body: { language: "en-US", confirm }, checks: FULL },
@@ -94,7 +96,8 @@ beforeEach(async () => {
   const data = {
     catalog: () => ({ sessions: [], ownerId, setupRequired: ownerId ? false : "owner" }),
     agentName: () => "Tomo", locale: () => undefined,
-    cron: { change: async () => { reached.push("cron"); return { ok: true }; } },
+    cron: { change: async () => { reached.push("cron"); return { ok: true }; }, edit: async () => { reached.push("cron"); return { ok: true }; },
+      create: async () => { reached.push("cron"); return { ok: true }; } },
     config: { mcp: async () => ({ fingerprints: {} }) },
     persona: { write: () => { reached.push("persona"); return { name: "SOUL.md" }; } },
   } as unknown as WebData;
@@ -164,6 +167,6 @@ it("only the owner's own conversation can be aimed at", async () => {
 it("a write branch added to http.ts's chain needs a row here", () => {
   const source = readFileSync(new URL("../src/web/http.ts", import.meta.url), "utf8");
   const branches = source.split(/\n {6}\} else if \(/).slice(1).map((part) => part.slice(0, part.indexOf(") {\n")));
-  // MCP sign-in (2), MCP servers (3) and group permissions (2) and cron (2) share a branch each.
-  expect(branches.length + 1 + 2 + 1 + 1).toBe(Object.keys(ROUTES).length);
+  // MCP sign-in (2), MCP servers (3), group permissions (2) and cron changes (3: pause, edit, delete) share a branch each.
+  expect(branches.length + 1 + 2 + 1 + 2).toBe(Object.keys(ROUTES).length);
 });

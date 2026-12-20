@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import { CronStore } from "../cron/store.js";
+import { CronStore, InvalidScheduleError, type CronJobEdit } from "../cron/store.js";
+import { defaultCronZone, localTimeIn } from "../cron/schedule.js";
 import { formatSchedule } from "../cron/format.js";
-import type { CronJob } from "../cron/types.js";
+import type { CronJob, CronSchedule } from "../cron/types.js";
 import { computeContextStatsFromEvents } from "../lcm/stats.js";
 import { summaryBlocksFromEvents, type SummaryBlock } from "../lcm/summary-reader.js";
 import type { TranscriptEvent } from "../sessions/transcript-event.js";
 import type { SessionEntry } from "../sessions/types.js";
 import { claudeSessionId } from "../sessions/store-support.js";
-import { WebError, type WebContext, type WebCronJob } from "./protocol.js";
+import { WebError, type WebContext, type WebCronJob, type WebCronScheduleInput, type WebCronWriteResult } from "./protocol.js";
 import { isEnoent } from "../fs-utils.js";
 import { webSessionId } from "./owner.js";
 
@@ -39,7 +40,8 @@ export function webCronJob(job: CronJob): WebCronJob {
  * through the store's guarded write transaction like theirs.
  */
 export class WebCron {
-  constructor(private readonly path: string | undefined) {}
+  /** `ownerKey`: the owner's own conversation, where a job made in the Study delivers. */
+  constructor(private readonly path: string | undefined, private readonly ownerKey: () => string | undefined = () => undefined) {}
   async list(): Promise<{ jobs: WebCronJob[] }> {
     return { jobs: this.read().map(webCronJob) };
   }
@@ -62,6 +64,61 @@ export class WebCron {
     if (!result) throw new WebError(404, "job_not_found");
     return { ok: true };
   }
+  /**
+   * Change a job's name, message or schedule, if it still has the reviewed
+   * `revision`. Its session never changes. A schedule of another kind brings
+   * the default lifecycle of that kind (a date-time runs once and is deleted,
+   * the others repeat); the same kind keeps the job's own.
+   */
+  async edit(id: string, revision: string, edit: { name?: string; message?: string; schedule?: WebCronScheduleInput }): Promise<WebCronWriteResult> {
+    const before = this.read().find((job) => job.id === id);
+    if (!before) throw new WebError(404, "job_not_found");
+    const schedule = edit.schedule && scheduleOf(edit.schedule);
+    const change: CronJobEdit = { ...(edit.name !== undefined ? { name: edit.name } : {}), ...(edit.message !== undefined ? { message: edit.message } : {}),
+      ...(schedule ? { schedule, ...(schedule.kind !== before.schedule.kind ? { deleteAfterRun: schedule.kind === "at" } : {}) } : {}) };
+    const result = this.write((store) => store.update(id, change, (job) => cronRevision(job) === revision));
+    if (result === "refused") throw new WebError(409, "cron_changed");
+    if (result === "running") throw new WebError(409, "cron_running");
+    if (!result) throw new WebError(404, "job_not_found");
+    return { ok: true, job: webCronJob(result) };
+  }
+  /** A new job for the owner's own conversation (enabled; a date-time runs once). */
+  async create(input: { name: string; message: string; schedule: WebCronScheduleInput }): Promise<WebCronWriteResult> {
+    const sessionKey = this.ownerKey();
+    if (!sessionKey) throw new WebError(409, "owner_setup_required");
+    this.read();
+    const schedule = scheduleOf(input.schedule);
+    const job = this.write((store) => store.addSchedulable({ name: input.name, message: input.message, schedule, sessionKey }));
+    return { ok: true, job: webCronJob(job) };
+  }
+  /** One store write: a schedule the store will not take is `invalid_schedule`, one with no future run `unschedulable`, anything else unavailable. */
+  private write<T>(fn: (store: CronStore) => T | "unschedulable"): T {
+    if (!this.path) throw new WebError(503, "cron_unavailable");
+    let result: T | "unschedulable";
+    try { result = fn(new CronStore(this.path)); }
+    catch (err) {
+      if (err instanceof WebError) throw err;
+      if (err instanceof InvalidScheduleError) throw new WebError(422, "invalid_schedule");
+      throw new WebError(503, "cron_unavailable");
+    }
+    if (result === "unschedulable") throw new WebError(422, "unschedulable");
+    return result;
+  }
+}
+
+/**
+ * The stored schedule for what the page sent. A date-time arrives as wall-clock
+ * time plus zone and becomes an instant here, with croner's zone rules; a cron
+ * expression with no zone is pinned to this machine's, as `schedule_create` does.
+ */
+function scheduleOf(input: WebCronScheduleInput): CronSchedule {
+  if (input.kind === "at") {
+    const at = localTimeIn(input.local, input.tz);
+    if (!at) throw new WebError(422, "invalid_schedule");
+    return { kind: "at", at };
+  }
+  if (input.kind === "every") return { kind: "every", everyMs: input.everyMs };
+  return { kind: "cron", expr: input.expr.trim(), tz: input.tz ?? defaultCronZone() };
 }
 
 const MAX_CONTEXT_FILE = 16 * 1024 * 1024;

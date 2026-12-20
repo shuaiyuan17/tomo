@@ -394,6 +394,8 @@ export class OpencodeSession implements RuntimeSession {
       }
       this.executing = true;
       turn.promptSent = true;
+      // Said before the call: the host may run the prompt before the call returns, and a crash in between must not send it again.
+      this.handOff(turn);
       // The last turn's prompt id is not this turn's boundary: until this one's is known, the context's fallback rule applies.
       this.deps.onPromptStored?.(undefined);
       const admitted = this.sendPrompt(turn, turn.options.text, files);
@@ -415,18 +417,15 @@ export class OpencodeSession implements RuntimeSession {
         return;
       }
       this.promptNotTaken(err);
-      return;
     }
-    this.handOff(turn);
   }
 
   /**
-   * Tell the caller the host has the prompt: from then on the message may
-   * run, so it must never be sent again. Said when `sessions.prompt` returns,
-   * at the start of an execution known to be the turn's (or any once its
-   * prompt was sent), and when the turn is given up on
-   * while that call is still out (its outcome is not known then, and saying
-   * "not handed over" for a prompt that was would run the message twice).
+   * Tell the caller the host may have the prompt: from then on the message
+   * may run, so it must never be sent again. Said as the prompt call goes out
+   * (whatever it answers: saying "not handed over" for a prompt the host took
+   * would run the message twice), or before that at the start of an
+   * execution taken as the turn's.
    */
   private handOff(turn: Turn): void {
     if (turn.handedOff) return;
@@ -461,7 +460,6 @@ export class OpencodeSession implements RuntimeSession {
       turn.settle(this.estimate(turn));
       return;
     }
-    if (turn.promptSent) this.handOff(turn);
     // Given up on with a stream that ended and was not seen to fail: its calls were started (one may be what hangs).
     if (turn.streamed && !turn.stepFailed) countCalls(turn);
     // Steps that ran were paid for, whatever ended the turn.

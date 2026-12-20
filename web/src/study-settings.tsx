@@ -33,7 +33,8 @@ const ERRORS = new Set(["changed", "invalid", "env_override", "persist_failed", 
  */
 export function SettingsCard({ reload, mutator }: { reload: number; mutator: Mutator }) {
   const { t } = useTranslation(["study", "common"]);
-  const [resource, refetch] = useResource<WebSettings>("/settings", reload);
+  // keepLast: across a restart (the poll meets the daemon away) the card and its notice stay as they were.
+  const [resource, refetch] = useResource<WebSettings>("/settings", reload, { keepLast: true });
   const { restarting, onRestarted } = useRestartPolling(refetch);
   /** What a save answered, over what the page loaded. */
   const [saved, setSaved] = useState<Partial<Record<WebSettingKey, WebSetting>>>({});

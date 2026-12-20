@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import { config, CONFIG_PATH, EFFORT_LEVELS, PROACTIVE_DELIVERY_MODES, type TomoConfig } from "../config.js";
+import { parseBoolLike } from "../bool-like.js";
 import { withConfigLockSync } from "../config-file.js";
 import { backupConfigFile, modelChoices } from "../agent/model-switch.js";
 import { writeJsonAtomicSync } from "../fs-utils.js";
@@ -46,7 +47,8 @@ interface SettingDef {
   dropAtFallback?: true;
 }
 
-const bool = (value: unknown) => typeof value === "boolean" ? value : value === "true" ? true : value === "false" ? false : undefined;
+/** As config.ts reads a switch: true/false, or yes/no, on/off, 1/0. */
+const bool = (value: unknown) => parseBoolLike(value);
 const oneOf = <T extends string>(values: readonly T[]) => (value: unknown) => typeof value === "string" && (values as readonly string[]).includes(value) ? value as T : undefined;
 const nullable = (parse: (value: unknown) => WebSettingValue | undefined) => (value: unknown) => value === null ? null : parse(value);
 
@@ -119,8 +121,9 @@ export function createWebSettings(deps: WebSettingsDeps = {}): WebSettingsAccess
   const env = deps.env ?? process.env;
   const overridden = (def: SettingDef) => !!def.env && !!env[def.env]?.trim();
   const shown = (def: SettingDef, file: Record<string, unknown>): WebSetting => {
-    const value = fileValue(def, file);
     const running = def.running(cfg());
+    // An environment variable wins over the file: what is in force is what the daemon runs with.
+    const value = overridden(def) ? running : fileValue(def, file);
     return {
       key: def.key, value, running, apply: def.apply,
       ...(overridden(def) ? { env: def.env! } : {}),

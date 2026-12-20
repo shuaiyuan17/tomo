@@ -36,9 +36,21 @@ describe("view", () => {
     expect(JSON.stringify(view)).not.toContain("secret");
   });
 
-  it("names the environment variable that sets a key instead", () => {
-    writeFileSync(configPath, "{}");
-    expect(setting(make({ TOMO_PROACTIVE_DELIVERY: "app" }).view(), "proactiveDelivery")).toMatchObject({ env: "TOMO_PROACTIVE_DELIVERY" });
+  it("shows what an environment variable puts in force, not the file it overrides, and names the variable", () => {
+    writeFileSync(configPath, JSON.stringify({ proactiveDelivery: "app-only" }));
+    running.proactiveDelivery = "app";
+    expect(setting(make({ TOMO_PROACTIVE_DELIVERY: "app" }).view(), "proactiveDelivery")).toMatchObject({ value: "app", running: "app", env: "TOMO_PROACTIVE_DELIVERY", pending: false });
+  });
+
+  it("reads a switch as config.ts does: yes/no, on/off and 1/0 are not mistaken for the default", () => {
+    writeFileSync(configPath, JSON.stringify({ showThinking: "yes", steering: "off", continuity: "1", notifyOwnerOnSuppressedErrors: "no" }));
+    Object.assign(running, { showThinking: true, steering: false, continuity: true, notifyOwnerOnSuppressedErrors: false });
+    const view = make().view();
+    for (const [key, value] of [["showThinking", true], ["steering", false], ["continuity", true], ["notifyOwnerOnSuppressedErrors", false]] as const) {
+      expect(setting(view, key)).toMatchObject({ value, pending: false });
+    }
+    // And a save from what the page showed is not refused as changed.
+    expect(make().save("steering", true, false)).toMatchObject({ ok: true });
   });
 
   it("says a file it cannot read is unreadable, not empty", () => {

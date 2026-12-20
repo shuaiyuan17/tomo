@@ -63,6 +63,8 @@ export interface TurnRunnerWiring {
   wakes: SubsessionWakes;
   delivery: DeliveryPipeline;
   lastGoodTurnAt: Map<string, number>;
+  /** Through the Agent instance at call time, like every pending note. */
+  queuePendingNote: (sessionKey: string, note: string) => boolean;
   voiceReplier: () => VoiceReplier | undefined;
   drainPendingNotes: (sessionKey: string) => string;
   /** Through the Agent instance at call time: tests replace it there. */
@@ -113,7 +115,7 @@ export function buildTurnRunner(agent: Agent, w: TurnRunnerWiring): TurnRunner {
     // known to the next turn if the daemon restarts first.
     queueDeliveryFailureNote: (sessionKey, note, ownerOnly) => {
       const event = formatTomoEvent("errors", note, { name: "delivery" });
-      w.pendingNotes.queueNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
+      w.queuePendingNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
     },
     runWithRetry: (req) => w.runWithRetry(req),
     mirrorMedia: (sessionKey, ref, path, opts) => mirrorMediaToWeb(w.getChannel("web"), sessionKey, ref, path, opts),
@@ -144,6 +146,7 @@ export interface LiveSessionsWiring {
   contextNudger: ContextNudger;
   pendingNotes: PendingNotesQueue;
   interruptedNotices: InterruptedAgentNotices;
+  queuePendingNote: (sessionKey: string, note: string) => boolean;
   restarts: RestartCoordinator;
   promptVariantFor: (key: string) => PromptVariantNeed;
   handleToolResult: (key: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall) => void;
@@ -238,7 +241,7 @@ export function buildLiveSessions(agent: Agent, w: LiveSessionsWiring): { liveSe
       signal,
     }),
     persistedWindow: (key) => sessions.getEntry(key)?.stats?.contextMax,
-    queueNote: (key, note) => w.pendingNotes.queueNote(key, note),
+    queueNote: (key, note) => w.queuePendingNote(key, note),
     notifyOwner: (text) => agent.notifyOwner(text),
     groupTitle: (key) => sessions.getEntry(key)?.chatTitle,
     reportInterrupted: (key, records) => w.interruptedNotices.reportForceInterrupted(key, records),

@@ -299,7 +299,7 @@ export function findPersonByName(people: PersonRecord[], name: string): PersonRe
 }
 
 /** Collapse a display name to its letters/numbers (any script) so decorated
- *  profile names ("kw 🚀", "阿丽✨") can match a plain alias. */
+ *  profile names ("ja 🚀", "阿丽✨") can match a plain alias. */
 function strippedName(name: string): string {
   return name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
 }
@@ -370,7 +370,7 @@ export function resolveSenderTimeZone(
 
 /**
  * Sender prefix for group transcript lines: the wire display name, annotated
- * with the canonical name when they differ: `kw 🚀 (Kevin Wang)`. The name the
+ * with the canonical name when they differ: `ja 🚀 (John Appleseed)`. The name the
  * group sees comes first; that is who Tomo should address.
  */
 export function annotateSenderName(
@@ -566,7 +566,7 @@ export function autoBindHandle(
 
 /**
  * Render group participants as identity-resolved labels for the system prompt,
- * e.g. `Kevin Wang (aka: kw, 嘉伟; appears as "kw 🚀")`. Sender-id groupings
+ * e.g. `John Appleseed (aka: ja, 约翰; appears as "ja 🚀")`. Sender-id groupings
  * from the session registry are joined against the people registry; names that
  * never arrived with an id are matched by name/alias as a fallback.
  */

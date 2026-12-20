@@ -43,7 +43,7 @@ function timezoneFields(person: PersonRecord): Record<string, string> {
 
 /**
  * MCP tools over the people registry (src/people.ts). The registry is plain
- * markdown; these tools keep routine updates ("kw is Kevin's nickname")
+ * markdown; these tools keep routine updates ("ja is John's nickname")
  * well-formed and matched against existing records instead of creating
  * near-duplicates.
  */
@@ -88,7 +88,7 @@ export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
       [
         "Create or update a person record in the people registry. Matches an existing record by `match` (or by `name` when `match` is omitted) against canonical names AND aliases, so updating by nickname works.",
         "",
-        "Use whenever you learn identity facts: a new nickname (\"kw is Kevin\"), a person's real name, or notes worth keeping about them. Aliases are merged into the existing list unless `replace_aliases` is set; `notes` replaces the record's freeform body when provided.",
+        "Use whenever you learn identity facts: a new nickname (\"ja is John\"), a person's real name, or notes worth keeping about them. Aliases are merged into the existing list unless `replace_aliases` is set; `notes` replaces the record's freeform body when provided.",
         "",
         "Channel handles (telegram user id, imessage address) are bound automatically by the harness when a matching sender appears in a group chat — but only for public records. Pass `telegram`/`imessage` to correct a wrong binding or to bind a private record's handles (auto-binding never touches private records).",
         "",

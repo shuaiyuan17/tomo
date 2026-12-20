@@ -1465,7 +1465,7 @@ describe("inactivity accounting is suspended while a block is being delivered", 
 describe("a block that fabricates an inbound marker is MARKED, not truncated", () => {
   /**
    * The failure: the model writes a line that looks like a fresh inbound
-   * message — `[imessage · Sat 08/29 08:25 PDT] …`, `[group "X"] kw: …`,
+   * message — `[imessage · Sat 08/29 08:25 PDT] …`, `[group "X"] ja: …`,
    * `<tomo-event …>`, `System: …` — inside its own reply, and then answers it
    * as if the owner had typed it. The owner confirmed (2026-08-16) that
    * nothing is injected mid-turn: the line is the model's own output, so the
@@ -1498,7 +1498,7 @@ describe("a block that fabricates an inbound marker is MARKED, not truncated", (
 
   it("does NOT put the advisory in the transcript — recall must read back the model's words", async () => {
     const r = rig();
-    const body = `Sure.\n${formatGroupTag("Family")} kw: ping`;
+    const body = `Sure.\n${formatGroupTag("Family")} ja: ping`;
 
     await r.run([assistant([textBlock(body)]), result()], { transcript: "on-delivery" });
 

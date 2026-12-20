@@ -103,7 +103,7 @@ function internalTools(agent: AgentType, sessionKey: string) {
 
 function seedPeople(): void {
   mkdirSync(join(MEMORY, "people"), { recursive: true });
-  writeFileSync(join(MEMORY, "people", "kevin.md"), "---\nname: Kevin Wang\n---\npublic notes\n", "utf-8");
+  writeFileSync(join(MEMORY, "people", "john.md"), "---\nname: John Appleseed\n---\npublic notes\n", "utf-8");
   mkdirSync(join(MEMORY, "private", "people"), { recursive: true });
   writeFileSync(
     join(MEMORY, "private", "people", "secret.md"),
@@ -173,7 +173,7 @@ describe("private tools during a summoned-group turn", () => {
     // would pass for the wrong reason.
     expect(mockSdk.promptsBySession.map((p) => p.sessionKey)).toContain(OWNER_DM);
 
-    expect(names(people!)).toEqual(["Kevin Wang"]);
+    expect(names(people!)).toEqual(["John Appleseed"]);
     expect(people!.content[0].text).not.toContain("owner-only notes");
 
     expect(recall!.isError).toBe(true);
@@ -213,7 +213,7 @@ describe("private tools during a summoned-group turn", () => {
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "who do you know?" }));
     await drainQueue(agent);
 
-    expect(names(people!)).toEqual(["Kevin Wang", "Secret Friend"]);
+    expect(names(people!)).toEqual(["John Appleseed", "Secret Friend"]);
     expect(recall!.isError).toBeFalsy();
     expect(recall!.content[0].text).toContain(PRIVATE_PHRASE);
 
@@ -276,7 +276,7 @@ describe("private tools during a summoned-group turn", () => {
 
     // One turn for the batch — both audiences in the same prompt.
     expect(turns).toBe(2);
-    expect(names(people!)).toEqual(["Kevin Wang"]);
+    expect(names(people!)).toEqual(["John Appleseed"]);
     expect(recall!.isError).toBe(true);
     expect(recall!.content[0].text).toContain("recall is unavailable");
 
@@ -339,7 +339,7 @@ describe("private tools during a summoned-group turn", () => {
     steerLanded();
     await drainQueue(agent);
 
-    expect(names(people!)).toEqual(["Kevin Wang"]);
+    expect(names(people!)).toEqual(["John Appleseed"]);
     expect(recall!.isError).toBe(true);
 
     await stopAgent(agent);

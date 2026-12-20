@@ -1142,7 +1142,7 @@ describe("a group command from anyone but the owner", () => {
     const args: Record<string, string> = { model: "opus-1m", todo: "add Buy snacks", rewind: "1" };
     expect(CHAT_COMMAND_NAMES).toEqual(expect.arrayContaining(["summon", "dismiss", "model", "pause", "new"]));
     for (const cmd of CHAT_COMMAND_NAMES) {
-      await tg.simulateCommand(cmd, GROUP, "Kevin", args[cmd], "99999");
+      await tg.simulateCommand(cmd, GROUP, "John", args[cmd], "99999");
     }
     await tg.simulateCommand("summon", GROUP, "Unknown", undefined, undefined);
     await drainQueue(agent);
@@ -1154,7 +1154,7 @@ describe("a group command from anyone but the owner", () => {
     expect(readConfigFile()).toEqual({ model: "claude-haiku-4-5" });
     expect(mockConfig.sessionModelOverrides).toEqual({});
 
-    // Kevin's /dismiss and /pause did nothing: still summoned, not paused.
+    // John's /dismiss and /pause did nothing: still summoned, not paused.
     await tg.simulateCommand("summon", GROUP, "Shuai", undefined, OWNER_ID);
     expect(tg.sent[0].text).toContain("already summoned here");
     await tg.simulateCommand("pause", GROUP, "Shuai", undefined, OWNER_ID);
@@ -1170,8 +1170,8 @@ describe("a group command from anyone but the owner", () => {
     agent.addChannel(im);
     const IM_GROUP = "iMessage;+;chat123456";
 
-    await im.simulateCommand("summon", IM_GROUP, "Kevin", undefined, "+15555550199");
-    await im.simulateCommand("pause", IM_GROUP, "Kevin", undefined, "kevin@example.com");
+    await im.simulateCommand("summon", IM_GROUP, "John", undefined, "+15555550199");
+    await im.simulateCommand("pause", IM_GROUP, "John", undefined, "john@example.com");
     expect(im.sent).toEqual([]);
 
     await im.simulateCommand("pause", IM_GROUP, "Shuai", undefined, "+15555550123");
@@ -1191,7 +1191,7 @@ describe("a group command from anyone but the owner", () => {
 
     await tg.simulateCommand("restore", OWNER_ID, "Shuai", undefined, OWNER_ID);
     tg.clearDelivered();
-    await tg.simulateCommand("status", GROUP, "Kevin", undefined, "99999");
+    await tg.simulateCommand("status", GROUP, "John", undefined, "99999");
     expect(tg.sent).toEqual([]);
     await tg.simulateCommand("status", GROUP, "Shuai", undefined, OWNER_ID);
     expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("Restore is already in progress")]);
@@ -1205,8 +1205,8 @@ describe("a group command from anyone but the owner", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    await tg.simulateCommand("summon", GROUP, "Kevin", undefined, "99999");
-    await tg.simulateCommand("status", GROUP, "Kevin", undefined, "99999");
+    await tg.simulateCommand("summon", GROUP, "John", undefined, "99999");
+    await tg.simulateCommand("status", GROUP, "John", undefined, "99999");
     expect(tg.sent).toEqual([]);
 
     await agent.stop();

@@ -37,17 +37,17 @@ describe("PauseStore", () => {
 
   it("persists pauses across instances", () => {
     const store = new PauseStore(FILE);
-    store.pause("telegram:-987", "Kevin", 1000);
+    store.pause("telegram:-987", "John", 1000);
     expect(existsSync(FILE)).toBe(true);
 
     const reloaded = new PauseStore(FILE);
     expect(reloaded.isPaused("telegram:-987")).toBe(true);
-    expect(reloaded.get("telegram:-987")).toEqual({ pausedAt: 1000, pausedBy: "Kevin" });
+    expect(reloaded.get("telegram:-987")).toEqual({ pausedAt: 1000, pausedBy: "John" });
   });
 
   it("persists resumes", () => {
     const store = new PauseStore(FILE);
-    store.pause("telegram:-987", "Kevin", 1000);
+    store.pause("telegram:-987", "John", 1000);
     expect(store.resume("telegram:-987")).toBe(true);
     expect(store.resume("telegram:-987")).toBe(false);
 
@@ -75,14 +75,14 @@ describe("PauseStore", () => {
     expect(store.isPaused("telegram:-987")).toBe(false);
 
     // The pause takes effect in this process, and the file is left for repair.
-    store.pause("telegram:-111", "Kevin", 1000);
+    store.pause("telegram:-111", "John", 1000);
     expect(store.isPaused("telegram:-111")).toBe(true);
     expect(store.resume("telegram:-111")).toBe(true);
     expect(readFileSync(FILE, "utf-8")).toBe("{ not json\n");
   });
 
   it("never overwrites a file it could not read", () => {
-    new PauseStore(FILE).pause("telegram:-987", "Kevin", 1000);
+    new PauseStore(FILE).pause("telegram:-987", "John", 1000);
     const before = readFileSync(FILE, "utf-8");
 
     failRead.path = FILE;

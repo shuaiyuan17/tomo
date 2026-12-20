@@ -37,9 +37,9 @@ function writePerson(dir: string, file: string, content: string): void {
   writeFileSync(join(dir, file), content, "utf-8");
 }
 
-const KEVIN = `---
-name: Kevin Wang
-aliases: kw, KDub
+const JOHN = `---
+name: John Appleseed
+aliases: ja, JApp
 telegram: 12345678
 imessage: +1 (415) 555-1234
 ---
@@ -57,9 +57,9 @@ describe("people store", () => {
   });
 
   it("parses frontmatter, handles, and notes", () => {
-    const record = parsePersonFile(KEVIN, "/tmp/kevin.md", false);
-    expect(record?.name).toBe("Kevin Wang");
-    expect(record?.aliases).toEqual(["kw", "KDub"]);
+    const record = parsePersonFile(JOHN, "/tmp/john.md", false);
+    expect(record?.name).toBe("John Appleseed");
+    expect(record?.aliases).toEqual(["ja", "JApp"]);
     expect(record?.handles).toEqual({ telegram: "12345678", imessage: "+1 (415) 555-1234" });
     expect(record?.notes).toContain("Met at Stanford");
   });
@@ -91,33 +91,33 @@ describe("people store", () => {
   });
 
   it("loads public and private records with scoping", () => {
-    writePerson(dirs.publicDir, "kevin.md", KEVIN);
+    writePerson(dirs.publicDir, "john.md", JOHN);
     writePerson(dirs.privateDir, "secret.md", `---\nname: Secret Friend\n---\n`);
 
     const groupScope = loadPeople({ includePrivate: false, dirs });
-    expect(groupScope.map((p) => p.name)).toEqual(["Kevin Wang"]);
+    expect(groupScope.map((p) => p.name)).toEqual(["John Appleseed"]);
 
     const dmScope = loadPeople({ includePrivate: true, dirs });
-    expect(dmScope.map((p) => p.name).sort()).toEqual(["Kevin Wang", "Secret Friend"]);
+    expect(dmScope.map((p) => p.name).sort()).toEqual(["John Appleseed", "Secret Friend"]);
     expect(dmScope.find((p) => p.name === "Secret Friend")?.isPrivate).toBe(true);
   });
 
   it("matches handles with normalization (phone formatting, email case)", () => {
-    writePerson(dirs.publicDir, "kevin.md", KEVIN);
+    writePerson(dirs.publicDir, "john.md", JOHN);
     const people = loadPeople({ includePrivate: false, dirs });
-    expect(findPersonByHandle(people, "imessage", "+14155551234")?.name).toBe("Kevin Wang");
-    expect(findPersonByHandle(people, "telegram", "12345678")?.name).toBe("Kevin Wang");
+    expect(findPersonByHandle(people, "imessage", "+14155551234")?.name).toBe("John Appleseed");
+    expect(findPersonByHandle(people, "telegram", "12345678")?.name).toBe("John Appleseed");
     expect(findPersonByHandle(people, "telegram", "999")).toBeUndefined();
     expect(normalizeHandle("imessage", "Foo@Bar.COM")).toBe("foo@bar.com");
   });
 
   it("matches names and aliases case- and space-insensitively", () => {
-    writePerson(dirs.publicDir, "kevin.md", KEVIN);
+    writePerson(dirs.publicDir, "john.md", JOHN);
     const people = loadPeople({ includePrivate: false, dirs });
-    expect(findPersonByName(people, "kevin  wang")?.name).toBe("Kevin Wang");
-    expect(findPersonByName(people, "KW")?.name).toBe("Kevin Wang");
-    expect(findPersonByName(people, "kdub")?.name).toBe("Kevin Wang");
-    expect(findPersonByName(people, "kevin")).toBeUndefined();
+    expect(findPersonByName(people, "john  appleseed")?.name).toBe("John Appleseed");
+    expect(findPersonByName(people, "JA")?.name).toBe("John Appleseed");
+    expect(findPersonByName(people, "japp")?.name).toBe("John Appleseed");
+    expect(findPersonByName(people, "john")).toBeUndefined();
   });
 
   it("returns no match when a name is ambiguous", () => {
@@ -129,9 +129,9 @@ describe("people store", () => {
 
   describe("findPersonByDisplayName (decoration-tolerant fallback)", () => {
     it("matches decorated wire names against plain aliases", () => {
-      writePerson(dirs.publicDir, "kevin.md", KEVIN);
+      writePerson(dirs.publicDir, "john.md", JOHN);
       const people = loadPeople({ includePrivate: false, dirs });
-      expect(findPersonByDisplayName(people, "kw 🚀")?.name).toBe("Kevin Wang");
+      expect(findPersonByDisplayName(people, "ja 🚀")?.name).toBe("John Appleseed");
       expect(findPersonByDisplayName(people, "Lissy✨")).toBeUndefined();
       writePerson(dirs.publicDir, "alice.md", `---\nname: Alice Chen\naliases: Lissy\n---\n`);
       const reloaded = loadPeople({ includePrivate: false, dirs });
@@ -139,11 +139,11 @@ describe("people store", () => {
     });
 
     it("prefers an exact match over the stripped fallback", () => {
-      writePerson(dirs.publicDir, "a.md", `---\nname: Rocket Kw\naliases: "kw 🚀"\n---\n`);
-      writePerson(dirs.publicDir, "b.md", `---\nname: Kevin Wang\naliases: kw\n---\n`);
+      writePerson(dirs.publicDir, "a.md", `---\nname: Rocket Ja\naliases: "ja 🚀"\n---\n`);
+      writePerson(dirs.publicDir, "b.md", `---\nname: John Appleseed\naliases: ja\n---\n`);
       const people = loadPeople({ includePrivate: false, dirs });
-      // Exact alias "kw 🚀" wins even though stripped matching would be ambiguous.
-      expect(findPersonByDisplayName(people, "kw 🚀")?.name).toBe("Rocket Kw");
+      // Exact alias "ja 🚀" wins even though stripped matching would be ambiguous.
+      expect(findPersonByDisplayName(people, "ja 🚀")?.name).toBe("Rocket Ja");
     });
 
     it("does not fall through to stripped matching when the exact stage is ambiguous", () => {
@@ -154,11 +154,11 @@ describe("people store", () => {
     });
 
     it("requires a unique stripped match and a non-trivial stripped form", () => {
-      writePerson(dirs.publicDir, "a.md", `---\nname: Kevin Wang\naliases: kw\n---\n`);
-      writePerson(dirs.publicDir, "b.md", `---\nname: Kelly West\naliases: "KW!"\n---\n`);
+      writePerson(dirs.publicDir, "a.md", `---\nname: John Appleseed\naliases: ja\n---\n`);
+      writePerson(dirs.publicDir, "b.md", `---\nname: Jamie Adams\naliases: "JA!"\n---\n`);
       writePerson(dirs.publicDir, "c.md", `---\nname: Kay\naliases: k\n---\n`);
       const people = loadPeople({ includePrivate: false, dirs });
-      expect(findPersonByDisplayName(people, "kw 🚀")).toBeUndefined(); // two stripped "kw" candidates
+      expect(findPersonByDisplayName(people, "ja 🚀")).toBeUndefined(); // two stripped "ja" candidates
       expect(findPersonByDisplayName(people, "k ⭐")).toBeUndefined(); // stripped form too short
     });
   });
@@ -166,33 +166,33 @@ describe("people store", () => {
   describe("upsertPerson", () => {
     it("creates a new record with a slug filename", () => {
       const { record, created } = upsertPerson(
-        { name: "Kevin Wang", aliases: ["kw"], telegram: "123" },
+        { name: "John Appleseed", aliases: ["ja"], telegram: "123" },
         { includePrivate: true, dirs },
       );
       expect(created).toBe(true);
-      expect(record.filePath).toBe(join(dirs.publicDir, "kevin-wang.md"));
-      expect(readFileSync(record.filePath, "utf-8")).toContain("aliases: kw");
+      expect(record.filePath).toBe(join(dirs.publicDir, "john-appleseed.md"));
+      expect(readFileSync(record.filePath, "utf-8")).toContain("aliases: ja");
     });
 
     it("updates by alias, merges aliases, and keeps notes unless replaced", () => {
-      writePerson(dirs.publicDir, "kevin.md", KEVIN);
+      writePerson(dirs.publicDir, "john.md", JOHN);
       const { record, created } = upsertPerson(
-        { name: "Kevin Wang", match: "kw", aliases: ["Kev", "kw"] },
+        { name: "John Appleseed", match: "ja", aliases: ["Johnny", "ja"] },
         { includePrivate: true, dirs },
       );
       expect(created).toBe(false);
-      expect(record.aliases).toEqual(["kw", "KDub", "Kev"]);
+      expect(record.aliases).toEqual(["ja", "JApp", "Johnny"]);
       expect(record.notes).toContain("Met at Stanford");
     });
 
     it("keeps the old canonical name as an alias on rename", () => {
-      writePerson(dirs.publicDir, "kevin.md", KEVIN);
+      writePerson(dirs.publicDir, "john.md", JOHN);
       const { record } = upsertPerson(
-        { name: "Kevin W.", match: "KDub", aliases: [] },
+        { name: "John A.", match: "JApp", aliases: [] },
         { includePrivate: true, dirs },
       );
-      expect(record.name).toBe("Kevin W.");
-      expect(record.aliases).toContain("Kevin Wang");
+      expect(record.name).toBe("John A.");
+      expect(record.aliases).toContain("John Appleseed");
     });
 
     it("throws on ambiguous match", () => {
@@ -204,27 +204,27 @@ describe("people store", () => {
     });
 
     it("moves a record between public and private subtrees", () => {
-      writePerson(dirs.publicDir, "kevin.md", KEVIN);
+      writePerson(dirs.publicDir, "john.md", JOHN);
       const { record } = upsertPerson(
-        { name: "Kevin Wang", isPrivate: true },
+        { name: "John Appleseed", isPrivate: true },
         { includePrivate: true, dirs },
       );
       expect(record.isPrivate).toBe(true);
       expect(record.filePath.startsWith(dirs.privateDir)).toBe(true);
-      expect(existsSync(join(dirs.publicDir, "kevin.md"))).toBe(false);
+      expect(existsSync(join(dirs.publicDir, "john.md"))).toBe(false);
     });
 
     it("refuses, rather than creating a duplicate, when a record cannot be read", () => {
       // A directory where a record should be: readFileSync fails (EISDIR) for every uid.
-      mkdirSync(join(dirs.publicDir, "kevin.md"), { recursive: true });
-      expect(() => upsertPerson({ name: "Kevin Wang", aliases: ["kw"] }, { includePrivate: true, dirs })).toThrow(/EISDIR/);
-      expect(existsSync(join(dirs.publicDir, "kevin-wang.md"))).toBe(false);
+      mkdirSync(join(dirs.publicDir, "john.md"), { recursive: true });
+      expect(() => upsertPerson({ name: "John Appleseed", aliases: ["ja"] }, { includePrivate: true, dirs })).toThrow(/EISDIR/);
+      expect(existsSync(join(dirs.publicDir, "john-appleseed.md"))).toBe(false);
     });
 
     it("clears a handle when given an empty string", () => {
-      writePerson(dirs.publicDir, "kevin.md", KEVIN);
+      writePerson(dirs.publicDir, "john.md", JOHN);
       const { record } = upsertPerson(
-        { name: "Kevin Wang", telegram: "" },
+        { name: "John Appleseed", telegram: "" },
         { includePrivate: true, dirs },
       );
       expect(record.handles.telegram).toBeUndefined();
@@ -253,16 +253,16 @@ describe("people store", () => {
       writePerson(dirs.publicDir, "a2.md", `---\nname: Alice Jones\naliases: alice\n---\n`);
       expect(autoBindHandle("telegram", "42", "alice", dirs)).toBeUndefined();
 
-      writePerson(dirs.publicDir, "kevin.md", KEVIN);
+      writePerson(dirs.publicDir, "john.md", JOHN);
       expect(autoBindHandle("telegram", "12345678", "Someone Else", dirs)).toBeUndefined();
     });
 
     it("binds decorated display names via the stripped fallback", () => {
-      writePerson(dirs.publicDir, "kevin.md", `---\nname: Kevin Wang\naliases: kw\n---\n`);
-      const bound = autoBindHandle("telegram", "99", "kw 🚀", dirs);
-      expect(bound?.name).toBe("Kevin Wang");
+      writePerson(dirs.publicDir, "john.md", `---\nname: John Appleseed\naliases: ja\n---\n`);
+      const bound = autoBindHandle("telegram", "99", "ja 🚀", dirs);
+      expect(bound?.name).toBe("John Appleseed");
       const reloaded = loadPeople({ includePrivate: false, dirs });
-      expect(findPersonByHandle(reloaded, "telegram", "99")?.name).toBe("Kevin Wang");
+      expect(findPersonByHandle(reloaded, "telegram", "99")?.name).toBe("John Appleseed");
     });
 
     it("never binds a private record from group traffic, even on a name collision", () => {
@@ -298,16 +298,16 @@ describe("people store", () => {
 
   describe("prompt rendering", () => {
     it("renders resolved participant labels with aliases and wire names", () => {
-      writePerson(dirs.publicDir, "kevin.md", KEVIN);
+      writePerson(dirs.publicDir, "john.md", JOHN);
       const people = loadPeople({ includePrivate: false, dirs });
       const labels = renderParticipantLabels({
         channelName: "telegram",
-        participants: ["kw 🚀", "Unknown Guy"],
-        participantIds: { "12345678": ["kw 🚀"] },
+        participants: ["ja 🚀", "Unknown Guy"],
+        participantIds: { "12345678": ["ja 🚀"] },
         people,
       });
       expect(labels).toEqual([
-        'Kevin Wang (aka: kw, KDub; appears as "kw 🚀")',
+        'John Appleseed (aka: ja, JApp; appears as "ja 🚀")',
         "Unknown Guy",
       ]);
     });
@@ -323,51 +323,51 @@ describe("people store", () => {
     });
 
     it("does not list the same person twice across id and name matches", () => {
-      writePerson(dirs.publicDir, "kevin.md", KEVIN);
+      writePerson(dirs.publicDir, "john.md", JOHN);
       const people = loadPeople({ includePrivate: false, dirs });
       const labels = renderParticipantLabels({
         channelName: "telegram",
-        participants: ["kw", "Kevin Wang"],
-        participantIds: { "12345678": ["kw"] },
+        participants: ["ja", "John Appleseed"],
+        participantIds: { "12345678": ["ja"] },
         people,
       });
       expect(labels).toHaveLength(1);
-      expect(labels[0]).toContain("Kevin Wang");
+      expect(labels[0]).toContain("John Appleseed");
     });
 
     it("annotates sender names with the canonical name when they differ", () => {
-      writePerson(dirs.publicDir, "kevin.md", KEVIN);
+      writePerson(dirs.publicDir, "john.md", JOHN);
       const people = loadPeople({ includePrivate: false, dirs });
-      expect(annotateSenderName(people, "telegram", "kw 🚀", "12345678")).toBe("kw 🚀 (Kevin Wang)");
-      expect(annotateSenderName(people, "telegram", "KDub")).toBe("KDub (Kevin Wang)");
-      expect(annotateSenderName(people, "telegram", "Kevin Wang", "12345678")).toBe("Kevin Wang");
+      expect(annotateSenderName(people, "telegram", "ja 🚀", "12345678")).toBe("ja 🚀 (John Appleseed)");
+      expect(annotateSenderName(people, "telegram", "JApp")).toBe("JApp (John Appleseed)");
+      expect(annotateSenderName(people, "telegram", "John Appleseed", "12345678")).toBe("John Appleseed");
       expect(annotateSenderName(people, "telegram", "Stranger", "555")).toBe("Stranger");
     });
 
     it("annotates decorated names before any handle is bound", () => {
-      writePerson(dirs.publicDir, "kevin.md", `---\nname: Kevin Wang\naliases: kw\n---\n`);
+      writePerson(dirs.publicDir, "john.md", `---\nname: John Appleseed\naliases: ja\n---\n`);
       const people = loadPeople({ includePrivate: false, dirs });
-      expect(annotateSenderName(people, "telegram", "kw 🚀", "999")).toBe("kw 🚀 (Kevin Wang)");
+      expect(annotateSenderName(people, "telegram", "ja 🚀", "999")).toBe("ja 🚀 (John Appleseed)");
     });
 
     it("resolves decorated participant names without a sender id", () => {
-      writePerson(dirs.publicDir, "kevin.md", `---\nname: Kevin Wang\naliases: kw\n---\n`);
+      writePerson(dirs.publicDir, "john.md", `---\nname: John Appleseed\naliases: ja\n---\n`);
       const people = loadPeople({ includePrivate: false, dirs });
       const labels = renderParticipantLabels({
         channelName: "telegram",
-        participants: ["kw ✨"],
+        participants: ["ja ✨"],
         people,
       });
-      expect(labels).toEqual(['Kevin Wang (aka: kw; appears as "kw ✨")']);
+      expect(labels).toEqual(['John Appleseed (aka: ja; appears as "ja ✨")']);
     });
 
     it("renders the roster with aliases only", () => {
       const people: PersonRecord[] = [
-        { name: "Kevin Wang", aliases: ["kw"], handles: { telegram: "1" }, extra: {}, notes: "secret", filePath: "/x", isPrivate: false },
+        { name: "John Appleseed", aliases: ["ja"], handles: { telegram: "1" }, extra: {}, notes: "secret", filePath: "/x", isPrivate: false },
         { name: "Bob", aliases: [], handles: {}, extra: {}, notes: "", filePath: "/y", isPrivate: false },
       ];
       const roster = renderPeopleRoster(people);
-      expect(roster).toEqual(["- Kevin Wang — aka: kw", "- Bob"]);
+      expect(roster).toEqual(["- John Appleseed — aka: ja", "- Bob"]);
       expect(roster.join("\n")).not.toContain("secret");
       expect(roster.join("\n")).not.toContain("telegram");
     });
@@ -701,7 +701,7 @@ describe("loadPeople — malformed person file warnings", () => {
   beforeEach(() => { warn = vi.spyOn(log, "warn").mockImplementation(() => {}); });
   afterEach(() => vi.restoreAllMocks());
 
-  const GOOD = "---\nname: Kevin Wang\n---\n\nNotes.\n";
+  const GOOD = "---\nname: John Appleseed\n---\n\nNotes.\n";
 
   /** Fresh directories per test — the memo is keyed by path and lives for the
    *  process, so two tests sharing a filename would be testing each other. */
@@ -730,9 +730,9 @@ describe("loadPeople — malformed person file warnings", () => {
     // frontmatter. `parsePersonFile` returns undefined, and without the
     // warning the person would stop being recognised with nothing saying why.
     writeFileSync(join(dirs.publicDir, "torn.md"), "---\nname: Ke", "utf-8");
-    writeFileSync(join(dirs.publicDir, "kevin.md"), GOOD, "utf-8");
+    writeFileSync(join(dirs.publicDir, "john.md"), GOOD, "utf-8");
 
-    expect(loadPeople({ includePrivate: false, dirs }).map((p) => p.name)).toEqual(["Kevin Wang"]);
+    expect(loadPeople({ includePrivate: false, dirs }).map((p) => p.name)).toEqual(["John Appleseed"]);
     expect(loadPeople({ includePrivate: false, dirs })).toHaveLength(1);
     const warned = warningsMatching("no usable frontmatter");
     expect(warned).toHaveLength(1);
@@ -741,7 +741,7 @@ describe("loadPeople — malformed person file warnings", () => {
 
   it("warns again after the file is repaired and broken a second time", () => {
     const dirs = dirsFor("repaired");
-    const path = join(dirs.publicDir, "kevin.md");
+    const path = join(dirs.publicDir, "john.md");
 
     writeFileSync(path, "torn\n", "utf-8");
     loadPeople({ includePrivate: false, dirs });

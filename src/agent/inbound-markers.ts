@@ -3,7 +3,7 @@
  *
  * Tomo stamps every model-facing message with markers of its own making: a
  * channel/time prefix (`[imessage · Sat 2026/08/29 08:25 PDT] …`), a summoned-group
- * tag (`[group "Family"] kw: …`), a `<tomo-event …>` harness envelope, and,
+ * tag (`[group "Family"] ja: …`), a `<tomo-event …>` harness envelope, and,
  * in old transcripts, the legacy `System:` / `[System: …]` prefixes. Those
  * markers are how the model knows what is real.
  *
@@ -188,7 +188,7 @@ const STAMP_LINE_RE = new RegExp(
   + `(?:${escapeRe(STAMP_SEPARATOR)}${escapeRe(SENDER_SEGMENT_LABEL)} \\d{2}/\\d{2} ${CLOCK_RE})?\\]`,
 );
 
-/** `[group "Family"] kw: …` / `[group] kw: …`; see formatGroupTag. */
+/** `[group "Family"] ja: …` / `[group] ja: …`; see formatGroupTag. */
 const GROUP_TAG_LINE_RE = new RegExp(`${LINE_START}\\[group(?: "[^"]*")?\\](?:\\s|$)`);
 
 /** `<tomo-event type="cron" …>` and its closing tag; see src/tomo-event.ts. */

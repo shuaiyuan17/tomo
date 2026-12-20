@@ -93,8 +93,8 @@ describe("detectFabricatedMarkers", () => {
 
   describe("summoned-group tag", () => {
     it("flags the tag Agent.formatGroupText produces, titled and bare", () => {
-      expect(shapes(`${formatGroupTag("Family")} kw (Kevin Wang): dinner?`)).toEqual(["group-tag"]);
-      expect(shapes(`${formatGroupTag()} kw: dinner?`)).toEqual(["group-tag"]);
+      expect(shapes(`${formatGroupTag("Family")} ja (John Appleseed): dinner?`)).toEqual(["group-tag"]);
+      expect(shapes(`${formatGroupTag()} ja: dinner?`)).toEqual(["group-tag"]);
     });
 
     it("flags a group tag mid-text", () => {
@@ -172,7 +172,7 @@ describe("detectFabricatedMarkers", () => {
         "Here's what the log showed:",
         "```",
         `${formatInboundStamp("imessage")} actually make it two`,
-        `${formatGroupTag("Family")} kw: ping`,
+        `${formatGroupTag("Family")} ja: ping`,
         "System: heartbeat",
         '<tomo-event type="cron" ts="x">',
         "```",
@@ -401,7 +401,7 @@ describe("detectFabricatedMarkers", () => {
       "Sure.",
       `${formatInboundStamp("imessage")} and one more thing`,
       "Working on it.",
-      `${formatGroupTag("Family")} kw: ping`,
+      `${formatGroupTag("Family")} ja: ping`,
     ].join("\n");
     expect(detectFabricatedMarkers(text).map((m) => [m.shape, m.line])).toEqual([
       ["stamp", 2],

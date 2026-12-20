@@ -406,9 +406,10 @@ async function lookUp(gh: GitHubApi, repo: string, root: string, paths: readonly
     const parts = path.split("/");
     let sha = root;
     let found: PathEntry | undefined;
-    for (let i = 0; i < parts.length && !found; i++) {
+    for (const [i, part] of parts.entries()) {
+      if (found) break;
       const dir = parts.slice(0, i).join("/");
-      const entry = (await list(dir, sha)).get(parts[i]);
+      const entry = (await list(dir, sha)).get(part);
       if (!entry) found = { kind: "absent" };
       else if (i === parts.length - 1) found = { kind: "entry", mode: entry.mode, type: entry.type };
       else if (entry.type !== "tree") found = { kind: "blocked", at: parts.slice(0, i + 1).join("/") };

@@ -260,7 +260,8 @@ export class DeferredGroupTurns {
       if (waiting.turns.length === 0) continue;
       try {
         this.expire(key, waiting, now);
-        if (waiting.turns.length === 0) continue;
+        const [oldest] = waiting.turns;
+        if (oldest === undefined) continue;
         const readiness = this.deps.readiness(key);
         if (readiness === "ready" && now >= waiting.notBefore) {
           const turns = mergePassive(waiting.turns);
@@ -271,7 +272,7 @@ export class DeferredGroupTurns {
           continue;
         }
         const never = readiness === "never";
-        if (!waiting.told && !waiting.telling && now >= waiting.tellAfter && (never || now - waiting.turns[0].since >= WAITING_NOTICE_MS)) {
+        if (!waiting.told && !waiting.telling && now >= waiting.tellAfter && (never || now - oldest.since >= WAITING_NOTICE_MS)) {
           waiting.telling = true;
           waiting.tellAfter = now + WAITING_NOTICE_MS;
           void this.deps.tellWaiting(key, [...waiting.turns], never)

@@ -222,9 +222,9 @@ function toSafeLimit(raw: unknown): SafeLimit | null {
 function renderLimits(t: OwnerT<"usage">, limits: SafeLimit[], now: number, locale: Locale | undefined): OwnerText[] {
   // Stable sort: original order kept within each group.
   const sorted = [...limits].sort((a, b) => groupRank(a) - groupRank(b));
-  const labels = sorted.map((limit) => limitLabel(limit, locale));
-  const colWidth = Math.max(...labels.map((l) => l.length + 1)) + 2; // +1 colon, +2 gap
-  return sorted.map((limit, i) => renderLimitLine(t, limit, labels[i], colWidth, now, locale));
+  const rows = sorted.map((limit) => ({ limit, label: limitLabel(limit, locale) }));
+  const colWidth = Math.max(...rows.map(({ label }) => label.length + 1)) + 2; // +1 colon, +2 gap
+  return rows.map(({ limit, label }) => renderLimitLine(t, limit, label, colWidth, now, locale));
 }
 
 /** Rank a limit's group for ordering: session (0), weekly (1), other (2). */

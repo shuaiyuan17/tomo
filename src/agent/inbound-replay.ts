@@ -156,7 +156,9 @@ export class InboxReplay {
     }
 
     for (const { session: key, selfRestart, recs } of interrupted.values()) {
-      const oldest = new Date(recs[0].receivedAt).toISOString();
+      const [first] = recs;
+      if (first === undefined) continue;
+      const oldest = new Date(first.receivedAt).toISOString();
       // The messages themselves travel with the note: the turn may have died
       // before the prompt ever reached the transcript, and a note that only
       // says "something was interrupted" leaves nothing to answer.

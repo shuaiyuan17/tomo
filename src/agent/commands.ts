@@ -742,23 +742,22 @@ export class ChatCommandHandler {
       return;
     }
 
-    const reconnect = /^reconnect\s+(\S+)$/i.exec(arg);
-    if (reconnect) {
-      const outcome = await this.deps.reconnectMcpServer(sessionKey, reconnect[1]);
-      await this.reply(channel, chatId, outcome === "reconnected" ? t("mcp.reconnected", { server: reconnect[1] })
+    const reconnectServer = /^reconnect\s+(\S+)$/i.exec(arg)?.[1];
+    if (reconnectServer !== undefined) {
+      const outcome = await this.deps.reconnectMcpServer(sessionKey, reconnectServer);
+      await this.reply(channel, chatId, outcome === "reconnected" ? t("mcp.reconnected", { server: reconnectServer })
         : outcome === "no-live-session" ? t("mcp.reconnectNoSession")
         : outcome === "busy" ? t("mcp.reconnectBusy")
-        : t("mcp.reconnectFailed", { server: reconnect[1] }));
+        : t("mcp.reconnectFailed", { server: reconnectServer }));
       return;
     }
 
-    const match = /^login\s+(\S+)$/i.exec(arg);
-    if (!match) {
+    const serverName = /^login\s+(\S+)$/i.exec(arg)?.[1];
+    if (serverName === undefined) {
       await this.reply(channel, chatId, t("mcp.usage"));
       return;
     }
 
-    const serverName = match[1];
     try {
       const login = await this.deps.startExternalMcpLogin(serverName);
       await this.reply(channel, chatId, joinText([

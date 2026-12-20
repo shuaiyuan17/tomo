@@ -22,8 +22,9 @@ export function audienceSwitchNote(
   audiences: string[],
   label: (audience: string) => string,
 ): string {
-  if (audiences.length === 0) return "";
   const distinct = [...new Set(audiences)];
+  const [audience] = distinct;
+  if (audience === undefined) return "";
   if (distinct.length > 1) {
     return formatTomoEvent(
       "audience",
@@ -31,17 +32,17 @@ export function audienceSwitchNote(
       { name: "check" },
     );
   }
-  if (prev === undefined || distinct[0] === prev) return "";
+  if (prev === undefined || audience === prev) return "";
   // Back to the private DM from a summoned group: the summon reminder on the
   // group's turn said "reply NO_REPLY", and when this message is steered into
   // that very turn the model may still be following it. Plain text is how the
   // owner is answered, and a message ending in NO_REPLY is not sent.
-  const toDm = distinct[0] === "dm"
+  const toDm = audience === "dm"
     ? " Answer this one in plain text (it goes to the private DM), not ending in NO_REPLY."
     : "";
   return formatTomoEvent(
     "audience",
-    `Audience switched — the previous message in this session was from ${label(prev)}; this one is from ${label(distinct[0])}. Re-anchor tone and privacy to the new audience.${toDm}`,
+    `Audience switched — the previous message in this session was from ${label(prev)}; this one is from ${label(audience)}. Re-anchor tone and privacy to the new audience.${toDm}`,
     { name: "switch" },
   );
 }
@@ -74,10 +75,10 @@ export const MIXED_AUDIENCE_KEY = "\u0000mixed-audience";
  */
 export function scopedCallerKeyFor(sessionKey: string, audiences: readonly string[] | undefined): string {
   if (!sessionKey.startsWith("dm:")) return sessionKey;
-  if (!audiences || audiences.length === 0) return sessionKey;
-  const distinct = [...new Set(audiences)];
-  if (distinct.length > 1) return MIXED_AUDIENCE_KEY;
-  return distinct[0] === "dm" ? sessionKey : distinct[0];
+  const [audience, ...others] = [...new Set(audiences)];
+  if (audience === undefined) return sessionKey;
+  if (others.length > 0) return MIXED_AUDIENCE_KEY;
+  return audience === "dm" ? sessionKey : audience;
 }
 
 /**
@@ -236,7 +237,8 @@ export class TurnAudienceRegistry {
       all.push(...origins);
     }
     const distinct = new Set(all.map((o) => `${o.channelName}\u0000${o.chatId}`));
-    return distinct.size === 1 ? { ...all[0] } : undefined;
+    const [first] = all;
+    return distinct.size === 1 && first !== undefined ? { ...first } : undefined;
   }
 
   /**

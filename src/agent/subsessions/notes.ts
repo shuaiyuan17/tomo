@@ -21,8 +21,8 @@ export function messageNoteName(id: string, kind: SpeakKind, body: string, throu
 
 /** A message note name's parts (see messageNoteName); undefined for any other name. */
 export function parseMessageNoteName(name: string): { id: string; kind: string; through: number; digest: string } | undefined {
-  const m = /^([^:]+):([a-z]+):(\d+):([0-9a-f]+)$/.exec(name);
-  return m ? { id: m[1], kind: m[2], through: Number(m[3]), digest: m[4] } : undefined;
+  const [, id, kind, through, digest] = /^([^:]+):([a-z]+):(\d+):([0-9a-f]+)$/.exec(name) ?? [];
+  return id && kind && through && digest ? { id, kind, through: Number(through), digest } : undefined;
 }
 
 /** The name of a task_ask note, or undefined for any other note. */

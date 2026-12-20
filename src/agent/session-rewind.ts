@@ -206,7 +206,9 @@ export async function prepareSessionRewind(
   let target: Entry;
   let fork: { sessionId: string } | undefined;
   for (;;) {
-    target = byId.get(human[index].uuid)!;
+    const message = human[index];
+    if (message === undefined) throw noCompletedTurn();
+    target = byId.get(message.uuid)!;
     const parent = resolveParent(target);
     // Cheap pre-check on the main chain, before creating any fork.
     const kept = keptToolUses(parent);
@@ -234,8 +236,10 @@ export async function prepareSessionRewind(
       // Jump straight to the latest human message that precedes every split
       // tool call in the file, rather than forking once per step back.
       const earliest = Math.min(...[...split].map((id) => toolUseLine.get(id) ?? -1));
-      let next = index - 1;
-      while (next >= 0 && (fileLine.get(human[next].uuid) ?? Infinity) >= earliest) next--;
+      let next = -1;
+      for (const [i, earlier] of human.slice(0, index).entries()) {
+        if ((fileLine.get(earlier.uuid) ?? Infinity) < earliest) next = i;
+      }
       if (next < 0) throw noCompletedTurn();
       index = next;
       continue;

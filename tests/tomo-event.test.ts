@@ -243,12 +243,22 @@ describe("appendToTomoEventBody", () => {
     const once = appendToTomoEventBody(event, NOTE);
     expect(appendToTomoEventBody(once, NOTE)).toBe(once);
 
-    // Same for a producer that already composed the sentence into its own body
-    // (heartbeats do exactly this), and for the no-envelope fallback.
-    const composed = formatTomoEvent("heartbeat", `It is Fri. ${NOTE}`);
-    expect(appendToTomoEventBody(composed, NOTE)).toBe(composed);
-    const plain = `Scheduled task fired. ${NOTE}`;
-    expect(appendToTomoEventBody(plain, NOTE)).toBe(plain);
+    const plainOnce = appendToTomoEventBody("Scheduled task fired.", NOTE);
+    expect(appendToTomoEventBody(plainOnce, NOTE)).toBe(plainOnce);
+  });
+
+  it("counts only its own line as already there, not the same words quoted in the body", () => {
+    // A script's output or a report can quote the sentence, even at the very end.
+    for (const body of [`It is Fri. ${NOTE}`, `"${NOTE}" is what it said.\nDone.`]) {
+      const out = appendToTomoEventBody(formatTomoEvent("heartbeat", body), NOTE);
+      expect(parseTomoEvent(out)!.body).toBe(`${body}\n${NOTE}`);
+    }
+    // Same for the fallback: the words in plain text, or in a note of other words.
+    for (const plain of [`Scheduled task fired. ${NOTE}`, `x\n${formatTomoEvent("note", `Quote: ${NOTE}`)}`]) {
+      const out = appendToTomoEventBody(plain, NOTE);
+      expect(out.startsWith(`${plain}\n`)).toBe(true);
+      expect(parseTomoEvent(out.slice(plain.length + 1))).toMatchObject({ type: "note", body: NOTE });
+    }
   });
 });
 

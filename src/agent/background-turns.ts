@@ -12,7 +12,6 @@ import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
-import { watchBus } from "../watch/bus.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { formatVisibleError } from "./api-errors.js";
 import { createOrderedBlockTranscript } from "./block-transcript.js";
@@ -33,6 +32,7 @@ import { type TurnRequest } from "./turn-request.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE } from "./sdk-options.js";
 import type { SessionAccess } from "./session-access.js";
 import type { SubsessionService } from "./subsessions/service.js";
+import { watchSendAttempts } from "./send-attempts.js";
 import { isSilentReply } from "./text-utils.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner, TurnSpec } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
@@ -549,7 +549,7 @@ export class BackgroundTurns {
     taskId?: string,
     groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
   ): Promise<boolean> {
-    const sends = watchSendMessage(key);
+    const sends = watchSendAttempts(key);
     let unsent: string | undefined;
     try {
       return await this.deps.turnRunner.runTurn({
@@ -598,12 +598,3 @@ export class BackgroundTurns {
  * meant for someone, written as plain text. Only logged, never forwarded.
  */
 export const UNDELIVERED_TEXT_WARN_CHARS = 200;
-
-/** Watches `key`'s session for a send_message call until `stop()`, which says whether one was made. */
-function watchSendMessage(key: string): { stop: () => boolean } {
-  let sent = false;
-  const unsubscribe = watchBus.subscribe((event) => {
-    if (event.type === "tool.start" && event.sessionKey === key && event.tool.endsWith("send_message")) sent = true;
-  });
-  return { stop: () => { unsubscribe(); return sent; } };
-}

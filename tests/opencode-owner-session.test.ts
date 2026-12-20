@@ -65,6 +65,10 @@ import { describeSessionModel } from "../src/agent/model-switch.js";
 import { parkedLink } from "../src/sessions/store-support.js";
 import type { SessionStore } from "../src/sessions/store.js";
 import { LEDGER_FILE_RE } from "../src/usage/ledger.js";
+import { UNDELIVERED_TEXT_WARN_CHARS } from "../src/agent/background-turns.js";
+import { raw } from "../src/i18n/index.js";
+import { log } from "../src/logger.js";
+import { formatTomoEvent } from "../src/tomo-event.js";
 
 installAgentTestHooks();
 
@@ -727,5 +731,61 @@ describe("the shell environment of a session on OpenCode", () => {
 
   it("offers OpenCode's own tools the gates can judge, and none of the rest", () => {
     expect([...OWNER_BUILTIN_TOOLS].sort()).toEqual(["edit", "glob", "grep", "patch", "read", "shell", "webfetch", "websearch", "write"]);
+  });
+});
+
+/**
+ * A silent turn (here a heartbeat) that ends with a long reply and no
+ * send_message call is logged (BackgroundTurns.runContinuityTurn). On OpenCode
+ * the call is seen the same way as on Claude: the tool's own handler notes it,
+ * reached here as OpenCode reaches it, through the plugin.
+ */
+describe("a silent turn on OpenCode that wrote a message as plain text", () => {
+  const LONG = "Here is what the task found: ".padEnd(UNDELIVERED_TEXT_WARN_CHARS + 20, "x");
+  const warned = () => vi.mocked(log.warn).mock.calls.filter((c) => String(c[1]).includes("no send_message call"));
+
+  let callSeq = 0;
+  /** A tool call as OpenCode makes one: the gate hook first, then Tomo's tool. */
+  async function call(sessionID: string, tool: string, input: Record<string, unknown>): Promise<void> {
+    const id = `call_${++callSeq}`;
+    host().emit("session.tool.input.started", { sessionID, id, name: tool });
+    await harness().fire("tool execute.before", { sessionID, messageID: "msg_1", id, tool, input, codemode: false });
+    const registered = harness().tools.get(tool);
+    if (!registered) throw new Error(`${tool} is not registered`);
+    // A tool that fails (the mock channel cannot unsend) still was called.
+    const ok = await registered.execute(input, { sessionID }).then(() => true, () => false);
+    host().emit(ok ? "session.tool.success" : "session.tool.failed", { sessionID, id });
+  }
+
+  async function heartbeat(agent: AgentInstance, n: number, during: (sessionID: string) => Promise<void>): Promise<void> {
+    const done = (agent as unknown as { backgroundTurns: { processContinuity(...args: unknown[]): Promise<unknown> } })
+      .backgroundTurns.processContinuity(formatTomoEvent("heartbeat", "Free time."), OWNER, undefined, raw("heartbeat"), "heartbeat");
+    await waitFor(() => expect(prompts()).toHaveLength(n));
+    const sessionID = prompts()[n - 1]!.sessionID;
+    host().emit("session.execution.started", { sessionID });
+    const offered = Object.fromEntries(["tomo-internal_send_message", "tomo-internal_unsend_message"].map((name) => [name, { description: "", input: {} }]));
+    await harness().fire("session context", { sessionID, system: [], tools: offered });
+    host().emit("session.step.started", { sessionID, model: { providerID: "openai", id: "gpt-6.1-sol", variant: "default" } });
+    await during(sessionID);
+    host().emit("session.text.ended", { sessionID, text: LONG });
+    host().emit("session.step.ended", { sessionID, tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 });
+    host().emit("session.execution.succeeded", { sessionID });
+    await done;
+  }
+
+  it("is not logged when the turn called send_message, is when it did not (or only called unsend_message)", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON });
+    await heartbeat(agent, 1, (sessionID) => call(sessionID, "tomo-internal_send_message", { target: "owner", message: "The report is in.", mode: "direct" }));
+    expect(tg.delivered.map((d) => d.text)).toEqual(["The report is in."]);
+    expect(warned()).toEqual([]);
+
+    await heartbeat(agent, 2, (sessionID) => call(sessionID, "tomo-internal_unsend_message", { target: "owner", match: "The report" }));
+    expect(warned()).toHaveLength(1);
+    await heartbeat(agent, 3, async () => {});
+    expect(warned()).toHaveLength(2);
+    expect(warned()[1]![0]).toMatchObject({ sessionKey: OWNER, usageSource: "heartbeat" });
+    // Plain text of a silent turn is never sent.
+    expect(tg.delivered.some((d) => d.text.includes("what the task found"))).toBe(false);
+    await agent.stop();
   });
 });

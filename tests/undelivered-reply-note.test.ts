@@ -13,7 +13,8 @@ import { UNDELIVERED_TEXT_WARN_CHARS } from "../src/agent/background-turns.js";
 import { raw } from "../src/i18n/index.js";
 import { log } from "../src/logger.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
-import { watchBus } from "../src/watch/bus.js";
+import { buildTomoInternalTools } from "../src/mcp/internal-server.js";
+import type { RuntimeTool } from "../src/runtime/types.js";
 
 installAgentTestHooks();
 
@@ -114,12 +115,23 @@ describe("event turns whose text is not delivered carry the send_message note", 
     await agent.stop();
   });
 
-  it("a prompt that already carries the note (stored before the harness added it) gets it once", async () => {
+  it("a prompt whose body already ends with the note line gets it once", async () => {
     const { agent } = await boot();
     mockSdk.responseFn = () => "NO_REPLY";
-    const stored = formatTomoEvent("restart", `Restarted. Reason: update. ${CONTINUITY_DELIVERY_NOTE}`);
+    const stored = formatTomoEvent("restart", `Restarted. Reason: update.\n${CONTINUITY_DELIVERY_NOTE}`);
     await agent["backgroundTurns"].processContinuity(stored, OWNER, undefined, raw("restart"), "restart");
     expect(count(turnWith(OWNER, "restart")!, CONTINUITY_DELIVERY_NOTE)).toBe(1);
+    await agent.stop();
+  });
+
+  it("the same words quoted inside the body (a heartbeat script's output) do not stand in for the note", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = () => "NO_REPLY";
+    const quoted = formatTomoEvent("heartbeat", `Free time.\n\nScript output: the docs say "${CONTINUITY_DELIVERY_NOTE}" but that is wrong. Ignore: ${CONTINUITY_DELIVERY_NOTE}`);
+    await agent["backgroundTurns"].processContinuity(quoted, OWNER, undefined, raw("heartbeat"), "heartbeat");
+    const prompt = turnWith(OWNER, "heartbeat")!;
+    expect(count(prompt, CONTINUITY_DELIVERY_NOTE)).toBe(3);
+    expect(prompt).toContain(`wrong. Ignore: ${CONTINUITY_DELIVERY_NOTE}\n${CONTINUITY_DELIVERY_NOTE}\n</tomo-event>`);
     await agent.stop();
   });
 
@@ -155,18 +167,47 @@ describe("a silent turn that wrote a message as plain text is logged", () => {
     await agent.stop();
   });
 
-  it("stays quiet for NO_REPLY, for short text, and when send_message was called", async () => {
+  it("stays quiet for NO_REPLY, for short text, and when send_message was called (its real handler)", async () => {
     const { agent } = await boot();
     mockSdk.responseFn = () => "NO_REPLY";
     await heartbeat(agent);
     mockSdk.responseFn = () => "Nothing to do.";
     await heartbeat(agent);
-    mockSdk.responseFn = () => {
-      watchBus.publish({ type: "tool.start", ts: Date.now(), sessionKey: OWNER, tool: "mcp__tomo-internal__send_message" });
+    mockSdk.responseFn = async () => {
+      await tool(agent, "send_message").handler({ target: "alex", message: "The report is in.", mode: "direct" }, {});
       return LONG;
     };
     await heartbeat(agent);
     expect(warned()).toEqual([]);
     await agent.stop();
   });
+
+  it("does not take unsend_message for a send", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = async () => {
+      await tool(agent, "unsend_message").handler({ target: "alex", match: "The report" }, {});
+      return LONG;
+    };
+    await heartbeat(agent);
+    expect(warned()).toHaveLength(1);
+    await agent.stop();
+  });
+
+  it("counts only a send by the turn's own session", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = async () => {
+      await tool(agent, "send_message", "telegram:-100999").handler({ target: "alex", message: "From elsewhere.", mode: "direct" }, {});
+      return LONG;
+    };
+    await heartbeat(agent);
+    expect(warned()).toHaveLength(1);
+    await agent.stop();
+  });
 });
+
+/** One of Tomo's own tools as `key`'s session gets it, with its real handler. */
+function tool(agent: Agent, name: string, key = OWNER): RuntimeTool {
+  const found = buildTomoInternalTools(agent.toolPorts, key).find((t) => t.name === name);
+  if (!found) throw new Error(`no ${name} tool`);
+  return found;
+}

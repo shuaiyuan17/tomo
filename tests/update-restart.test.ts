@@ -17,7 +17,7 @@ describe("isNewer — semver precedence", () => {
     ["the same release", "0.9.2", "0.9.2", false],
     ["an older release", "0.9.1", "0.9.2", false],
     ["minor outranks patch", "0.10.0", "0.9.9", true],
-    // Someone running an RC used to never hear about the final release.
+    // Otherwise someone running an RC never hears about the final release.
     ["a release over its own prerelease", "0.9.2", "0.9.2-rc.1", true],
     ["a later release over a prerelease", "0.9.3", "0.9.2-rc.1", true],
     ["a prerelease is below its release", "0.9.2-rc.1", "0.9.2", false],
@@ -45,8 +45,8 @@ describe("isNewer — semver precedence", () => {
 });
 
 describe("fetchLatestVersion — registry response is remote input", () => {
-  // A malformed value used to be returned verbatim and interpolated into a
-  // command line that ran through `sh -c`.
+  // The version ends up in the restart's argv (spawnPostUpdateRestart), so a
+  // malformed value must never come back verbatim.
   it.each([
     ["accepts a plain semver", { version: "0.9.1" }, "0.9.1"],
     ["accepts a prerelease tail", { version: "1.0.0-rc.2" }, "1.0.0-rc.2"],

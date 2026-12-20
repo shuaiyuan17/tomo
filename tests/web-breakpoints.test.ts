@@ -7,9 +7,9 @@ import { OVERLAY_QUERY, PHONE_QUERY } from "../web/src/layers.js";
 
 // The shell's two widths live twice: as Tailwind breakpoints in styles.css (`max-phone:`,
 // `max-overlay:`, `min-overlay:`) and as media queries layers.ts hands to matchMedia. They must
-// switch at the same pixel. They once did not: Tailwind's `max-[1024px]` is `width < 1024px`, the
-// script's `(max-width: 1024px)` included 1024, and at exactly 1024 (and 600) wide each side took
-// the other layout.
+// switch at the same pixel: Tailwind's `max-[1024px]` is `width < 1024px` while a script's
+// `(max-width: 1024px)` includes 1024, so a mismatch puts each side in the other layout at exactly
+// 1024 (or 600) wide.
 const styles = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
 const breakpoint = (name: string) => styles.match(new RegExp(`--breakpoint-${name}:\\s*(\\d+)px;`))?.[1];
 

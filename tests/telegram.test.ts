@@ -233,7 +233,7 @@ describe("TelegramChannel.send photo captions", () => {
 });
 
 /**
- * Telegram's counterpart to the iMessage P2 (#292 review): unlike imsg, the
+ * Telegram's counterpart to the iMessage reply-target report: unlike imsg, the
  * Bot API threads every send kind with the same `reply_parameters`, and this
  * channel already forwards them to sendPhoto and sendSticker. Pinned so the
  * asymmetry stays deliberate — imsg reports a dropped target BECAUSE it must,
@@ -543,7 +543,7 @@ describe("nextPollingBackoff", () => {
 });
 
 /**
- * SHUTDOWN — where the refusal guard may and may not sit.
+ * Shutdown: where the refusal guard may and may not sit.
  *
  * grammY acknowledges an update BEFORE our middleware runs: `handleUpdates`
  * sets `lastTriedUpdateId` and only then calls the middleware, and `bot.stop()`
@@ -748,7 +748,7 @@ describe("TelegramChannel Markdown fallback", () => {
   });
 });
 
-// P0-5: the turn pipeline re-sends a whole block ONLY when the channel says the
+// The turn pipeline re-sends a whole block ONLY when the channel says the
 // failed send put nothing on the wire. A refusal on a LATER chunk of a long
 // text is definite for that chunk, but the earlier chunks are on the phone.
 describe("TelegramChannel reports whether a failed send put anything on the wire", () => {
@@ -837,14 +837,14 @@ describe("inbound document with an unsupported MIME type", () => {
     expect(text.endsWith(")]")).toBe(true);
 
     // A name that reduces to nothing falls through to `file.${ext-from-mime}`:
-    // a 100 KB MIME once made a 100,005-character "filename" in the notice.
+    // a 100 KB MIME must not become a 100,005-character "filename" in the notice.
     const inflated = await dispatchedTextForDocument({ file_name: ".", mime_type: `text/${"a".repeat(100_000)}` });
     expect(inflated.length).toBeLessThan(400);
   });
 });
 
 /**
- * ADMISSION — the allowlist decides before the bytes are fetched.
+ * Admission: the allowlist decides before the bytes are fetched.
  *
  * Any Telegram user can message a bot. The agent's allowlist check lives in
  * `Agent.enqueueMessage`, which only runs once the channel has already called
@@ -854,7 +854,7 @@ describe("inbound document with an unsupported MIME type", () => {
  *
  * It gates the DOWNLOAD only. The message is still dispatched, text-only, so
  * the agent makes and logs the real custody decision — and so a group can
- * still be activated by posting the groupSecret exactly as before.
+ * still be activated by posting the groupSecret.
  */
 describe("TelegramChannel attachment admission", () => {
   const chat = { id: 42, type: "private" as const, first_name: "Alice" };
@@ -1160,8 +1160,8 @@ describe("TelegramChannel.startTyping", () => {
     expect(calls).toHaveLength(3);
   });
 
-  // Revert-catcher: before the shared typing loop, a sendChatAction slower
-  // than the 6s interval was re-sent on every tick while still in flight.
+  // Without the shared typing loop, a sendChatAction slower than the 6s
+  // interval is re-sent on every tick while still in flight.
   it("does not overlap a sendChatAction slower than the interval", async () => {
     let release: () => void = () => {};
     const { channel, calls } = makeChannel(
@@ -1299,7 +1299,7 @@ describe("TelegramChannel voice messages", () => {
   });
 
   it("does not hold up other chats while a voice message is transcribed, and keeps its own chat's later updates after it", async () => {
-    // From the review: grammY waits for each update's handler, so one voice message held every chat, commands included.
+    // grammY waits for each update's handler, so a voice message handled inline would hold every chat, commands included.
     let finish!: (result: { text: string; locale: string }) => void;
     const { channel, bot, received } = makeChannel(() => new Promise((resolve) => { finish = resolve; }));
     const commands: string[] = [];

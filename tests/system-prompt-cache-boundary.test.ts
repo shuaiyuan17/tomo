@@ -79,7 +79,8 @@ function legacySystemPrompt(base: string, sessionContext: SessionContext | undef
         lines.push(`- Known participants: ${g.participants.join(", ")}`);
       }
       lines.push("- Incoming messages identify the sender. A canonical PEOPLE name in parentheses refers to the same person.");
-      // Added since (memory 2b-2): the group's own memory folder.
+      // A line sdk-options.ts adds is added here too (this one: the group's
+      // memory folder), so the boundary is the only difference.
       lines.push(`- Memory folder: ${groupMemoryDir(sessionContext.sessionKey)}/ — the only place in memory this chat can save to; memory_list with it shows what is there.`);
       if (g.isPassive) {
         lines.push("- **Listen mode: passive.** You see every message. Reply only when directly addressed or genuinely useful; otherwise reply `NO_REPLY`.");
@@ -160,9 +161,9 @@ describe("system prompt cache boundary", () => {
   });
 
   // Byte-for-byte against the pre-boundary assembly (legacySystemPrompt
-  // below, copied verbatim from sdk-options.ts before this change). The CLI
+  // below, a verbatim copy of sdk-options.ts without the boundary). The CLI
   // joins non-marker blocks with a blank line when it does not use scoped
-  // caching, so the model must read exactly what it read before.
+  // caching, so the model must read exactly what the single string gave it.
   it.each([
     ["DM session", dmA],
     ["group session, passive", groupA],

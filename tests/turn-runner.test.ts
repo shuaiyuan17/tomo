@@ -723,8 +723,8 @@ describe("undelivered reply at turn end", () => {
   });
 });
 
-// LiveSession.renderBlock already drops a block ending in a bare NO_REPLY
-// before it reaches onBlock, and DeliveryPipeline's block sender refuses to
+// LiveSession's renderBlock (block-render.ts) already drops a block ending in
+// a bare NO_REPLY before it reaches onBlock, and DeliveryPipeline's block sender refuses to
 // send one; TurnRunner checks again per block. This pins the TurnRunner layer
 // on its own, with a silentMatcher that would not catch it.
 describe("per-block trailing NO_REPLY in TurnRunner.onBlock", () => {

@@ -579,7 +579,7 @@ describe("local HTTP boundary", () => {
     expect(handoff).toHaveBeenLastCalledWith(expect.objectContaining({ client: "ios" }));
     expect((await send({ "x-tomo-client": "ios" })).status).toBe(202);
     expect(handoff).toHaveBeenLastCalledWith(expect.objectContaining({ client: "ios" }));
-    // The browser, an older app, an unknown client, or a body that claims it: the web, as before.
+    // The browser, an older app, an unknown client, or a body that claims it: the web, no client recorded.
     for (const [headers, extra] of [[{}, {}], [{ "x-tomo-client": "android/1" }, {}], [{ "x-tomo-client": "ios/1 2" }, {}], [{}, { client: "ios" }], [{}, { client: "android" }], [{}, { client: null }]] as const) {
       expect((await send(headers, extra)).status).toBe(202);
       expect(handoff.mock.lastCall![0]).not.toHaveProperty("client");

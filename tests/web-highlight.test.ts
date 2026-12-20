@@ -50,7 +50,7 @@ describe("highlightCode", () => {
   });
 
   // A block is tokenized again on every update of a streaming reply. Reading the rest of the code
-  // once per opener took 40 ms to 2 s for each of these; read once, they take a few ms.
+  // once per opener takes 40 ms to 2 s for each of these; read once, a few ms.
   it.each([
     ["ts", "", "/*a"], ["json", "", "/*a"], ["css", "", "/*a"], ["sql", "", "/*a"], ["html", "", "<!--a"],
     ["ts", '"', '\\"'], ["ts", "'", "\\'"], ["ts", "`", "\\`"], ["json", '"', '\\"'], ["yaml", '"', '\\"'], ["css", '"', '\\"'],

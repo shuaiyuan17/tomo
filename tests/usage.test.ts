@@ -44,8 +44,8 @@ describe("formatCountdown", () => {
 });
 
 describe("formatReset", () => {
-  // The clock is rendered in the host's zone, so pin one: the old assertion
-  // (`/\d/`) passed for any string with a digit in it, including a wrong day.
+  // The clock is rendered in the host's zone, so pin one and assert the exact
+  // text: a match on any digit would pass a wrong day too.
   // Node re-reads process.env.TZ when it changes, so a stub is enough.
   afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -486,8 +486,7 @@ describe("buildUsageReport", () => {
 
     // The two kill-path tests below drive the deadline and the kill grace with
     // fake timers (only setTimeout: the fake child's own exit is on a real
-    // setImmediate, as a real child's 'exit' would be on a later tick). They
-    // used to poll a real clock every 5 ms and sleep a real 80 ms.
+    // setImmediate, as a real child's 'exit' would be on a later tick).
     afterEach(() => { vi.useRealTimers(); });
 
     it("resolves at the deadline even if the child ignores SIGTERM, then SIGKILLs it", async () => {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppleSpeechEngine, developerToolsInstalled, type ExecFn, type ExecResult } from "../src/voice/speech.js";
 
-/** The developer tools are there: swiftc may run (see NEVER THE DIALOG in speech.ts). */
+/** The developer tools are there: swiftc may run (see the header of src/voice/speech.ts: never the install dialog). */
 const hasTools = async () => true;
 const isExecutable = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
 const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "", timedOut: false });

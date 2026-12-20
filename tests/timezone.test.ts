@@ -6,12 +6,10 @@ vi.mock("../src/logger.js", () => ({
 
 import { canonicalTimeZone, formatZonedClock, isValidTimeZone, validTimeZone } from "../src/timezone.js";
 
-// ---------------------------------------------------------------------------
 // The time zone gate every people-registry surface goes through. Two things
 // matter here: nothing unusable ever gets past it, and every reading comes
 // from the platform tz database rather than from arithmetic on a stored
 // offset — which is what makes daylight saving somebody else's problem.
-// ---------------------------------------------------------------------------
 
 describe("time zone validation", () => {
   it("canonicalizes region identifiers, including case and regional aliases", () => {
@@ -113,9 +111,9 @@ describe("warn-once memo under a flood of bad values", () => {
 
   it("warns a bounded number of times and never re-warns a value it has seen", async () => {
     const { validTimeZone: validate, warnCount } = await freshTimeZoneModule();
-    // Comfortably past the cap: the old implementation cleared the whole memo
-    // here, so the SECOND pass warned all over again — a log storm on every
-    // render, which is exactly what "log once" was supposed to prevent.
+    // Comfortably past the cap: a memo cleared whole at the cap would make the
+    // SECOND pass warn all over again — a log storm on every render, which is
+    // exactly what "log once" is there to prevent.
     const values = Array.from({ length: 260 }, (_, i) => `Not/AZone${i}`);
 
     for (const v of values) expect(validate(v)).toBeUndefined();

@@ -12,12 +12,9 @@ import { buildManagedSubsessionPrompt, buildSubsessionPrompt } from "../src/agen
 import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import { appendInput } from "../src/agent/subsessions/types.js";
 
-// ---------------------------------------------------------------------------
 // A task's task_reply / task_ask go to the owning session first, except an
-// answer to a message the owner wrote in the web task panel. (The old
-// ownerMessages "direct", which sent them straight to the owner's chat, is
-// gone; records it left behind still read and finish.)
-// ---------------------------------------------------------------------------
+// answer to a message the owner wrote in the web task panel. Records written
+// by ownerMessages "direct" (straight to the owner's chat) still read and finish.
 
 type H = SubsessionHarness;
 type OnTurn = (key: string, prompt: string, h: H) => TaskTurnOutcome | Promise<TaskTurnOutcome>;

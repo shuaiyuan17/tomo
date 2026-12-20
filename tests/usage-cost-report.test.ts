@@ -262,7 +262,7 @@ describe("Cost report: sub-sessions (the Tasks category)", () => {
 
   it("reads rows written before tasks had sources of their own into Tasks, without rewriting them", () => {
     const rows = [
-      // A task's own turn, written as "background" before this change.
+      // A task's own turn, written as "background" by an older build.
       row("2026-11-14T09:00:00-08:00", 5, { sessionKey: "task:s9", source: "background" }),
       // The owning session's report turn for it, also "background", known by its trigger.
       row("2026-11-14T09:05:00-08:00", 1, { source: "background", trigger: RELAY }),

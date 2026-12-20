@@ -407,7 +407,8 @@ export class AcpConnection {
           log.warn({ err }, "ACP permission handler threw; refusing");
           return { outcome: "cancelled" } as AcpPermissionOutcome;
         })
-        .then((outcome) => this.write({ jsonrpc: "2.0", id, result: { outcome } }));
+        .then((outcome) => this.write({ jsonrpc: "2.0", id, result: { outcome } }))
+        .catch((err: unknown) => log.warn({ err }, "ACP permission answer could not be sent"));
       return;
     }
     this.write({ jsonrpc: "2.0", id, error: { code: -32601, message: `${method} is not supported by this client` } });

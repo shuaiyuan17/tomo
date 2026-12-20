@@ -69,7 +69,7 @@ export class ContinuityRunner {
     this.lastTickAt = Date.now();
     this.timer = setInterval(() => {
       this.lastTickAt = Date.now();
-      this.fire();
+      this.fireAndLog();
     }, this.intervalMs);
     this.watchTrigger();
   }
@@ -97,12 +97,17 @@ export class ContinuityRunner {
         if (filename === "continuity.trigger" && existsSync(triggerFile)) {
           try { unlinkSync(triggerFile); } catch { /* ignore */ }
           log.info("Continuity manually triggered");
-          this.fire();
+          this.fireAndLog();
         }
       });
     } catch {
       // Watch not available — manual trigger won't work
     }
+  }
+
+  /** For the timer and the trigger watcher, which cannot await: a heartbeat that throws is logged, not left unhandled. */
+  private fireAndLog(): void {
+    this.fire().catch((err: unknown) => log.error({ err }, "Continuity heartbeat failed"));
   }
 
   private async fire(): Promise<void> {

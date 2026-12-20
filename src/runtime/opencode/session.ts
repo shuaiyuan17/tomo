@@ -815,7 +815,7 @@ export class OpencodeSession implements RuntimeSession {
       // A turn that claims the session before it ends does not take its end ("A turn takes only its own execution").
       // Only where the host reports its inbox: without it, the turn's own item could not be seen to make it the turn's.
       if (this.inboxSeen) this.foreignExecution = true;
-      this.fireInterrupt();
+      void this.fireInterrupt();
       return;
     }
     if (isExecutionEnd(event.type) || event.type === "session.text.ended" || event.type.startsWith("session.tool.")) {
@@ -1218,6 +1218,7 @@ export class OpencodeSession implements RuntimeSession {
     await this.eventLoopDone;
   }
 
+  /** Never rejects: a failed interrupt is logged here, so a caller that cannot wait drops it with `void`. */
   private fireInterrupt(): Promise<void> {
     return Promise.resolve().then(() => this.deps.host.sessions.interrupt({ sessionID: this.deps.sessionID })).then(
       () => {},

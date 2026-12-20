@@ -705,8 +705,10 @@ export class MemoryVerifyScheduler {
   constructor(private readonly deps: MemoryVerifySchedulerDeps) {}
 
   start(): void {
-    this.initial = setTimeout(() => this.tick(), this.deps.initialDelayMs ?? 5 * 60 * 1000);
-    this.timer = setInterval(() => this.tick(), this.deps.intervalMs ?? 60 * 60 * 1000);
+    // The run tick() returns already logs its own failure, so a timer drops it.
+    const tick = () => { void this.tick(); };
+    this.initial = setTimeout(tick, this.deps.initialDelayMs ?? 5 * 60 * 1000);
+    this.timer = setInterval(tick, this.deps.intervalMs ?? 60 * 60 * 1000);
   }
 
   /**

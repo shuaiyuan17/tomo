@@ -1,10 +1,9 @@
-import { accessSync, constants, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readCostEntries } from "../costs.js";
-import { writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
+import { writeJsonAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
-import { LEDGER_FILE_RE, ledgerFileName } from "../usage/ledger.js";
 import { localParts } from "../usage/local-time.js";
 
 /**
@@ -50,30 +49,6 @@ interface Said { date: string; reply: boolean; notify: boolean }
 const LOOK_BACK_MS = 26 * 60 * 60 * 1000;
 const STATE_FILE = "budget-notices.json";
 
-/**
- * Throws when a ledger file that can hold rows since `since` can't be read:
- * the reader takes such a file as empty, which here would read as nothing
- * spent. No ledger directory yet is nothing spent.
- */
-function assertReadable(dir: string, since: number): void {
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch (err) {
-    if (isEnoent(err)) return;
-    throw err;
-  }
-  // A month file is named by the writer's local month; a day of slack covers any zone.
-  const first = ledgerFileName(since - 24 * 60 * 60 * 1000);
-  for (const name of names) {
-    if (!LEDGER_FILE_RE.test(name) || name < first) continue;
-    const file = join(dir, name);
-    // A directory by that name reads as no rows, as an unreadable file would.
-    if (!statSync(file).isFile()) throw new Error(`${file} is not a file`);
-    accessSync(file, constants.R_OK);
-  }
-}
-
 export class GroupBudget {
   private said: Map<string, Said> | undefined;
   /** The notices file exists and would not read: kept as it is, memory only until restart. */
@@ -88,9 +63,8 @@ export class GroupBudget {
     try {
       const zone = this.deps.timeZone();
       today = localParts(now, zone).date;
-      assertReadable(this.deps.usageDir(), now - LOOK_BACK_MS);
       let total = 0;
-      for (const entry of readCostEntries({ usageDir: this.deps.usageDir(), since: now - LOOK_BACK_MS })) {
+      for (const entry of readCostEntries({ usageDir: this.deps.usageDir(), since: now - LOOK_BACK_MS, strict: true })) {
         if (entry.cloud) continue;
         if (entry.session !== groupKey && this.deps.groupOfTask(entry.session) !== groupKey) continue;
         if (localParts(entry.time, zone).date !== today) continue;

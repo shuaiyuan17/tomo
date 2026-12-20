@@ -241,5 +241,11 @@ describe("readSubagentPage", () => {
     writeFileSync(join(root, "elsewhere", "subagents", "agent-a3.jsonl"), text("outside"));
     symlinkSync(join(root, "elsewhere"), join(dir, "sdk-linked"));
     await expect(readSubagentPage(dir, "sdk-linked", "a3")).rejects.toMatchObject({ code: "transcript_not_found" });
+    // The brief is read through the same guard.
+    const brief = line("user", [{ type: "text", text: "a brief from outside" }]);
+    writeFileSync(join(root, "outside.jsonl"), brief);
+    writeFileSync(join(root, "elsewhere", "subagents", "agent-a3.jsonl"), brief);
+    expect(await readSubagentBrief(dir, SDK, "a2")).toBeUndefined();
+    expect(await readSubagentBrief(dir, "sdk-linked", "a3")).toBeUndefined();
   });
 });

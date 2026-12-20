@@ -102,7 +102,7 @@ describe("imsg RPC framing", () => {
     });
     await channel.start();
 
-    const err = await channel.send({ chatId: DM_GUID, text: "hi" }).then(() => null, (e: unknown) => e as Error & { rpcCode?: number; rpcData?: unknown });
+    const err = await channel.send({ chatId: DM_GUID, text: "hi" }).then(() => null, (e: unknown) => e as Error & { rpcCode?: number; rpcData?: unknown; publicMessage?: string });
     expect(err).not.toBeNull();
     expect(err!.message).not.toContain("[object Object]");
     // The structured payload stays out of the message (which can be shown)
@@ -111,7 +111,7 @@ describe("imsg RPC framing", () => {
     expect(err!.rpcCode).toBe(-32004);
     expect(err!.rpcData).toEqual(data);
     // What a chat may be shown leaves the payload out.
-    expect((err as unknown as { publicMessage?: string }).publicMessage).toBe("imsg rpc send failed (-32004) Mutation lane blocked");
+    expect(err!.publicMessage).toBe("imsg rpc send failed (-32004) Mutation lane blocked");
 
     await channel.stop();
   });

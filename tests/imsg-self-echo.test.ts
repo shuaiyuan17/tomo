@@ -83,7 +83,7 @@ describe("SelfEchoGuard", () => {
 
 describe("destinationOfMessage", () => {
   it("reads a message's receiving address by GUID", () => {
-    const { DatabaseSync } = loadNodeSqlite() as unknown as { DatabaseSync: new (p: string) => { exec(sql: string): void; prepare(sql: string): { run(...a: unknown[]): void; get(...a: unknown[]): Record<string, unknown> | undefined; all(...a: unknown[]): Array<Record<string, unknown>> }; close(): void } };
+    const { DatabaseSync } = loadNodeSqlite();
     const db = new DatabaseSync(":memory:");
     db.exec("CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, destination_caller_id TEXT)");
     db.prepare("INSERT INTO message (guid, destination_caller_id) VALUES (?, ?)").run("a", "e:me@example.com");
@@ -164,7 +164,7 @@ describe("the iMessage channel and a Mac signed in with the owner's own address"
 
 describe("recentReceivingAddresses", () => {
   it("reads where the newest received messages arrived, from chat.db", () => {
-    const { DatabaseSync } = loadNodeSqlite() as unknown as { DatabaseSync: new (p: string) => { exec(sql: string): void; prepare(sql: string): { run(...a: unknown[]): void; all(...a: unknown[]): Array<Record<string, unknown>> }; close(): void } };
+    const { DatabaseSync } = loadNodeSqlite();
     const db = new DatabaseSync(":memory:");
     db.exec("CREATE TABLE message (ROWID INTEGER PRIMARY KEY, is_from_me INTEGER, destination_caller_id TEXT, date INTEGER)");
     const apple = (ms: number) => BigInt(ms - Date.UTC(2001, 0, 1)) * 1_000_000n;

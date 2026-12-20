@@ -7,6 +7,7 @@ import { SessionStore } from "../src/sessions/store.js";
 import { subagentModelReader, WebData } from "../src/web/data.js";
 import { readSessionContext } from "../src/web/inspection.js";
 import { webSessionId } from "../src/web/owner.js";
+import type { SubagentItem } from "../src/web/protocol.js";
 
 let root: string;
 const SDK = "sdk-main-1";
@@ -16,6 +17,7 @@ const line = (type: string, ms: number, content: unknown, extra: object = {}) =>
   JSON.stringify({ type, timestamp: at(ms), isSidechain: false, ...extra, message: { role: type, content } }) + "\n";
 const call = (id: string, name: string, input: unknown, output: string, ms: number) =>
   line("assistant", ms, [{ type: "tool_use", id, name, input }]) + line("user", ms + 1, [{ type: "tool_result", tool_use_id: id, content: output }]);
+const useId = (item: SubagentItem | undefined) => item && "toolUseId" in item ? item.toolUseId : undefined;
 
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "tomo-session-tools-")); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -30,7 +32,7 @@ describe("readSessionTools", () => {
       line("assistant", 3_500, [{ type: "tool_use", id: "s1", name: "Read", input: {} }], { isSidechain: true }) +
       call("t2", "Grep", { pattern: "x" }, "hit", 4_000));
     const page = await readSessionTools(root, SDK, { from: 2_000 });
-    expect(page.items.map((i) => `${i.kind}:${i.toolUseId}`)).toEqual(["tool:t1", "result:t1", "tool:t2", "result:t2"]);
+    expect(page.items.map((i) => `${i.kind}:${useId(i)}`)).toEqual(["tool:t1", "result:t1", "tool:t2", "result:t2"]);
     expect(page.complete).toBe(true);
     expect(page.transcript).toBe(transcriptToken(SDK));
     const tool = page.items[0];
@@ -42,7 +44,7 @@ describe("readSessionTools", () => {
     const first = await readSessionTools(root, SDK, { from: 0 });
     appendFileSync(file(), call("t2", "Read", { file_path: "/a" }, "A", 2_000) + '{"type":"assistant","partial');
     const next = await readSessionTools(root, SDK, { after: first.end, transcript: first.transcript });
-    expect(next.items.map((i) => i.toolUseId)).toEqual(["t2", "t2"]);
+    expect(next.items.map(useId)).toEqual(["t2", "t2"]);
     // The partial last line is not read yet: the next tail starts at it.
     expect(next.end).toBeLessThan(statSync(file()).size);
     await expect(readSessionTools(root, SDK, { after: next.end, transcript: "other" })).rejects.toBeInstanceOf(SessionToolsError);
@@ -56,7 +58,7 @@ describe("readSessionTools", () => {
     writeFileSync(file(), lines);
     const page = await readSessionTools(root, SDK, { from: 0 });
     expect(page.complete).toBe(false);
-    expect(page.items.at(-1)?.toolUseId).toBe("t499");
+    expect(useId(page.items.at(-1))).toBe("t499");
     expect((await readSessionTools(root, SDK, { from: 4_000 })).complete).toBe(true);
   });
   it("a session without an SDK transcript has no calls", async () => {

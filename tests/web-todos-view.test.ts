@@ -51,7 +51,7 @@ describe("web todos view", () => {
     // Checked before deduping, so the first WHOLE record of an id wins, not the first line.
     expect(parseResolutions(`${bad}\n${good}\n${good.replace('"done"', '"drop"')}\n`).map((r) => r.resolution)).toEqual(["done"]);
     expect((await view(dir, "dm:owner")).recent.map((r) => [r.id, r.resolution])).toEqual([["t-2", "drop"], ["t-1", "done"]]);
-    // The store's own read path is unchanged: the same open items as before.
+    // The store's own read path is not thrown by the bad line either: the seeded open items.
     expect(new TodoStore(dir, DEFAULT_TODOS).list().map((i) => i.id)).toEqual(["t-3", "t-4", "t-5", "t-6"]);
   });
 

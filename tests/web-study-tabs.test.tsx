@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Study } from "../web/src/study.js";
 
 // The Study tab strip scrolls sideways on a phone. With only overflow-x set,
-// browsers compute overflow-y as auto too, so the strip also scrolled up and
-// down a few pixels under a finger. It must only move horizontally.
+// browsers compute overflow-y as auto too, so the strip would also scroll up
+// and down a few pixels under a finger. It must only move horizontally.
 describe("Study tab strip", () => {
   it("scrolls horizontally only", () => {
     const html = renderToStaticMarkup(<Study page="todos" onPage={() => {}} reload={0} mutator={{ refresh: async () => { throw new Error("unused"); }, live: true }} />);

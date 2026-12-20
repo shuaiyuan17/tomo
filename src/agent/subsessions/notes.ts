@@ -1,10 +1,4 @@
-/**
- * The notes a sub-session hands its owning session: the task's own words
- * (task_reply / task_ask, or the fallback answer) and the harness's notices,
- * with the names that identify them in the pending-notes queue. Pure: no
- * state, no I/O. The service decides when a note is queued; this file only
- * says what it reads like and what it is called.
- */
+/** The notes a sub-session hands its owning session, and their queue names. Pure: the service decides when one is queued. */
 import { createHash } from "node:crypto";
 import { INTERRUPTED_NOTE_MARKER } from "../pending-notes-queue.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
@@ -31,11 +25,7 @@ export function askNoteName(note: string): string | undefined {
   return name && /^[^:]+:ask:/.test(name) ? name : undefined;
 }
 
-/**
- * The name of a `subsession-message` note, read from its outer envelope only
- * (after an interrupted-note marker, if any): the body may quote a tag.
- * Undefined for any other note.
- */
+/** A `subsession-message` note's name from its outer envelope only (the body may quote a tag); undefined otherwise. */
 export function messageNoteNameOf(note: string): string | undefined {
   const head = note.startsWith(INTERRUPTED_NOTE_MARKER) ? note.slice(INTERRUPTED_NOTE_MARKER.length).replace(/^\n/, "") : note;
   const tag = /^<tomo-event\b[^>]*>/.exec(head)?.[0];
@@ -51,11 +41,7 @@ export function isReportNote(note: string): boolean {
   return head.startsWith('<tomo-event type="subsession-report"');
 }
 
-/**
- * A task's task_reply / task_ask (or the fallback answer) for
- * the owning session: labeled with the task, quoting the words in full,
- * with what is expected of the session.
- */
+/** A task's words (or fallback answer) for the owning session: labeled, quoted in full, with what is expected. */
 export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false, localFiles = true): string {
   const who = `Sub-session ${record.id} ("${record.title}")`;
   const head = kind === "ask"
@@ -97,12 +83,9 @@ export const ACP_SCOPE_CAUSE: NoticeCause = { kind: "scope_revoked", reason: "an
 export const INPUT_FULL_CAUSE: NoticeCause = { kind: "input_full", reason: "a scheduled check-back was dropped: too many messages are already waiting for it" };
 
 /**
- * A notice note's name: the task (or "subsessions"), the kind "notice", the
- * occurrence, and a digest of its words. A task's notice is one event each
- * time (two check-backs dropped are two notes): it is always queued, and
- * `occurrence` only labels it. A notice about the list itself, said again at
- * each start while it holds, is 0 and matched by name: the same one still
- * unread is not handed over twice.
+ * A notice note's name: task (or "subsessions"), "notice", occurrence, digest.
+ * A task's notice is always queued (`occurrence` only labels it); a list-wide
+ * notice repeated each start is 0, so an unread one is not handed over twice.
  */
 export function noticeNoteName(id: string | undefined, notice: string, cause: NoticeCause, occurrence: number): string {
   return `${id ?? "subsessions"}:notice:${occurrence}:${createHash("sha256").update(`${notice}\n${JSON.stringify(cause)}`).digest("hex").slice(0, 16)}`;
@@ -159,13 +142,7 @@ export interface IdleNoteFacts {
   lastWork?: { label: string; text: string };
 }
 
-/**
- * The idle reminder (`subsessions.idleCompact`): a task with a large
- * conversation has been idle long enough that its prompt cache is about to
- * expire. For the owning session alone, which decides whether to compact it
- * (task_compact). A `subsession-message` note, so it is pinned and wakes
- * the session like the task's own messages.
- */
+/** The idle reminder note, for the owning session to decide on task_compact; a pinned `subsession-message` that wakes it. */
 export function formatIdleNote(record: SubsessionRecord, facts: IdleNoteFacts, name: string): string {
   const id = record.id;
   const k = Math.round(facts.contextTokens / 1000);

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
 import { isCredentialName, KEYCHAIN_SERVICE } from "./names.js";
 import { inheritedEnv } from "../child-env.js";
 
@@ -139,8 +139,16 @@ export class BrokerStateFile {
   constructor(private readonly path: string) {}
 
   load(): BrokerState {
-    if (!existsSync(this.path)) return { names: [], pending: null, closedWindows: [], consumedIds: [] };
-    const s = JSON.parse(readFileSync(this.path, "utf8")) as Partial<BrokerState>;
+    let text: string;
+    try {
+      text = readFileSync(this.path, "utf8");
+    } catch (err) {
+      // Nothing at all there. A symlink whose target is gone reads ENOENT too,
+      // and may name a request still open: that is not "no state".
+      if (isEnoent(err) && !lstatSync(this.path, { throwIfNoEntry: false })) return { names: [], pending: null, closedWindows: [], consumedIds: [] };
+      throw err;
+    }
+    const s = JSON.parse(text) as Partial<BrokerState>;
     const valid = s !== null && typeof s === "object"
       && Array.isArray(s.names)
       && Array.isArray(s.consumedIds)

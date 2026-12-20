@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -350,6 +350,13 @@ describe("CredentialBroker", () => {
       expect(await broker.request("x", "p", SESSION, IM)).toMatchObject({ ok: false });
       expect(im.sent).toHaveLength(before);
       expect(readFileSync(statePath(), "utf8")).toBe(content);
+    });
+
+    it("holds back the owner's DM when the state file is a link whose target is gone", async () => {
+      symlinkSync(join(dir, "unmounted", "state.json"), statePath());
+      const broker = make();
+      expect(await broker.handleInbound(im.ch, reply())).toBe(true);
+      expect(lstatSync(statePath()).isSymbolicLink()).toBe(true);
     });
 
     it("holds back a tapback too, and leaves groups alone", async () => {

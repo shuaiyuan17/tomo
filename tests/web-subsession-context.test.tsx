@@ -19,6 +19,9 @@ const task = (over: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s3", 
 const detailOf = (summary: WebSubsession, over: Partial<WebSubsessionDetail> = {}): WebSubsessionDetail => ({ ...summary, brief: "Read it and say what it is for.", conversation: [], ...over });
 const header = (summary: WebSubsession) => renderToStaticMarkup(<SubsessionView summary={summary} revision={1} onBack={() => {}} done={async () => summary} />);
 
+/** The words of the state line in a header's markup. */
+const stateLine = (view: string) => { const page = new DOMParser().parseFromString(view, "text/html"); return page.querySelector("[data-testid=subsession-state]")!.textContent; };
+
 let host: HTMLElement;
 let root: Root;
 beforeEach(async () => { await i18n.changeLanguage("en"); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
@@ -36,8 +39,7 @@ const q = (testid: string) => host.querySelector<HTMLElement>(`[data-testid=${te
 describe("a task's context usage in its opened view", () => {
   it("ends the state line, in words, with no bar of its own", () => {
     const view = header(task({ context: { used: 222_000, max: 1_000_000 } }));
-    const line = /<p[^>]*data-testid="subsession-state"[^>]*>(.*?)<\/p>/.exec(view)![1].replace(/<[^>]+>/g, "");
-    expect(line).toBe("Working · Context: 222k / 1M");
+    expect(stateLine(view)).toBe("Working · Context: 222k / 1M");
     expect(view).not.toContain('role="progressbar"');
     expect(view).not.toContain("data-high");
   });
@@ -45,7 +47,7 @@ describe("a task's context usage in its opened view", () => {
   it("shows nothing when the server sends no reading (an older one, a task that has not run)", () => {
     const view = header(task());
     expect(view).not.toContain("subsession-context");
-    expect(/<p[^>]*data-testid="subsession-state"[^>]*>(.*?)<\/p>/.exec(view)![1].replace(/<[^>]+>/g, "")).toBe("Working");
+    expect(stateLine(view)).toBe("Working");
   });
 
   it("shows the count alone when the window is not known, and turns to the warn colour from four fifths of it", async () => {

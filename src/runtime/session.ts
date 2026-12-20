@@ -63,7 +63,7 @@ export interface ToolServersUpdate {
 export interface SessionBackgroundTasks {
   /** True while live, non-ambient background tasks are running. */
   hasActiveBackgroundTasks(): boolean;
-  /** True while ANY background task is live, ambient ones (watchers) included. */
+  /** True while any background task is live, ambient ones (watchers) included. */
   hasAnyLiveTasks(): boolean;
   /** How many live, non-ambient background tasks there are. */
   activeBackgroundTaskCount(): number;
@@ -73,7 +73,7 @@ export interface SessionBackgroundTasks {
   isAwaitingTaskReport(): boolean;
   /** The same, but only for `maxAgeMs` after the drain: a result folded into a running turn never clears the flag. */
   isAwaitingTaskReportWithin(maxAgeMs: number): boolean;
-  /** Stop ONE task at the owner's request; the turn and the session carry on. False when it could not be asked. */
+  /** Stop one task at the owner's request; the turn and the session carry on. False when it could not be asked. */
   stopTask(taskId: string): Promise<boolean>;
   /** Move the foreground task a tool call started to the background. False when none matched or the runtime refused. */
   backgroundTask(toolUseId: string): Promise<boolean>;
@@ -111,10 +111,9 @@ export interface ShellCall { command: string; startedAt: number }
 /**
  * One long-lived conversation with a runtime, as the manager holds it.
  *
- * TWO DIFFERENT STOPS (src/agent/AGENTS.md). `stop()` is the owner's Stop: the
- * running turn ends as a clean result, and the session and its background
- * tasks stay. `interrupt(err)` fails the turn with `err` and closes the
- * session. `close()` retires the session without naming a reason.
+ * Two different stops (src/agent/AGENTS.md): `stop()` ends the turn and keeps
+ * the session; `interrupt(err)` fails the turn with `err` and closes the
+ * session; `close()` retires the session without naming a reason.
  */
 export interface RuntimeSession {
   /** Run one turn on `options.text`; resolves with its joined reply text. Rejects "Session is closed" on a dead session. */
@@ -125,7 +124,7 @@ export interface RuntimeSession {
    * follow-up turn's reply; rejects SteerDeclinedError when it may not join.
    */
   steer(options: RuntimeSteerOptions): Promise<string>;
-  /** SOFT STOP: the running turn ends at its next checkpoint as a clean result; the session and its background tasks stay. False when nothing is running. */
+  /** The owner's Stop: the running turn ends at its next checkpoint as a clean result; the session and its background tasks stay. False when nothing is running. */
   stop(): Promise<boolean>;
   /** Stop the turn in flight and retire the session: every request it holds rejects with `err`, never the generic "Session is closed". */
   interrupt(err: Error): void;

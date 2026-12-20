@@ -15,8 +15,8 @@ import { summaryStamp, toolCallText, toolResultText } from "./summary-input.js";
 import { withoutHeaderForMerge } from "./summary-reader.js";
 
 /**
- * FORCED COMPACTION — the disk half (the daemon half, which stops the session
- * and its background work first, is `agent/force-compactor.ts`).
+ * Forced compaction, the disk half (the daemon half, which stops the session
+ * and its background work first, is `src/agent/force-compactor.ts`).
  *
  * The normal path asks the session's own model to roll its history up. That
  * fails exactly when it matters: a session at the edge of its window has no
@@ -25,7 +25,7 @@ import { withoutHeaderForMerge } from "./summary-reader.js";
  *
  *   1. prune-tools — purely mechanical; stop if the estimate is now under the
  *      safe line.
- *   2. Summarize the OLDEST raw stretch (one local day, or a prefix of it when
+ *   2. Summarize the oldest raw stretch (one local day, or a prefix of it when
  *      that day alone is over `maxInputTokens`) with a separate, clean model
  *      call fed only that stretch's original text, and publish it through the
  *      same checked rewrite as `tomo lcm daily` (`compactSessionChecked`: the
@@ -33,7 +33,7 @@ import { withoutHeaderForMerge } from "./summary-reader.js";
  *      block is tagged `daily <day>`, so a later rollup of that day rebuilds it
  *      in place like any other daily block. Repeat while over the safe line.
  *   3. When the summary call or its validation fails: archive the stretch
- *      instead — the same checked rewrite with a one-line placeholder. The
+ *      instead, through the same checked rewrite with a one-line placeholder. The
  *      raw events go to the session's archive file like any compacted range
  *      and stay searchable (`tomo lcm search`). When even that rewrite is
  *      refused, stop: fail closed, the file stays as it is.
@@ -176,7 +176,7 @@ function isToolResultTurn(e: Ev | undefined): boolean {
 /**
  * The active chain: parentUuid walked back from the newest conversation
  * record (not a sidechain one), cut at the newest SDK compact boundary on it,
- * returned oldest first. This is the conversation the CLI loads, and the ONE
+ * returned oldest first. This is the conversation the CLI loads, and the one
  * coordinate system a forced compaction works in: selection, the summary
  * input, the estimate and the rewrite range (by uuid) all come from it.
  * Records off it (an abandoned branch after a rewind or an edit) take part in
@@ -231,7 +231,7 @@ const isConvRecord = (e: Ev) => e.type === "user" || e.type === "assistant";
  * message: back first, forward if backing off empties it. A run that cannot
  * be cut safely is skipped for the next one.
  *
- * The rewrite removes the FILE span from the run's first record to its last.
+ * The rewrite removes the file span from the run's first record to its last.
  * Records of an abandoned branch that sit inside that span go to the archive
  * with it (they are not summarized: not the conversation); a run whose span
  * holds a chain record outside the run is never returned.
@@ -259,7 +259,7 @@ function selectRunFrom(
     const e = chain[i];
     if (!isRaw(e) || isToolResultTurn(e)) continue;
     let prev: Ev | undefined;
-    // The previous RAW record: a block between the two records of one split
+    // The previous raw record: a block between the two records of one split
     // assistant message does not make the second one a turn start.
     for (let j = i - 1; j >= 0; j--) if (isRaw(chain[j])) { prev = chain[j]; break; }
     if (e.type === "assistant" && prev?.type === "assistant" && !!e.message?.id && prev.message?.id === e.message.id) continue;
@@ -297,7 +297,7 @@ function selectRunFrom(
     wholeDay = false;
   }
 
-  // The next RAW record: a summary block in between does not pair anything,
+  // The next raw record: a summary block in between does not pair anything,
   // so a tool result behind it is still orphaned by removing its call.
   const nextRaw = (after: number): Ev | undefined => {
     for (let i = after + 1; i < chain.length; i++) if (isRaw(chain[i])) return chain[i];
@@ -349,11 +349,11 @@ function selectRunFrom(
   }
 
   // No extension, ever: the range is exactly the raw run the summary call
-  // reads. But the rewrite ABSORBS every block in the FILE carrying the tag it
+  // reads. But the rewrite absorbs every block in the file carrying the tag it
   // is given (and the whole file span between it and the range). So the
   // day's tag is used only when every same-tag block is on the chain and sits
   // directly in front of the run in the file, with no conversation record but
-  // other such blocks in between — then its text is merged into the input.
+  // other such blocks in between; then its text is merged into the input.
   // Anywhere else (one on an abandoned branch included) the block is written
   // untagged, and nothing outside the range can be absorbed.
   const sameDay = events.map((e, i) => (e.isCompactSummary && e.blockTag === blockTag ? i : -1)).filter((i) => i >= 0);

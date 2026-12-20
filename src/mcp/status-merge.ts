@@ -34,7 +34,7 @@ export function oauthLabel(status: ExternalMcpServerStatus): McpOAuthLabel {
 
 /**
  * The live session's real connection state, merged with tomo's OAuth state.
- * Connection health comes ONLY from the SDK: "mounted" is never reported as
+ * Connection health comes only from the SDK: "mounted" is never reported as
  * "connected", and with no live session every row says so rather than guess.
  * Configured servers come first in config order, then servers only the
  * session reports (tomo-internal among them), by name.

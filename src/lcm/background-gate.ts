@@ -1,5 +1,5 @@
 /**
- * Refuse a compact/rollup while the session has background work.
+ * A compact or rollup is refused while the session has background work.
  *
  * Every rewrite of a session file (`tomo lcm <level>`, `tomo lcm compact`,
  * `tomo lcm prune-tools`, the `lcm_rollup` and `lcm_prune` tools) leaves a compact trigger, and
@@ -9,8 +9,8 @@
  *
  * Delaying that reload instead is not safe: the in-memory session still holds
  * the pre-compact context, and any turn it runs in the meantime appends events
- * whose parent uuids the compact has just removed — an orphaned chain the SDK
- * loader silently drops. So the gate sits at the SOURCE: the daemon approves
+ * whose parent uuids the compact has just removed: an orphaned chain the SDK
+ * loader silently drops. So the gate sits at the source: the daemon approves
  * the rewrite and marks the compact pending in one step, refusing while
  * background work runs, and denies new background launches until the reload
  * (agent/compact-reservations.ts). The next nudge tries again.

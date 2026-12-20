@@ -3,9 +3,9 @@ import { getSdkSessionPath } from "../sessions/index.js";
 
 /**
  * The header a summary event's text starts with, written in one place
- * (compact.ts) and read in three that accept different things. Each reader
- * is kept exactly as it was: blocks already on disk were written by older
- * code, and tightening or widening a reader would change how those read.
+ * (compact.ts) and read in three that accept different things. No reader is
+ * to be tightened or widened: blocks on disk were written by older code, and
+ * would then read differently.
  *
  * Written: `[<blockTag> — N events summarized]`, or
  * `[Compacted section — N events summarized]` with no tag, then a blank line,
@@ -35,7 +35,7 @@ export function summarizedEventCount(content: string): number | undefined {
 
 /**
  * The text without its header, for the `tomo lcm blocks` preview. Takes any
- * bracketed first line(s) but only when EXACTLY a blank line follows; any
+ * bracketed first line(s) but only when exactly a blank line follows; any
  * other text is shown whole.
  */
 export function withoutHeaderForPreview(content: string): string {

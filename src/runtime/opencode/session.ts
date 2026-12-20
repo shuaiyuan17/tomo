@@ -4,7 +4,7 @@
  * (runtime.ts) builds it, after the session exists on the host, is bound to
  * Tomo's plugin and has its shell environment registered.
  *
- * A TURN. `send()` claims the session, hands the prompt to the host
+ * A turn. `send()` claims the session, hands the prompt to the host
  * (`sessions.prompt` resolves when the prompt is admitted, not when the turn
  * ends) and waits for the execution's end in the session's events. Each
  * `session.text.ended` is one reply block: prepared by the same rules as a
@@ -12,7 +12,7 @@
  * awaited, one at a time. That wait is behind the pump's queue (event-pump.ts),
  * so a slow channel holds up this session's events and nobody else's.
  *
- * A BLOCK IS HELD UNTIL ITS MODEL CALL IS KNOWN TO STAND. OpenCode emits
+ * A block is held until its model call is known to stand. OpenCode emits
  * `session.text.ended` for a model call whose stream then drops and which it
  * makes again: the text of the failed try is not part of the conversation,
  * and the next try says it again. In 2.5.1 a dropped stream reads
@@ -37,7 +37,8 @@
  * up on, and nothing of the turn is delivered after it has rejected). That is
  * for a tool that reports no progress (one of Tomo's own) and hangs with the
  * text before it still held.
- * THE SINK OWNS A DELIVERY ONCE IT HAS IT. The session cannot cancel a
+ *
+ * The sink owns a delivery once it has it. The session cannot cancel a
  * delivery it has handed to `onBlock`: there is no cancellation to hand a
  * channel. After a bound (`DELIVERY_TIMEOUT_MS` in a turn, `LATE_DELIVERY_MS`
  * for a turn given up on) it stops handing over further blocks of a turn that
@@ -45,7 +46,8 @@
  * already-started delivery still sends (the rest of a block's attachments,
  * say) is the sink's. The Claude session has the same contract
  * (agent/live-session.ts, `shipBlock` and `abandonDelivery`).
- * ACCEPTED TRADE-OFF: `step.streamed` is also what a dropped stream emits,
+ *
+ * An accepted trade-off: `step.streamed` is also what a dropped stream emits,
  * with its `step.failed` right behind. If Tomo gives up exactly between the
  * two (the event stream is lost there, or the session is closed before the
  * second is read), the partial text of a failed model call is delivered, in
@@ -54,13 +56,13 @@
  * the two events arrive together, and the timeout cannot fall between them:
  * it does not run while events are waiting to be read.
  *
- * NOTHING RUNS WITHOUT A TURN. OpenCode can start an execution by itself (a
+ * Nothing runs without a turn. OpenCode can start an execution by itself (a
  * background command that ended wakes its session). This session has no
  * background work: while no turn of Tomo's is in flight the binding bars
  * every tool (runtime.ts), an execution that starts then is interrupted, and
  * its events are logged and dropped, never delivered.
  *
- * A TURN TAKES ONLY ITS OWN EXECUTION. Every prompt goes through the host's
+ * A turn takes only its own execution. Every prompt goes through the host's
  * inbox (`session.inbox.enqueued`, with the id `sessions.prompt` returns),
  * and each execution begins `execution.started`, then `inbox.delivered` with
  * the id of the item it runs first. The execution events carry no id of
@@ -68,31 +70,30 @@
  * delivers first is known not to be one of the turn's prompts: an item that
  * is not a user prompt (a compaction), one enqueued while no turn was in
  * flight, or any other once the turn's prompts are all back with their ids.
- * An execution that is not the turn's is FOREIGN: its events and its end go
- * to no turn, and do not count as the turn's activity. Without this, a turn
- * that claims the session while such an execution is still ending (asked for
- * a compaction, say, refused by the plugin's tripwire) took that execution's
- * end as its own and failed; its prompt then ran as an execution of nobody's
- * and was interrupted. Never a wait without a bound: the id of a prompt not
- * back yet is waited for `OWN_ID_WAIT_MS` at most (and a quarter of the
- * inactivity timeout, which that wait would hold up), and what cannot be told
- * apart is the turn's, as before. A foreign execution whose end is not seen
- * ends at the next `execution.started` (the host runs one at a time), and a
- * turn's own item delivered into a foreign execution makes it the turn's
- * (its id waited for the same way). An execution that becomes known
- * as the turn's own after the owner's Stop is interrupted too, whatever the
- * Stop's own interrupt hit (another execution, none yet, or this one while
- * it was still being told). A prompt call
- * that rejects while its item is being told fails the turn at once, as a
- * prompt the host did not take. Until the host is seen to report its inbox,
- * executions are not told apart at all, as before.
+ * An execution that is not the turn's is foreign: its events and its end go
+ * to no turn, and do not count as the turn's activity. Otherwise a turn that
+ * claims the session while such an execution is still ending (asked for a
+ * compaction, say, refused by the plugin's tripwire) would take that
+ * execution's end as its own and fail, and its prompt would run as an
+ * execution of nobody's and be interrupted. Never a wait without a bound: the
+ * id of a prompt not back yet is waited for `OWN_ID_WAIT_MS` at most (and a
+ * quarter of the inactivity timeout, which that wait would hold up), and what
+ * cannot be told apart is the turn's. A foreign execution whose end is not
+ * seen ends at the next `execution.started` (the host runs one at a time),
+ * and a turn's own item delivered into a foreign execution makes it the
+ * turn's (its id waited for the same way). An execution that becomes known as
+ * the turn's own after the owner's Stop is interrupted too, whatever the
+ * Stop's own interrupt hit (another execution, none yet, or this one while it
+ * was still being told). A prompt call that rejects while its item is being
+ * told fails the turn at once, as a prompt the host did not take. Until the
+ * host is seen to report its inbox, executions are not told apart at all.
  *
- * NO COMMAND HAS A TIMEOUT OF ITS OWN (plugin.ts, SHELL TIMEOUT). What bounds
- * a command that hangs is this session's inactivity timeout: it fails the
- * turn AND closes the session, and closing interrupts the execution, which
+ * No command has a timeout of its own (plugin.ts, "Shell timeout"). What
+ * bounds a command that hangs is this session's inactivity timeout: it fails
+ * the turn and closes the session, and closing interrupts the execution, which
  * kills the command. `stop()` and `interrupt()` kill it the same way.
  *
- * NO PLUGIN, NO REPLY (plugin.ts, NO GATE, NO TOOL). OpenCode can take
+ * No plugin, no reply (plugin.ts, "No gate, no tool"). OpenCode can take
  * Tomo's plugin out of a location and go on without it: then the model gets
  * OpenCode's own prompt, not Tomo's. Three checks, each ends the turn with an
  * error and closes the session:
@@ -106,7 +107,7 @@
  * - a permission question nobody answered (`unguarded` from the pump, which
  *   rejects it): a tool call got past where the plugin should have decided.
  *
- * WHEN TOMO GIVES UP ON A TURN, THE SESSION GOES WITH IT (timeout, a lost
+ * When Tomo gives up on a turn, the session goes with it (timeout, a lost
  * event stream, a command left in the background, the plugin not in place).
  * The execution may still be running on the host, and its late events must
  * not be taken for the next turn's: the next turn gets a new session object
@@ -114,23 +115,21 @@
  * (`whenClosed`). A turn OpenCode itself reports as failed leaves the session
  * as it is.
  *
- * NOT HERE: background tasks and live MCP/skills control (`tasks`, `tooling`
+ * Not here: background tasks and live MCP/skills control (`tasks`, `tooling`
  * are left out), merging a message into a running turn (`steer` declines
  * while busy), taking a block back (`onBlockRetract` is never called).
  *
- * COMPACTION. OpenCode's own compaction is off (host.ts): Tomo manages the
- * context (context.ts), and the plugin refuses a compaction request.
- *
- * OVERFLOW. With its compaction off, a request the provider refuses as too
- * long fails the execution (`provider.invalid-request`, with the provider's
- * words). With `recoverOverflow` given, the turn does not fail there: the
- * context is force-compacted, and the session is prompted again with a short
- * note in place of the message, which is stored and unanswered, so the model
- * is not sent it twice. The turn then ends with that execution. Once per
- * turn: a second refusal or a compaction that changed nothing fails it as
- * before. The compaction is on the turn's inactivity clock, restarted after
- * each stretch it writes (a timeout fails the turn and aborts it); the
- * owner's Stop aborts it and the turn ends as stopped.
+ * Overflow. OpenCode's own compaction is off (host.ts; Tomo manages the
+ * context, context.ts), so a request the provider refuses as too long fails
+ * the execution (`provider.invalid-request`, with the provider's words). With
+ * `recoverOverflow` given, the turn does not fail there: the context is
+ * force-compacted, and the session is prompted again with a short note in
+ * place of the message, which is stored and unanswered, so the model is not
+ * sent it twice. The turn then ends with that execution. Once per turn: a
+ * second refusal or a compaction that changed nothing fails it. The
+ * compaction is on the turn's inactivity clock, restarted after each stretch
+ * it writes (a timeout fails the turn and aborts it); the owner's Stop aborts
+ * it and the turn ends as stopped.
  */
 import { renderResponseBlocks, type ResponseBlock } from "../../agent/block-render.js";
 import { EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, SdkResultError, SteerDeclinedError, type QueryResult } from "../../agent/sdk-result.js";
@@ -195,7 +194,7 @@ export interface OpencodeSessionDeps {
   /** The turn's prompt was stored, under `id` when the host said (`sessions.prompt`'s answer); undefined first, as the prompt is sent. */
   onPromptStored?: (id: string | undefined) => void;
   /**
-   * Force-compact the context after the provider refused a request as too long (`window`: its size, when known). See OVERFLOW.
+   * Force-compact the context after the provider refused a request as too long (`window`: its size, when known). See "Overflow" in the header.
    * `onRound`: a stretch was written (the inactivity clock restarts).
    */
   recoverOverflow?: (window: number | undefined, signal: AbortSignal, onRound: () => void) => Promise<ForceCompactOutcome | null>;
@@ -239,7 +238,7 @@ interface Turn {
   stepsStarted: number;
   /** `session.execution.started` was seen: the host has the prompt, whatever its prompt call says. */
   executionSeen: boolean;
-  /** An execution started and the item it delivers first has not been seen: whose it is is not known yet (A TURN TAKES ONLY ITS OWN EXECUTION). */
+  /** An execution started and the item it delivers first has not been seen: whose it is is not known yet ("A turn takes only its own execution"). */
   identifying: boolean;
   /** The inbox ids of this turn's prompts, as `sessions.prompt` returned them. */
   ownInboxIds: Set<string>;
@@ -262,7 +261,7 @@ interface Turn {
   toolNames: Map<string, string>;
   /** The command of each `shell` call under way, by call id. */
   shellCalls: Map<string, ShellCall>;
-  /** The context was force-compacted for an overflow in this turn (see OVERFLOW). */
+  /** The context was force-compacted for an overflow in this turn (see "Overflow" in the header). */
   overflowRecovered: boolean;
   /** Aborts the forced compaction running for this turn, if one is. */
   recovery: AbortController | undefined;
@@ -284,11 +283,11 @@ export class OpencodeSession implements RuntimeSession {
   private current: Turn | null = null;
   /** An execution of this session may be running on the host: a prompt was sent, and no end was seen. */
   private executing = false;
-  /** The execution running is no turn's (A TURN TAKES ONLY ITS OWN EXECUTION): its events and its end are dropped. */
+  /** The execution running is no turn's ("A turn takes only its own execution"): its events and its end are dropped. */
   private foreignExecution = false;
   /** Inbox items known not to be a prompt of Tomo's: enqueued while no turn was in flight, or not a user prompt. */
   private readonly foreignItems = new Set<string>();
-  /** The host was seen to report its inbox. Until then executions are told apart as they always were: not at all. */
+  /** The host was seen to report its inbox. Until then executions are not told apart. */
   private inboxSeen = false;
   private lastActivity = Date.now();
   private lastContextMax = 0;
@@ -564,7 +563,7 @@ export class OpencodeSession implements RuntimeSession {
     if (event.type === "session.execution.started") {
       this.executing = true;
       turn.executionSeen = true;
-      // Whose it is, the item it delivers first says; with no inbox reported, it is the turn's, as it always was.
+      // Whose it is, the item it delivers first says; with no inbox reported, it is the turn's.
       turn.identifying = this.inboxSeen;
       // Handed over now only if it is the turn's, or the host may have the turn's prompt: one that turns out to be
       // another's, started before the prompt was sent, must leave a turn refused before sending free to run again.
@@ -692,7 +691,7 @@ export class OpencodeSession implements RuntimeSession {
   }
 
   /**
-   * See OVERFLOW. True when the turn goes on (a new prompt was sent, or the
+   * See "Overflow" in the header. True when the turn goes on (a new prompt was sent, or the
    * session closed meanwhile and the turn was settled by that); false to
    * fail it as the execution failed.
    */
@@ -786,7 +785,7 @@ export class OpencodeSession implements RuntimeSession {
     }
   }
 
-  /** Whether the inbox item an execution delivers first is one of `turn`'s prompts (A TURN TAKES ONLY ITS OWN EXECUTION). */
+  /** Whether the inbox item an execution delivers first is one of `turn`'s prompts ("A turn takes only its own execution"). */
   private async isOwnItem(turn: Turn, id: unknown): Promise<boolean> {
     if (typeof id !== "string") return true;
     if (turn.ownInboxIds.has(id)) return true;
@@ -801,7 +800,7 @@ export class OpencodeSession implements RuntimeSession {
       ]);
       clearTimeout(timer);
       if (turn.ownInboxIds.has(id)) return true;
-      // Still not back: it cannot be told; the turn's, as before.
+      // Still not back: it cannot be told, so it is the turn's.
       if (turn.admitting.size > 0) return true;
     }
     return turn.ownIdUnknown;
@@ -812,7 +811,7 @@ export class OpencodeSession implements RuntimeSession {
     if (event.type === "session.execution.started") {
       log.error({ session: this.deps.key, sessionID: this.deps.sessionID }, "OpenCode started an execution Tomo did not ask for; interrupting it (its tools are barred)");
       this.executing = true;
-      // A turn that claims the session before it ends does not take its end (A TURN TAKES ONLY ITS OWN EXECUTION).
+      // A turn that claims the session before it ends does not take its end ("A turn takes only its own execution").
       // Only where the host reports its inbox: without it, the turn's own item could not be seen to make it the turn's.
       if (this.inboxSeen) this.foreignExecution = true;
       this.fireInterrupt();
@@ -1329,7 +1328,7 @@ export class OpencodeSession implements RuntimeSession {
 const OWN_ID_WAIT_MS = 5_000;
 /** Foreign inbox items remembered. */
 const FOREIGN_ITEMS_KEPT = 64;
-/** Events of an execution's work: seen before any `inbox.delivered`, the execution is the turn's, as before. */
+/** Events of an execution's work: seen before any `inbox.delivered`, the execution is the turn's. */
 const EXECUTION_CONTENT = /^session\.(?:step|text|reasoning|tool|compaction|retry)\.|^session\.execution\.(?:succeeded|failed|interrupted)$/;
 
 /** Keep the id a prompt of `turn` is enqueued under, once the host returns it. */

@@ -28,17 +28,12 @@ const NOTES_EXCERPT_CHARS = 500;
 const PEOPLE_HIDDEN = "the people registry is not open to this group: the owner's policy for it names the memory folders it sees, and people/ is not one of them.";
 
 /**
- * The timezone fields of a tool payload, VALIDATED on the way out.
- *
- * Every other surface (participants block, roster, message envelope) renders
- * through the validator, so a hand-edited `timezone: Not/AZone` simply does
- * not appear. Handing the raw field back here would have made the tools the
- * one place a value the harness refuses to use still reaches the model — and
- * it would read as authoritative.
- *
- * An unusable value is reported rather than hidden: `timezone_invalid` names
- * it explicitly, because the model is exactly who can fix the record, and a
- * field that silently vanished would invite writing it again.
+ * The timezone fields of a tool payload, validated on the way out, as every
+ * other surface (participants block, roster, message envelope) renders them:
+ * the raw field would reach the model as authoritative though the harness
+ * refuses to use it. An unusable value is reported as `timezone_invalid`
+ * rather than hidden: the model can fix the record, and a field that silently
+ * vanished would invite writing it again.
  */
 function timezoneFields(person: PersonRecord): Record<string, string> {
   if (!person.timezone) return {};
@@ -47,10 +42,10 @@ function timezoneFields(person: PersonRecord): Record<string, string> {
 }
 
 /**
- * MCP tools over the people registry (see src/people.ts). The registry is
- * plain markdown the agent could edit directly — these tools exist so routine
- * updates ("kw is Kevin's nickname") keep the frontmatter well-formed and are
- * matched against existing records instead of creating near-duplicates.
+ * MCP tools over the people registry (src/people.ts). The registry is plain
+ * markdown; these tools keep routine updates ("kw is Kevin's nickname")
+ * well-formed and matched against existing records instead of creating
+ * near-duplicates.
  */
 export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
   /** Resolved per call: a summoned-group turn changes the answer mid-session. */

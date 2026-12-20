@@ -1,7 +1,7 @@
 /**
  * Why an MCP OAuth sign-in or token refresh failed, as a fixed kind of ours.
  *
- * NOTHING THE PROVIDER WROTE LEAVES src/mcp/oauth.ts. Its error fields, the
+ * Nothing the provider wrote leaves src/mcp/oauth.ts. Its error fields, the
  * body of an answer (which a JSON parse error quotes) and the addresses in its
  * metadata can hold request details or credentials, and a failure is written
  * to the log, sent to the owner's chat and shown in `/mcp`. An McpOAuthError

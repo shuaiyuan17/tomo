@@ -1,17 +1,14 @@
 /**
  * A tool call and a guard's answer to it, in shapes of tomo's own: what a
  * guard judges before a runtime runs a tool, whichever runtime that is. No
- * SDK import and nothing from src/agent, like the rest of this folder. A
- * runtime's adapter builds the `ToolCall` and turns the `GateDecision` back
- * into its own reply (for Claude: `agent/claude-tool-call.ts`, a PreToolUse
- * hook).
+ * SDK import and nothing from src/agent. A runtime's adapter builds the
+ * `ToolCall` and turns the `GateDecision` back into its own reply (for Claude:
+ * `agent/claude-tool-call.ts`, a PreToolUse hook).
  *
  * A call carries what the runtime sent, verbatim, and next to it the few
- * fields the guards read, normalized by `kind`.
- *
- * WHY `name` AND `input` STAY ON THE CALL. The normalized fields are not
- * enough for a guard:
- * - a rewrite hands back the COMPLETE input, so the guard that wraps a shell
+ * fields the guards read, normalized by `kind`. `name` and `input` stay on the
+ * call because the normalized fields are not enough for a guard:
+ * - a rewrite hands back the complete input, so the guard that wraps a shell
  *   command copies every other field of the original;
  * - when a guard's own judgement throws, it falls back to a text search over
  *   the raw input, and denies only a call that names what it protects;
@@ -20,9 +17,9 @@
  * - some rules are about one tool by name, and log lines and refusals name
  *   the tool as the model knows it.
  *
- * NEVER COERCED. A normalized field is set only when the raw value already
- * has the expected type: a string field from a string, `background` from the
- * runtime's own flag. An input that is not an object, or a field of another
+ * A normalized field is never coerced: it is set only when the raw value has
+ * the expected type (a string field from a string, `background` from the
+ * runtime's own flag). An input that is not an object, or a field of another
  * type, still gives a call, with those fields undefined and `input` as it
  * came. Each guard decides what a malformed call means; the adapter never
  * decides for it by making one look well-formed. An empty string is a string
@@ -115,7 +112,7 @@ export function deny(reason: string): GateDecision {
  * (`agent/tool-gates.ts`). `matcher`, when set, is the one tool name the gate
  * was written for: it judges calls of that name and no other.
  *
- * That name is a CLAUDE tool name (`SendMessage`), as are the names some
+ * That name is a Claude tool name (`SendMessage`), as are the names some
  * gates compare `call.name` with. On another runtime's calls a matcher gate
  * is therefore never asked and a by-name rule never fires. That is safe only
  * while that runtime's adapter refuses, by default, every tool that does
@@ -138,16 +135,16 @@ export interface NamedGate {
  * agent/sdk-options.ts, the private-memory guard's place at the end of that
  * list, tests/tool-gate-order.test.ts).
  *
- * 1. EVERY GATE JUDGES THE ORIGINAL CALL. No gate sees another's rewrite, and
+ * 1. Every gate judges the original call. No gate sees another's rewrite, and
  *    every gate is asked, in list order, even after one has refused (a gate
  *    may keep a record of what it was asked).
- * 2. ANY REFUSAL WINS, whatever the others answered and wherever it stands in
- *    the list. The reason is the FIRST refusal's, in list order.
- * 3. THE LAST REWRITE IS KEPT, whole: rewrites are never merged, and an
+ * 2. Any refusal wins, whatever the others answered and wherever it stands in
+ *    the list. The reason is the first refusal's, in list order.
+ * 3. The last rewrite is kept, whole: rewrites are never merged, and an
  *    earlier one is dropped without a word. A list with more than one
  *    rewriting gate must therefore put the one that matters last, as
  *    `installedHooks` does for the sandbox wrap.
- * 4. A GATE THAT THROWS (or rejects) REFUSES, as a hook entry with
+ * 4. A gate that throws (or rejects) refuses, as a hook entry with
  *    `onFailure: "block"` does. So does a gate whose rewrite is not an object
  *    (`claudeHookOutput` throws on one), or whose answer is not a decision.
  *    `onGateError` hears the error (what it throws itself is dropped); the

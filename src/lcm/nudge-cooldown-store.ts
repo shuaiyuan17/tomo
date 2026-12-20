@@ -6,17 +6,16 @@ import { log } from "../logger.js";
 /**
  * Entries older than this are dropped on the next write. A period's cooldown
  * (6h, see runner.ts) is long expired by then, and a past period that has been
- * rolled up never comes due again — so the only thing an old entry does is grow
- * the file.
+ * rolled up never comes due again: an old entry only grows the file.
  */
 export const NUDGE_COOLDOWN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Tolerance for a timestamp that sits in the future. A little skew is normal
- * (NTP nudges, a file written by a machine seconds ahead); anything beyond this
- * means the clock moved backwards — e.g. a large NTP correction — and the entry
- * is garbage. Without this, a timestamp years ahead would suppress its period
- * until the clock caught up, since the check is `now - last < COOLDOWN`.
+ * (NTP nudges, a file written by a machine seconds ahead); beyond this the
+ * clock moved backwards (a large NTP correction) and the entry is garbage. A
+ * timestamp years ahead would otherwise suppress its period until the clock
+ * caught up, since the check is `now - last < COOLDOWN`.
  */
 export const NUDGE_COOLDOWN_FUTURE_SLACK_MS = 5 * 60 * 1000;
 
@@ -43,30 +42,23 @@ function isUsable(ts: unknown, now: number): ts is number {
 }
 
 /**
- * Persistence for the rollup runner's per-period nudge cooldown.
+ * The rollup runner's per-period nudge cooldown, persisted so a daemon restart
+ * does not re-arm every period. Reads never touch the disk; a write is one
+ * small atomic file rewrite per nudge (a handful per hour at most).
  *
- * The cooldown used to live in a plain in-memory Map, so a daemon restart
- * re-armed every period. Observed 2026-08-29: the daemon restarted at 08:14 and
- * the runner re-nudged `daily 2026-08-28` at 08:16 — one hour after the 07:15
- * nudge, well inside the 6h window — because the Map came back empty.
- *
- * The Map is still the hot path: reads never touch the disk, and a write is one
- * small atomic file rewrite per nudge (at most a handful per hour).
- *
- * Two instances over the same path would otherwise be independent snapshots,
- * each rewriting the whole file from its own view — last writer wins and the
- * other's entries vanish. Two defences:
+ * Two instances over one path would each rewrite the whole file from their own
+ * view, the last writer erasing the other's entries. Two defences:
  *
  *  - `nudgeCooldownStore(path)` returns a process-wide singleton per path, so
  *    everything in one process shares one map (and one corrupt-file warning).
  *  - every write re-reads the file and merges, newest timestamp per key, so a
- *    concurrent or stale writer cannot erase entries it never knew about — and
+ *    concurrent or stale writer cannot erase entries it never knew about, and
  *    a store that loaded corruption cannot clobber a file someone just
  *    repaired.
  *
- * Cross-*process* sharing is out of scope: the daemon is the only writer, and
- * the merge means a stray second process degrades to a lost entry at worst,
- * never a corrupt file (writes are atomic rename).
+ * Cross-process sharing is out of scope: the daemon is the only writer, and
+ * with the merge a stray second process costs a lost entry at worst, never a
+ * corrupt file (writes are an atomic rename).
  *
  * Pass a null filePath for a purely in-memory store (tests).
  */
@@ -79,8 +71,8 @@ export class NudgeCooldownStore {
 
   /**
    * Epoch ms of the last nudge for this key, or undefined if there is no
-   * usable one — never nudged, aged out, or stamped in the future by a clock
-   * that has since been corrected backwards.
+   * usable one: never nudged, aged out, or stamped in the future by a clock
+   * since corrected backwards.
    */
   get(key: string, now = Date.now()): number | undefined {
     const ts = this.nudged.get(key);
@@ -99,20 +91,17 @@ export class NudgeCooldownStore {
   }
 
   /**
-   * Drop an entry.
-   *
-   * The runner arms a cooldown BEFORE the nudge turn it debounces (a turn can
-   * outlive the hourly tick, and an un-armed period would be re-nudged behind
-   * it), so it needs a way to take that back when the turn reports it never
-   * ran. A plain map delete is not enough: `persist` merges over the file, so
-   * the entry would come straight back from disk on the next write.
+   * Drops an entry: the runner arms a cooldown before the nudge turn (see
+   * runner.ts) and takes it back when the turn never ran. A map delete alone
+   * is not enough: `persist` merges over the file, so the entry would come
+   * back from disk on the next write.
    */
   clear(key: string): void {
     this.nudged.delete(key);
     this.persist(Date.now(), key);
   }
 
-  /** Entry count — for tests and diagnostics. */
+  /** For tests and diagnostics. */
   size(): number {
     return this.nudged.size;
   }
@@ -123,9 +112,9 @@ export class NudgeCooldownStore {
     if (!this.filePath || !existsSync(this.filePath)) return { entries, corrupt: false };
     try {
       const raw: unknown = JSON.parse(readFileSync(this.filePath, "utf-8"));
-      // Valid JSON of the wrong shape (another version, `nudged` that is not a
-      // record) is corruption too — silently reading it as empty would hide
-      // the problem and then overwrite it as version 1 without a word.
+      // Valid JSON of the wrong shape (another version, a `nudged` that is not
+      // a record) is corruption too: read as empty, it would be overwritten as
+      // version 1 without a warning.
       if (!isCooldownFile(raw)) throw new Error("unexpected shape");
       for (const [key, ts] of Object.entries(raw.nudged)) {
         if (isUsable(ts, now)) entries.set(key, ts);
@@ -137,8 +126,8 @@ export class NudgeCooldownStore {
   }
 
   /**
-   * Missing file = first run. Corrupt/unreadable file = start empty and say so
-   * once (load runs exactly once per store, and stores are shared per path);
+   * A missing file is a first run. A corrupt or unreadable one: start empty and
+   * say so once (load runs once per store, and stores are shared per path);
    * the next nudge rewrites it.
    */
   private load(): void {
@@ -153,24 +142,23 @@ export class NudgeCooldownStore {
     if (!this.filePath) return;
     try {
       mkdirSync(dirname(this.filePath), { recursive: true });
-      // Read-modify-write: merge our view over whatever is on disk now, keeping
-      // the newest timestamp per key. `read` already drops aged-out and
-      // future-dated entries, so this is also the prune.
+      // Merge this view over what is on disk now, newest timestamp per key.
+      // `read` drops aged-out and future-dated entries, so this also prunes.
       const merged = this.read(now).entries;
       for (const [key, ts] of this.nudged) {
         if (!isUsable(ts, now)) continue;
         const disk = merged.get(key);
         if (disk === undefined || ts > disk) merged.set(key, ts);
       }
-      // Applied after the merge, or the disk copy of a cleared entry would
-      // resurrect it — the merge exists to protect entries this store never
-      // saw, and a clear is precisely a statement about one it did.
+      // After the merge, or the disk copy would resurrect the cleared entry:
+      // the merge protects entries this store never saw, and a clear is about
+      // one it did.
       if (drop !== undefined) merged.delete(drop);
       this.nudged = merged;
       const data: NudgeCooldownFile = { version: FILE_VERSION, nudged: Object.fromEntries(merged) };
       writeJsonAtomicSync(this.filePath, data);
     } catch (err) {
-      // Losing the file only costs us the restart guarantee — never a nudge.
+      // Losing the file costs only the restart guarantee, never a nudge.
       log.warn({ err, file: this.filePath }, "Could not persist rollup nudge cooldowns");
     }
   }
@@ -179,9 +167,8 @@ export class NudgeCooldownStore {
 const stores = new Map<string, NudgeCooldownStore>();
 
 /**
- * The store for `path`, shared process-wide. Two RollupRunners in one process
- * (or a runner plus a future caller) must not hold independent snapshots of the
- * same file.
+ * The store for `path`, shared process-wide, so two RollupRunners in one
+ * process never hold independent snapshots of the same file.
  */
 export function nudgeCooldownStore(path: string): NudgeCooldownStore {
   const key = resolve(path);

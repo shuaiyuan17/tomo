@@ -7,8 +7,8 @@ import { RECALL_MAX_SCORED_CHARS } from "../sessions/recall-score.js";
 import { shortErrorMessage } from "../error-text.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
 
-/** Cap per-message excerpt length so one giant transcript entry can't blow
- *  the tool result (and the caller's context) up. */
+/** Per-message excerpt cap, so one giant transcript entry cannot flood the
+ *  tool result. */
 const EXCERPT_CHARS = 400;
 /** How much of an excerpt comes before the match: enough to read what the
  *  matched words belong to, with most of the room left for what follows. */
@@ -38,7 +38,6 @@ export interface RecallScoredOpts {
 
 /** One group chat a `scope: "all"` search reads. */
 export interface RecallGroupSource {
-  /** The group's session key. */
   key: string;
   /** The chat's title, when known. Shown to the model, so sanitised first. */
   title?: string;
@@ -51,9 +50,8 @@ export interface RecallGroupSource {
  */
 export interface RecallScopeAllDeps {
   /**
-   * Per call: may the turn in flight search the group chats? A getter for the
-   * same reason as `canSearch`: the owner's DM session runs a summoned
-   * group's turns, and the owner's own turns while a group is summoned in, on
+   * Per call: may the turn in flight search the group chats? A getter, as for
+   * `canSearch`: while a group is summoned in, the owner's DM session runs on
    * the shared prompt, and group chat history must not be pulled into a
    * session a group can read.
    */
@@ -78,8 +76,8 @@ export interface RecallSearchOutcome {
 
 /**
  * The recall tool's dependencies: transcript reads pre-bound to the calling
- * session's key. Binding happens in internal-server.ts — `search` and
- * `recall` only ever read the session's own history. The one widening is
+ * session's key (internal-server.ts), so `search` and `recall` read only the
+ * session's own history. The one widening is
  * `scopeAll`, given to the owner's DM session alone, which adds the group
  * chats; nothing gives any other session a way into the DM (one way only).
  */
@@ -93,14 +91,12 @@ export interface RecallToolDeps {
   /** Millisecond wall clock, for the default window. Defaults to `Date.now`. */
   now?: () => number;
   /**
-   * Per-call gate: may this turn read the bound session's transcript?
-   *
-   * A GETTER, resolved when the tool runs, because a session's audience is
-   * not fixed for its lifetime. A summoned group's messages run on the
-   * OWNER's `dm:` session (router `summonGroup`), so the transcript bound
-   * above is the owner's private DM history while the turn is being steered
-   * by a group chat — and a coalesced batch can mix both. Left undefined,
-   * recall is always allowed (tests, and any caller with no audience notion).
+   * Per-call gate: may this turn read the bound session's transcript? A
+   * getter, because a session's audience is not fixed for its lifetime: a
+   * summoned group's messages run on the owner's `dm:` session (router
+   * `summonGroup`), so the bound transcript is the owner's private DM history
+   * while a group steers the turn, and a coalesced batch can mix both.
+   * Undefined: recall is always allowed.
    */
   canSearch?: () => boolean;
   /** `scope: "all"`: see `RecallScopeAllDeps`. Absent: "all" is refused. */
@@ -151,8 +147,7 @@ function isLowSurrogate(code: number): boolean {
 
 /**
  * At most `EXCERPT_CHARS` of `content`, placed so that `matchIndex` (where the
- * first matched word starts) is inside it. A match deep in a long message used
- * to be cut off: the excerpt was always the message's first 400 characters.
+ * first matched word starts) is inside it.
  */
 function excerptAround(content: string, matchIndex: number): string {
   if (content.length <= EXCERPT_CHARS) return content;
@@ -166,8 +161,7 @@ function excerptAround(content: string, matchIndex: number): string {
 }
 
 function formatMessage(msg: SessionMessage, hit?: { score: number; matchIndex: number }): string {
-  // Transcript records are written by us, but be defensive about legacy or
-  // hand-edited lines — a malformed record must not break recall.
+  // A legacy or hand-edited record with non-string content must not break recall.
   const content = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content);
   const who = msg.role === "user" && msg.senderName ? `user (${msg.senderName})` : msg.role;
   const seq = msg.seq != null ? ` #${msg.seq}` : "";
@@ -177,7 +171,6 @@ function formatMessage(msg: SessionMessage, hit?: { score: number; matchIndex: n
 
 /** The time range one call covered, for the result text. */
 export interface RecallWindow {
-  /** Lower bound of the search, in milliseconds. */
   fromTime: number;
   /** True when the caller gave no `after` and the default window applied. */
   defaultWindow: boolean;
@@ -319,17 +312,15 @@ function hitTime(msg: SessionMessage): number {
 }
 
 /**
- * A scored search of this conversation and every group chat, under ONE budget
+ * A scored search of this conversation and every group chat, under one budget
  * (`RecallScopeAllDeps.budget`, the store's 300 ms by default: the search is
  * synchronous on the daemon's event loop however many transcripts it reads).
  *
  * The budget is shared out group chats first and this conversation last,
- * each taking an equal part of what is left when its turn comes. Every
- * conversation gets at least an equal part of the whole (what came before it
- * took at most its own part), what a small transcript does not use passes on
- * to the ones after it, and this conversation, usually the longest, gets all
- * that is left over. So a few small groups cost the owner's DM history almost
- * nothing, and one large group cannot starve the others: each is searched,
+ * each taking an equal part of what is left when its turn comes. So every
+ * conversation gets at least an equal part of the whole, what a small
+ * transcript leaves passes on, and this conversation, usually the longest,
+ * gets the rest. One large group cannot starve the others: each is searched,
  * newest first, as far as its part goes, and says where it stopped.
  *
  * Each conversation is scored on its own (word rarity is that conversation's),
@@ -464,11 +455,10 @@ function phrasingsOf(queries: string[] | undefined, query: string | undefined): 
 }
 
 /**
- * MCP tool factory for transcript recall, registered onto the `tomo-internal`
- * server. The session transcript is Tomo's own durable record — it survives
- * SDK context compaction and daemon restarts, and spans monthly rotation
- * archives — so this is how the agent reaches conversation history that is
- * no longer in its context window.
+ * Transcript recall for the `tomo-internal` server. The session transcript is
+ * Tomo's own durable record (it survives SDK compaction and restarts, and
+ * spans the monthly rotation archives), so this is how the agent reaches
+ * history no longer in its context window.
  */
 export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
   return [
@@ -504,9 +494,9 @@ export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
         ),
       },
       async ({ queries, query, after, before, scope, limit }) => {
-        // Checked FIRST, before any argument parsing: the refusal must not
-        // depend on the caller's arguments, and must be the only observable
-        // outcome for a turn that may not read this transcript.
+        // Checked before any argument parsing: for a turn that may not read
+        // this transcript, the refusal is the only observable outcome,
+        // whatever the arguments.
         if (deps.canSearch && !deps.canSearch()) {
           return {
             content: [{ type: "text" as const, text: `recall_conversation failed: ${RECALL_FOREIGN_AUDIENCE_REFUSAL}` }],

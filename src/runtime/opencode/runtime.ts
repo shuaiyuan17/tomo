@@ -3,7 +3,7 @@
  * OpenCode host. The second implementation of `AgentRuntime`
  * (runtime/session.ts), beside `ClaudeRuntime`.
  *
- * TWO STEPS, AS FOR CLAUDE. `open()` must be synchronous (the manager
+ * Two steps, as for Claude. `open()` must be synchronous (the manager
  * re-checks shutdown, holds and the key's generation right after it, with no
  * yield), and everything OpenCode needs first is asynchronous. So `prepare()`
  * runs in the manager's await zone: it starts the host on first use, waits
@@ -13,51 +13,51 @@
  * prepared. A prepared session that is not opened after all is given back
  * with `discard()`.
  *
- * BOUND BEFORE ANYTHING CAN RUN. A session's binding is in the plugin's
+ * Bound before anything can run. A session's binding is in the plugin's
  * registry before `prepare()` returns, so before any prompt: the gate, the
  * prompt and the shell environment are in place for its first model call.
  * The binding bars every tool while no turn of Tomo's is in flight
  * (`OpencodeSession.turnInFlight`), which is also the case between
  * `prepare()` and `open()`.
  *
- * A HOST WITHOUT THE PLUGIN HAS NO GATE. `prepare()` rejects until the plugin
+ * A host without the plugin has no gate. `prepare()` rejects until the plugin
  * is live in the workspace (OpenCode runs a plugin's setup when a location is
  * first used, not when the host is created), and rejects when the setup
  * failed. The session checks again before every prompt, and after it
- * (session.ts, NO PLUGIN, NO REPLY).
+ * (session.ts, "No plugin, no reply").
  *
- * ONE DIRECTORY. Every session runs in `workspaceDir`: the host refuses to
+ * One directory. Every session runs in `workspaceDir`: the host refuses to
  * create one anywhere else (host.ts, `oneWorkspace`), and a stored
  * conversation that belongs to another directory is not resumed: `prepare()`
  * answers as for one that is gone, so the caller starts a new conversation.
  *
- * OUTSIDE THE WORKSPACE (`outsideWorkspace`). OpenCode's file tools (`read`,
+ * Outside the workspace (`outsideWorkspace`). OpenCode's file tools (`read`,
  * `write`, `edit`, `patch`, `glob`, `grep`) ask its `external_directory`
  * action for a path outside the session's project. Like every action, the
  * session's rules never allow it: they deny it, or with `outsideWorkspace`
  * put it at `ask`, and Tomo's plugin answers that question only for the one
  * call its gate hook has just approved (plugin.ts, `bindingActions`). The
  * gates judged that call with the path as the model gave it, before the
- * question was asked. It is NOT a boundary for `shell`: in 2.5.1 a command
+ * question was asked. It is not a boundary for `shell`: in 2.5.1 a command
  * reads and writes outside the project with the action denied; what bounds a
  * command is Tomo's gates and its sandbox. The owner's session asks for
  * `outsideWorkspace`, as the owner's Claude session reads and writes
  * anywhere; a group's does not (stricter than its Claude session); the
- * default is off. "Outside" is OpenCode's notion, not Tomo's:
- * its boundary is the project (the git worktree around the directory, when
- * there is one), so with the action denied the file tools still reach the
- * rest of a repository the workspace sits in.
+ * default is off. "Outside" is OpenCode's notion, not Tomo's: its boundary is
+ * the project (the git worktree around the directory, when there is one), so
+ * with the action denied the file tools still reach the rest of a repository
+ * the workspace sits in.
  *
- * CONTEXT. With `contexts` given, every session's model calls are sent
+ * Context. With `contexts` given, every session's model calls are sent
  * Tomo's view of its stored history (context.ts): summary blocks in place of
  * older stretches, pruned tool results. OpenCode's own compaction is off
  * (host.ts). A request the provider refuses as too long is recovered inside
- * the turn (session.ts, OVERFLOW): a forced compaction, whose summaries are
+ * the turn (session.ts, "Overflow"): a forced compaction, whose summaries are
  * written by the session's own model in a one-off call (`summarize`: a
  * conversation of its own with no tool and the summary prompt, deleted
  * after).
  *
- * WHAT OPENCODE READS FROM THE DAEMON'S ENVIRONMENT. Provider keys and
+ * What OpenCode reads from the daemon's environment. Provider keys and
  * `OPENCODE_*` variables in `process.env` are OpenCode's to read, so the host
  * may list models Tomo never configured. Which model a session runs on is
  * the caller's choice (the configured list), checked here only for being
@@ -108,12 +108,12 @@ export interface OpencodePrepareRequest {
   shellEnv: () => Record<string, string | undefined>;
   /** Take known credential values out of tool results (the credential broker is on). */
   redactOutput: boolean;
-  /** A call the gates approved may reach outside the workspace's project (see OUTSIDE THE WORKSPACE). */
+  /** A call the gates approved may reach outside the workspace's project (see "Outside the workspace" in the header). */
   outsideWorkspace: boolean;
   /**
    * True drops every instruction file OpenCode loads after a `read` from the
    * model calls of the turn in flight, and skips the look at them before the
-   * read (plugin.ts, INSTRUCTION FILES). Read before every model call and
+   * read (plugin.ts, "Instruction files"). Read before every model call and
    * every `read`. Absent: kept when the gates allow reading them.
    */
   stripInstructions?: () => boolean;
@@ -170,7 +170,7 @@ export interface OpencodeRuntimeOptions {
    * and the next `prepare()` starts the host again.
    */
   readyTimeoutMs?: number;
-  /** Tomo's context management (see CONTEXT). Absent: OpenCode's messages are sent as it built them, and an overflow fails the turn. */
+  /** Tomo's context management (see "Context" in the header). Absent: OpenCode's messages are sent as it built them, and an overflow fails the turn. */
   contexts?: OpencodeContexts;
   /** How long one forced-compaction summary call may take. */
   summaryTimeoutMs?: number;

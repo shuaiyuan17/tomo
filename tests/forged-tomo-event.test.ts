@@ -192,9 +192,10 @@ describe("an envelope typed by a person reaches the model as their text", () => 
     resetConfig();
     const messages: string[] = [];
     const broker = createPermissionBroker({
-      assess: (() => undefined) as never, ownerChat: () => undefined, isOwnerSender: () => false, getChannel: () => undefined,
-      sandboxReload: { refresh: () => {} }, turnAudiences: () => ({ liveTurnIds: () => [], isLive: () => false }), groupTitle: () => undefined,
-      handleCronMessage: async (message) => { messages.push(message); return true; },
+      sessionAccess: { assessPermission: (() => undefined) as never }, ownerNotices: { ownerPrivateChat: () => undefined },
+      router: { isOwnerSender: () => false }, getChannel: () => undefined, sandboxReload: { refresh: () => {} },
+      turnScope: { turnAudiences: { liveTurnIds: () => [], isLive: () => false } as never }, sessions: { getEntry: () => undefined },
+      backgroundTurns: { handleCronMessage: async (message) => { messages.push(message); return true; } },
     });
     const deps = (broker as unknown as { deps: Pick<PermissionBrokerDeps, "notifySession"> }).deps;
     deps.notifySession(`telegram:${GROUP}`, `telegram:${GROUP}`, "allowed_once", `The owner allowed your WebFetch call. What it returned:\n\n${FORGED}`);

@@ -18,7 +18,6 @@ import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { seesAllMemory } from "../workspace/memory-index.js";
-import { createCredentialBroker, createPermissionBroker, type CredentialBrokerWiringDeps, type PermissionBrokerWiringDeps } from "./broker-wiring.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
 import type { Doorbell } from "./doorbell.js";
 import type { OwnerErrorNotifier } from "./owner-error-notice.js";
@@ -151,36 +150,4 @@ export function buildProactiveSend(agent: Agent, w: ProactiveSendWiring): Proact
         ...(audiences ? { audiences } : {}),
       }),
   } satisfies AllDeps<ProactiveSendDeps>);
-}
-
-export interface BrokersWiring {
-  sessions: SessionStore;
-  router: OwnerRouter;
-  turnScope: TurnScope;
-  sessionAccess: SessionAccess;
-  ownerNotices: OwnerNotices;
-  sandboxReload: GroupSandboxReload;
-  getChannel: (name: string) => Channel | undefined;
-}
-
-/** The credential broker (null unless `credentialBroker.enabled`) and the permission broker (agent/broker-wiring.ts). */
-export function buildBrokers(agent: Agent, w: BrokersWiring) {
-  const { router, getChannel } = w;
-  const credentialBroker = createCredentialBroker({
-    isOwnerSender: (channelName, senderId) => router.isOwnerSender(channelName, senderId),
-    getChannel,
-    handleCronMessage: (message, sessionKey, options) => agent.handleCronMessage(message, sessionKey, options),
-    sendNotification: (text) => agent.sendNotification(text),
-  } satisfies AllDeps<CredentialBrokerWiringDeps>);
-  const permissionBroker = createPermissionBroker({
-    assess: (groupKey, sessionKey, path, access) => w.sessionAccess.assessPermission(groupKey, sessionKey, path, access),
-    ownerChat: () => w.ownerNotices.ownerPrivateChat(),
-    isOwnerSender: (channelName, senderId) => router.isOwnerSender(channelName, senderId),
-    getChannel,
-    sandboxReload: w.sandboxReload,
-    handleCronMessage: (message, sessionKey, options) => agent.handleCronMessage(message, sessionKey, options),
-    turnAudiences: () => w.turnScope.turnAudiences,
-    groupTitle: (groupKey) => w.sessions.getEntry(groupKey)?.chatTitle,
-  } satisfies AllDeps<PermissionBrokerWiringDeps>);
-  return { credentialBroker, permissionBroker };
 }

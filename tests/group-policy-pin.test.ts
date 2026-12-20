@@ -320,7 +320,7 @@ describe.each(COMBINATIONS)("%s", (_name, settings, alone, steered) => {
     await drainQueue(agent);
     await seedPrivate(agent);
     // The turns that tell the group how a request ended are not what is measured here.
-    vi.spyOn(agent as unknown as { handleCronMessage(): Promise<void> }, "handleCronMessage").mockResolvedValue();
+    vi.spyOn(agentInternals(agent).backgroundTurns, "handleCronMessage").mockResolvedValue(true);
 
     const during = async (key: string, ...audiences: string[][]) => {
       const ids = audiences.map((a) => registry(agent).begin(key, a));

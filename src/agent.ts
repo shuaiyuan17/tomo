@@ -87,7 +87,8 @@ import type { DeliveryRouting } from "./agent/delivery-routing.js";
 import type { InboundTurns } from "./agent/inbound-turns.js";
 import type { BackgroundTurns } from "./agent/background-turns.js";
 import type { InboundDispatcher } from "./agent/inbound-dispatcher.js";
-import { buildBrokers, buildProactiveSend, buildRouting } from "./agent/routing-wiring.js";
+import { buildProactiveSend, buildRouting } from "./agent/routing-wiring.js";
+import { createCredentialBroker, createPermissionBroker } from "./agent/broker-wiring.js";
 import { buildChatCommands, buildMcpAdmin, buildRewinds } from "./agent/command-wiring.js";
 import { buildSessionState, openDurableRecords } from "./agent/state-wiring.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
@@ -335,11 +336,11 @@ export class Agent {
       getChannel: (name) => this.getChannel(name),
     }));
 
-    ({ credentialBroker: this.credentialBroker, permissionBroker: this.permissionBroker } = buildBrokers(this, {
-      sessions: this.sessions, router: this.router, turnScope: this.turnScope, sessionAccess: this.sessionAccess,
-      ownerNotices: this.ownerNotices, sandboxReload: this.sandboxReload,
-      getChannel: (name) => this.getChannel(name),
-    }));
+    const brokerParts = { router: this.router, backgroundTurns: this.backgroundTurns, ownerNotices: this.ownerNotices, getChannel: (name: string) => this.getChannel(name) };
+    this.credentialBroker = createCredentialBroker(brokerParts);
+    this.permissionBroker = createPermissionBroker({
+      ...brokerParts, sessionAccess: this.sessionAccess, sandboxReload: this.sandboxReload, turnScope: this.turnScope, sessions: this.sessions,
+    });
 
     for (const [key, model] of Object.entries(config.sessionModelOverrides)) {
       this.modelOverrides.set(key, model);

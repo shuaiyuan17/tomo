@@ -195,9 +195,8 @@ function resolveActiveChain(events: readonly Ev[]): { chain: Ev[]; complete: boo
   const byUuid = new Map<string, Ev>();
   for (const e of events) if (e.uuid) byUuid.set(e.uuid, e);
   let leaf: Ev | undefined;
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i];
-    if ((e.type === "user" || e.type === "assistant") && e.uuid && e.isSidechain !== true) { leaf = e; break; }
+  for (const e of events) {
+    if ((e.type === "user" || e.type === "assistant") && e.uuid && e.isSidechain !== true) leaf = e;
   }
   const chain: Ev[] = [];
   const seen = new Set<string>();
@@ -249,102 +248,119 @@ export function selectOldestStretch(events: Ev[], opts: { freshTail: number; max
   return null;
 }
 
+/** A chain record and its position on the chain. */
+interface ChainRec { i: number; e: Ev }
+
 function selectRunFrom(
   events: Ev[], chain: Ev[], filePos: ReadonlyMap<Ev, number>, from: number, tailStart: number, maxInputTokens: number,
 ): Stretch | { skipTo: number } | null {
   const isRaw = (e: Ev) => isConvRecord(e) && !e.isCompactSummary;
-  let start = -1;
-  for (let i = from; i < tailStart; i++) {
-    const e = chain[i];
+  // The nearest raw record before / after a chain position.
+  const rawBefore = (before: number): Ev | undefined => {
+    for (let i = before - 1; i >= 0; i--) {
+      const e = chain[i];
+      if (e !== undefined && isRaw(e)) return e;
+    }
+    return undefined;
+  };
+  const nextRaw = (after: number): Ev | undefined => {
+    for (let i = after + 1; i < chain.length; i++) {
+      const e = chain[i];
+      if (e !== undefined && isRaw(e)) return e;
+    }
+    return undefined;
+  };
+
+  let start: ChainRec | undefined;
+  for (const [k, e] of chain.slice(from, tailStart).entries()) {
     if (!isRaw(e) || isToolResultTurn(e)) continue;
-    let prev: Ev | undefined;
-    // The previous raw record: a block between the two records of one split
-    // assistant message does not make the second one a turn start.
-    for (let j = i - 1; j >= 0; j--) if (isRaw(chain[j])) { prev = chain[j]; break; }
+    // A block between the two records of one split assistant message does not
+    // make the second one a turn start.
+    const prev = rawBefore(from + k);
     if (e.type === "assistant" && prev?.type === "assistant" && !!e.message?.id && prev.message?.id === e.message.id) continue;
-    start = i;
+    start = { i: from + k, e };
     break;
   }
-  if (start < 0) return null;
-  const day = chain[start].timestamp ? localDateTag(new Date(chain[start].timestamp!)) : undefined;
+  if (start === undefined) return null;
+  const day = start.e.timestamp ? localDateTag(new Date(start.e.timestamp)) : undefined;
   if (!day) return null;
   const blockTag = `daily ${day}`;
 
-  const included: number[] = [];
+  const included: ChainRec[] = [];
   let tokens = 0;
   let wholeDay = true;
-  for (let i = start; i < tailStart; i++) {
-    const e = chain[i];
+  for (const [k, e] of chain.slice(start.i, tailStart).entries()) {
     if (!isConvRecord(e)) continue;
     if (e.isCompactSummary) { wholeDay = false; break; } // a run of raw records only: stop at any block
     if (e.timestamp && localDateTag(new Date(e.timestamp)) !== day) break;
     const t = estimateTokens(renderEventForSummary(e));
     if (included.length > 0 && tokens + t > maxInputTokens) { wholeDay = false; break; }
-    included.push(i);
+    included.push({ i: start.i + k, e });
     tokens += t;
   }
-  if (included.length === 0) return null;
-  if (included[included.length - 1] < tailStart - 1) {
+  const lastIncluded = included.at(-1);
+  if (lastIncluded === undefined) return null;
+  if (lastIncluded.i < tailStart - 1) {
     // Did the day end, or did something cut it short? A later record of the same day still ahead means a partial day.
-    for (let i = included[included.length - 1] + 1; i < chain.length; i++) {
-      const e = chain[i];
-      if (!isRaw(e)) continue;
-      if (e.timestamp && localDateTag(new Date(e.timestamp)) === day) wholeDay = false;
-      break;
-    }
+    const next = nextRaw(lastIncluded.i);
+    if (next?.timestamp && localDateTag(new Date(next.timestamp)) === day) wholeDay = false;
   } else if (tailStart < chain.length) {
     wholeDay = false;
   }
 
-  // The next raw record: a summary block in between does not pair anything,
-  // so a tool result behind it is still orphaned by removing its call.
-  const nextRaw = (after: number): Ev | undefined => {
-    for (let i = after + 1; i < chain.length; i++) if (isRaw(chain[i])) return chain[i];
-    return undefined;
-  };
-  const badCut = (endIdx: number): boolean => {
-    const next = nextRaw(endIdx);
+  // A summary block in between does not pair anything, so a tool result
+  // behind it is still orphaned by removing its call.
+  const badCut = (end: ChainRec): boolean => {
+    const next = nextRaw(end.i);
     if (isToolResultTurn(next)) return true;
-    const id = chain[endIdx].message?.id;
+    const id = end.e.message?.id;
     return !!next && next.type === "assistant" && !!id && next.message?.id === id;
   };
-  let endPos = included.length - 1;
-  while (endPos >= 0 && badCut(included[endPos])) endPos--;
-  let chosen = included.slice(0, endPos + 1);
+  let chosen = [...included];
+  for (let end = chosen.at(-1); end !== undefined && badCut(end); end = chosen.at(-1)) chosen.pop();
   if (chosen.length === 0) {
     // Back-off emptied it: extend forward over the tool round instead (the
     // input cap is soft; tool results are clipped when rendered anyway).
     chosen = [...included];
-    let end = chosen[chosen.length - 1];
+    let end = lastIncluded;
     for (let guard = 0; badCut(end) && guard < 10_000; guard++) {
-      let next = -1;
-      for (let i = end + 1; i < tailStart; i++) if (isConvRecord(chain[i])) { next = i; break; }
-      if (next < 0) return null;
-      if (chain[next].isCompactSummary) return { skipTo: next + 1 };
+      let next: ChainRec | undefined;
+      for (let i = end.i + 1; i < tailStart && next === undefined; i++) {
+        const e = chain[i];
+        if (e !== undefined && isConvRecord(e)) next = { i, e };
+      }
+      if (next === undefined) return null;
+      if (next.e.isCompactSummary) return { skipTo: next.i + 1 };
       chosen.push(next);
       end = next;
     }
-    if (badCut(end)) return { skipTo: end + 1 };
+    if (badCut(end)) return { skipTo: end.i + 1 };
     wholeDay = false;
   } else if (chosen.length < included.length) {
     wholeDay = false;
   }
 
-  const first = chain[chosen[0]];
-  const last = chain[chosen[chosen.length - 1]];
-  const firstPos = filePos.get(first)!;
-  const lastPos = filePos.get(last)!;
+  const first = chosen[0];
+  const last = chosen.at(-1);
+  if (first === undefined || last === undefined) return null;
+  const skip = { skipTo: last.i + 1 };
   // The rewrite removes the file span firstPos..lastPos. Every chain record
-  // in it must be one of the run's (chain order follows file order in every
-  // file the CLI or the rewriter writes; this is the check that it does).
-  const chosenSet = new Set(chosen.map((i) => chain[i]));
-  const onChain = new Set(chain);
-  for (let p = firstPos; p <= lastPos; p++) {
-    const e = events[p];
-    if (onChain.has(e) && isConvRecord(e) && !chosenSet.has(e)) return { skipTo: chosen[chosen.length - 1] + 1 };
+  // in it must be one of the run's, in the run's order (chain order follows
+  // file order in every file the CLI or the rewriter writes; this is the
+  // check that it does).
+  let firstPos: number | undefined;
+  let lastPos = -1;
+  for (const c of chosen) {
+    const pos = filePos.get(c.e);
+    if (pos === undefined || pos < lastPos) return skip;
+    firstPos ??= pos;
+    lastPos = pos;
   }
-  if (chosen.some((i, k) => k > 0 && filePos.get(chain[i])! < filePos.get(chain[chosen[k - 1]])!)) {
-    return { skipTo: chosen[chosen.length - 1] + 1 };
+  if (firstPos === undefined) return null;
+  const chosenSet = new Set(chosen.map((c) => c.e));
+  const onChain = new Set(chain);
+  for (const e of events.slice(firstPos, lastPos + 1)) {
+    if (onChain.has(e) && isConvRecord(e) && !chosenSet.has(e)) return skip;
   }
 
   // No extension, ever: the range is exactly the raw run the summary call
@@ -355,27 +371,26 @@ function selectRunFrom(
   // other such blocks in between; then its text is merged into the input.
   // Anywhere else (one on an abandoned branch included) the block is written
   // untagged, and nothing outside the range can be absorbed.
-  const sameDay = events.map((e, i) => (e.isCompactSummary && e.blockTag === blockTag ? i : -1)).filter((i) => i >= 0);
-  const adjacent = sameDay.every((b) => {
-    if (b > firstPos || !onChain.has(events[b])) return false;
-    for (let i = b + 1; i < firstPos; i++) {
-      const e = events[i];
-      if (isConvRecord(e) && !(e.isCompactSummary && e.blockTag === blockTag)) return false;
-    }
-    return true;
-  });
+  const isSameDayBlock = (e: Ev) => !!e.isCompactSummary && e.blockTag === blockTag;
+  const sameDay = [...events.entries()].filter(([, e]) => isSameDayBlock(e));
+  const adjacent = sameDay.every(([b, block]) =>
+    b <= firstPos && onChain.has(block)
+    && events.slice(b + 1, firstPos).every((e) => !isConvRecord(e) || isSameDayBlock(e)));
   const tag = adjacent ? blockTag : undefined;
   const existingBlock = (tag ? sameDay : [])
-    .map((i) => withoutHeaderForMerge(textOfContent(events[i].message?.content, "\n")).trim())
+    .map(([, block]) => withoutHeaderForMerge(textOfContent(block.message?.content, "\n")).trim())
     .filter(Boolean).join("\n\n") || undefined;
-  const lines = chosen.map((i) => renderEventForSummary(chain[i])).filter(Boolean);
+  const lines = chosen.map((c) => renderEventForSummary(c.e)).filter(Boolean);
   if (existingBlock) lines.unshift(`[earlier summary of ${day}, to be merged into the new block]\n${existingBlock}`);
+  const firstUuid = first.e.uuid;
+  const lastUuid = last.e.uuid;
+  if (firstUuid === undefined || lastUuid === undefined) return null;
   return {
     blockTag: tag,
-    firstUuid: first.uuid!,
-    lastUuid: last.uuid!,
-    from: summaryStamp(first.timestamp),
-    to: summaryStamp(last.timestamp),
+    firstUuid,
+    lastUuid,
+    from: summaryStamp(first.e.timestamp),
+    to: summaryStamp(last.e.timestamp),
     events: chosen.length,
     label: wholeDay ? `whole day ${day}` : `part of ${day}`,
     text: lines.join("\n\n"),

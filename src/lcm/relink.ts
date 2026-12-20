@@ -83,13 +83,13 @@ function relinkLines(lines: string[]): number {
   // parent like any other.
   for (const line of lines) {
     for (const [, uuid] of line.matchAll(/"uuid":"([^"]+)"/g)) {
-      if (replacedBy.has(uuid) && parse(line)?.uuid === uuid) replacedBy.delete(uuid);
+      if (uuid !== undefined && replacedBy.has(uuid) && parse(line)?.uuid === uuid) replacedBy.delete(uuid);
     }
   }
   let relinked = 0;
   lines.forEach((line, i) => {
     let hit = false;
-    for (const [, uuid] of line.matchAll(/"parentUuid":"([^"]+)"/g)) hit ||= replacedBy.has(uuid);
+    for (const [, uuid] of line.matchAll(/"parentUuid":"([^"]+)"/g)) hit ||= uuid !== undefined && replacedBy.has(uuid);
     if (!hit) return;
     const event = parse(line);
     const summary = typeof event?.parentUuid === "string" ? replacedBy.get(event.parentUuid) : undefined;

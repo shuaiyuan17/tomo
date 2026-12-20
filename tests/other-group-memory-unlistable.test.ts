@@ -35,7 +35,7 @@ describe("another group's memory folder, when groups/ cannot be listed", () => {
     expect(otherGroupDirs).toEqual([groupsDir]);
     const link = join(root, "innocent.md");
     symlinkSync(join(groupsDir, "telegram_-200", "notes.md"), link);
-    const call = { name: "Read", input: { file_path: link }, kind: "read" as const, path: link };
+    const call = { name: "Read", input: { file_path: link }, background: false, kind: "read" as const, path: link };
     expect(callReachesOtherGroupMemory(call, { cwd: root, memoryDir, ownGroupDir: "groups/telegram_-100", otherGroupDirs })).toBe(true);
   });
 });

@@ -1,11 +1,4 @@
-/**
- * `tomo web --tailscale`, and the doctor check beside it: share the web UI
- * with the owner's own devices (the iOS app) through Tailscale Serve.
- *
- * Read-only lookups (`tailscale status --json`, `tailscale serve status
- * --json`) run quietly. The one step that changes this Mac's Tailscale
- * settings (`tailscale serve --bg …`) runs only after the person says yes.
- */
+/** Shares the web UI with the owner's devices via Tailscale Serve; the one changing step runs only after a yes. */
 import { execFile, spawn } from "node:child_process";
 import { isEnoent } from "../fs-utils.js";
 import { TAILSCALE_COMMANDS } from "../web/tailnet-pairing.js";

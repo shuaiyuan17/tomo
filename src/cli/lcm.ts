@@ -24,20 +24,11 @@ async function getRuntimeDirs(): Promise<{ sessionsDir: string; sdkSessionsDir: 
 export const LCM_DEFERRED_EXIT_CODE = 75;
 
 /**
- * Ask the daemon to approve a rewrite of this session before touching its
- * file, and exit with LCM_DEFERRED_EXIT_CODE when it will not. The reload that
- * follows every rewrite would kill the session's background tasks (see
- * lcm/background-gate.ts for why the reload itself cannot simply wait), and
- * the daemon both checks and marks the compact pending in one step, denying
- * new background launches until the reload (agent/compact-reservations.ts).
- *
- * Fails closed: a daemon that may be running but gives no answer (timeout,
- * an older version, a socket error) is a refusal. Only a provably absent
- * daemon (nothing listening, and no pid file or one naming a dead process)
- * lets the rewrite through unasked: then there is no live session to reload.
- * An unreadable or malformed pid file counts as "may be running".
- *
- * Returns the function to call once the rewrite is over (success or not).
+ * The reload after a rewrite would kill the session's background tasks, so the
+ * daemon must approve and mark the compact pending in one step; otherwise
+ * exits with LCM_DEFERRED_EXIT_CODE. Fails closed: a daemon that may be
+ * running but does not answer is a refusal. Only a provably absent daemon
+ * lets it through unasked. Returns what to call once the rewrite is over.
  */
 async function approveRewrite(sessionId: string, what: string, daemonCheck: boolean): Promise<() => Promise<void>> {
   const proceed = async () => {};
@@ -68,10 +59,7 @@ async function approveRewrite(sessionId: string, what: string, daemonCheck: bool
   }
 }
 
-/**
- * Run a rewrite (sync, or async for the chain-checked compact); if it throws, report the end of the approved
- * rewrite before the error propagates, so the session is not left marked.
- */
+/** On a throw the approval is still ended, so the session is not left marked. */
 async function runThenFinish<T>(finish: () => Promise<void>, rewrite: () => T | Promise<T>): Promise<T> {
   try {
     return await rewrite();

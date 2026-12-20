@@ -39,11 +39,7 @@ export interface StatusReport {
   imessageChecks?: ImessageChecks;
   /** Telegram DMs ignored in the last day from someone who is not the owner. */
   ignoredTelegramDms?: IgnoredDm[];
-  /**
-   * The web UI. `listening` is a live TCP probe of the port, so it is right
-   * even when the supervisor's record is missing or stale; `record` is that
-   * record, kept only when the running daemon wrote it. Absent when disabled.
-   */
+  /** `listening`: a live probe, right even when the record is stale; `record` only when the running daemon wrote it. */
   web?: { port: number; listening: boolean | null; record: WebStatusRecord | null };
   sessions: Array<{ key: string; contextPct: number; queries: number; costUsd: number }>;
   /** Free space on the disk the disk guard watches (config `diskGuard`), read live. Absent when the guard is off or unreadable. */
@@ -53,10 +49,7 @@ export interface StatusReport {
     enabled: number;
     failing: number;
     upcoming: Array<{ name: string; nextRunAt: number }>;
-    /**
-     * Set when the cron store could not be read. The counts are then zero
-     * because nothing could be counted, which is not a store with no jobs.
-     */
+    /** Unreadable store: the counts are zero because nothing could be counted. */
     unreadable?: string;
 };
 }
@@ -156,11 +149,7 @@ export async function gatherStatus(): Promise<StatusReport> {
   };
 }
 
-/**
- * The rest of "Last …" / "Restarted after the last …". A run that vanished
- * gets no time: its report was last written when it last changed state,
- * which may be days before it died.
- */
+/** A vanished run gets no time: its report may predate its death by days. */
 function describeExit(exit: Pick<UncleanExit, "state" | "at" | "problem">, now: number): string {
   if (exit.state === "vanished") return "run ended without a clean stop (killed, or the Mac lost power)";
   const what = exit.state === "failed" ? "start failed" : "run crashed";

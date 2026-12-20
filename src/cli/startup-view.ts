@@ -1,8 +1,4 @@
-/**
- * Reading the daemon's startup report (src/startup-report.ts) from the CLI:
- * wait for a start to settle, and say how it went in a few plain lines.
- * Used by `tomo start`, `tomo init` and `tomo status`.
- */
+/** Reads the startup report for `tomo start`, `init` and `status`. */
 import { readStartupReport, type ChannelHealth, type StartupReport } from "../startup-report.js";
 import { sleep } from "../sleep.js";
 
@@ -14,10 +10,7 @@ export type StartupWaitOutcome =
   | { kind: "exited"; code: number | null; report: StartupReport | null }
   | { kind: "timeout"; report: StartupReport | null };
 
-/**
- * Resolve once the report for `pid` leaves `starting`, the process is gone
- * (`isAlive` false, or `exited` settles), or `timeoutMs` passes.
- */
+/** Whichever first: the report leaves `starting`, the process is gone, or the timeout. */
 export async function awaitStartupSettled(opts: {
   reportPath: string;
   pid: number;
@@ -113,10 +106,7 @@ export function renderMcpMissingEnv(missing: Record<string, string[]> | undefine
   ];
 }
 
-/**
- * For a daemon someone else launched (the LaunchAgent): wait for its pid file
- * to appear, then for its start to settle. `null` pid: nothing appeared.
- */
+/** For a LaunchAgent daemon: its pid file, then its start. `null` pid: nothing appeared. */
 export async function awaitLaunchedDaemon(opts: {
   reportPath: string;
   readPid: () => number | null;

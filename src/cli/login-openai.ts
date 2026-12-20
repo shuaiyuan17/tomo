@@ -5,23 +5,13 @@ import { errorMessage } from "../error-text.js";
 import { sleep } from "../sleep.js";
 
 /**
- * `tomo login openai`: sign the OpenCode runtime in to ChatGPT, from a
- * terminal. The sign-in is kept by OpenCode in Tomo's own data folder
- * (`data/opencode/state`), where the daemon's host reads it when it starts.
- *
- * It is a separate process from the daemon, and the sign-in must have one
- * holder (its refresh token rotates, and the database is one folder). So a
- * sign-in or a sign-out runs only with Tomo stopped, runtime on or off: it
- * takes Tomo's maintenance lock (`tomo.lock`, which a running Tomo holds for
- * its whole life and `tomo backup restore` takes) and keeps it until the host
- * is closed. No Tomo can
- * start under it and no restore can swap `data/` away from the open database;
- * OpenCode's own lock (`opencode.lock`) keeps a second sign-in and `tomo
- * runtime install | remove` out.
- *
- * `--status` changes nothing and starts no host: it reads the database
- * read-only (`readStoredOpenaiSignIns`), with no lock and no pid check, so it
- * works while Tomo runs.
+ * `tomo login openai`: signs the OpenCode runtime in to ChatGPT; the sign-in
+ * lives in `data/opencode/state`. It must have one holder (its refresh token
+ * rotates), so sign-in and sign-out run only with Tomo stopped: the
+ * maintenance lock is held until the host closes, which keeps Tomo and
+ * restores out, and OpenCode's own lock keeps out another sign-in and
+ * `tomo runtime install | remove`. `--status` reads read-only, with no lock,
+ * so it works while Tomo runs.
  */
 export interface LoginOpenaiDeps {
   mode: "login" | "status" | "logout";
@@ -47,11 +37,7 @@ function isSignInStoreError(err: unknown): err is SignInStoreError {
   return err instanceof Error && err.name === "SignInStoreError" && typeof (err as SignInStoreError).path === "string" && typeof (err as SignInStoreError).detail === "string";
 }
 
-/**
- * `--status`: what is stored, read-only. A stored sign-in can have been
- * revoked or have expired since; only the host, when Tomo uses it, finds out,
- * and this says so rather than call it valid.
- */
+/** A stored sign-in may since be revoked; only the host finds out, and this says so. */
 function showStatus(deps: LoginOpenaiDeps): number {
   let signIns: StoredOpenaiSignIn[];
   try {

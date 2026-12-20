@@ -37,12 +37,7 @@ export interface InitAnswers {
   groupSecret?: string | null;
 }
 
-/**
- * The config `tomo init` writes. It carries a single `owner`, never the legacy
- * `identities`, and no channel allowlist (those list groups only): the owner's
- * DMs are admitted through `owner`, and groups stay off until activated with
- * the secret.
- */
+/** A single `owner`, never `identities`, and no allowlist: groups stay off until activated with the secret. */
 export function buildInitConfig(a: InitAnswers & { ownerName?: string }): { config: Record<string, unknown>; owner: OwnerConfig } {
   const owner: OwnerConfig = {
     name: a.ownerName ?? deriveOwnerName(a.userName),
@@ -88,10 +83,7 @@ export interface ChannelSetupResult {
   imsgCliPath?: string;
 }
 
-/**
- * The channel step of `tomo init`: Telegram, iMessage, both, or neither (the
- * local web UI is always on, and is enough to start with). Null when cancelled.
- */
+/** Null when cancelled; neither channel is fine (the web UI is always on). */
 export async function runChannelSetup(
   prompts: InitPromptPort,
   opts: {
@@ -242,10 +234,7 @@ export async function runChannelSetup(
   return result;
 }
 
-/**
- * Fill in the owner's Telegram ID from a message they send the bot. Returns
- * the ID, "" to fall back to typing it, or null when cancelled.
- */
+/** "" to fall back to typing it, null when cancelled. */
 async function findOwnTelegramId(prompts: InitPromptPort, bot: string, code: string, senders: () => Promise<TelegramSenders>): Promise<string | null> {
   prompts.log.info("Your Telegram user ID makes you the owner: only you get answered in DMs.");
   const auto = await prompts.confirm({
@@ -300,11 +289,7 @@ export function ownerSummary(owner: OwnerConfig): string {
   ].join("\n");
 }
 
-/**
- * The first `name` on a PATH-style list, or undefined. Relative entries (and
- * an empty one, meaning the current directory) are resolved against `cwd` as
- * the shell does; without `cwd` they are skipped.
- */
+/** Relative and empty entries resolve against `cwd` as the shell does; skipped without it. */
 export function findOnPath(name: string, pathList: string, isExecutable: (path: string) => boolean = isExecutableFile, cwd?: string): string | undefined {
   for (const entry of pathList.split(delimiter)) {
     let dir = entry;
@@ -318,12 +303,7 @@ export function findOnPath(name: string, pathList: string, isExecutable: (path: 
   return undefined;
 }
 
-/**
- * The imsg this shell runs, when Tomo started by the LaunchAgent (its own,
- * fixed PATH) would not run the same one: e.g. imsg in ~/.local/bin. Init
- * saves it as `channels.imessage.cliPath`. Undefined when both find the same
- * file, or the shell finds none.
- */
+/** When the LaunchAgent's fixed PATH would not find the same imsg as this shell; saved as `cliPath`. */
 export function imsgPathForLaunchd(
   shellPath: string = process.env.PATH ?? "",
   isExecutable: (path: string) => boolean = isExecutableFile,
@@ -364,12 +344,7 @@ export function classifyVerifyFailure(err: unknown): "rate-limited" | "network" 
   return undefined;
 }
 
-/**
- * `tomo init`'s prerequisite. Tomo needs no separately installed `claude` on
- * the PATH: sessions and `/login` run the Agent SDK's bundled Claude Code
- * binary. So check that binary, and whether it is logged in, unless an API key
- * will be used, which needs no login.
- */
+/** The Agent SDK's bundled Claude Code (no `claude` on PATH needed) and its login, unless an API key will be used. */
 export async function checkClaudeRuntime(deps: {
   resolveExecutable?: () => string;
   version?: (exe: string) => Promise<string>;
@@ -411,11 +386,7 @@ export function runInteractiveClaudeLogin(env?: NodeJS.ProcessEnv): boolean {
 
 export type ClaudeAuthChoice = { kind: "browser" } | { kind: "api-key"; apiKey: string } | { kind: "skip" };
 
-/**
- * Not logged in to Claude: log in with the browser, paste an Anthropic API
- * key (saved to config.json; never echoed or logged), or go on without.
- * Null when cancelled.
- */
+/** A pasted key is saved to config.json, never echoed or logged. Null when cancelled. */
 export async function askClaudeAuth(prompts: InitPromptPort): Promise<ClaudeAuthChoice | null> {
   for (;;) {
     const how = await prompts.select({
@@ -447,14 +418,9 @@ function clone<T>(value: T): T {
 }
 
 /**
- * The config `tomo init` writes, merged onto an existing one (`--force`). Only
- * what init asks again is replaced: the owner (for the channels picked now;
- * the caller decides the name, never silently changed), the picked channels'
- * token and provider, the model, the city if given, the group secret if a new
- * one was made, and `auth` when the user chose to save an environment API key.
- * Everything else (an existing `auth`, model overrides, web, allowlists,
- * passive groups, `cliPath`, plugins, MCP servers, an existing group secret)
- * is carried over untouched.
+ * For `--force`: only what init asked again is replaced (owner for the picked
+ * channels, their token and provider, model, city, a new group secret, a saved
+ * env API key); everything else is carried over.
  */
 export function mergeInitConfig(
   existing: RawConfig | undefined,
@@ -468,10 +434,8 @@ export function mergeInitConfig(
   const replaced = new Set<string>();
 
   const freshOwner = fresh.owner as { name: string; displayName?: string; telegram: string[]; imessage: string[] };
-  // The owner the daemon resolves today: an explicit `owner` block, or one
-  // derived from legacy `identities` or adopted from the allowlist. The block
-  // alone would drop a legacy owner's handles for every channel not picked now
-  // (Telegram DMs would stop being admitted).
+  // The owner as resolved today: the block alone would drop a legacy owner's
+  // handles for channels not picked now.
   const explicit = (typeof existing.owner === "object" && existing.owner !== null ? existing.owner : {}) as Record<string, unknown>;
   const resolved = currentOwner(existing).owner;
   const oldOwner: Record<string, unknown> = {
@@ -520,11 +484,7 @@ export function requireUserName(value: string | undefined): string | undefined {
   return (value ?? "").trim() ? undefined : "Type a name or nickname (you can change it later).";
 }
 
-/**
- * `owner.name` is the session id. On `--force` with an owner already set, the
- * existing name is kept unless the user explicitly picks the new one — and
- * is told that the old session, its history and cron jobs stay on the old key.
- */
+/** On `--force` the existing name is kept unless the user picks the new one, told the old history stays on the old key. */
 export async function decideOwnerName(
   prompts: PromptPort,
   existingName: string | undefined,
@@ -543,15 +503,8 @@ export async function decideOwnerName(
 }
 
 /**
- * Pre-create the owner's `dm:` session, unless that would strand history.
- *
- * - The owner key already has (or had) an entry: nothing to do.
- * - A legacy per-channel session of the owner exists: do not pre-create. An
- *   existing owner entry blocks the one-time adoption (on the daemon's first
- *   start) that carries that history, its cron jobs and its model override
- *   into `dm:<owner>`.
- * - Otherwise create the metadata-only entry, so every channel connected
- *   later joins it.
+ * Not when a legacy per-channel session of the owner exists: an owner entry
+ * would block the one-time adoption of that history at first start.
  */
 export function precreateOwnerSessionUnlessAdoptable(
   owner: OwnerConfig,
@@ -569,13 +522,7 @@ export function precreateOwnerSessionUnlessAdoptable(
   return "created";
 }
 
-/**
- * The API key to offer saving into `config.auth`: one that is set only in
- * this shell's environment. launchd (autostart) does not inherit the shell,
- * so without saving it the daemon started at login would not have it.
- * Undefined when there is nothing to offer (no env key, or config already
- * holds an API key).
- */
+/** One set only in this shell: launchd does not inherit it. Undefined when none, or config already has a key. */
 export function envApiKeyNeedingSave(
   runtime: ClaudeRuntimeCheck,
   env: NodeJS.ProcessEnv,

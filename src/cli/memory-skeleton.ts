@@ -7,20 +7,11 @@ function localDate(d = new Date()): string {
 }
 
 /**
- * The two memory cores of a new install: MEMORY.md (shared, loaded into
- * every conversation) and private/MEMORY.md (the owner's private
- * conversation only), each with its headings already in place. A heading
- * added or removed later makes a live session read the cores again, so
- * starting with them avoids that while the model fills them in. Topic files
- * are listed in the prompt by the harness; MEMORY.md holds no pointers.
- *
- * private/MEMORY.md starts with `## Don't keep`: the subjects the owner asked
- * to forget, in a few neutral words, which no write or memory pass saves.
- * At the top, so a core cut at its hard limit (cut from the bottom) still
- * shows it.
- *
- * MEMORY.md is replaced only when it is missing, or `overwrite` (the owner
- * agreed); private/MEMORY.md only when missing. Returns what it wrote.
+ * MEMORY.md and private/MEMORY.md with their headings in place: a heading
+ * change makes a live session reread the cores, so starting with them avoids
+ * that. private/MEMORY.md opens with `## Don't keep`, at the top so a core cut
+ * from the bottom still shows it. MEMORY.md is replaced only when missing or
+ * with `overwrite`; private/MEMORY.md only when missing.
  */
 export function writeMemoryCores(memoryDir: string, personality: { userName: string; agentName: string } | null, overwrite: boolean): string[] {
   const written: string[] = [];

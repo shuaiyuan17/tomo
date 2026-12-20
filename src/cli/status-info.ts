@@ -15,13 +15,8 @@ const PID_FILE = defaultRuntimePaths.pidFile;
 export { isPidAlive, isRecordedProcessLive, waitForExit, DAEMON_STOP_TIMEOUT_MS };
 
 /**
- * The record in the daemon's pid file, or null when it is absent or stale.
- * Stale files are removed under the pid-file lock, so this never deletes a
- * claim a starting daemon has just re-taken.
- *
- * "Stale" means the recorded process is gone, including a pid now held by
- * another process (see {@link isRecordedProcessLive}). It does not mean "could
- * not prove it is alive": a cross-uid daemon answers EPERM and stays.
+ * Null when absent or stale (the process is gone or its pid recycled), stale
+ * files removed under the lock. EPERM from a cross-uid daemon is alive.
  */
 export function getRunningPidRecord(pidFile = PID_FILE): PidFileRecord | null {
   return readLivePidFileRecord(pidFile);

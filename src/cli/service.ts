@@ -120,10 +120,7 @@ export async function restartAutostart(): Promise<void> {
   }
   const domain = guiDomain();
   const askedAt = Date.now();
-  // The record's pid is what a new pid file must differ from; the pid we
-  // signal and wait on must still be the recorded daemon. A recycled pid is
-  // alive but not ours: SIGTERM would kill a stranger, and the wait would time
-  // out.
+  // A recycled pid is alive but not ours: SIGTERM would kill a stranger.
   const oldRecord = readPidFileRecord(PID_FILE);
   const recordedPid = oldRecord?.pid ?? null;
   const oldPid = oldRecord !== null && isRecordedProcessLive(oldRecord) ? oldRecord.pid : null;
@@ -137,10 +134,8 @@ export async function restartAutostart(): Promise<void> {
     await runLaunchctl(["bootstrap", domain, LAUNCH_AGENT_PLIST_PATH]);
   }
 
-  // A tomo launchd did not start (`tomo start` by hand) is out of
-  // kickstart's reach: SIGTERM it so launchd can take over. Identity is
-  // re-confirmed after the launchctl await, since kickstart may have reaped
-  // the old daemon and its pid been recycled meanwhile.
+  // A hand-started tomo is out of kickstart's reach: SIGTERM it. Identity is
+  // re-confirmed after the await, as its pid may have been recycled.
   if (oldPid !== null && oldRecord !== null && isRecordedProcessLive(oldRecord)) {
     try { process.kill(oldPid, "SIGTERM"); } catch { /* already dead */ }
   }
@@ -180,10 +175,7 @@ function readPidFile(): number | null {
   return readPidFileRecord(PID_FILE)?.pid ?? null;
 }
 
-/**
- * Unload the running LaunchAgent job without removing the plist: the job
- * comes back at next login. disableAutostart() removes it for good.
- */
+/** The plist stays, so it comes back at next login; disableAutostart() removes it. */
 export async function stopLaunchdJob(): Promise<void> {
   if (!isMacOS()) {
     throw new Error("Autostart is only supported on macOS.");
@@ -214,12 +206,7 @@ async function runLaunchctl(
  *  `tomo stop` gives the daemon. */
 export const LAUNCH_AGENT_EXIT_TIMEOUT_SEC = Math.ceil(DAEMON_STOP_TIMEOUT_MS / 1000);
 
-/**
- * How long the daemon's shutdown may run before it exits without finishing
- * (shutdownOnSignal in cli/start.ts): inside launchd's grace period, so the
- * overrun is recorded and the pid file released before launchd's SIGKILL,
- * which would do neither.
- */
+/** Inside launchd's grace, so the overrun is recorded and the pid file released before its SIGKILL. */
 export const SHUTDOWN_DEADLINE_MS = DAEMON_STOP_TIMEOUT_MS - 10_000;
 
 export interface PlistInputs {
@@ -356,15 +343,9 @@ const defaultPathDeps: PathDeps = {
 };
 
 /**
- * A path to the running node binary that survives a package-manager upgrade.
- *
- * Under Homebrew `process.execPath` is a versioned keg
- * (`<prefix>/Cellar/node@24/24.11.1/bin/node`); written into the plist as is,
- * the daemon stops starting once an upgrade removes that keg. Homebrew keeps
- * two version-free links: `<prefix>/opt/<formula>` (same formula, so the major
- * version stays put) and `<prefix>/bin/node` (whatever node is linked). The
- * first that resolves to the running binary wins; anything else is returned
- * unchanged.
+ * Homebrew's `process.execPath` is a versioned keg an upgrade removes; the
+ * first version-free link (`opt/<formula>`, then `bin/node`) resolving to the
+ * running binary is used instead. Anything else unchanged.
  */
 export function stableNodePath(execPath: string, deps: PathDeps = defaultPathDeps): string {
   const match = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/.exec(execPath);
@@ -382,11 +363,7 @@ export function stableNodePath(execPath: string, deps: PathDeps = defaultPathDep
 
 export type PlistValue = string | number | boolean | PlistValue[] | { [key: string]: PlistValue };
 
-/**
- * Whether the installed LaunchAgent restarts Tomo only after a failed exit
- * (`KeepAlive: { SuccessfulExit: false }`). Older plists say `KeepAlive: true`
- * and restart on any exit. False when there is no readable plist.
- */
+/** `KeepAlive: { SuccessfulExit: false }`; older plists restart on any exit. False with no readable plist. */
 export function installedPlistRestartsOnlyFailures(
   read: () => string = () => readFileSync(LAUNCH_AGENT_PLIST_PATH, "utf-8"),
 ): boolean {
@@ -402,11 +379,7 @@ export function installedPlistRestartsOnlyFailures(
   }
 }
 
-/**
- * Start the LaunchAgent's job if it is not running: `kickstart` (no `-k`, so
- * a running daemon is left alone), or `bootstrap` when the job is not loaded.
- * Returns at once; the caller waits for the daemon (awaitLaunchedDaemon).
- */
+/** `kickstart` without `-k` (a running daemon is left alone), or `bootstrap` if unloaded. Returns at once. */
 export async function startAutostartJob(): Promise<void> {
   if (!isMacOS()) throw new Error("Autostart is only supported on macOS.");
   if (!existsSync(LAUNCH_AGENT_PLIST_PATH)) {
@@ -420,11 +393,7 @@ export async function startAutostartJob(): Promise<void> {
   }
 }
 
-/**
- * Parse the subset of the XML property-list format that `buildPlist` writes
- * (dict, array, string, integer, real, true, false). Not a general plist
- * reader; anything else throws, which the drift check reports as unreadable.
- */
+/** Only what `buildPlist` writes; anything else throws, reported by the drift check as unreadable. */
 export function parsePlist(xml: string): Record<string, PlistValue> {
   // Comments, the XML declaration and the DOCTYPE are tokens of their own
   // (so a comment containing ">" stays one token) and are then skipped.
@@ -492,11 +461,8 @@ export function parsePlist(xml: string): Record<string, PlistValue> {
 }
 
 /**
- * Where an installed LaunchAgent plist differs from the one this build would
- * write, one line per difference ("" means none). `samePath` decides whether
- * two spellings of the CLI script are the same file (a symlinked checkout);
- * the node path is compared literally on purpose, since a versioned keg and
- * its stable alias resolve to the same file today and only one survives an
+ * One line per difference ("" for none). The node path is compared literally:
+ * a keg and its stable alias resolve alike today, but only one survives an
  * upgrade.
  */
 export function plistDrift(
@@ -545,11 +511,7 @@ export interface AutostartDrift {
   reinstallCommand: string;
 }
 
-/**
- * Compare the installed LaunchAgent with what this build would install.
- * Null when autostart is off or the two agree. Never rewrites anything:
- * reinstalling restarts the daemon, so that is left to the owner.
- */
+/** Null when off or in agreement. Never rewrites: reinstalling restarts the daemon. */
 export function checkAutostartDrift(
   opts: { plistPath?: string; render?: () => string; readInstalled?: (path: string) => string } = {},
 ): AutostartDrift | null {

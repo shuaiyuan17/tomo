@@ -64,8 +64,7 @@ function repairFromFd(path: string, fd: number, transcript: SessionMessage[], re
     .sort((a, b) => a.timestamp - b.timestamp);
   let transcriptCursor = 0;
   const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+  for (const [i, line] of lines.entries()) {
     if (!line.trim()) {
       out.push(line);
       continue;
@@ -209,21 +208,22 @@ function chooseTranscriptReplacement(
   const timestamp = typeof event.timestamp === "string" ? Date.parse(event.timestamp) : NaN;
   if (!Number.isFinite(timestamp)) return null;
 
-  let bestIdx = -1;
+  let best: { msg: SessionMessage; index: number } | null = null;
   let bestDelta = Number.POSITIVE_INFINITY;
   const windowMs = 120_000;
   for (let i = cursor; i < assistantTranscript.length; i++) {
     const msg = assistantTranscript[i];
+    if (msg === undefined) break;
     const delta = Math.abs(msg.timestamp - timestamp);
     if (delta < bestDelta) {
-      bestIdx = i;
+      best = { msg, index: i };
       bestDelta = delta;
     }
     if (msg.timestamp > timestamp + windowMs) break;
   }
 
-  if (bestIdx === -1 || bestDelta > windowMs) return null;
-  return { text: assistantTranscript[bestIdx].content, nextCursor: bestIdx + 1 };
+  if (best === null || bestDelta > windowMs) return null;
+  return { text: best.msg.content, nextCursor: best.index + 1 };
 }
 
 function isEmptyTextBlock(value: unknown): boolean {

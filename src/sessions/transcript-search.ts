@@ -251,8 +251,7 @@ function searchTranscriptUnordered(
   queryLower: string | undefined,
 ): SessionMessage[] {
   const hits: { msg: SessionMessage; fileIndex: number; position: number }[] = [];
-  for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
-    const { path, sidecar } = files[fileIndex];
+  for (const [fileIndex, { path, sidecar }] of files.entries()) {
     let skipped = 0;
     let position = 0;
     for (const msg of iterateJsonlBackwardsSync<SessionMessage>(path)) {
@@ -361,8 +360,7 @@ export function recallTranscript(src: TranscriptSource, key: string, opts: {
     return null;
   };
 
-  outer: for (let fileIndex = 0; fileIndex < readSet.files.length; fileIndex++) {
-    const { path } = readSet.files[fileIndex];
+  outer: for (const [fileIndex, { path }] of readSet.files.entries()) {
     // A file that begins after the window's upper bound holds nothing in it and
     // is not read, so `before` can reach history a scan from the newest record
     // would run out of budget before touching. Only a known first-record time

@@ -209,7 +209,8 @@ export async function stripArchiveFile(path: string, opts: FileStripOptions = {}
     let pendingBytes = 0;
     const flush = async () => {
       if (!handle || pending.length === 0) { pending = []; pendingBytes = 0; return; }
-      const buf = pending.length === 1 ? pending[0] : Buffer.concat(pending, pendingBytes);
+      const [only, ...more] = pending;
+      const buf = only !== undefined && more.length === 0 ? only : Buffer.concat(pending, pendingBytes);
       pending = [];
       pendingBytes = 0;
       let off = 0;

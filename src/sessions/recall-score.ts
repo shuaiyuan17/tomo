@@ -91,7 +91,7 @@ function charBefore(text: string, index: number): string {
     const high = text.charCodeAt(index - 2);
     if (high >= 0xd800 && high <= 0xdbff) return text.slice(index - 2, index);
   }
-  return text[index - 1];
+  return text.charAt(index - 1);
 }
 
 /** Is `char` part of a word, i.e. a letter, digit or mark outside the spaceless scripts? */
@@ -121,24 +121,24 @@ function scoredPart(content: string): string {
 }
 
 /**
- * Rewrites `lowerIndexes` (positions in `text.toLowerCase()`) in place into
- * the positions in `text` they came from. They differ when lowercasing
+ * Rewrites each hit's `at` (a position in `text.toLowerCase()`) in place into
+ * the position in `text` it came from. They differ when lowercasing
  * lengthens the string ("İ" becomes two code units), and the excerpt is cut
  * from the original. One walk over the text for all positions.
  */
-function mapToOriginal(text: string, lowerIndexes: number[]): void {
-  const order = lowerIndexes.map((_, i) => i).sort((a, b) => lowerIndexes[a] - lowerIndexes[b]);
+function mapToOriginal(text: string, hits: readonly TokenHit[]): void {
+  const order = [...hits].sort((a, b) => a.at - b.at);
   let next = 0;
   let original = 0;
   let lowered = 0;
   for (const char of text) {
     const end = lowered + char.toLowerCase().length;
-    while (next < order.length && lowerIndexes[order[next]] < end) lowerIndexes[order[next++]] = original;
+    for (let hit = order[next]; hit !== undefined && hit.at < end; hit = order[++next]) hit.at = original;
     if (next === order.length) return;
     lowered = end;
     original += char.length;
   }
-  while (next < order.length) lowerIndexes[order[next++]] = original;
+  for (const hit of order.slice(next)) hit.at = original;
 }
 
 /**
@@ -156,17 +156,20 @@ export function tokenizeRecallQuery(query: string): RecallToken[] {
   };
   for (const [segment] of query.toLowerCase().matchAll(SEGMENT)) {
     const chars = Array.from(segment);
-    if (!SPACELESS_CHAR.test(chars[0])) {
+    const [first, ...rest] = chars;
+    if (first === undefined) continue;
+    if (!SPACELESS_CHAR.test(first)) {
       if (chars.length >= 2) add(segment, "word", false);
       continue;
     }
-    if (chars.length === 1) {
-      if (!FUNCTION_CHARS.has(chars[0])) add(chars[0], "piece", false);
+    if (rest.length === 0) {
+      if (!FUNCTION_CHARS.has(first)) add(first, "piece", false);
       continue;
     }
-    for (let i = 0; i + 1 < chars.length; i++) {
-      if (FUNCTION_CHARS.has(chars[i]) || FUNCTION_CHARS.has(chars[i + 1])) continue;
-      add(chars[i] + chars[i + 1], "piece", chars.length >= 3);
+    let previous = first;
+    for (const char of rest) {
+      if (!FUNCTION_CHARS.has(previous) && !FUNCTION_CHARS.has(char)) add(previous + char, "piece", chars.length >= 3);
+      previous = char;
     }
   }
   return tokens.slice(0, MAX_TOKENS_PER_QUERY);
@@ -201,21 +204,32 @@ export function findIn(haystack: string, needle: string, wholeWords: boolean): n
   return -1;
 }
 
+/** A token of the scorer's table, shared by every query that cut it. */
+interface TableToken extends RecallToken {
+  /** How many observed messages hold it. */
+  holders: number;
+  /** Scratch for `results`: where the current candidate holds it, -1 when it doesn't. */
+  where: number;
+}
+
+/** A token one message holds, and where it first appears. */
+interface TokenHit {
+  token: TableToken;
+  at: number;
+}
+
 interface ScoredQuery {
   /** The query lowercased and trimmed, for the verbatim bonus. */
   phrase: string;
   /** Whether a verbatim occurrence must stand clear of other word characters
    *  (false for a query matched as a plain substring). */
   wholeWords: boolean;
-  /** Indexes into the scorer's token table. */
-  tokens: number[];
+  tokens: TableToken[];
 }
 
 interface Candidate<T> {
   item: T;
-  /** Token-table indexes this message holds, with where each first appears. */
-  tokens: number[];
-  positions: number[];
+  hits: TokenHit[];
   /** Bit i set: query i appears verbatim. */
   phraseMask: number;
 }
@@ -241,29 +255,27 @@ export interface RecallScoredResult<T> {
  * then call `results` once.
  */
 export class RecallScorer<T> {
-  private readonly table: RecallToken[] = [];
+  private readonly table: TableToken[] = [];
   private readonly queries: ScoredQuery[] = [];
-  /** Per token: how many observed messages hold it. */
-  private readonly holders: number[] = [];
   private readonly candidates: Candidate<T>[] = [];
   private observed = 0;
   private clipped = 0;
 
   constructor(queries: readonly string[]) {
-    const index = new Map<string, number>();
-    const intern = (token: RecallToken): number => {
+    const index = new Map<string, TableToken>();
+    const intern = (token: RecallToken): TableToken => {
       const id = `${token.kind}:${token.text}`;
       const known = index.get(id);
       if (known !== undefined) {
         // The same piece cut from a short run in another phrasing is a word
         // the caller typed on its own: not an artefact anywhere.
-        if (!token.maybeArtefact) this.table[known].maybeArtefact = false;
+        if (!token.maybeArtefact) known.maybeArtefact = false;
         return known;
       }
-      index.set(id, this.table.length);
-      this.table.push({ ...token });
-      this.holders.push(0);
-      return this.table.length - 1;
+      const entry: TableToken = { ...token, holders: 0, where: -1 };
+      index.set(id, entry);
+      this.table.push(entry);
+      return entry;
     };
     for (const raw of queries) {
       const phrase = raw.trim().toLowerCase();
@@ -296,26 +308,22 @@ export class RecallScorer<T> {
       content = scoredPart(content);
     }
     const lower = content.toLowerCase();
-    let tokens: number[] | null = null;
-    let positions: number[] | null = null;
-    for (let i = 0; i < this.table.length; i++) {
-      const token = this.table[i];
+    let hits: TokenHit[] | null = null;
+    for (const token of this.table) {
       const at = findIn(lower, token.text, token.kind === "word");
       if (at === -1) continue;
-      this.holders[i]++;
-      (tokens ??= []).push(i);
-      (positions ??= []).push(at);
+      token.holders++;
+      (hits ??= []).push({ token, at });
     }
-    if (tokens === null || positions === null) return;
-    if (lower.length !== content.length) mapToOriginal(content, positions);
+    if (hits === null) return;
+    if (lower.length !== content.length) mapToOriginal(content, hits);
     let phraseMask = 0;
-    for (let q = 0; q < this.queries.length; q++) {
-      const query = this.queries[q];
+    for (const [q, query] of this.queries.entries()) {
       // Verbatim implies every token is there, so the cheap test goes first.
-      if (!query.tokens.every((t) => tokens.includes(t))) continue;
+      if (!query.tokens.every((t) => hits.some((hit) => hit.token === t))) continue;
       if (findIn(lower, query.phrase, query.wholeWords) !== -1) phraseMask |= 1 << q;
     }
-    this.candidates.push({ item, tokens, positions, phraseMask });
+    this.candidates.push({ item, hits, phraseMask });
   }
 
   /**
@@ -325,41 +333,39 @@ export class RecallScorer<T> {
    * which is oldest first.
    */
   results(limit: number, newestFirst: (a: T, b: T) => number): RecallScoredResult<T> {
-    const weights = this.holders.map((holders) => this.weight(holders));
     const scored: RecallScoredHit<T>[] = [];
-    // Scratch: where the current candidate holds each token, -1 when it doesn't.
-    const where = new Array<number>(this.table.length).fill(-1);
 
-    const plans = this.queries.map((query) => {
-      const tokens = query.tokens.filter((t) => !(this.table[t].maybeArtefact && this.holders[t] === 0));
-      const total = tokens.reduce((sum, t) => sum + weights[t], 0);
+    const plans = this.queries.map((query, q) => {
+      const tokens = query.tokens
+        .filter((t) => !(t.maybeArtefact && t.holders === 0))
+        .map((token) => ({ token, weight: this.weight(token.holders) }));
+      const total = tokens.reduce((sum, t) => sum + t.weight, 0);
       const needed = tokens.length >= LONG_QUERY_TOKENS ? MIN_HITS_LONG_QUERY : 1;
-      return { tokens, total, needed };
+      return { tokens, total, needed, phraseBit: 1 << q };
     });
 
     for (const candidate of this.candidates) {
-      for (let i = 0; i < candidate.tokens.length; i++) where[candidate.tokens[i]] = candidate.positions[i];
+      for (const { token, at } of candidate.hits) token.where = at;
       let best = -1;
       let bestIndex = 0;
-      for (let q = 0; q < plans.length; q++) {
-        const plan = plans[q];
+      for (const plan of plans) {
         let held = 0;
         let weight = 0;
         let first = Infinity;
-        for (const t of plan.tokens) {
-          if (where[t] === -1) continue;
+        for (const { token, weight: tokenWeight } of plan.tokens) {
+          if (token.where === -1) continue;
           held++;
-          weight += weights[t];
-          if (where[t] < first) first = where[t];
+          weight += tokenWeight;
+          if (token.where < first) first = token.where;
         }
         if (held < plan.needed) continue;
-        const score = weight / plan.total + ((candidate.phraseMask >> q) & 1 ? PHRASE_BONUS : 0);
+        const score = weight / plan.total + (candidate.phraseMask & plan.phraseBit ? PHRASE_BONUS : 0);
         if (score > best) {
           best = score;
           bestIndex = first;
         }
       }
-      for (const t of candidate.tokens) where[t] = -1;
+      for (const { token } of candidate.hits) token.where = -1;
       if (best >= RECALL_MIN_SCORE) scored.push({ item: candidate.item, score: best, matchIndex: bestIndex });
     }
 

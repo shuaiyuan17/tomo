@@ -207,8 +207,8 @@ export class SessionStore {
     session = {
       key,
       messages,
-      createdAt: this.transcriptCreatedAt(key) ?? (messages.length > 0 ? messages[0].timestamp : Date.now()),
-      updatedAt: messages.length > 0 ? messages[messages.length - 1].timestamp : Date.now(),
+      createdAt: this.transcriptCreatedAt(key) ?? messages[0]?.timestamp ?? Date.now(),
+      updatedAt: messages.at(-1)?.timestamp ?? Date.now(),
     };
     this.sessions.set(key, session);
     return session;
@@ -305,8 +305,7 @@ export class SessionStore {
     // Sidecar records are skipped: seq is unique only within the active file
     // and its rotations, and the rotation dedupe cannot see a sidecar.
     let max: number | null = null;
-    for (let i = session.messages.length - 1; i >= 0; i--) {
-      const msg = session.messages[i];
+    for (const msg of session.messages) {
       if (this.sidecarMessages.has(msg)) continue;
       const seq = usableSeq(msg);
       if (seq !== null && (max === null || seq > max)) max = seq;
@@ -1221,15 +1220,14 @@ export class SessionStore {
 
   private migrateSessionKeyLocked(oldKey: string, newKey: string): void {
     const idx = this.registry.findIndex((e) => e.channelKey === oldKey && e.unlinkedAt === null);
-    if (idx === -1) return;
     const entry = this.registry[idx];
+    if (entry === undefined) return;
 
     // Never two active entries under one key: readers take the first match,
     // so a second would fork the conversation. A metadata-only stub (e.g. the
     // owner's entry pre-created at init) is folded into the adopted entry; a
     // linked session is never overwritten.
-    const existingIdx = this.registry.findIndex((e) => e.channelKey === newKey && e.unlinkedAt === null);
-    const existing = existingIdx === -1 ? undefined : this.registry[existingIdx];
+    const existing = this.registry.find((e) => e.channelKey === newKey && e.unlinkedAt === null);
     if (existing && (existing.sdkSessionId || hasParkedLinks(existing))) {
       throw new Error(`cannot re-key session ${oldKey} to ${newKey}: ${newKey} already has a linked session`);
     }

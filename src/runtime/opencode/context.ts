@@ -1,49 +1,20 @@
 /**
- * Tomo's context management for one OpenCode conversation: the view the
- * model is sent (context-view.ts) over the record Tomo keeps
- * (context-store.ts), and the three ways the record changes:
+ * Tomo's context management for one OpenCode conversation: the view the model
+ * is sent (context-view.ts) over the record Tomo keeps (context-store.ts),
+ * changed by a rollup, a prune, or a forced compaction on overflow. OpenCode
+ * rebuilds every request from storage and the context hook renders the view
+ * anew, so a change applies from the next model call, with no reload, chain
+ * check or compact reservation: the record is written in one synchronous call.
+ * Positions and ids are those of the last model call's messages (`view`).
  *
- * - a rollup (`lcm_rollup`): the range `lcm/blocks.ts` resolves for a level
- *   and period becomes one summary block the model wrote;
- * - a prune (`lcm_prune`): tool results up to the newest message the model
- *   has seen become placeholders;
- * - a forced compaction, when the provider refused a request as too long:
- *   prune, then the oldest raw stretches are summarized by a separate call to
- *   the session's own model, with the summary prompt of the Claude path's
- *   forced compaction (lcm/force-summary-prompt.ts), until the view is under
- *   `FORCE_COMPACT_SAFE_PCT` of the window.
- *
- * A change applies from the next model call on, the next step of the running
- * turn included: OpenCode rebuilds every request from its stored history and
- * the context hook renders the view anew. So none of the Claude path's
- * machinery for rewriting a transcript under a live session exists here (no
- * reload, no chain check, no compact reservation): the record is written in
- * one synchronous call, and the conversation never stops.
- *
- * What the model has seen is what this works on: the messages of the last
- * model call (`view`), positions and ids alike. Only the creation times come
- * from the host (`sessions.context`), for the periods a rollup is about.
- *
- * A broken record. The record holds summaries of the owner's own
- * conversation; it guards nothing. So a record that does not fit the
- * conversation (corrupt, unknown format, another conversation's, an id the
- * history does not have) does not stop the session, and is not taken for an
- * empty one without a word: the error is logged with the file, the file is
- * set aside as `<name>.broken-<ms>` when it can be moved, the owner is told
- * once (`onBroken`), and that call is sent the plain stored history. The next
- * overflow compacts it again. A record that cannot be moved keeps failing
- * quietly (plain history every call, one notice), and nothing is written
- * over it until it is readable or gone: a forced compaction refuses
- * (`stuck`), and a rollup or prune fails on the record itself, saying why.
- *
- * An unreadable record is not a broken one (unreadable is not empty): a file
- * that could not be opened or read (EMFILE, EIO, EACCES) was never seen, so
- * it is left where it is and nothing is written over it. The call is sent
- * the view over the last good state this process read or wrote
- * (`OpencodeContextStore.lastGood`), or the plain history when there is none;
- * a forced compaction refuses, and a rollup or prune fails on the record. The
- * owner is told once (`unreadable` on the notice), and again only after it
- * was readable in between.
+ * A broken record (corrupt, another conversation's, an unknown id) does not
+ * stop the session, since the record guards nothing: it is set
+ * aside as `<name>.broken-<ms>`, the owner is told once (`onBroken`), and the
+ * call gets the plain history. One that cannot be moved is never written over
+ * (a forced compaction is `stuck`, a rollup or prune fails). An unreadable
+ * record (EMFILE, EIO, EACCES) is not a broken one: it stays where it is, the
+ * call gets the view over the last good state (`lastGood`) or the plain
+ * history, and nothing writes over it.
  */
 import { config } from "../../config.js";
 import { log } from "../../logger.js";
@@ -68,11 +39,7 @@ export interface OpencodeContextDeps {
   storedMessages: () => Promise<StoredMessages>;
   /** One summary call to the session's own model: the stretch in, the block's text out. Throws on any failure, and when `signal` aborts. */
   summarize?: (stretch: StretchForSummary, signal?: AbortSignal) => Promise<string>;
-  /**
-   * Whether a stretch whose summary failed may be archived behind a
-   * placeholder pointing at `recall_conversation` (default true). False for
-   * an owner's task: it has no such tool, so the stretch stays raw.
-   */
+  /** False when the session has no `recall_conversation` (an owner's task): a stretch whose summary failed stays raw instead of archived behind a placeholder. */
   archive?: boolean;
   /** The record could not be used (see "A broken record" in the header): told once until it can be again. */
   onBroken?: (broken: BrokenRecord) => void;
@@ -130,10 +97,8 @@ export class OpencodeContext {
   /** The owner was told the record is broken, it could not be moved, and it has not been usable since. */
   private brokenTold = false;
   /**
-   * How many characters of instruction files under blocks the view carries:
-   * 0 once a forced compaction could not reach its safe line with them
-   * (`compact`), for as long as this conversation is open (a restart carries
-   * them again, and the next overflow drops them again).
+   * 0 once a forced compaction could not reach its safe line with carried
+   * instruction files, for as long as this conversation is open.
    */
   private carryChars = INSTRUCTION_CARRY_CHARS;
   /** How many instruction files the view last left out (`toldDropped`). */
@@ -158,10 +123,7 @@ export class OpencodeContext {
     return this.deps.store.read(this.deps.key, this.deps.sessionID);
   }
 
-  /**
-   * The messages to send for one model call (the context hook): the plain
-   * `messages` when the record cannot be used ("A broken record" in the header).
-   */
+  /** For one model call; the plain `messages` when the record cannot be used. */
   view(messages: readonly unknown[], request: { system?: unknown; tools?: unknown } = {}): unknown[] {
     let rendered: unknown[];
     try {
@@ -199,11 +161,7 @@ export class OpencodeContext {
     return this.promptId;
   }
 
-  /**
-   * See "An unreadable record" in the header: the file stays as it is. The view over the last
-   * good state when there is one (and it fits these messages), else the plain
-   * messages.
-   */
+  /** The file stays as it is: the view over the last good state when it fits these messages, else the plain messages. */
   private unreadable(err: ContextStoreError, messages: readonly unknown[]): unknown[] {
     const path = this.deps.store.path(this.deps.key, this.deps.sessionID);
     const lastGood = this.deps.store.lastGood(this.deps.key, this.deps.sessionID);
@@ -277,11 +235,7 @@ export class OpencodeContext {
     return conversationView(messages, this.state(), times);
   }
 
-  /**
-   * Replace a period with the model's summary of it: the range
-   * `resolveBlockRange` would take on the Claude path, by the same rules
-   * (`resolveBlockRangeIn`), over this conversation's view.
-   */
+  /** By the Claude path's range rules (`resolveBlockRangeIn`), over this conversation's view. */
   async rollup(level: BlockLevel, period: string | undefined, summary: string): Promise<RollupOutcome> {
     const messages = this.messages();
     const view = await this.conversation(messages);
@@ -348,17 +302,13 @@ export class OpencodeContext {
   }
 
   /**
-   * The provider refused the last request as too long. Prune, then summarize
-   * the oldest raw stretches (a failed summary leaves a placeholder that says
-   * where to look) until the view is under the safe line of `window`, at most
-   * `FORCE_COMPACT_MAX_ROUNDS` stretches; with no window known, one. The
-   * prune stops before the turn's own user message. A broken record is set
-   * aside and the plain history compacted; one that cannot be moved is not
-   * written over. Neither the prune nor a summary reaches into the turn in
-   * flight (its user message and after). `signal` (the owner's Stop) aborts
-   * the summary call and writes nothing more; `onRound` is called after each
-   * stretch written. Null when there is nothing to work on (no model call
-   * seen) or the record cannot be written.
+   * Prune, then summarize the oldest raw stretches with the Claude path's
+   * forced-summary prompt until the view is under the safe line of `window`
+   * (one stretch when it is unknown; at most `FORCE_COMPACT_MAX_ROUNDS`).
+   * Nothing reaches into the turn in flight (its user message and after).
+   * `signal` aborts the summary call and writes nothing more; `onRound` after
+   * each stretch. Null when no model call was seen or the record cannot be
+   * written.
    */
   async forceCompact(window: number | undefined, signal?: AbortSignal, onRound?: () => void): Promise<ForceCompactOutcome | null> {
     if (!this.seen) return null;

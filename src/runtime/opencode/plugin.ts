@@ -1,109 +1,39 @@
 /**
  * Tomo's plugin in the embedded OpenCode host: the one place OpenCode asks
- * Tomo anything. A plugin is registered once for the host, and a host runs
- * many sessions, so everything here is looked up by OpenCode's session id in
- * `SessionBindings`: a session Tomo did not bind gets no tool, no prompt and
- * no shell.
+ * Tomo anything. One plugin serves every session of the host, so everything is
+ * looked up by OpenCode's session id in `SessionBindings`: a session Tomo did
+ * not bind gets no tool, no prompt and no shell. Hook names and shapes are
+ * those of `@opencode/plugin` 2.5.1; tests/opencode-plugin-contract.test.ts
+ * holds them against the real package, since a hook under a name OpenCode does
+ * not know is accepted and never called. Only the gate (`tool execute.before`)
+ * is relied on to refuse: the other hooks throw on an unknown session too, but
+ * OpenCode does not promise to honour that.
  *
- * What it registers (names and shapes read from `@opencode/plugin` 2.5.1;
- * tests/opencode-plugin-contract.test.ts holds them against the real package,
- * because a hook registered under a name OpenCode does not know is accepted
- * and then never called):
+ * No gate, no tool. When `setup` or a `transform` callback throws, OpenCode
+ * takes every hook of the plugin out and runs the location without it (no
+ * gate, its own prompt, the daemon's environment). So a session's permission
+ * rules never say `allow` (`bindingPermissions`), and only the permission hook
+ * turns an `ask` into `allow`, for the one call the gate has just approved.
+ * With the plugin gone a tool call stops at a question nobody answers; the
+ * event pump rejects it and the session ends the turn (`unguarded`). A `shell`
+ * line with no command in it (`X=1`) asks nothing, and runs no program.
+ * `live()` is a courtesy for a session to check before it prompts, not the guard.
  *
- * - `tool execute.before`: the gate. The only hook whose throw OpenCode
- *   documents as refusing the call, so every refusal is made here and every
- *   branch refuses on doubt. See `judge`, and "No gate, no tool" below.
- * - `tool` transform: Tomo's own tools under the `tomo-internal` namespace,
- *   outside Code Mode. One catalog for the host; each call runs the handler of
- *   the calling session's binding.
- * - `session context`: before every model call of a turn, the system prompt
- *   is replaced by the binding's (OpenCode's own prompt goes with it) and the
- *   tools the binding does not list are taken out of what the model is
- *   offered. The messages are the binding's view of the stored history
- *   (`view`: summary blocks and pruned tool results, context-view.ts), when
- *   it has one. It does not remove what OpenCode put into the messages: see
- *   "Instruction files" below.
- * - `session compaction`: a tripwire. The host runs with OpenCode's own
- *   compaction off (host.ts), so nothing should ask; a request that comes
- *   anyway is logged and refused, never answered by a summary written with
- *   OpenCode's prompt.
- * - `session generate`: a one-off model call outside a conversation, which
- *   the context hook does not see. Only a binding that says what such a call
- *   is told (`generateSystem`: the forced-compaction summarizer) gets one,
- *   with no tool; for every other session it is refused.
- * - `shell create.before`: the command starts from the binding's environment,
- *   not the daemon's, in a POSIX shell, and its timeout is taken off. See
- *   "Shell timeout".
- * - `permission evaluate`: the only thing that ever permits a tool. See "No
- *   gate, no tool".
- * - `session title`: a fixed title, so no model call is made for one.
- * - `tool execute.after`: known credential values are taken out of the
- *   result before the model and the database get it (`redactAfter`), and a
- *   tripwire: see "Shell timeout".
+ * Instruction files. After a `read`, OpenCode puts every `AGENTS.md` from the
+ * file's directory up to (not including) the session's directory into the
+ * conversation, following links and asking nobody. The gate puts each to the
+ * gates first (`instructionFiles`), and the context hook looks again at what
+ * was in fact loaded before every model call; left open is a link turned
+ * between OpenCode's read and the next model call. A binding that says
+ * `stripInstructions` drops all of them instead.
  *
- * Hygiene and guard are kept apart. Only the gate is relied on to refuse.
- * The other hooks throw on a session they do not know too, and in 2.5.1 that
- * fails the model call or the command, but OpenCode does not promise it.
- *
- * No gate, no tool. OpenCode sets a plugin up once per location (directory),
- * when the location is first used and again when it is reloaded or was
- * unloaded for being idle. When `setup` throws, or a `transform` callback
- * throws later, it logs a line, takes every hook of that plugin back out and
- * runs the location without it: no gate, its own system prompt, the daemon's
- * environment. So "the gate refuses" cannot be what keeps a tool from
- * running. What does:
- * - a session's permission rules never say `allow`. They deny everything and
- *   then put the session's tools at `ask` (`bindingPermissions`);
- * - the only thing that turns an `ask` into an `allow` is this plugin's
- *   permission hook, and it does so for one call at a time: the call the
- *   gate hook has just approved (same session, message and call id), on a
- *   location whose setup ran to its end, for an action the binding lists;
- * - so with the plugin gone, or half set up, a tool call that asks for a
- *   permission before it acts stops at a question nobody answers and does
- *   not run. The event pump answers it with a rejection and tells the
- *   session (`unguarded`), which ends the turn. That covers what a tool can
- *   do, not every start of a shell: a `shell` line with no command in it
- *   (`X=1`, a bare comment) asks nothing, and OpenCode starts a shell for it
- *   without a question. It runs no program.
- * `live(directory)` says whether a location's hooks are in place, for a
- * session to check before it prompts; it is a courtesy, not the guard.
- *
- * Instruction files. After a successful `read`, OpenCode looks for
- * `AGENTS.md` in the directory of the file (the directory itself, for a read
- * of one) and in each one above it, up to but not including the session's
- * directory, and puts what it finds into the conversation as a user message
- * that stays for later turns. It follows symlinks and asks nobody. The gate
- * therefore mirrors that walk (`instructionFiles`, from
- * `SessionInstructions.discover` in 2.5.1) and puts every file it would load
- * to the gates as a `read` of its own, with the link's target when it is one:
- * a refusal of any refuses the whole read. The contract test fails when
- * OpenCode loads a file that was not asked about.
- * That is a look before the read, and a file can appear, or a link be turned,
- * between the look and OpenCode's own. So the context hook looks again, at
- * what was in fact loaded: OpenCode marks such a message with the paths it
- * came from, and before every model call each marked message is kept only if
- * the gates allow a read of every one of its paths (and of what a link points
- * at now). What is left open is a link turned after OpenCode read through it
- * and before the next model call. A binding may also ask for all of those
- * messages to be dropped (`stripInstructions`), which closes that too: a
- * group's session does, and a `dm:` session on a turn that is not its own
- * audience. Such a binding is not asked about the files before the read
- * either, since nothing loaded reaches a model call.
- *
- * Shell timeout. OpenCode's `shell` tool does not stop a foreground command
- * at its `timeout` (two minutes when the call names none): it moves it to the
- * background, tells the model so, and wakes the session with a message when
- * the command ends, long after the turn. A Tomo session on OpenCode has no
- * background work (the manager neither waits for it nor stops it), and
- * refusing `background: true` does not prevent this. 2.5.1 has no option for
- * it. What it has: the tool reads the timeout back from the `create.before`
- * event after the plugins ran, and waits without a limit when it is 0. So the
- * hook sets it to 0: a command runs until it exits or the turn is
- * interrupted, which kills it. Bounding a turn is the session's job (its
- * inactivity timeout), as it is for any tool that hangs. The model is told:
- * the context hook takes `timeout` and `background` out of the tool's schema
- * and says so in its description. `execute.after` reports a `shell` result
- * that still came back as running to the binding, which must stop it.
+ * Shell timeout. OpenCode's `shell` moves a command past its `timeout` to the
+ * background and wakes the session when it ends, long after the turn; a Tomo
+ * session has no background work. The `create.before` hook sets the timeout to
+ * 0 (no limit): the session's inactivity timeout bounds the turn, and
+ * interrupting kills the command. The context hook takes `timeout` and
+ * `background` out of the schema the model sees, and `execute.after` reports a
+ * `shell` that still came back running.
  */
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -125,10 +55,8 @@ export const HOST_NAMESPACE = HOST_TOOL_SERVER;
 const HOST_PREFIX = `${HOST_NAMESPACE.replaceAll(".", "_")}_`;
 
 /**
- * A variable of the environment a session's shell starts from, naming the
- * session. The `create.before` event carries the command and its environment
- * but not its session, so this is how the hook finds the binding
- * (`sessionShellVariables`). It is not passed on to the command.
+ * Names the session in the environment its shell starts from: the
+ * `create.before` event carries no session id. Not passed on to the command.
  */
 export const OPENCODE_SESSION_ENV = "TOMO_OPENCODE_SESSION";
 
@@ -149,38 +77,31 @@ export interface SessionBinding {
   /** The complete environment of the session's shell commands. */
   shellEnv(): Record<string, string>;
   /**
-   * Take known credential values out of every tool result (the credential
-   * broker is on). False passes results on as they are: with the broker off
-   * the redactor holds no value and never becomes ready.
+   * Take known credential values out of every tool result. False (broker
+   * off) passes results on as they are: the redactor would never be ready.
    */
   redactOutput(): boolean;
   /**
-   * True lets a call the gates approved reach outside the session's project:
-   * OpenCode's `external_directory` question is then answered for that call
-   * like the tool's own (see `bindingActions`). Absent or false, it is denied.
+   * True lets an approved call reach outside the session's project: the
+   * `external_directory` question is then answered like the tool's own.
    */
   outsideWorkspace?(): boolean;
   /**
-   * A `shell` command was left running in the background after all (the
-   * shell hook did not hold; see "Shell timeout" in this file's header). The
-   * job to cancel has this id (`experimental.job.cancel`). Cancelling it
-   * kills the command, and OpenCode then tells the session so, which starts
-   * an execution nobody prompted: the session must expect that one.
+   * A `shell` command was left in the background after all ("Shell timeout").
+   * Cancelling the job kills it, and OpenCode then starts an execution nobody
+   * prompted to report it: the session must expect that one.
    */
   backgroundShell(shellID: string): void;
   /** The session's title in OpenCode's own list. */
   readonly title?: string;
   /**
-   * True drops the instruction files OpenCode loaded after a `read` (see
-   * "Instruction files" in the header) from every model call. The gates were asked about each
-   * of them either way; this is for a session that must not take
-   * instructions from a file at all.
+   * True drops every instruction file OpenCode loaded after a `read` from
+   * every model call, for a session that must take no instructions from a file.
    */
   stripInstructions?(): boolean;
   /**
-   * The messages a model call of this session is sent, from the ones
-   * OpenCode built from its stored history (and the call's system parts and
-   * tools, for an estimate of its size). Throws when it cannot say: the model
+   * The messages a model call is sent, from those OpenCode built (system parts
+   * and tools are for a size estimate). Throws when it cannot say: the model
    * call fails. Absent: the messages as OpenCode built them.
    */
   view?(messages: readonly unknown[], request: { system?: unknown; tools?: unknown }): unknown[];
@@ -227,13 +148,10 @@ export function sessionShellVariables(sessionID: string, binding: SessionBinding
 const BUILTIN_ACTION: Readonly<Record<string, string>> = { write: "edit", edit: "edit", patch: "edit" };
 
 /**
- * OpenCode's action for a path outside the session's project (the git
- * worktree around its directory, else the directory): its file tools ask it
- * for such a path, and `shell` for a command line it cannot work the paths
- * out of. Like every action it is only ever at `ask`, and only for a binding
- * that says `outsideWorkspace`: the question is answered for the one call the
- * gates have just approved, which they judged with the path or the command
- * the model gave.
+ * OpenCode's action for a path outside the session's project, asked by its
+ * file tools and by `shell` for a line it cannot work the paths out of. At
+ * `ask` only for a binding that says `outsideWorkspace`, answered for the one
+ * call the gates just judged with the path or command the model gave.
  */
 const EXTERNAL_DIRECTORY = "external_directory";
 
@@ -246,11 +164,7 @@ function bindingActions(binding: Pick<SessionBinding, "builtinTools" | "outsideW
   ];
 }
 
-/**
- * The rule list to create a binding's session with: everything denied, then
- * its built-in tools and Tomo's own namespace at `ask`. Never `allow`: see "No
- * gate, no tool" in this file's header.
- */
+/** Everything denied, then the binding's tools at `ask`. Never `allow` ("No gate, no tool"). */
 export function bindingPermissions(binding: Pick<SessionBinding, "builtinTools" | "outsideWorkspace">): PermissionRule[] {
   return sessionPermissions(bindingActions(binding));
 }
@@ -263,10 +177,9 @@ function grants(binding: SessionBinding, action: unknown): boolean {
 // The slice of the plugin context this file uses, as OpenCode passes it.
 type Dispose = { dispose: () => Promise<void> };
 /**
- * A hook's event reaches its callback as `unknown`: `@opencode/plugin` types
- * them, but it is not a dependency. Each callback checks it is an object and
- * reads it as one of the shapes below: the fields it reads and writes, under
- * the names 2.5.1 gives them, each checked where it is read.
+ * Hook events arrive as `unknown` (`@opencode/plugin` is not a dependency):
+ * each callback reads the fields below, under 2.5.1's names, checking each
+ * where it is read.
  */
 type Hook = (name: string, callback: (event: unknown) => unknown) => Promise<Dispose>;
 
@@ -301,11 +214,7 @@ export interface TomoPlugin {
   setup(context: OpencodePluginContext): Promise<() => void>;
   /** Whether the hooks are in place for `directory` right now: its last `setup` ran to its end and was not taken out since. */
   live(directory: string): boolean;
-  /**
-   * Resolves once `directory` is live (OpenCode runs `setup` when a location
-   * is first used, not when the host is created). Rejects when its setup
-   * failed, or after `timeoutMs`.
-   */
+  /** Resolves once `directory`'s setup has run (on first use, not at host creation); rejects when it failed or after `timeoutMs`. */
   whenLive(directory: string, timeoutMs?: number): Promise<void>;
 }
 
@@ -330,25 +239,8 @@ type Verdict = { refuse: string } | { input?: unknown };
 const refuse = (reason: string): Verdict => ({ refuse: reason });
 
 /**
- * One tool call, judged. Refuses when:
- * - the session has no binding (a subagent's child session has none);
- * - the call comes from Code Mode (`codemode` is anything but false);
- * - the turn is barred from tools;
- * - the tool is not one the binding lists;
- * - the adapter has no translation for the call (tool-call.ts refuses by default);
- * - a path in it starts with `~` (OpenCode expands that to its own home
- *   folder, which is not the one the gates would judge);
- * - the call asks to run in the background;
- * - the binding has no gates (an empty list would allow everything);
- * - any gate refuses any of the calls it translates to (for a `read`, the
- *   half that matches what is on disk: `readAsOnDisk`, refused in the read
- *   half's words), or, for a `read` of a binding that keeps instruction
- *   files, the read of one OpenCode would load after it (`instructionFiles`);
- * - it is a `read` of a path that does not exist (`missingRead`);
- * - a gate rewrites a call that is judged as several (a patch of several
- *   files; a `read` of a path that could not be looked at, which is a read
- *   and a listing), or rewrites it into something the adapter would refuse
- *   or a background call.
+ * One tool call, judged; every doubt refuses. A path under `~` is refused
+ * because OpenCode expands it to its own home, not the one the gates judge.
  * A throw anywhere in here is a refusal too (`gateHook`).
  */
 async function judge(binding: SessionBinding | undefined, event: { tool?: unknown; input?: unknown; codemode?: unknown }): Promise<Verdict> {
@@ -386,9 +278,7 @@ async function judge(binding: SessionBinding | undefined, event: { tool?: unknow
     const decision = await gate(unasked);
     if (!decision.allow) refusal = decision.reason;
   }
-  // What OpenCode will load into the conversation after this read is read
-  // too, unless the binding drops every such file before any model call
-  // (`stripInstructions`): then what is loaded is never sent, and a file the
+  // Unless the binding drops every loaded instruction file: then a file the
   // session may not read must not refuse the read of one it may.
   if (tool === "read" && binding.stripInstructions?.() !== true) {
     refusal ??= await readsRefused(gate, instructionFiles(translated.calls, binding.workspaceDir), binding.workspaceDir);
@@ -401,10 +291,8 @@ async function judge(binding: SessionBinding | undefined, event: { tool?: unknow
 
   // A rewrite is one whole input; of several judgements each may have meant another.
   if (judged.length > 1) return refuse("This call was refused: a check needed to change it, and a call that is judged as several cannot be changed. For a patch, make one call per file.");
-  // What runs is the rewrite, so it must still be a call this session may make.
-  // It is not put to the gates again: every gate judges the call the model
-  // made (composeGates, rule 1), as on the Claude path, and a rewrite is a
-  // gate's own doing (the sandbox wrapping a command), not the model's.
+  // The rewrite is not put to the gates again: each gate judges the call the
+  // model made (composeGates, rule 1), and a rewrite is a gate's own doing.
   const rewritten = opencodeToolCalls(tool, rewrite, HOST_NAMESPACE, options);
   if ("refuse" in rewritten) return rewritten;
   if (rewritten.calls.some((call) => call.background)) return refuse(BACKGROUND_REFUSED);
@@ -412,22 +300,12 @@ async function judge(binding: SessionBinding | undefined, event: { tool?: unknow
 }
 
 /**
- * Why a `read` is refused when it names nothing on disk. OpenCode's `read`
- * does not stop there: it reads the one sibling whose name differs only in
- * look-alike characters (a curly for a straight apostrophe), a file no gate
- * was asked about, and failing that lists similar names from the directory.
- * So a read of a missing path is refused here, before the tool runs. A relative path is
- * the workspace's, as it is for OpenCode (the session's directory) and the
- * guards (a path under `~` was refused before this).
- *
- * This is a look before the read, not a lock: a file removed by somebody else
- * between the two still falls through to the sibling. Group sessions run here
- * too (`runtimes.opencode.groups`), and most of their guards are over whole
- * directories, which that does not affect. The exception is the deny prefixes
- * in Tomo's home (`TOMO_HOME_DENY_PREFIXES`, agent/group-fs-policy.ts), single
- * files by name: a group turn can create or remove a file beside them only
- * when the workspace is Tomo's home (or contains it), and in that setup the
- * window between this look and the read is a known gap, not closed here.
+ * OpenCode's `read` of a missing path reads a look-alike sibling (a curly for
+ * a straight apostrophe) no gate was asked about, or lists similar names, so
+ * such a read is refused before the tool runs. A look, not a lock: a file
+ * removed between the two still falls through. That matters only for the
+ * single-file deny prefixes in Tomo's home (`TOMO_HOME_DENY_PREFIXES`) when a
+ * group's workspace is Tomo's home: a known gap.
  */
 function missingRead(tool: string, calls: readonly ToolCall[], workspaceDir: string): string | undefined {
   if (tool !== "read") return undefined;
@@ -464,13 +342,10 @@ function homePath(call: ToolCall): string | undefined {
 }
 
 /**
- * The instruction files OpenCode would load after this `read` (see
- * "Instruction files" in the header), as absolute paths: each existing
- * `AGENTS.md` from the target's own directory upward, stopping before the
- * workspace (or any directory that holds it), never the target itself. Links
- * are followed the way OpenCode follows them: the walk starts from where the
- * target really is, and a file that is a link is listed with its target too.
- * Listing a file OpenCode then does not load costs nothing but a question.
+ * The `AGENTS.md` files OpenCode would load after this `read`, as absolute
+ * paths, walking from where the target really is (links followed as OpenCode
+ * follows them; a linked file is listed with its target). Listing one it then
+ * does not load costs only a question.
  */
 export function instructionFiles(calls: readonly ToolCall[], workspaceDir: string): string[] {
   const files = new Set<string>();
@@ -511,10 +386,9 @@ function offers(binding: SessionBinding, tool: string): boolean {
 }
 
 /**
- * The `execute.before` callback. It returns for a call that may run (with
- * `event.input` replaced on a rewrite) and throws for every other.
- * `event.tool` is never reassigned. A call it lets through is noted as
- * approved: that note is what the permission hook grants on.
+ * Returns for a call that may run (`event.input` replaced on a rewrite),
+ * throws for any other. An approved call is noted: the permission hook grants
+ * on that note.
  */
 function gateHook(bindings: SessionBindings, activation: Activation): (event: unknown) => Promise<void> {
   return async (input) => {
@@ -543,10 +417,9 @@ const NOT_SET_UP = "This call was refused: Tomo's checks are not in place here."
 const SHELL_NOTE = " In this session a command always runs in the foreground until it exits: there is no `timeout` and no `background`.";
 
 /**
- * The `context` callback: the binding's system prompt in place of OpenCode's,
- * only the binding's tools (none on a barred turn, whose every call the gate
- * refuses: offered, the model would only spend calls on refusals), and no
- * instruction file the gates would not let the session read.
+ * The binding's system prompt in place of OpenCode's, only its tools (none on
+ * a barred turn: offered, the model would spend calls on refusals), and no
+ * instruction file the gates would not let it read.
  */
 function contextHook(bindings: SessionBindings): (event: unknown) => Promise<void> {
   return async (input) => {
@@ -611,12 +484,9 @@ function titleHook(bindings: SessionBindings): (event: unknown) => void {
 }
 
 /**
- * `messages` without the instruction files this session may not read (see
- * "Instruction files" in the header). OpenCode marks the message it made from
- * such files with `metadata.instruction.paths`; one is kept only when the
- * gates allow a read of each path and of what it resolves to now. All of
- * them go for a binding that asks (`stripInstructions`), and when the marker
- * is not in the shape this was written for.
+ * A marked instruction message (`metadata.instruction.paths`) is kept only when
+ * the gates allow a read of each path and of what it resolves to now. All go
+ * for `stripInstructions`, and when the marker has an unexpected shape.
  */
 async function withoutUnreadableInstructions(binding: SessionBinding, messages: readonly unknown[]): Promise<unknown[]> {
   const strip = binding.stripInstructions?.() === true;
@@ -656,11 +526,7 @@ function shellWithoutTimeout(tool: unknown): unknown {
   return { description: `${String(tool.description)}${SHELL_NOTE}`, input: { ...input, properties } };
 }
 
-/**
- * The shell a command runs in. OpenCode would take the daemon's `$SHELL`,
- * whatever that is; the line a guard hands back (the sandbox wrap) is written
- * for a POSIX shell.
- */
+/** A POSIX shell, not the daemon's `$SHELL`: a guard's rewritten line (the sandbox wrap) is written for one. */
 export const OPENCODE_SHELL = ["/bin/zsh", "/bin/bash", "/bin/sh"].find((shell) => existsSync(shell)) ?? "/bin/sh";
 
 /** The `create.before` callback. See "Shell timeout" in the header; `cwd` and `command` are left as they are. */
@@ -680,11 +546,9 @@ function shellHook(bindings: SessionBindings): (event: unknown) => void {
 }
 
 /**
- * The `evaluate` callback: the one place a tool is permitted ("No gate, no
- * tool" in the header). `allow` only for a question about a tool call the
- * gate of this same run approved and that has not ended, in a session still
- * bound as it was then, for an action the binding lists. Everything else is
- * `deny`: nobody is there to answer a question.
+ * The one place a tool is permitted: `allow` only for the call this run's gate
+ * approved, not yet ended, in a session still bound as it was, for an action
+ * the binding lists. Everything else is `deny`.
  */
 function permissionHook(bindings: SessionBindings, activation: Activation): (event: unknown) => void {
   return (input) => {
@@ -705,11 +569,9 @@ function permissionHook(bindings: SessionBindings, activation: Activation): (eve
 }
 
 /**
- * The `execute.after` callback: tells the binding about a `shell` call that
- * came back still running, then takes known credential values out of the
- * result. Never throws: a throw here is a defect in OpenCode's eyes, not a
- * refusal, and the result would go on as it is. The tripwire reads the result
- * first, as the tool gave it.
+ * Reports a `shell` that came back still running, then redacts. Never throws:
+ * OpenCode takes a throw here as a defect, not a refusal, and passes the
+ * result on as it is.
  */
 function afterHook(bindings: SessionBindings, activation: Activation, redact: OutputRedactor): (event: unknown) => Promise<void> {
   return async (input) => {
@@ -732,12 +594,8 @@ function afterHook(bindings: SessionBindings, activation: Activation, redact: Ou
 }
 
 /**
- * Known credential values out of a tool's result, or out of its error. Fails
- * closed: an output that could not be checked (the redactor is not
- * ready, or it threw) is replaced by a fixed notice, never passed on. So is
- * the result or the error of a session with no binding: the gate refuses its
- * calls, so there should be none, and one that started while the session was
- * bound and ended after it closed is checked by nobody.
+ * Fails closed: an output that could not be checked (redactor not ready or
+ * threw), or one of a session with no binding, is replaced by a fixed notice.
  */
 async function redactAfter(bindings: SessionBindings, redact: OutputRedactor, event: AfterEvent | undefined): Promise<void> {
   const failed = event?.status === "error";
@@ -785,21 +643,16 @@ function thrownText(thrown: unknown): string {
 const jsonSchemas = new WeakMap<RuntimeTool, { shape: RuntimeTool["inputSchema"]; schema: unknown }>();
 
 /**
- * A tool's arguments as the JSON Schema OpenCode registers: the input side,
- * so an argument with a default is optional. What zod returns also carries a
- * hidden `~standard` validator, which OpenCode checks a registered tool's
- * arguments with: a copy would lose it, so registration takes this one.
+ * Input side, so a defaulted argument is optional. Registration takes zod's
+ * own object: OpenCode validates with its hidden `~standard`, which a copy loses.
  */
 function convertedSchema(tool: RuntimeTool): unknown {
   return z.toJSONSchema(z.object(tool.inputSchema), { io: "input", unrepresentable: "any" });
 }
 
 /**
- * {@link convertedSchema} as plain JSON, for what the model is shown. The
- * context hook asks for every host tool before every model call, so the
- * conversion is done once per tool object (and again only if its shape is
- * replaced); each caller gets its own copy, since OpenCode owns what it is
- * handed and the cached one must stay as converted.
+ * {@link convertedSchema} as plain JSON for the model, converted once per tool
+ * object. Each caller gets a copy: OpenCode owns what it is handed.
  */
 export function toolJsonSchema(tool: RuntimeTool): unknown {
   const cached = jsonSchemas.get(tool);

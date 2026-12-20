@@ -1,26 +1,14 @@
 /**
- * The OpenCode runtime is not a dependency of tomo-ai: it is about 330
- * packages and 360 MB on disk, for a feature that is off by default. It is
- * installed on demand (`tomo runtime install opencode`) into
- * `<tomoHome>/data/opencode/runtime/`, from the `package.json` and
- * `package-lock.json` shipped in `contrib/opencode-runtime/`, with `npm ci`:
- * every version and integrity hash is the lockfile's, never resolved fresh.
- *
- * `--ignore-scripts`: the one install script in the tree (@parcel/watcher's
- * build-from-source fallback) does nothing when its prebuilt binary is there,
- * and the installed tree is the same with and without it, so no package's
- * script runs on the owner's machine.
- *
- * npm never runs in the live folder. It runs in a staging folder this file
- * creates fresh beside it, and the result is renamed into place only once it
- * is checked: a failed install leaves the previous one working, and nothing
- * left in the live folder (a link named node_modules, an .npmrc) is ever in
- * npm's way. The owner's own npm settings are left alone: a proxy or a mirror
- * may be what reaches the registry, and the lockfile's hashes hold whatever
- * serves the tarballs.
- *
- * Nothing here imports the runtime: this file only puts it on disk and says
- * what is there.
+ * The OpenCode runtime is not a dependency of tomo-ai (about 360 MB, off by
+ * default): `tomo runtime install opencode` puts it in
+ * `<tomoHome>/data/opencode/runtime/` with `npm ci` from the lockfile in
+ * `contrib/opencode-runtime/`, so every version and hash is pinned. With
+ * `--ignore-scripts`: the tree's one install script is a build fallback its
+ * prebuilt binary makes moot. npm runs in a fresh staging folder, renamed into
+ * place only once checked, so a failed install leaves the previous one
+ * working. The owner's npm settings (proxy, mirror) are left alone; the
+ * lockfile's hashes hold whatever serves the tarballs. Nothing here imports
+ * the runtime.
  */
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -52,20 +40,12 @@ export function opencodeRuntimeDir(tomoHome: string): string {
   return join(opencodeDataDir(tomoHome), "runtime");
 }
 
-/**
- * The host's state: `sessions.db` (sessions, and the sign-in, as plain JSON)
- * and its config folder. One definition, so the daemon's host and
- * `tomo login openai` cannot open two different databases.
- */
+/** `sessions.db` (sessions and the sign-in, plain JSON) and config: one definition, so the daemon and `tomo login openai` open the same database. */
 export function opencodeStateDir(tomoHome: string): string {
   return join(opencodeDataDir(tomoHome), "state");
 }
 
-/**
- * The file to `import()` for the SDK in an installed runtime. The package is
- * ESM only (its `exports` has no `require` condition), so `require.resolve`
- * cannot find it; the entry is read from its own package.json.
- */
+/** ESM only (no `require` condition), so the entry is read from the package's own package.json. */
 export function opencodeSdkEntry(runtimeDir: string): string {
   const pkgDir = sdkPackageDir(runtimeDir);
   const pkg = readJson(join(pkgDir, "package.json")) as { exports?: { "."?: { import?: unknown } } } | undefined;
@@ -135,10 +115,9 @@ export interface InstallOpencodeRuntimeDeps {
 export const OPENCODE_INSTALL_ARGS = ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"] as const;
 
 /**
- * Install the pinned runtime. `changed: false` when it was already installed
- * and `force` is not set. Throws when the pin files are not the ones this
- * build expects, when npm fails, or when what npm installed is not the pinned
- * version; whatever was installed before is then still there, untouched.
+ * `changed: false` when already installed and not `force`. Throws on unexpected
+ * pin files, an npm failure or a wrong installed version, leaving the previous
+ * install untouched.
  */
 export async function installOpencodeRuntime(tomoHome: string, deps: InstallOpencodeRuntimeDeps): Promise<{ status: OpencodeRuntimeStatus; changed: boolean }> {
   const sourceDir = deps.sourceDir ?? opencodeRuntimeSourceDir();
@@ -217,20 +196,11 @@ async function stageAndSwap(dir: string, sourceDir: string, run: InstallOpencode
 }
 
 /**
- * Refuse while a `tomo backup restore` runs on this home. A restore takes
- * OpenCode's lock only when this home has something of OpenCode's
- * (`data/opencode`, or `opencode.lock` itself), so that an install without
- * the runtime gets nothing OpenCode-related from a restore; this check is
- * what keeps a first install out of a restore that did not take it.
- *
- * Why neither can miss the other: a restore takes `restore.lock` first and
- * looks for `data/opencode` and `opencode.lock` after; an install creates
- * `opencode.lock` (by taking it) first and looks at `restore.lock` after
- * (here). Whichever of the two looks second sees what the other made first:
- * if the restore looks after the install took its lock, it finds
- * `opencode.lock`, takes it, and is refused while the install holds it; if
- * it looked before, its `restore.lock` was already there when the install
- * looks, and the install is refused.
+ * A restore takes OpenCode's lock only when this home already has
+ * `data/opencode` or `opencode.lock`, so this check keeps a first install out
+ * of a restore. Neither can miss the other: a restore takes `restore.lock`
+ * then looks for OpenCode's files, and an install takes `opencode.lock` then
+ * looks for `restore.lock`; whichever looks second sees the other.
  */
 function refuseDuringRestore(tomoHome: string): void {
   let pid: number | null;
@@ -245,11 +215,7 @@ function refuseDuringRestore(tomoHome: string): void {
   }
 }
 
-/**
- * Delete the installed packages. Only `runtime/`: what the runtime wrote
- * beside it (sessions, a sign-in) is not this command's to delete. True when
- * something was there.
- */
+/** Only `runtime/`: sessions and a sign-in beside it are not this command's to delete. True when something was there. */
 export async function removeOpencodeRuntime(tomoHome: string): Promise<boolean> {
   const dir = opencodeRuntimeDir(tomoHome);
   // The same refusal as the install: through a link, the delete would land wherever it points.
@@ -271,13 +237,9 @@ export async function removeOpencodeRuntime(tomoHome: string): Promise<boolean> 
 }
 
 /**
- * The lock a running daemon holds for its whole life (`tomo.lock`,
- * db/lock.ts), taken before an installed runtime is replaced or deleted. A
- * daemon with OpenCode on imports the runtime from its folder at start and
- * reads more of it later: swapped or deleted under it, those files are gone.
- * Never waited for: a running daemon is a refusal, and one launchd starts
- * meanwhile waits for it. A first install takes nothing: no daemon can have
- * loaded a runtime that was not there.
+ * `tomo.lock`, taken before an installed runtime is replaced or deleted: a
+ * daemon with OpenCode on reads its files throughout. Never waited for. A
+ * first install takes nothing: no daemon can have loaded a runtime not there.
  */
 function lockOutDaemon(tomoHome: string): MaintenanceLock {
   const path = maintenanceLockPath(tomoHome);
@@ -295,18 +257,10 @@ function removeWithoutFollowing(path: string): void {
 }
 
 /**
- * The lock of whoever has `data/opencode` open or is changing it: a host
- * running from it (`tomo login openai`),
- * `tomo runtime install | remove`, and `tomo backup restore` from before its
- * prompt to its end. One file, `opencode.lock`, in the Tomo home itself and
- * not under `data/`: a restore swaps the whole of `data/`, and a lock file in
- * there would be swapped out from under its holder (the same reason
- * `tomo.lock` is where it is, db/lock.ts).
- *
- * Never waited for: a busy lock is a refusal, so no two holders can wait on
- * each other whatever else they hold. It dies with its process (a killed
- * holder leaves the empty file, unlocked). When a restore takes it, and how
- * an install keeps out of one that did not: `refuseDuringRestore`.
+ * Held by whoever has `data/opencode` open or is changing it (`tomo login
+ * openai`'s host, `tomo runtime install | remove`, a restore). In the Tomo
+ * home, not under `data/`, which a restore swaps whole. Never waited for, so
+ * no two holders can wait on each other; it dies with its process.
  */
 export const OPENCODE_LOCK_FILENAME = "opencode.lock";
 
@@ -327,13 +281,7 @@ export function opencodeLockBusyMessage(tomoHome: string): string {
   return `the OpenCode runtime is in use: another \`tomo runtime\` command, a ChatGPT sign-in (\`tomo login openai\`) or \`tomo backup restore\` is working on it (${opencodeLockPath(tomoHome)} is locked). Let it finish and run this again`;
 }
 
-/**
- * Whether a ChatGPT sign-in may be what a starting daemon is waiting behind:
- * this install has the runtime's folder, and some process holds the lock
- * right now. Looks only: nothing is created. With no runtime it is false
- * whoever holds the lock, and anything it cannot tell is false too: it only
- * words a message.
- */
+/** Only words a message: the runtime's folder exists and some process holds the lock now. Creates nothing; anything unclear is false. */
 export function opencodeSignInMayBeOpen(tomoHome: string): boolean {
   try {
     if (lstatOrMissing(opencodeRuntimeDir(tomoHome)) === undefined) return false;
@@ -380,12 +328,7 @@ function ownFolder(path: string): void {
   chmodSync(path, 0o700);
 }
 
-/**
- * Whether the owner turned the OpenCode runtime on, read from config.json as
- * written, with the reading the daemon's config gives the same value
- * (`parseBoolLike`: `true`, or "yes"/"on"/"true"/"1"). Anything the config
- * would refuse and fall back from is "off", as the default is.
- */
+/** Read from config.json as written, the same way the daemon's config reads it (`parseBoolLike`); anything the config would refuse is off. */
 export function opencodeEnabledInRawConfig(raw: unknown): boolean {
   const runtimes = field(raw, "runtimes");
   return parseBoolLike(field(field(runtimes, "opencode"), "enabled")) === true;

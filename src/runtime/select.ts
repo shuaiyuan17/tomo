@@ -12,9 +12,7 @@ export interface RuntimeChoiceInput {
   opencode: OpencodeRuntimeConfig;
   /** The owner's `dm:` key; undefined when no owner is configured. */
   ownerKey: string | undefined;
-  /** For a `task:` key: the session that started it, and whether its work is scoped to a group.
-   *  Without it a task key is not the owner's key, so it runs on Claude.
-   *  `ownerEquivalent`: the parent is a `groupFullAccess` group, the owner's equal (permissions/group-policy.ts). */
+  /** For a `task:` key; without it a task key runs on Claude. `ownerEquivalent`: the parent is a `groupFullAccess` group. */
   task?: { parentKey: string; groupScope: boolean; ownerEquivalent?: boolean };
 }
 
@@ -24,18 +22,12 @@ export type RuntimeChoice =
   | { runtime: Extract<RuntimeId, "opencode">; model: ModelRef };
 
 /**
- * OpenCode only when all of these hold: the switch is on; `model` is a
- * `provider/model` id the config lists; an owner is configured; and the key
- * is the owner's `dm:` key, a task whose parent is that key or a
- * `groupFullAccess` group's (`ownerEquivalent`) and whose scope is not a
- * group, or, with `runtimes.opencode.groups` on, a group's key.
- * Anything else is Claude (another person's `dm:` key, a group's task). A
- * `provider/model` id that is turned down is not handed to Claude either (it
- * could only fail there): the session runs on the default model and `refused`
- * says why.
- *
- * With the switch off the answer is `{ runtime: "claude", model }` for every
- * input, the model untouched.
+ * OpenCode only when the switch is on, `model` is a listed `provider/model`
+ * id, an owner is configured, and the key is the owner's `dm:` key, a
+ * non-group-scoped task of it or of a `groupFullAccess` group, or (with
+ * `runtimes.opencode.groups`) a group's key. Anything else is Claude; a
+ * turned-down `provider/model` id runs on the default model with `refused`
+ * saying why, since Claude could only fail on it.
  */
 export function chooseRuntime(input: RuntimeChoiceInput): RuntimeChoice {
   const { key, model, opencode, ownerKey, task } = input;

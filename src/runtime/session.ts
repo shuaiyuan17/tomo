@@ -1,14 +1,8 @@
 /**
- * The seam between tomo and an agent runtime: what a live session must give
- * the code that manages it (`agent/live-session-manager.ts`), whatever runs
- * the model behind it.
- *
- * Neither runtime needs to load the other one's SDK.
- *
- * A session has a required core and two optional capability groups
- * (`tasks`, `tooling`). The manager asks for a capability at each call site
- * and writes its own fallback there (no background work, nothing to reload),
- * so a runtime that lacks one is still a complete session.
+ * The seam between Tomo and an agent runtime: what a live session gives the
+ * manager (`agent/live-session-manager.ts`), with neither runtime's SDK
+ * loaded by the other. `tasks` and `tooling` are optional: the manager writes
+ * its own fallback at each call site.
  */
 
 import type { SendOptions, SteerOptions } from "../agent/turn-request.js";
@@ -26,28 +20,16 @@ export function createClaimLock() {
   };
 }
 
-/**
- * Where a turn's input came from, as tomo stamps it (`originForSource` in
- * agent/turn-runner.ts): a person's message, or a turn the harness composed
- * (cron, continuity). The same shape as the two kinds of the Claude SDK's
- * `SDKMessageOrigin` that tomo produces, so the Claude runtime passes it on
- * as it is; the SDK's other kinds are never produced here.
- */
+/** As Tomo stamps it (`originForSource`); the two kinds of the SDK's `SDKMessageOrigin` Tomo produces, so the Claude runtime passes it on as is. */
 export type MessageOrigin = { kind: "human" } | { kind: "unclassified" };
 
-/**
- * Arguments to `RuntimeSession.send()`: LiveSession's own `SendOptions`, with
- * the one SDK-typed field (`origin`) retyped to tomo's `MessageOrigin`.
- */
+/** LiveSession's `SendOptions` with `origin` retyped to Tomo's `MessageOrigin`. */
 export type RuntimeSendOptions = Omit<SendOptions, "origin"> & { origin?: MessageOrigin };
 
 /** Arguments to `RuntimeSession.steer()`; see `RuntimeSendOptions`. */
 export type RuntimeSteerOptions = Omit<SteerOptions, "origin"> & { origin?: MessageOrigin };
 
-/**
- * What replacing a session's tool servers did, by server name. The same shape
- * as the Claude SDK's `McpSetServersResult`.
- */
+/** The shape of the Claude SDK's `McpSetServersResult`. */
 export interface ToolServersUpdate {
   added: string[];
   removed: string[];
@@ -55,11 +37,7 @@ export interface ToolServersUpdate {
   errors: Record<string, string>;
 }
 
-/**
- * Background work a session can keep running after the turn that started it
- * (subagents, shell commands, watchers). A runtime without it leaves `tasks`
- * out: the manager then never waits on, counts or stops background work.
- */
+/** Subagents, shell commands, watchers. Without it the manager never waits on, counts or stops background work. */
 export interface SessionBackgroundTasks {
   /** True while live, non-ambient background tasks are running. */
   hasActiveBackgroundTasks(): boolean;
@@ -83,21 +61,13 @@ export interface SessionBackgroundTasks {
   getTaskOutput(taskId: string): Promise<{ output: string; size: number } | undefined>;
 }
 
-/**
- * Tool servers (MCP) and skills a session can report on and change while it
- * is live. A runtime without it leaves `tooling` out: the manager then skips
- * the pre-turn checks and reports "unknown" to whoever asks.
- */
+/** Live MCP and skills control. Without it the manager skips the pre-turn checks and reports "unknown". */
 export interface SessionTooling {
   /** The runtime's own report of the session's MCP connections (bounded); null when unknown. */
   readMcpStatus(): Promise<McpConnection[] | null>;
   /** Reconnect one MCP server of this session. Rejects when the runtime refuses or the reconnect fails. */
   reconnectMcpServer(serverName: string): Promise<void>;
-  /**
-   * Replace the session's complete dynamic MCP set; null when the runtime
-   * cannot update a live session. The configs are the runtime's own (the
-   * Claude SDK's `McpServerConfig` today), so they are `unknown` here.
-   */
+  /** Replace the whole dynamic MCP set; null when the runtime cannot update a live session. Configs are the runtime's own. */
   setMcpServers(servers: Record<string, unknown>): Promise<ToolServersUpdate | null>;
   /** The skills this session has loaded (bounded); null when it does not answer or is closed. */
   readSkills(timeoutMs?: number): Promise<SkillList | null>;
@@ -109,19 +79,15 @@ export interface SessionTooling {
 export interface ShellCall { command: string; startedAt: number }
 
 /**
- * One long-lived conversation with a runtime, as the manager holds it.
- *
- * Two different stops (src/agent/AGENTS.md): `stop()` ends the turn and keeps
- * the session; `interrupt(err)` fails the turn with `err` and closes the
- * session; `close()` retires the session without naming a reason.
+ * `stop()` ends the turn and keeps the session; `interrupt(err)` fails the
+ * turn with `err` and closes the session; `close()` retires it with no reason.
  */
 export interface RuntimeSession {
   /** Run one turn on `options.text`; resolves with its joined reply text. Rejects "Session is closed" on a dead session. */
   send(options: RuntimeSendOptions): Promise<string>;
   /**
-   * Inject a message into the turn in flight (plain `send()` when none is).
-   * Resolves STEER_MERGED when it merged into that turn, or with its own
-   * follow-up turn's reply; rejects SteerDeclinedError when it may not join.
+   * Into the turn in flight (plain `send()` when none is). STEER_MERGED when it
+   * merged, or its own follow-up turn's reply; SteerDeclinedError when it may not join.
    */
   steer(options: RuntimeSteerOptions): Promise<string>;
   /** The owner's Stop: the running turn ends at its next checkpoint as a clean result; the session and its background tasks stay. False when nothing is running. */
@@ -165,10 +131,8 @@ export interface RuntimeSession {
 }
 
 /**
- * A runtime the manager can open sessions on. `open()` is synchronous: the
- * manager re-checks shutdown, holds and the key's generation right after it,
- * with no yield in between, and only then publishes the session. `Request`
- * is the runtime's own (Claude-shaped for the Claude runtime).
+ * `open()` is synchronous: the manager re-checks shutdown, holds and the
+ * key's generation right after it with no yield, then publishes the session.
  */
 export interface AgentRuntime<Request> {
   readonly name: string;

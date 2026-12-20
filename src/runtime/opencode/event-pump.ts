@@ -1,30 +1,16 @@
 /**
- * One reader of the host's event stream, for every session on it.
+ * The one reader of the host's event stream, for every session on it. The
+ * stream has no session filter or replay, and the host drops a reader 4,096
+ * events behind, so the loop never waits: each event goes into its session's
+ * queue, and a slow session holds up nobody. Past a queue's limit (far above a
+ * turn) the backlog is dropped and the session told `lost`. When the stream
+ * ends or fails every open queue is told `lost` and the pump resubscribes with
+ * a growing pause. A queue opens only while attached, so no prompt is sent
+ * into a stream nobody reads.
  *
- * The stream has no session filter and no replay, and the host ends it for a
- * reader that falls 4,096 events behind. So exactly one loop reads it, and it
- * never waits for anybody: each event goes straight into the queue of the
- * session it names, which grows as far as that session's consumer lags. A
- * session that is slow to deliver a reply holds up nobody else, and cannot
- * make the host drop the stream. A queue has a limit all the same, far above
- * what a turn produces: past it the backlog is dropped and the session is
- * told `lost`, never left with a silent gap.
- *
- * When the stream ends or fails, events were lost and cannot be asked for
- * again. Every open queue is told (`lost`; not a second time while one is
- * still unread at its tail), in order with its events, and the pump
- * subscribes again after a pause that grows while the stream keeps failing or
- * ending early. What a
- * session does about it is the session's: one with a turn in flight fails
- * that turn, one without has nothing to fail. A queue can only be opened
- * while the pump is attached, so a prompt is never sent into a stream nobody
- * reads.
- *
- * It also answers the one question nobody else will. A session's tools are
- * permitted by Tomo's plugin, call by call (plugin.ts, "No gate, no tool");
- * where the plugin is not in place OpenCode asks instead, and waits. The pump
- * rejects every such question, which fails the tool call and ends the turn,
- * and tells the session `unguarded`.
+ * It also rejects every permission question OpenCode asks (asked only where
+ * the plugin is not in place, "No gate, no tool") and tells the session
+ * `unguarded`.
  */
 import { log } from "../../logger.js";
 import type { OpencodeHost, RawEvent } from "./host.js";
@@ -33,11 +19,7 @@ export type PumpItem =
   | { kind: "event"; event: RawEvent }
   /** The stream was lost before this point, or the queue overflowed: events of this session may be missing. */
   | { kind: "lost"; error: Error }
-  /**
-   * OpenCode asked for a permission in this session, so Tomo's plugin is not
-   * in place where it runs. The question was rejected (the tool did not run
-   * and the turn ends). The session must not prompt again as it is.
-   */
+  /** A permission was asked, so the plugin is not in place; it was rejected. The session must not prompt again as it is. */
   | { kind: "unguarded"; action: string };
 
 /** One session's events, in order. Iterate it from one place; `close()` ends the iteration and drops what was not read yet. */
@@ -77,9 +59,7 @@ class Queue implements SessionEvents {
 
   push(item: PumpItem): void {
     if (this.closed) return;
-    // A `lost` right behind one still unread says nothing new. One the reader
-    // has already taken does not count: a loss after it may cut a turn
-    // started since, and the reader must hear of it.
+    // A `lost` already taken by the reader does not count: a later loss may cut a turn started since.
     if (item.kind === "lost" && this.items.at(-1)?.kind === "lost") return;
     const waiter = this.waiter;
     if (waiter) {
@@ -144,11 +124,7 @@ export class EventPump {
     this.running ??= this.run();
   }
 
-  /**
-   * Resolves once the pump is attached to the stream (the host's
-   * `server.connected` was read). Rejects once the pump is stopped, so nobody
-   * waits for a stream that will not come back.
-   */
+  /** Rejects once the pump is stopped, so nobody waits for a stream that will not come back. */
   whenAttached(): Promise<void> {
     if (this.abort.signal.aborted) return Promise.reject(new Error(PUMP_STOPPED));
     if (this.attached) return Promise.resolve();
@@ -156,11 +132,9 @@ export class EventPump {
   }
 
   /**
-   * Open the queue of one session. One queue per session: opening again
-   * closes the earlier one. Throws while the pump is not attached (not
-   * started, between two subscriptions, stopped): the stream does not replay,
-   * so a turn prompted then would lose its events, its end among them. Wait
-   * for `whenAttached()` first.
+   * One queue per session: opening again closes the earlier one. Throws while
+   * not attached: the stream does not replay, so a turn prompted then would
+   * lose its events. Wait for `whenAttached()` first.
    */
   open(sessionID: string): SessionEvents {
     if (this.abort.signal.aborted) throw new Error(PUMP_STOPPED);
@@ -242,18 +216,11 @@ export class EventPump {
   }
 
   /*
-   * Who may try to reject a waiting question, and how often:
-   * - the stream, once each time the host announces the question;
-   * - the look after a reattach, once for every question that is waiting;
-   * - a look after a failed try (timed), only for a question that has a count
-   *   in `retried` and whose count is not above REJECT_RETRIES.
-   * A failed try of a question with a count always raises it, so between two
-   * reattaches a question gets at most REJECT_RETRIES timed tries, whoever's
-   * pause set the look off. A question gets a count on its first failure,
-   * unless the table is full: then it has none, sets no pause, and waits for
-   * the next reattach. A count goes away only when the question is answered,
-   * or when a list asked for after its failure no longer has it. A question
-   * that waits is never run: a try less only leaves it waiting longer.
+   * Rejection tries: the stream's announcement and each reattach's look try
+   * once; timed retries only for a question with a count in `retried`, at most
+   * REJECT_RETRIES between reattaches. When the table is full a question gets
+   * no count and waits for the next reattach. A waiting question never runs,
+   * so a missed try only leaves it waiting longer.
    */
 
   /** A permission question: reject it, whoever's session it is, and tell the session if it is listening. */
@@ -313,11 +280,7 @@ export class EventPump {
   }
 }
 
-/**
- * `read`, or STOPPED when the signal aborts first. The listener is taken off
- * when the read settles: racing every read against one long-lived promise
- * would keep a reaction per event for as long as the pump runs.
- */
+/** The listener comes off when the read settles: one long-lived promise raced against every read would keep a reaction per event. */
 function untilAborted<T>(read: Promise<T>, signal: AbortSignal): Promise<T | typeof STOPPED> {
   if (signal.aborted) {
     read.catch(() => {});

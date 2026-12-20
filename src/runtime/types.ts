@@ -1,19 +1,13 @@
 /**
- * What Tomo asks of an agent runtime, in shapes of its own: no import of a
- * runtime's SDK here, so the modules that only describe Tomo (its tools) do
- * not depend on which runtime runs them. A
- * runtime's adapter converts at its edge (for Claude: `mcp/claude-server.ts`).
+ * What Tomo asks of an agent runtime, in its own shapes and with no runtime
+ * SDK import; each adapter converts at its edge (Claude: `mcp/claude-server.ts`).
  */
 import type { z } from "zod";
 
 /** A tool's arguments as a zod raw shape: one zod type per argument name. */
 export type RuntimeToolShape = z.ZodRawShape;
 
-/**
- * The arguments a handler receives: each field's parsed (output) type, so a
- * defaulted argument is always present. A field whose type is not known (the
- * wide `RuntimeToolShape`) is `unknown`.
- */
+/** Each field's parsed (output) type, so a defaulted argument is always present; `unknown` for the wide shape. */
 export type RuntimeToolArgs<Shape extends RuntimeToolShape> = {
   [K in keyof Shape]: Shape[K] extends { _output: infer O } ? O : unknown;
 } & {};
@@ -23,11 +17,7 @@ export type RuntimeToolContent =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string };
 
-/**
- * What a handler resolves to: the MCP `CallToolResult` shape, cut down to what
- * Tomo's tools use. A type alias, not an interface, so it stays assignable to
- * the MCP type (which is open to further keys).
- */
+/** MCP's `CallToolResult`, cut down; a type alias so it stays assignable to the open MCP type. */
 export type RuntimeToolResult = {
   content: RuntimeToolContent[];
   /** The call failed; the content says why. */
@@ -44,12 +34,9 @@ export type RuntimeToolAnnotations = {
 };
 
 /**
- * One tool Tomo offers the model. Built with `defineTool` (`mcp/define-tool.ts`).
- * `RuntimeTool` with no argument is a tool of some shape, what a list of tools
- * holds. `handler` is a method so that its arguments compare bivariantly: as
- * a function property it would make the type invariant in `Shape`, and no tool
- * would fit a list. A runtime parses a call's arguments with the tool's own
- * `inputSchema` before it calls the handler.
+ * One tool Tomo offers the model, built with `defineTool`. `handler` is a
+ * method so its arguments compare bivariantly: as a function property no tool
+ * would fit a list. A runtime parses arguments with `inputSchema` first.
  */
 export type RuntimeTool<Shape extends RuntimeToolShape = RuntimeToolShape> = {
   name: string;

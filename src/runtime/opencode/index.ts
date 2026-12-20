@@ -1,10 +1,7 @@
 /**
- * The OpenCode runtime's door: code outside this folder imports from here
- * (and from install.ts, which only puts the runtime on disk and loads
- * nothing). eslint.config.js holds that.
- *
- * Importing this file does not load OpenCode: that happens in `loadOpencode`,
- * which whoever turns the runtime on calls once, at daemon start.
+ * The OpenCode runtime's door for code outside this folder (with install.ts;
+ * eslint.config.js holds it). Importing it does not load OpenCode:
+ * `loadOpencode` does, once, at daemon start.
  */
 export { loadOpencode, opencodeGlobalDirs, type LoadOpencodeOptions, type OpencodeModule } from "./load.js";
 export {

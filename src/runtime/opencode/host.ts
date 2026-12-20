@@ -1,11 +1,8 @@
 /**
- * The embedded OpenCode host, as Tomo uses it: a narrow interface written by
- * hand (the generated client is some 300 calls and still moving), and the
- * options a host is created with so that it reads and runs nothing but what
- * Tomo gives it.
- *
- * Every name here was read from `@opencode/sdk` 2.5.1's declarations and is
- * held by tests/opencode-plugin-contract.test.ts against the real package.
+ * The embedded OpenCode host as Tomo uses it: a hand-written narrow interface
+ * (the generated client is some 300 calls and still moving) and creation
+ * options under which it reads and runs only what Tomo gives it. Names are
+ * `@opencode/sdk` 2.5.1's, held by tests/opencode-plugin-contract.test.ts.
  */
 import { mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -34,11 +31,7 @@ export interface SessionInfo {
 /** The name of the error `sessions.get` rejects with for an id the database does not hold. */
 export const SESSION_NOT_FOUND = "SessionNotFoundError";
 
-/**
- * A file sent with a prompt. Tomo only ever sends bytes it already holds: a
- * `data:` URI with `source: inline`. Never a `uri` source or a `file:` URI:
- * the host reads those itself, with no permission check.
- */
+/** Only inline `data:` bytes Tomo holds: the host reads a `uri` or `file:` source itself, with no permission check. */
 export interface PromptFile {
   uri: `data:${string}`;
   source: { type: "inline" };
@@ -61,11 +54,7 @@ export interface OpencodeHost {
       model?: { providerID: string; id: string; variant?: string };
       permissions?: PermissionRule[];
     }): Promise<{ id: string }>;
-    /**
-     * Rejects when the database does not know the id, with an error named
-     * `SESSION_NOT_FOUND`. It does not check the session's directory: whoever
-     * resumes one compares `location.directory` with the workspace.
-     */
+    /** Rejects with `SESSION_NOT_FOUND` for an unknown id. Does not check the directory: the resumer compares `location.directory`. */
     get(input: { sessionID: string }): Promise<SessionInfo>;
     /** Replaces the session's rule list (a resumed session keeps the list it was created with until this is called). */
     update(input: { sessionID: string; permissions: PermissionRule[] }): Promise<unknown>;
@@ -74,23 +63,11 @@ export interface OpencodeHost {
     prompt(input: { sessionID: string; text: string; files?: PromptFile[] }): Promise<unknown>;
     /** Ends the execution in flight, and with it the command a `shell` call is running. */
     interrupt(input: { sessionID: string }): Promise<unknown>;
-    /**
-     * The environment the session's shell commands start from, in place of
-     * this process's own. Held in the host's memory only: it is gone after a
-     * restart, and a session without one gets the whole `process.env`.
-     */
+    /** In memory only: gone after a restart, and a session without one gets all of `process.env`. */
     environment(input: { sessionID: string; variables: Record<string, string> }): Promise<unknown>;
-    /**
-     * The conversation's stored messages since OpenCode's last compaction
-     * (with its own compaction off, all of them), oldest first: what each
-     * model call is built from. Tomo reads their creation times.
-     */
+    /** The stored messages since OpenCode's last compaction (all of them, with it off), oldest first. */
     context(input: { sessionID: string }): Promise<Array<{ id?: unknown; type?: unknown; time?: { created?: unknown } }>>;
-    /**
-     * One model call on the session's model outside its conversation: nothing
-     * is stored. The plugin's `generate` hook sets its system prompt and tools
-     * (plugin.ts); the conversation's own messages are not sent.
-     */
+    /** One model call outside the conversation, storing nothing; the plugin's `generate` hook sets its prompt and tools. */
     generate(input: { sessionID: string; prompt: string }): Promise<{ text: string; tokens?: unknown; cost?: unknown }>;
     /** Delete a conversation from the database. */
     remove(input: { sessionID: string }): Promise<unknown>;
@@ -130,24 +107,15 @@ export const OPENCODE_AGENT = "tomo";
 const DENY_ALL: PermissionRule = { action: "*", resource: "*", effect: "deny" };
 
 /**
- * The rule list a session is created with: everything denied, then the named
- * actions put at `ask`. Never "allow all, deny a few": when only Code Mode's
- * `execute` is denied, the tools behind it become direct tools. And never
- * `allow` at all: an `ask` is offered to the model like an `allow`, but runs
- * only once something answers it, and the one thing that does is Tomo's
- * plugin, for a call its gate approved (plugin.ts, "No gate, no tool").
- * With the plugin not there, the call waits and does not run.
+ * Everything denied, then the named actions at `ask`. Never "allow all, deny a
+ * few" (denying only Code Mode's `execute` makes its tools direct), and never
+ * `allow`: an `ask` runs only once Tomo's plugin answers it ("No gate, no tool").
  */
 export function sessionPermissions(grantableActions: readonly string[]): PermissionRule[] {
   return [DENY_ALL, ...grantableActions.map((action): PermissionRule => ({ action, resource: "*", effect: "ask" }))];
 }
 
-/**
- * The instruction file names OpenCode loads from the directories around a
- * file it has read. `AGENTS.md` alone because the host is created with
- * `instructions.claude: false`; with it on, `CLAUDE.md` is second. plugin.ts
- * puts each such file to the gates before the read.
- */
+/** `AGENTS.md` alone because the host has `instructions.claude: false`. */
 export const INSTRUCTION_FILES = ["AGENTS.md"] as const;
 
 interface OpencodeHostLogEntry {
@@ -160,17 +128,12 @@ export interface CreateHostOptions {
   /** Tomo's folder for this host: the session database, OpenCode's config folder, its pty folder. */
   stateDir: string;
   /**
-   * The one directory sessions run in. OpenCode sets plugins up per
-   * directory, so a host that served any directory asked of it would have
-   * places where Tomo's plugin was never looked at: every call that names a
-   * directory is refused for another one.
+   * OpenCode sets plugins up per directory, so a host serving any directory
+   * would have places Tomo's plugin never looked at: every call naming
+   * another directory is refused.
    */
   workspaceDir: string;
-  /**
-   * Tomo's plugin (plugin.ts). The only one: no other is configured or
-   * discovered. Its `setup` is handed to OpenCode, which calls it with its
-   * plugin context; nothing here calls it, so its parameter is `never`.
-   */
+  /** The only plugin. OpenCode calls `setup` with its own context; nothing here does, hence `never`. */
   plugin: { id: string; setup: (context: never) => unknown };
   /** OpenCode's own log lines, `warn` and above. */
   log: (entry: OpencodeHostLogEntry) => void;
@@ -200,16 +163,11 @@ export function hostConfig(options: Pick<CreateHostOptions, "providers">): strin
 }
 
 /**
- * The options for `OpenCode.create`. What each isolating one is for:
- * - `database.path`: sessions and sign-ins live in Tomo's state dir (the default is in memory);
- * - `config.directory`: OpenCode's config folder is an empty one of Tomo's; `project: false`
- *   and `claude: false` keep `opencode.json`, `.opencode/` and `.claude/` of the working
- *   directory and its parents out; `content` is the whole config;
- * - `instructions.claude: false`: no `~/.claude/CLAUDE.md`, and no `CLAUDE.md` among the
- *   instruction files loaded around a file that was read (`INSTRUCTION_FILES`);
- * - `fs.filewatcher: false`, `events.persist: false`, `pty.root`: no watcher on the
- *   workspace, no event log on disk, and the pty folder under the state dir.
- * The XDG folders are not options: load.ts sets them around the import.
+ * The isolating options: sessions and sign-ins in Tomo's state dir; an empty
+ * config folder of Tomo's, with `project: false` and `claude: false` keeping
+ * the workspace's `opencode.json`, `.opencode/` and `.claude/` out; no
+ * `CLAUDE.md` anywhere; no file watcher, no event log on disk, the pty folder
+ * under the state dir. load.ts sets the XDG folders around the import.
  */
 export function hostCreateOptions(options: CreateHostOptions): Record<string, unknown> {
   const { stateDir } = options;
@@ -226,11 +184,7 @@ export function hostCreateOptions(options: CreateHostOptions): Record<string, un
   };
 }
 
-/**
- * Create the host in `stateDir`. Throws when the module gives something that
- * lacks one of `OPENCODE_HOST_CALLS`. What comes back is those calls and no
- * others, with `options.workspaceDir` the only directory they accept.
- */
+/** Throws when the module lacks one of `OPENCODE_HOST_CALLS`; the result has only those calls, accepting only `options.workspaceDir`. */
 export async function createHost(mod: OpencodeModule, options: CreateHostOptions): Promise<OpencodeHost> {
   // 0700: the database beside the config folder holds the sign-in.
   for (const dir of [options.stateDir, join(options.stateDir, "config")]) mkdirSync(dir, { recursive: true, mode: 0o700 });

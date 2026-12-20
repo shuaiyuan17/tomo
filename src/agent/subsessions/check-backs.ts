@@ -1,9 +1,7 @@
 /**
- * A task's waits on something external: the cron check-backs it schedules
- * for itself and its own background work. A fire becomes input (held, when
- * the task waits for the owner), and a wait whose check-back or background
- * work is gone is ended, so no task waits forever. Its own state is the timer
- * that looks again once the cron store can be read.
+ * A task's external waits (its cron check-backs and background work): a fire
+ * becomes input (held while it waits for the owner), and a wait whose cause is
+ * gone ends. State: the timer that rechecks once the cron store is readable.
  */
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
@@ -94,13 +92,9 @@ export class CheckBacks {
   }
 
   /**
-   * A check-back that fires while the task waits for the owner. Only the
-   * owner wakes it, so the check-back gets no turn of its own; it is kept as
-   * input, held for the owner's wake (recovery must not take it for a turn
-   * cut short), and the next turn sees it. It is handled, not failed: the
-   * cron scheduler would read a refusal as an error, retry a one-shot and
-   * then disable it. A recurring job firing again while the same check-back
-   * still waits adds nothing.
+   * A check-back firing while the task waits for the owner: kept as held input
+   * for the owner's wake, and reported handled (a refusal would make cron
+   * retry and disable a one-shot). A repeat while one waits adds nothing.
    */
   private deferCheckBack(record: SubsessionRecord, prompt: string, depth = 0): boolean {
     const text = `${formatTomoEvent("subsession-continue", "This check-back fired while you were waiting for the owner. Look at it now, with what the owner sent; act on it only if it still matters.", { name: record.id })}\n\n${prompt}`;
@@ -131,13 +125,10 @@ export class CheckBacks {
   }
 
   /**
-   * A task waiting on its check-back whose job is gone (the cron store is
-   * not fsynced, was unreadable when the task parked, or the job was disabled
-   * or removed while Tomo ran) would wait forever: let it run again and
-   * schedule a new one itself. Runs after restart recovery and every
-   * EXTERNAL_WAIT_CHECK_MS while dispatch is open. A store that still cannot
-   * be read is looked at again shortly, in this process. Never schedules:
-   * the caller does, once it is safe to.
+   * A task waiting on a check-back whose job is gone would wait forever: let
+   * it run and schedule anew. Runs after recovery and every
+   * EXTERNAL_WAIT_CHECK_MS; an unreadable store is retried shortly. Never
+   * schedules (the caller does).
    */
   checkExternalWaits(when: string): void {
     let unknown = false;

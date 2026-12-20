@@ -177,7 +177,10 @@ describe("interrupted subagents across a restart", () => {
     const second = await boot();
     await haveSession(second.channel, "704");
     expect(notices()).toEqual([]);
-    expect(existsSync(ledgerPath())).toBe(true);
+    // Moved aside unchanged, not written over.
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const asides = readdirSync(join(mockConfig.tomoHome, "data")).filter((f) => f.startsWith("running-agents.json.corrupt-"));
+    expect(asides.map((f) => readFileSync(join(mockConfig.tomoHome, "data", f), "utf8"))).toEqual(["\u0000garbage"]);
     await second.agent.stop();
   });
 });

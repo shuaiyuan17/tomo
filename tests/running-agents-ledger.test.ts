@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { formatInterruptedAgentsNotice, MAX_AUTO_RESUMES, resumeGate, resumeGateHooks, RunningAgentsLedger, type RunningTaskRecord } from "../src/agent/running-agents-ledger.js";
 import { buildHooksOption } from "../src/agent/sdk-options.js";
 import { WatchBus } from "../src/watch/bus.js";
@@ -109,19 +109,39 @@ describe("running-agents ledger", () => {
     expect(JSON.parse(readFileSync(path, "utf8")).running[0].lastActivityAt).toBe(clock);
   });
 
-  it("a corrupt or unreadable file does not throw; it warns and starts empty", () => {
+  it("a corrupt file does not throw: it is moved aside unchanged, and the ledger starts empty", () => {
     open().observe("dm:owner", [agent("a1")]);
     writeFileSync(path, "{not json");
     const warn = vi.fn();
     const ledger = open(warn);
     expect(ledger.pendingBySession().size).toBe(0);
     expect(warn).toHaveBeenCalledOnce();
+    const asides = readdirSync(dirname(path)).filter((f) => f.startsWith("running-agents.json.corrupt-"));
+    expect(asides).toHaveLength(1);
+    expect(readFileSync(join(dirname(path), asides[0]), "utf8")).toBe("{not json");
     ledger.observe("dm:owner", [agent("a2")]);
     expect(onDisk().running.map((r) => r.taskId)).toEqual(["a2"]);
     // Well-formed JSON of the wrong shape: skipped, not fatal.
     rmSync(path); const w2 = vi.fn();
     writeFileSync(path, JSON.stringify({ version: 1, running: [{ bogus: true }], interrupted: "x" }));
     expect(open(w2).pendingBySession().size).toBe(0);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("a file it may not read, in a folder it may not change, is never written over", () => {
+    open().observe("dm:owner", [agent("a1")]);
+    const before = readFileSync(path, "utf8");
+    chmodSync(path, 0o000);
+    chmodSync(dirname(path), 0o555);
+    try {
+      const warn = vi.fn();
+      const ledger = open(warn);
+      expect(warn).toHaveBeenCalledOnce();
+      ledger.observe("dm:owner", [agent("a2")]);
+    } finally {
+      chmodSync(dirname(path), 0o755);
+      chmodSync(path, 0o600);
+    }
+    expect(readFileSync(path, "utf8")).toBe(before);
   });
 
   describe("auto-resume", () => {

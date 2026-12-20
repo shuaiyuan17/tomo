@@ -29,9 +29,9 @@
 const FUNCTION_CHARS = new Set("的了是在和吗呢吧啊么");
 
 /** A message must reach this score to be kept. */
-export const RECALL_MIN_SCORE = 0.5;
+const RECALL_MIN_SCORE = 0.5;
 /** Added when the whole query appears verbatim in the message. */
-export const PHRASE_BONUS = 0.5;
+const PHRASE_BONUS = 0.5;
 /** A query with at least this many tokens needs `MIN_HITS_LONG_QUERY` hits. */
 const LONG_QUERY_TOKENS = 3;
 const MIN_HITS_LONG_QUERY = 2;
@@ -57,7 +57,7 @@ const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u;
 /** One run of spaceless-script characters, or one run of other word characters. */
 const SEGMENT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}\p{M}])+/gu;
 
-export type RecallTokenKind =
+type RecallTokenKind =
   /** A word: matched whole, never inside a longer word. */
   | "word"
   /** A two-character piece (or a lone character) of a spaceless script: matched as a substring. */
@@ -220,7 +220,7 @@ interface Candidate<T> {
   phraseMask: number;
 }
 
-export interface RecallScoredHit<T> {
+interface RecallScoredHit<T> {
   item: T;
   /** 0..1 for the share of the query matched, up to 1.5 with the verbatim bonus. */
   score: number;

@@ -16,6 +16,12 @@
     // Vendored shadcn components: kept as generated, used or not.
     "web/src/components/ui/**"
   ],
+  "ignoreIssues": {
+    // Three names for one duration, each read where its meaning applies.
+    "src/web/usage.ts": ["duplicates"],
+    // configLockPath is read through a vi.mock importOriginal factory, which knip cannot follow.
+    "src/config-file.ts": ["exports"]
+  },
   // pino loads it by name as a transport target; daemon.ts resolves its bin.
   "ignoreDependencies": ["pino-pretty"],
   // macOS's image tool, run by src/channels/heic.ts.

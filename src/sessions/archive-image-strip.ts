@@ -171,7 +171,7 @@ export interface FileStripOptions {
 }
 
 /** The original changed while we were copying it; the copy is discarded. */
-export class ArchiveChangedError extends Error {
+class ArchiveChangedError extends Error {
   constructor(path: string) {
     super(`archive changed while it was being stripped: ${path}`);
     this.name = "ArchiveChangedError";

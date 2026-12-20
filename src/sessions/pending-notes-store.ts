@@ -17,7 +17,7 @@ const LEGACY_MARKER_FILENAME = "_pending_notes.quarantined.json";
  * again. Cleared once the file is renamed, so a later file (after a rollback)
  * is always imported, whatever its bytes.
  */
-export const IMPORT_PENDING_KEY = "legacy_pending_notes_import_pending";
+const IMPORT_PENDING_KEY = "legacy_pending_notes_import_pending";
 /**
  * `meta` row set by `tomo db export pending-notes`: from then on the exported
  * file is the truth. The next start imports it if it is there (a rollback
@@ -414,7 +414,7 @@ function writeNotes(db: TomoDb, key: string, notes: string[]): void {
   });
 }
 
-export function readAllNotes(db: TomoDb): Record<string, string[]> {
+function readAllNotes(db: TomoDb): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const row of db.all<{ session_key: string; note: string }>("SELECT session_key, note FROM pending_notes ORDER BY session_key, position")) {
     (out[row.session_key] ??= []).push(row.note);

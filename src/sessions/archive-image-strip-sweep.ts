@@ -8,10 +8,10 @@ import {
 } from "./archive-image-strip.js";
 
 /** First run this long after start, so it never competes with boot. */
-export const ARCHIVE_IMAGE_STRIP_FIRST_DELAY_MS = 10 * 60 * 1000;
-export const ARCHIVE_IMAGE_STRIP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const ARCHIVE_IMAGE_STRIP_FIRST_DELAY_MS = 10 * 60 * 1000;
+const ARCHIVE_IMAGE_STRIP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** A deferred run is tried again this much later (not a whole day later). */
-export const ARCHIVE_IMAGE_STRIP_DEFER_RETRY_MS = 60 * 60 * 1000;
+const ARCHIVE_IMAGE_STRIP_DEFER_RETRY_MS = 60 * 60 * 1000;
 
 export interface ArchiveImageStripSweepOptions {
   registry: RegistryReader;

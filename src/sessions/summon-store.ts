@@ -16,7 +16,7 @@ interface SummonFile {
   summons: Record<string, SummonEntry>;
 }
 
-export const DEFAULT_SUMMON_EXPIRY_MS = 60 * 60 * 1000;
+const DEFAULT_SUMMON_EXPIRY_MS = 60 * 60 * 1000;
 
 /** A key's activity touch is persisted at most this often. Every message
  *  updates lastActivityAt in memory; expiry is hour-grained, so a disk write

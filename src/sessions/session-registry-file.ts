@@ -81,7 +81,7 @@ function isRestorableEntry(e: unknown): boolean {
 }
 
 /** An entry with something to lose: a session id, linked or parked. */
-export function holdsLink(e: SessionEntry): boolean {
+function holdsLink(e: SessionEntry): boolean {
   return !!e.sdkSessionId || hasParkedLinks(e);
 }
 

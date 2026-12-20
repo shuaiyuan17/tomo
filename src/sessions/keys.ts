@@ -16,7 +16,7 @@ export function isDmSessionKey(key: string): boolean {
  * never in the key. A task key is neither a DM nor a channel conversation: it
  * has no chat of its own, so no reply target can be derived from it.
  */
-export const TASK_SESSION_KEY_PREFIX = "task:";
+const TASK_SESSION_KEY_PREFIX = "task:";
 
 export function isTaskSessionKey(key: string): boolean {
   return key.startsWith(TASK_SESSION_KEY_PREFIX);

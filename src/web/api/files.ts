@@ -2,7 +2,7 @@ import { pipeline } from "node:stream/promises";
 import { discardUpload, peekUpload, receiveUpload, UploadError } from "../uploads.js";
 import { WebError } from "../protocol.js";
 import { shelfPdfCsp } from "./shelf.js";
-import { body, contentDisposition, json, required, type RequestContext } from "./route.js";
+import { body, capture, contentDisposition, json, required, type RequestContext } from "./route.js";
 
 /** 64 KB/s: 2 GB may take about nine hours (under UPLOAD_TTL_MS, so what was attached beside it is still there). */
 export const UPLOAD_MIN_BYTES_PER_MS = 64;
@@ -10,7 +10,8 @@ export const UPLOAD_MIN_BYTES_PER_MS = 64;
 const REFUSED_UPLOAD_GRACE_MS = 2_000;
 
 /** A picture in a chat: a same-origin image fetch (the front door's Fetch Metadata check), not the API header. */
-export async function media({ deps, res, url, params: [sessionId] }: RequestContext): Promise<void> {
+export async function media({ deps, res, url, params }: RequestContext): Promise<void> {
+  const sessionId = capture(params, 0);
   const path = url.searchParams.get("path") ?? "";
   if (!path || path.length > 1024) throw new WebError(400, "invalid_media");
   const file = await deps.data.mediaFile(sessionId, path);
@@ -23,7 +24,8 @@ export async function media({ deps, res, url, params: [sessionId] }: RequestCont
  * ordinary API read (cookie + x-tomo-request), fetched by the page and shown
  * by it. As served, only ever a download.
  */
-export async function inboundFile({ server: { load }, deps, res, url, params: [sessionId] }: RequestContext): Promise<void> {
+export async function inboundFile({ server: { load }, deps, res, url, params }: RequestContext): Promise<void> {
+  const sessionId = capture(params, 0);
   const path = url.searchParams.get("path") ?? "";
   if (!path || path.length > 1024) throw new WebError(400, "invalid_file");
   if (load.downloading >= 8) throw new WebError(429, "request_limit");
@@ -42,7 +44,8 @@ export async function inboundFile({ server: { load }, deps, res, url, params: [s
  * (with the API header) only asks whether there is one to frame: 204 or the
  * 404, never the bytes.
  */
-export async function sessionPdf({ server: { load }, deps, res, url, origin, frame, params: [sessionId] }: RequestContext): Promise<void> {
+export async function sessionPdf({ server: { load }, deps, res, url, origin, frame, params }: RequestContext): Promise<void> {
+  const sessionId = capture(params, 0);
   const path = url.searchParams.get("path");
   const sentId = url.searchParams.get("sent");
   const headers = (name: string, length: number) => ({ "content-type": "application/pdf", "content-length": length, "cache-control": "no-store", "x-content-type-options": "nosniff",
@@ -65,7 +68,9 @@ export async function sessionPdf({ server: { load }, deps, res, url, origin, fra
 }
 
 /** What the agent sent: a picture, or a file that is only ever a download (opaque bytes, never rendered, sandboxed should a browser open it anyway). */
-export function outgoing({ deps, res, params: [sessionId, sentId] }: RequestContext): void {
+export function outgoing({ deps, res, params }: RequestContext): void {
+  const sessionId = capture(params, 0);
+  const sentId = capture(params, 1);
   const file = deps.data.outgoingFile(sessionId, sentId);
   res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
     ...(file.name !== undefined ? { "content-disposition": `attachment; filename="${file.name}"`, "content-security-policy": "sandbox; default-src 'none'" } : {}) });
@@ -73,7 +78,8 @@ export function outgoing({ deps, res, params: [sessionId, sentId] }: RequestCont
 }
 
 /** A staged upload, for a page restoring its tray after a reload. */
-export function stagedUpload({ deps, res, params: [uploadId] }: RequestContext): void {
+export function stagedUpload({ deps, res, params }: RequestContext): void {
+  const uploadId = capture(params, 0);
   const upload = deps.uploadsDir ? peekUpload(deps.uploadsDir, uploadId) : undefined;
   if (!upload) throw new WebError(404, "upload_missing");
   if (upload.kind === "claimed" || upload.kind === "unsettled") throw new WebError(409, `upload_${upload.kind}`);
@@ -114,7 +120,8 @@ export async function upload({ server, deps, req, res, url, requireOwner, curren
 }
 
 /** Give a staged upload back. Its body is never looked at, nor the epoch: an upload belongs to no epoch. */
-export async function discardStagedUpload({ deps, req, res, params: [uploadId], requireOwner }: RequestContext): Promise<void> {
+export async function discardStagedUpload({ deps, req, res, params, requireOwner }: RequestContext): Promise<void> {
+  const uploadId = capture(params, 0);
   await body(req).catch(() => undefined);
   requireOwner();
   discardUpload(required(deps.uploadsDir), uploadId);

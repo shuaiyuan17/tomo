@@ -4,7 +4,7 @@ import { mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpReconnectSchem
 import { mcpView } from "../config-view.js";
 import { SERVER_NAME_RE } from "../../mcp/names.js";
 import type { McpConfigEdit } from "../../mcp/config-edit.js";
-import { body, json, required, type RequestContext } from "./route.js";
+import { body, capture, json, required, type RequestContext } from "./route.js";
 
 const sameRev = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -49,7 +49,8 @@ export async function addMcpServers({ req, res, rpc }: RequestContext, epoch: st
 }
 
 /** Turn an mcpServers entry on or off (PATCH), or remove it (DELETE). */
-export async function editMcpServer({ server: { mcpRev }, deps, req, res, params: [encoded], rpc }: RequestContext, epoch: string): Promise<void> {
+export async function editMcpServer({ server: { mcpRev }, deps, req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
+  const encoded = capture(params, 0);
   const raw = await body(req);
   let name: string;
   try { name = decodeURIComponent(encoded); } catch { throw new WebError(400, "invalid_mcp_edit"); }

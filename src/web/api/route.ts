@@ -114,6 +114,13 @@ export function required<T>(value: T | undefined): T {
   return value;
 }
 
+/** What the route's pattern captured at `index`; a group that captured nothing (an optional one) is 404. */
+export function capture(params: readonly string[], index: number): string {
+  const value = params[index];
+  if (value === undefined) throw new WebError(404, "not_found");
+  return value;
+}
+
 /** A `?name=` query number: absent is undefined, anything but 1-15 digits is 400 invalid_cursor. */
 export function cursorParam(url: URL, name: string): number | undefined {
   const raw = url.searchParams.get(name);

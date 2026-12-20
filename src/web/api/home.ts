@@ -3,7 +3,7 @@ import { homeSceneSchema } from "../../home/scene.js";
 import { decodeSnapshotPng } from "../../home/snapshot.js";
 import { HOME_PAGE_CSP, HOME_PAGE_FILE } from "../home-page.js";
 import { pickEncoding } from "../static-assets.js";
-import { body, json, type RequestContext } from "./route.js";
+import { body, capture, json, type RequestContext } from "./route.js";
 
 /** The snapshot route's body: the schema's base64 bound plus the JSON envelope around it. */
 const HOME_SNAPSHOT_BODY_BYTES = Math.ceil(HOME_SNAPSHOT_MAX_BYTES * 4 / 3) + 4 + 1024;
@@ -29,7 +29,8 @@ export async function homePage({ server: { homePage, compressed }, req, res }: R
 }
 
 /** A home picture, loaded by the renderer's image loader (a same-origin image fetch, not the API header). */
-export function homeAsset({ deps, res, params: [name] }: RequestContext): void {
+export function homeAsset({ deps, res, params }: RequestContext): void {
+  const name = capture(params, 0);
   const file = deps.data.homeAsset(name);
   res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
     ...(file.type === "image/svg+xml" ? { "content-security-policy": HOME_ASSET_CSP } : {}) });

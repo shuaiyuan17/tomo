@@ -27,6 +27,7 @@ import { McpOAuthManager } from "../src/mcp/oauth.js";
 import { MemoryStore } from "../src/memory/store.js";
 import { parsePersonFile, savePersonRecord } from "../src/people.js";
 import { repairSdkSessionFile } from "../src/sessions/repair.js";
+import { makeSessionStore, transcriptPath, writeTranscript } from "./helpers/session-store-fixtures.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-durable-rewrites-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -98,6 +99,26 @@ describe("files that are rewritten in place are on disk before they replace the 
     seed([assistant([{ type: "text", text: "" }, { type: "text", text: "pong" }])]);
     expect(repairSdkSessionFile(session).repaired).toBe(true);
     expectDurable(session);
+  });
+
+  it("a transcript rotation: the month archive and the replacement, then the rename, then the directory", () => {
+    const key = "dm:example";
+    const jan = Date.UTC(2020, 0, 15);
+    writeTranscript(dir, key, [
+      { role: "user", content: "jan", seq: 1, timestamp: jan, channel: "web" },
+      { role: "user", content: "now", seq: 2, timestamp: Date.now(), channel: "web" },
+    ]);
+    disk.ops.length = 0;
+    makeSessionStore(dir, { rotateBytes: 1 }).get(key);
+    const active = transcriptPath(dir, key);
+    const renamed = disk.ops.indexOf(`rename ${active}`);
+    expect(renamed).toBeGreaterThan(-1);
+    const archiveSynced = disk.ops.findIndex((op) => op.startsWith("sync ") && op.includes("_archive_") && op.endsWith("_2020-01.jsonl"));
+    const tmpSynced = disk.ops.findIndex((op) => op.startsWith(`sync ${active}.rotate-tmp.`));
+    expect(archiveSynced).toBeGreaterThan(-1);
+    expect(tmpSynced).toBeGreaterThan(archiveSynced);
+    expect(tmpSynced).toBeLessThan(renamed);
+    expect(disk.ops.slice(renamed)).toContain(`sync ${dir}`);
   });
 
   it("a person record", () => {

@@ -1,5 +1,5 @@
-import { accessSync, chmodSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
-import { dirname } from "node:path";
+import { accessSync, chmodSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isRecord } from "./is-record.js";
 
@@ -55,17 +55,72 @@ export function fsyncDirQuietly(dir: string): void {
   } catch { /* advisory */ }
 }
 
-/** Append `content` and fsync it, so it is on disk before whatever the caller does next. */
-export function appendFileDurableSync(path: string, content: string): void {
-  const fd = openSync(path, "a");
-  try { writeAllSync(fd, Buffer.from(content, "utf8")); fsyncSync(fd); } finally { closeSync(fd); }
+/** fsync a file written by path (`writeFileSync`, `appendFileSync`), so its bytes survive a power loss. */
+export function fsyncFileSync(path: string): void {
+  const fd = openSync(path, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+/**
+ * Append whole lines (`text` ends in a newline) to a line-per-record file. A
+ * file that does not end in a newline holds half a line from a writer killed
+ * mid-append: a newline goes first, so that fragment stays one bad line
+ * instead of swallowing this record too. `mode` applies when this creates
+ * the file. `durable`: fsync the file, and its directory for a new entry.
+ */
+export function appendLinesSync(path: string, text: string, opts?: { mode?: number; durable?: boolean }): void {
+  const fd = openSync(path, "a+", opts?.mode ?? 0o666);
+  try {
+    const size = fstatSync(fd).size;
+    const last = Buffer.alloc(1);
+    const torn = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
+    writeAllSync(fd, Buffer.from(torn ? `\n${text}` : text, "utf8"));
+    if (opts?.durable) fsyncSync(fd);
+  } finally { closeSync(fd); }
   // Always: an earlier call may have created the file and failed before this.
-  fsyncDirQuietly(dirname(path));
+  if (opts?.durable) fsyncDirQuietly(dirname(path));
+}
+
+/** Append `content` (whole lines) and fsync it, so it is on disk before whatever the caller does next. */
+export function appendFileDurableSync(path: string, content: string): void {
+  appendLinesSync(path, content, { durable: true });
+}
+
+/**
+ * The temp names this process family stages a rewrite under:
+ * `writeFileAtomicSync`'s `<file>.<pid>.<uuid>.tmp` and transcript rotation's
+ * `<file>.rotate-tmp.<pid>.<hex>`. Specific enough to never name a file
+ * anyone keeps.
+ */
+const STAGED_TEMP_RE = /\.\d+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$|\.rotate-tmp\.\d+\.[0-9a-f]{8}$/;
+
+/**
+ * Delete staged temp files (STAGED_TEMP_RE) older than `maxAgeMs` from `dir`
+ * (not recursive). A writer unlinks its own on any error it sees; what is left
+ * belongs to a process killed between write and rename. A staged write lasts
+ * milliseconds, so one an hour old is not in flight. Never throws; returns
+ * how many it removed.
+ */
+export function sweepStaleTempFiles(dir: string, maxAgeMs = 60 * 60 * 1000, now = Date.now()): number {
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return 0; }
+  let removed = 0;
+  for (const name of names) {
+    if (!STAGED_TEMP_RE.test(name)) continue;
+    const path = join(dir, name);
+    try {
+      const stat = lstatSync(path);
+      if (!stat.isFile() || now - stat.mtimeMs < maxAgeMs) continue;
+      unlinkSync(path);
+      removed++;
+    } catch { /* gone already, or not ours to remove */ }
+  }
+  return removed;
 }
 
 /** `writeSync` may write fewer bytes than asked (a full disk, a signal);
  *  keep writing until all of `buf` is out, or let the error throw. */
-function writeAllSync(fd: number, buf: Buffer): void {
+export function writeAllSync(fd: number, buf: Buffer): void {
   let off = 0;
   while (off < buf.length) {
     const n = writeSync(fd, buf, off, buf.length - off);

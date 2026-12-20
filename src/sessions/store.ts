@@ -1,5 +1,6 @@
-import { mkdirSync, appendFileSync, existsSync, unlinkSync } from "node:fs";
+import { mkdirSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { appendLinesSync, sweepStaleTempFiles } from "../fs-utils.js";
 import type { OwedHandoff, ParkedLink, Session, SessionMessage, SessionEntry, SessionLink, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
 import { isDmSessionKey } from "./keys.js";
 import { log } from "../logger.js";
@@ -134,6 +135,9 @@ export class SessionStore {
     if (!this.readOnly) mkdirSync(dir, { recursive: true });
     this.loadRegistry();
     if (!this.readOnly) {
+      // Staged rewrites (the registry, rotation) a killed process left behind.
+      const swept = sweepStaleTempFiles(dir);
+      if (swept > 0) log.info({ dir, swept }, "Removed temp files of interrupted session rewrites");
       this.registryIo.seedBackup();
       if (opts?.cleanup !== false) this.cleanupExpired();
     }
@@ -224,7 +228,7 @@ export class SessionStore {
     session.updatedAt = message.timestamp;
 
     const file = this.transcriptPath(key);
-    appendFileSync(file, JSON.stringify(message) + "\n");
+    appendLinesSync(file, JSON.stringify(message) + "\n");
 
     // Every transcript write passes through here, so this is the watch feed's
     // one publishing point.

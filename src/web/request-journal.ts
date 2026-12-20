@@ -1,6 +1,6 @@
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
+import { isEnoent, writeAllSync, writeFileAtomicSync } from "../fs-utils.js";
 import { webReplySchema, type RequestState, type WebFiledFile, type WebReply } from "./protocol.js";
 
 const isFiledFile = (value: unknown): value is WebFiledFile => {
@@ -129,11 +129,12 @@ export class WebRequestJournal {
     const lines = raw.split("\n");
     let last = lines.length - 1;
     while (last >= 0 && lines[last].trim() === "") last--;
+    let tornTail = false;
     for (const [index, line] of lines.entries()) {
       if (!line.trim()) continue;
       let record: JournalRecord;
       try { record = JSON.parse(line) as JournalRecord; } catch (err) {
-        if (index === last && !raw.endsWith("\n")) continue; // torn tail: never acknowledged
+        if (index === last && !raw.endsWith("\n")) { tornTail = true; continue; } // never acknowledged
         throw new JournalUnavailableError(err);
       }
       if (record?.op === "recv" && typeof record.id === "string" && typeof record.digest === "string") {
@@ -163,7 +164,12 @@ export class WebRequestJournal {
       interrupted.push(this.view(entry));
     }
     this.trim();
-    this.compact();
+    // A torn tail must go before the next append, which would bury it
+    // mid-file, where the next load() refuses it.
+    if (!this.compact() && tornTail) {
+      this.loaded = false;
+      throw new JournalUnavailableError(new Error("could not rewrite the journal without its torn last line"));
+    }
     const unnotified = [...this.entries.values()].filter((e) => e.state === "interrupted" && !e.notified).map((e) => this.view(e));
     return { entries: [...this.entries.values()].map((e) => this.view(e)), interrupted, unnotified };
   }
@@ -245,15 +251,23 @@ export class WebRequestJournal {
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     const fd = openSync(this.path, "a", 0o600);
     try {
-      writeSync(fd, `${JSON.stringify(record)}\n`);
-      fsyncSync(fd);
+      const before = fstatSync(fd).size;
+      try {
+        writeAllSync(fd, Buffer.from(`${JSON.stringify(record)}\n`, "utf8"));
+        fsyncSync(fd);
+      } catch (err) {
+        // A part-written line would sit under the next append, mid-file,
+        // where load() refuses it: cut it off again.
+        try { ftruncateSync(fd, before); } catch { /* load() skips it while it is the last line */ }
+        throw err;
+      }
     } finally { closeSync(fd); }
     if (++this.appends >= this.compactEvery) this.compact();
   }
 
-  /** Rewrite the file from the retained entries; text only where still needed. */
-  private compact(): void {
-    if (!this.loaded) return;
+  /** Rewrite the file from the retained entries; text only where still needed. False when the rewrite failed. */
+  private compact(): boolean {
+    if (!this.loaded) return false;
     this.appends = 0;
     const lines: string[] = [];
     for (const entry of this.entries.values()) {
@@ -266,8 +280,10 @@ export class WebRequestJournal {
     try {
       mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
       writeFileAtomicSync(this.path, lines.length ? `${lines.join("\n")}\n` : "", { mode: 0o600, fsync: true });
+      return true;
     } catch {
       // Compaction is an optimisation: the append-only file stays valid.
+      return false;
     }
   }
 }

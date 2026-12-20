@@ -354,7 +354,11 @@ export function collectMemoryFiles(opts: CollectOptions): { entries: MemoryFileE
       const rel = relDir ? `${relDir}/${name}` : name;
       if (!underPrefix(rel)) continue;
       let st;
-      try { st = lstatSync(join(opts.memoryDir, rel)); } catch { continue; }
+      try { st = lstatSync(join(opts.memoryDir, rel)); } catch (err) {
+        // Listed and not examinable (a folder that can be read but not searched): not gone.
+        if (!isEnoent(err) && !skipped(rel, false) && !skipped(rel, true) && !unreadableDirs.includes(relDir)) unreadableDirs.push(relDir);
+        continue;
+      }
       if (st.isSymbolicLink() || skipped(rel, st.isDirectory())) continue;
       if (st.isDirectory()) {
         // Nothing under journal/ or archive/ can be listed: without includeUnlisted, don't spend the budget there.

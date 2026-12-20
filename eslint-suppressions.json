@@ -67,22 +67,6 @@
       "count": 1
     }
   },
-  "src/cli/start.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/config.ts": {
-    "max-lines": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/home/floor-plan.ts": {
     "max-lines-per-function": {
       "count": 1

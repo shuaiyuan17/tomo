@@ -45,6 +45,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 ## Where things are
 
 - `src/cli.ts`, `src/cli/`: commands; `cli/start.ts` wires the daemon.
+- `src/config.ts`: the config, built at import from `config.json` and the environment; `src/config/`: one module per section.
 - `src/agent.ts`: ingress, turn dispatch, notifications. `src/agent/`: turn execution and the agent's collaborators.
 - `src/owner.ts`, `router.ts`, `people.ts`: who is who, admission, session keys, summons.
 - `src/channels/`: Telegram, iMessage (`imsg`), local web. `src/web/`: the supervised HTTP/SSE process. `web/`: the browser UI.

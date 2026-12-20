@@ -10,6 +10,7 @@ import {
 } from "./transcript-io.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { errorMessage } from "../error-text.js";
+import { isRecord } from "../is-record.js";
 
 /** Entries smaller than this many characters are left alone unless a caller asks otherwise. */
 export const DEFAULT_PRUNE_MIN_SIZE = 500;
@@ -92,10 +93,8 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
   const toolNameById = new Map<string, string>();
   for (const evt of events) {
     if (isRawJsonlLine(evt)) continue;
-    const content = evt.message?.content;
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      if (block.type === "tool_use" && block.id && block.name) {
+    for (const block of contentBlocks(evt)) {
+      if (isRecord(block) && block.type === "tool_use" && isNonEmptyString(block.id) && isNonEmptyString(block.name)) {
         toolNameById.set(block.id, block.name);
       }
     }
@@ -107,14 +106,17 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
 
   for (const evt of events) {
     if (isRawJsonlLine(evt)) continue;
-    const content = evt.message?.content;
-    if (!Array.isArray(content)) continue;
+    const content = contentBlocks(evt);
 
     for (let i = 0; i < content.length; i++) {
+      // A block that is not an object is carried as it is: the rewrite keeps
+      // what it cannot read, like an unparseable line.
       const block = content[i];
+      if (!isRecord(block)) continue;
 
       if (block.type === "tool_result") {
-        const toolName = toolNameById.get(block.tool_use_id) ?? "unknown";
+        const useId = block.tool_use_id;
+        const toolName = (typeof useId === "string" ? toolNameById.get(useId) : undefined) ?? "unknown";
 
         if (toolFilter && !toolFilter.has(toolName.toLowerCase())) continue;
 
@@ -123,7 +125,7 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
         if (typeof resultContent === "string") {
           size = resultContent.length;
         } else if (Array.isArray(resultContent)) {
-          size = resultContent.reduce((sum: number, c: any) => sum + JSON.stringify(c).length, 0);
+          size = resultContent.reduce((sum: number, c: unknown) => sum + JSON.stringify(c).length, 0);
         } else {
           continue;
         }
@@ -138,12 +140,12 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
         continue;
       }
 
-      if (includeImages && block.type === "image" && block.source?.type === "base64") {
-        const data = block.source.data ?? "";
-        const size = data.length;
+      const source = block.source;
+      if (includeImages && block.type === "image" && isRecord(source) && source.type === "base64") {
+        const size = stringOr(source.data, "").length;
         if (size < minSize) continue;
 
-        const mediaType = block.source.media_type ?? "image/unknown";
+        const mediaType = stringOr(source.media_type, "image/unknown");
         const sizeKb = Math.round(size / 1024);
         pruned.push({ category: "image", mediaType, originalSize: size });
 
@@ -158,19 +160,16 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     }
 
     // The event-level toolUseResult (SDK visual previews).
-    if (includeImages && evt.toolUseResult && typeof evt.toolUseResult === "object") {
-      const tur = evt.toolUseResult;
-      if (tur.type === "image" && tur.file) {
-        const data = tur.file.base64 ?? tur.file.data ?? "";
-        const size = data.length;
-        if (size >= minSize) {
-          const mediaType = tur.file.type ?? tur.file.media_type ?? "image/unknown";
-          const sizeKb = Math.round(size / 1024);
-          pruned.push({ category: "image", mediaType, originalSize: size });
+    const tur = evt.toolUseResult;
+    if (includeImages && isRecord(tur) && tur.type === "image" && isRecord(tur.file)) {
+      const size = stringOr(tur.file.base64 ?? tur.file.data, "").length;
+      if (size >= minSize) {
+        const mediaType = stringOr(tur.file.type ?? tur.file.media_type, "image/unknown");
+        const sizeKb = Math.round(size / 1024);
+        pruned.push({ category: "image", mediaType, originalSize: size });
 
-          if (!req.dryRun) {
-            evt.toolUseResult = { type: "text", text: `[pruned — ${mediaType}, ${sizeKb}KB base64]` };
-          }
+        if (!req.dryRun) {
+          evt.toolUseResult = { type: "text", text: `[pruned — ${mediaType}, ${sizeKb}KB base64]` };
         }
       }
     }
@@ -253,6 +252,20 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
   }, "Tool results pruned");
 
   return { success: true, pruned, totalCharsRemoved };
+}
+
+/** The event's content blocks, in place (the prune edits them); none when `content` is not an array. */
+function contentBlocks(evt: SdkEvent): unknown[] {
+  const content = evt.message?.content;
+  return Array.isArray(content) ? content : [];
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+function stringOr(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
 }
 
 function archiveOriginals(archivePath: string, snapshotText: string, sessionId: string): void {

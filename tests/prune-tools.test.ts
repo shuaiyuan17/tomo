@@ -260,6 +260,39 @@ describe("pruneTools", () => {
       expect(after).toContain("r".repeat(1000));
       expect(after).not.toContain("b".repeat(600));
     });
+
+    it("skips content blocks that are not objects, and keeps them where they were", () => {
+      const use = {
+        ...mkToolUseEvent(null, "t-read", "Read"),
+        message: { role: "assistant", content: [null, 7, { type: "tool_use", id: "t-read", name: "Read", input: {} }] },
+      };
+      const result = {
+        ...mkToolResultEvent(use.uuid, "t-read", ""),
+        message: { role: "user", content: [null, "stray", { type: "tool_result", tool_use_id: "t-read", content: "r".repeat(1000) }] },
+      };
+      writeEvents(path, [use, result]);
+
+      const res = pruneTools({ sdkSessionId: sessionId, minSize: 500, tools: ["read"] });
+
+      expect(res.pruned).toEqual([{ category: "tool", tool: "Read", originalSize: 1000 }]);
+      const [afterUse, afterResult] = readFileSync(path, "utf-8").trimEnd().split("\n").map((l) => JSON.parse(l));
+      expect(afterUse).toEqual(use);
+      expect(afterResult.message.content.slice(0, 2)).toEqual([null, "stray"]);
+      expect(afterResult.message.content[2].content).toMatch(/^\[pruned/);
+    });
+
+    it("names a tool \"unknown\" when its tool_use has a name that is not a string", () => {
+      const use = {
+        ...mkToolUseEvent(null, "t-odd", "Read"),
+        message: { role: "assistant", content: [{ type: "tool_use", id: "t-odd", name: 42, input: {} }] },
+      };
+      const result = mkToolResultEvent(use.uuid, "t-odd", "r".repeat(1000));
+      writeEvents(path, [use, result]);
+
+      const res = pruneTools({ sdkSessionId: sessionId, minSize: 500, tools: ["read"] });
+
+      expect(res).toEqual({ success: true, pruned: [], totalCharsRemoved: 0 });
+    });
   });
 
   it("reports a session file that does not exist, and creates nothing", () => {

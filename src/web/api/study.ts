@@ -1,7 +1,7 @@
 import { cronChangeSchema, cronCreateSchema, cronEditSchema, groupPolicyMoveSchema, groupPolicySaveSchema, personaWriteSchema, restartSchema,
   settingSaveSchema, voiceLanguageChangeSchema, WebError, type WebSettingKey, type WebSkillsLive, type WebUsage } from "../protocol.js";
 import { PERSONA_MAX_BYTES } from "../persona-files.js";
-import { body, json, required, type RequestContext } from "./route.js";
+import { body, capture, json, required, type RequestContext } from "./route.js";
 
 /** A persona file's body: the file's cap, every byte escaped at worst as a two-character JSON escape, and the envelope. */
 const PERSONA_BODY_BYTES = PERSONA_MAX_BYTES * 2 + 1024;
@@ -42,7 +42,8 @@ export function persona({ deps, res }: RequestContext): void {
  * A persona file saved whole (Memory → Core self), written here in the web
  * process (persona-files.ts). The daemon sees the new text by itself; no RPC.
  */
-export async function savePersona({ deps, req, res, params: [name] }: RequestContext): Promise<void> {
+export async function savePersona({ deps, req, res, params }: RequestContext): Promise<void> {
+  const name = capture(params, 0);
   const parsed = personaWriteSchema.safeParse(await body(req, PERSONA_BODY_BYTES));
   if (!parsed.success) throw new WebError(400, "invalid_persona_write");
   json(res, 200, required(deps.data.persona).write(name, parsed.data.content, parsed.data.rev));
@@ -63,7 +64,8 @@ export async function createCronJob({ deps, req, res }: RequestContext): Promise
  * A PATCH with `enabled` pauses or resumes; one without edits the job's name,
  * message or schedule; a DELETE has neither.
  */
-export async function changeCronJob({ deps, req, res, params: [id] }: RequestContext): Promise<void> {
+export async function changeCronJob({ deps, req, res, params }: RequestContext): Promise<void> {
+  const id = capture(params, 0);
   const raw = await body(req);
   if (req.method === "PATCH" && !(typeof raw === "object" && raw !== null && "enabled" in raw)) {
     const edit = cronEditSchema.safeParse(raw);
@@ -97,7 +99,8 @@ export async function settings({ res, rpc }: RequestContext): Promise<void> {
  * value, writes under the config lock and refuses a key that changed since
  * the page showed it.
  */
-export async function saveSetting({ req, res, params: [key], rpc }: RequestContext, epoch: string): Promise<void> {
+export async function saveSetting({ req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
+  const key = capture(params, 0);
   const parsed = settingSaveSchema.safeParse(await body(req));
   if (!parsed.success) throw new WebError(400, "invalid_setting");
   json(res, 200, await rpc({ method: "setting-save", epoch, key: key as WebSettingKey, value: parsed.data.value, from: parsed.data.from }));
@@ -113,7 +116,7 @@ export async function groupPolicies({ res, rpc }: RequestContext): Promise<void>
  * saves, POST to `/move` moves.
  */
 export async function saveGroupPolicy({ req, res, params, rpc, currentEpoch, requireOwner }: RequestContext): Promise<void> {
-  const [id] = params;
+  const id = capture(params, 0);
   const move: string | undefined = params[1];
   if ((req.method === "POST") !== (move !== undefined)) throw new WebError(405, "method_not_allowed");
   const epoch = await currentEpoch();

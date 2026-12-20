@@ -202,7 +202,7 @@ export function imagePaths(content: string): string[] {
   const out: string[] = [];
   const lead = /^(?:\s*\[[^\]]*\])*/.exec(content)?.[0] ?? "";
   for (const match of lead.matchAll(/\[Sent (?:an image|a sticker|\d+ images|\d+ stickers), saved to:? ([^;\]]+)/g)) {
-    for (const path of match[1].split(/,\s+/)) if (path.trim().startsWith("/") && out.length < MAX_MESSAGE_IMAGES) out.push(path.trim());
+    for (const path of match[1]?.split(/,\s+/) ?? []) if (path.trim().startsWith("/") && out.length < MAX_MESSAGE_IMAGES) out.push(path.trim());
   }
   return out;
 }
@@ -227,10 +227,10 @@ export function attachmentPaths(content: string): string[] {
   const lead = /^(?:\s*\[[^\]]*\])*/.exec(content)?.[0] ?? "";
   const push = (path: string) => { if (path.startsWith("/") && out.length < MAX_MESSAGE_FILES) out.push(path); };
   for (const match of lead.matchAll(/\[Sent (?:a file|\d+ files): ([^\]]*)\]/g)) {
-    for (const file of match[1].matchAll(/\) saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$)/g)) push(file[1]);
+    for (const [, path] of match[1]?.matchAll(/\) saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$)/g) ?? []) if (path !== undefined) push(path);
   }
   for (const match of lead.matchAll(/\[Sent (?:a document|\d+ documents), saved to:? ([^;\]]+)/g)) {
-    for (const path of match[1].split(/,\s+/)) push(path.trim());
+    for (const path of match[1]?.split(/,\s+/) ?? []) push(path.trim());
   }
   return out;
 }
@@ -241,11 +241,11 @@ export function attachmentPaths(content: string): string[] {
  * the session part whole, compared case-insensitively.
  */
 export function isAttachmentFiledFor(filename: string, sessionKeys: readonly string[]): boolean {
-  const match = /^\d{6}_(.+)$/.exec(filename.toLowerCase());
-  if (!match) return false;
+  const rest = /^\d{6}_(.+)$/.exec(filename.toLowerCase())?.[1];
+  if (rest === undefined) return false;
   return sessionKeys.some((key) => {
     const segment = `${imageSessionSegment(key).toLowerCase()}_`;
-    return match[1].startsWith(segment) && /^[a-z0-9._-]+$/.test(match[1].slice(segment.length));
+    return rest.startsWith(segment) && /^[a-z0-9._-]+$/.test(rest.slice(segment.length));
   });
 }
 

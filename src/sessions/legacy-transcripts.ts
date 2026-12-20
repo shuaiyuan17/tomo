@@ -635,7 +635,7 @@ export class LegacyTranscriptMigration {
       if (!AMBIGUOUS_NAME_RE.test(name)) continue;
       const base = name.replace(AMBIGUOUS_NAME_RE, "");
       const archive = /^_archive_(.+)_\d{4}-\d{2}$/.exec(base);
-      ambiguous.add((archive ? archive[1] : base).toLowerCase());
+      ambiguous.add((archive?.[1] ?? base).toLowerCase());
     }
     const deferred = [...this.transcriptMigrationRetryAt.keys()].sort();
     const present = new Set(names);

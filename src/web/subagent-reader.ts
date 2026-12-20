@@ -319,7 +319,8 @@ export async function readSubagentPage(sdkSessionsDir: string, sdkSessionId: str
     if (cursor.after === undefined) kept.reverse();
     const items = kept.flatMap((entry) => entry.items);
     const all = kept.length === perLine.length;
-    const start = all || cursor.after !== undefined ? page.start : kept[0].line.offset;
+    const [first] = kept;
+    const start = all || cursor.after !== undefined || first === undefined ? page.start : first.line.offset;
     const end = all || cursor.after === undefined ? page.end : kept.at(-1)!.line.offset + kept.at(-1)!.line.bytes;
     // Lines the parser did not recognise: said in the page (the view notes
     // it) and logged once per file. A changed format must not read as empty.

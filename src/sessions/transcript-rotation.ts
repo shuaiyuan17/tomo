@@ -147,7 +147,7 @@ function lockHoldsToken(lockPath: string, token: string): boolean {
 /** First line of a lock file, or null if it cannot be read. */
 function readLockToken(lockPath: string): string | null {
   try {
-    return readFileSync(lockPath, "utf-8").split("\n")[0];
+    return readFileSync(lockPath, "utf-8").split("\n")[0] ?? null;
   } catch {
     return null;
   }

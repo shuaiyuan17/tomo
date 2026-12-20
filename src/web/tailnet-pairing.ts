@@ -84,7 +84,8 @@ export class TailnetPairing {
     if (!this.externalOrigin || origin !== this.externalOrigin) return { ok: false, reason: "tailnet_pairing_unavailable" };
     if (req.headers["tailscale-funnel-request"] !== undefined) return { ok: false, reason: "tailnet_identity_required" };
     const values = req.headersDistinct["tailscale-user-login"] ?? [];
-    const login = values.length === 1 ? decodeHeaderValue(values[0]) : undefined;
+    const [value, ...others] = values;
+    const login = value !== undefined && others.length === 0 ? decodeHeaderValue(value) : undefined;
     if (!login) return { ok: false, reason: "tailnet_identity_required" };
     const owner = await this.owner();
     if (owner.login === null) return { ok: false, reason: "tailnet_owner_unknown", login, cause: owner.cause };
@@ -181,11 +182,10 @@ export function decodeHeaderValue(value: string): string | undefined {
   const words = trimmed.split(/\s+/);
   const bytes: number[] = [];
   for (const word of words) {
-    const encoded = /^=\?utf-8\?q\?([^?]*)\?=$/i.exec(word);
-    if (!encoded) return undefined;
-    const text = encoded[1];
+    const text = /^=\?utf-8\?q\?([^?]*)\?=$/i.exec(word)?.[1];
+    if (text === undefined) return undefined;
     for (let i = 0; i < text.length; i++) {
-      const char = text[i];
+      const char = text.charAt(i);
       if (char === "_") bytes.push(0x20);
       else if (char === "=") {
         const hex = text.slice(i + 1, i + 3);

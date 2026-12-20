@@ -129,7 +129,7 @@ export class WebRequestJournal {
     const entries = new Map<string, Entry>();
     const lines = raw.split("\n");
     let last = lines.length - 1;
-    while (last >= 0 && lines[last].trim() === "") last--;
+    while (last >= 0 && lines[last]?.trim() === "") last--;
     let tornTail = false;
     for (const [index, line] of lines.entries()) {
       if (!line.trim()) continue;

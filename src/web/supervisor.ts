@@ -98,7 +98,10 @@ const MAX_CREDITED_BEATS = 2;
 /** Wall-clock silence, as a multiple of the stretched limit, that reaps the child even if the daemon kept stalling. */
 const WALL_BOUND_FACTOR = 4;
 
-function machineLoadPerCpu(): number { return loadavg()[0] / Math.max(1, availableParallelism()); }
+function machineLoadPerCpu(): number {
+  const [lastMinute = 0] = loadavg();
+  return lastMinute / Math.max(1, availableParallelism());
+}
 
 export class WebSupervisor implements WebLifecycle {
   private child?: ChildProcess;

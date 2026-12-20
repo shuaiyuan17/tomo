@@ -4,11 +4,9 @@ import type { RecentChatMessage } from "./types.js";
 export const RECENT_MESSAGES_PER_CHAT = 50;
 
 /**
- * The recent messages of each chat, newest first, at most
- * {@link RECENT_MESSAGES_PER_CHAT} per chat: what backs a channel's
- * `recentMessages` (substring targeting, reply and reaction context) and its
- * `forgetMessage` (a message the credential broker deleted must not stay
- * quotable). A message id is recorded once per chat.
+ * Newest first, at most {@link RECENT_MESSAGES_PER_CHAT} per chat, each id
+ * once. Backs `recentMessages` and `forgetMessage` (a message the credential
+ * broker deleted must not stay quotable).
  */
 export class RecentMessageRing {
   private readonly byChat = new Map<string, RecentChatMessage[]>();

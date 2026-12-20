@@ -20,11 +20,7 @@ export interface DocumentSaveMeta {
   timestamp?: Date;
 }
 
-/**
- * Anthropic's PDF input cap is 32 MB per request: a larger attachment would
- * only be rejected by the API, so it is refused early, which also bounds
- * memory and disk use.
- */
+/** Anthropic's PDF cap per request: larger would only be rejected, so it is refused early. */
 export const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
 
 /** MIME types ingested as `document` attachments and sent as document content blocks. */
@@ -37,13 +33,7 @@ export function isSupportedDocumentMime(mimeType: string | undefined): boolean {
   return SUPPORTED_DOCUMENT_MIME_TYPES.includes(mimeType.toLowerCase());
 }
 
-/**
- * Longest extension derived from a MIME subtype. The subtype is
- * sender-controlled and unbounded (`text/` + 100 KB of letters survives the
- * `[^a-z0-9]` strip), and the result is used in an on-disk filename and, via
- * `sanitizeAttachmentFilename`'s fallback, in the notice shown to the model.
- * Sixteen clears every real extension.
- */
+/** The subtype is sender-controlled and unbounded, and ends up in a filename and the notice; 16 clears every real extension. */
 const MAX_MIME_EXT_LENGTH = 16;
 
 /** Filesystem extension (no leading dot) for a MIME type; "bin" when unknown. */
@@ -62,10 +52,7 @@ export function documentMimeToExt(mimeType: string | undefined): string {
   return "bin";
 }
 
-/**
- * Sanitize a user-supplied filename to a safe basename (no extension, no path
- * traversal). Returns null if nothing usable remains.
- */
+/** No extension, no path; null if nothing usable remains. */
 function sanitizeFilenameStem(filename: string | undefined): string | null {
   if (!filename) return null;
   const base = filename.replace(/^.*[\\/]/, "");
@@ -75,11 +62,7 @@ function sanitizeFilenameStem(filename: string | undefined): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
-/**
- * Pattern: `{baseDir}/memory/incoming-documents/YYYY-MM-DD/HHMMSS_{session}_{guid8}[_name].{ext}`
- *
- * Exported for testing; channels should prefer {@link saveInboundDocument}.
- */
+/** `{baseDir}/memory/incoming-documents/YYYY-MM-DD/HHMMSS_{session}_{guid8}[_name].{ext}`. */
 export function buildDocumentPath(
   baseDir: string,
   mimeType: string,
@@ -96,13 +79,7 @@ export function buildDocumentPath(
   return { dir, filename, fullPath: join(dir, filename) };
 }
 
-/**
- * Format the inline `[Sent a document …]` marker prepended to the user-visible
- * text of a document-bearing channel message. `intendedCount` is the number of
- * document attachments the channel observed (regardless of download success);
- * `savedPaths` lists absolute disk paths for documents that were also persisted
- * locally. Returns `""` when `intendedCount === 0`.
- */
+/** `intendedCount`: attachments observed, downloaded or not. `""` when 0. */
 export function formatDocumentMarker(intendedCount: number, savedPaths: string[], pendingCount = 0): string {
   if (intendedCount <= 0) return "";
   const noun = intendedCount === 1 ? "a document" : `${intendedCount} documents`;
@@ -110,13 +87,9 @@ export function formatDocumentMarker(intendedCount: number, savedPaths: string[]
 }
 
 /**
- * Read a `fetch` response body into a Buffer with a hard size cap. Returns
- * `null` once the body grows past `maxBytes`: chunks are kept only up to the
- * cap, so a malicious or mis-declared payload cannot exhaust memory, and the
- * stream is cancelled so the socket is freed promptly.
- *
- * Use this in addition to any declared size (Telegram's `file_size`, an
- * attachment row's byte size, `Content-Length`), which can be missing or wrong.
+ * Null once the body passes `maxBytes`, keeping no more than that and
+ * cancelling the stream. Use it as well as any declared size, which can be
+ * missing or wrong.
  */
 export async function readBodyWithCap(
   res: Response,
@@ -148,12 +121,7 @@ export async function readBodyWithCap(
   return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
 }
 
-/**
- * Save an inbound document to disk. Never throws: errors are logged and `null`
- * is returned so the message flow continues.
- *
- * @returns the absolute path written, or `null` on failure.
- */
+/** Never throws: null on failure. */
 export async function saveInboundDocument(
   buffer: Buffer,
   mimeType: string,

@@ -4,13 +4,8 @@ import { join } from "node:path";
 import { log } from "../logger.js";
 
 /**
- * Re-reads a message's attachment rows straight from chat.db.
- *
- * An attachment still downloading can arrive on the imsg watch stream with no
- * local path (chat.db's `attachment.filename` is not filled in yet), and imsg
- * has no RPC that re-fetches one message's attachments. Without a fresh read,
- * the deferred-attachment watch would poll nothing for its whole timeout. Same
- * read-only chat.db access as imsg-satellite.ts.
+ * Re-reads a message's attachment rows from chat.db: a still-downloading
+ * attachment can arrive with no path, and imsg has no RPC to re-fetch it.
  */
 export interface AttachmentRow {
   /** Absolute path (chat.db's `~/…` expanded), or "" while still unset. */
@@ -21,12 +16,7 @@ export interface AttachmentRow {
   transferState: number | null;
 }
 
-/**
- * `attachment.transfer_state` values, as observed on a macOS 27 chat.db: 5 has
- * its file on disk, 0 is not downloaded. 6 is the error state of IMCore's
- * IMFileTransferState enum (not observed locally) and the only value treated
- * as failed; anything else means "not finished yet".
- */
+/** Observed: 5 has its file, 0 is not downloaded. 6 (IMCore's error state) is the only failure; anything else is "not yet". */
 export const TRANSFER_STATE_COMPLETE = 5;
 export const TRANSFER_STATE_FAILED = 6;
 
@@ -68,11 +58,7 @@ export function expandChatDbPath(filename: string): string {
   return filename;
 }
 
-/**
- * SQLite result codes that mean "try again later": the database is busy or
- * locked (a writer holds it, WAL checkpoint in progress). Messages writes
- * chat.db constantly, so one such failure must not disable the lookup.
- */
+/** Busy or locked: Messages writes chat.db constantly, so one such failure must not disable the lookup. */
 const TRANSIENT_SQLITE_CODES = new Set([5 /* SQLITE_BUSY */, 6 /* SQLITE_LOCKED */]);
 
 export function isTransientSqliteError(err: unknown): boolean {
@@ -82,13 +68,9 @@ export function isTransientSqliteError(err: unknown): boolean {
 }
 
 /**
- * chat.db-backed {@link AttachmentLookup}. Opens lazily and read-only; any
- * failure degrades to "no rows" for that call (the caller falls back or times
- * out): a best-effort path must never break inbound delivery. A busy/locked
- * database is retried on the next call; anything else (no file, no Full Disk
- * Access, no node:sqlite) disables the lookup, logged once. Once closed it
- * stays closed: a straggling caller must not reopen the handle after channel
- * teardown. No cache: the point is to see the row change.
+ * Read-only, lazy, no cache (the point is to see the row change). Any failure
+ * is "no rows" for that call; busy/locked retries, anything else disables it,
+ * logged once. Once closed it stays closed.
  */
 export class ChatDbAttachmentLookup implements AttachmentLookup {
   private db: SqliteDatabase | null = null;

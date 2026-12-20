@@ -24,63 +24,37 @@ import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboun
 import { composeInboundText, isImessageService, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
 
 const TEXT_CHUNK_LIMIT = 4000;
-/**
- * A grouped send with files waits for imsg to stage them and to see the sent
- * row, so it gets longer than a plain request, but stays inside the block's
- * delivery budget (DELIVERY_TIMEOUT_MS, 60s): past that the block is recorded
- * as given up on, and a late answer must not still send its pieces.
- */
+/** Longer than a plain request (imsg stages files and waits for the sent row), but inside the block's 60 s delivery budget. */
 const MULTIPART_TIMEOUT_MS = 40_000;
 
 /**
- * imsg addresses a conversation two ways, and the params are mutually
- * exclusive: `chat_guid` (a chat selector: what inbound events carry and what
- * sessions are keyed by, e.g. "any;-;+15551234567") or, for the plain `send`
- * only, `to` (a bare phone number or email). The bare form is the identity
- * config's binding and reaches this adapter for fixed iMessage reply
- * policies, cron/proactive sends before any inbound iMessage, and raw
- * `imessage:+1…` targets. Every bridge op (send.rich, send.attachment,
- * send.sticker, send.multipart, typing, tapback, edit, unsend, rename) takes only a chat
- * selector, so a handle must first be resolved to a known GUID or the op
- * degraded. A handle is anything without the GUID's `;` separators.
+ * imsg takes either `chat_guid` (what inbound events carry and sessions are
+ * keyed by) or, for the plain `send` only, `to` (a bare handle). Every bridge op
+ * takes only a GUID, so a handle must be resolved to a known one or the op
+ * degraded. A handle has none of the GUID's `;` separators.
  */
 function isImsgChatGuid(chatId: string): boolean {
   return chatId.includes(";");
 }
 
-/**
- * True when an outbound message part is exactly one http(s) URL and nothing
- * else: the only shape eligible for a rich link preview send (send.rich's
- * url mode carries no accompanying text).
- */
+/** Exactly one http(s) URL: the only shape for a rich link preview (send.rich's url mode carries no text). */
 function isBareHttpUrl(part: string): boolean {
   const trimmed = part.trim();
   return /^https?:\/\/\S+$/i.test(trimmed);
 }
 
 /**
- * iMessage channel backed by the `imsg` CLI (github.com/openclaw/imsg).
- * One long-lived `imsg rpc` child speaks JSON-RPC 2.0 as newline-delimited
- * JSON over stdio:
+ * iMessage over one long-lived `imsg rpc` child (JSON-RPC 2.0, NDJSON on
+ * stdio): `watch.subscribe` notifications in; `send` (AppleScript) and the
+ * IMCore bridge ops (`send.rich`, `send.attachment`, `send.sticker`,
+ * `send.multipart`, tapback, typing, edit, unsend, rename) out. Chat ids are
+ * chat.db GUIDs verbatim: never normalize them, the session key is derived
+ * from the string. Edit is gated on the bridge selector probe (macOS 26
+ * removed both edit selectors).
  *
- * - inbound: `watch.subscribe` notifications (method "message"), which carry
- *   attachments with local file paths and built-in reply context
- *   (thread_originator_guid marks genuine threaded replies; reply_to_text
- *   quotes the originator; reply_to_guid alone is not a reply signal, it is
- *   set on nearly every chat.db row)
- * - outbound: `send` (AppleScript transport), and through the IMCore bridge
- *   `send.rich` (threaded replies, link previews), `send.attachment`,
- *   `send.sticker`, `send.multipart` (several parts as one group),
- *   `tapback`, `typing`, `read`, `message.edit`, `message.unsend`,
- *   `group.rename`
- *
- * Chat ids are chat.db chat GUIDs verbatim (e.g. "any;-;+15551234567",
- * "any;+;<hex>" on macOS 26). Never normalize them: the session key is derived
- * from this string, so rewriting it orphans every existing session file.
- *
- * Message edit is gated on the bridge selector probe (`imsg status --json`):
- * on macOS 26 Apple removed both edit selectors OS-wide, so the channel
- * refuses cleanly instead of calling `message.edit` blindly.
+ * A bridge send falls back to a plain one only on a definite refusal (an RPC
+ * error response proves nothing was sent); a timeout or a dead child may have
+ * sent it, so it propagates: a missing message beats a duplicate.
  */
 export class ImsgChannel implements Channel {
   readonly name = "imessage";
@@ -91,10 +65,7 @@ export class ImsgChannel implements Channel {
   private messageGuidDedupe: MessageGuidDedupeStore;
   private readonly serviceLookup: ServiceLookup;
 
-  // Bounded per-chat window of message GUIDs + text, newest first. Populated
-  // from the watch stream for inbound and Tomo's own outbound rows (imsg emits
-  // is_from_me rows too), so reply-context lookups and substring-targeted
-  // reactions/replies resolve without extra RPC calls.
+  // Newest first, inbound and Tomo's own rows, so reply context and substring targeting need no RPC.
   private readonly recent = new RecentMessageRing();
 
   private readonly intake: ImsgAttachmentIntake;
@@ -183,11 +154,7 @@ export class ImsgChannel implements Channel {
     this.ownerNotify = notify;
   }
 
-  /**
-   * The -32004 restarts ran out: tell the owner. If the owner's DM is on
-   * this same channel the notice may itself be refused; that is logged, and
-   * the failed reply is still reported through the delivery path.
-   */
+  /** The owner's DM may be on this same channel, so the notice itself may be refused: logged. */
   private reportLaneRestartsExhausted(restarts: number, windowMs: number): void {
     const notify = this.ownerNotify;
     if (!notify) return;
@@ -201,11 +168,7 @@ export class ImsgChannel implements Channel {
   /** Whether the owner has been told of this chat.db outage (once per outage, not per row). */
   private chatDbOutageTold = false;
 
-  /**
-   * chat.db cannot be opened, so no inbound row can be admitted: tell the
-   * owner the cause once, by whatever channel reaches them. Not delivered:
-   * the next row tries again.
-   */
+  /** Told once by whatever reaches the owner; the next row tries again. */
   private noteChatDbOutage(): void {
     if (this.chatDbOutageTold || !this.serviceLookup.isUnreadable()) return;
     const notify = this.ownerNotify;
@@ -266,11 +229,7 @@ export class ImsgChannel implements Channel {
     log.info("iMessage channel (imsg) ready");
   }
 
-  /**
-   * At start, without waiting for traffic: did this Mac receive anything at
-   * one of the owner's own addresses in the last day? Read-only and best
-   * effort (OwnAddressWatch logs and records a hit).
-   */
+  /** At start: did this Mac receive anything at one of the owner's own addresses in the last day? Read-only. */
   private checkRecentReceivingAddresses(): void {
     // A day: long enough to catch a setup that is wrong now, short enough
     // that one fixed yesterday stops being reported.
@@ -302,16 +261,10 @@ export class ImsgChannel implements Channel {
   }
 
   /**
-   * Phase 1: shut the inbound door. Synchronous and I/O-free, so the whole
-   * fleet closes in one turn of the event loop.
-   *
-   * Does not bump `watchGeneration`, which means "a replay has superseded this
-   * row": a row mid-parse at shutdown has no replay behind it, and
-   * `isStaleGeneration` would drop it for good. It runs to completion;
-   * `quiesce()` waits for it.
-   *
-   * The child stays alive: outbound sends still have to work while the agent
-   * drains its turns, and would otherwise fail as `[delivery failed]`.
+   * Phase 1, synchronous and I/O-free so the whole fleet closes in one tick.
+   * Does not bump `watchGeneration`: a row mid-parse has no replay behind it
+   * and would be dropped for good. The child stays alive for outbound sends
+   * while the agent drains.
    */
   closeIngestion(): void {
     log.info("iMessage channel (imsg): closing ingestion");
@@ -323,29 +276,17 @@ export class ImsgChannel implements Channel {
   }
 
   /**
-   * Phase 2: wait for rows already past the entry guard.
-   *
-   * `watchChain` is the FIFO every notified row runs on, so awaiting it awaits
-   * exactly the rows that were mid-parse (attachment read, HEIC conversion,
-   * the dispatch hand-off) when ingestion closed. Each link swallows its own
-   * errors, so this settles rather than rejects.
-   *
-   * Awaiting the chain as it is now is enough: `stopping` is already set, so
-   * `handleWatchMessage` refuses anything appended after this point.
-   *
-   * Deferred-attachment checks run off the chain, so they are awaited
-   * separately; with `stopping` set they bail at their next step and never
-   * queue a delivery, so awaiting them first and the chain second is enough.
+   * Phase 2: every notified row runs on `watchChain`, so awaiting it awaits
+   * the rows mid-parse when ingestion closed (`stopping` refuses later ones).
+   * Deferred-attachment checks run off the chain and bail once `stopping` is
+   * set, so they are awaited first.
    */
   async quiesce(): Promise<void> {
     await this.intake.settleDeferredChecks();
     await this.rpc.watchChainTail;
   }
 
-  /**
-   * Phase 3: physical teardown. Slow and fallible; the agent runs it only
-   * after everything durable has been written, and bounds it.
-   */
+  /** Phase 3: slow and fallible; run only after everything durable is written, and bounded. */
   async teardown(): Promise<void> {
     log.info("iMessage channel (imsg) stopping");
     await this.rpc.beginTeardown();
@@ -386,12 +327,8 @@ export class ImsgChannel implements Channel {
   private async sendMessage(message: OutgoingMessage): Promise<SendResult | void> {
     if (message.sticker) {
       await this.sendSticker(message.chatId, message.sticker);
-      // A sticker never carries a reply target: `send.sticker` rejects
-      // `reply_to` (imsg 0.14.1), and the bridge's `stickerReplyTo` selector
-      // probes false. `attach_to` is a different act (affixing the sticker
-      // onto an existing bubble), not wired; see sendSticker. The drop is
-      // reported because the caller threads exactly one message per turn and
-      // would otherwise spend the target on nothing.
+      // `send.sticker` rejects `reply_to`; the drop is reported, since the
+      // caller threads exactly one message per turn.
       return message.replyTo ? { threaded: false } : undefined;
     }
 
@@ -404,9 +341,7 @@ export class ImsgChannel implements Channel {
     // report the drop rather than let the caller retire it on a no-op.
     if (!text) return message.replyTo ? { threaded: false } : undefined;
 
-    // A bare handle can only take the plain `send` (`to`). Resolve it to the
-    // conversation's GUID when one is known so rich sends still work; else
-    // every bridge route below is skipped and the text goes out plain.
+    // A bare handle takes only the plain `send`; resolved to a known GUID, rich sends still work.
     const chatGuid = this.resolveChatGuid(message.chatId);
     const bridgeAddressable = chatGuid !== null;
     const chatId = chatGuid ?? message.chatId;
@@ -417,10 +352,7 @@ export class ImsgChannel implements Channel {
       );
     }
 
-    // Only a `send.rich` that actually carried `reply_to` threads anything.
-    // Every other route out of this loop (bridge down, a rich refusal, a
-    // continuation chunk) lands on the plain `send` below, which has no
-    // reply_to param.
+    // Only a `send.rich` that carried `reply_to` threads; every other route ends on the plain `send`.
     let threaded = false;
     /** Provider GUIDs of the parts that went out, where imsg returned one. */
     const ids: string[] = [];
@@ -430,10 +362,8 @@ export class ImsgChannel implements Channel {
     let sentParts = 0;
     try {
       for (const [i, chunk] of chunks.entries()) {
-        // Threaded replies and expressive-send effects need the IMCore bridge
-        // (send.rich); plain sends stay on the AppleScript transport. Only the
-        // first chunk carries either: continuation chunks read as one message,
-        // not repeated replies, and one effect per message, not one per chunk.
+        // Only the first chunk carries the reply or effect: continuations read
+        // as one message.
         const richParams = i === 0 && (message.replyTo || message.effect)
           ? {
             ...(message.replyTo ? { reply_to: message.replyTo } : {}),
@@ -454,33 +384,22 @@ export class ImsgChannel implements Channel {
             if (message.replyTo) threaded = true;
             continue;
           } catch (err) {
-            // Fall back to a plain send only on a definite refusal (an RPC
-            // error response proves nothing was sent). An ambiguous failure
-            // (timeout, child death) may have sent the message, and a plain
-            // resend would double-deliver, so it propagates: a missing message
-            // is preferred over a duplicate.
+            // A definite refusal only (see the class comment).
             if (!(err instanceof ImsgRpcResponseError)) throw err;
             log.warn({ err, chatId }, "imsg rich send refused; falling back to plain send");
           }
         } else if (richParams && bridgeAddressable) {
-          // Bridge down per the cached snapshot: this goes out plain (the
-          // effect, a structured field, is dropped without leaking into the
-          // text). A rate-limited background re-probe lets a bridge that has
-          // since come up restore rich sends for the next send.
+          // Bridge down per the snapshot: plain (the effect is dropped), with a
+          // rate-limited re-probe for the next send.
           this.rpc.maybeReprobeCapabilities();
         } else if (isBareHttpUrl(chunk) && bridgeAddressable) {
-          // A part that is exactly one URL goes as an Apple rich link preview
-          // when the injected bridge supports it (the balloon iMessage renders
-          // when a human shares a link), else as plain text. send.rich's url
-          // mode accepts no other params (text/reply_to/effect), so this
-          // branch excludes the rich-text one above.
+          // A lone URL goes as a rich link preview when the bridge supports it;
+          // url mode takes no other params, hence a separate branch.
           if (this.richLinksSupported()) {
             const guid = await this.trySendRichLink(chatId, chunk.trim());
             if (guid !== false) { sentParts++; if (guid) ids.push(guid); continue; }
           } else {
-            // Snapshot lacks the rich-link selectors, a state that heals with
-            // a Messages relaunch on the 0.13+ bridge: hence evenIfBridged
-            // (see maybeReprobeCapabilities).
+            // Missing rich-link selectors heal with a Messages relaunch on a newer bridge: hence evenIfBridged.
             this.rpc.maybeReprobeCapabilities({ evenIfBridged: true });
             log.info(
               { chatId, ...this.rpc.capabilityGateDiagnosis(null, ["urlPreviewMessage", "sendRichLinkAction"]) },
@@ -503,22 +422,14 @@ export class ImsgChannel implements Channel {
       else if (sentParts > 0) markPartsSent(err, sentParts, chunks.length);
       throw err;
     }
-    // The text shipped, but if it shipped plain the reply target did not go
-    // with it: the AppleScript `send` has no reply_to. Returning nothing here
-    // would read as "delivered as asked" and the pipeline would retire a
-    // target that never reached a bubble, stranding the rest of the turn.
+    // Shipped plain, the reply target did not go with it; reporting success
+    // would retire a target that never reached a bubble.
     const unthreaded = message.replyTo && !threaded;
     if (!unthreaded && ids.length === 0) return undefined;
     return { ...(unthreaded ? { threaded: false } : {}), ...(ids.length > 0 ? { messageIds: ids } : {}) };
   }
 
-  /**
-   * Rich link previews need more than `advanced_features`: the injected
-   * bridge must expose both rich-link selectors (added in imsg 0.13; an older
-   * bridge still running inside Messages.app reports neither, and send.rich's
-   * url mode refuses). The RPC handler re-checks the live bridge itself; this
-   * cached gate avoids a doomed roundtrip per URL send.
-   */
+  /** Both rich-link selectors (imsg 0.13+) must be on the live bridge; this cached gate saves a doomed roundtrip per URL. */
   private richLinksSupported(): boolean {
     return this.rpc.currentCapabilities.advancedFeatures
       && this.rpc.currentCapabilities.selectors.urlPreviewMessage === true
@@ -526,15 +437,9 @@ export class ImsgChannel implements Channel {
   }
 
   /**
-   * Best-effort rich-link send. imsg fetches link metadata server-side with a
-   * bounded (~8s) deadline and degrades to a URL-only preview on fetch
-   * failure, so an error response here means the send did not happen
-   * (validation or bridge refusal), and a plain text send of the same URL is
-   * safe. An ambiguous failure (timeout, child death) propagates: the message
-   * may already be out, and a fallback would double-send it.
-   *
-   * Returns the GUID it was sent as ("" when imsg returned none), or false
-   * when refused.
+   * An error response means nothing was sent (imsg degrades a failed metadata
+   * fetch itself), so a plain send of the URL is safe; ambiguous failures
+   * propagate. The sent GUID ("" when none), or false when refused.
    */
   private async trySendRichLink(chatId: string, url: string): Promise<string | false> {
     try {
@@ -561,13 +466,7 @@ export class ImsgChannel implements Channel {
     return guid ? this.recent.messages(guid) ?? [] : [];
   }
 
-  /**
-   * The chat GUID for a target: the target itself when it already is one,
-   * else the GUID of the DM conversation with that handle, if this process
-   * has seen one (inbound events and own sends both key the recent-message
-   * ring by GUID). `null` when the handle has no known conversation yet: the
-   * plain `send` still reaches it via `to`, bridge ops cannot.
-   */
+  /** The target when already a GUID, else a seen DM conversation with that handle. Null: only the plain `send` can reach it. */
   private resolveChatGuid(chatId: string): string | null {
     if (isImsgChatGuid(chatId)) return chatId;
     const want = this.normalizeAddress(chatId);
@@ -584,11 +483,7 @@ export class ImsgChannel implements Channel {
     return isImsgChatGuid(chatId) ? { chat_guid: chatId } : { to: chatId };
   }
 
-  /**
-   * The chat GUID a bridge-only op needs, or a clear refusal: with only a bare
-   * handle and no conversation seen yet, there is no `chat_guid` to pass and
-   * `to` is not accepted by any bridge method.
-   */
+  /** No bridge method accepts `to`, so a handle with no seen conversation is refused. */
   private requireChatGuid(chatId: string, op: string): string {
     const guid = this.resolveChatGuid(chatId);
     if (guid) return guid;
@@ -599,12 +494,9 @@ export class ImsgChannel implements Channel {
   }
 
   /**
-   * Tapback, unsend and group rename only exist through the IMCore bridge
-   * (`imsg launch`, which needs SIP off). Without it the RPC is accepted and
-   * then blocks until its request timeout, so refuse at once with a reason
-   * the model can relay. A cached "no bridge" is re-checked first (it may be
-   * a failed startup probe, or a bridge injected since), so a working bridge
-   * is never refused on stale information.
+   * Without the bridge these RPCs are accepted and then block until timeout,
+   * so refuse at once. A cached "no bridge" is re-checked first, so a working
+   * bridge is never refused on stale information.
    */
   private async requireBridge(action: string): Promise<void> {
     const { available, known } = await this.rpc.confirmBridge();
@@ -625,10 +517,7 @@ export class ImsgChannel implements Channel {
   }
 
   async reactToMessage(chatId: string, messageId: string, reaction: MessageReaction, remove = false): Promise<void> {
-    // The param is `kind`, as in `imsg tapback --kind
-    // love|like|dislike|laugh|emphasize|question`; MessageReaction values map
-    // 1:1. The v0.12.3 RPC source also accepts a `reaction` alias, but the
-    // shipped binary ignores it and defaults every tapback to 👍.
+    // `kind` maps 1:1 from MessageReaction; the shipped binary ignores the `reaction` alias and sends 👍.
     const chatGuid = this.requireChatGuid(chatId, "tapback");
     await this.requireBridge("tapback");
     await this.rpc.request("tapback", {
@@ -642,10 +531,8 @@ export class ImsgChannel implements Channel {
 
   async editMessage(chatId: string, messageId: string, text: string): Promise<void> {
     if (!text.trim()) throw new Error("Edited message text cannot be empty");
-    // Apple removed both legacy IMCore edit selectors (editMessageItem and the
-    // older editMessage) in macOS 26 and added a translation-aware variant;
-    // calling message.edit blindly can crash Messages.app. Only proceed when
-    // the selector probe confirmed one of them exists.
+    // macOS 26 removed both legacy edit selectors, and calling message.edit
+    // blindly can crash Messages.app: only with a confirmed selector.
     if (!this.isEditSupported()) {
       // A no-op unless the bridge itself is down: a missing edit selector with
       // a live bridge is an OS limit no re-probe can change.
@@ -675,9 +562,7 @@ export class ImsgChannel implements Channel {
   }
 
   async unsendMessage(chatId: string, messageId: string): Promise<void> {
-    // Requires the IMCore bridge (retractMessagePart). Apple only allows
-    // unsend within 2 minutes of sending; recipients see a "message was
-    // unsent" notice. Bridge/selector failures surface as RPC errors.
+    // Apple allows unsend within 2 minutes; recipients see a notice.
     const chatGuid = this.requireChatGuid(chatId, "unsend");
     await this.requireBridge("unsend");
     await this.rpc.request("message.unsend", {
@@ -689,9 +574,7 @@ export class ImsgChannel implements Channel {
   }
 
   startTyping(chatId: string): StopTyping {
-    // Typing indicators require the IMCore bridge; without it every tick
-    // would error, so degrade to a no-op, after a rate-limited background
-    // re-probe so a bridge that came up since is used by the next start.
+    // Every tick would error without the bridge: a no-op, after a rate-limited re-probe.
     if (!this.rpc.currentCapabilities.typingIndicators) {
       this.rpc.maybeReprobeCapabilities();
       return () => {};
@@ -712,9 +595,7 @@ export class ImsgChannel implements Channel {
     const MAX_ERRORS = 5;
     const loop = startTypingLoop({
       tick: () => setTypingState(true),
-      // The bridge's indicator persistence across time isn't documented, so
-      // refresh periodically. The cadence can be gentle: each tick is a local
-      // IMCore call, not a network round trip.
+      // Persistence is undocumented, so refresh; each tick is a local IMCore call.
       intervalMs: 10_000,
       ttlMs: 2 * 60 * 1000,
       maxErrors: MAX_ERRORS,
@@ -738,13 +619,9 @@ export class ImsgChannel implements Channel {
   private async handleWatchMessage(data: Record<string, unknown>, generation: number): Promise<void> {
     const rowId = typeof data.id === "number" ? data.id : 0;
 
-    // Entry guard: refuse rows that have not started when ingestion closes.
-    // The cursor only advances at the end of a successful dispatch, so a row
-    // declined here replays from `since_rowid` in the next process.
-    //
-    // A row already inside processWatchRow is not covered: it finishes into
-    // the batcher (the agent awaits `quiesce()` before draining). Abandoning
-    // it mid-flight could leave it neither dispatched nor replayable.
+    // Refused before it starts: the cursor never advanced, so it replays in the
+    // next process. A row already inside processWatchRow finishes (the agent
+    // awaits `quiesce()`); abandoned mid-flight it could be lost.
     if (this.rpc.isStopping) {
       log.info({ rowId }, "imsg row refused: channel stopped (cursor left un-advanced, row replays on restart)");
       return;
@@ -753,21 +630,14 @@ export class ImsgChannel implements Channel {
     try {
       await this.processWatchRow(data, rowId, generation);
     } catch (err) {
-      // A row's handling can outlive its subscription: the child restarts, the
-      // new one replays this row and advances the cursor past it, and only
-      // then does the old handling reject. That late failure is stale, and
-      // flooring on it would resubscribe from a cursor already past the row.
-      // Only the current generation's failures halt, floor and resubscribe.
+      // The child restarted and replayed this row past the cursor before this
+      // handling failed: stale, and flooring on it would resubscribe past the row.
       if (generation !== this.rpc.generation) {
         log.debug({ err, rowId, generation, current: this.rpc.generation }, "imsg stale-generation row failure ignored");
         return;
       }
-      // Any failure handling this row (a message dispatch, a slash command
-      // handler, anything unexpected) halts, floors and resubscribes, so no
-      // later row advances the cursor past it.
-      //
-      // Except a row that keeps failing: it would hold back every message
-      // after it for good. It is skipped, and the owner told whose it was.
+      // Any failure halts, floors and resubscribes, so no later row advances
+      // past it; a row that keeps failing is skipped and the owner told.
       if (this.rpc.rowGivenUp(rowId, err)) {
         const told = await this.reportSkippedRow(data);
         // A restart replays the row meanwhile: that replay decides.
@@ -784,20 +654,11 @@ export class ImsgChannel implements Channel {
   }
 
   private async processWatchRow(data: Record<string, unknown>, rowId: number, generation: number): Promise<void> {
-    // At-least-once ordering: the rowid cursor and the GUID dedupe entry
-    // advance only after a row is fully handled (dispatched or deliberately
-    // dropped). Advancing first and crashing mid-dispatch would drop the
-    // message on resubscribe; advancing after means a crash replays the row,
-    // and the persistent GUID dedupe makes the replay a harmless duplicate.
-    // Any throw here propagates to handleWatchMessage → recoverFromGap.
-    //
-    // Generation staleness: while this row waits on an await (attachment
-    // load, a command handler, the dispatch hand-off), the child can restart
-    // and the new generation replay this same row. The replay is then
-    // authoritative: the stale row must not dispatch, record the GUID or
-    // advance the cursor (a double delivery, an out-of-order one, or the
-    // replay deduped away). `generation` is re-checked after every await that
-    // precedes a side effect.
+    // At-least-once: the cursor and GUID dedupe advance only after the row is
+    // fully handled, so a crash replays it and the dedupe makes the replay
+    // harmless. A throw goes to recoverFromGap. While this row awaits, the
+    // child can restart and replay it; the replay is then authoritative, so
+    // `generation` is re-checked after every await before a side effect.
     const row = readWatchRowFields(data);
     const { chatGuid, guid, text, isFromMe, senderName, timestampMs, isGroup, threadOriginatorGuid } = row;
     if (!chatGuid) {
@@ -806,10 +667,8 @@ export class ImsgChannel implements Channel {
       return;
     }
 
-    // Inbound tapbacks surface as reaction events (include_reactions: true).
-    // Handled before ring recording so a reaction row never pollutes substring
-    // targeting. Tapbacks are ambient;
-    // dispatch is best-effort and the cursor always advances past them.
+    // Before ring recording, so a reaction never pollutes substring targeting.
+    // Ambient: best-effort, and the cursor always advances.
     if (data.is_reaction === true) {
       await this.handleInboundReaction(data, row);
       if (this.rpc.isStaleGeneration(generation, rowId)) return;
@@ -869,9 +728,7 @@ export class ImsgChannel implements Channel {
     const slashCommand = parseWatchRowCommand(text);
     if (slashCommand) {
       for (const handler of this.commandHandlers) {
-        // A throwing command handler propagates to handleWatchMessage →
-        // recoverFromGap (halt + floor + resubscribe), so the command row is
-        // replayed rather than skipped when a later row advances the cursor.
+        // A throw goes to recoverFromGap, so the command row replays rather than being skipped.
         await handler(slashCommand.command, chatGuid, senderName, slashCommand.args, senderId);
       }
       // If the child restarted while a handler ran, the replay owns this row:
@@ -882,23 +739,16 @@ export class ImsgChannel implements Channel {
       return;
     }
 
-    // Attachments arrive as local file paths (imsg reads chat.db directly).
-    // Admission (advisory, see AdmissionPredicate): a chat the agent is about
-    // to refuse (a stranger's DM, a group nobody activated) gets nothing spent
-    // on it and no presence signal. Its attachments are not copied to disk and
-    // it is not marked read. The row is still dispatched so the agent makes
-    // (and logs) the real custody decision, and the cursor advances as usual.
+    // Admission is advisory here: a chat the agent will refuse gets no disk
+    // copy, no read mark and no presence signal, but is still dispatched so the
+    // agent makes and logs the custody decision.
     const admitted = this.isAdmitted(chatGuid);
     const rawAttachments = admitted && Array.isArray(data.attachments) ? data.attachments as Array<Record<string, unknown>> : [];
-    // `deferred` = attachments whose file is not on disk yet (still
-    // downloading). They are announced as pending and re-checked in the
-    // background once this row has been dispatched.
+    // `deferred`: still downloading; announced as pending and re-checked after dispatch.
     const loaded = await this.intake.loadAttachments(rawAttachments, chatGuid, { isGroup });
     const { images, documents, deferred, waitingFiles, oversized } = loaded;
-    // An audio attachment (an Audio Message, a voice memo) is transcribed on
-    // this Mac before the staleness check below, like the HEIC conversion
-    // inside loadAttachments. Bounded for the whole message
-    // (VOICE_MESSAGE_BUDGET_MS); a failure leaves the file notice alone.
+    // Transcribed on this Mac before the staleness check, bounded per message;
+    // a failure leaves the file notice alone.
     const heard = [...loaded.files, ...waitingFiles];
     const voice = heard.some((file) => isAudioAttachment(file.mimeType, file.filename));
     const voiceMarker = voice ? await voiceTranscriptMarkers(loaded.files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
@@ -918,10 +768,8 @@ export class ImsgChannel implements Channel {
       this.rpc.maybeReprobeCapabilities();
     }
 
-    // Decide before writing the markers whether the deferred attachments will
-    // really be followed up, so "still downloading" is never promised for a
-    // message that won't get a follow-up (watch cap reached, or this message's
-    // watch already finished and this is a re-seen copy).
+    // Decided before writing the markers, so "still downloading" is never
+    // promised for a message that gets no follow-up.
     const deferKey = guid || `row:${rowId}`;
     const deferPlan = deferred.length > 0 ? this.intake.planDeferredAttachmentWatch(deferKey, deferred.length) : "none";
     const pendingForMarkers = deferPlan === "arm" || deferPlan === "active" ? deferred : [];
@@ -935,14 +783,10 @@ export class ImsgChannel implements Channel {
     // says nothing.
     const satelliteMarker = text.trim() && isSatelliteService(service) ? SATELLITE_MARKER : "";
 
-    // Reply context gates on thread_originator_guid only, which chat.db sets
-    // solely on genuine long-press → Reply messages. reply_to_guid mirrors a
-    // chat.db column set on virtually every message (pointing at the one
-    // before it, usually Tomo's last outbound), so falling back to it would
-    // tag every plain message as a reply. For a genuine threaded reply imsg
-    // resolves reply_to_text from the originator; when it couldn't, the
-    // recent-message ring is tried before the quote-less marker. Only rows
-    // with real content are tagged, so a ghost row can't become a prompt.
+    // Only thread_originator_guid marks a genuine Reply: reply_to_guid is set on
+    // nearly every row (usually pointing at Tomo's last message). Without imsg's
+    // reply_to_text the ring is tried before a quote-less marker. Only rows
+    // with content are tagged, so a ghost row can't become a prompt.
     const hasContent = Boolean(text.trim()) || images.length > 0 || documents.length > 0 || files.length > 0;
     const replyMarker = threadOriginatorGuid && hasContent
       ? formatReplyContextMarker(
@@ -953,9 +797,7 @@ export class ImsgChannel implements Channel {
 
     const composedText = composeInboundText(text, [satelliteMarker, replyMarker, stickerMarker, imageMarker, docMarker, fileMarker, voiceMarker]);
 
-    // Ghost, poll, and system rows can arrive with no text or usable
-    // attachment. Do not turn them into blank agent prompts. `files` is
-    // checked too, so a file never depends on its notice reaching composedText.
+    // Ghost, poll and system rows must not become blank prompts.
     if (!composedText.trim() && images.length === 0 && documents.length === 0 && files.length === 0) {
       log.debug({ guid }, "Ignoring empty imsg message (no text or attachments)");
       this.rpc.advanceCursor(rowId);
@@ -990,17 +832,12 @@ export class ImsgChannel implements Channel {
     // Final staleness gate before the delivery side effect.
     if (this.rpc.isStaleGeneration(generation, rowId)) return;
 
-    // The enqueue is awaited so "dispatched" is real before the cursor
-    // commits. A throw propagates to handleWatchMessage → recoverFromGap,
-    // which leaves the cursor un-advanced so the row replays.
+    // Awaited, so "dispatched" is real before the cursor commits.
     const accepted = await this.dispatch(message);
 
-    // A refusal is not a throw and must not be read as success. The agent
-    // refuses only once its batcher has been drained for shutdown, so nothing
-    // downstream holds this row: recording the GUID would dedupe the replay
-    // away, and advancing the cursor would skip it. Leaving both, the next
-    // process replays the row from `since_rowid`. No recoverFromGap either:
-    // nothing failed, and the channel is stopping.
+    // The agent refuses only once drained for shutdown: recording the GUID or
+    // advancing the cursor would lose the row, so both are left and the next
+    // process replays it. Nothing failed, so no recoverFromGap.
     if (!accepted) {
       log.warn(
         { rowId, guid },
@@ -1016,30 +853,20 @@ export class ImsgChannel implements Channel {
     if (guid) this.messageGuidDedupe.record(guid);
     this.rpc.advanceCursor(rowId);
 
-    // Only once the row is committed: armed earlier, a refused or superseded
-    // row would leave a watch behind for a message the replay is about to
-    // deliver (and arm) again.
+    // Only once committed: a refused or superseded row would leave a watch for a message the replay arms again.
     if (deferPlan === "arm") {
       this.intake.startDeferredAttachmentWatch(deferKey, deferred, rawAttachments, message, text);
     }
   }
 
   /**
-   * Hand a message to every registered handler and await the hand-off. The
-   * handler promise resolves once the agent has queued/batched the message
-   * (not when the turn completes), which is the right commit point for the
-   * at-least-once cursor.
-   *
-   * Two ways to not commit: a rejection propagates (the hand-off itself broke)
-   * so the caller skips the cursor advance and the row replays, and a `false`
-   * resolution means the agent declined custody: same outcome, no throw.
+   * Resolves once the agent has queued the message (not when the turn ends),
+   * the commit point for the at-least-once cursor. A rejection or a `false`
+   * both leave the row to replay.
    */
   private async dispatch(message: IncomingMessage): Promise<boolean> {
     const accepted = await Promise.all(this.handlers.map((handler) => handler(message)));
-    // Unanimity, not majority: one refusal means at least one handler has no
-    // memory of this row, and the cursor may only move for a row every handler
-    // took custody of. With a single registered handler (the Agent) this is
-    // just its own answer.
+    // Unanimity: the cursor moves only for a row every handler took custody of.
     return accepted.every(Boolean);
   }
 
@@ -1048,11 +875,8 @@ export class ImsgChannel implements Channel {
     row: ImsgWatchRowFields,
   ): Promise<void> {
     const { chatGuid } = row;
-    // Only surface tapbacks other people add; removals and own reactions
-    // are noise. Dedupe by reaction-row GUID so watch replays don't re-fire.
-    // Reactions are ambient, so checkAndRecord (record-before-dispatch) is
-    // fine: a dropped tapback on a mid-dispatch crash is acceptable, unlike a
-    // dropped message.
+    // Only others' added tapbacks, deduped by reaction-row GUID. Recorded
+    // before dispatch: a tapback lost to a crash is acceptable, unlike a message.
     if (row.isFromMe) return;
     if (data.is_reaction_add !== true) return;
     // Our own tapback coming back from the owner's own address (imsg-self-echo.ts).
@@ -1098,11 +922,7 @@ export class ImsgChannel implements Channel {
       handler(message).catch((err) => log.error({ err }, "iMessage tapback handler failed"))));
   }
 
-  /**
-   * A "from me" DM row that is not something Tomo just sent was sent from
-   * this Mac's account on another device. Skipped, but logged: if that is the
-   * owner texting Tomo, it will never be answered.
-   */
+  /** Sent from this account on another device: skipped, but logged, since an owner texting Tomo that way is never answered. */
   private noteFromMeRow(row: ImsgWatchRowFields): void {
     if (row.isGroup || !row.text.trim() || this.selfEcho.sentRecently(row.text, row.timestampMs)) return;
     this.fromOtherDevice.count++;
@@ -1129,11 +949,9 @@ export class ImsgChannel implements Channel {
   // --- Outbound attachments ---
 
   /**
-   * A spoken reply as a native Audio Message bubble: imsg's `send.attachment`
-   * with `audio: true` (0.22+, the IMCore bridge) converts the file to
-   * CAF/Opus itself and marks it as an audio message. Without the bridge, or
-   * when imsg refuses it outright, the file goes as an ordinary audio
-   * attachment (the plain `send`), which plays but is not a voice bubble.
+   * A native Audio Message bubble via `send.attachment` with `audio: true`
+   * (bridge, imsg 0.22+); otherwise, or on a refusal, an ordinary audio
+   * attachment through the plain `send`.
    */
   async sendVoice(chatId: string, audioPath: string, options?: SendVoiceOptions): Promise<void> {
     if (!existsSync(audioPath)) throw new AttachmentUnreadableError(audioPath);
@@ -1158,14 +976,7 @@ export class ImsgChannel implements Channel {
     await this.rpc.request("send", { ...this.imsgTarget(chatGuid), file: audioPath });
   }
 
-  /**
-   * Threading an attachment needs the IMCore bridge: `send.attachment` is the
-   * only RPC that accepts `reply_to`, and it is bridge-only (imsg 0.14.1: a
-   * `reply_to` send reports transport `bridge_v2`, while the plain `send` file
-   * param rides AppleScript). Gated like every other bridge surface so an
-   * un-injected Messages.app degrades to an unthreaded attachment instead of
-   * failing the send.
-   */
+  /** `send.attachment` is the only RPC taking `reply_to`, and it is bridge-only; without it the attachment goes unthreaded. */
   private attachmentReplyToSupported(): boolean {
     return this.rpc.currentCapabilities.advancedFeatures
       && this.rpc.currentCapabilities.rpcMethods.has("send.attachment")
@@ -1173,22 +984,11 @@ export class ImsgChannel implements Channel {
   }
 
   /**
-   * Send a file, optionally threaded to `replyTo` and optionally followed by a
-   * caption as its own message (iMessage attachments carry no caption field).
-   *
-   * Returns `{ threaded: false }` only when a `replyTo` was asked for and
-   * neither the picture nor its caption went out threaded (bridge down, or a
-   * refusal with no caption to fall back to). The caller hands the target to
-   * exactly one message, so it needs an honest answer.
-   *
-   * The caption is threaded only as a fallback: behind a threaded picture it
-   * ships plain (one reply per turn). When the picture could not thread, the
-   * caption inherits the target and its result is this call's: text threading
-   * (`send.rich`) and attachment threading (`send.attachment`) are separate
-   * bridge surfaces, so an imsg too old for the latter can still thread the
-   * caption. That matters for a final one-block `caption + MEDIA:path`, with
-   * no later send to reoffer the target to. With the bridge down the caption
-   * goes plain and reports `{ threaded: false }` itself.
+   * A file, optionally threaded, optionally followed by its caption as a
+   * message of its own. `{ threaded: false }` only when a `replyTo` was asked
+   * and neither went out threaded. The caption takes the target only when the
+   * picture could not (text and attachment threading are separate bridge
+   * surfaces), which matters for a final `caption + MEDIA:path`.
    */
   private async sendAttachment(
     chatGuid: string,
@@ -1196,18 +996,12 @@ export class ImsgChannel implements Channel {
     caption?: string,
     replyTo?: string,
   ): Promise<SendResult | void> {
-    // A relative path would be opened against the daemon's cwd, which is not
-    // what any guard judged: the senders anchor one at the workspace before it
-    // gets here, so one that still arrives relative is refused, never opened.
+    // A relative path would open against the daemon's cwd, which no guard
+    // judged: the senders anchor it first, so one still relative is refused.
     if (!isAbsolute(filePath) || !existsSync(filePath)) {
-      // A definite pre-flight failure, thrown: returning normally would report
-      // a picture that never left as delivered, caption included (the caller
-      // ships `caption + photo` as one send). delivery-pipeline.ts owns the
-      // fallback: on this error it delivers the caption as text and records
-      // the picture as failed. A caption sent from here would be invisible to
-      // the pipeline, which would count the block delivered or send the
-      // caption twice. The file can vanish between the pipeline's existsSync
-      // and this one, so this is reachable with a caption in hand.
+      // Thrown, not returned: delivery-pipeline.ts then sends the caption as
+      // text and records the picture failed. A caption sent from here would
+      // be invisible to it (counted delivered, or sent twice).
       log.warn({ path: filePath }, "Attachment file not found");
       throw new AttachmentUnreadableError(filePath);
     }
@@ -1222,19 +1016,14 @@ export class ImsgChannel implements Channel {
         await this.rpc.request("send.attachment", { chat_guid: chatGuid, file: filePath, reply_to: replyTo });
         threaded = true;
       } catch (err) {
-        // Same rule as send.rich: fall back to a plain send only on a definite
-        // refusal (an RPC error response proves nothing was sent). An
-        // ambiguous failure may already have dispatched the attachment, and
-        // resending it would double-deliver the picture.
+        // A definite refusal only, as for send.rich.
         if (!(err instanceof ImsgRpcResponseError)) throw err;
         log.warn({ err, chatId: chatGuid }, "imsg threaded attachment send refused; falling back to an unthreaded send");
       }
     } else if (replyTo && !resolvedGuid) {
       log.info({ chatId: chatGuid }, "imsg target is a bare handle with no known chat GUID; sending the attachment unthreaded");
     } else if (replyTo) {
-      // Bridge down (or an imsg too old for send.attachment): the picture
-      // still ships, unthreaded. A rate-limited re-probe lets a bridge that
-      // has since come up thread the next one.
+      // Bridge down or imsg too old: unthreaded, with a re-probe for the next one.
       this.rpc.maybeReprobeCapabilities();
       log.info(
         { chatId: chatGuid, ...this.rpc.capabilityGateDiagnosis("send.attachment", ["sendAttachment"]) },
@@ -1272,11 +1061,9 @@ export class ImsgChannel implements Channel {
   // --- Outbound grouped messages (send.multipart) ---
 
   /**
-   * The grouped-send path is live: bridge injected, the installed imsg has
-   * `send.multipart` (0.22+), and the running bridge probed `sendMultipart`.
-   * Whether that bridge also takes file parts is only known when imsg asks it
-   * at send time; an older one refuses before dispatch (`not_started`), and
-   * the caller then sends the pieces separately.
+   * Bridge injected, imsg 0.22+, `sendMultipart` probed. Whether it takes file
+   * parts is known only at send time: an older bridge refuses (`not_started`)
+   * and the caller sends the pieces separately.
    */
   private multipartSupported(): boolean {
     const caps = this.rpc.currentCapabilities;
@@ -1321,9 +1108,7 @@ export class ImsgChannel implements Channel {
         wentOut = false;
         throw markNothingSent(err);
       }
-      // imsg answers DELIVERY_OUTCOME_UNKNOWN (or a delivery failure that is not retry-safe)
-      // when the message may have gone out: say "unknown", and keep the
-      // definite RPC error out of the chain so nobody sends the parts again.
+      // It may have gone out: "unknown", with the definite RPC error kept out of the chain so nobody resends.
       log.warn({ err, chatId: chatGuid }, "imsg grouped send failed; it may have been delivered");
       // eslint-disable-next-line preserve-caught-error -- a cause would carry the definite RPC error (provablyUndelivered walks it); logged above instead
       throw new Error(`imsg grouped send outcome unknown: ${errorMessage(err)}`);
@@ -1335,14 +1120,9 @@ export class ImsgChannel implements Channel {
   // --- Outbound stickers ---
 
   /**
-   * The whole native-sticker path is live: bridge injected, the installed
-   * imsg advertises `send.sticker` (added in 0.13), and the bridge selector
-   * probe confirmed the sticker IMCore surface (`stickerSend` is the
-   * conjunction imsg computes over the five transfer/message selectors it
-   * needs). Like the rich-link selectors, and unlike the macOS 26 edit
-   * selectors, an absent `stickerSend` with a live bridge usually means the
-   * injected dylib predates 0.13, which heals when Messages relaunches with
-   * the newer bridge; see the reprobe in sendSticker.
+   * Bridge injected, imsg 0.13+ with `send.sticker`, and the `stickerSend`
+   * selectors probed. Absent with a live bridge usually means a pre-0.13
+   * dylib, which heals when Messages relaunches.
    */
   private stickerSendSupported(): boolean {
     return this.rpc.currentCapabilities.advancedFeatures
@@ -1351,38 +1131,17 @@ export class ImsgChannel implements Channel {
   }
 
   /**
-   * OutgoingMessage.sticker carries one of two channel-bound payload shapes:
-   * a Telegram `file_id` or a local image path for iMessage (starting with
-   * `/` or `~`). Path-shaped values go to `send.sticker` (a native sticker
-   * balloon via the IMCore bridge); anything else is a Telegram id that means
-   * nothing here and is refused.
-   *
-   * The discriminator leans on file_ids being URL-safe-base64-ish, an
-   * observed property, not a documented contract (the Bot API only promises
-   * "a string"). That is accepted: a mis-shaped file_id would have to be sent
-   * on the iMessage channel at all (already a model error), begin with `/` or
-   * `~`, and exactly name an existing local file; and sending a real file is
-   * what MEDIA: already allows from the same model text. Stricter heuristics
-   * (extension checks, charset tests) narrow legitimate paths without
-   * changing that. Do not add a second tag for this.
-   *
-   * A sticker that can't send natively must not vanish: the sticker is the
-   * message. Every definite non-native outcome (unsupported bridge, a
-   * send.sticker refusal such as imsg's 500KB/618px sticker caps or an SMS
-   * chat) degrades to a plain image attachment. Ambiguous failures (timeout,
-   * child death) propagate: the sticker may already be out (same rule as
-   * send.rich).
-   *
-   * `attach_to` (sticking onto an existing message) is not wired: the
-   * STICKER: tag cannot name a target message, and overloading `replyTo`
-   * would turn "threaded reply" into the visually different "affixed to
-   * bubble" act. That act would need its own surface.
+   * A local image path (`/` or `~`) goes to `send.sticker`; anything else is a
+   * Telegram file_id and refused. That leans on file_ids never starting with
+   * `/` or `~`, observed rather than promised; a misfire could only send an
+   * existing local file, which MEDIA: already allows. Do not add a second tag.
+   * The sticker is the message, so every definite non-native outcome degrades
+   * to a plain image attachment; ambiguous failures propagate. `attach_to` is
+   * not wired: STICKER: cannot name a target message.
    */
   private async sendSticker(chatGuid: string, sticker: string): Promise<void> {
-    // Both pre-flight refusals throw, as in sendAttachment: the sticker is the
-    // message, and returning normally would report it delivered.
-    // `AttachmentUnreadableError` is definite (nothing was dispatched), which
-    // lets delivery-pipeline.ts fall back without risking a double send.
+    // Thrown, as in sendAttachment: `AttachmentUnreadableError` is definite, so
+    // the pipeline can fall back without a double send.
     if (!sticker.startsWith("/") && !sticker.startsWith("~")) {
       log.warn({ chatId: chatGuid }, "Non-path sticker value on iMessage channel (Telegram file_ids are channel-bound)");
       throw new AttachmentUnreadableError(sticker, `Sticker reference is not a file path: ${sticker}`);
@@ -1407,16 +1166,11 @@ export class ImsgChannel implements Channel {
         this.recordOwnSend(chatGuid, result, `[sticker: ${basename(filePath)}]`);
         return;
       } catch (err) {
-        // Degrade to a plain attachment only on a definite refusal (an RPC
-        // error response proves nothing was sent). Ambiguous failures may
-        // have dispatched the sticker before dying; propagate rather than
-        // risk the recipient seeing the image twice.
+        // A definite refusal only, as for send.rich.
         if (!(err instanceof ImsgRpcResponseError)) throw err;
         if (isStickerStagingRefusal(err)) {
-          // The dylib's staging-hygiene walk refused the path imsg staged
-          // itself, so an ancestor of the staging root fails its checks (see
-          // imsg-sticker-staging.ts). Diagnosed locally so the log names the
-          // component and the remedy.
+          // The dylib's staging check refused imsg's own staging path: diagnosed
+          // locally so the log names the component and the remedy.
           log.warn(
             { err, chatId: chatGuid, ...stickerStagingDiagnosis() },
             "imsg sticker send refused by the bridge's staging-hygiene check; falling back to a plain image attachment",
@@ -1428,9 +1182,7 @@ export class ImsgChannel implements Channel {
     } else if (!resolvedGuid) {
       log.info({ chatId: chatGuid }, "imsg target is a bare handle with no known chat GUID; sending the sticker as a plain image attachment");
     } else {
-      // Snapshot lacks the sticker surface: a stale snapshot if the bridge is
-      // down, a pre-0.13 dylib if it is up (see stickerSendSupported). Hence
-      // evenIfBridged, as for rich links (see maybeReprobeCapabilities).
+      // A stale snapshot or a pre-0.13 dylib: hence evenIfBridged.
       this.rpc.maybeReprobeCapabilities({ evenIfBridged: true });
       log.info(
         { chatId: chatGuid, ...this.rpc.capabilityGateDiagnosis("send.sticker", ["stickerSend"]) },
@@ -1448,16 +1200,11 @@ export class ImsgChannel implements Channel {
   }
 
   /**
-   * Who an inbound row may speak as, by the service it arrived on
-   * (isImessageService). Only an iMessage row carries its sender's id. A DM
-   * that came another way is dropped (undefined): only the owner's DMs are
-   * answered, and the owner writes over iMessage. In a group such a row is
-   * kept with no sender id, so it cannot pass as the owner (`/summon`, an
-   * approval). Group or DM goes by the chat GUID alone, as admission does
-   * (OwnerRouter.isAllowed), never by the row's own `is_group`. A service
-   * chat.db does not give throws: the row replays, and one that never
-   * resolves is skipped and the owner told (handleWatchMessage). While
-   * chat.db cannot be opened at all no row is skipped: they wait for it.
+   * Who a row may speak as, by its service. Only an iMessage row carries a
+   * sender id: a DM that came another way is dropped (undefined), and in a
+   * group such a row has no sender, so it cannot pass as the owner. Group or DM
+   * goes by the chat GUID alone, as admission does. An unknown service throws
+   * so the row replays; while chat.db is unreadable rows wait.
    */
   private rowOrigin(row: ImsgWatchRowFields): RowOrigin | undefined {
     const service = this.serviceLookup.serviceForGuid(row.guid);
@@ -1494,11 +1241,9 @@ function pushGuid(ids: string[], result: Record<string, unknown>): void {
 }
 
 /**
- * Did imsg answer a `send.multipart` with a refusal that proves nothing went
- * out? An error response whose `data` carries `retry_safe` says so itself
- * (true only for `not_started`). Without it, any error response but -32001
- * ("may have completed or remains in flight") is a refusal before dispatch.
- * A timeout or a dead child is not an error response, and proves nothing.
+ * `retry_safe` in the error data says so itself (true only for `not_started`);
+ * without it, any error response but -32001 is a refusal before dispatch. A
+ * timeout or a dead child proves nothing.
  */
 export function multipartProvablyNotSent(err: unknown): boolean {
   // Refused before anything was written to imsg (channel stopped, never started).

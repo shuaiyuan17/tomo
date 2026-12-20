@@ -144,7 +144,6 @@ export interface LiveSessionsWiring {
   deliveryRouting: DeliveryRouting;
   turnScope: TurnScope;
   contextNudger: ContextNudger;
-  pendingNotes: PendingNotesQueue;
   interruptedNotices: InterruptedAgentNotices;
   queuePendingNote: (sessionKey: string, note: string) => boolean;
   restarts: RestartCoordinator;

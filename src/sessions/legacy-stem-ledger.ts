@@ -13,7 +13,7 @@
 import { readFileSync, existsSync, renameSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { log } from "../logger.js";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
 import { withFileLockSync, type FileLockOptions } from "../file-lock.js";
 import { legacyTranscriptFileStem, LEGACY_STEM_LEDGER_FILENAME, stemHasFilesOnDisk, fileTimestamp } from "./transcript-names.js";
 import { NO_CORRUPT_LEDGER_HOLD, type LegacyStemLedgerFile, type CorruptLedgerHold } from "./store-support.js";
@@ -40,6 +40,11 @@ function isRepairedOwnerList(owners: unknown): owners is string[] {
   return isOwnerList(owners) && owners.every((owner) => owner.length > 0);
 }
 
+/** How long after a failed whole-file quarantine the next read may try again:
+ *  every key's first touch reads the ledger, and a lock or rename that failed
+ *  is not retried per message. */
+const LEDGER_QUARANTINE_RETRY_MS = 60_000;
+
 export class LegacyStemLedger {
   private readonly dir: string;
   private readonly readOnly: boolean;
@@ -54,6 +59,8 @@ export class LegacyStemLedger {
    *  closed for the rest of the streak: the file is absent now, and absent
    *  otherwise means "nothing was ever shared". */
   private legacyStemLedgerUnparseable = false;
+  /** When the next whole-file quarantine may be tried, after one that failed. */
+  private quarantineRetryAt = 0;
   /** One row-healing attempt per streak, not one per key touch. */
   private legacyStemLedgerHealAttempted = false;
   /**
@@ -62,6 +69,8 @@ export class LegacyStemLedger {
    * invalidates it (see `corruptLegacyStemLedgerHold`).
    */
   private legacyStemLedgerCorruptCache: { signature: string; hold: CorruptLedgerHold } | null = null;
+  /** The directory listing's failure is logged once per process. */
+  private corruptScanErrorLogged = false;
 
   constructor(opts: { dir: string; readOnly: boolean; lockOptions: FileLockOptions }) {
     this.dir = opts.dir;
@@ -74,12 +83,18 @@ export class LegacyStemLedger {
     return this.legacyStemLedgerMalformedStems.has(stem);
   }
 
-  /** The directory's entry names; empty when it cannot be read. */
-  private dirNames(): string[] {
+  /** The directory's entry names: `[]` when it does not exist, null when it
+   *  exists and cannot be listed. */
+  private dirNames(): string[] | null {
     try {
       return readdirSync(this.dir);
-    } catch {
-      return [];
+    } catch (err) {
+      if (isEnoent(err)) return [];
+      if (!this.corruptScanErrorLogged) {
+        this.corruptScanErrorLogged = true;
+        log.warn({ err, dir: this.dir }, "Could not list the sessions directory for quarantined ledger copies; every migration they could cover stays deferred");
+      }
+      return null;
     }
   }
   get path(): string {
@@ -237,21 +252,29 @@ export class LegacyStemLedger {
    * `legacyStemLedgerUnparseable` is set. In this process every migration stays
    * deferred until a readable ledger is back; the `.corrupt-` file and the
    * warning are for a human to act on.
+   *
+   * `legacyStemLedgerUnparseable` is set only once the bytes have moved: it is
+   * what says "absent" no longer means "fresh". A lock or rename that failed
+   * leaves the file in place (which `load` still refuses) and is tried again
+   * by the first read after `LEDGER_QUARANTINE_RETRY_MS`.
    */
   private quarantineUnparseableLedger(): void {
     if (this.legacyStemLedgerUnparseable) return;
+    if (Date.now() < this.quarantineRetryAt) return;
+    let settled = false;
     try {
-      withFileLockSync(this.legacyStemLedgerLockPath, () => {
+      settled = withFileLockSync(this.legacyStemLedgerLockPath, () => {
         // Re-checked inside the lock: another process may have replaced the file
         // with a good one, which must not be quarantined.
         try {
-          if (ledgerStems(JSON.parse(readFileSync(this.path, "utf-8"))) !== null) return;
+          if (ledgerStems(JSON.parse(readFileSync(this.path, "utf-8"))) !== null) return true;
         } catch {
           // Still unparseable.
         }
-        if (!existsSync(this.path)) return;
+        if (!existsSync(this.path)) return true;
+        if (!this.quarantineLegacyStemLedger()) return false;
         this.legacyStemLedgerUnparseable = true;
-        this.quarantineLegacyStemLedger();
+        return true;
       }, this.ledgerLockOptions);
     } catch (err) {
       log.warn(
@@ -259,6 +282,7 @@ export class LegacyStemLedger {
         "Could not quarantine the unparseable legacy transcript stem ledger; migrations stay deferred",
       );
     }
+    if (!settled) this.quarantineRetryAt = Date.now() + LEDGER_QUARANTINE_RETRY_MS;
   }
 
   /** A free `_legacy_stems.json.corrupt-<ts>[-<n>]`, or null when a hundred of
@@ -287,10 +311,15 @@ export class LegacyStemLedger {
    * Otherwise the parse is cached against a signature over the copies' names,
    * sizes and mtimes, so deleting or repairing a copy releases the hold on the
    * next message.
+   *
+   * Null when the directory cannot be listed: any copy might be there, and the
+   * cache is kept for the next listing that works.
    */
-  private corruptLegacyStemLedgerHold(): CorruptLedgerHold {
+  private corruptLegacyStemLedgerHold(): CorruptLedgerHold | null {
     const prefix = `${LEGACY_STEM_LEDGER_FILENAME}.corrupt-`;
-    const files = this.dirNames().filter((name) => name.startsWith(prefix)).sort();
+    const names = this.dirNames();
+    if (names === null) return null;
+    const files = names.filter((name) => name.startsWith(prefix)).sort();
     if (files.length === 0) {
       this.legacyStemLedgerCorruptCache = null;
       return NO_CORRUPT_LEDGER_HOLD;
@@ -337,8 +366,9 @@ export class LegacyStemLedger {
   }
 
   /**
-   * The `.corrupt-` copy that makes `target` (a case-folded legacy stem)
-   * unknown, or null when none does.
+   * The path of the `.corrupt-` copy that makes `target` (a case-folded legacy
+   * stem) unknown, the sessions directory itself when it cannot be listed, or
+   * null when nothing does.
    *
    * `stems` is the healed ledger's rows. A stem with a row there has readable
    * owners, so not even an unparseable copy holds it; every other stem is held
@@ -346,13 +376,14 @@ export class LegacyStemLedger {
    */
   heldByCorrupt(target: string, stems: Record<string, string[]>): string | null {
     const hold = this.corruptLegacyStemLedgerHold();
+    if (hold === null) return this.dir;
     const named = hold.stems.get(target);
-    if (named !== undefined) return named;
+    if (named !== undefined) return join(this.dir, named);
     if (hold.unparseable === null) return null;
     for (const stem of Object.keys(stems)) {
       if (stem.toLowerCase() === target) return null;
     }
-    return hold.unparseable;
+    return join(this.dir, hold.unparseable);
   }
 
   /** One line per failure streak: the ledger is read on every key's first

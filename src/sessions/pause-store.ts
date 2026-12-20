@@ -1,7 +1,5 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { writeJsonAtomicSync } from "../fs-utils.js";
-import { log } from "../logger.js";
+import { isRecord } from "../is-record.js";
+import { KeyedJsonFile } from "./keyed-json-file.js";
 
 export interface PauseEntry {
   pausedAt: number;
@@ -9,9 +7,9 @@ export interface PauseEntry {
   pausedBy?: string;
 }
 
-interface PauseFile {
-  version: number;
-  pauses: Record<string, PauseEntry>;
+function isPauseEntry(value: unknown): value is PauseEntry {
+  return isRecord(value) && typeof value.pausedAt === "number"
+    && (value.pausedBy === undefined || typeof value.pausedBy === "string");
 }
 
 /**
@@ -19,12 +17,18 @@ interface PauseFile {
  * receipt, before any session, batcher or transcript sees them. Survives
  * restarts and never expires; only /resume lifts a pause. A null filePath
  * keeps the store in memory (tests).
+ *
+ * A pauses file that cannot be read pauses nothing and is never overwritten
+ * (`KeyedJsonFile`); a /pause or /resume still takes effect until the daemon
+ * restarts.
  */
 export class PauseStore {
-  private pauses = new Map<string, PauseEntry>();
+  private readonly file: KeyedJsonFile<PauseEntry>;
+  private readonly pauses: Map<string, PauseEntry>;
 
-  constructor(private readonly filePath: string | null) {
-    this.load();
+  constructor(filePath: string | null) {
+    this.file = new KeyedJsonFile(filePath, "pauses", isPauseEntry);
+    this.pauses = this.file.load();
   }
 
   isPaused(rawKey: string): boolean {
@@ -37,36 +41,13 @@ export class PauseStore {
 
   pause(rawKey: string, pausedBy?: string, now = Date.now()): void {
     this.pauses.set(rawKey, { pausedAt: now, pausedBy });
-    this.persist();
+    this.file.save(this.pauses);
   }
 
   /** Lift a pause. Returns false if the key wasn't paused. */
   resume(rawKey: string): boolean {
     const deleted = this.pauses.delete(rawKey);
-    if (deleted) this.persist();
+    if (deleted) this.file.save(this.pauses);
     return deleted;
-  }
-
-  private load(): void {
-    if (!this.filePath || !existsSync(this.filePath)) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.filePath, "utf-8")) as PauseFile;
-      for (const [key, entry] of Object.entries(raw.pauses ?? {})) {
-        if (entry && typeof entry.pausedAt === "number") this.pauses.set(key, entry);
-      }
-    } catch (err) {
-      log.warn({ err, file: this.filePath }, "Could not load pauses file; starting empty");
-    }
-  }
-
-  private persist(): void {
-    if (!this.filePath) return;
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true });
-      const data: PauseFile = { version: 1, pauses: Object.fromEntries(this.pauses) };
-      writeJsonAtomicSync(this.filePath, data);
-    } catch (err) {
-      log.warn({ err, file: this.filePath }, "Could not persist pauses file");
-    }
   }
 }

@@ -1,9 +1,8 @@
 import { isRecord } from "../is-record.js";
 import { config } from "../config.js";
-import type { Agent } from "../agent.js";
 import { buildCronTools } from "./cron-tools.js";
 import { buildPetTools } from "./pet-tools.js";
-import { buildRecallTools } from "./recall-tools.js";
+import { buildRecallTools, storeRecallSource } from "./recall-tools.js";
 import { buildPeopleTools } from "./people-tools.js";
 import { buildLcmTools } from "./lcm-tools.js";
 import { buildHomeTools } from "./home-tools.js";
@@ -26,7 +25,7 @@ import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { managedReady, managedRepo } from "../agent/managed/wiring.js";
 import { buildMessageTools } from "./message-tools.js";
-import { callerScope, type CallerScope } from "./caller-scope.js";
+import { callerScope, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
@@ -48,13 +47,13 @@ function memoryStore(): MemoryStore {
 }
 
 /** The tools of `buildTomoInternalTools`, handed to the Claude Agent SDK. */
-export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: string): ReturnType<typeof toClaudeMcpServer> {
-  return toClaudeMcpServer(TOMO_INTERNAL_MCP_NAME, TOMO_INTERNAL_MCP_VERSION, buildTomoInternalTools(agent, callerSessionKey).map((tool) => ({
+export function createTomoInternalMcpServer(ports: TomoToolPorts, callerSessionKey: string): ReturnType<typeof toClaudeMcpServer> {
+  return toClaudeMcpServer(TOMO_INTERNAL_MCP_NAME, TOMO_INTERNAL_MCP_VERSION, buildTomoInternalTools(ports, callerSessionKey).map((tool) => ({
     ...tool,
     // The gate let the call through while its turn was live; a background
     // agent's may have ended since, and the handler judges by the turns live now.
     handler: async (args, extra) => {
-      const refusal = agent.ownToolRefusal(callerSessionKey, callIdOf(extra));
+      const refusal = ports.turns.ownToolRefusal(callerSessionKey, callIdOf(extra));
       return refusal ? textResult(refusal, true) : tool.handler(args, extra);
     },
   })));
@@ -72,9 +71,9 @@ function callIdOf(extra: unknown): string | undefined {
  * key (the runtime passes no caller). Anything scoped resolves the turn's
  * audience at call time (`CallerScope`).
  */
-export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): RuntimeTool[] {
-  const scope = callerScope(agent, callerSessionKey);
-  if (isTaskSessionKey(callerSessionKey)) return withoutDenied(buildSubsessionTools(agent, callerSessionKey), agent.taskToolsDenied(callerSessionKey));
+export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTool[] {
+  const scope = callerScope(ports, callerSessionKey);
+  if (isTaskSessionKey(callerSessionKey)) return withoutDenied(buildSubsessionTools(ports, callerSessionKey), ports.access.taskToolsDenied(callerSessionKey));
 
   /** Fixed when built; a change resumes an idle session with the new list, and the gate refuses by the current policy. */
   const denied = isGroupSessionKey(callerSessionKey) && !scope.fullAccessSession ? resolveGroupPolicy(callerSessionKey, config).own.tomoToolsDeny : [];
@@ -90,13 +89,13 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     ...taskOwnerTools(scope),
     ...buildPetTools(),
     ...buildLcmTools({
-      sdkSessionIdFor: () => agent.sdkSessionIdFor(callerSessionKey),
+      sdkSessionIdFor: () => ports.sessions.getSdkSessionId(callerSessionKey),
       sdkSessionsDir: config.sdkSessionsDir,
       workspaceDir: config.workspaceDir,
       sessionsDir: config.sessionsDir,
       sessionKey: callerSessionKey,
-      reserveCompact: (sdkSessionId) => agent.reserveCompact(callerSessionKey, sdkSessionId),
-      finishCompact: (reservation) => agent.finishCompact(reservation),
+      reserveCompact: (sdkSessionId) => ports.compact.reserveCompact(callerSessionKey, sdkSessionId),
+      finishCompact: (reservation) => ports.compact.finishCompact(reservation),
     }),
     ...sessionPeopleTools(scope),
     ...sessionRecallTools(scope),
@@ -113,24 +112,24 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
 }
 
 /** Per call: a summoned group's turn gets the group's reach, by the private-memory guard's rule. */
-function sessionMemoryTools({ agent, key: callerSessionKey, barFor, groupOf, askOwner }: CallerScope): RuntimeTool[] {
+function sessionMemoryTools({ access, memoryOriginFor, key: callerSessionKey, barFor, groupOf, askOwner }: CallerScope): RuntimeTool[] {
   return buildMemoryTools({
     store: memoryStore,
-    // The owner's turn unless it is a memory job's (Agent.memoryOriginFor); a
+    // The owner's turn unless it is a memory job's (TurnScope.memoryOriginFor); a
     // group's turn is the group's.
     access: () => {
       const bar = barFor();
       if (!bar) {
         // A full-access group's turn has the owner's reach; its writes are still the group's in the ledger.
-        const fullGroup = agent.fullAccessGroup(callerSessionKey);
-        return { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true, origin: fullGroup ? groupOrigin(fullGroup) : agent.memoryOriginFor(callerSessionKey) ?? TURN_ORIGIN };
+        const fullGroup = access.fullAccessGroup(callerSessionKey);
+        return { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true, origin: fullGroup ? groupOrigin(fullGroup) : memoryOriginFor(callerSessionKey) ?? TURN_ORIGIN };
       }
       // The one group the turn belongs to (as for request_permission):
       // its folder under groups/ is the only place it writes. None for a
       // batch spanning several chats.
       const groupKey = groupOf(bar);
       // The shared memory that group sees (its `memory` policy); a batch of several chats, what all of them see.
-      const view = agent.barredGroupAccess(callerSessionKey, groupKey ?? MIXED_AUDIENCE_KEY, { once: false }).memory;
+      const view = access.barredGroupAccess(callerSessionKey, groupKey ?? MIXED_AUDIENCE_KEY, { once: false }).memory;
       return { privateBarred: true, canWrite: true, canWriteCore: false, origin: groupOrigin(groupKey), view, ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}) };
     },
     askOwner,
@@ -138,11 +137,11 @@ function sessionMemoryTools({ agent, key: callerSessionKey, barFor, groupOf, ask
 }
 
 /** Owner DM only, with the loop acting; each call refuses a turn not the owner's own on the full prompt before reading anything. */
-function memoryCheckTools({ agent, key: callerSessionKey, ownerSession }: CallerScope): RuntimeTool[] {
+function memoryCheckTools({ ownerFullPromptTurn, key: callerSessionKey, ownerSession }: CallerScope): RuntimeTool[] {
   return ownerSession && memoryLoopActs() ? buildMemoryCheckTools({
     db: () => sharedTomoDb(config.dbPath),
     historyDir: () => memoryHistoryDir(config.tomoHome),
-    allowed: () => agent.canResolveMemoryChecks(callerSessionKey),
+    allowed: () => ownerFullPromptTurn(callerSessionKey),
     acts: memoryLoopActs,
   }) : [];
 }
@@ -155,13 +154,13 @@ function memoryCheckTools({ agent, key: callerSessionKey, ownerSession }: Caller
  * scoped to the group.
  */
 function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
-  const { agent, key: callerSessionKey, ownerSession, fullAccessSession, taskGroupSession, isOwnAudience, fullAccessTurn, askOwner } = scope;
-  return (ownerSession || fullAccessSession || taskGroupSession) && agent.subsessions ? buildTaskOwnerTools({
-    service: () => agent.subsessions,
-    scope: () => (taskGroupSession ? agent.groupTaskScope(callerSessionKey)
+  const { access, turns, subsessions, key: callerSessionKey, ownerSession, fullAccessSession, taskGroupSession, isOwnAudience, fullAccessTurn, askOwner } = scope;
+  return (ownerSession || fullAccessSession || taskGroupSession) && subsessions ? buildTaskOwnerTools({
+    service: () => subsessions,
+    scope: () => (taskGroupSession ? access.groupTaskScope(callerSessionKey)
       : (ownerSession ? isOwnAudience() : fullAccessTurn()) ? callerSessionKey : undefined),
     ...(taskGroupSession ? { groupScope: true } : {}),
-    ownerMessages: () => agent.turnOwnerMessages(callerSessionKey),
+    ownerMessages: () => turns.turnOwnerMessages(callerSessionKey),
     managedReady,
     managedRepo,
     acpAgents: () => (config.acp.enabled ? config.acp.agents : undefined),
@@ -174,7 +173,7 @@ function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
 }
 
 /** Groups never see private people records; `isOwnAudience` fails closed on a mixed batch. */
-function sessionPeopleTools({ agent, key: callerSessionKey, isOwnAudience, fullAccessTurn, barFor, groupOf }: CallerScope): RuntimeTool[] {
+function sessionPeopleTools({ access, key: callerSessionKey, isOwnAudience, fullAccessTurn, barFor, groupOf }: CallerScope): RuntimeTool[] {
   return buildPeopleTools({
     includePrivate: () => (isOwnAudience() && !isGroupSessionKey(callerSessionKey)) || fullAccessTurn(),
     // A group whose `memory.visible` does not name people/ sees no record at all (as its prompt's roster).
@@ -182,16 +181,17 @@ function sessionPeopleTools({ agent, key: callerSessionKey, isOwnAudience, fullA
       const bar = barFor();
       if (!bar) return false;
       const groupKey = groupOf(bar);
-      return !isMemoryPathVisible("people", agent.barredGroupAccess(callerSessionKey, groupKey ?? MIXED_AUDIENCE_KEY, { once: false }).memory);
+      return !isMemoryPathVisible("people", access.barredGroupAccess(callerSessionKey, groupKey ?? MIXED_AUDIENCE_KEY, { once: false }).memory);
     },
   });
 }
 
 /** Only the caller's own transcript; during a summon it is the owner's private history, so recall refuses that turn. */
-function sessionRecallTools({ agent, key: callerSessionKey, ownerSession, isOwnAudience }: CallerScope): RuntimeTool[] {
+function sessionRecallTools({ sessions, ownerFullPromptTurn, key: callerSessionKey, ownerSession, isOwnAudience }: CallerScope): RuntimeTool[] {
+  const source = storeRecallSource(sessions, callerSessionKey);
   return buildRecallTools({
-    search: (opts) => agent.searchSessionTranscript(callerSessionKey, opts),
-    recall: (opts) => agent.recallSessionTranscript(callerSessionKey, opts),
+    search: source.search,
+    recall: source.recall,
     // Counted so the share of searches that find nothing can be watched
     // (tomo_recall_searches_total). The outcome only: never the query.
     onSearch: ({ matched, stopped }) => watchBus.publish({
@@ -202,39 +202,39 @@ function sessionRecallTools({ agent, key: callerSessionKey, ownerSession, isOwnA
     // One way: nothing searches the owner's DM from elsewhere.
     ...(ownerSession ? {
       scopeAll: {
-        allowed: () => agent.canRecallGroupChats(callerSessionKey),
-        groups: () => agent.groupRecallSources(),
-        recallGroup: (key: string, opts: Parameters<Agent["recallGroupTranscript"]>[1]) => agent.recallGroupTranscript(key, opts),
+        allowed: () => ownerFullPromptTurn(callerSessionKey),
+        groups: source.groups,
+        recallGroup: source.recallGroup,
       },
     } : {}),
   });
 }
 
 /** Absent while the broker is off. On a group session they are listed and refuse, so the model can say why. */
-function credentialTools({ agent, key: callerSessionKey, isOwnAudience, fullAccessTurn }: CallerScope): RuntimeTool[] {
-  return agent.credentialBroker
+function credentialTools({ credentialBroker, turns, key: callerSessionKey, isOwnAudience, fullAccessTurn }: CallerScope): RuntimeTool[] {
+  return credentialBroker
     ? buildCredentialTools({
-      broker: agent.credentialBroker,
+      broker: credentialBroker,
       sessionKey: callerSessionKey,
       // Never a group's, full access or not: the value is typed as the next
       // message in the chat the turn came from, which for a group is the group.
       canUse: () => isOwnAudience() && isDmSessionKey(callerSessionKey) && !fullAccessTurn(),
-      origin: () => agent.turnOrigin(callerSessionKey),
+      origin: () => turns.turnOrigin(callerSessionKey),
     })
     : [];
 }
 
 /** Refuses an unsandboxed turn (the owner's own) and one no single group can be held to. */
-function permissionTools({ agent, key: callerSessionKey, barFor, groupOf }: CallerScope): RuntimeTool[] {
+function permissionTools({ access, permissionBroker, key: callerSessionKey, barFor, groupOf }: CallerScope): RuntimeTool[] {
   return buildPermissionTools({
-    broker: agent.permissionBroker,
+    broker: permissionBroker,
     sessionKey: callerSessionKey,
     scope: () => {
       const bar = barFor();
       if (!bar) return { refusal: PERMISSION_NOT_SANDBOXED };
       const groupKey = groupOf(bar);
       if (!groupKey) return { refusal: PERMISSION_NO_GROUP };
-      return agent.mayAskOwner(callerSessionKey, groupKey) ? { groupKey } : { refusal: PERMISSION_NOT_ASKED };
+      return access.mayAskOwner(callerSessionKey, groupKey) ? { groupKey } : { refusal: PERMISSION_NOT_ASKED };
     },
   });
 }
@@ -244,9 +244,22 @@ function withoutDenied(tools: RuntimeTool[], denied: readonly string[]): Runtime
   return denied.length === 0 ? tools : tools.filter((tool) => !denied.includes(tool.name));
 }
 
-/** For a host with one catalog for every session (OpenCode): names and schemas only, never called. */
-export function ownerTaskToolCatalog(agent: Agent): RuntimeTool[] {
-  return buildSubsessionTools(agent, taskSessionKey("s1"), { ownerScoped: true });
+/**
+ * For a host with one catalog for every session (OpenCode): the owner's tools,
+ * then their task's, each name once; a shared name keeps the owner's schema,
+ * which also accepts task inputs.
+ */
+export function ownerToolCatalog(ports: TomoToolPorts, ownerKey: string): RuntimeTool[] {
+  const tools = new Map<string, RuntimeTool>();
+  for (const tool of [...buildTomoInternalTools(ports, ownerKey), ...ownerTaskToolCatalog(ports)]) {
+    if (!tools.has(tool.name)) tools.set(tool.name, tool);
+  }
+  return [...tools.values()];
+}
+
+/** An owner's task's tools for that catalog: names and schemas only, never called. */
+export function ownerTaskToolCatalog(ports: TomoToolPorts): RuntimeTool[] {
+  return buildSubsessionTools(ports, taskSessionKey("s1"), { ownerScoped: true });
 }
 
 /**
@@ -254,11 +267,11 @@ export function ownerTaskToolCatalog(agent: Agent): RuntimeTool[] {
  * reads, and (owner's tasks) writes under memory/projects/. It speaks only to
  * its owning scope.
  */
-function buildSubsessionTools(agent: Agent, taskKey: string, catalog?: { ownerScoped: true }): RuntimeTool[] {
+function buildSubsessionTools({ access, subsessions }: TomoToolPorts, taskKey: string, catalog?: { ownerScoped: true }): RuntimeTool[] {
   // Privacy follows the owning scope; unknown fails closed (as a group).
-  const groupScope = (): boolean => (catalog ? false : agent.isPrivateMemoryBarred(taskKey));
+  const groupScope = (): boolean => (catalog ? false : access.isPrivateMemoryBarred(taskKey));
   return [
-    ...buildTaskSelfTools({ service: () => agent.subsessions, key: taskKey }),
+    ...buildTaskSelfTools({ service: () => subsessions, key: taskKey }),
     // Bound to the task key: a task schedules check-backs on itself only.
     ...buildCronTools(undefined, taskKey),
     // No recall: a task's turns are not recorded in a Tomo transcript (its
@@ -266,7 +279,7 @@ function buildSubsessionTools(agent: Agent, taskKey: string, catalog?: { ownerSc
     // record (task_status) and the SDK's own context are what it has.
     ...buildPeopleTools({
       includePrivate: () => !groupScope(),
-      hidden: () => groupScope() && !isMemoryPathVisible("people", agent.barredGroupAccess(taskKey, taskKey, { once: false }).memory),
+      hidden: () => groupScope() && !isMemoryPathVisible("people", access.barredGroupAccess(taskKey, taskKey, { once: false }).memory),
     }).filter((t) => t.name === "list_people"),
     // The owner's task writes whole files and appends, under projects/ only,
     // marked with its id (MemoryStore holds it to that); the rest of what
@@ -281,8 +294,8 @@ function buildSubsessionTools(agent: Agent, taskKey: string, catalog?: { ownerSc
             : { privateBarred: false, canWrite: false, canWriteCore: false };
         }
         // A group-scoped task sees its own group's folder, no other's.
-        const parent = agent.subsessions?.parentKeyOf(taskKey);
-        const view = agent.barredGroupAccess(taskKey, taskKey, { once: false }).memory;
+        const parent = subsessions?.parentKeyOf(taskKey);
+        const view = access.barredGroupAccess(taskKey, taskKey, { once: false }).memory;
         return { privateBarred: true, canWrite: false, canWriteCore: false, view, ...(parent && isGroupSessionKey(parent) ? { groupDir: groupMemoryDir(parent) } : {}) };
       },
       ...(groupScope() ? { readOnly: true } : { subsession: true }),

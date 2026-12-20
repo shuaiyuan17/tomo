@@ -42,8 +42,8 @@ interface Setup {
   taskDenied?: string[];
 }
 
-/** An agent with only what a tool list is built from; nothing here is called by a handler in this test. */
-function stubAgent(setup: Setup): never {
+/** Tool ports with only what a tool list is built from; nothing here is called by a handler in this test. */
+function stubPorts(setup: Setup): never {
   resetConfig({
     identities: setup.owner === false ? [] : [ownerIdentity("alex", { telegram: "12345" })],
     groupPolicies: structuredClone(setup.policies ?? {}),
@@ -58,8 +58,7 @@ function stubAgent(setup: Setup): never {
     subsessions: setup.subsessions === false ? undefined : { available: () => true },
     credentialBroker: setup.broker ? {} : undefined,
     permissionBroker: {},
-    isPrivateMemoryBarred: () => setup.barred === true,
-    taskToolsDenied: () => setup.taskDenied ?? [],
+    access: { isPrivateMemoryBarred: () => setup.barred === true, taskToolsDenied: () => setup.taskDenied ?? [] },
   } as never;
 }
 
@@ -121,8 +120,8 @@ const CASES: Array<[string, string, Setup]> = [
 describe("tomo-internal tools per caller", () => {
   it("are those recorded, word for word", async () => {
     const lists: Record<string, RuntimeTool[]> = {};
-    for (const [label, key, setup] of CASES) lists[`${label} (${key})`] = buildTomoInternalTools(stubAgent(setup), key);
-    lists["the owner's task catalog (ownerTaskToolCatalog)"] = ownerTaskToolCatalog(stubAgent({ everything: true }));
+    for (const [label, key, setup] of CASES) lists[`${label} (${key})`] = buildTomoInternalTools(stubPorts(setup), key);
+    lists["the owner's task catalog (ownerTaskToolCatalog)"] = ownerTaskToolCatalog(stubPorts({ everything: true }));
     await expect(`${JSON.stringify(record(lists), null, 2)}\n`).toMatchFileSnapshot("./fixtures/internal-tools-pin.json");
   });
 });

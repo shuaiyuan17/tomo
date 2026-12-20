@@ -83,7 +83,7 @@ async function setup(act = true): Promise<{ agent: AgentInstance; tg: MockChanne
 }
 
 function tool(agent: AgentInstance, key: string, name: string): SdkTool | undefined {
-  return (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools.find((t) => t.name === name);
+  return (createTomoInternalMcpServer(agent.toolPorts, key) as unknown as { tools: SdkTool[] }).tools.find((t) => t.name === name);
 }
 
 /** From inside the turn whose prompt contains `match`: the gate, and what memory_check_list answers. */
@@ -93,7 +93,7 @@ async function listDuring(agent: AgentInstance, match: string, trigger: () => Pr
   mockSdk.responseFn = async (text) => {
     if (!text.includes(match)) return "ok";
     during?.();
-    out = { gate: agent.canResolveMemoryChecks(OWNER), result: await list.handler({}, {}) };
+    out = { gate: agent.toolPorts.ownerFullPromptTurn(OWNER), result: await list.handler({}, {}) };
     return "NO_REPLY";
   };
   await trigger();
@@ -157,8 +157,8 @@ describe("the gate of memory_check_list and memory_check_resolve, turn by turn",
     const { agent, tg, ids } = await setup();
     expect(tool(agent, "task:s1", "memory_check_list")).toBeUndefined();
     expect(tool(agent, "task:s1", "memory_check_resolve")).toBeUndefined();
-    expect(agent.canResolveMemoryChecks("task:s1")).toBe(false);
-    expect(agent.canResolveMemoryChecks(`telegram:${GROUP_CHAT}`)).toBe(false);
+    expect(agent.toolPorts.ownerFullPromptTurn("task:s1")).toBe(false);
+    expect(agent.toolPorts.ownerFullPromptTurn(`telegram:${GROUP_CHAT}`)).toBe(false);
     internals(agent).router.summonGroup("telegram", GROUP_CHAT);
     const resolve = tool(agent, OWNER, "memory_check_resolve")!;
     let answers: string[] = [];

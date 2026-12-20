@@ -419,7 +419,7 @@ describe("through the Agent, on every guard", () => {
   it("the handler of Tomo's own tool refuses when the turn ended after the gate", async () => {
     const agent = await boot();
     await start(agent, DM, [GROUP], "g");
-    const tool = (createTomoInternalMcpServer(agent, DM) as unknown as { tools: Array<{ name: string; handler(a: unknown, extra: unknown): Promise<{ isError?: boolean; content: Array<{ text: string }> }> }> }).tools.find((t) => t.name === "memory_list")!;
+    const tool = (createTomoInternalMcpServer(agent.toolPorts, DM) as unknown as { tools: Array<{ name: string; handler(a: unknown, extra: unknown): Promise<{ isError?: boolean; content: Array<{ text: string }> }> }> }).tools.find((t) => t.name === "memory_list")!;
     const run = (id: string) => tool.handler({}, { _meta: { "claudecode/toolUseId": id } });
     const turn = registry(agent).begin(DM, [GROUP]);
     const a = await hook(DM, OWN_TOOL, { path: "x.md" }, "g");
@@ -444,7 +444,7 @@ describe("through the Agent, on every guard", () => {
 
     expect((await hook(DM, SEND, input, "g")).verdict, "the gate, no turn live").toBe("deny");
 
-    const send = (createTomoInternalMcpServer(agent, DM) as unknown as { tools: Array<{ name: string; handler(a: unknown, extra: unknown): Promise<{ isError?: boolean }> }> }).tools.find((t) => t.name === "send_message")!;
+    const send = (createTomoInternalMcpServer(agent.toolPorts, DM) as unknown as { tools: Array<{ name: string; handler(a: unknown, extra: unknown): Promise<{ isError?: boolean }> }> }).tools.find((t) => t.name === "send_message")!;
     const turn = registry(agent).begin(DM, [GROUP]);
     const passed = await hook(DM, SEND, { target: GROUP, mode: "direct", message: "hi" }, "g");
     expect(passed.verdict, "the gate, its turn live").toBe("plain");

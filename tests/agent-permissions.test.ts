@@ -46,7 +46,7 @@ function setup() {
   const im = new MockChannel("imessage");
   im.sendIds = true;
   agent.addChannel(im);
-  const tools = (sessionKey: string) => (createTomoInternalMcpServer(agent, sessionKey) as unknown as { tools: ToolHandle[] }).tools;
+  const tools = (sessionKey: string) => (createTomoInternalMcpServer(agent.toolPorts, sessionKey) as unknown as { tools: ToolHandle[] }).tools;
   const call = (sessionKey: string, args: Record<string, unknown>) => tools(sessionKey).find((t) => t.name === "request_permission")!.handler(args);
   return { agent, im, tools, call };
 }
@@ -74,8 +74,8 @@ describe("request_permission through the Agent", () => {
       editMessage, unsendMessage,
     });
     await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "review" });
-    expect(await agent.editSentMessage(GROUP_KEY, "corrected text", "needs the owner")).toMatchObject({ ok: false, error: expect.stringContaining("Permission prompts") });
-    expect(await agent.unsendMessage(GROUP_KEY)).toMatchObject({ ok: false, error: expect.stringContaining("Permission prompts") });
+    expect(await agent.toolPorts.send.editSentMessage(GROUP_KEY, "corrected text", "needs the owner")).toMatchObject({ ok: false, error: expect.stringContaining("Permission prompts") });
+    expect(await agent.toolPorts.send.unsendMessage(GROUP_KEY)).toMatchObject({ ok: false, error: expect.stringContaining("Permission prompts") });
     expect(editMessage).not.toHaveBeenCalled();
     expect(unsendMessage).not.toHaveBeenCalled();
   });
@@ -127,7 +127,7 @@ describe("request_permission through the Agent", () => {
     // … and the grant is in the config file (with a backup of the old one) and in force.
     const written = JSON.parse(readFileSync(agentEnv.configFilePath, "utf8"));
     expect(written.groupSandbox.groups[GROUP_KEY].extraWrite).toEqual([EXTERNAL]);
-    expect(agent.barredGroupAccess(GROUP_KEY, GROUP_KEY).files.write).toEqual([EXTERNAL]);
+    expect(agent.toolPorts.access.barredGroupAccess(GROUP_KEY, GROUP_KEY).files.write).toEqual([EXTERNAL]);
     expect(existsSync(join(mockConfig.tomoHome, "data", "permissions", "group-requests.jsonl"))).toBe(true);
     expect(im.sent.some((m) => m.chatId === GROUP_CHAT && m.text.startsWith(`Always allowed (${pending.code})`))).toBe(true);
     expect(im.sent.filter((m) => m.chatId === GROUP_CHAT).some((m) => m.text.includes(EXTERNAL))).toBe(false);
@@ -148,14 +148,14 @@ describe("request_permission through the Agent", () => {
     await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "x" });
     const seen: boolean[] = [];
     mockSdk.responseFn = () => {
-      seen.push(agent.barredGroupAccess(GROUP_KEY, GROUP_KEY).files.read.includes(EXTERNAL));
+      seen.push(agent.toolPorts.access.barredGroupAccess(GROUP_KEY, GROUP_KEY).files.read.includes(EXTERNAL));
       return "ok";
     };
     await im.simulateMessage(ownerReply(im, "可", "sent-2"));
     await drainQueue(agent);
     expect(permissionPrompts().map((p) => p.sessionKey)).toEqual([GROUP_KEY]);
     expect(seen).toEqual([true]);
-    expect(agent.barredGroupAccess(GROUP_KEY, GROUP_KEY).files.read).toEqual([]);
+    expect(agent.toolPorts.access.barredGroupAccess(GROUP_KEY, GROUP_KEY).files.read).toEqual([]);
     // The next group turn does not inherit it.
     await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: MEMBER, text: "and now?" }));
     await drainQueue(agent);
@@ -197,7 +197,7 @@ describe("request_permission through the Agent", () => {
     // The answer's turn runs on the owner's session for the group: no private memory, and not the owner's own turn.
     const seen: Array<{ barred: boolean; own: boolean }> = [];
     mockSdk.responseFn = () => {
-      seen.push({ barred: agent.isPrivateMemoryBarred(OWNER_KEY), own: agent.isOwnAudienceTurn(OWNER_KEY) });
+      seen.push({ barred: agent.toolPorts.access.isPrivateMemoryBarred(OWNER_KEY), own: agent.toolPorts.turns.isOwnAudienceTurn(OWNER_KEY) });
       return "ok";
     };
     await im.simulateMessage(ownerReply(im, "ok", `sent-${posted + 1}`));
@@ -209,7 +209,7 @@ describe("request_permission through the Agent", () => {
 
 describe("groupSandbox edited in config.json while Tomo runs", () => {
   const write = (value: unknown) => writeFileSync(agentEnv.configFilePath, typeof value === "string" ? value : JSON.stringify(value));
-  const access = (agent: InstanceType<typeof Agent>, key = GROUP_KEY) => agent.barredGroupAccess(key, key);
+  const access = (agent: InstanceType<typeof Agent>, key = GROUP_KEY) => agent.toolPorts.access.barredGroupAccess(key, key);
   const nothing = { files: { everywhere: false, read: [], write: [] }, shell: "sandboxed" };
   const full = { groupSandbox: { groups: { [GROUP_KEY]: { unsandboxed: true } } } };
 
@@ -260,8 +260,8 @@ describe("groupSandbox edited in config.json while Tomo runs", () => {
     const { agent } = setup();
     write({ ...full, groupFullAccess: [GROUP_KEY] });
     expect(access(agent)).toMatchObject({ shell: "unsandboxed" });
-    expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
-    expect(agent.isPrivateMemoryBarred(GROUP_KEY)).toBe(true);
+    expect(agent.toolPorts.access.fullAccessGroup(GROUP_KEY)).toBeUndefined();
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(GROUP_KEY)).toBe(true);
   });
 });
 
@@ -323,8 +323,8 @@ describe("groupFullAccess through the Agent", () => {
   it("a listed group's own turn has the owner's reach: no bar, private memory, the owner's tools, nothing asked", async () => {
     const { agent, im, tools, call } = listed();
     registry(agent).begin(GROUP_KEY, [GROUP_KEY]);
-    expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
-    expect(agent.isPrivateMemoryBarred(GROUP_KEY)).toBe(false);
+    expect(agent.toolPorts.access.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(GROUP_KEY)).toBe(false);
     expect(agent["sessionAccess"].isAttachmentBarred(GROUP_KEY, join(mockConfig.workspaceDir, "memory", "private", "x.md"))).toBe(false);
     // Nothing to ask for: the turn is not sandboxed.
     expect((await call(GROUP_KEY, { path: EXTERNAL, access: "write", reason: "x" })).content[0].text).toBe(PERMISSION_NOT_SANDBOXED);
@@ -340,8 +340,8 @@ describe("groupFullAccess through the Agent", () => {
   it("an unlisted group is unchanged: barred, no task tools, a shared write asked, private refused", async () => {
     const { agent, im, tools } = setup();
     mockConfig.groupFullAccess = [OTHER_GROUP_KEY];
-    expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
-    expect(agent.isPrivateMemoryBarred(GROUP_KEY)).toBe(true);
+    expect(agent.toolPorts.access.fullAccessGroup(GROUP_KEY)).toBeUndefined();
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(GROUP_KEY)).toBe(true);
     const own = tools(GROUP_KEY);
     expect(tool(own, "task_spawn")).toBeUndefined();
     expect((await tool(own, "memory_write")!.handler({ path: "private/x.md", content: topic, if_version: "new" })).isError).toBe(true);
@@ -355,24 +355,24 @@ describe("groupFullAccess through the Agent", () => {
     const { agent, tools } = listed();
     const own = registry(agent).begin(GROUP_KEY, [GROUP_KEY]);
     const stranger = registry(agent).begin(GROUP_KEY, [OTHER_GROUP_KEY]);
-    expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
-    expect(agent.isPrivateMemoryBarred(GROUP_KEY)).toBe(true);
+    expect(agent.toolPorts.access.fullAccessGroup(GROUP_KEY)).toBeUndefined();
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(GROUP_KEY)).toBe(true);
     expect((await tool(tools(GROUP_KEY), "memory_write")!.handler({ path: "private/y.md", content: topic, if_version: "new" })).isError).toBe(true);
     expect(existsSync(mem("private", "y.md"))).toBe(false);
     registry(agent).end(GROUP_KEY, stranger);
     // The owner's delegate beside the group's own turn, and no live turn at all (a scheduled job, a task's report), keep it.
     const owners = registry(agent).begin(GROUP_KEY, ["dm"]);
-    expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
+    expect(agent.toolPorts.access.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
     registry(agent).end(GROUP_KEY, owners);
     registry(agent).end(GROUP_KEY, own);
-    expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
+    expect(agent.toolPorts.access.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
   });
 
   it("summoned into the owner's DM it has the owner's reach; a mixed batch and an unlisted group do not", async () => {
     const { agent, tools } = listed();
     const summoned = registry(agent).begin(OWNER_KEY, [GROUP_KEY]);
-    expect(agent.fullAccessGroup(OWNER_KEY)).toBe(GROUP_KEY);
-    expect(agent.isPrivateMemoryBarred(OWNER_KEY)).toBe(false);
+    expect(agent.toolPorts.access.fullAccessGroup(OWNER_KEY)).toBe(GROUP_KEY);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(OWNER_KEY)).toBe(false);
     // Its tools see the owner's reach: the owner's tasks, private memory.
     const dmTools = tools(OWNER_KEY);
     expect((await tool(dmTools, "memory_write")!.handler({ path: "private/summoned.md", content: topic, if_version: "new" })).isError).toBeUndefined();
@@ -385,15 +385,15 @@ describe("groupFullAccess through the Agent", () => {
     registry(agent).end(OWNER_KEY, again);
     const back = registry(agent).begin(OWNER_KEY, [GROUP_KEY]);
     // The turn is still not the owner's for what is about the owner's own chat (their notes, the shared prompt).
-    expect(agent.isOwnAudienceTurn(OWNER_KEY)).toBe(false);
+    expect(agent.toolPorts.turns.isOwnAudienceTurn(OWNER_KEY)).toBe(false);
     const mixed = registry(agent).begin(OWNER_KEY, ["dm"]);
-    expect(agent.fullAccessGroup(OWNER_KEY)).toBeUndefined();
-    expect(agent.isPrivateMemoryBarred(OWNER_KEY)).toBe(true);
+    expect(agent.toolPorts.access.fullAccessGroup(OWNER_KEY)).toBeUndefined();
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(OWNER_KEY)).toBe(true);
     registry(agent).end(OWNER_KEY, mixed);
     registry(agent).end(OWNER_KEY, back);
     const other = registry(agent).begin(OWNER_KEY, [OTHER_GROUP_KEY]);
-    expect(agent.isOwnAudienceTurn(OWNER_KEY)).toBe(false);
-    expect(agent.isPrivateMemoryBarred(OWNER_KEY)).toBe(true);
+    expect(agent.toolPorts.turns.isOwnAudienceTurn(OWNER_KEY)).toBe(false);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(OWNER_KEY)).toBe(true);
     registry(agent).end(OWNER_KEY, other);
   });
 
@@ -426,7 +426,7 @@ describe("groupFullAccess through the Agent", () => {
   it("in a listed group, the owner's own messages count as their words for task_message; a member's do not", async () => {
     const { agent, im } = listed();
     const seen: Array<Array<{ text: string }>> = [];
-    mockSdk.responseFn = () => { seen.push(agent.turnOwnerMessages(GROUP_KEY)); return "ok"; };
+    mockSdk.responseFn = () => { seen.push(agent.toolPorts.turns.turnOwnerMessages(GROUP_KEY)); return "ok"; };
     await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: "yes, go on" }));
     await drainQueue(agent);
     await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: MEMBER, text: "yes, go on (member)" }));

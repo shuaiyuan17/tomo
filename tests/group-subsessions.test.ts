@@ -58,7 +58,7 @@ async function boot(policies: Record<string, GroupPolicyEntry>): Promise<AgentIn
 }
 
 const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
-const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
+const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent.toolPorts, key) as unknown as { tools: SdkTool[] }).tools;
 
 /** One tool call on `key`, on a turn of these audiences. */
 async function call(agent: AgentInstance, key: string, audiences: string[][], name: string, args: Record<string, unknown>): Promise<ToolResult> {
@@ -157,7 +157,7 @@ describe("the group's own chat", () => {
     mockConfig.groupPolicies = { [GROUP]: { preset: "owner" } };
     const names = toolsOf(agent, GROUP).map((t) => t.name);
     for (const name of TASK_TOOLS) expect(names, name).not.toContain(name);
-    expect(agent.groupTaskScope(GROUP)).toBeUndefined();
+    expect(agent.toolPorts.access.groupTaskScope(GROUP)).toBeUndefined();
     expect(agent.subsessions!.spawn(GROUP, { title: "t", brief: "b" }).ok).toBe(true);
     await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === "task:s1")).toBe(true));
     expect(await shellOf("task:s1")).toBe("sandboxed");
@@ -281,7 +281,7 @@ describe("a task the group starts", () => {
     const key = "task:s1";
     await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === key)).toBe(true));
 
-    expect(agent.isPrivateMemoryBarred(key)).toBe(true);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(key)).toBe(true);
     expect(await judge(key, "Read", { file_path: privateFile })).toBe("deny");
     expect(agent["sessionAccess"].isAttachmentBarred(key, privateFile)).toBe(true);
     const tools = toolsOf(agent, key);
@@ -335,6 +335,6 @@ describe("preset owner", () => {
     const quoted = await call(agent, GROUP, [[GROUP]], "task_spawn", { title: "Look", brief: "b", quote: ["the owner's words"] });
     expect(quoted.isError, text(quoted)).toBeFalsy();
     await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === "task:s1")).toBe(true));
-    expect(agent.isPrivateMemoryBarred("task:s1")).toBe(false);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred("task:s1")).toBe(false);
   });
 });

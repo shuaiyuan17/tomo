@@ -143,7 +143,7 @@ describe("the prompt variant each kind of turn runs on", () => {
   it("a group session's delegate to the owner: shared, and the owner's next private turn goes back to full", async () => {
     const { agent, tg } = setup();
     await seed(agent, tg);
-    const result = await agent.delegateToSession("shuai", "DELEGATED-ASK", GROUP);
+    const result = await agent.toolPorts.send.delegateToSession("shuai", "DELEGATED-ASK", GROUP);
     expect(result.ok).toBe(true);
     await drainQueue(agent);
     expect(ran("DELEGATED-ASK")).toEqual([{ session: OWNER, variant: "shared" }]);
@@ -157,7 +157,7 @@ describe("the prompt variant each kind of turn runs on", () => {
   it("a delegate the owner's own private turn asked for: full, like any turn of theirs", async () => {
     const { agent, tg } = setup();
     await seed(agent, tg);
-    const result = await agent.delegateToSession("shuai", "OWN-DELEGATE", OWNER);
+    const result = await agent.toolPorts.send.delegateToSession("shuai", "OWN-DELEGATE", OWNER);
     expect(result.ok).toBe(true);
     await drainQueue(agent);
     expect(ran("OWN-DELEGATE")).toEqual([{ session: OWNER, variant: "full" }]);

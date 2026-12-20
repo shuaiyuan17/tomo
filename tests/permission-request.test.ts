@@ -155,7 +155,7 @@ function harness(opts: { timeoutMs?: number; chat?: boolean; owner?: boolean; ow
   return { broker, dm, turns, notes, cards, now, answerTurn };
 }
 
-/** What the guard applies on `sessionKey`: config (legacy folded in) plus live Allow-once grants when `once` — Agent.barredGroupAccess. */
+/** What the guard applies on `sessionKey`: config (legacy folded in) plus live Allow-once grants when `once` — SessionAccess.barredGroupAccess. */
 function accessOn(broker: Broker, sessionKey: string, groupKey: string, opts: { once: boolean } = { once: true }) {
   const access = resolveGroupPolicy(groupKey, live.config).barred;
   return opts.once ? broker.withOnceGrants(access, groupKey, sessionKey) : access;

@@ -361,7 +361,7 @@ describe("through the Agent", () => {
     const web = await boot({ [GROUP]: {} });
     const dir = join(root, "asked"); mkdirSync(dir);
     const { rev } = await one(web);
-    const tools = (createTomoInternalMcpServer(agent, GROUP) as unknown as { tools: Array<{ name: string; handler: (args: unknown, extra: unknown) => Promise<{ content: Array<{ text: string }> }> }> }).tools;
+    const tools = (createTomoInternalMcpServer(agent.toolPorts, GROUP) as unknown as { tools: Array<{ name: string; handler: (args: unknown, extra: unknown) => Promise<{ content: Array<{ text: string }> }> }> }).tools;
     const { id } = JSON.parse((await tools.find((t) => t.name === "request_permission")!.handler({ path: dir, access: "read", reason: "x" }, {})).content[0]!.text) as { id: string };
     expect(agent.permissionBroker.decide(id, "always", "web")).toMatchObject({ ok: true });
     const granted = file();

@@ -9,7 +9,8 @@ import { forceCompactSession } from "../lcm/force-compact.js";
 import { sdkForceSummarizer } from "../lcm/force-summarizer.js";
 import { log } from "../logger.js";
 import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "../mcp/connection-status-file.js";
-import type { createTomoInternalMcpServer } from "../mcp/internal-server.js";
+import type { TomoToolPorts } from "../mcp/caller-scope.js";
+import { buildTomoInternalTools, createTomoInternalMcpServer, ownerToolCatalog } from "../mcp/internal-server.js";
 import { McpOAuthManager } from "../mcp/oauth.js";
 import { clearUrgentMemoryChecksNotified } from "../memory/checks.js";
 import { MemoryRuns, SKIP_FORCED_COMPACTION } from "../memory/runs.js";
@@ -19,7 +20,6 @@ import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import { OwnerRouter } from "../router.js";
 import type { ShellCall } from "../runtime/session.js";
-import type { RuntimeTool } from "../runtime/types.js";
 import { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
 import { PauseStore } from "../sessions/pause-store.js";
@@ -93,10 +93,9 @@ const DEFAULT_DEFERRED_MAX_MINUTES = 360;
  * may be declared further down. One read directly in an initializer must be
  * declared above: the compiler checks a direct `this.x`, but not reads inside a
  * helper called from an initializer (`openRouter()`, `quarantineNotice`), which
- * must likewise read only parts declared above it. Tomo's MCP tools take the
- * Agent itself, so the three that build them are the subclass's.
+ * must likewise read only parts declared above it.
  */
-export abstract class AgentParts {
+export class AgentParts {
   protected channels: Channel[] = [];
   protected channelHealthListener: ((channel: string, health: ChannelHealth) => void) | undefined;
   /** Made on the first ignored DM (it reads the file once). */
@@ -113,16 +112,11 @@ export abstract class AgentParts {
   /** The web Tasks panel's board, read by /tasks (unset while the web UI is off). */
   protected taskSource: Pick<TaskBoard, "listFor"> | undefined;
   protected readonly modelOverrides = new Map<string, string>(Object.entries(config.sessionModelOverrides));
-  /** The OpenCode runtime's host. Its tool catalog is the owner's: each name once, shared names with the owner's schema, which also accepts task inputs. */
+  /** The OpenCode runtime's host, with the owner's tool catalog. */
   protected readonly opencodeHost = new OpencodeHostService({
     catalog: () => {
       const owner = this.router.ownerSessionKey();
-      if (!owner) return [];
-      const tools = new Map<string, RuntimeTool>();
-      for (const tool of [...this.tomoTools(owner), ...this.ownerTaskTools()]) {
-        if (!tools.has(tool.name)) tools.set(tool.name, tool);
-      }
-      return [...tools.values()];
+      return owner ? ownerToolCatalog(this.toolPorts, owner) : [];
     },
     onContextBroken: (broken) => {
       void this.ownerNotices.notifyOwner(opencodeContextNotice(broken)).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
@@ -371,7 +365,7 @@ export abstract class AgentParts {
     overrides: this.modelOverrides,
     subsessions: () => this.subsessions,
     subsessionContext: (key) => this.subsessionWiring.subsessionContext(key),
-    tools: (key) => this.tomoTools(key),
+    tools: (key) => buildTomoInternalTools(this.toolPorts, key),
     barred: (key) => this.sessionAccess.isPrivateMemoryBarred(key),
     handleCronMessage: (message, key, options) => this.backgroundTurns.handleCronMessage(message, key, options),
   } satisfies AllDeps<SessionRuntimeDeps>);
@@ -432,7 +426,7 @@ export abstract class AgentParts {
     promptVariant: (key) => this.promptVariantFor(key),
     ...this.runtime.live,
     ...this.usage.live,
-    createInternalMcpServer: (key) => this.tomoMcpServer(key),
+    createInternalMcpServer: (key) => createTomoInternalMcpServer(this.toolPorts, key),
     ...(this.runningAgents && config.interruptedAgentsAutoResume
       ? { resumeGate: (key: string, taskId: string) => this.runningAgents?.gateResume(key, taskId) ?? null }
       : {}),
@@ -535,6 +529,7 @@ export abstract class AgentParts {
     setChatTitle: (sessionKey, title) => this.sessions.setChatTitle(sessionKey, title),
     listActiveEntries: () => this.sessions.listActiveEntries(),
     queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
+    originAudience: (key) => this.turnScope.turnAudiences.originAudience(key),
     runDelegateTurn: (systemMsg, sessionKey, deliveryTarget, audiences) =>
       this.backgroundTurns.handleCronMessage(systemMsg, sessionKey, {
         usageSource: "delegate",
@@ -655,13 +650,14 @@ export abstract class AgentParts {
   } satisfies AllDeps<SubsessionWiringDeps>);
   /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */
   readonly subsessions: SubsessionService | undefined = this.subsessionWiring.service;
-
-  /** Tomo's own tools for a session (mcp/internal-server.ts buildTomoInternalTools). */
-  protected abstract tomoTools(key: string): RuntimeTool[];
-  /** The in-process MCP server a Claude session gets them through. */
-  protected abstract tomoMcpServer(key: string): ReturnType<typeof createTomoInternalMcpServer>;
-  /** An owner's task's tool catalog, for the OpenCode host. */
-  protected abstract ownerTaskTools(): RuntimeTool[];
+  /** What Tomo's own tools are built from (mcp/internal-server.ts). */
+  readonly toolPorts: TomoToolPorts = {
+    access: this.sessionAccess, turns: this.turnScope, send: this.proactive, sessions: this.sessions, compact: this.liveSessionManager,
+    subsessions: this.subsessions, permissionBroker: this.permissionBroker, credentialBroker: this.credentialBroker,
+    // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
+    ownerFullPromptTurn: (key) => !!config.owner && key === ownerSessionKey(config.owner) && !this.promptVariantFor(key).shared && this.liveSessionManager.hasSharedPrompt(key) === false,
+    memoryOriginFor: (key) => this.turnScope.memoryOriginFor(key, this.hasBackgroundWork(key)),
+  } satisfies AllDeps<TomoToolPorts>;
 
   protected getChannel(name: string): Channel | undefined {
     return this.channels.find((ch) => ch.name === name);

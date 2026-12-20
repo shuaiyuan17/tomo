@@ -17,7 +17,7 @@ export function buildMessageTools(scope: CallerScope): RuntimeTool[] {
   ];
 }
 
-function listSessionsTool({ agent }: CallerScope): RuntimeTool {
+function listSessionsTool({ send }: CallerScope): RuntimeTool {
   return defineTool(
     "list_sessions",
     [
@@ -29,7 +29,7 @@ function listSessionsTool({ agent }: CallerScope): RuntimeTool {
     ].join("\n"),
     {},
     async () => {
-      const catalog = agent.listSessionCatalog();
+      const catalog = send.listSessionCatalog();
       return textResult(JSON.stringify(catalog, null, 2));
     },
     {
@@ -39,7 +39,7 @@ function listSessionsTool({ agent }: CallerScope): RuntimeTool {
   );
 }
 
-function sendMessageTool({ agent, key: callerSessionKey }: CallerScope): RuntimeTool {
+function sendMessageTool({ send, key: callerSessionKey }: CallerScope): RuntimeTool {
   const identityHint = config.owner
     ? `The owner's DM: target "${config.owner.name}" (or "owner").`
     : `No owner is configured — use a session key form instead.`;
@@ -86,10 +86,10 @@ function sendMessageTool({ agent, key: callerSessionKey }: CallerScope): Runtime
         return textResult("send_message failed: effect requires mode \"direct\"", true);
       }
       const result = mode === "direct"
-        ? await agent.sendToSession(target, message, callerSessionKey, reply_to !== undefined || effect !== undefined
+        ? await send.sendToSession(target, message, callerSessionKey, reply_to !== undefined || effect !== undefined
           ? { ...(reply_to !== undefined ? { replyTo: reply_to } : {}), ...(effect !== undefined ? { effect } : {}) }
           : undefined)
-        : await agent.delegateToSession(target, message, callerSessionKey);
+        : await send.delegateToSession(target, message, callerSessionKey);
 
       if (result.ok) {
         return textResult(result.note ? `OK (${mode}). ${result.note}` : `OK (${mode}).`);
@@ -103,7 +103,7 @@ function sendMessageTool({ agent, key: callerSessionKey }: CallerScope): Runtime
   );
 }
 
-function renameGroupChatTool({ agent }: CallerScope): RuntimeTool {
+function renameGroupChatTool({ send }: CallerScope): RuntimeTool {
   return defineTool(
     "rename_group_chat",
     [
@@ -124,7 +124,7 @@ function renameGroupChatTool({ agent }: CallerScope): RuntimeTool {
       ),
     },
     async ({ target, title }) => {
-      const result = await agent.renameGroupChat(target, title);
+      const result = await send.renameGroupChat(target, title);
 
       if (result.ok) {
         return textResult("OK. Group chat title renamed.");
@@ -137,10 +137,10 @@ function renameGroupChatTool({ agent }: CallerScope): RuntimeTool {
   );
 }
 
-function reactToMessageTool({ agent, key: callerSessionKey, isOwnAudience }: CallerScope): RuntimeTool {
+function reactToMessageTool({ send, turns, key: callerSessionKey, isOwnAudience }: CallerScope): RuntimeTool {
   /** A message from the group the turn in flight answers (scopedCallerKey: a summoned group's own key). */
   const fromTurnGroup = (message: { channel: string; chatId: string }): boolean => {
-    const scoped = agent.scopedCallerKey(callerSessionKey);
+    const scoped = turns.scopedCallerKey(callerSessionKey);
     const group = isGroupSessionKey(scoped) ? parseRawSessionKey(scoped) : undefined;
     return group?.channelName === message.channel && group.chatId === message.chatId;
   };
@@ -172,7 +172,7 @@ function reactToMessageTool({ agent, key: callerSessionKey, isOwnAudience }: Cal
       ),
     },
     async ({ target, reaction, match, remove }) => {
-      const result = await agent.reactToMessage(target, reaction, remove, match);
+      const result = await send.reactToMessage(target, reaction, remove, match);
 
       if (result.ok) {
         // `Target:` only for this transcript's own messages, and on a summoned
@@ -190,7 +190,7 @@ function reactToMessageTool({ agent, key: callerSessionKey, isOwnAudience }: Cal
   );
 }
 
-function editMessageTool({ agent }: CallerScope): RuntimeTool {
+function editMessageTool({ send }: CallerScope): RuntimeTool {
   return defineTool(
     "edit_message",
     [
@@ -214,7 +214,7 @@ function editMessageTool({ agent }: CallerScope): RuntimeTool {
       ),
     },
     async ({ target, new_text, match }) => {
-      const result = await agent.editSentMessage(target, new_text, match);
+      const result = await send.editSentMessage(target, new_text, match);
 
       if (result.ok) {
         return textResult("OK. Message edited.");
@@ -227,7 +227,7 @@ function editMessageTool({ agent }: CallerScope): RuntimeTool {
   );
 }
 
-function unsendMessageTool({ agent }: CallerScope): RuntimeTool {
+function unsendMessageTool({ send }: CallerScope): RuntimeTool {
   return defineTool(
     "unsend_message",
     [
@@ -248,7 +248,7 @@ function unsendMessageTool({ agent }: CallerScope): RuntimeTool {
       ),
     },
     async ({ target, match }) => {
-      const result = await agent.unsendMessage(target, match);
+      const result = await send.unsendMessage(target, match);
 
       if (result.ok) {
         return textResult("OK. Message unsent.");

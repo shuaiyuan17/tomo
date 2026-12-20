@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { existsSync, lstatSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as p from "@clack/prompts";
@@ -469,8 +469,16 @@ export const initCommand = new Command("init")
  * it is there but cannot be read (a permission, a link onto a disk that is not
  * mounted): that is neither, and init must not write over it.
  */
-function readExistingConfig(path: string): Record<string, unknown> | "unparseable" | undefined {
-  if (!lstatSync(path, { throwIfNoEntry: false })) return undefined;
+export function readExistingConfig(path: string): Record<string, unknown> | "unparseable" | undefined {
+  if (!lstatSync(path, { throwIfNoEntry: false })) {
+    // A Tomo home linked to a disk that is not mounted reads as no config at
+    // all; init would then ask every question and fail creating the folder.
+    const home = dirname(path);
+    if (lstatSync(home, { throwIfNoEntry: false })?.isSymbolicLink() && !statSync(home, { throwIfNoEntry: false })) {
+      throw Object.assign(new Error(`${home} is a link to ${readlinkSync(home)}, which is not there`), { code: "ENOENT" });
+    }
+    return undefined;
+  }
   try {
     return readJsonObjectForRewriteSync(path);
   } catch (err) {

@@ -6,11 +6,7 @@ import type { ClientFrame, ServerFrame, WatchSnapshot } from "./protocol.js";
 import type { CompactReservation } from "../lcm/background-gate.js";
 import { errorMessage } from "../error-text.js";
 
-/**
- * Shape gate for a decoded client line. Only a plain object with a string
- * `kind` can be dispatched; `text` is still checked at the branch that uses it,
- * because a `{ kind: "send" }` with no text is well-shaped and unusable.
- */
+/** `text` is still checked where used: `{ kind: "send" }` without it is well-shaped but unusable. */
 function isClientFrame(value: unknown): value is ClientFrame {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   return typeof (value as { kind?: unknown }).kind === "string";
@@ -29,26 +25,14 @@ export interface WatchServerDeps {
   getSnapshot(): WatchSnapshot | Promise<WatchSnapshot>;
   /** Route a chat message typed in the TUI into the owner's dm session. */
   sendChat(text: string): Promise<void>;
-  /**
-   * The rollup gate for `tomo lcm` (agent/compact-reservations.ts): approve a
-   * rewrite of the session behind an SDK session id and mark it pending, and
-   * finish that approval once the rewrite is over. Absent: `compact-reserve`
-   * is answered as unsupported, which the CLI treats as a refusal.
-   */
+  /** Absent: `compact-reserve` is unsupported, which the CLI treats as a refusal. */
   compactGate?: {
     reserve(sdkSessionId: string): CompactReservation;
     finish(reservation: CompactReservation): void;
   };
 }
 
-/**
- * Unix-domain-socket event server for `tomo watch`. Accepts local clients,
- * sends a snapshot frame on connect, then relays every WatchBus event as an
- * NDJSON `event` frame. The daemon never depends on clients: writes are
- * fire-and-forget, a client that stops reading is disconnected once its
- * write buffer passes MAX_BUFFERED_BYTES, and client errors only close that
- * client's socket.
- */
+/** The daemon never depends on clients: fire-and-forget writes, a slow reader disconnected, errors close only that socket. */
 export class WatchServer {
   private server: Server | null = null;
   private clients = new Set<Socket>();
@@ -202,12 +186,7 @@ export class WatchServer {
     this.writeLine(socket, JSON.stringify(frame) + "\n");
   }
 
-  /**
-   * Backpressure guard: a client that stopped reading (suspended terminal,
-   * hung SSH) would otherwise make Node buffer frames in daemon memory
-   * without bound. Past the cap the socket is destroyed; the TUI's reconnect
-   * loop brings it back with a fresh snapshot once it is responsive again.
-   */
+  /** A client that stopped reading would grow daemon memory without bound; it reconnects later. */
   private static readonly MAX_BUFFERED_BYTES = 1024 * 1024;
 
   private writeLine(socket: Socket, line: string): void {

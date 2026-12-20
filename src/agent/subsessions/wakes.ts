@@ -9,19 +9,16 @@ import type { MirrorTicket } from "../turn-runner.js";
 import type { SubsessionService } from "./service.js";
 
 /**
- * A task-message wake whose turn left the note unread is tried again after
- * MESSAGE_WAKE_RETRY_BASE_MS, doubling per attempt up to
- * MESSAGE_WAKE_RETRY_CAP_MS, with no attempt limit (see retryMessage).
- * The base is long enough not to hammer an API that just failed and short
- * enough that a blip costs seconds; past the first five retries (about five
- * minutes) a quiet session still reads the note within the cap.
+ * Retry base for a task-message wake whose turn left its note unread,
+ * doubling to MESSAGE_WAKE_RETRY_CAP_MS, no attempt limit: gentle on an API
+ * that just failed, while a quiet session still reads the note within the cap.
  */
 export const MESSAGE_WAKE_RETRY_BASE_MS = 10_000;
 export const MESSAGE_WAKE_RETRY_CAP_MS = 5 * 60_000;
 
 /** What the wakes need from the Agent; every call is made when a wake needs it, never cached. */
 export interface SubsessionWakesDeps {
-  /** The session's turn queue (Agent.enqueueForSession). */
+  /** The session's turn queue (SessionQueue.enqueue). */
   enqueue(key: string, task: () => Promise<void>): Promise<unknown>;
   /** The sub-session service; undefined while `subsessions.enabled` is off. */
   subsessions(): SubsessionService | undefined;
@@ -35,11 +32,7 @@ export interface SubsessionWakesDeps {
   runRelayTurn(prompt: string, key: string, turnKind: OwnerText): Promise<void>;
 }
 
-/**
- * The owning session's side of sub-session notes: the mirror note a turn
- * carries, and the silent turns that wake a session for a mirror round or
- * for the messages and reports its tasks handed it (with their retry backoff).
- */
+/** The owning session's side of task notes: the mirror note and the silent wakes (with their retry backoff). */
 export class SubsessionWakes {
   /** Sessions with a sub-session mirror note in flight: one at a time (see takeMirrorNote). */
   private readonly mirrorInFlight = new Set<string>();
@@ -60,12 +53,7 @@ export class SubsessionWakes {
     return this.deps.subsessions();
   }
 
-  /**
-   * The sub-session mirror note for a turn on `key`: only a turn of the
-   * session's own audience (a summoned group's turn on the owner's session
-   * gets none), and one at a time per session, so two overlapping turns never
-   * both claim the same lines.
-   */
+  /** The mirror note for a turn on `key`: only the session's own audience, one at a time so two turns never claim the same lines. */
   takeMirrorNote(key: string): MirrorTicket | undefined {
     if (!this.subsessions || this.mirrorInFlight.has(key) || !this.deps.isOwnAudienceTurn(key)) return undefined;
     const note = this.subsessions.mirrorNote(key);
@@ -74,12 +62,7 @@ export class SubsessionWakes {
     return { key, prefix: `${note.text}\n\n`, upTo: note.upTo };
   }
 
-  /**
-   * mirror "turn": a silent turn on the owning session so it sees a round of
-   * a task's conversation with the owner. One queued at a time; when it runs
-   * it carries everything unseen by then (rounds merge), and it does not run
-   * at all if another turn has already shown it.
-   */
+  /** Mirror "turn": one queued per session, carrying all unseen rounds, skipped if another turn showed them. */
   mirror(parentKey: string): void {
     if (this.mirrorWakes.isQueued(parentKey)) return;
     const prompt = appendToTomoEventBody(formatTomoEvent("subsession-activity",
@@ -97,14 +80,10 @@ export class SubsessionWakes {
   }
 
   /**
-   * A silent turn on the owning session for the messages and reports its
-   * tasks handed it (`subsession-message` notes: task_reply / task_ask and
-   * harness notices; `subsession-report` notes: task_finish, which say
-   * themselves how to check the report). The notes ride in as the turn's
-   * pending-notes prefix; the turn decides whether and how the owner hears them. One
-   * queued at a time per session, and it does not run when another turn has
-   * already read them all. Unlike the mirror wake, not held back at the quota
-   * pause: these are messages for the owner, not a look-along.
+   * A silent turn on the owning session for its tasks' message and report
+   * notes, carried as the pending-notes prefix; the turn decides what the
+   * owner hears. One queued per session, skipped if another turn read them
+   * all. Not held at the quota pause: these are for the owner.
    */
   message(parentKey: string): void {
     if (this.messageWakes.isQueued(parentKey)) return;
@@ -132,13 +111,7 @@ export class SubsessionWakes {
     });
   }
 
-  /**
-   * At start: notes (messages, reports) a task or the harness handed a
-   * session and no turn read yet. The service wakes the scopes its table
-   * names, but a table that can't be read names none, so every session with
-   * one is woken here too (merged with a wake already queued; a no-op once
-   * read).
-   */
+  /** At start: wake every session with an unread task note (the service's wakes miss them if the table is unreadable). */
   wakeUnread(): void {
     if (!this.subsessions) return;
     try {
@@ -151,20 +124,12 @@ export class SubsessionWakes {
   }
 
   /**
-   * After a message wake: a note it did not consume (the turn failed or was
-   * cut short, and the note went back to the queue) gets another wake later,
-   * with the backoff above, retrying at the cap while the note stays unread.
-   * One timer per session: a retry already pending covers a second failed
-   * wake, and a wake already queued needs none (its own turn decides again).
-   * A firing timer only asks for a wake, which merges with one queued
-   * meanwhile. So a new note whose wake fails while an earlier retry is
-   * pending waits for that timer (at most the cap) instead of starting from
-   * the base: a wake call alone can't tell a new note from a repeated one, and
-   * a reset there would let repeated sends defeat the backoff. A turn that ran
-   * consumed what it read, and a note that came in during it queued its own
-   * wake, so a session that is quiet again makes no retry and its backoff
-   * resets. The backoff is in memory: after a restart, wakeUnread wakes every
-   * session with an unread note, starting from the base.
+   * After a message wake whose note went back unread, wake again with backoff,
+   * then at the cap while it stays unread. One timer per session, and a firing
+   * timer only asks for a merged wake; a new failure while a retry is pending
+   * waits for it rather than resetting (a wake cannot tell new from repeated,
+   * and resets would defeat the backoff). A quiet session resets it. In memory:
+   * after a restart wakeUnread starts from the base.
    */
   private retryMessage(parentKey: string): void {
     if (!this.subsessions?.hasWakeNote(parentKey)) {

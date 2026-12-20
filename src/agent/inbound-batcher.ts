@@ -34,21 +34,13 @@ export interface InboundBatcherHost {
   hasBusyLiveSession(sessionKey: string): boolean;
   /** May this drained batch join the session's running turn? False sends it to the queue as its own turn. */
   canSteerIntoSession(sessionKey: string, items: readonly InboundItem[]): boolean;
-  /**
-   * Queue a drained batch as its own turn, in a way shutdown can still find
-   * it (InboundDispatcher.enqueueInboundForSession). It can wait a long time
-   * behind the turn it was not allowed to join, and a batch that is only a
-   * closure on the session queue is lost if the daemon stops meanwhile.
-   */
+  /** Queue a drained batch as its own turn where shutdown can still find it (it may wait long). */
   enqueueInbound(sessionKey: string, items: InboundItem[]): void;
 }
 
 /**
- * Per-session inbound message batching. Messages that pile up behind an
- * in-flight turn are merged into a single follow-up turn so the agent sees
- * them together (e.g. "do X" → "wait" → "nevermind" all become one prompt).
- * iMessage additionally gets a settle window so provider-side fragments
- * coalesce before they reach the model.
+ * Per-session inbound batching: messages piling up behind a turn become one
+ * follow-up turn; iMessage also gets a settle window for fragments.
  */
 export class InboundBatcher {
   // Messages waiting to be coalesced into one user turn, keyed by sessionKey.
@@ -63,20 +55,11 @@ export class InboundBatcher {
   constructor(private readonly host: InboundBatcherHost) {}
 
   /**
-   * Shutdown: close admission and surrender everything still parked here.
-   *
-   * The batcher is memory only (nothing in `pendingBatches` is persisted),
-   * while the channel that fed it has usually already acknowledged the
-   * message (imsg commits its rowid cursor the moment the enqueue returns).
-   * So an item still sitting here when the process exits would be never
-   * processed and never replayed. Handing it back to the caller lets it
-   * reach the transcript instead.
-   *
-   * Synchronous, and it sets `stopping` before it yields anything, so the
-   * sweep is one-time: a late `enqueue` is refused rather than landing in a
-   * Map nobody will look at again. Clearing the settle bookkeeping also
-   * releases any parked drain: `waitForBatchSettle` sees no deadline and
-   * returns, and `drainPendingBatch` then finds its batch already taken.
+   * Shutdown: close admission and hand back everything parked here. The
+   * batcher is memory only and channels have already acknowledged, so an item
+   * left here would be lost; returned, it reaches the transcript. Synchronous
+   * and sets `stopping` first, so a late `enqueue` is refused; clearing settle
+   * state releases parked drains.
    */
   drainForShutdown(): Map<string, InboundItem[]> {
     this.stopping = true;
@@ -92,21 +75,11 @@ export class InboundBatcher {
   }
 
   /**
-   * Queue a message for its session; messages that arrive in quick
-   * succession are coalesced into one turn. Only DMs and passive groups come
-   * here: the caller queues mention-required groups directly, because
-   * per-message mention filtering would be lost.
-   *
-   * Fire-and-forget: returns as soon as the message is queued, not when the
-   * SDK turn completes, so a caller (a channel adapter) that awaits this does
-   * not block the next ingress on an in-flight turn, which is what lets rapid
-   * messages pile up for the queue to coalesce.
-   *
-   * Returns whether the message was taken. `false` (only past
-   * `drainForShutdown`) means nothing here will ever look at it again, and the
-   * answer has to travel back to the channel: a channel that reads a refusal
-   * as success records its dedupe GUID and commits its cursor for a message
-   * that no longer exists anywhere.
+   * Queue a message for its session, coalescing quick successions into one
+   * turn; only DMs and passive groups (mention groups are queued directly).
+   * Returns once queued, so channels do not block on turns. False only past
+   * `drainForShutdown`, and the channel must hear it: it would otherwise commit
+   * its cursor for a message that exists nowhere.
    */
   enqueue(
     sessionKey: string,
@@ -135,12 +108,9 @@ export class InboundBatcher {
     batch.push(item);
     this.pendingBatches.set(sessionKey, batch);
 
-    // With steering on, the drain runs outside the per-session queue so it
-    // can inject into an in-flight turn instead of waiting behind it. The
-    // settle window still applies either way (iMessage fragments must
-    // coalesce before they reach the model). Without steering, queueing the
-    // drain behind the in-flight turn is what coalesces rapid messages into
-    // one follow-up turn.
+    // With steering the drain runs outside the per-session queue to inject into
+    // a turn in flight; without, queueing behind it coalesces messages. The
+    // settle window applies either way.
     const steerable = config.steering;
     const dispatchDrain = (task: () => Promise<void>): void => {
       if (steerable) {

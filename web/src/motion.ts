@@ -1,67 +1,42 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Transition } from "motion/react";
 
-/**
- * Small helpers so things animate when they appear, not when a page first
- * renders or reloads (no page-entrance animation), and the presets every
- * Motion animation takes its timing from.
- */
+/** Motion presets and entrance helpers (rules: web/AGENTS.md "Motion"). */
 
-/**
- * The shared durations, in ms: the `--motion-*` tokens in styles.css, which
- * stay the one source (tests/web-motion.test.ts holds the two equal). CSS
- * animations read the tokens; Motion springs and tweens read these.
- */
+/** The `--motion-*` tokens in styles.css, in ms (tests/web-motion.test.ts holds them equal). */
 export const MOTION_MS = { quick: 150, enter: 180, rise: 260, move: 200, grow: 240, view: 160, wait: 300 } as const;
 /** `--ease-soft` and `--ease-enter` as Motion cubic-bezier points. */
 export const EASE_SOFT = [0.2, 0.8, 0.2, 1] as const;
 export const EASE_ENTER = [0.33, 1, 0.68, 1] as const;
 
 const s = (ms: number) => ms / 1000;
-/**
- * Motion presets. Interactive motion (overlays opening and closing, the
- * Study tab underline, paging and throwing) is a spring: interrupted
- * midway, it turns back from where it is, at the speed it had. A spring's
- * `visualDuration` is one of the duration tokens, so it reads as long as the
- * CSS motion beside it.
- */
+/** Interrupted midway, a spring turns back from where it is; `visualDuration` is a token, matching the CSS beside it. */
 export const SPRING = {
-  /** An overlay opening: a popover, a menu, the palette, a dialog. Restrained: next to no overshoot. */
+  /** Overlays: next to no overshoot. */
   pop: { type: "spring", visualDuration: s(MOTION_MS.enter), bounce: 0.03 },
-  /** Something sliding to a new place: the tab underline. */
   glide: { type: "spring", visualDuration: s(MOTION_MS.move), bounce: 0.14 },
-  /** A picture let go mid-swipe, settling or turning the page at the finger's speed. */
+  /** A picture let go mid-swipe. */
   page: { type: "spring", visualDuration: s(MOTION_MS.rise), bounce: 0.06 },
 } as const satisfies Record<string, Transition>;
-/** Fades: opacity eases (a spring would overshoot it), closing quicker than opening. */
+/** A spring would overshoot opacity. */
 export const FADE = {
   in: { type: "tween", duration: s(MOTION_MS.enter), ease: EASE_SOFT },
   out: { type: "tween", duration: s(MOTION_MS.quick), ease: EASE_SOFT },
 } as const satisfies Record<string, Transition>;
-/** The person asked for reduced motion (false where there is no `matchMedia`, as in tests). */
+/** False without `matchMedia` (tests). */
 export const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 let canAnimate = false;
 /** Motion's features have loaded (motion-provider.tsx): from now on an `m` element can leave where it starts. */
 export function motionLoaded(): void { canAnimate = true; }
 /**
- * The `initial` of an element that animates in: where it starts, or `false` (it mounts where it ends) when
- * nothing would play. Every `initial` goes through this, read as the element renders, never once at load.
- *
- * - With reduced motion. Motion's instant animations are not enough: React commits the starting style first
- *   and Motion sets the final one a frame or more later (an effect, then its own frame), so an overlay would be
- *   painted see-through and small until then, longer on a busy machine.
- * - Until Motion's features have loaded, or if they never do (the chunk's request failed). Nothing would move
- *   the element on from its start: a dialog would hold the page, invisible.
+ * `false` (mount where it ends) with reduced motion, or until Motion's features load: React commits the
+ * starting style before Motion can act, so an overlay would paint see-through, or stay invisible if the
+ * chunk never arrives. Read as the element renders, never once at load.
  */
 export function entrance<T>(initial: T): T | false {
   return canAnimate && !reducedMotion() ? initial : false;
 }
-/**
- * An overlay's motion: it scales up from `scale` (from its trigger: the
- * transform origin) and fades in on opening; on closing it eases back,
- * quicker. Reopened while closing, it springs back from where it is.
- * Called as the element renders (see `entrance`), as `tipMotion` is.
- */
+/** Scales from its trigger (the transform origin); reopened while closing, it springs back from where it is. Call as it renders. */
 export function popMotion(scale = 0.96, y = 0) {
   return {
     initial: entrance({ opacity: 0, scale, y }),
@@ -69,11 +44,7 @@ export function popMotion(scale = 0.96, y = 0) {
     exit: { opacity: 0, scale, y, transition: { default: FADE.out, opacity: FADE.out } },
   } as const;
 }
-/**
- * A tooltip's motion: no spring (nothing to overshoot), only a short ease. It
- * fades in while moving `shift` px away from its trigger (the side it is on:
- * the `--tip-shift` the tooltip's translate reads), and fades out quicker.
- */
+/** No spring, a short ease; it moves by the `--tip-shift` the tooltip's translate reads. */
 export const TIP = {
   shift: 3,
   in: { type: "tween", duration: s(MOTION_MS.quick), ease: EASE_SOFT },

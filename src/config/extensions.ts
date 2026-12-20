@@ -4,14 +4,10 @@ import type { PluginSpec } from "../agent/plugins.js";
 import { describeValue, issues, validated } from "./validate.js";
 
 /**
- * Per MCP server, the environment variables its `mcpServers` entry refers to
- * (`${VAR}` / `$VAR`) that are not set in this process, so they expanded to
- * "". Not a startup blocker: the server is still loaded (it may not need the
- * value), and under launchd the shell's variables are routinely absent, so
- * refusing to start would take all of Tomo down over one server. The daemon
- * logs it at startup and writes it into the startup report; `tomo status` and
- * `tomo doctor` read it from there, because only the daemon's own environment
- * says what the server really got.
+ * Per MCP server, the referenced variables unset here (expanded to ""). Not a
+ * startup blocker (launchd lacks the shell's variables); logged and written
+ * into the startup report, which status and doctor read, since only the
+ * daemon's environment says what the server got.
  */
 const mcpMissingEnv: Record<string, string[]> = {};
 export const mcpMissingEnvVars: Readonly<Record<string, readonly string[]>> = mcpMissingEnv;

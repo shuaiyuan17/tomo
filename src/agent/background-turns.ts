@@ -65,8 +65,6 @@ export interface BackgroundTurnsDeps {
   maybeNudgeCompact: (key: string) => void;
   ownerNoticeTarget: (sessionKey: string, turnKind: OwnerText, groupKey?: string) => OwnerNoticeTarget | undefined;
   reportSuppressedError: (sessionKey: string, target: OwnerNoticeTarget, detail: string) => void;
-  /** The agent's own entry for a scheduled turn (`Agent.handleCronMessage`), looked up at call time: the restate turn goes through it. */
-  handleCronMessage: (message: string, sessionKey: string, options: CronTurnOptions) => Promise<boolean>;
 }
 
 /**
@@ -193,7 +191,7 @@ export class BackgroundTurns {
   /** Follow-up turn when a reply was written in a thinking block under `showThinking: false`. */
   restateUndeliveredReply(sessionKey: string, target: { channel: Channel; chatId: string } | undefined): void {
     const nudge = formatTomoEvent("undelivered-reply", UNDELIVERED_REPLY_TURN_END_NOTICE);
-    this.deps.handleCronMessage(nudge, sessionKey, {
+    this.handleCronMessage(nudge, sessionKey, {
       showTyping: false,
       restate: true,
       ...(target && !Doorbell.isRouted(target.channel) ? { deliveryTarget: { channelName: target.channel.name, chatId: target.chatId } } : {}),

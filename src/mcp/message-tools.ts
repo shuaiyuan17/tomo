@@ -5,11 +5,7 @@ import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import type { CallerScope } from "./caller-scope.js";
 
-/**
- * The messaging tools of the `tomo-internal` server: the conversations Tomo
- * can reach, and sending, reacting to, editing and unsending messages there.
- * Delegate-to-self is not blocked (see ProactiveSendService.delegateToSession).
- */
+/** Delegate-to-self is not blocked (ProactiveSendService.delegateToSession). */
 export function buildMessageTools(scope: CallerScope): RuntimeTool[] {
   return [
     listSessionsTool(scope),
@@ -179,11 +175,8 @@ function reactToMessageTool({ agent, key: callerSessionKey, isOwnAudience }: Cal
       const result = await agent.reactToMessage(target, reaction, remove, match);
 
       if (result.ok) {
-        // `Target:` names the message for the chat views (src/web/activity.ts toolOutcome), which show the
-        // reaction on it. Only for a message in this conversation's own transcript: another one's words
-        // never come back into this one (a group reacting in the owner's chat learns nothing of it). And
-        // on a turn that is not the session's own (a group summoned into the owner's chat), only for that
-        // group's own messages: the owner's private ones there are not the group's to read.
+        // `Target:` only for this transcript's own messages, and on a summoned
+        // group's turn only for the group's own: nothing else's words come back.
         const reacted = result.reacted?.session === callerSessionKey && (isOwnAudience() || fromTurnGroup(result.reacted))
           ? result.reacted : undefined;
         const target = reacted ? `\nTarget: ${JSON.stringify({ channel: reacted.channel, at: reacted.at, text: reacted.text })}` : "";

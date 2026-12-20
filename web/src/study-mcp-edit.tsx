@@ -17,7 +17,7 @@ import { card, meta, type Mutator } from "./study-ui.js";
 
 // i18n-dynamic: study:mcp.edit.*
 
-/** A name config.json takes for an MCP server (the daemon checks again). */
+/** The daemon checks again. */
 const NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 /** As the daemon's `editableName`: not "__proto__", ".", "..". */
 const editable = (name: string) => NAME_RE.test(name) && name !== "__proto__" && name !== "." && name !== "..";
@@ -29,13 +29,7 @@ const looksLikeServer = (value: Entry) => typeof value.command === "string" || t
 
 export type McpPaste = { servers: Record<string, Entry> } | { error: Message };
 
-/**
- * What the owner pasted, as name → entry. Takes the `mcpServers` block of
- * Claude Desktop, Cursor and Claude Code (whole file or the block alone),
- * VS Code's `servers`, a bare map of entries, or one entry with its name
- * (`"name": { … }`, the braces around it optional). One entry without a
- * name takes `name`.
- */
+/** Takes an `mcpServers` block (whole file or alone), VS Code's `servers`, a bare map, or one named entry; one without a name takes `name`. */
 export function parseMcpPaste(text: string, name = ""): McpPaste {
   const trimmed = text.trim().replace(/,\s*$/, "");
   if (!trimmed) return { error: deferred.t("study:mcp.edit.paste.empty") };
@@ -84,7 +78,6 @@ export function splitCommandLine(line: string): string[] {
   return words;
 }
 
-/** The form's three fields as one entry: a URL is a remote server, anything else a command to run. */
 export function formEntry(name: string, target: string, oauth: boolean): McpPaste {
   const key = name.trim();
   if (!editable(key)) return { error: deferred.t("study:mcp.edit.form.badName") };
@@ -104,7 +97,6 @@ const REQUEST_ERROR: Record<string, MessageKey> = {
   epoch_changed: "study:mcp.reconnect.restarted", owner_setup_required: "study:mcp.edit.result.noOwner", invalid_mcp_edit: "study:mcp.edit.result.refused",
 };
 
-/** Send one edit; what went wrong, worded at render, or null when it was written. */
 async function send(path: string, method: "POST" | "PATCH" | "DELETE", body: unknown, mutator: Mutator): Promise<Message | null> {
   if (!mutator.bootstrap) return deferred.t("study:mcp.edit.result.failed");
   try {
@@ -117,11 +109,7 @@ async function send(path: string, method: "POST" | "PATCH" | "DELETE", body: unk
   }
 }
 
-/**
- * "Add a server": paste JSON (as Claude Desktop, Cursor or Claude Code write
- * it) or fill in a name and a command or URL. Written to config.json by the
- * daemon; loads after a restart, which the page then offers.
- */
+/** Written to config.json by the daemon; loads after a restart, which the page then offers. */
 export function McpAdd({ mutator, onAdded }: { mutator: Mutator; onAdded: () => void }) {
   const { t } = useTranslation(["study", "common"]);
   const [open, setOpen] = useState(false);
@@ -146,7 +134,6 @@ export function McpAdd({ mutator, onAdded }: { mutator: Mutator; onAdded: () => 
     } finally { setBusy(false); }
   };
   const writable = !!mutator.bootstrap && mutator.live;
-  // The button and the form take each other's place, the one closing as the other opens.
   return <>
     <Reveal open={!open} className="pb-4"><div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <Button variant="outline" size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={!writable} onClick={() => { setAdded(null); setOpen(true); }}>

@@ -1,7 +1,4 @@
-/**
- * Read-only probes of what a channel needs, shared by `tomo doctor` and the
- * `tomo init` wizard. None of them writes anything or sends a message.
- */
+/** Shared by `tomo doctor` and `tomo init`; none writes or sends anything. */
 import { execFile } from "node:child_process";
 import { closeSync, openSync, readSync } from "node:fs";
 import { DEFAULT_CHAT_DB_PATH } from "../channels/imsg-rpc.js";
@@ -43,12 +40,7 @@ export function imsgVersion(cliPath: string): Promise<string | null> {
   });
 }
 
-/**
- * Read the first bytes of the Messages database from this process: null when
- * that works. "no-access" is what a missing Full Disk Access looks like.
- * A plain file read, not SQLite: even a read-only SQLite connection may
- * create or touch the database's -wal / -shm files.
- */
+/** Null when readable. A plain file read: even read-only SQLite may touch -wal/-shm. */
 export function chatDbReadError(path = DEFAULT_CHAT_DB_PATH): "missing" | "no-access" | null {
   let fd: number | undefined;
   try {
@@ -71,11 +63,9 @@ export type TelegramSenders =
   | { kind: "unreachable"; detail: string };
 
 /**
- * Who sent the bot exactly `code` in a private chat, from getUpdates.
- * Read-only: without an `offset` Telegram confirms nothing (the running Tomo
- * still gets every message later), and without `allowed_updates` the bot's
- * update subscription is left as it was. Matching a one-time code means a
- * stranger who happened to message the bot first is never offered as owner.
+ * Read-only: no `offset` (nothing confirmed) and no `allowed_updates`. Matching
+ * a one-time code keeps a stranger who wrote the bot first from being offered
+ * as owner.
  */
 export async function telegramPrivateSenders(
   token: string,

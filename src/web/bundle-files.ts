@@ -7,11 +7,7 @@ import { ASSET_NAME } from "./kept-assets.js";
 import { CompressedAssets, IMMUTABLE_CACHE, localizeIndexHtml, pickEncoding, THEME_INIT_CACHE } from "./static-assets.js";
 import { MAX_BUFFER_BYTES, WebError } from "./protocol.js";
 
-/**
- * App icons and the web manifest, served like the bundle: public, no cookie.
- * Browsers fetch them without our headers or credentials (a favicon or
- * manifest request never carries the CSRF header), and they reveal nothing.
- */
+/** Public: browsers fetch them without our headers, and they reveal nothing. */
 const ICON_FILES = new Set(["/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest", "/theme-init.js"]);
 
 /** Bundle files read at once; the rest wait (see `serve`). */
@@ -22,11 +18,7 @@ const MAX_ASSET_WAITING = 256;
 export class BundleFiles {
   /** The build index.html was last served from. */
   private bundle = "";
-  /**
-   * Bundle files being read, apart from the API's `active`. A page asks for dozens at once, so past the limit they
-   * wait their turn instead of a 429: a refused script is not asked for again, and the page would go
-   * without it until a reload. Only a line longer than any page makes (MAX_ASSET_WAITING) is refused.
-   */
+  /** Past the limit files wait instead of a 429: a refused script is not asked for again until a reload. */
   private serving = 0;
   private readonly waiting: Array<() => void> = [];
 

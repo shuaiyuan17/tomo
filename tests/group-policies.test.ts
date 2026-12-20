@@ -62,7 +62,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
 const call = async (agent: AgentInstance, key: string, name: string, args: Record<string, unknown>) => toolsOf(agent, key).find((t) => t.name === name)!.handler(args, {});
 
@@ -276,7 +276,7 @@ describe("a start on a disk that changed", () => {
     for (const path of [join(A, "f.txt"), join(B, "f.txt"), join(mockConfig.workspaceDir, "notes", "n.md"), "/etc/hosts"]) {
       expect(await reads(path), path).toBe(false);
       expect(await judge(GROUP, "Write", { file_path: path, content: "x" }), path).toBe("deny");
-      expect(agent.isAttachmentBarred(GROUP, path), path).toBe(true);
+      expect(agent["sessionAccess"].isAttachmentBarred(GROUP, path), path).toBe(true);
     }
     for (const tool of ["Grep", "Glob", "LS"]) expect(await judge(GROUP, tool, { path: A, pattern: "x" }), tool).toBe("deny");
     expect(agent.mayAskOwner(GROUP, GROUP)).toBe(false);

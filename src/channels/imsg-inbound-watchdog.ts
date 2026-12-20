@@ -8,10 +8,7 @@ export interface ImsgInboundWatchdogDeps {
   isStopping(): boolean;
   /** The committed watch cursor: every row up to it has been handled. 0 = none yet. */
   committedRowId(): number;
-  /**
-   * The newest received (not from this Mac) message row in chat.db after
-   * `rowId`: null when there is none, undefined when chat.db cannot be read.
-   */
+  /** After `rowId`, not from this Mac: null when none, undefined when chat.db cannot be read. */
   newestInboundRowAfter(rowId: number): number | null | undefined;
   /** The longest-running watch row handler now (`since` in epoch ms), or null. */
   rowInHandling(): { rowId: number; since: number } | null;
@@ -20,33 +17,16 @@ export interface ImsgInboundWatchdogDeps {
 }
 
 /**
- * Notices an inbound stream that went quiet while messages kept arriving.
+ * Notices a watch stream that went quiet while messages kept arriving (the
+ * child up, no error: a handler that never settles holds the FIFO). A received
+ * row in chat.db past the cursor for a whole interval gets the subscription
+ * rebuilt from the cursor, replaying exactly the unhandled rows (the dedupe
+ * drops repeats). Only chat.db can tell "nothing came" from "not seen": imsg's
+ * stream has no heartbeat.
  *
- * The watch stream can stop delivering with nothing to show for it: the child
- * stays up, no error comes, `tomo status` says started (a command handler that
- * never settles holds the watch FIFO, for one). So every interval this reads
- * chat.db itself: a
- * received row that was already there one whole interval ago and is still
- * past the committed cursor has not been handled, and is not going to be by
- * waiting. The subscription is then rebuilt from the cursor, which replays
- * exactly the rows not handled yet: nothing older (the cursor bounds it) and
- * nothing twice (the GUID dedupe store drops a row already dispatched).
- *
- * Not while a row is being handled: then the stream is not dead, a handler
- * is holding the queue, and a rebuild would replay that row under its own
- * still-running handler (a command run twice, a message handed over twice).
- * That is logged as an error once per row, naming it and how long it has
- * run. Only `/login` has a bound of its own that frees the queue
- * (agent/command-handoff.ts); any other hung handler is only reported.
- *
- * One rebuild per stuck row: if the same row is still unhandled an interval
- * after its rebuild, that is logged once as an error and left (a row that
- * hangs its handler would only hang again). A newer row gets its own rebuild.
- * At most one rebuild per interval, so a fault that persists never spins.
- *
- * chat.db, not a heartbeat: imsg's watch stream has none, and silence is the
- * normal state of a quiet chat. Only chat.db can tell "nothing came" from
- * "something came and was not seen".
+ * Never while a row is being handled: that would replay it under its own
+ * handler; it is logged once instead. One rebuild per stuck row, at most one
+ * per interval, so a persisting fault never spins.
  */
 export class ImsgInboundWatchdog {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -128,10 +108,7 @@ export class ImsgInboundWatchdog {
   }
 }
 
-/**
- * The newest message row in chat.db after `rowId` that this Mac received (not
- * one it sent), or null when there is none. Read-only.
- */
+/** Received, not sent; null when none. Read-only. */
 export function newestInboundRowAfter(
   db: { prepare(sql: string): { get(...params: unknown[]): Record<string, unknown> | undefined } },
   rowId: number,

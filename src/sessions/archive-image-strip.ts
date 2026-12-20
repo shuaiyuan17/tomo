@@ -1,42 +1,16 @@
 // Strips base64 image bytes out of old compaction archives
-// (`<sessionsDir>/_archive_<sdkSessionId>.jsonl`).
+// (`_archive_<sdkSessionId>.jsonl`): nothing resumes from them, their readers
+// take only text, uuids and `_superseded` records, and the originals are kept
+// under memory/incoming-images/. An image block keeps its place with
+// `source.data: ""`, `tomo_stripped` and `tomo_original_length`; never a text
+// placeholder, which would change recall results. A line is rewritten only
+// when JSON.stringify of its parse gives back its exact bytes; any other line
+// is copied byte for byte. A second run writes nothing.
 //
-// These archives are append-only logs of what compaction and prune moved out
-// of a live SDK session. Nothing resumes from them: the readers (searchArchive
-// for recall_conversation, the compactor's dedupe tail) read only user and
-// assistant text blocks, uuids and `_superseded` records. Image bytes are dead
-// weight (about 40% of the biggest archive), and the originals are kept under
-// memory/incoming-images/.
-//
-// What stripping does to a line:
-//   - An image block keeps its place, `type: "image"`, `source.type` and
-//     `source.media_type`; `source.data` becomes "" and `tomo_stripped: true`
-//     and `tomo_original_length` (the base64 length removed) are added.
-//   - It is not turned into a text block: searchArchive collects text blocks,
-//     so a placeholder would put picture-only messages into recall results and
-//     change every joined hit. Every reader's output stays as it was.
-//   - The Read tool's copy (`toolUseResult: { type: "image", file: { base64 } }`)
-//     is stripped the same way.
-//   - A line with nothing to strip (no `"base64"`, not JSON, a `#` comment from
-//     prune's snapshot) is copied byte for byte. A line with an image is
-//     rewritten only when JSON.stringify of its parse gives back the same bytes,
-//     so nothing but the payloads can change; any other is left and counted
-//     (`notCanonicalLines`).
-//   - Stripped blocks have `data: ""`, so a second run writes nothing.
-//
-// Safety:
-//   - Only files older than the threshold, never one whose session id the
-//     registry protects (`protectedSessionIds`), never one another process has
-//     open (`lsof`, where available).
-//   - Streamed into a dot-tmp file in the same directory, fsynced, and renamed
-//     over the original only if its inode, size and mtime are unchanged and the
-//     registry still does not protect it. That check and the rename run under
-//     the archive lock the appenders take (archive-lock.ts). Any failure
-//     deletes the tmp file and leaves the original untouched; its mode and
-//     mtime are kept.
-//   - Yields to the event loop every ~20 ms and stops on abort before the swap.
-//   - A state file remembers files known to be clean (size + mtime), so the
-//     daily run does not re-read gigabytes with nothing to strip.
+// Only old files no registry entry protects and no process has open; the swap
+// (tmp file, fsync, rename) happens only if inode, size and mtime are
+// unchanged, checked under the archive lock the appenders take. A state file
+// remembers files known to be clean.
 
 import { closeSync, createReadStream, existsSync, fsyncSync, openSync, renameSync, statSync } from "node:fs";
 import { open, readdir, readFile, rename, stat, unlink, utimes, chmod, writeFile, mkdir } from "node:fs/promises";
@@ -114,11 +88,7 @@ function stripValue(v: Json, acc: { images: number; removedChars: number }): voi
   for (const x of Object.values(v)) stripValue(x, acc);
 }
 
-/**
- * Strip the image payloads out of one JSONL line (without its newline).
- * Returns the line unchanged (same string) when there is nothing to strip or
- * it is not JSON.
- */
+/** The same string back when there is nothing to strip or it is not JSON. */
 export function stripImagesInLine(line: string): LineStripResult {
   const none = { line, images: 0, removedChars: 0, notCanonical: false };
   if (!line.includes('"base64"')) return none;
@@ -128,9 +98,7 @@ export function stripImagesInLine(line: string): LineStripResult {
   } catch {
     return none;
   }
-  // Only a line JSON.stringify writes back byte for byte is rewritten, so
-  // nothing but the payloads can change (an integer past 2^53, an escape or odd
-  // spacing would).
+  // An integer past 2^53, an escape or odd spacing would not round-trip.
   const acc = { images: 0, removedChars: 0 };
   stripValue(parsed, acc);
   if (acc.images === 0) return none;
@@ -153,10 +121,7 @@ export interface FileStripResult {
 export interface FileStripOptions {
   dryRun?: boolean;
   signal?: AbortSignal;
-  /**
-   * Checked under the archive lock, right before the rename: false aborts the
-   * swap (the session was linked meanwhile, or the registry stopped reading).
-   */
+  /** Under the archive lock, right before the rename: false aborts the swap. */
   stillAllowed?: () => boolean;
   /** Test seam: runs after the copy is fsynced, before the lock is taken. */
   beforeRename?: (tmpPath: string, targetPath: string) => void | Promise<void>;
@@ -178,13 +143,9 @@ class ArchiveChangedError extends Error {
 const YIELD_EVERY_MS = 20;
 
 /**
- * Stream one archive through `stripImagesInLine` into a tmp file beside it and
- * atomically swap it in. Nothing is written when no line changes, or on a dry
- * run. Throws on any failure; the original is untouched and the tmp file gone.
- *
- * The final check (inode, size, mtime unchanged; `stillAllowed`) and the
- * rename run under the archive lock every writer appends under
- * (src/sessions/archive-lock.ts), so no append can land between them.
+ * Nothing is written when no line changes, or on a dry run. Throws on any
+ * failure, leaving the original untouched. The final check and the rename run
+ * under the archive lock (archive-lock.ts), so no append lands between them.
  */
 export async function stripArchiveFile(path: string, opts: FileStripOptions = {}): Promise<FileStripResult> {
   const before = await stat(path);
@@ -324,11 +285,7 @@ function fsyncDirSync(dir: string): void {
   }
 }
 
-/**
- * Whether some process has `path` open, by `lsof`. Unknown (no lsof, or it
- * failed in a way that says nothing) counts as not open: the registry and
- * the inode/size/mtime check before the rename are the main guards.
- */
+/** Unknown counts as not open: the registry and the pre-rename check are the main guards. */
 export function isOpenByAnyProcess(path: string): Promise<boolean> {
   return new Promise((resolve) => {
     execFile("lsof", ["-t", "--", path], { timeout: 15_000, env: inheritedEnv() }, (err, stdout) => {
@@ -349,12 +306,7 @@ export interface StripArchivesOptions {
   olderThanDays: number;
   /** SDK session ids whose archives must never be touched. */
   protectedSessionIds: ReadonlySet<string>;
-  /**
-   * The daemon's own view: true while one of its live sessions holds this SDK
-   * id, linked in the registry or not (a session cleared by another process
-   * keeps running until it is reaped). Asked at the start and again under the
-   * archive lock right before the swap.
-   */
+  /** True while a live session holds this id, linked or not (a cleared session runs until reaped). Asked at start and under the lock. */
   isLive?: (sessionId: string) => boolean;
   /** Remembers files already known to be clean. Omit to always scan. */
   statePath?: string;
@@ -363,11 +315,7 @@ export interface StripArchivesOptions {
   signal?: AbortSignal;
   /** Defaults to `isOpenByAnyProcess`. */
   isOpen?: (path: string) => Promise<boolean>;
-  /**
-   * Re-checked under the archive lock right before each swap: true means the
-   * session id has become protected since the run started (or the registry
-   * can no longer be read), and the swap is abandoned.
-   */
+  /** Under the archive lock before each swap: true (newly protected, or registry unreadable) abandons it. */
   isNowProtected?: (sessionId: string) => boolean;
   /** Test seams, passed to `stripArchiveFile`. */
   beforeRename?: FileStripOptions["beforeRename"];
@@ -425,11 +373,7 @@ async function sweepStaleTmp(dir: string, names: string[], now: number): Promise
   }
 }
 
-/**
- * Strip image bytes from every compaction archive in `sessionsDir` that is old
- * enough and not protected. Never throws for one file: a failure is reported
- * and the next file is tried.
- */
+/** Never throws for one file: it is reported and the next is tried. */
 export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise<StripArchivesReport> {
   const now = opts.now ?? Date.now();
   const cutoff = now - opts.olderThanDays * DAY_MS;
@@ -524,13 +468,9 @@ export interface RegistryEntryLike {
 }
 
 /**
- * SDK session ids whose archives are off limits: every linked session (the
- * owner's DM, groups, task sub-sessions) and every unlinked one that has not
- * expired yet (it can still be restored and compacted again). A session
- * parked while its conversation runs on another runtime counts with its
- * entry: a switch back resumes it. An entry cleanup never removes (it holds a
- * session of a runtime this build runs nothing on) protects what it names
- * past its expiry too.
+ * Every linked session and every unexpired unlinked one (it can still be
+ * restored and compacted), parked links included, and whatever an entry
+ * cleanup never removes names.
  */
 export function protectedSessionIds(entries: readonly RegistryEntryLike[], now: number): Set<string> {
   const ids = new Set<string>();
@@ -569,25 +509,17 @@ export class RegistryUnreadableError extends Error {
   }
 }
 
-/**
- * The one entry point the daemon and the CLI share: protect what the registry
- * links (refusing to run at all when it cannot be read), then strip.
- */
+/** Shared by the daemon and the CLI: refuses to run at all when the registry cannot be read. */
 export async function runArchiveImageStrip(
   registry: RegistryReader,
   opts: Omit<StripArchivesOptions, "protectedSessionIds">,
 ): Promise<StripArchivesReport> {
   const now = opts.now ?? Date.now();
-  // Each call reloads the registry, and a listing taken while a reload fails
-  // is the last good state, so an id in either of two listings around a
-  // readable check is protected.
-  //
-  // Re-checked under the archive lock, not the registry's, so a link published
-  // between this check and the rename is not seen. Accepted: a link only names
-  // a live SDK session, which was either just created (no archive, or a
-  // "recent" one) or resumed from a link already protected at the start. Even
-  // then the session itself is untouched: its archive is append-only, read for
-  // text, and every append waits for the archive lock.
+  // A listing taken during a failed reload is the last good state, so an id in
+  // either of two listings around a readable check is protected. A link
+  // published after the check is not seen: accepted, since it names a new
+  // session (no old archive) or one already protected, and appends wait for
+  // the archive lock anyway.
   const current = (): Set<string> | null => {
     if (!registry.registryReadable()) return null;
     const first = registry.listAllSessions();

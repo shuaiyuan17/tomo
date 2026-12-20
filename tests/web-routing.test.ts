@@ -158,7 +158,7 @@ describe("web routing through the real Agent", () => {
   it("keeps new owner input out of a summoned group's active audience", async () => {
     // This guard is separate from the read-only group API: a summoned group
     // may be running on the very same canonical owner DM key.
-    const audience = vi.spyOn(agent, "isOwnAudienceTurn").mockReturnValue(false);
+    const audience = vi.spyOn(agent["turnScope"], "isOwnAudienceTurn").mockReturnValue(false);
     let release!: () => void; mockSdk.responseFn = async () => { await new Promise<void>((resolve) => { release = resolve; }); return "Reply"; };
     await web.receive({ requestId: randomUUID(), text: "first" }); await waitFor(() => expect(release).toBeTypeOf("function"));
     const second = randomUUID(); await web.receive({ requestId: second, text: "private correction" });
@@ -387,7 +387,7 @@ it.each(["background", "audience"])("rechecks web steering after async ingress p
   if (change === "background") {
     background = agent.handleCronMessage("BACKGROUND", "dm:owner");
     releaseFirst(); await waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(2));
-  } else audience = vi.spyOn(agent, "isOwnAudienceTurn").mockReturnValue(false);
+  } else audience = vi.spyOn(agent["turnScope"], "isOwnAudienceTurn").mockReturnValue(false);
   releasePreparation();
   await waitFor(() => expect(store().get("dm:owner").messages.some((m) => m.content === "PRIVATE")).toBe(true));
   const live = (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { pendingSteers: unknown[]; idleWaiters: unknown[] }> } }).liveSessionManager.liveSessions.get("dm:owner")!;

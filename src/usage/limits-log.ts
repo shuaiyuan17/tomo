@@ -84,13 +84,9 @@ function rateLimitWindow(signal: Extract<SdkSignal, { kind: "rate_limit" }>): Li
 }
 
 /**
- * Append-only quota history at `~/.tomo/data/usage/limits.ndjson`: one line
- * per `/api/oauth/usage` read and per SDK `rate_limit_event`, read by the Cost
- * page's quota bar and the sub-session quota gate. A sample identical to the
- * last one written for the same stream (oauth-usage, or one rate-limit type)
- * within LIMITS_REPEAT_MS is skipped, so a polling page or a chatty turn does
- * not grow the file. Never throws: a failed write is a warn in the log and the
- * caller carries on.
+ * Quota history: one line per oauth usage read and rate-limit event, for the
+ * Cost page and the task quota gate. A repeat within LIMITS_REPEAT_MS is
+ * skipped. Never throws.
  */
 export class LimitsLog {
   readonly path: string;
@@ -179,12 +175,7 @@ export function limitsLogFor(tomoHome: string): LimitsLog {
 /** How much of the end of `limits.ndjson` the latest-sample lookup reads. */
 const LIMITS_TAIL_BYTES = 256 * 1024;
 
-/**
- * The newest quota sample, for the Cost page's quota bar: the last
- * `oauth-usage` line (all windows at once) in the file's tail, or failing
- * that the last line of any source. Torn or foreign lines are skipped;
- * undefined when there is none or the file cannot be read.
- */
+/** The last `oauth-usage` line in the tail, else the last line; undefined when none or unreadable. */
 export function readLatestLimitSample(path: string): LimitSample | undefined {
   let samples: LimitSample[];
   try {
@@ -262,14 +253,7 @@ type QuotaGateWindow = "five_hour" | "weekly";
 /** `resetsAt` (ms epoch): when that window next resets, when its sample said so. */
 export interface QuotaGateReading { window: QuotaGateWindow; percent: number; resetsAt?: number }
 
-/**
- * What the sub-session quota gate reads: the higher of the 5-hour and the
- * weekly window's share used (one read of the file). An account that has no
- * 5-hour window (the oauth read carries only weekly ones) is gated on the
- * week alone; one with both stops at whichever fills first. Undefined when
- * neither window is known (no samples, API-key auth). Throws when the file
- * exists but cannot be read.
- */
+/** The fuller of the 5-hour and weekly windows (the week alone without a 5-hour one). Undefined when neither is known; throws when unreadable. */
 export function readQuotaGateReading(path: string, now = Date.now()): QuotaGateReading | undefined {
   // Only recent samples speak: an old one may be from another login (a
   // switch to API-key auth leaves the last subscription reading behind),
@@ -287,12 +271,7 @@ export function readQuotaGateReading(path: string, now = Date.now()): QuotaGateR
   return { window: "five_hour", ...session! };
 }
 
-/**
- * When the newest complete `/api/oauth/usage` sample in the file's tail was
- * taken (ms epoch): one whose account-wide windows (5-hour, weekly all
- * models) all carry a reading. A read that left one out says nothing new
- * about it, so it does not count as fresh. Undefined: none, or unreadable.
- */
+/** Only a complete sample (both account-wide windows) counts as fresh. */
 export function newestOAuthSampleAt(path: string): number | undefined {
   try {
     for (const sample of readTailSamples(path)) {
@@ -316,19 +295,11 @@ export const QUOTA_REFRESH_MIN_INTERVAL_MS = 30 * 60_000;
 const QUOTA_REFRESH_WAIT_MS = 15_000;
 
 /**
- * The quota gate's reading, kept current. Usage reads (`/api/oauth/usage`)
- * are otherwise only taken when the owner opens `/usage` or the web usage
- * card, and the SDK's rate-limit events rarely carry the weekly share, so a
- * daemon left alone would gate unattended tasks on an ever older reading.
- *
- * `ensureFresh` is awaited before a task's own turn is gated: when the newest
- * complete usage read is older than QUOTA_SAMPLE_MAX_AGE_MS it takes one (or
- * joins the one in flight) and waits for it, at most QUOTA_REFRESH_WAIT_MS;
- * reads are throttled to one per QUOTA_REFRESH_MIN_INTERVAL_MS whether they
- * worked or not, so a failing read (no token) costs the wait once, not every
- * turn. Then `read` answers from the file, synchronously. When no read can be
- * had the gate decides on the newest reading it has (a weekly share is a
- * floor within its week), and with none at all (API-key auth) holds nothing.
+ * Keeps the gate's reading current: rate-limit events rarely carry the weekly
+ * share. `ensureFresh` takes a read when the newest is stale (waiting at most
+ * QUOTA_REFRESH_WAIT_MS, throttled even on failure); `read` then answers from
+ * the file. With nothing fresh it uses the newest reading; with none, holds
+ * nothing.
  */
 export class QuotaGateReader {
   private inFlight: Promise<void> | undefined;

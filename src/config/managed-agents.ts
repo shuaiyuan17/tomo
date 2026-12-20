@@ -3,11 +3,7 @@ import { repoCredentialName, repoKey, type ManagedRepoEntry } from "../agent/man
 import { CREDENTIAL_NAME_RE } from "../credentials/names.js";
 import { block, boolLike, issues, validated } from "./validate.js";
 
-/**
- * A task spawned with `backend: "managed"` runs on Claude Managed Agents:
- * Anthropic hosts its agent loop and a fresh cloud sandbox, billed to the
- * API account (not the subscription). Only when the owner asks for it.
- */
+/** Anthropic-hosted agent loop and sandbox, billed to the API account. Only when the owner asks. */
 export interface ManagedAgentsConfig {
   /** Off: task_spawn refuses `backend: "managed"`. Existing cloud tasks keep their records. */
   enabled: boolean;
@@ -19,11 +15,7 @@ export interface ManagedAgentsConfig {
   perTaskBudgetUsd: number;
   /** API base URL. */
   baseUrl: string;
-  /**
-   * The GitHub repositories a cloud task may work on (task_spawn `repo`),
-   * keyed by lower-case owner/name. Each has its own fine-grained token in
-   * the keychain. Empty: no repositories.
-   */
+  /** Keyed by lower-case owner/name, each with its own keychain token. */
   repos: Record<string, ManagedRepoEntry>;
 }
 

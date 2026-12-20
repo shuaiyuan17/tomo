@@ -1,10 +1,6 @@
-// The memory jobs' run record (`memory_runs` in tomo.db): one row per attempt
-// at the daily memory pass and the weekly upkeep, written by the harness (the
-// rollup runner, forced compaction), never by the model. `tomo memory status`
-// reads it.
-//
-// Bookkeeping only: every call here logs a failure and returns, so a broken
-// database never costs a rollup.
+// The memory jobs' run record (`memory_runs`), written by the harness, never
+// the model. Bookkeeping only: a failure is logged, so a broken database
+// never costs a rollup.
 import { log } from "../logger.js";
 import { sharedTomoDb, type TomoDb } from "../db/index.js";
 import { memoryRunOrigin } from "./origin.js";
@@ -12,14 +8,10 @@ import { memoryRunOrigin } from "./origin.js";
 /** `pass` / `upkeep`: the DM's memory steps; `verify`: the nightly memory check (memory/verify.ts). */
 export type MemoryRunJobName = "pass" | "upkeep" | "verify";
 /**
- * `done`: the turn that carried the memory step completed and its rollup
- * landed. Not "the step was done in full": the nudge lets the model cut the
- * step short (a memory tool that keeps failing) and the harness cannot see
- * that; the run's `writes` is the evidence of what it did. `ran`: that turn
- * completed but its rollup did not land (the step may have written).
- * `failed`: the turn itself did not complete. `interrupted` (the nightly
- * check only, memory/verify.ts): stopped by a shutdown, or found stale by
- * the next claim; it does not use up the day, once.
+ * `done`: the step's turn completed and its rollup landed (not that the step
+ * was done in full: `writes` is the evidence). `ran`: completed, rollup not
+ * landed. `failed`: the turn did not complete. `interrupted` (nightly check
+ * only): does not use up the day, once.
  */
 export type MemoryRunOutcome = "running" | "done" | "ran" | "skipped" | "failed" | "interrupted";
 
@@ -39,11 +31,7 @@ export interface MemoryRunRow {
   rechecked: number | null;
 }
 
-/**
- * The compaction may have taken only part of the day: what is left still
- * comes due for a rollup with the pass, and any such attempt outranks this
- * skip (decisiveRun).
- */
+/** What is left still comes due with the pass, and any such attempt outranks this skip. */
 export const SKIP_FORCED_COMPACTION = "forced compaction took part or all of the day";
 
 export interface MemoryRunsOptions {
@@ -83,12 +71,9 @@ export class MemoryRuns {
   }
 
   /**
-   * End a run begun with {@link begin}: its outcome, and its writes counted
-   * from the ledger (rows with its origin made since it started). Writes are
-   * counted for a failed or skipped run too: what it changed before it stopped.
-   * `endedAt`: when it ended, for a retry of a finish that failed (default now).
-   * Returns false when the row could not be updated: the caller keeps the
-   * outcome and tries again later (never in a loop).
+   * Writes counted from the ledger, for failed and skipped runs too. False
+   * when the row could not be updated: the caller retries later, never in a
+   * loop.
    */
   finish(id: number | undefined, outcome: Exclude<MemoryRunOutcome, "running">, reason?: string, endedAt?: number): boolean {
     if (id === undefined) return true;
@@ -106,12 +91,7 @@ export class MemoryRuns {
     });
   }
 
-  /**
-   * A run that did not happen, with why: one finished row, once per job,
-   * period and reason (a nudge asked again every hour, or a day two forced
-   * compactions took, is still one skip). Not for `verify`: the nightly
-   * check records its own skips when it claims a run (memory/verify.ts).
-   */
+  /** One row per job, period and reason, however often it recurs. Not for `verify`, which records its own skips. */
   skipped(job: Exclude<MemoryRunJobName, "verify">, period: string, reason: string): void {
     this.guarded("skip", undefined, (db) => {
       const at = this.now();
@@ -130,14 +110,9 @@ export class MemoryRuns {
   }
 
   /**
-   * Runs left `running` by a process that stopped mid-turn: failed, with
-   * why. Told apart by id, not by time (a clock step would misjudge them):
-   * only rows with id at or below `upToId` (the last id when this process
-   * started, or when it could first read it), and never the ids in
-   * `exclude` (the runs this process began). Never a `verify` run: a CLI
-   * check may still be alive; those are told by their heartbeat and closed
-   * only by the next check's claim (memory/verify.ts). Returns how many it
-   * closed, or undefined when the database could not be written (call again later).
+   * By id, never time: ids up to `upToId`, never this process's own. Never a
+   * `verify` run (a CLI check may be alive; its heartbeat decides). Undefined
+   * when the database could not be written.
    */
   closeInterrupted(upToId: number, exclude: readonly number[] = []): number | undefined {
     return this.guarded<number | undefined>("close interrupted", undefined, (db) => db.run(
@@ -173,11 +148,7 @@ export function readMemoryRuns(db: TomoDb, job: MemoryRunJobName, periods: reado
   }));
 }
 
-/**
- * The run that speaks for a period: the latest `done` one; else the latest
- * attempt that carried the step (running, ran, failed); a skip only when
- * there is nothing else. A later skip does not hide a pass that ran.
- */
+/** Latest `done`; else latest attempt with the step; a skip only when nothing else. */
 export function decisiveRun(runs: readonly MemoryRunRow[]): MemoryRunRow | undefined {
   const done = runs.filter((r) => r.outcome === "done");
   if (done.length > 0) return done.at(-1);

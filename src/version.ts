@@ -49,12 +49,7 @@ function writeCache(cache: VersionCache): void {
   writeFileSync(CACHE_FILE, JSON.stringify(cache, null, 2));
 }
 
-/**
- * A complete semver 2.0.0 version (semver.org's own pattern): no leading
- * zeroes in numeric parts, no empty identifiers, build metadata optional
- * after any prerelease. No `v` prefix. Used both to accept the registry's
- * answer and to compare versions, so the two can never disagree.
- */
+/** semver.org's own pattern, no `v`. Used both to accept and to compare, so the two never disagree. */
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
 
 /** Longer than any real version; also bounds the work SEMVER_RE does. */
@@ -104,12 +99,7 @@ function comparePrerelease(a: string[], b: string[]): number {
   return 0;
 }
 
-/**
- * Is `latest` a higher version than `current`, by semver precedence? A
- * release outranks its own prereleases (`1.0.0` > `1.0.0-rc.2`), so someone
- * running an RC is told about the final release. Anything that is not a
- * complete semver version is never newer, and is never older either.
- */
+/** A release outranks its prereleases; anything not complete semver is neither newer nor older. */
 export function isNewer(latest: string, current: string): boolean {
   const a = parseVersion(latest);
   const b = parseVersion(current);
@@ -173,10 +163,7 @@ export class VersionChecker {
     }
   }
 
-  /** Timer entry point. `check()` is async and nothing awaits it here, so an
-   *  unguarded rejection (writeCache hitting ENOSPC/EACCES, say) would reach
-   *  the daemon's last-resort handler (process-handlers.ts) as an anonymous
-   *  unhandled rejection instead of a "Version check failed" warning. */
+  /** Nothing awaits `check()`, so a rejection would otherwise reach the last-resort handler anonymous. */
   private runCheck(): void {
     this.check().catch((err) => log.warn({ err }, "Version check failed"));
   }

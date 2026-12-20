@@ -215,7 +215,10 @@ interface AgentInternals {
   liveSessionManager: AgentType["liveSessionManager"];
   sessions: AgentType["sessions"];
   router: AgentType["router"];
-  turnAudiences: AgentType["turnAudiences"];
+  turnScope: AgentType["turnScope"];
+  ownerNotices: AgentType["ownerNotices"];
+  sessionAccess: AgentType["sessionAccess"];
+  inboundTurns: AgentType["inboundTurns"];
   backgroundTurns: AgentType["backgroundTurns"];
   stopping: AgentType["stopping"];
   commands: AgentType["commands"];

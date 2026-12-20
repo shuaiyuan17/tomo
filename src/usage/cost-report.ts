@@ -58,14 +58,7 @@ function monthFilesFor(files: readonly string[], from: string, to: string): stri
   return files.filter((f) => { const month = f.slice(0, 7); return month >= lo && month <= hi; });
 }
 
-/**
- * Everything the Cost page shows for `from`–`to` (inclusive local dates),
- * plus "At a glance", which is always relative to today.
- *
- * Over-counted days (`UsageLedgerRow.overcounted`) are summed and shown like
- * any other, but never compared: the typical day and the busiest day skip
- * them, and a week holding one gets `comparable: false` and no ratio.
- */
+/** Over-counted days are summed but never compared (typical, busiest, weekly ratios skip them). */
 export function buildCostReport(reader: LedgerReader, options: CostReportOptions): WebCost {
   const { from, to, timeZone, now } = options;
   const today = localParts(now, timeZone).date;

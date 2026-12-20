@@ -26,10 +26,7 @@ export interface PruneToolsRequest {
   /** Also prune base64 image blocks (default true). */
   includeImages?: boolean;
   dryRun?: boolean;
-  /**
-   * Drop lines that cannot be parsed instead of preserving them verbatim.
-   * See `tomo lcm prune-tools --drop-unparseable`; off by default.
-   */
+  /** Off by default (`--drop-unparseable`). */
   dropUnparseable?: boolean;
   /** Where the pre-prune snapshot is archived. */
   archivePath?: string;
@@ -50,13 +47,9 @@ export interface PruneToolsResult {
 }
 
 /**
- * Replaces bulky tool_result content (and base64 images) in an SDK session
- * JSONL file with a short stub, keeping the event structure, the parentUuid
- * chain and the tool_use_id pairing.
- *
- * Same concurrent-append machinery as compactSession: this usually runs while
- * the SDK is appending the very turn that started it to the same file, and a
- * plain read and in-place write would truncate those appends.
+ * Stubs bulky tool results and images, keeping structure, chain and
+ * tool_use_id pairing. Runs while the SDK appends the turn that started it,
+ * hence compactSession's concurrent-append machinery.
  */
 export function pruneTools(req: PruneToolsRequest): PruneToolsResult {
   const path = getSdkSessionPath(req.sdkSessionId, req.sdkSessionsDir);
@@ -195,11 +188,8 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     return { success: false, pruned: [], totalCharsRemoved: 0, error: "Partial SDK write in flight; retry" };
   }
 
-  // The archive is the pinned snapshot, not a re-read that could race further
-  // appends. It is written before the rewrite, as in compactSession: a failure
-  // (ENOSPC, EACCES, an archive directory that is not a directory) leaves the
-  // session file untouched and is reported, rather than escaping as a raw
-  // stack after the originals were dropped.
+  // The pinned snapshot, archived before the rewrite: a failure leaves the
+  // session untouched and is reported.
   if (req.archivePath) {
     try {
       archiveOriginals(req.archivePath, snapshot.text, req.sdkSessionId);

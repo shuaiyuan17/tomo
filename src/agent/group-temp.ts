@@ -1,22 +1,10 @@
 /**
- * A group's own temp directory.
- *
- * The shared ones, `/tmp` and the per-user temp directory, hold what every
- * other conversation leaves there: the output of background commands (the CLI
- * keeps it under `/private/tmp/claude-<uid>/<directory>/<session>/tasks/`),
- * and whatever a command or a program of the owner wrote to a file in them. So a
- * group's own session, and its tasks, get one directory of their own and
- * neither of the shared ones; nothing has to be listed as closed.
- *
- * What goes there:
- * - the CLI's own files for the session (`CLAUDE_CODE_TMPDIR`), so the output
- *   of the group's background commands lies where the group may read it,
- *   whatever the session's id becomes;
- * - the shell's temp files, for which three variables are needed
- *   ({@link groupTempEnv}).
- *
- * A group summoned into the owner's DM runs in the owner's process, whose
- * files lie in the shared directories: its turns keep those.
+ * A group's own temp directory: the shared ones hold every conversation's
+ * leftovers (background command output, the owner's files), so a group's own
+ * session and its tasks get one of their own instead. It takes the CLI's files
+ * (`CLAUDE_CODE_TMPDIR`, so the group can read its background output) and the
+ * shell's ({@link groupTempEnv}). A summoned group runs in the owner's process
+ * and keeps the shared ones.
  */
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";

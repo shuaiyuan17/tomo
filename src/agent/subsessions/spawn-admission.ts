@@ -1,9 +1,7 @@
 /**
- * Every check a new task passes before it is created: its model, what its
- * backend needs and who may start one (a cloud or agent CLI task from the
- * owner's own conversation only), secrets in a brief that leaves this
- * machine, the open-task limits (a group's own, and the slot kept for the
- * owner), and an id no registry session still holds. Nothing is kept here.
+ * Every check before a task is created: model, backend needs and who may start
+ * one (cloud and acp from the owner's conversation only), secrets in a brief
+ * leaving this machine, open-task limits, and an id no registry session holds.
  */
 import { log } from "../../logger.js";
 import { isDmSessionKey, isGroupSessionKey } from "../../sessions/keys.js";
@@ -20,11 +18,7 @@ export const SECRETS_UNKNOWN = "Tomo can't check the text against the credential
 /** Open tasks one group may hold when it is not the owner's equal (`groupPolicies` `subsessions`); it never takes the last of `maxOpen` either. */
 const GROUP_MAX_OPEN = 2;
 
-/**
- * Models a task may use: aliases opus / sonnet / fable, or any full id that is not a Haiku model.
- * `acceptProviderModel` is asked about any other name and says whether it is a
- * `provider/model` id this task may run on; without it none is.
- */
+/** Models a task may use: opus/sonnet/fable or a full non-Haiku id; `acceptProviderModel` judges any other name. */
 export function validateTaskModel(model: string, acceptProviderModel?: (model: string) => boolean): string | null {
   const name = model.trim();
   if (!name) return "model is empty";
@@ -50,11 +44,7 @@ export class SpawnAdmission {
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
-  /**
-   * May `parentKey` start this task now? The refusal as the caller is told
-   * it, or what to create. The id reservation is the last check, so the
-   * caller creates the task at once.
-   */
+  /** May `parentKey` start this task now? The refusal, or what to create; the id reservation is last, so create at once. */
   admit(parentKey: string, input: SpawnInput): { ok: false; error: string } | { ok: true; create: CreateTaskInput } {
     const cfg = this.deps.config();
     if (input.model !== undefined) {
@@ -142,12 +132,7 @@ export class SpawnAdmission {
     };
   }
 
-  /**
-   * A local task's model, checked for spawn: a `provider/model` id is
-   * accepted only when the OpenCode runtime may run a task of `parentKey` on
-   * it. With the switch off the answer is validateTaskModel's alone, so such
-   * an id is an unknown model.
-   */
+  /** A local task's model at spawn: a `provider/model` id only when OpenCode may run it for `parentKey`. */
   private localModelProblem(parentKey: string, model: string): string | null {
     const opencode = this.deps.opencode?.enabled() ? this.deps.opencode : undefined;
     if (!opencode) return validateTaskModel(model);
@@ -158,12 +143,9 @@ export class SpawnAdmission {
   }
 
   /**
-   * A local task spawned with no model runs on `subsessions.defaultModel`.
-   * When that is a `provider/model` id the selector would put on OpenCode but
-   * that cannot run there, the task is refused as one naming it would be. An
-   * id the selector turns down (a group's task) is not: such a session runs
-   * on Claude's default model, with one log line. Nothing is asked while the
-   * switch is off, or for a default that is not such an id.
+   * A model-less local task runs on `subsessions.defaultModel`; a
+   * `provider/model` default OpenCode cannot run is refused as if named. One
+   * the selector turns down runs on Claude's default (logged).
    */
   private defaultModelProblem(parentKey: string): string | null {
     const opencode = this.deps.opencode?.enabled() ? this.deps.opencode : undefined;
@@ -173,11 +155,7 @@ export class SpawnAdmission {
     return refusal === null || refusal.claude ? null : `${name} (subsessions.defaultModel) can't run this task: ${refusal.reason}. Give it model opus, sonnet or fable.`;
   }
 
-  /**
-   * Moves the next id past every task session the registry links. False when
-   * the registry can't be read (or the reservation can't be written): no new
-   * id may be given out then.
-   */
+  /** Move the next id past every registry task session; false when unreadable or unwritable (no id may be given). */
   private reserveRegistryIds(): boolean {
     try {
       if (!this.deps.registryReadable()) return false;

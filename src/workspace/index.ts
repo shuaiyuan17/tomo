@@ -36,12 +36,7 @@ const PRIVATE_MEMORY_ENTRYPOINT = join(MEMORY_DIR, "private", "MEMORY.md");
 const KB = 1024;
 /** How much of each file the prompt's list reads: its frontmatter is at the top. */
 const LIST_HEAD_BYTES = 16 * 1024;
-/**
- * The prompt list's scan time limit: far above a real tree's (about 25 ms
- * for some 600 files, reading heads only), so a scan does not sit near it
- * and flip between complete and cut off from one turn to the next (which
- * would tell a live session of a change for nothing).
- */
+/** Far above a real scan, so it never flips between complete and cut from turn to turn (a false change note). */
 const LIST_SCAN_BUDGET_MS = 2000;
 
 /** Size of the index as the prompt holds it: its lines joined by newlines. */
@@ -49,14 +44,7 @@ function indexBytes(lines: string[]): number {
   return Buffer.byteLength(lines.join("\n"), "utf-8");
 }
 
-/**
- * The part of MEMORY.md a prompt shows: all of it up to the hard limit, else
- * the longest run of whole lines from the top that fits both limits. The one
- * place the cut is decided: the prompt, the snapshot handed over by
- * buildSystemPrompt and the before-turn re-read (promptContextSnapshot) all
- * go through it, since a snapshot cut differently from the prompt would
- * report lines the prompt never showed as unchanged, or shown ones as added.
- */
+/** The one place the cut is decided: prompt and snapshots cut differently would report false changes. */
 export function fitMemoryIndex(lines: string[]): { shown: string[]; notice?: string } {
   const maxBytes = MEMORY_HARD_KB * KB;
   let count = 0;
@@ -82,14 +70,7 @@ export function fitMemoryIndex(lines: string[]): { shown: string[]; notice?: str
   return { shown, notice: `(cut at the ${limit} limit: ${omitted} ${omitted === 1 ? "line" : "lines"} omitted ${where})` };
 }
 
-/**
- * What a live session's snapshot holds for MEMORY.md: the lines its prompt
- * shows, then the cut notice when there is one. The notice is in so that an
- * index growing past the hard limit under a live session (or its hidden tail
- * changing) reads as a change and the session is told; with the shown lines
- * alone nothing would differ, and its prompt would go on presenting them as
- * the whole index.
- */
+/** The notice is in, so growth past the limit reads as a change and the session is told. */
 function memorySnapshotLines(lines: string[] | null): string[] {
   const { shown, notice } = fitMemoryIndex(lines ?? []);
   return notice === undefined ? shown : [...shown, notice];
@@ -122,12 +103,7 @@ function load(name: string): string {
   return "";
 }
 
-/**
- * What the owner's DM session is told about private memory while a group chat
- * is part of the conversation (the shared variant, see buildSystemPrompt). It
- * takes the place of the Layout lines about private/ and private/MEMORY.md:
- * what it speaks of is what that variant leaves out.
- */
+/** Replaces the Layout's private/ lines in the shared variant. */
 export const SHARED_PRIVATE_MEMORY_NOTE = `- A group chat is part of this conversation now, so private/MEMORY.md, the files under private/ and private people records are not loaded. Don't bring private memory into this conversation while the group is here. On a group member's turn you can write only in the folder that turn's reminder names, and what members say is \`from:group\`: where the sections below say to change or fix a line, on such a turn that holds only inside that folder; anywhere else, say what is out of date, for the owner to fix in private.`;
 
 /** The Layout lines a group session reads in place of the DM's. */
@@ -172,13 +148,7 @@ function coreContent(lines: string[] | null, file: string, remind: boolean, abse
   return [reminder, shown.join("\n"), notice].filter((part) => part !== undefined).join("\n\n");
 }
 
-/**
- * The memory section. `lines`: MEMORY.md as this audience sees it
- * (memoryIndexLines), `privateLines`: private/MEMORY.md (the full DM variant
- * only, else null), `files`: the memory files list (memoryFilesLines), all
- * read once by buildSystemPrompt so the prompt and its context snapshot agree.
- * `shared`: the DM session's shared variant (never with `isGroup`).
- */
+/** All inputs read once by buildSystemPrompt, so the prompt and its snapshot agree. */
 function loadMemory(isGroup: boolean, lines: string[] | null, privateLines: string[] | null, files: string[], shared = false, view?: MemoryViewLike): string {
   const layout = isGroup ? `${GROUP_LAYOUT}${viewNote(view)}\n\n${GROUP_PRIVATE_NOTE}` : dmLayout(shared);
 
@@ -273,10 +243,7 @@ function viewNote(view: MemoryViewLike | undefined): string {
   return `\n- Only part of memory is open to this chat: ${folders}, and this chat's own folder${view!.core ? ", and MEMORY.md" : "; MEMORY.md is not"}. The Memory files list shows only that part, and the tools refuse the rest. Don't guess at what the rest says.`;
 }
 
-/** A core file's lines, trimmed; null when absent.
- *  `strict`: only ENOENT counts as absent; `existsSync` also says false for
- *  an inaccessible path (EACCES), which a strict read must not take for an
- *  empty file. */
+/** Null when absent; `strict`: only ENOENT counts (EACCES is not empty). */
 function coreFileLines(path: string, strict: boolean): string[] | null {
   let raw: string;
   if (strict) {
@@ -309,23 +276,12 @@ function privateIndexLines(strict = false): string[] | null {
 
 let groupLabelLookup: ((dir: string) => string | undefined) | undefined;
 
-/**
- * How the owner's files list names a group's folder (`groups/<dir>` → the
- * chat's title). Set once by the daemon, from the session registry; without
- * it a group's line has no name. Read when a prompt or snapshot is built, so
- * a renamed chat reaches a live session as a one-line note.
- */
+/** Set once by the daemon; read per build, so a renamed chat reaches a live session as a note. */
 export function setMemoryGroupLabels(lookup: ((dir: string) => string | undefined) | undefined): void {
   groupLabelLookup = lookup;
 }
 
-/**
- * The memory files list's lines for this audience (renderMemoryFilesList).
- * `strict` throws when a folder could not be read: compared against a
- * snapshot, its files would read as removed. A scan stopped by its cap is
- * one fixed line either way, and a single file that can't be read stays in
- * the list, marked.
- */
+/** `strict` throws on an unreadable folder (its files would read as removed); an unreadable file stays listed, marked. */
 function memoryFilesLines(withoutPrivate: boolean, strict = false, view?: MemoryViewLike): string[] {
   let root: string;
   try { root = realpathSync(MEMORY_DIR); } catch (err) {
@@ -338,11 +294,8 @@ function memoryFilesLines(withoutPrivate: boolean, strict = false, view?: Memory
   // A group that sees part of memory: the list holds that part, and no folder it cannot read is named as unreadable.
   const entries = seesAllMemory(view) ? collected.entries : collected.entries.filter((e) => isMemoryPathVisible(e.path, view!));
   const unreadableDirs = seesAllMemory(view) ? collected.unreadableDirs : collected.unreadableDirs.filter((dir) => isMemoryPathVisible(dir, view!));
-  // A scan stopped by its time or file cap ends wherever the disk let it, a
-  // different place each time: listing that part would differ from build to
-  // build and tell a live session of a change for nothing. One fixed line
-  // instead, the same for a strict read, so a small edit elsewhere is still a
-  // note.
+  // A capped scan ends somewhere different each time: one fixed line, or each
+  // build would differ.
   if (truncated) return ["(the memory files list could not be built in time: memory_list shows the files)"];
   // A folder that can't be read: its files would read as removed.
   if (strict && unreadableDirs.length > 0) throw new Error("A memory folder could not be read");
@@ -459,19 +412,12 @@ export const HOME_NOTE = `## Your Home
 
 You have a home: a small 3D room the owner can open in the web UI, which you design as data in \`~/.tomo/workspace/home/scene.json\` and which shows what you are doing. Load the \`tomo-home\` skill before changing it, and check your work with \`home_check\`.`;
 
-/**
- * Owner DM only (a group can neither read nor write shelf/: group-fs-policy.ts).
- * How the Shelf works is here, not in a skill: src/shelf/files.ts reads it.
- */
+/** Owner DM only (groups cannot reach shelf/); src/shelf/files.ts reads it. */
 export const SHELF_NOTE = `## Shelf
 
 Things you make for the owner to keep and open again (a document, a slide deck, a report, a small web app) go in \`${join(WORKSPACE_DIR, SHELF_DIR)}/\`, one file each, directly in that folder or in one level of subfolders to sort them (\`mkdir\` and \`mv\`; nothing deeper is shown); the owner sees them in the Shelf tab on web and iPhone. Scratch work stays in the workspace's \`tmp/\`. Name the file so it reads well in a list; writing the same name again replaces it. A web page or app is one self-contained .html file with its scripts, styles and images inline: it runs sandboxed with no network and no storage, so it cannot fetch anything or keep state between opens. A slide deck is a single HTML file unless the owner asks for .pptx; it must move between slides with the arrow keys and, on a phone, with a tap or a swipe (use pointer events: iOS Safari does not send click for taps on plain elements). Tell the owner the name when you put something there.`;
 
-/**
- * Owner DM only, and only with sub-sessions on (`subsessions.enabled`): when
- * to do work in the turn, with a subagent, or as a sub-session. task_spawn's
- * own description says only how to use it, so this is said once.
- */
+/** Owner DM with sub-sessions on; task_spawn's description says only how. */
 export const DELEGATION_NOTE = `## Long tasks
 
 Spawn a sub-session with \`task_spawn\` when the work will run long or the owner will likely come back to it with changes or follow-ups, and you can brief it self-contained. Quick one-off asks stay here; one that turns out long midway can be handed off then, with where things stand. Work that needs connectors or external MCP servers stays here however long it runs, since a sub-session has neither. An Agent subagent is only for a parallel piece of this turn that no one will talk to again. Before spawning, check \`task_status\`: more work on an existing task goes to it with \`task_message\` (with \`attach_owner_message\` for the owner's ask), finished ones included. Before you call \`task_spawn\`, tell the owner in one line what you're starting (and why, if they didn't ask for one), then stay free to talk.`;
@@ -482,15 +428,10 @@ function ownerNotes(subsessions: boolean): string {
 }
 
 /**
- * The parts of the system prompt whose change retires the live sessions that
- * compact in-process (SDK auto-compaction; see PromptRetirement.sweep): SOUL,
- * AGENT, IDENTITY and the harness rules. MEMORY.md and the people roster are
- * not here: they change often (the model saves memories as it goes), and
- * retiring every session on each save would throw away every session's
- * prompt cache and restart its CLI and MCP servers. A live session
- * keeps the memory and roster it was built with and is told what changed
- * through {@link promptContextSnapshot}; its next rebuild (idle reap, compact,
- * restart) picks the new text up in the prompt itself.
+ * The parts whose change retires in-process-compacting sessions
+ * (PromptRetirement.sweep). Not MEMORY.md or the roster: they change often,
+ * so a live session keeps its copy and is told what changed
+ * (promptContextSnapshot) until its next rebuild.
  */
 export function buildIdentityPrompt(opts: { subsessions?: boolean } = {}): string {
   return [load("SOUL"), load("AGENT"), load("IDENTITY"), HARNESS_INSTRUCTIONS, ownerNotes(!!opts.subsessions)]
@@ -508,20 +449,9 @@ export interface PromptContextSnapshot {
 }
 
 /**
- * The MEMORY.md / roster lines a prompt built now would hold: the before-turn
- * re-read compared against a live session's snapshot (which comes from
- * buildSystemPrompt's `onContext`). Read-only: never creates the memory
- * directory. `memory` is only what the prompt shows (memorySnapshotLines).
- *
- * `strict` throws when MEMORY.md, the people directory or a record cannot be
- * read (only ENOENT counts as missing), instead of returning the partial
- * result the prompt builder settles for: compared against the snapshot, a
- * partial roster would read as everyone it could not read being removed.
- * Without `strict` it reads exactly as buildSystemPrompt does.
- *
- * There is no `shared` here: a dm: session on the shared variant is never
- * compared against a re-read (PromptContextNotes.take tells it nothing), so
- * its snapshot is only ever the one its own build made.
+ * What a prompt built now would hold, for the before-turn comparison.
+ * Read-only. `strict` throws when anything cannot be read (a partial roster
+ * would read as removals). No `shared`: that variant is never compared.
  */
 export function promptContextSnapshot(opts: { isGroup?: boolean; strict?: boolean; memoryView?: MemoryViewLike } = {}): PromptContextSnapshot {
   const isGroup = !!opts.isGroup;
@@ -532,33 +462,18 @@ export function promptContextSnapshot(opts: { isGroup?: boolean; strict?: boolea
   return { memory, privateMemory, files: memoryFilesLines(isGroup, strict, view), people: peopleRosterLines(isGroup, strict, view) };
 }
 
-/**
- * `onContext` receives the MEMORY.md and roster lines this prompt was built
- * from: the same read, filtered for the audience and cut (memorySnapshotLines)
- * exactly as the prompt shows them. A live session keeps that as its snapshot
- * (see PromptContextNotes): a second read could see
- * different files than the prompt did.
- */
+/** `onContext` gets exactly the lines this prompt was built from; a second read could differ. */
 export function buildSystemPrompt(opts: {
   isGroup?: boolean;
   /**
-   * The owner's DM session while a group chat is part of it (a summon is
-   * active, or the turn's audience is not the owner alone): the DM prompt
-   * without what must stay private. private/MEMORY.md, private/ in the files
-   * list, MEMORY.md lines that link into private/ and private people records
-   * are left out, exactly as for a group, and the Layout says so
-   * (SHARED_PRIVATE_MEMORY_NOTE). Everything else is the DM prompt. Ignored
-   * with `isGroup`. Which turns need it is decided where they are dispatched
-   * (LiveSessionManager).
+   * The owner's DM while a group chat is part of it: private/MEMORY.md,
+   * private/ files, index lines into private/ and private people records left
+   * out as for a group. Ignored with `isGroup`.
    */
   shared?: boolean;
   /** `subsessions.enabled`: the DM variant then carries DELEGATION_NOTE. One value per process, so it keeps the shared prefix. */
   subsessions?: boolean;
-  /**
-   * With `isGroup`: the shared memory the group sees (its `memory` policy).
-   * MEMORY.md, the memory files list and the people roster hold only that
-   * part. Absent: all of it.
-   */
+  /** With `isGroup`: MEMORY.md, the files list and the roster hold only this part. */
   memoryView?: MemoryViewLike;
   onContext?: (context: PromptContextSnapshot) => void;
 } = {}): string {

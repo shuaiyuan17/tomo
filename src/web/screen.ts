@@ -10,13 +10,7 @@ export const MAX_FRAME_BYTES = 1536 * 1024;
 const FRAME_MAX_EDGE = 1600;
 const FRAME_QUALITY = 60;
 
-/**
- * What the browser is told with every tick. `live` carries a JPEG; the others
- * say why there is no current picture, so a stale or wallpaper-only image is
- * never presented as the live screen. `unconfirmed` means the lock state
- * could not be established (the check failed, timed out or was incomplete):
- * nothing is captured then (fail closed).
- */
+/** Every status but `live` says why there is no current picture. `unconfirmed`: lock state unknown, so nothing captured (fail closed). */
 type ScreenStatus = "live" | "locked" | "away" | "unconfirmed" | "unavailable" | "too_large";
 export interface ScreenFrame { status: ScreenStatus; capturedAt: number; jpeg?: Buffer }
 
@@ -31,12 +25,7 @@ export interface ScreenSource {
 
 type Viewer = { rate: ScreenRate; send: (frame: ScreenFrame) => void };
 
-/**
- * One capture loop shared by every viewer. It runs only while at least one
- * viewer is subscribed, at the fastest rate any of them asked for, with at
- * most one capture in flight; the last viewer leaving stops it outright, and
- * a capture that returns after everyone left is discarded.
- */
+/** Runs only while someone watches, at the fastest asked rate, one capture in flight; a late capture after everyone left is dropped. */
 export class ScreenLoop {
   private viewers = new Set<Viewer>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -96,13 +85,9 @@ export class ScreenLoop {
 class UnconfirmedScreenError extends Error {}
 
 /**
- * The lock state of this process's own login session, from
- * `CGSessionCopyCurrentDictionary`. Using our own session (not the first
- * entry of a list of sessions) means another user's session can never be
- * mistaken for ours. Fail closed: anything incomplete is `unknown`.
- * macOS reports an unlocked session by leaving `CGSSessionScreenIsLocked`
- * out, so its absence counts as unlocked only when the session is otherwise
- * complete (on console, login done).
+ * Our own login session, so another user's is never mistaken for ours. Fail
+ * closed: incomplete is `unknown`. macOS leaves `CGSSessionScreenIsLocked` out
+ * when unlocked, so absence counts only for an otherwise complete session.
  */
 export function consoleStateFromSession(session: unknown): ConsoleState {
   if (!session || typeof session !== "object" || Array.isArray(session)) return "unknown";
@@ -114,13 +99,7 @@ export function consoleStateFromSession(session: unknown): ConsoleState {
   return "unlocked";
 }
 
-/**
- * JXA (osascript's JavaScript, part of macOS: no compiler, no Xcode) that
- * reads this session's lock state and, only when it is unlocked, captures
- * the main display with CGDisplayCreateImage, scales it to FRAME_MAX_EDGE
- * and encodes JPEG at FRAME_QUALITY in memory. It prints one JSON line to
- * stdout; nothing is written to disk.
- */
+/** JXA: captures the main display only when unlocked, scales and encodes JPEG in memory, prints one JSON line; nothing on disk. */
 const CAPTURE_SCRIPT = `
 ObjC.import("AppKit"); ObjC.import("CoreGraphics");
 function run() {
@@ -155,14 +134,9 @@ export function parseShot(stdout: string): ScreenShot {
 }
 
 /**
- * The real source on macOS: one `osascript -l JavaScript` run per frame,
- * bounded in time (a hung helper is killed and reads as unconfirmed) and in
- * output size. The picture exists only in the helper's memory, its stdout
- * pipe and this process's memory, never in a file.
- *
- * Limitation: without Screen Recording permission macOS still returns an
- * image, showing only the desktop picture; that cannot be told apart cheaply
- * here, so the browser says so next to every frame.
+ * One bounded `osascript` per frame; the picture never touches a file. Without
+ * Screen Recording permission macOS returns only the desktop picture, which
+ * cannot be cheaply told apart, so the browser says so beside every frame.
  */
 export function macScreenSource(options: { timeoutMs?: number; osascript?: string } = {}): ScreenSource {
   return {

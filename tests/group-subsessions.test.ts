@@ -57,7 +57,7 @@ async function boot(policies: Record<string, GroupPolicyEntry>): Promise<AgentIn
   return agent;
 }
 
-const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
 
 /** One tool call on `key`, on a turn of these audiences. */
@@ -283,7 +283,7 @@ describe("a task the group starts", () => {
 
     expect(agent.isPrivateMemoryBarred(key)).toBe(true);
     expect(await judge(key, "Read", { file_path: privateFile })).toBe("deny");
-    expect(agent.isAttachmentBarred(key, privateFile)).toBe(true);
+    expect(agent["sessionAccess"].isAttachmentBarred(key, privateFile)).toBe(true);
     const tools = toolsOf(agent, key);
     const read = await tools.find((t) => t.name === "memory_read")!.handler({ path: "private/secret.md" }, {});
     expect(text(read)).not.toContain(PRIVATE_TEXT);

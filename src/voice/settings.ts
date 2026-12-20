@@ -8,11 +8,7 @@ import { readJsonObjectForRewriteSync, rewriteTargetSync, writeJsonAtomicSync } 
 import { log } from "../logger.js";
 import type { WebVoiceSettings } from "../web/protocol.js";
 
-/**
- * The web Config tab's voice language (config `voice.language`): what is set,
- * what this Mac can transcribe, and a change that is written to config.json
- * and used from the next voice message on (no restart).
- */
+/** A change is written to config.json and used from the next voice message, no restart. */
 export interface VoiceSettingsAccess {
   view(): Promise<WebVoiceSettings>;
   set(language: string): Promise<VoiceSettingsChange>;

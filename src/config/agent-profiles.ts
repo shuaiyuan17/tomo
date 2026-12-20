@@ -6,65 +6,29 @@ import { describeValue, issues, validated } from "./validate.js";
 import { expandUserPath } from "./paths.js";
 
 /**
- * How much of the Bash tool an agent type keeps.
- *
- *  - `none`: no Bash at all.
- *  - `readonly`: a write has to name its destination, and that destination has
- *    to be inside `writeRoots`. `touch /tmp/marker` is fine when `/tmp` is a
- *    writeRoot; `rm -rf x` and `rm -rf *` are not, because nothing in this
- *    process can say where they land. Neither is `>`/`>>` onto an absolute
- *    target outside `writeRoots`. Command substitution, backticks and pipes
- *    stay: a reviewer lives on `git log $(git merge-base main HEAD)`, and this
- *    guards against accidents, not an agent deliberately assembling `rm` out
- *    of `$(…)` (see "This is policy, not a sandbox" in
- *    docs/permissions-and-privacy.md).
- *  - `worktree`: `readonly` minus the must-name-it clause. An absolute path
- *    token on a write command still has to land inside `writeRoots`; a
- *    relative one is not judged for the allow side, because the daemon is not
- *    told where a subagent's cwd is, so `rm -rf build/Old` works. See
- *    AgentProfile for what that does and does not fence.
- *  - `full`: only `denyPaths` / `denyReadPaths` apply, to Bash and to the
- *    file-writing tools; `writeRoots` stop constraining the agent.
+ * `none`: no Bash. `readonly`: a write must name its destination inside
+ * `writeRoots` (`rm -rf *` names none); substitutions and pipes stay: this
+ * guards accidents, not an agent assembling `rm` on purpose
+ * (docs/permissions-and-privacy.md). `worktree`: as readonly, but relative
+ * tokens are not judged for the allow side (the subagent's cwd is unknown).
+ * `full`: only the deny lists apply.
  */
 type AgentBashMode = "none" | "readonly" | "worktree" | "full";
 
 /**
- * The permission envelope for one subagent type.
- *
- * Absence is not denial: an agent type with no profile is unconstrained
- * (fail-open, one `log.warn` per session per type). The tool surface of
- * `general-purpose`, `Explore` and ad-hoc delegations is unknown, and a
- * fail-closed default would break each of them on the first turn; the warning
- * measures that surface.
- *
- * The two deny lists differ in kind. `denyPaths` is a write fence: a reviewer
- * reads the checkouts it must never modify, so `git -C ~/Developer/app log`
- * and `cat ~/Developer/app/App.swift` are fine while `git -C
- * ~/Developer/app commit` and `rm -rf ~/Developer/app` are not.
- * `denyReadPaths` is the secrets list: any mention by any tool is refused, for
- * the paths where reading is the harm (`~/.ssh`, the config file with the
- * tokens, the owner's private memory).
- *
- * What `worktree` mode does not fence: a relative token is resolved against the
- * workspace for the deny check and not judged for the allow check, so an agent
- * inside its own worktree keeps a normal shell there (`mkdir -p Sources/New`,
- * `rm -rf build/Old`, `git commit -m msg`), while the accidents that hit the
- * workspace it inherited its cwd from (`rm -rf memory`, `rm -rf *`,
- * `git clean -fdx`, `rm -rf .`) are refused. It cannot stop an agent from
- * destroying its own worktree: the daemon is never told where that is.
- *
- * Paths are expanded at config load (`~`, `$VAR`, `${VAR}`) and must come out
- * absolute; what happens to one that does not depends on the list it is in
- * (see `expandProfilePaths`).
+ * Absence is not denial: a type with no profile is unconstrained (one warning
+ * per session per type), since built-in types' tool surfaces are unknown.
+ * `denyPaths` is a write fence (reads fine); `denyReadPaths` refuses any
+ * mention by any tool (secrets). `worktree` mode refuses the accidents that
+ * hit the inherited workspace (`rm -rf memory`, `git clean -fdx`) but cannot
+ * protect the agent's own worktree. Paths are expanded at load and must be
+ * absolute (`expandProfilePaths`).
  */
 export interface AgentProfile {
   /** Absolute roots this agent may write into. Empty: it may write nowhere
    *  (unless `bash` is `full`, which switches writeRoots off). */
   writeRoots: string[];
-  /** Absolute paths this agent may not write to; reads are unaffected. Beats
-   *  `writeRoots`: a denyPath nested inside a writeRoot still denies, and a
-   *  destructive verb aimed at an ancestor of one is denied too, because
-   *  `rm -rf <parent>` takes the protected path with it. */
+  /** Beats `writeRoots`, and a destructive verb on an ancestor is denied too. */
   denyPaths: string[];
   /** Absolute paths this agent may not name at all, by any tool: the secrets
    *  list. Strictly stronger than `denyPaths`. */
@@ -88,15 +52,9 @@ const agentProfileSchema = z.object({
 });
 
 /**
- * Expand one profile's path list, dropping anything that does not come out
- * absolute.
- *
- * The severity is asymmetric. A dropped `writeRoot` only narrows the agent
- * (worst case, a denial the operator fixes); a dropped `denyPath` /
- * `denyReadPath` widens it past a path the operator said it must never touch.
- * So a bad writeRoot is a `log.warn` and a bad deny entry is a `configIssues`
- * entry, which refuses daemon startup. This also keeps an unset `$TMPDIR` (a
- * writeRoot, absent under a bare `launchctl load`) from stopping the daemon.
+ * Asymmetric: a dropped writeRoot only narrows (a warning; an unset `$TMPDIR`
+ * must not stop the daemon), a dropped deny entry widens (a `configIssues`
+ * entry, refusing startup).
  */
 function expandProfilePaths(label: string, raw: string[], onInvalid: "warn" | "issue"): string[] {
   const out: string[] = [];
@@ -117,12 +75,7 @@ function expandProfilePaths(label: string, raw: string[], onInvalid: "warn" | "i
   return out;
 }
 
-/**
- * One bad entry drops only that agent type: falling the whole map back to `{}`
- * would silently unscope every other agent. Every drop raises a
- * `configIssues` entry, so the daemon refuses to start rather than run an
- * agent the operator believes is fenced in.
- */
+/** One bad entry drops only that type, with a `configIssues` entry, so the daemon refuses rather than run an agent believed fenced. */
 export function parseAgentProfiles(raw: unknown): Record<string, AgentProfile> {
   if (raw === undefined || raw === null) return {};
   const record = validated("agentProfiles", z.record(z.string(), z.unknown()), raw, {});

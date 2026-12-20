@@ -6,13 +6,7 @@ import { join } from "node:path";
 export const MEMORY_HISTORY_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/**
- * The directory old versions live in: `<tomoHome>/data/memory-history/`.
- * Inside the harness's data directory on purpose: a group turn can neither
- * read nor write it (`harnessDataDirs`, closed to the file tools and to the
- * Bash sandbox), it is not in any prompt or list, and memory_search does not
- * look there.
- */
+/** Under harness data on purpose: no group turn can reach it, and no prompt, list or search looks there. */
 export function memoryHistoryDir(tomoHome: string): string {
   return join(tomoHome, "data", "memory-history");
 }
@@ -33,16 +27,9 @@ export function keptAt(name: string): number | undefined {
 }
 
 /**
- * Keep `content` (the file as it is now, the bytes whose `version` the caller
- * just checked) as `<historyDir>/<relPath>/<time>-<version>.md`, before the
- * caller overwrites, shortens or deletes it.
- *
- * Synchronous, and throws on any failure: the caller runs it in the same
- * synchronous stretch as the write and refuses the write when it throws, so
- * nothing is lost without a copy. Written with `wx` and fsynced. A file of
- * the same name that already holds exactly these bytes counts as kept; one
- * that doesn't (a partial copy a failed attempt could not remove) is left,
- * and the copy goes under the next free name.
+ * Synchronous and throws on any failure, so the caller refuses the write and
+ * nothing is lost without a copy. `wx` and fsynced; an existing name with the
+ * same bytes counts as kept, otherwise the next free name is used.
  */
 export function keepOldVersion(historyDir: string, relPath: string, content: Buffer, version: string, now: number): string {
   const dir = join(historyDir, ...relPath.split("/"));
@@ -73,13 +60,7 @@ export function keepOldVersion(historyDir: string, relPath: string, content: Buf
   return path;
 }
 
-/**
- * Delete kept versions older than {@link MEMORY_HISTORY_DAYS} days, and the
- * folders that leaves empty. Age comes from the name; a file whose name this
- * module did not write falls back to its mtime. Never follows a symlink.
- * Returns how many files it removed. Best effort: an entry it cannot read or
- * remove is skipped, not fatal.
- */
+/** Age from the name, else mtime. Never follows a symlink; best effort. */
 export function sweepMemoryHistory(historyDir: string, now: number, days = MEMORY_HISTORY_DAYS): number {
   const cutoff = now - days * DAY_MS;
   let removed = 0;

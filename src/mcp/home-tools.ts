@@ -10,16 +10,9 @@ import type { HomeService } from "../home/service.js";
 import { ensureStarterScene } from "../home/store.js";
 
 /**
- * `home_check`: how Tomo checks its home. Reads the live scene (or a draft
- * in `home/` Tomo names, to check before replacing the live file), returns
- * the problems, the warnings and the floor plan as text, and, when a
- * browser has the Home page open, a real picture of the room as that
- * browser drew it.
- *
- * Owner DM only: registered only on the owner's own session
- * (internal-server.ts), and refused for a turn a summoned group is steering.
- * A group session can neither read the home through it nor ask a browser
- * for a picture.
+ * `home_check`: the scene's (or a draft's) problems, warnings and floor plan,
+ * and a picture when a browser has the Home page open. Owner DM only:
+ * registered only there, and refused for a turn a summoned group steers.
  */
 
 export interface HomeToolDeps {
@@ -34,11 +27,7 @@ export const HOME_TOOL_REFUSAL = "home_check is only available in the owner's ow
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
-/**
- * Which file in home/ Tomo means: the live scene for nothing, "scene.json",
- * "home/scene.json" or its full path; else a draft named the same ways.
- * Anything that is not a .json file directly in home/ is refused.
- */
+/** Anything not a .json file directly in home/ is refused. */
 export function resolveHomeFile(input: string | undefined, workspaceDir: string): { name: string } | { error: string } {
   const raw = (input ?? "").trim();
   if (!raw) return { name: SCENE_FILE };

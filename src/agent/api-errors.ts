@@ -8,12 +8,7 @@ export function isSafeguardError(text: string): boolean {
 /** Which turn's error a chat sees: a reply, a cron job, a continuity heartbeat; `bare` has no prefix. */
 export type VisibleErrorKind = "reply" | "cron" | "continuity" | "bare";
 
-/**
- * The error line a chat is shown when a turn fails: a fixed prefix, the
- * error detail as it came (the CLI's or the API's own words), and for a
- * safeguard refusal the /rewind hint, for a missing login how to sign in.
- * `locale` "en" is also the pending error note the model reads next turn.
- */
+/** A failed turn's chat line: prefix, the detail as it came, and a /rewind or sign-in hint where it applies; "en" is also next turn's error note. */
 export function formatVisibleError(kind: VisibleErrorKind, detail: string, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("notices", locale);
   const error = isSafeguardError(detail) ? t("error.rewindHint", { error: detail })
@@ -33,11 +28,7 @@ export function formatVisibleError(kind: VisibleErrorKind, detail: string, local
   }
 }
 
-/**
- * The CLI saying it has no Claude login ("Not logged in · Please run /login").
- * Narrower than the "auth" class: a rejected API key or a gateway's 401 is not
- * fixed by signing in to Claude.
- */
+/** The CLI has no Claude login; narrower than "auth" (a rejected key or a gateway 401 is not fixed by signing in). */
 function needsClaudeLogin(text: string): boolean {
   return /^Not logged in\b|Please run \/login\b/i.test(text.trim());
 }
@@ -71,12 +62,7 @@ export function classifyTurnError(text: string): TurnErrorClass {
   return "other";
 }
 
-/**
- * A turn refused because the conversation no longer fits the window: the
- * CLI's own "Prompt is too long" (also what it says when it refuses locally,
- * with no API call, and its `· …` variants), or the API's context-length
- * errors as the CLI relays them. What triggers a forced compaction.
- */
+/** A context overflow: the CLI's "Prompt is too long" (local refusals and `· …` variants included) or relayed context-length errors. Triggers a forced compaction. */
 export function isContextOverflowError(text: string): boolean {
   const t = text.trim();
   return /^Prompt is too long\b/i.test(t)

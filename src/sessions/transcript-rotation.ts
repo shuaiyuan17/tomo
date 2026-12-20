@@ -3,21 +3,12 @@ import { randomUUID } from "node:crypto";
 import type { SessionMessage } from "./types.js";
 import { log } from "../logger.js";
 
-/**
- * Monthly transcript rotation support: month bucketing, the cross-process
- * rotation lock, and carrying concurrent appends across the rewrite.
- */
+/** Monthly transcript rotation support: month bucketing, the rotation lock, and carrying concurrent appends across the rewrite. */
 
 /**
- * `YYYY-MM` for a record's timestamp, or null when it has no usable one.
- *
- * `toISOString()` throws on an invalid date, and a record's timestamp may be
- * missing, a string, or out of range (a partial write, a hand edit, an older
- * writer). Rotation runs inside `get()` on every inbound message, so "no month"
- * must be a value, not an exception that stops the session receiving.
- *
- * Parseable strings resolve too: older writers stored ISO timestamps, and
- * rejecting them would keep those records in the active file for good.
+ * Null, never a throw, for a missing or invalid timestamp: rotation runs on
+ * every inbound message. ISO strings from older writers resolve too, or their
+ * records would stay in the active file for good.
  */
 export function monthOf(timestamp: unknown): string | null {
   if (typeof timestamp === "number") {
@@ -43,24 +34,13 @@ export function isAfterMessage(msg: SessionMessage, last: SessionMessage): boole
 }
 
 /**
- * A rotation lock older than this is assumed abandoned (the rotator crashed or
- * was killed while holding it).
- *
- * Long on purpose. Rotation is skipped for the rest of a month once the file is
- * all current, so by the month's turn a busy transcript can be far past the
- * rotate threshold, and a slow disk makes that rewrite slow. A dead lock held
- * too long only delays an optimization; a live lock taken over destroys data
- * (both rotators rename over the transcript). The install step re-checks
- * ownership regardless (see rotateFromSnapshot).
+ * Long on purpose: at a month's turn a busy transcript can be far past the
+ * threshold and slow to rewrite. A dead lock held too long only delays an
+ * optimization; a live lock taken over destroys data.
  */
 const ROTATE_LOCK_STALE_MS = 10 * 60_000;
 
-/**
- * How far into the future a lock's mtime may sit before it is read as wrong
- * rather than imprecise. A fresh lock can be stamped slightly ahead of
- * `Date.now()` (filesystem timestamps and the clock are different sources);
- * five seconds is far outside that noise and far inside ROTATE_LOCK_STALE_MS.
- */
+/** A lock dated further ahead than this is wrong, not imprecise (filesystem and clock differ slightly). */
 const ROTATE_LOCK_FUTURE_SKEW_MS = 5_000;
 
 export interface RotationLock {
@@ -70,34 +50,22 @@ export interface RotationLock {
 }
 
 /**
- * Take the exclusive right to rotate `file`, or return null to skip this pass.
- * The lock is created with `wx`, so the kernel decides who created it.
- *
- * Never throws: `get()` is on the inbound message path and rotation is an
- * optimization, so EACCES, a read-only mount, ENOSPC or EMFILE mean "don't
- * rotate", never "don't receive the message".
- *
- * Staleness is judged by age and identity by a random token, not by a pid
- * liveness check: pids are recycled and the lock may belong to another user's
- * process.
+ * Null skips this pass. Never throws: rotation is an optimization on the
+ * inbound path. Staleness is judged by age and identity by a random token, not
+ * a pid (recycled, maybe another user's).
  */
 export function acquireRotationLock(file: string, key: string): RotationLock | null {
   const lockPath = `${file}.rotate-lock`;
   let token: string;
 
   try {
-    // Identifies this acquisition, not this process: a pid cannot tell our lock
-    // from one the same pid took and lost a moment earlier. Inside the try so
-    // a crypto failure cannot throw either.
+    // This acquisition, not this process; inside the try so a crypto failure cannot throw either.
     token = `${process.pid}.${randomUUID()}`;
     if (!createLockFile(lockPath, token) && !takeOverStaleLock(lockPath, token, key)) {
       return null;
     }
-    // `wx` proves nobody else created this file, not that nobody has since
-    // replaced it. Reading the token back narrows that to the gap between our
-    // write and our read; with the rename-based takeover, losing the lock
-    // unnoticed would need a rotator to judge a lock younger than
-    // ROTATE_LOCK_STALE_MS stale, which none does.
+    // `wx` proves nobody else created it, not that nobody replaced it since:
+    // reading the token back narrows that gap.
     if (!lockHoldsToken(lockPath, token)) {
       log.warn({ key, lockPath }, "Transcript rotation lock was replaced by another rotator; skipping this pass");
       return null;
@@ -154,22 +122,14 @@ function readLockToken(lockPath: string): string | null {
 }
 
 /**
- * Replace an abandoned lock with ours, or return false to step aside.
- *
- * Claimed with a rename, not an unlink. Two rotators can both judge the same
- * lock stale; with unlink-then-create the second unlink would delete the
- * first's fresh lock and both would rotate (duplicate archive records, old-inode
- * bytes appended onto the winner's rewritten file). A rename has exactly one
- * winner; the loser gets ENOENT and skips this pass.
+ * Claimed with a rename, not unlink-then-create: two rotators judging one lock
+ * stale would both rotate. A rename has one winner; the loser gets ENOENT.
  */
 function takeOverStaleLock(lockPath: string, token: string, key: string): boolean {
   let judged: { age: number; dev: number; ino: number; token: string | null } | null;
   try {
-    // Token first, then age. The file can be replaced between the two reads.
-    // In this order a replacement after the token read shows a fresh mtime and
-    // we step aside; one after the stat shows as a token mismatch on the claim
-    // and is put back. The other order could pair a stale age with the new
-    // token, which the claim check would accept.
+    // Token first, then age: the other order could pair a stale age with a
+    // replacement's token, which the claim check would accept.
     const token = readLockToken(lockPath);
     const st = statSync(lockPath);
     judged = { age: Date.now() - st.mtimeMs, dev: st.dev, ino: st.ino, token };
@@ -184,9 +144,7 @@ function takeOverStaleLock(lockPath: string, token: string, key: string): boolea
     // granularity.
     if (age >= -ROTATE_LOCK_FUTURE_SKEW_MS && age <= ROTATE_LOCK_STALE_MS) return false;
     if (age < 0) {
-      // Dated in the future (clock skew, a restored backup, a copy that kept
-      // its timestamps). Such a lock would never age past the threshold, and
-      // rotation for the key would silently stop for good.
+      // A lock dated in the future would never age out, stopping rotation for good.
       log.warn({ lockPath, ageMs: age, key }, "Transcript rotation lock is dated in the future; treating it as abandoned");
     } else {
       log.warn({ lockPath, ageMs: age, key }, "Taking over an abandoned transcript rotation lock");
@@ -200,13 +158,8 @@ function takeOverStaleLock(lockPath: string, token: string, key: string): boolea
       return false;
     }
 
-    // Check that we claimed the file we judged stale: a live rotator may have
-    // replaced it between the judgement and the rename, and renaming by path
-    // would then have stolen a fresh lock.
-    //
-    // The token decides, not the inode: ext4 reuses a freed inode at once, so
-    // the dead lock and its fresh replacement can share dev+ino. dev+ino is
-    // compared as a cheap extra.
+    // Did we claim the file we judged stale? The token decides: ext4 reuses a
+    // freed inode at once, so dev+ino is only a cheap extra.
     let claimed: { dev: number; ino: number; token: string | null } | null = null;
     try {
       const st = statSync(claim);
@@ -215,11 +168,8 @@ function takeOverStaleLock(lockPath: string, token: string, key: string): boolea
 
     if (!claimed || claimed.token !== judged.token || claimed.dev !== judged.dev || claimed.ino !== judged.ino) {
       log.warn({ lockPath, key }, "Rotation lock was replaced while being taken over; putting it back");
-      // Put back with a link, not a rename: while the live lock sat under the
-      // claim name, a third rotator may have created its own at the lock path,
-      // and a rename would replace it. A link fails with EEXIST instead. The
-      // rotator we displaced then finds its token gone at install time and
-      // abandons (rotateFromSnapshot), so the third runs alone either way.
+      // Put back with a link: a third rotator may have created its own lock
+      // meanwhile, which a rename would replace.
       try {
         linkSync(claim, lockPath);
       } catch (err) {
@@ -239,13 +189,7 @@ function takeOverStaleLock(lockPath: string, token: string, key: string): boolea
   return createLockFile(lockPath, token);
 }
 
-/**
- * Read `fd` from `offset` up to the last complete line.
- *
- * Bytes after the final newline are a line another process is still writing;
- * rotation must not parse or rewrite half a record, so the cursor advances only
- * over complete lines (as compact.ts does for SDK JSONLs).
- */
+/** Bytes after the final newline are a line still being written: the cursor advances over complete lines only. */
 export function readCompleteLinesFromFd(fd: number, offset: number): { text: string; bytesRead: number } {
   const size = fstatSync(fd).size;
   if (size <= offset) return { text: "", bytesRead: offset };
@@ -261,14 +205,7 @@ export function readCompleteLinesFromFd(fd: number, offset: number): { text: str
   return { text: buf.subarray(0, lastNl + 1).toString("utf-8"), bytesRead: offset + lastNl + 1 };
 }
 
-/**
- * Copy any complete lines appended to `fd` past `cursor` onto `target`, and
- * report the new cursor and whether everything readable was carried across.
- *
- * This makes rotation safe against a concurrent appender (the lock only
- * excludes other rotators): the daemon appending an inbound message while the
- * CLI rotates is the ordinary case, and the rename would otherwise erase it.
- */
+/** The lock excludes only rotators: an append during rotation (the daemon while the CLI rotates) would be erased by the rename otherwise. */
 export function spliceAppendsSince(
   fd: number,
   cursor: number,

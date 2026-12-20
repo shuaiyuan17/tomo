@@ -33,13 +33,7 @@ export class PetScheduler {
     log.info("Pet scheduler stopped");
   }
 
-  /**
-   * `tick()` writes to disk (PetStore.save -> mkdirSync + writeFileAtomicSync),
-   * which throws on ENOSPC/EACCES/EROFS. Uncaught, that throw propagates out of
-   * a setInterval callback with no listener above it and terminates the daemon:
-   * every channel and live session would die because a toy pet could not write
-   * its state file. Contain it here.
-   */
+  /** A failed save must not escape a setInterval and take the daemon down. */
   private safeTick(): void {
     try {
       this.tick();

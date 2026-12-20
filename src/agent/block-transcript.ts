@@ -1,22 +1,11 @@
 /**
- * Ordered transcript bookkeeping for per-block delivery.
- *
- * A block's transcript entry is written only once its send has settled
- * (writing on intent would claim deliveries that never happened). But blocks
- * do not settle in send order: a send that blows the delivery budget is
- * abandoned and the turn moves on while its promise keeps running. Appending at
- * settle time would record `B, A`, or nothing for an A that never settles.
- *
- * So a block reserves its slot when its send is attempted, the one instant
- * guaranteed to be in model order (LiveSession does not pull the next SDK
- * event until the current block's `onBlock` has returned or been abandoned),
- * and fills it at settle. Entries are appended only as a contiguous prefix of
- * filled slots, so an open slot holds back the ones behind it.
- *
- * A slot is filled exactly once, by whichever of `settle` / `abandonOldest` /
- * `flushAll` reaches it first, so a late-settling abandoned send is a no-op for
- * the transcript: its slot was already closed out, in order, when it was given
- * up on. The send itself may still complete (a channel cannot be cancelled).
+ * Ordered transcript bookkeeping for per-block delivery. An entry is written
+ * only once its send settles, but sends settle out of order (one past the
+ * delivery budget is abandoned and keeps running). So a block reserves its
+ * slot when its send is attempted (always in model order) and fills it at
+ * settle; only a contiguous filled prefix is appended. Each slot is filled once
+ * by `settle`, `abandonOldest` or `flushAll`, so a late abandoned send is a
+ * no-op here.
  */
 
 /**
@@ -35,20 +24,10 @@ export const DELIVERY_FAILED_MARKER = "[delivery failed] ";
 export const DELIVERY_UNKNOWN_MARKER = "[delivery status unknown] ";
 
 /**
- * Transcript entry, and `runWithRetry` resolution, for a turn shutdown
- * refused: the prompt never reached the model.
- *
- * Resolved, not rejected: rejecting routes the turn through TurnRunner's
- * thrown-error path, which queues an error note and sends `[error] …` to the
- * chat, over channels `Agent.stop()` is about to shut down, once per message
- * that lands during the exit.
- *
- * Not a bare `NO_REPLY` either: that is the manager's conversion for a turn
- * that did run and died mid-flight, and reads back as "Tomo chose to stay
- * silent". The transcript has to say the message was dropped.
- *
- * Here rather than in live-session-manager so turn-runner and the manager can
- * both import it without a cycle: this module imports nothing.
+ * Transcript entry and `runWithRetry` resolution for a turn shutdown refused
+ * before the model saw it. Resolved, not rejected (that would send `[error]`
+ * over channels about to close), and not a bare `NO_REPLY` (which reads as
+ * chosen silence). Here so turn-runner and the manager share it without a cycle.
  */
 export const SHUTDOWN_NOT_PROCESSED = "[not processed — shutting down]";
 

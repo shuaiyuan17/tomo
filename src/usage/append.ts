@@ -35,22 +35,11 @@ export interface AppendModes {
 }
 
 /**
- * Append to an ndjson file with every write to the same path run one after
- * another, in call order, so lines land in the order they were asked for even
- * when callers do not await. `line` is evaluated when the write's turn comes
- * (a deduplicating caller decides there, against what has actually been
- * written) and returns the text to append (without the newline), or
- * undefined to skip. `onWritten` runs right after a successful write, still
- * inside the chain (before the next write's `line`), so state it updates is
- * always what the file says. Resolves true once written, false when skipped;
- * rejects on a failed write (the chain itself carries on).
- *
- * A file that does not end in a newline (the torn tail of a crash mid-append,
- * by this process or another) gets one first, so the torn fragment stays a
- * line of its own (skipped by readers) instead of swallowing the new line
- * into one unparseable mess. With `modes.fileMode`, an existing file whose
- * permissions are wider is chmod-ed to it first. Checked before every append
- * (one byte read), so a tail torn by another writer since is caught too.
+ * Appends to one path run in call order even unawaited. `line` is evaluated
+ * at the write's turn (undefined skips); `onWritten` runs before the next
+ * `line`, so its state matches the file. Rejects on a failed write, the chain
+ * carries on. A torn tail gets a newline first, so it stays its own
+ * (skipped) line; a too-wide file mode is tightened first.
  */
 export function appendLineSerial(
   path: string,

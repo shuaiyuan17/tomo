@@ -10,67 +10,34 @@ import { writeVerbIn, writeTargets, segmentSpans, segmentWords, isCutOf, segment
 import { MONITOR_TOOL } from "./private-memory-guard.js";
 
 /**
- * Policy, not a sandbox.
+ * Policy, not a sandbox. Every session runs `bypassPermissions`, which the SDK
+ * passes to subagents, and `AgentDefinition` scopes tools but not paths, so a
+ * "read-only reviewer" with Bash has a full shell. These hooks catch accidents,
+ * not an adversary: `$(…)`, backticks and pipes can build what no token scan sees.
  *
- * Every session runs `permissionMode: "bypassPermissions"` (sdk-options.ts) and
- * the SDK propagates that mode into subagents, so a subagent inherits the
- * owner's whole machine. `AgentDefinition` scopes tools but has no notion of a
- * path, so `tools: Read, Grep, Glob, Bash` on a "read-only reviewer" is a full
- * shell.
+ * Limits: a subagent's cwd is unknown (a worktree never reports its path), so a
+ * relative token is never judged on the allow side and on the deny side is
+ * resolved against the workspace; `denyPaths` fences writes, `denyReadPaths`
+ * reads; the write-verb list is incomplete by nature; a redirection inside a
+ * quoted sub-shell (`sh -c 'cat x > /etc/passwd'`) is invisible.
  *
- * These hooks catch accidents, not an adversary: the checks run in the daemon
- * against a CLI child process, and `readonly` deliberately allows `$(…)`,
- * backticks and pipes, any of which can assemble a command no token scan sees.
- *
- * Four limits:
- *  1. The daemon does not know a subagent's cwd: `isolation: "worktree"` never
- *     reports the path back. A relative token is therefore never judged on the
- *     allow side (`mkdir -p Sources/New`, `rm -rf build/Old` pass in `worktree`
- *     mode, which is its point), and on the deny side it is resolved against
- *     the workspace, the cwd a subagent without a worktree inherits. That
- *     catches `rm -rf memory`, `rm -rf *` and `git clean -fdx`; an agent
- *     destroying its own worktree is not caught.
- *  2. `denyPaths` fences writes, not reads: a reviewer must read the checkouts
- *     it must never modify. `denyReadPaths` is the separate list for paths
- *     where reading is itself the harm.
- *  3. The write-verb list is incomplete by nature; a gap is a bug report.
- *  4. A redirection inside a quoted sub-shell (`sh -c 'cat x > /etc/passwd'`)
- *     is invisible: `maskQuotedOperators` (bash-write-targets.ts) blanks
- *     operators inside quotes, as it must for `awk '$1 > 5' f`, and telling the
- *     two apart needs a shell parser. `sh`/`bash`/`zsh` are not write verbs
- *     either; this is the same hole as `$(…)`, closable only by a real sandbox.
- *
- * PreToolUse, not `canUseTool`: `canUseTool` gets an opaque `agentID` with no
- * `agent_type` (sdk.d.ts), so it cannot tell which profile applies, and a
- * PreToolUse denial bypasses `canUseTool` anyway (as `private-memory-guard.ts`
- * relies on).
+ * PreToolUse, not `canUseTool`: the latter gets no `agent_type`, so it cannot
+ * tell which profile applies.
  */
 
-/** Tool-input fields that can name a path. `content` is deliberately absent:
- *  prose that happens to quote a protected path is not an access. */
+/** Tool-input fields that can name a path; not `content`: quoting a path is no access. */
 const PATH_BEARING_INPUTS = ["file_path", "notebook_path", "path", "pattern", "glob", "command"] as const;
 
-/** How much of a subagent's Bash command goes into the audit line: enough to
- *  identify it, without logging whole heredocs. */
+/** How much of a subagent's Bash command goes into the audit line. */
 const BASH_AUDIT_CHARS = 120;
 
 /**
- * The gate that applies the calling subagent's `agentProfiles` entry.
- *
- * - The session's own thread (no `caller.agentId`) is allowed first. The id is
- *   the test, not the type: the main thread of an `--agent` session has a type
- *   and no id.
- * - A subagent with no profile fails open, with one `log.warn` per (session,
- *   agent type); the closure is built once per live session. The warning is
- *   measurement: the real tool surface of `general-purpose`, `Explore` and
- *   ad-hoc delegations is unknown, and failing closed would break them all.
- * - A subagent with a profile: {@link agentProfileCallDenial} decides.
- *
- * Every subagent shell call is logged at info whatever the decision, so the
- * audit covers the fail-open population too.
- *
- * `lookup` is resolved per tool call, so a profile change applies without
- * recycling live sessions.
+ * The gate that applies the calling subagent's `agentProfiles` entry. The main
+ * thread (no `caller.agentId`; an `--agent` session's has a type but no id) is
+ * allowed. A subagent with no profile fails open with one warning per type:
+ * the real tool surface of `general-purpose`, `Explore` and ad-hoc delegations
+ * is unknown, and failing closed would break them. Every subagent shell call is
+ * logged. `lookup` is read per call, so a profile change needs no restart.
  */
 export function agentProfileGate(
   sessionKey: string | undefined,
@@ -119,10 +86,8 @@ export function agentProfileGate(
 }
 
 /**
- * {@link agentProfileGate} as the Claude PreToolUse hook. One entry that fails
- * CLOSED: by default a callback that throws lets the tool call through (and
- * under bypassPermissions nothing else stops it), so a crash here blocks the
- * call.
+ * {@link agentProfileGate} as the Claude PreToolUse hook, failing closed: by
+ * default a throwing callback lets the call through.
  */
 export function agentProfileGuardHooks(
   sessionKey: string | undefined,
@@ -132,8 +97,8 @@ export function agentProfileGuardHooks(
 }
 
 /**
- * A `shell` call, or Monitor. Monitor is matched by name: it is kind `other` on
- * purpose, because as a `shell` call every other guard would judge its command.
+ * A `shell` call, or Monitor, matched by name: it is kind `other` on purpose,
+ * or every other guard would judge its command as a shell's.
  */
 function runsShellCommand(call: ToolCall): boolean {
   return call.kind === "shell" || call.name === MONITOR_TOOL;
@@ -147,9 +112,8 @@ function shellCommandOf(call: ToolCall): string | undefined {
 }
 
 /**
- * Why this call is refused under `profile`, or null when it is allowed.
- * `denyReadPaths` applies to every tool; every other rule is a write rule,
- * reached only by the write tools and the shell.
+ * Why this call is refused under `profile`, or null. `denyReadPaths` applies to
+ * every tool; every other rule is a write rule (write tools and the shell).
  */
 function agentProfileCallDenial(profile: AgentProfile, call: ToolCall, cwd: string): string | null {
   const secret = secretMentionDenial(profile, call, cwd);
@@ -158,7 +122,6 @@ function agentProfileCallDenial(profile: AgentProfile, call: ToolCall, cwd: stri
   if (call.kind === "write") {
     return call.path === undefined ? null : writeDenial(profile, call.path, cwd, call.name);
   }
-  // Monitor's `command` is judged like Bash's.
   if (runsShellCommand(call)) {
     const cmd = shellCommandOf(call);
     return cmd === undefined ? null : bashDenial(profile, cmd, cwd);
@@ -180,13 +143,9 @@ export function agentProfileDenial(
 interface PathMention { field: string; value: string; command: boolean }
 
 /**
- * Every string of the call that can name a path.
- *
- * First the raw input by field name, whatever the tool: the secrets list
- * applies to tools no kind describes (an MCP tool with a `path`, Monitor's
- * `command`). Then the normalized fields, for a runtime whose input spells
- * them another way; duplicates are skipped, so for a Claude call the second
- * half adds nothing.
+ * Every string of the call that can name a path: the raw input by field name,
+ * whatever the tool (an MCP tool's `path`, Monitor's `command`), then the
+ * normalized fields for a runtime that spells them another way.
  */
 function pathMentions(call: ToolCall): PathMention[] {
   const out: PathMention[] = [];
@@ -209,13 +168,9 @@ function pathMentions(call: ToolCall): PathMention[] {
 }
 
 /**
- * `denyReadPaths`, the secrets list: any mention by any tool.
- *
- * Two passes, each catching what the other misses. The raw substring pass sees
- * a path where the tokenizer does not look (a heredoc body, a `--flag=…`
- * cluster split another way). The resolution pass sees a path the raw text
- * does not spell: `~/.ssh/id_rsa`, a symlink into the private memory tree,
- * `memory/private/x` relative to the inherited workspace cwd.
+ * `denyReadPaths`: any mention by any tool. A raw substring pass catches what
+ * the tokenizer skips (a heredoc body); a resolution pass catches what the text
+ * does not spell (`~/.ssh/id_rsa`, a symlink, a path relative to the workspace).
  */
 function secretMentionDenial(profile: AgentProfile, call: ToolCall, cwd: string): string | null {
   if (profile.denyReadPaths.length === 0) return null;
@@ -232,11 +187,8 @@ function secretMentionDenial(profile: AgentProfile, call: ToolCall, cwd: string)
 }
 
 /**
- * A write tool's target.
- *
- * `denyPaths` first, so a path inside both a denyPath and a writeRoot reports
- * the rule that decided it. Then `writeRoots`, unless the mode is `full`, which
- * switches writeRoots off for the file tools exactly as for Bash.
+ * A write tool's target: `denyPaths` first, so the deciding rule is reported,
+ * then `writeRoots`, which `full` switches off as it does for Bash.
  */
 function writeDenial(profile: AgentProfile, p: string, cwd: string, toolName: string): string | null {
   if (landsIn(p, profile.denyPaths, cwd, false)) {
@@ -252,19 +204,10 @@ function writeDenial(profile: AgentProfile, p: string, cwd: string, toolName: st
 }
 
 /**
- * Bash, by mode. Not a shell parser (see the file header). In order:
- *
- *  1. `none` refuses everything, before any parsing.
- *  2. `denyPaths` bind writes only, so they are consulted only for a command
- *     with a write verb or a redirection: `cat`, `git log` and
- *     `git -C <denyPath> worktree list` are allowed. (The read fence is
- *     `denyReadPaths`, applied to every tool one level up.)
- *  3. `full` stops here: the deny lists are its whole policy.
- *  4. Redirections, the write no verb scan sees (`echo x > y`), are checked
- *     against `writeRoots`.
- *  5. A write verb is held to the writeRoots ({@link writeVerbTargetDenial}),
- *     so `readonly` decides `touch /tmp/x` the same way as `Write /tmp/x` and
- *     `echo hi > /tmp/x`.
+ * Bash, by mode, in order: `none` refuses everything; `denyPaths` are checked
+ * only for a command that writes (a verb or a redirection), so `cat` and
+ * `git -C <denyPath> log` pass; `full` stops there; redirections, then write
+ * verbs ({@link writeVerbTargetDenial}), are held to `writeRoots`.
  */
 function bashDenial(profile: AgentProfile, cmd: string, cwd: string): string | null {
   if (profile.bash === "none") {
@@ -284,8 +227,7 @@ function bashDenial(profile: AgentProfile, cmd: string, cwd: string): string | n
 
   for (const target of redirects) {
     if (HARMLESS_REDIRECT_TARGET.test(target)) continue;
-    // A relative target's place is unknown: not judged on the allow side (the
-    // deny side judged it above).
+    // A relative target's place is unknown: judged only on the deny side.
     if (!isAbsoluteish(target)) continue;
     if (!landsInWriteRoot(target, profile, cwd)) {
       return `the redirection target \`${target}\` is outside this agent's writeRoots.`;
@@ -296,10 +238,9 @@ function bashDenial(profile: AgentProfile, cmd: string, cwd: string): string | n
 }
 
 /**
- * Characters the shell expands: a variable or command substitution, a glob, a
- * brace list. Looked for in a segment as typed, quoted or not: the word reader
- * drops a bare backtick, and an expansion glued to a quoted word (`"/a b/"*`)
- * changes that word after this code has read it.
+ * Characters the shell expands, looked for in a segment as typed: the word
+ * reader drops a bare backtick, and an expansion glued to a quoted word
+ * (`"/a b/"*`) changes that word after it was read.
  */
 const EXPANDS = /[$`*?[\]{}]/;
 
@@ -308,15 +249,9 @@ const CONTINUES = /\\$/;
 
 /**
  * `pieces` without each one that is only the start of one of `words`, cut at
- * its first space ({@link isCutOf}). One piece goes per word, so the same
- * spelling named again on its own stays.
- *
- * Only a word that is the path as written stands in for its piece. One the
- * shell would still change does not, and its piece stays and is judged as
- * before: a leading `~` is the home directory only when it was not quoted,
- * which the word no longer shows; and when the segment holds anything the
- * shell expands or runs on into the next line (`literal` is false, see
- * {@link EXPANDS} and {@link CONTINUES}), no word of it does.
+ * its first space ({@link isCutOf}); one piece per word. Only when the segment
+ * is `literal` (nothing the shell expands or continues), and never for a word
+ * starting with `~`, whose quoting the word no longer shows.
  */
 function withoutCuts(pieces: string[], words: string[], literal: boolean): string[] {
   const out = [...pieces];
@@ -330,22 +265,12 @@ function withoutCuts(pieces: string[], words: string[], literal: boolean): strin
 }
 
 /**
- * Hold a write verb's targets to the writeRoots, the same test in `readonly`
- * and `worktree` mode with one clause of difference.
- *
- * Both modes require every absolute path token to land inside a writeRoot;
- * relative tokens are not judged (limit 1 in the file header).
- *
- * A quoted or escaped path with a space is one path, judged as the whole word
- * the shell builds; cut at the space, its start would be judged as the path and
- * the relative rest not at all. The flat tokens are judged too (they see inside
- * a quoted `sh -c '…'`), except a piece that is only the start of a whole
- * absolute word, which is judged in its stead.
- *
- * `readonly` adds: at least one absolute token must be present. A `readonly`
- * agent writes only where it names the place (`touch /tmp/marker`), while
- * `rm -rf x` and `rm -rf *` name a destination nobody here can locate. A
- * `worktree` agent is trusted with its own unnamed cwd (`rm -rf build/Old`).
+ * Hold a write verb's targets to the writeRoots: every absolute token must land
+ * inside one (relative tokens are not judged). A quoted path with a space is
+ * judged as the whole word; flat tokens too (they see inside `sh -c '…'`),
+ * except a piece that is only the start of a whole word. `readonly` also needs
+ * at least one absolute target (`rm -rf *` names no place); `worktree` trusts
+ * its own unnamed cwd.
  */
 function writeVerbTargetDenial(
   profile: AgentProfile,
@@ -355,21 +280,17 @@ function writeVerbTargetDenial(
   for (const span of segmentSpans(cmd)) {
     const segVerb = writeVerbIn(span.segment);
     if (!segVerb) continue;
-    // The program is not a place (`/bin/rm -rf /tmp/scratch` writes to
-    // `/tmp/scratch`, and `/bin` does not have to be a writeRoot for it):
-    // neither list holds it.
+    // The program is not a place: `/bin/rm` does not need `/bin` as a writeRoot.
     const { flat, whole, repoints } = segmentWords(span);
     const literal = !EXPANDS.test(span.source) && !CONTINUES.test(span.source);
     const wholePaths = whole.flatMap(pathCandidates).filter(isAbsoluteish);
     const flatPaths = withoutCuts(flat.flatMap(pathCandidates).filter(isAbsoluteish), wholePaths, literal);
-    // `/dev/null` and friends are sinks, not places: `… > /dev/null` in the
-    // same segment as `rm -rf /tmp/scratch` must not hold `rm` to `/dev/null`.
+    // Sinks, not places: `> /dev/null` must not hold `rm` to `/dev/null`.
     const absolute = [...flatPaths, ...wholePaths].filter((token) => !HARMLESS_REDIRECT_TARGET.test(token));
     // Where `git -C` / `--work-tree` points, read both ways like the paths.
     const [wholeCwd, flatCwd] = [segmentCwd(repoints[0], cwd), segmentCwd(repoints[1], cwd)];
     const segCwds = [wholeCwd, ...withoutCuts([flatCwd], [wholeCwd], literal)].filter((dir, i, all) => dir !== cwd && all.indexOf(dir) === i);
-    // A git segment repointed at an absolute worktree names its place even when
-    // its pathspecs are relative.
+    // A git segment repointed at an absolute worktree names its place.
     if (profile.bash === "readonly" && absolute.length === 0 && segCwds.length === 0) {
       return `\`${segVerb}\` writes, and in "readonly" mode a write has to name an absolute path inside this agent's writeRoots (${profile.writeRoots.join(", ") || "none configured"}).`;
     }

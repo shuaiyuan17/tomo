@@ -126,12 +126,8 @@ export class PetStore {
     return state;
   }
 
-  // Apply time-based decay since last_tick. Skips if < 6 minutes elapsed.
-  // Two offline-gap cases are split:
-  // 1. Sleep expired mid-interval: slept hours get energy recovery, remaining
-  //    awake hours get hunger/happiness/energy decay.
-  // 2. Starvation started mid-interval: the health penalty covers only the
-  //    time spent at hunger=0, not the full elapsed window.
+  // Decay since last_tick (skipped under 6 minutes). Slept hours recover
+  // energy; the starvation penalty covers only the time at hunger 0.
   tick(state: PetState): PetState {
     state = this.normalize(state);
     const now = Date.now();

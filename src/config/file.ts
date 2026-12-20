@@ -7,12 +7,7 @@ import { issues } from "./validate.js";
 
 const CONFIG_PATH = defaultRuntimePaths.configPath;
 
-/**
- * Why config.json could not be looked at, or null when it can be (or is
- * simply absent). A read fails ENOENT for a missing file, but also behind a
- * dangling symlink (a config kept on a disk that is not mounted): that is not
- * "no config", or the daemon would start on defaults.
- */
+/** ENOENT behind a dangling symlink (an unmounted disk) is not "no config", or the daemon would start on defaults. */
 function configFileInaccessible(): string | null {
   try {
     statSync(CONFIG_PATH);
@@ -44,11 +39,7 @@ function configFileInaccessible(): string | null {
 
 let configReadError = false;
 
-/**
- * The config file could not be read at all (a disk error, a link onto a disk
- * that is not mounted, a permission), as opposed to bad JSON or bad values:
- * worth a retry rather than waiting for the person.
- */
+/** Unreadable (disk, unmounted link, permission), not invalid: worth a retry. */
 export function configFileUnreadable(): boolean {
   return configReadError || configFileInaccessible() !== null;
 }

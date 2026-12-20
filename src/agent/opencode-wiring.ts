@@ -1,34 +1,15 @@
 /**
- * OpenCode host lifecycle and per-session requests. See session-runtime.ts
- * for model selection, task eligibility and conversation handoff.
+ * OpenCode host lifecycle and per-session requests (selection and hand-off:
+ * session-runtime.ts). Only warm() loads OpenCode, at start with the switch
+ * on; a later install needs a restart.
  *
- * Only warm() loads OpenCode, at daemon startup with the switch enabled.
- * The first session starts the host. A later install requires a restart.
- *
- * What a session on OpenCode gets, against the owner's Claude session:
- * - the same prompt text (`buildSessionPrompt`, the cache marker dropped):
- *   the full variant, and on a `dm:` session the shared one for a turn that
- *   is not its own audience (see BARRED TURNS below);
- * - Tomo's own tools with the handlers of its key (`buildTomoInternalTools`),
- *   and OpenCode's `shell`, file, search and web tools;
- * - the same tool gates, from the same list (`sessionHookArgs` →
- *   `sessionToolGates`), built once per session as the Claude hooks are;
- * - a shell environment that holds nothing the owner's Claude shell does not
- *   (`opencodeShellEnv`);
- * - Tomo's context management on its own record of the conversation
- *   (runtime/opencode/context.ts, under `data/opencode/context/`): the same
- *   `lcm_rollup` / `lcm_prune` names (mcp/opencode-lcm-tools.ts), the same
- *   nudge ladder (opencode-context-nudger.ts), and an overflow recovered
- *   inside the turn.
- * And what it does not get: skills, plugins, subagents, external MCP servers,
- * claude.ai connectors, steering into a running turn, the hourly rollup
- * nudges (RollupRunner reads SDK transcripts only).
- *
- * A sub-session (`task:` key, `OpencodeRequestParts.subsession`) gets what
- * its Claude session gets in the same way: the fixed sub-session prompt, the
- * sub-session tool set of its key, and the gates of a sub-session (its memory
- * guard on). Its effort level is a Claude setting and is not passed on. Its
- * context is managed as the owner's conversation's is (its own record).
+ * A session there gets: the same prompt text (shared variant on a `dm:`
+ * session for a turn not its own, see BARRED TURNS), Tomo's tools for its key,
+ * OpenCode's shell, file, search and web tools, the same gates
+ * (`sessionToolGates`), a shell env holding nothing the Claude shell does not,
+ * and Tomo's context management on its own record. Not: skills, plugins,
+ * subagents, external MCP, connectors, steering, rollup nudges. A task gets its
+ * Claude counterpart's prompt, tools and gates; effort is not passed on.
  */
 import { join } from "node:path";
 import { config } from "../config.js";
@@ -122,7 +103,7 @@ export interface OpencodeRequestParts {
   tools: readonly RuntimeTool[];
   /**
    * `memory/private/` is closed to the turn in flight
-   * (`Agent.isPrivateMemoryBarred`). Such a turn gets no tool at all, unless
+   * (`SessionAccess.isPrivateMemoryBarred`). Such a turn gets no tool at all, unless
    * the session was built for it (see BARRED TURNS in `buildOpencodeRequest`).
    */
   barred: () => boolean;
@@ -141,33 +122,17 @@ function opencodeBlocks(prompt: SessionPrompt, modelId: string): string[] {
 }
 
 /**
- * The request for one session of `key` on `model`. Throws for a model it
+ * The request for one session of `key` on `model`; throws for a model it
  * cannot ask for.
  *
- * BARRED TURNS. On a turn `parts.barred` names, the session gets no tool, but
- * for two sessions whose own gates are built for exactly that turn (the same
- * list the Claude path installs for it: `sessionToolGates`, the
- * private-memory gate last, a sandboxed group's shell rewritten to run under
- * `sandbox-exec`), which then decide each call as they do on Claude:
- * - a group's session (`isGroup`): every turn is barred, and its gates are
- *   the group's;
- * - a `dm:` session on a turn that is not its own audience (a summoned
- *   group's): it has the shared prompt variant, which is handed over for that
- *   turn in place of the full one (no reload, unlike Claude: the prompt is
- *   read before every model call), and its gates read the turn's audience
- *   per call.
- * Any other barred turn (a session with no shared variant) stays without
- * tools. Neither of the two reaches OpenCode unless `runtimes.opencode.groups`
- * is on: without it `chooseRuntime` puts no group key there, and the manager
- * refuses a turn that is not the owner's own before it reaches an OpenCode
- * session (`refuseForeignTurn`).
- *
- * What a group's turn does not get, against the owner's: instruction files
- * (`stripInstructions`: whatever `AGENTS.md` OpenCode loads after a `read` is
- * dropped from every model call), and file tools outside the workspace's
- * project (`outsideWorkspace` false). The second is stricter than the Claude
- * path, where a group's file tools reach every path the gates allow
- * (`/etc/hosts`, a granted folder outside the workspace).
+ * BARRED TURNS. A turn `parts.barred` names gets no tool, except on two
+ * sessions whose gates are built for it (the Claude list, private-memory gate
+ * last, a sandboxed shell): a group's session (every turn barred) and a `dm:`
+ * session on a summoned turn, which gets the shared prompt for that turn (read
+ * per model call, no reload) and gates that read the audience per call. Only
+ * with `runtimes.opencode.groups` on. A group's turn also gets no instruction
+ * files (`stripInstructions`) and no file tools outside the workspace project,
+ * stricter than Claude.
  */
 export function buildOpencodeRequest(key: string, model: ModelRef, hooks: OpencodeSessionHooks, parts: OpencodeRequestParts): OpencodeSessionRequest {
   const modelId = `${model.providerID}/${model.modelID}`;
@@ -271,14 +236,10 @@ export class OpencodeHostService {
   }
 
   /**
-   * The runtime. Rejects with what the owner is shown when it is not
-   * installed, is another version than this build runs on, or was not loaded
-   * when the daemon started. OpenCode is never loaded later than `warm()`:
-   * its import changes process-wide variables while it runs, and a Claude
-   * session or any other child started meanwhile would inherit them. So an
-   * install, or the switch turned on, after the start needs a restart, and
-   * the message says so. The host itself starts on the first session's
-   * `prepare()`.
+   * The runtime; rejects with the owner's message when missing, mismatched, or
+   * not loaded at start. Never loaded after `warm()` (its import changes
+   * process-wide variables a concurrent child would inherit), so a later
+   * install needs a restart. The host starts on the first `prepare()`.
    */
   runtime(): Promise<OpencodeSessionRuntime> {
     if (this.stopped) return Promise.reject(new Error("Session is closed"));
@@ -290,17 +251,11 @@ export class OpencodeHostService {
   }
 
   /**
-   * At daemon start, before any channel takes a message, and only with the
-   * switch on: import OpenCode now. Its import points four `XDG_*` variables
-   * and `TMPDIR` at Tomo's folders for as long as it runs
-   * (runtime/opencode/load.ts). No message is being handled yet, but parts of
-   * the daemon are already running (the continuity runner, the version
-   * check, recovered sub-sessions), so a child can be started in that
-   * window: `opencodeLoadStarts` makes every environment the daemon hands a
-   * child (child-env.ts) carry those variables as they were before, until
-   * the import has ended. A failure is logged and left to the first turn to
-   * report: the daemon starts either way. Undefined, with nothing done,
-   * while the switch is off.
+   * At daemon start, before channels ingest, with the switch on: import
+   * OpenCode, whose import points `XDG_*` and `TMPDIR` at Tomo's folders while
+   * it runs; `opencodeLoadStarts` keeps every child env the daemon hands out
+   * (child-env.ts) on the old values meanwhile. A failure is logged for the
+   * first turn to report. Undefined while off.
    */
   warm(): Promise<void> | undefined {
     if (!config.runtimes.opencode.enabled) return undefined;

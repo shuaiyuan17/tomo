@@ -1,67 +1,15 @@
 /**
- * The OpenCode runtime: how a `RuntimeSession` is opened on the embedded
- * OpenCode host. The second implementation of `AgentRuntime`
- * (runtime/session.ts), beside `ClaudeRuntime`.
+ * The OpenCode `AgentRuntime`. `open()` must be synchronous (the manager
+ * re-checks shutdown and generation right after), so `prepare()` does the
+ * async work: host, model listed, plugin live, session created or verified,
+ * bound, shell environment registered. An unopened preparation is given back
+ * with `discard()`. The binding bars every tool while no turn is in flight.
  *
- * Two steps, as for Claude. `open()` must be synchronous (the manager
- * re-checks shutdown, holds and the key's generation right after it, with no
- * yield), and everything OpenCode needs first is asynchronous. So `prepare()`
- * runs in the manager's await zone: it starts the host on first use, waits
- * for the model to be listed and for Tomo's plugin to be set up, creates the
- * session or verifies the one to resume, binds it and registers its shell
- * environment. `open()` then only builds the session object over what was
- * prepared. A prepared session that is not opened after all is given back
- * with `discard()`.
- *
- * Bound before anything can run. A session's binding is in the plugin's
- * registry before `prepare()` returns, so before any prompt: the gate, the
- * prompt and the shell environment are in place for its first model call.
- * The binding bars every tool while no turn of Tomo's is in flight
- * (`OpencodeSession.turnInFlight`), which is also the case between
- * `prepare()` and `open()`.
- *
- * A host without the plugin has no gate. `prepare()` rejects until the plugin
- * is live in the workspace (OpenCode runs a plugin's setup when a location is
- * first used, not when the host is created), and rejects when the setup
- * failed. The session checks again before every prompt, and after it
- * (session.ts, "No plugin, no reply").
- *
- * One directory. Every session runs in `workspaceDir`: the host refuses to
- * create one anywhere else (host.ts, `oneWorkspace`), and a stored
- * conversation that belongs to another directory is not resumed: `prepare()`
- * answers as for one that is gone, so the caller starts a new conversation.
- *
- * Outside the workspace (`outsideWorkspace`). OpenCode's file tools (`read`,
- * `write`, `edit`, `patch`, `glob`, `grep`) ask its `external_directory`
- * action for a path outside the session's project. Like every action, the
- * session's rules never allow it: they deny it, or with `outsideWorkspace`
- * put it at `ask`, and Tomo's plugin answers that question only for the one
- * call its gate hook has just approved (plugin.ts, `bindingActions`). The
- * gates judged that call with the path as the model gave it, before the
- * question was asked. It is not a boundary for `shell`: in 2.5.1 a command
- * reads and writes outside the project with the action denied; what bounds a
- * command is Tomo's gates and its sandbox. The owner's session asks for
- * `outsideWorkspace`, as the owner's Claude session reads and writes
- * anywhere; a group's does not (stricter than its Claude session); the
- * default is off. "Outside" is OpenCode's notion, not Tomo's: its boundary is
- * the project (the git worktree around the directory, when there is one), so
- * with the action denied the file tools still reach the rest of a repository
- * the workspace sits in.
- *
- * Context. With `contexts` given, every session's model calls are sent
- * Tomo's view of its stored history (context.ts): summary blocks in place of
- * older stretches, pruned tool results. OpenCode's own compaction is off
- * (host.ts). A request the provider refuses as too long is recovered inside
- * the turn (session.ts, "Overflow"): a forced compaction, whose summaries are
- * written by the session's own model in a one-off call (`summarize`: a
- * conversation of its own with no tool and the summary prompt, deleted
- * after).
- *
- * What OpenCode reads from the daemon's environment. Provider keys and
- * `OPENCODE_*` variables in `process.env` are OpenCode's to read, so the host
- * may list models Tomo never configured. Which model a session runs on is
- * the caller's choice (the configured list), checked here only for being
- * listed by the host.
+ * Every session runs in `workspaceDir`; another directory's conversation is
+ * gone. `outsideWorkspace` puts OpenCode's `external_directory` at `ask` for
+ * the file tools (owner only); it bounds nothing for `shell`, which Tomo's
+ * gates and sandbox do. OpenCode may list models from provider keys in the
+ * environment; the model is the caller's choice, checked only for being listed.
  */
 import { realpathSync } from "node:fs";
 import { log } from "../../logger.js";
@@ -113,9 +61,8 @@ export interface OpencodePrepareRequest {
   outsideWorkspace: boolean;
   /**
    * True drops every instruction file OpenCode loads after a `read` from the
-   * model calls of the turn in flight, and skips the look at them before the
-   * read (plugin.ts, "Instruction files"). Read before every model call and
-   * every `read`. Absent: kept when the gates allow reading them.
+   * turn's model calls, and skips asking about them before the read. Read
+   * before every model call and every `read`.
    */
   stripInstructions?: () => boolean;
   /** The session's title in OpenCode's own list. */
@@ -146,11 +93,10 @@ export interface OpencodeOpenRequest {
 /** The OpenCode runtime as the manager holds it: `AgentRuntime` plus the asynchronous step before `open()`. */
 export interface OpencodeSessionRuntime extends AgentRuntime<OpencodeOpenRequest> {
   /**
-   * In the manager's await zone. Rejects with a message that includes
-   * "No conversation found" when `resumeId` is not in OpenCode's database or
-   * belongs to another directory than the workspace (the manager then clears
-   * the link and retries once on a new conversation), and with another error
-   * for anything else, link kept.
+   * Rejects with a message that includes "No conversation found" when
+   * `resumeId` is not in OpenCode's database or belongs to another directory
+   * (the manager then retries once on a new conversation); any other error
+   * keeps the link.
    */
   prepare(request: OpencodePrepareRequest): Promise<PreparedOpencodeSession>;
 }
@@ -163,15 +109,13 @@ export interface OpencodeRuntimeOptions {
   /** Start the host with Tomo's plugin, for sessions in `workspaceDir` only. `opencodeHostStarter` for the real one. Called on the first `prepare()`; a failed start is tried again by the next. */
   startHost: (plugin: TomoPlugin, workspaceDir: string) => Promise<OpencodeHost>;
   /**
-   * How long `prepare()` waits, on one clock, for the host to start and its
-   * event stream to attach, the model to be listed and the plugin to be set
-   * up. (The host's calls on the conversation itself are not on this clock.)
-   * A host that is still coming up by then is left to: the next `prepare()`
-   * waits for the same one. One whose event stream does not attach is closed,
-   * and the next `prepare()` starts the host again.
+   * One clock for `prepare()`'s wait on the host, its event stream, the model
+   * list and the plugin's setup (not the conversation's own calls). A host
+   * still coming up then is left to come up for the next `prepare()`; one
+   * whose event stream did not attach is closed.
    */
   readyTimeoutMs?: number;
-  /** Tomo's context management (see "Context" in the header). Absent: OpenCode's messages are sent as it built them, and an overflow fails the turn. */
+  /** Tomo's context management (context.ts). Absent: OpenCode's messages are sent as it built them, and an overflow fails the turn. */
   contexts?: OpencodeContexts;
   /** How long one forced-compaction summary call may take. */
   summaryTimeoutMs?: number;
@@ -284,9 +228,7 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
 
   private async prepareOne(request: OpencodePrepareRequest): Promise<PreparedOpencodeSession> {
     if (this.stopped) throw new Error(SESSION_CLOSED);
-    // One clock for the whole wait, the host's start included. A start this
-    // prepare begins is bounded by the same budget itself (and says which
-    // step did not finish); one another prepare began is bounded here too.
+    // One clock for the whole wait, including a start another prepare began.
     const deadline = Date.now() + this.readyTimeoutMs();
     const joining = this.started !== undefined;
     const starting = this.start();
@@ -465,12 +407,10 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
   }
 
   /**
-   * One forced-compaction summary, written by `model` (the session's own) in
-   * a one-off call: a conversation of its own, created with every permission
-   * denied, bound so that the plugin's `generate` hook gives the call the
-   * summary prompt and no tool, and deleted after. `generate` stores nothing
-   * and sends nothing of another conversation. Throws on any failure: the
-   * caller then archives the stretch with a placeholder instead.
+   * One forced-compaction summary by the session's own model, in a throwaway
+   * conversation created with every permission denied and bound so the
+   * `generate` hook gives it the summary prompt and no tool. Throws on any
+   * failure: the caller archives the stretch with a placeholder instead.
    */
   async summarize(model: OpencodeModel, stretch: StretchForSummary, signal?: AbortSignal): Promise<string> {
     if (this.stopped) throw new Error(SESSION_CLOSED);
@@ -520,10 +460,8 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
   }
 
   /**
-   * Retire what this runtime still holds on a conversation: an open session
-   * (its turn fails, its execution is interrupted) or a prepared one nobody
-   * opened. Two bindings in a row on one conversation would let the earlier
-   * one's execution run under the later one's gates.
+   * Retire an open or prepared session on this conversation: two bindings in a
+   * row would let the earlier one's execution run under the later one's gates.
    */
   private supersede(sessionID: string): void {
     const earlier = this.byConversation.get(sessionID);
@@ -562,14 +500,7 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
     return `The OpenCode runtime's event stream did not connect within ${Math.ceil(this.readyTimeoutMs() / 1000)} s. Nothing was run; the next message tries again.`;
   }
 
-  /**
-   * The host, its event pump attached, started once. A failed start is not
-   * remembered, and neither is one that has not attached within
-   * `readyTimeoutMs`. If the host was not up yet, it goes on coming up and
-   * the next start takes it (`createHost`); if its event stream did not
-   * attach, its pump is stopped and it is closed, and the next start creates
-   * another.
-   */
+  /** Started once; a start that failed or did not attach within `readyTimeoutMs` is not remembered. */
   private start(): Promise<Started> {
     if (this.started) return this.started;
     const deadline = Date.now() + this.readyTimeoutMs();
@@ -609,11 +540,10 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
   }
 
   /**
-   * The host coming up, or a new one. A start that ran out of time leaves its
-   * host here: starting another beside it would begin from zero each time (a
-   * host slower than `readyTimeoutMs` would never be up) and put two on one
-   * state directory. Only one that is not up after `HOST_START_PATIENCE`
-   * times that long is given up on, and closed if it comes up after all.
+   * A start that ran out of time leaves its host here: another beside it would
+   * start from zero each time and share its state directory. Only after
+   * `HOST_START_PATIENCE` times `readyTimeoutMs` is it given up on (and closed
+   * if it comes up after all).
    */
   private createHost(): Creating {
     const earlier = this.creating;
@@ -649,11 +579,9 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
   }
 
   /**
-   * The conversation to resume must be in the database and in the workspace
-   * (the directory relative paths resolve against, which the guards assume,
-   * and the only one the plugin is known to be live in). One that is not is
-   * as good as gone: the caller starts a new one. It is put on the model
-   * asked for.
+   * The conversation must be in the database and in the workspace (relative
+   * paths and the guards assume it, and the plugin is known live only there);
+   * otherwise it counts as gone. It is put on the model asked for.
    */
   private async verifyResume(host: OpencodeHost, sessionID: string, model: OpencodeModel): Promise<void> {
     let info: Awaited<ReturnType<OpencodeHost["sessions"]["get"]>>;

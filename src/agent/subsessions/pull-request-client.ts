@@ -1,13 +1,7 @@
 /**
- * Asks GitHub or GitLab about one pull request, through the `gh` / `glab`
- * this machine is signed in with (never a token of Tomo's own).
- *
- * - A host is asked only when its tool has a login for it. The link comes
- *   from a command's output, so its host is not to be trusted: without that
- *   check `gh` and `glab` would send a request to any host they are given.
- * - Arguments go as an array, never through a shell.
- * - One GraphQL query each, so the answer is small whatever the pull request
- *   holds, and a GitHub pull request's checks come as one verdict.
+ * Asks GitHub or GitLab about one PR through the signed-in `gh`/`glab`, never
+ * a token of Tomo's: only hosts the tool has a login for (the link came from
+ * command output), arguments as an array, one small GraphQL query each.
  */
 import { spawn } from "node:child_process";
 import { childEnv } from "../../child-env.js";

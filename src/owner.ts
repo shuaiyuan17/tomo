@@ -8,14 +8,9 @@ import {
 } from "./sessions/keys.js";
 
 /**
- * The one person Tomo works for. Every owner DM, on every channel, routes to
- * one session: `dm:<name lowercased>` (see `ownerSessionKey`).
- *
- * `name` is the session id. It is the derivation a legacy identity key uses
- * (`dmSessionKeyForIdentity`), so an install that had one identity keeps its
- * session, transcripts, cron jobs, model override and web conversation id
- * with no file renamed. It is immutable in practice: `tomo config` never
- * rewrites it. What the owner wants to be called goes in `displayName`.
+ * The one person Tomo works for. `name` is the session id (`dm:<name
+ * lowercased>`, the legacy identity's derivation, so an upgraded install keeps
+ * everything) and is never rewritten; the label is `displayName`.
  */
 export interface OwnerConfig {
   name: string;
@@ -67,23 +62,14 @@ export function ownerBindings(owner: OwnerConfig | undefined, channelName: strin
   return [];
 }
 
-/**
- * Is this chat id (a DM) or sender id one of the owner's handles on the
- * channel? Group ids never are. iMessage compares through the shared handle
- * normaliser, so formatting drift cannot break the match.
- */
+/** Group ids never are; iMessage compares through the shared normaliser. */
 export function isOwnerHandle(owner: OwnerConfig | undefined, channelName: string, id: string | undefined): boolean {
   if (!owner || !id) return false;
   if (isGroupSessionKey(`${channelName}:${id}`)) return false;
   return ownerBindings(owner, channelName).some((bound) => matchesChannelBinding(channelName, id, bound));
 }
 
-/**
- * Does an allowlist entry name a person (a DM) rather than a group? Telegram:
- * a positive numeric user id. iMessage: a phone number, an email, or a DM
- * chat GUID. A bare group identifier ("chat123…") is not a DM entry: old
- * allowlists use that form for groups.
- */
+/** Telegram: a positive user id. iMessage: a phone, an email or a DM chat GUID; bare "chat…" ids are old group entries. */
 export function isDmAllowlistEntry(channelName: string, id: string): boolean {
   const value = id.trim();
   if (channelName === "telegram") return /^\d+$/.test(value);
@@ -143,22 +129,14 @@ export interface OwnerResolution {
 export type RawAllowlists = Record<string, string[] | undefined>;
 
 /**
- * Who the owner is, from a config file. Never touches data; the result is a
- * pure function of config, so an old file is always read the same way.
- *
- * 1. `owner` present (and valid): use it. `identities`, if also present, is
- *    ignored with an info notice.
- * 2. Exactly one identity: it is the owner (same name, so the same
- *    `dm:<name>` key), with its Telegram id and iMessage handle as bindings.
- * 3. Several identities: the one `web.ownerIdentity` names, else the first,
- *    with a loud warning. The others' DMs are not answered; their sessions,
- *    transcripts and cron jobs are left where they are.
- * 4. No owner and no identities, and the channel allowlists hold exactly one
- *    DM entry in total: that entry is adopted as the owner, named "owner".
- *    Older `tomo init` wrote this shape ("your Telegram user ID … so only you
- *    can message the bot"); without the rule that owner would be locked out.
- *    With more than one DM entry nothing is guessed.
- * 5. Otherwise there is no owner: every DM is ignored, with a warning.
+ * A pure function of config, so an old file always reads the same way:
+ * 1. a valid `owner` (any `identities` ignored);
+ * 2. exactly one identity (same name, same `dm:` key);
+ * 3. several: `web.ownerIdentity`'s, else the first, loudly; the others are
+ *    not answered, their data left in place;
+ * 4. none, and exactly one DM allowlist entry in all (older `tomo init`):
+ *    adopted as "owner";
+ * 5. else no owner, every DM ignored.
  */
 export function resolveOwner(input: {
   owner: unknown;
@@ -233,11 +211,7 @@ export function resolveOwner(input: {
   return { owner: undefined, source: "none", notices, issues };
 }
 
-/**
- * DM entries in a channel allowlist that are not the owner. The allowlist
- * governs groups only, so these are ignored; the daemon says so once at
- * startup. The owner's own handle listed there is harmless and not reported.
- */
+/** Ignored (the allowlist governs groups), said once at startup; the owner's own handle is not reported. */
 export function ignoredAllowlistDmEntries(owner: OwnerConfig | undefined, allowlists: RawAllowlists): Record<string, number> {
   const out: Record<string, number> = {};
   for (const [channel, list] of Object.entries(allowlists)) {

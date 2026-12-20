@@ -19,21 +19,13 @@ export interface McpOAuthConfig {
 export interface ExternalMcpServerConfig {
   server: McpServerConfig;
   oauth?: McpOAuthConfig;
-  /**
-   * `passSender: true`: Tomo connects to the server itself (not the CLI) and
-   * puts the turn's sender in each `tools/call`'s `_meta` as `tomo/sender`,
-   * when one person sent the turn (agent/sender-proxy.ts). Off by default.
-   */
+  /** Tomo connects itself and puts a single-person turn's sender in each call's `_meta` as `tomo/sender`. */
   passSender?: true;
 }
 
 const ENV_VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
 
-/**
- * What `missing` collects for an unset bare `$NAME`. Its name is not reported:
- * a bare `$` may sit inside a literal credential (`pa$sWord`), and naming
- * the "variable" would print part of it. `${NAME}` is unambiguous and named.
- */
+/** Unnamed: a bare `$` may sit inside a literal credential, and naming it would print part of it. */
 export const UNNAMED_BARE_VARIABLE = "$… (a bare $ reference; write it as ${NAME} to see its name here)";
 
 export function expandEnvVars(value: string, env: Env = process.env, missing?: Set<string>): string {
@@ -48,20 +40,11 @@ export function expandEnvVars(value: string, env: Env = process.env, missing?: S
 /** What `inspectExternalMcpServers` found besides the servers it kept. */
 export interface ExternalMcpInspection {
   servers: Record<string, ExternalMcpServerConfig>;
-  /**
-   * Entries dropped because they cannot work as written, one line each that
-   * names the entry and what to change. Config builds these into
-   * `configIssues`, like a bad `plugins` entry.
-   */
+  /** One line per dropped entry, saying what to change; becomes `configIssues`. */
   problems: string[];
   /** The same problems by entry name, without the `mcpServers[...]` label (for the web page's cards). */
   problemByServer: Record<string, string>;
-  /**
-   * Per kept server, the `${VAR}` / `$VAR` names that are not set in this
-   * process's environment and so expanded to "". Not a startup blocker:
-   * under launchd the shell's variables are routinely absent, and refusing to
-   * start would take the whole of Tomo down over one server.
-   */
+  /** Not a startup blocker: under launchd the shell's variables are routinely absent. */
   missingEnv: Record<string, string[]>;
 }
 
@@ -73,12 +56,7 @@ export function parseExternalMcpServers(
   return inspectExternalMcpServers(raw, env).servers;
 }
 
-/**
- * Parse `mcpServers` and say why each dropped entry was dropped. A disabled
- * entry (`enabled: false` / `disabled: true`) is left out without a problem.
- * An entry with a `url` and no `type` is a remote (http) server, as Claude
- * Desktop, Cursor and Claude Code read it.
- */
+/** Disabled entries are left out silently. A `url` without `type` is http, as other clients read it. */
 export function inspectExternalMcpServers(raw: unknown, env: Env = process.env): ExternalMcpInspection {
   const result: ExternalMcpInspection = { servers: {}, problems: [], problemByServer: {}, missingEnv: {} };
   const drop = (name: string, detail: string) => {
@@ -163,23 +141,14 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-/**
- * A digest of each `mcpServers` entry as written (valid or not, enabled or
- * not), keyed by name. The daemon keeps the digests of the config it started
- * with; the web page compares them with the file to say which entries change
- * only after a restart. A digest, so the values themselves need not travel.
- */
+/** The daemon keeps its start's digests so the page can say what changes only after a restart, without the values travelling. */
 export function mcpEntryFingerprints(raw: unknown): Record<string, string> {
   if (!isRecord(raw)) return {};
   // fromEntries: own properties for every name, "__proto__" included.
   return Object.fromEntries(Object.entries(raw).map(([name, value]) => [name, createHash("sha256").update(canonicalJson(value)).digest("hex").slice(0, 32)]));
 }
 
-/**
- * The values in the servers' `headers` and `env` (expanded), and the part of
- * each after an auth scheme (`Bearer x` → `x`): what an error from a server
- * must never show. For scrubbing text that leaves the daemon.
- */
+/** What a server's error must never show: header and env values, and the token after an auth scheme. */
 export function mcpSecretLiterals(servers: Readonly<Record<string, ExternalMcpServerConfig>>): string[] {
   const out = new Set<string>();
   for (const { server } of Object.values(servers)) {
@@ -203,10 +172,7 @@ export function mcpSecretLiterals(servers: Readonly<Record<string, ExternalMcpSe
   return [...out].sort((a, b) => b.length - a.length);
 }
 
-/**
- * A URL's path segments and query values, for `mcpSecretLiterals`. One that
- * does not parse (no scheme) is cut at every separator: its host goes too.
- */
+/** An unparseable URL is cut at every separator, host included. */
 function urlSegments(url: string | undefined): string[] {
   if (!url) return [];
   try {

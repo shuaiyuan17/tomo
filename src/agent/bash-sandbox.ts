@@ -8,65 +8,33 @@ import { groupTempEnv, TOOL_TEMP_FILES } from "./group-temp.js";
 import { hasLookupPrefix, kernelName, placesOnTheWay } from "./permission-paths.js";
 
 /**
- * Kernel-level scoping for the shell on a private-memory-barred turn (a group
- * session, or a dm: session a summoned group is steering).
+ * Kernel-level scoping for the shell on a private-memory-barred turn: the
+ * command runs inside a macOS `sandbox-exec` profile, so an assembled path, a
+ * planted symlink or an interpreter one-liner gets `EPERM` at `open(2)`. The
+ * policy is `group-fs-policy.ts`'s, the same one the file tools obey.
  *
- * Filtering the command text is not a guard: the argument to an interpreter is
- * a program, and `node -e '…readFileSync("mem"+"ory/pri"+"vate/x")'` spells no
- * token a regex can find. So the command runs inside a macOS `sandbox-exec`
- * profile, and an assembled path, a symlink planted in `/tmp`, a script written
- * on an earlier turn or a `python3 -c` one-liner all get `EPERM` at `open(2)`
- * on the resolved path.
- *
- * The profile is passed inline (`-p`), never as a file: the sandboxed shell
- * runs as the same uid, and a profile file it can reach it can rewrite
- * (`echo '(version 1)(allow default)' > …`) or delete. In this process's argv
- * the policy is out of its reach.
- *
- * Default deny: system directories read-only, the temp dirs and the workspace
- * read-write, plus what the group's entry adds, with the permanent denies of
- * `./group-fs-policy.ts` emitted last so no allow reaches past them (other
- * groups' memory among them, as one rule over `memory/groups/`). The same
- * policy decides the file tools, so the two cannot disagree. Every deny has a
- * write half: with reads denied alone, `mv memory/private /tmp/p && cat
- * /tmp/p/note.txt` walks the files out of the denied subpath (verified).
- *
- * The CLI takes the last `updatedInput` any PreToolUse hook produces, and hooks
- * from project settings and plugins arrive through its own merge, not ours: a
- * foreign hook echoing `tool_input` back can restore the unsandboxed command.
- * So `foreignPreToolUseHookSource` looks for any such hook and the guard then
- * withholds Bash.
- *
- * Fail closed: anything that makes the wrap unavailable or its scope or
- * survival uncertain (no `sandbox-exec`, no `/bin/zsh`, a non-string command, a
- * private path whose real location cannot be established, a foreign PreToolUse
- * hook) returns `null`, and the guard withholds Bash. Never an unsandboxed
- * shell.
+ * The profile goes inline (`-p`): a profile file the same-uid shell can reach,
+ * it can rewrite. Every deny has a write half, or `mv memory/private /tmp/p`
+ * walks the files out. Fail closed: anything that makes the wrap unavailable
+ * or uncertain (no `sandbox-exec` or `/bin/zsh`, an unresolvable deny, a
+ * foreign PreToolUse hook) returns `null`, and the guard withholds Bash.
  */
 
-/** Absolute by design: a PATH lookup for the thing enforcing the boundary is a
- *  way round the boundary. */
+/** Absolute: a PATH lookup for the boundary's enforcer is a way round it. */
 export const SANDBOX_EXEC_PATH = "/usr/bin/sandbox-exec";
 
 /** The shell the wrapped command is handed to, also absolute. */
 export const SANDBOX_SHELL_PATH = "/bin/zsh";
 
-/** `-f` (no start-up files) and `-c`, not a login shell: the owner's
- *  `~/.zshenv` / `~/.zprofile` can export credentials back into the environment
- *  `env -i` just emptied. PATH comes from the Bash tool's own shell through the
- *  env allowlist. */
+/** `-f`, not a login shell: `~/.zshenv` could export credentials back into the
+ *  environment `env -i` just emptied. */
 export const SANDBOX_SHELL_FLAGS: readonly string[] = ["-f", "-c"];
 
 /**
- * Mach services a group shell may not look up, though `mach-lookup` is
- * otherwise open.
- *
- * A deny list because a narrow allow list breaks the system `curl`'s TLS (exit
- * 60) for want of a service nobody identified. So lookups stay open and the
- * services that reach outside the sandbox are refused: the keychain daemon (the file
- * deny on the keychain directory already stops `security`; this is the second
- * lock), Apple Events and LaunchServices (driving another app, `open`), the
- * pasteboard, TCC, and the window server / screen capture.
+ * Mach services a group shell may not look up. A deny list, because a narrow
+ * allow list broke the system `curl`'s TLS: the keychain daemon (second lock
+ * after the file deny), Apple Events and LaunchServices, the pasteboard, TCC,
+ * the window server and screen capture.
  */
 export const SANDBOX_MACH_DENY: readonly string[] = [
   "com.apple.SecurityServer",
@@ -96,39 +64,25 @@ export interface ResolvedSandboxPolicy {
   toolTempFiles?: boolean;
   /** Every path beginning with `prefix`, read + write, except the subpath `own`: the other groups' temp directories. As the kernel sees them. */
   otherTemps?: { prefix: string; own?: string };
-  /** Links on the way to a denied place. Not to be removed or replaced: the
-   *  deny names where they lead, which would then be somewhere else. */
+  /** Links on the way to a denied place, not to be removed or replaced: the deny names where they lead. */
   denyLinks?: readonly string[];
   /** Files not to be made or changed, in any spelling a case-insensitive disk opens them by. */
   writeDenyNames?: readonly string[];
   /** A folder name nothing may be written under, wherever it is, nor made or moved into place. */
   writeDenyFolder?: { name: string; within: readonly string[] };
-  /** Every group's memory folder but the turn's own: `groupsDir` and all
-   *  under it, read + write, except the subpath `ownDir` (absent: none
-   *  excepted). Both as the kernel sees them. */
+  /** Every group's memory folder but the subpath `ownDir`, read + write, as the kernel sees them. */
   otherGroups?: { groupsDir: string; ownDir?: string };
   /** The part of memory/ a group's `memory` policy leaves out (group-fs-policy.ts `HiddenMemoryDeny`), as the kernel sees it: `keepDirs` joined under the resolved memory/ by their spelling. */
   hiddenMemory?: { memoryDir: string; keepDirs: "all" | readonly string[]; keepCore: boolean; partLinks?: ReadonlyArray<{ target: string; keep: readonly string[] }> };
 }
 
 /**
- * The sandbox profile for a group turn's shell: default deny.
- *
- * Order is the policy. SBPL applies the last rule that matches (measured: a
- * `deny` followed by an `allow` of its parent reads the file, the other order
- * does not). So every allow comes first (system read-only dirs, start-up files,
- * the workspace and temp dirs, the group's extras) and the permanent denies
- * come last.
- *
- * Network: outbound IP is open except to localhost (unless the group's policy
- * has `localhost` on), which on macOS also covers this machine's own LAN
- * address (measured). Unix sockets are closed except the resolver's. Daemons
- * on this machine (build servers, the web UI, MCP servers, ssh-agent) run
- * outside the sandbox, so a socket to one is a way out of it.
- *
- * `file-read-metadata` is open everywhere: `stat` of a parent is what `ls`,
- * `realpath` and git's repository discovery do, and it reveals that a file
- * exists, never what is in it.
+ * The sandbox profile for a group turn's shell: default deny. SBPL applies the
+ * last matching rule (measured), so every allow comes first and the permanent
+ * denies last. Outbound IP is open except to localhost (which on macOS covers
+ * the machine's LAN address too) unless the policy allows it; Unix sockets only
+ * to the resolver, since daemons here run outside the sandbox. `stat` is open
+ * everywhere: `ls`, `realpath` and git need it, and it shows no contents.
  */
 export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
   const sub = (dir: string) => `(subpath ${sandboxLiteral(dir)})`;
@@ -164,29 +118,21 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...(policy.denyLinks ?? []).map((link) => `(deny file-write* (literal ${sandboxLiteral(link)}))`),
     ...(policy.writeDenyFolder ? namedFolderDeny(policy.writeDenyFolder) : []),
     ...(policy.writeDenyNames ?? []).map((file) => `(deny file-write* (regex #"${anyCaseRegex(file)}"))`),
-    // Other groups' memory: one rule over memory/groups/ with the own folder
-    // carved out inside the deny (`require-not`), never an allow of it: an
-    // allow here would come after the denies above and re-open what they cover
-    // beneath it. A folder created after the profile was built is inside the
-    // rule; one listed by name would not be.
+    // One rule over memory/groups/ with the own folder carved out inside it
+    // (`require-not`): an allow would come after the denies and re-open them,
+    // and a list by name would miss a folder made later.
     ...(policy.otherGroups ? otherGroupsDeny(policy.otherGroups, sub) : []),
-    // The part of memory the group's policy does not open: one rule over
-    // memory/, what it sees carved out inside the deny, as for other groups.
+    // The part of memory the group's policy does not open, carved out the same way.
     ...(policy.hiddenMemory ? hiddenMemoryRules(policy.hiddenMemory, sub) : []),
     ...(policy.otherTemps ? otherTempsDeny(policy.otherTemps) : []),
-    // No new symlinks, anywhere. Creating a link does not read its target, so
-    // the read denies never see it; and a process started by this command can
-    // outlive the Bash call (`&`, setsid, nohup) and swap a path between a
-    // plain file and a link into memory/private/ while the file tools look.
-    // Their gates resolve a path when they judge it and open it afterwards, so
-    // the swap wins some of the time (measured: 27 reads in 300). Covers
-    // `ln -s`, symlink(2) from any interpreter, and renaming an existing link.
-    // Costs a group shell every tool that makes links (npm's .bin shims).
+    // No new symlinks anywhere: making a link reads nothing, and a background
+    // process could swap a path between a file and a link into private/ while
+    // the file tools judge then open it (measured: 27 reads in 300). Costs a
+    // group shell npm's .bin shims and the like.
     "(deny file-write-create (vnode-type SYMLINK))",
-    // The ancestors of every denied path may not be written (renamed, removed,
-    // re-moded), or `mv memory moved && cat moved/private/x` walks the denied
-    // tree out from under its path. `literal`, so their other children are
-    // unaffected (verified).
+    // Ancestors of every denied path may not be renamed or removed, or
+    // `mv memory moved && cat moved/private/x` walks out. `literal`: their
+    // other children are unaffected.
     ...denyAncestors(policy).map((dir) => `(deny file-write* (literal ${sandboxLiteral(dir)}))`),
     ...SANDBOX_MACH_DENY.map((name) => `(deny mach-lookup (global-name ${sandboxLiteral(name)}))`),
     "",
@@ -227,10 +173,9 @@ function otherGroupsDeny(
   const filter = groups.ownDir === undefined
     ? sub(groups.groupsDir)
     : `(require-all ${sub(groups.groupsDir)} (require-not ${sub(groups.ownDir)}))`;
-  // `file-link` too: a hard link to another group's file, made in an allowed
-  // place, would be the same file under a path the rule does not name. The
-  // read and write halves already make such a `link(2)` fail (measured); this
-  // says so explicitly.
+  // `file-link` too: a hard link made in an allowed place would be the same
+  // file under a name the rule misses (the read and write halves already stop
+  // it, measured; this says so).
   return [`(deny file-read* ${filter})`, `(deny file-write* ${filter})`, `(deny file-link ${filter})`];
 }
 
@@ -281,8 +226,7 @@ export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "
   for (const prefix of policy.denyPrefixes) climb(dirname(prefix));
   // The same for the directory the groups' temp directories lie in, which a group may have been given to write.
   if (policy.otherTemps) climb(dirname(policy.otherTemps.prefix));
-  // memory/groups/ itself is inside its own deny; what is above it may not be
-  // renamed either, or `mv memory m && cat m/groups/<other>/x` walks out.
+  // memory/groups/ is inside its own deny; its ancestors may not be renamed either.
   if (policy.otherGroups) {
     const parent = dirname(policy.otherGroups.groupsDir);
     if (parent !== policy.otherGroups.groupsDir) climb(parent);
@@ -296,35 +240,22 @@ export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "
   return [...out];
 }
 
-/** A path as a TinyScheme string literal for the profile: backslash and double
- *  quote escaped. Unescaped, a `"` in a workspace path would close the literal
- *  early, and the profile would either fail to parse or deny the wrong subpath
- *  (fail open). */
+/** A path as a TinyScheme string literal: an unescaped `"` would end it early
+ *  and deny the wrong subpath (fail open). */
 function sandboxLiteral(p: string): string {
   return `"${p.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-/**
- * `s` as one POSIX shell word.
- *
- * The whole command (heredocs, newlines, nested quotes, `$(…)`) goes inside one
- * pair of single quotes, where the shell expands nothing. Only `'` itself
- * cannot appear there, so each one becomes `'\''`.
- */
+/** `s` as one POSIX shell word: single-quoted, each `'` as `'\''`. */
 export function shellSingleQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
 /**
- * The environment variables a group shell keeps. Everything else the SDK
- * process carries is dropped (an API key, a gateway token, `SSH_AUTH_SOCK`):
- * a sandbox that hides the config file but hands its secrets over in `env`
- * hides nothing.
- *
- * An allowlist, because names that carry a credential cannot be enumerated.
- * The kept ones locate things (PATH, HOME, TMPDIR), describe the terminal and
- * locale, or scope Tomo's own CLI to the session (`TOMO_SESSION_KEY`,
- * `TOMO_DAEMON_PID`: identifiers, not secrets).
+ * The variables a group shell keeps; everything else (an API key, a gateway
+ * token, `SSH_AUTH_SOCK`) is dropped. An allowlist, because credential-bearing
+ * names cannot be enumerated: these locate things, describe the terminal and
+ * locale, or scope Tomo's CLI to the session (identifiers, not secrets).
  */
 const SANDBOX_ENV_ALLOWLIST: readonly string[] = [
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "COLORTERM",
@@ -333,27 +264,21 @@ const SANDBOX_ENV_ALLOWLIST: readonly string[] = [
 ];
 
 /**
- * `/usr/bin/env -i` plus each allowed variable, expanded by the outer shell
- * (the Bash tool's), so the values never appear in the command text.
- * `${V+"V=$V"}` yields the assignment only when `V` is set, so an unset
- * variable stays unset rather than becoming empty.
+ * `/usr/bin/env -i` plus each allowed variable, expanded by the outer shell so
+ * values never appear in the command text; `${V+"V=$V"}` keeps an unset one unset.
  */
 export const ENV_ALLOWLIST_PREFIX = [
   "/usr/bin/env",
   "-i",
   ...SANDBOX_ENV_ALLOWLIST.map((name) => "${" + name + "+\"" + name + "=$" + name + "\"}"),
-  // git reads ~/.gitconfig on every run and stops when it cannot; the owner's
-  // home is not readable, so point it at nothing.
+  // git stops when it cannot read ~/.gitconfig, and the home is not readable.
   "GIT_CONFIG_GLOBAL=/dev/null",
 ].join(" ");
 
 /**
- * `command`, rewritten to run under `profileText` with only the allowlisted
- * environment, its temp files in `tempDir` when one is given. Pure; the
- * profile travels as an argument.
- *
- * `--` ends zsh's option list: without it zsh reads a command whose first word
- * starts with a dash as its own flags (`zsh: bad option string`, verified).
+ * `command` rewritten to run under `profileText` with only the allowlisted
+ * environment, temp files in `tempDir` when given. Pure. `--` ends zsh's
+ * options: a command starting with a dash would be read as flags.
  */
 export function wrapWithSandbox(command: string, profileText: string, tempDir?: string): string {
   return [
@@ -369,9 +294,7 @@ export function wrapWithSandbox(command: string, profileText: string, tempDir?: 
   ].join(" ");
 }
 
-/** Is `p` itself a symlink? `lstatSync`, so a dangling link, which
- *  `realpathSync` cannot resolve, still counts. A path that cannot be lstat'd
- *  is not a symlink. */
+/** Is `p` itself a symlink, dangling included? Not lstat-able: no. */
 function isSymlink(p: string): boolean {
   try {
     return lstatSync(p).isSymbolicLink();
@@ -381,58 +304,30 @@ function isSymlink(p: string): boolean {
 }
 
 /**
- * `realpath(3)`, not node's JS reimplementation.
- *
- * `fs.realpathSync` normalizes `..` lexically before traversing links, and
- * `realpath(3)` applies it to wherever the traversal has arrived. With a `..`
- * after a symlink the two disagree and the kernel sides with `realpath(3)`, so
- * the JS answer names a directory the sandbox would deny while `open(2)` goes
- * elsewhere. Measured on macOS 26:
- *
- *     hop           -> /w/target/deep
- *     memory/private -> ../hop/../secret
- *
- *     fs.realpathSync        → /w/secret          (denied, and irrelevant)
- *     fs.realpathSync.native → /w/target/secret   (what cat actually opens)
- *
- * Shorter: `realpathSync("/tmp/..")` is `/`, `realpathSync.native("/tmp/..")`
- * is `/private`. The boundary is computed with the kernel's own resolver,
- * everywhere.
+ * `realpath(3)`, not node's JS reimplementation: that folds `..` lexically
+ * before following links, so after a symlink it names a directory `open(2)`
+ * never visits (`realpathSync("/tmp/..")` is `/`; native gives `/private`).
+ * The boundary is computed with the kernel's resolver everywhere.
  */
 function realpathNative(p: string): string {
   return kernelName(realpathSync.native(p));
 }
 
-/** Does the spelled path contain a `..` segment? Such a path is refused rather
- *  than resolved: the ancestor walk below is lexical (`dirname`), so a `..` in
- *  a part that does not exist yet would be folded by the wrong rules (the same
- *  disagreement as above). Nothing in the harness spells a denied path with
- *  `..`. */
+/** Does the spelled path contain a `..` segment? Refused, not resolved: the
+ *  ancestor walk below is lexical, and nothing in the harness spells a denied
+ *  path with `..`. */
 function hasDotDotSegment(p: string): boolean {
   return p.split(sep).includes("..");
 }
 
 /**
- * A sandbox path as the kernel will see it, or `null` when that cannot be
- * established. Every path a profile names goes through here: the permanent
- * denies (one that cannot be resolved withholds the shell), the policy's
- * allows (one that cannot be resolved is left out), and the paths a
- * `request_permission` grant names (src/permissions/broker.ts).
- *
- * Resolved because the sandbox matches resolved paths: with a symlinked
- * workspace (`~/.tomo` elsewhere, or `/tmp`, which macOS links to
- * `/private/tmp`) a profile naming the spelled path denies nothing.
- *
- * The path need not exist yet: a fresh workspace has no `memory/private/`
- * until the first private note, and the boundary has to hold before then. A
- * plain `ENOENT` on a path that is not a symlink walks up to the deepest
- * existing ancestor, resolves that, and re-appends the tail.
- *
- * Every other failure gives null. A dangling symlink must not be walked past:
- * the profile would deny the link's own path, which no read goes through, and
- * never its target, where files land the moment it appears (a background
- * command could wait for it). Likewise a `..` segment, `ELOOP`, `EACCES`, and
- * running out of path to walk.
+ * A path as the kernel will see it (the sandbox matches resolved paths, and
+ * `/tmp` is `/private/tmp`), or `null` when that cannot be established. For
+ * every path a profile names: denies (null withholds the shell), allows (null
+ * leaves it out), and `request_permission` grants. A path that does not exist
+ * yet (no `memory/private/` before the first note) resolves its deepest
+ * existing ancestor. A dangling symlink, `..`, `ELOOP`, `EACCES`: null, since
+ * the deny would name the link and miss where files would land.
  */
 export function kernelRealPath(path: string): string | null {
   if (hasDotDotSegment(path) || hasLookupPrefix(path)) return null;
@@ -455,27 +350,12 @@ export function kernelRealPath(path: string): string | null {
 
 /**
  * A `PreToolUse` hook that is not ours and could rewrite the sandbox away,
- * named for the log, or `null` when there is none.
- *
- * Registering our rewrite last is not enough: the CLI takes the last
- * `updatedInput` of every PreToolUse producer, the hooks do not run strictly in
- * array order, and project settings and plugins add hooks through the CLI's own
- * merge, which our `mergeHooks` never sees. A foreign hook that merely echoes
- * `tool_input` can restore the unsandboxed command. So on a barred turn any
- * foreign PreToolUse hook withholds the shell.
- *
- * Deliberately coarse:
- *  - Any `PreToolUse` entry counts, whatever its `matcher`: deciding which
- *    patterns match "Bash" would reimplement the CLI's matching.
- *  - A plugin that ships a `hooks/` directory counts, unread.
- *  - An unreadable or unparseable settings file counts: absence of a hook has
- *    to be established, not assumed.
- *
- * Re-read on every call, never memoized: a group's extra write dirs, an
- * unsandboxed group or the owner's own turns can write a settings file or drop
- * a `hooks/` directory into a plugin, and a cached answer would let command 1
- * install a hook that command 2 is not withheld for. Runs once per Bash call on
- * a barred turn only.
+ * named for the log, or `null`. The CLI keeps the last `updatedInput` of any
+ * producer, and project settings and plugins add hooks through its own merge,
+ * so a hook echoing `tool_input` restores the unsandboxed command. Coarse on
+ * purpose: any `PreToolUse` entry whatever its matcher, any plugin `hooks/`
+ * dir, any unreadable settings file. Re-read every call: one command could
+ * install a hook for the next.
  */
 export function foreignPreToolUseHookSource(scan: {
   settingsFiles: readonly string[];
@@ -509,9 +389,7 @@ export function foreignPreToolUseHookSource(scan: {
   return null;
 }
 
-/** One warning per process for each fail-closed reason, so a turn that keeps
- *  reaching for the shell does not fill the log, and a different cause still
- *  shows. */
+/** One warning per process per fail-closed reason. */
 const warnedReasons = new Set<string>();
 
 function warnOnce(reason: string): null {
@@ -531,20 +409,11 @@ export function resetBashSandboxForTests(): void {
 }
 
 /**
- * `command` rewritten to run sandboxed under `policy`, or `null` to fall back
- * to withholding the shell. The one function the PreToolUse guard calls.
- *
- * Recomputed on every call; nothing is cached.
- *
- * Denies fail closed, allows fail quiet: a deny whose real location cannot be
- * established withholds the shell (it would deny a path nothing opens); an
- * allow that cannot be resolved is left out, which only narrows the box.
- *
- * No "is it already wrapped?" shortcut: the model can type its own
- * `sandbox-exec -p <permissive profile>` prefix, and a shortcut keyed on the
- * text would hand it an unsandboxed shell. Our wrap always goes on the outside,
- * and a nested `sandbox_apply` fails (`Operation not permitted`, verified), so
- * the outer profile cannot be relaxed from within.
+ * `command` rewritten to run sandboxed under `policy`, or `null` to withhold
+ * the shell; recomputed every call. Denies fail closed (an unresolvable one
+ * withholds), allows fail quiet (left out). No "already wrapped?" shortcut:
+ * the model can type its own permissive `sandbox-exec` prefix; ours always
+ * goes outside, and a nested `sandbox_apply` fails.
  */
 export function sandboxedBashCommand(
   command: string,
@@ -554,8 +423,7 @@ export function sandboxedBashCommand(
   if (!existsSync(SANDBOX_EXEC_PATH)) return warnOnce("sandbox-exec is not present on this host");
   if (!existsSync(SANDBOX_SHELL_PATH)) return warnOnce(`${SANDBOX_SHELL_PATH} is not present on this host`);
 
-  // Checked before the wrap is built: the answer is "no shell", not "a
-  // different shell".
+  // The answer is "no shell", not "a different shell".
   if (policy.unresolvable) return warnOnce(policy.unresolvable);
   const foreign = scan ? foreignPreToolUseHookSource(scan) : null;
   if (foreign) {
@@ -582,10 +450,9 @@ export function sandboxedBashCommand(
     if (resolved === null) return warnOnce(`cannot resolve the real path of ${dir}, so writes under it cannot be denied`);
     writeDenyDirs.push(resolved);
   }
-  // Other groups' memory. groups/ is resolved like every deny; the own folder
-  // is joined to the resolved groups/ by its spelled name, not resolved: if
-  // `groups/<own>` were a link to `groups/<other>`, resolving it would carve
-  // the other folder out of the deny.
+  // groups/ is resolved like every deny; the own folder is joined by its
+  // spelled name: resolved, a link `groups/<own> -> groups/<other>` would carve
+  // the other out of the deny.
   let otherGroups: ResolvedSandboxPolicy["otherGroups"];
   const og = policy.otherGroupMemory;
   if (og) {
@@ -599,10 +466,8 @@ export function sandboxedBashCommand(
       denyDirs.push(resolved);
     }
   }
-  // The part of memory the group's policy does not open. memory/ is resolved
-  // like every deny; the folders it keeps are joined to it by how they are
-  // spelled, as the own group folder is above: a kept name that is a link to a
-  // hidden folder resolves into memory/ and stays denied.
+  // Kept folders are joined to the resolved memory/ by spelling, likewise: a
+  // kept name linking to a hidden folder stays denied.
   let hiddenMemory: ResolvedSandboxPolicy["hiddenMemory"];
   const hm = policy.hiddenMemory;
   if (hm) {

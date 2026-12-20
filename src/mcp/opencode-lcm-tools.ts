@@ -8,15 +8,10 @@ import type { RuntimeTool } from "../runtime/types.js";
 import { defineTool, textResult } from "./define-tool.js";
 
 /**
- * `lcm_rollup` and `lcm_prune` for a session on OpenCode: the same names,
- * arguments and rules as the Claude session's (`lcm-tools.ts`), on Tomo's
- * record of the conversation (runtime/opencode/context.ts) instead of the
- * SDK's transcript. Nothing is rewritten and nothing reloads: the next model
- * call, the next step of this very turn included, is sent the new view. So
- * there is no "deferred" (a background task is never cut), and several
- * rollups in one turn are fine.
- *
- * `context` is read at each call: the conversation the key has open now.
+ * As `lcm-tools.ts`, on Tomo's record of an OpenCode conversation: nothing is
+ * rewritten or reloaded (the next model call sees the new view), so there is
+ * no "deferred" and several rollups in a turn are fine. `context` is read per
+ * call.
  */
 export function buildOpencodeLcmTools(deps: { sessionKey: string; context: () => OpencodeContext | undefined }): RuntimeTool[] {
   const fail = (error: string) => textResult(JSON.stringify({ status: "error", error }), true);

@@ -1,54 +1,18 @@
 /**
  * The view of an OpenCode conversation the model is sent: a pure function of
- * the messages OpenCode hands the plugin's context hook (its stored history,
- * rebuilt for every model call) and Tomo's record (context-store.ts).
+ * the context hook's messages and Tomo's record (context-store.ts). A summary
+ * block replaces its stretch as one user message; pruned tool results become
+ * placeholders. OpenCode's stored history is never written. Deterministic
+ * byte for byte, so the provider's prompt cache holds. Ranges are message
+ * ids; a `tool` message goes with the one before it.
  *
- *   [older messages] [block] [messages] [block] … [newest messages]
+ * Instruction files: OpenCode injects each `AGENTS.md` once per session (by
+ * its stored history), so a block never takes one in: it is carried after
+ * the block (bounded by `INSTRUCTION_CARRY_CHARS`, newest first), and no
+ * summary reads one.
  *
- * Each summary block takes the place of its stretch, as one user message
- * holding the block's text; tool results any prune mark covers are a short
- * placeholder (marks only add: a result pruned once stays pruned). Nothing
- * else changes: the messages are the hook's own objects, passed on untouched,
- * and a changed one is a new object, so OpenCode's stored history is never
- * written (it is re-read from the database on every step either way).
- *
- * The view is deterministic: the same record and the same messages give the
- * same view, byte for byte, and nothing in it is read from a clock, a map's
- * order or the environment. So the provider's prompt cache holds across
- * steps, turns and restarts; only a new block or a moved prune mark changes
- * the view, from the first message it touches on, as a rollup or prune does
- * on the Claude path.
- *
- * Where a mark falls. OpenCode's user and assistant messages carry their
- * stored id (`msg_…`); a `tool` message, the results of the calls the
- * assistant message before it made, carries none. Every range and mark is an
- * id, and its end takes the `tool` messages right after it along: a call and
- * its result are never on two sides of a mark.
- *
- * Instruction files. An `AGENTS.md` OpenCode loads after a `read` is stored
- * as a message of its own (`metadata.instruction`), and OpenCode injects each
- * file once per session: it looks for it in the stored history, not in the
- * view. So a block never takes one in: the view carries it, as it is, right
- * after the block whose stretch holds it, or the session would lose the file
- * for good. Carried files cannot be compacted, so they are bounded: of those
- * under blocks, the newest are carried up to `INSTRUCTION_CARRY_CHARS` in
- * all, and the first one that does not fit and every older one are left out
- * of the view (the caller is told, `renderView`'s `onDropped`). So a session
- * that read many folders cannot pile up more of them than a summary can make
- * room for. The budget is a number of characters, not of the model's
- * tokens, so it is no promise for a small window: an overflow recovery that
- * is still over its safe line after summarizing leaves every carried file out
- * for the rest of the conversation (context.ts, `carryChars` 0). And a
- * summary call never reads one (`summaryInput`): a turn that strips them (a
- * group's, a summoned one's; the plugin's context hook drops them from every
- * model call) never sent it, and a summary would carry it into every later
- * call, past that strip.
- *
- * Fails closed. A block or mark naming an id that is not among the messages,
- * blocks out of order or overlapping: the history is not the one the record
- * was written for, and `renderView` throws rather than guess what to leave
- * out. The caller (context.ts) then sends the plain history for that call
- * and sets the record aside.
+ * Fails closed: a record that does not fit the messages makes `renderView`
+ * throw; context.ts sends the plain history and sets the record aside.
  */
 import { globalFreshTailStartIdx, localDateTag, type BlockLevel, type BlockScanEvent } from "../../lcm/blocks.js";
 import { estimateTokens } from "../../lcm/stats.js";
@@ -155,11 +119,7 @@ function resultSize(part: { result?: unknown }): { chars: number; text: boolean 
 
 const covers = (mark: PruneMark, size: { chars: number; text: boolean }): boolean => (size.text || mark.images) && size.chars >= mark.minChars;
 
-/**
- * `message` (at `index`) with the tool results a mark covers replaced; the
- * same object when nothing changes. With `count`, only results `fresh` covers
- * and none of `marks` does are counted (and replaced).
- */
+/** Same object when nothing changes. With `count`, only results `fresh` covers and no mark does are counted and replaced. */
 function pruned(message: unknown, index: number, marks: readonly PlacedMark[], count?: { fresh: PlacedMark; results: number; chars: number }): unknown {
   if (roleOf(message) !== "tool") return message;
   const content = (message as HookMessage).content;
@@ -185,10 +145,7 @@ function pruned(message: unknown, index: number, marks: readonly PlacedMark[], c
   return changed ? { ...(message as object), content: parts } : message;
 }
 
-/**
- * The messages the model is sent. Throws `ContextViewError` when the record
- * does not fit `messages` (see "Fails closed" in the header). `messages` is not changed.
- */
+/** Throws `ContextViewError` when the record does not fit `messages`, which is not changed. */
 export function renderView(messages: readonly unknown[], state: ContextState, onDropped?: (dropped: DroppedInstructions) => void, carryChars = INSTRUCTION_CARRY_CHARS): unknown[] {
   if (state.blocks.length === 0 && !state.pruned?.length) return [...messages];
   const at = positions(messages);
@@ -220,12 +177,7 @@ export interface DroppedInstructions {
   chars: number;
 }
 
-/**
- * The indexes of the instruction files under `spans` that the view carries:
- * the newest, while they fit in `budget` together (a message's size is its
- * JSON's length). The first one that does not fit and
- * every older one are left out, and `onDropped` is told how many.
- */
+/** The newest instruction files under `spans` that fit `budget` together (JSON length); the rest go, and `onDropped` is told how many. */
 function carriedInstructions(messages: readonly unknown[], spans: readonly BlockSpan[], budget: number, onDropped?: (dropped: DroppedInstructions) => void): Set<number> {
   const covered: number[] = [];
   for (const span of spans) for (let i = span.from; i <= span.to; i++) if (isInstruction(messages[i])) covered.push(i);
@@ -254,12 +206,7 @@ function isInstruction(message: unknown): boolean {
   return (message as { metadata?: { instruction?: unknown } } | null)?.metadata?.instruction !== undefined;
 }
 
-/**
- * What adding `mark` would take out of the view that the record's marks do
- * not already: results outside any block that `mark` covers and no earlier
- * mark does. Throws `ContextViewError` when a mark names a message that is
- * not there.
- */
+/** What `mark` would add to what the record's marks already prune. Throws `ContextViewError` for a mark naming a missing message. */
 export function prunable(messages: readonly unknown[], state: ContextState, mark: PruneMark): { results: number; chars: number } {
   const at = positions(messages);
   const marks = placeMarks(messages, state.pruned ?? [], at);
@@ -271,10 +218,7 @@ export function prunable(messages: readonly unknown[], state: ContextState, mark
   return { results: count.results, chars: count.chars };
 }
 
-/**
- * The record's marks with `mark` added, less those it makes redundant (one
- * that ends no later, asks for no smaller results and no more kinds).
- */
+/** With `mark` added, less the marks it makes redundant (ending no later, asking for no smaller results and no more kinds). */
 export function withPruneMark(messages: readonly unknown[], state: ContextState, mark: PruneMark): ContextState {
   const at = positions(messages);
   const end = (m: PruneMark): number => at.get(m.through) ?? Number.POSITIVE_INFINITY;
@@ -289,12 +233,9 @@ function lastUserIndex(messages: readonly unknown[]): number {
 }
 
 /**
- * The id of the turn in flight's user message: `promptId` (the id OpenCode
- * gave the turn's prompt) when it is among `messages`; else the last stored
- * user message. That fallback holds while nothing else is stored as a user
- * message after the turn's prompt: Tomo sends no steering, and the one
- * other prompt it sends in a turn (the overflow note) comes after the
- * turn's only forced compaction.
+ * `promptId` when it is among `messages`, else the last stored user message.
+ * The fallback holds because Tomo stores no other user message in a turn
+ * before its only forced compaction (no steering; the overflow note comes after).
  */
 export function turnMessageId(messages: readonly unknown[], promptId?: string): string | undefined {
   if (promptId !== undefined && messages.some((message) => idOf(message) === promptId)) return promptId;
@@ -318,12 +259,7 @@ export function newestId(messages: readonly unknown[]): string | undefined {
   return undefined;
 }
 
-/**
- * The conversation as the rollup logic of `lcm/blocks.ts` reads one: each
- * block as a summary record, each stored user or assistant message as a
- * record of its own, in view order. `spans[i]` is where `events[i]` is among
- * the messages.
- */
+/** The conversation as `lcm/blocks.ts` reads one; `spans[i]` is where `events[i]` is among the messages. */
 export interface ConversationView {
   events: BlockScanEvent[];
   spans: Array<{ from: number; to: number; block?: ContextBlock }>;
@@ -377,12 +313,7 @@ export interface NewBlock {
   forced?: boolean;
 }
 
-/**
- * The record with a new block in place of events `fromIdx`…`toIdx` of
- * `view` (raw messages and earlier blocks alike: a block inside the range is
- * replaced by the new one). Throws `ContextViewError` for a range that is
- * not one.
- */
+/** A new block in place of events `fromIdx`…`toIdx` (earlier blocks inside are replaced). Throws `ContextViewError` for a range that is not one. */
 export function withBlock(messages: readonly unknown[], state: ContextState, view: ConversationView, fromIdx: number, toIdx: number, block: NewBlock): ContextState {
   if (!(fromIdx >= 0 && toIdx >= fromIdx && toIdx < view.events.length)) throw new ContextViewError("The range to summarize is not in the conversation.");
   const first = view.spans[fromIdx]!;
@@ -416,11 +347,7 @@ export function withBlock(messages: readonly unknown[], state: ContextState, vie
   return next;
 }
 
-/**
- * One message as a summary call reads it (as `renderEventForSummary` renders
- * an SDK record). An instruction file is not read at all (see "Instruction
- * files" in the header).
- */
+/** An instruction file renders as nothing (see the header). */
 function renderMessage(message: unknown, stamp: string): string {
   if (isInstruction(message)) return "";
   const role = roleOf(message);
@@ -474,14 +401,10 @@ export interface ForcedStretch {
 }
 
 /**
- * The oldest raw stretch to summarize when the window overflowed, or null:
- * contiguous raw messages of one local day, from the oldest one outside a
- * block, stopping before the fresh tail (`freshTail` conversational turns,
- * or `minTail` when that leaves nothing), before event `stopBefore` (the
- * turn in flight's user message), before any block, and before
- * `maxInputTokens` of rendered text (one message at least). The counterpart
- * of `selectOldestStretch` (lcm/force-compact.ts) for a view, where a cut
- * between a call and its result cannot happen.
+ * The oldest raw stretch of one local day to summarize on overflow, or null.
+ * It stops before the fresh tail (`minTail` when `freshTail` leaves nothing),
+ * `stopBefore`, any block, and `maxInputTokens` (one message at least). The
+ * view's `selectOldestStretch`, where a call and its result cannot be split.
  */
 export function selectForcedStretch(messages: readonly unknown[], view: ConversationView, opts: { freshTail: number; minTail: number; maxInputTokens: number; stopBefore?: number }): ForcedStretch | null {
   const { events } = view;

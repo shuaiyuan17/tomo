@@ -1,9 +1,4 @@
-/**
- * Credential names, references, and how the agent reads a stored value. Pure,
- * so anything can import it without pulling in the broker. The character set is
- * narrow because a name is interpolated into `security` commands and shown to
- * the owner in a prompt.
- */
+/** Pure, so anything can import it. Narrow names: they are interpolated into `security` commands and shown in prompts. */
 export const CREDENTIAL_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const REF_PREFIX = "secret://";
 
@@ -18,11 +13,7 @@ export function secretRefFor(name: string): string {
   return `${REF_PREFIX}${name}`;
 }
 
-/**
- * The shell expression that yields a stored value, for use inside a command
- * substitution in Bash: the value then reaches the command's argv or stdin but
- * never the command text, the transcript, or (unless printed) the output.
- */
+/** For a Bash substitution: the value reaches argv or stdin, never the command text or transcript. */
 export function keychainReadCommand(name: string): string {
   return `security find-generic-password -s ${KEYCHAIN_SERVICE} -a ${name} -w`;
 }

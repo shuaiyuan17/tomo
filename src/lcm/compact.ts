@@ -18,12 +18,7 @@ import {
   sweepStaleStagingFiles, type SdkEntry, type SdkEvent,
 } from "./transcript-io.js";
 
-/**
- * How many of the last removed uuids a summary remembers (`compactedTail`).
- * What a CLI with the session open can still name as a parent is its current
- * leaf or, with tool calls in flight, a record of its last assistant message:
- * a few dozen records at most, attachments included.
- */
+/** What an open CLI can still name as a parent is a few dozen records at most. */
 const COMPACTED_TAIL_UUIDS = 64;
 
 /** How a compact's line in the trigger file starts. */
@@ -33,12 +28,7 @@ export function getCompactTriggerPath(sdkSessionId: string, sdkSessionsDir: stri
   return join(sdkSessionsDir, `${sdkSessionId}.compact-trigger`);
 }
 
-/**
- * Leaves the line that makes the harness reload the live session (appended: a
- * compact or prune earlier in the same turn left its own). It runs after the
- * rewrite is published, so a failure is a warning, not a throw: the rewrite is
- * durable, and a caller that saw a throw would take it as not done.
- */
+/** Appended (an earlier compact or prune may have left one). After publish, so a failure only warns: the rewrite is durable. */
 export function appendCompactTrigger(sdkSessionId: string, sdkSessionsDir: string, kind: "compact" | "prune"): void {
   const triggerPath = getCompactTriggerPath(sdkSessionId, sdkSessionsDir);
   try {
@@ -48,11 +38,7 @@ export function appendCompactTrigger(sdkSessionId: string, sdkSessionsDir: strin
   }
 }
 
-/**
- * Whether a compact (not only a tool-result prune, which leaves the same
- * file for the same reload) wrote the pending trigger. Read it before
- * checkAndClearCompactTrigger.
- */
+/** A compact, not only a prune (same file, same reload). Read before checkAndClearCompactTrigger. */
 export function pendingTriggerIsCompact(sdkSessionId: string, sdkSessionsDir: string): boolean {
   try {
     return readFileSync(getCompactTriggerPath(sdkSessionId, sdkSessionsDir), "utf8").split("\n").some((line) => line.startsWith(COMPACT_TRIGGER_MARK));
@@ -87,40 +73,21 @@ export interface CompactRequest {
   summary: string;
   /** The transcript the removed events are archived to. */
   transcriptPath: string;
-  /**
-   * Block tag of a hierarchical rollup ("daily 2026-04-17", "weekly
-   * 2026-W16"). A summary already carrying it is pulled into the range, so the
-   * new summary replaces it in place (a mid-day daily refresh, a rerun weekly).
-   */
+  /** A summary already carrying the tag is pulled into the range and replaced in place. */
   blockTag?: string;
-  /**
-   * Drop unparseable lines instead of keeping them verbatim. Only for
-   * deliberately discarding corruption that jams a session (`tomo lcm compact
-   * --drop-unparseable`); the dropped bytes are archived nowhere.
-   */
+  /** Only for `--drop-unparseable`, discarding corruption that jams a session; the bytes are archived nowhere. */
   dropUnparseable?: boolean;
-  /**
-   * uuids of the events at fromIdx/toIdx when the range was resolved. A
-   * rewrite in between (two compacts chained in one turn) shifts the indices;
-   * a mismatch aborts instead of compacting the wrong events. Undefined skips
-   * the check.
-   */
+  /** The range's end uuids when resolved: a rewrite in between shifts indices, and a mismatch aborts. */
   expectedFirstUuid?: string;
   expectedLastUuid?: string;
   /**
-   * The range by record uuid, for forced compaction: it works on the active
-   * parentUuid chain, where positions among all records mean nothing. When
-   * both are set, `fromIdx`/`toIdx` are ignored and the range is the file span
-   * from `fromUuid` through `toUuid`, both user/assistant records, the first
-   * not after the second. Either one missing refuses the rewrite (the file
-   * changed since the range was chosen).
+   * The range by uuid, for forced compaction (positions mean nothing on the
+   * active chain). Both set: the file span between them, index fields ignored;
+   * either missing refuses (the file changed).
    */
   fromUuid?: string;
   toUuid?: string;
-  /**
-   * @internal Test hook: mutate the rewritten event list before it is checked
-   * or published, to simulate a bug in the rewrite (e.g. a missed re-point).
-   */
+  /** @internal Test hook: corrupt the rewrite before the check, to simulate a bug. */
   corruptRewriteForTest?: (events: SdkEntry[]) => void;
   /** @internal Test hook for simulating SDK appends in the final pre-rename window. */
   beforeRenameForTest?: () => void;
@@ -133,11 +100,7 @@ export interface CompactResult {
   eventsRemoved: number;
   eventsAfter: number;
   error?: string;
-  /**
-   * Existing summary blocks with the request's blockTag that this rewrite
-   * replaced (a rerun of the same rollup). Each was also written to the
-   * archive as a `_superseded` record. Absent when nothing was replaced.
-   */
+  /** Blocks with the same tag this rerun replaced, each archived as `_superseded`. */
   replaced?: ReplacedBlock[];
 }
 
@@ -148,12 +111,7 @@ interface ReplacedBlock {
   length: number;
 }
 
-/**
- * Replaces events[fromIdx..toIdx] (among user/assistant events) of an SDK
- * session JSONL file with one summary message, re-points the parentUuid chain,
- * and archives the originals. No chain check, so only tests call it: every
- * rewrite goes through `compactSessionChecked` (chain-check.ts).
- */
+/** No chain check, so tests only: every real rewrite goes through `compactSessionChecked`. */
 export function compactSession(req: CompactRequest): CompactResult {
   const opened = openForRewrite(req);
   if ("success" in opened) return opened;
@@ -163,10 +121,8 @@ export function compactSession(req: CompactRequest): CompactResult {
     if ("success" in prepared) return prepared;
     return publishRewrite(req, path, sourceFd, prepared);
   } finally {
-    // The open fd keeps the old inode readable after the rename, so SDK writes
-    // that land there can be drained. An SDK writer that opened the old path
-    // before the rename but writes after the drain window still writes
-    // unreachable bytes: without SDK lock cooperation, that gap remains.
+    // The fd keeps the old inode readable for draining; an SDK writer that
+    // writes after the drain window is lost without SDK lock cooperation.
     closeSync(sourceFd);
   }
 }
@@ -177,23 +133,15 @@ export interface StagedRewrite {
   output: string;
   /** uuid of the summary event the rewrite inserts. */
   summaryUuid: string;
-  /**
-   * Loader-visible ids (see `loaderVisibleIds`) of every event the rewrite
-   * removes, including a rebuilt block: what the SDK's loader will no longer
-   * show. Not the same as the file uuids used for parentUuid re-pointing.
-   */
+  /** What the SDK's loader will no longer show; not the file uuids used for re-pointing. */
   removedLoaderIds: ReadonlySet<string>;
   /** Kept events whose parent the rewrite removed (see `danglingParents`); anything but 0 is a broken rewrite. */
   danglingParents: number;
 }
 
 /**
- * `compactSession` with an async gate between building the rewrite and
- * publishing it. The gate returns undefined to let the rewrite publish, or an
- * error to refuse it: a refused rewrite archives nothing, renames nothing and
- * writes no trigger. Anything the SDK appends
- * while the gate runs is picked up by the same late-arrival splice that covers
- * appends during the rewrite itself.
+ * The gate returns an error to refuse, which archives, renames and triggers
+ * nothing. SDK appends during the gate go through the late-arrival splice.
  */
 export async function compactSessionGated(
   req: CompactRequest,
@@ -246,16 +194,11 @@ export async function compactSessionGated(
 
 /** Validation shared by both entry points, then the source fd the rewrite reads through. */
 function openForRewrite(req: CompactRequest): CompactResult | { path: string; sourceFd: number } {
-  // A compact or prune killed between writing its temp file and renaming it
-  // leaves a full copy of the session file (tens of megabytes) that nothing
-  // reads. In-process error paths unlink their own, so one older than an hour
-  // belongs to a process that is not coming back.
+  // Killed rewrites leave whole session copies; an hour-old one is abandoned.
   sweepStaleStagingFiles(req.sdkSessionsDir);
 
-  // A blank summary would replace the period with an empty block and archive
-  // the originals, reported as success: `--summary "$(cat file)"` with the
-  // file gone passes "". Refused for every entry point (CLI levels,
-  // `compact`, MCP).
+  // A blank summary would archive the period behind an empty block, reported
+  // as success (`--summary "$(cat missing)"`). Refused everywhere.
   if (req.summary.trim() === "") {
     return {
       success: false, eventsRemoved: 0, eventsAfter: 0,
@@ -282,10 +225,8 @@ interface PreparedRewrite {
 }
 
 function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite | CompactResult {
-  // One read through the fd, up to the last newline: a partial line stays
-  // outside the snapshot for the late splice to take or abort on. A separate
-  // stat and read would let an SDK append land in both the snapshot and the
-  // late tail, duplicating uuids.
+  // One read through the fd to the last newline: a separate stat and read
+  // could put an append in both the snapshot and the late tail.
   const snapshot = readWholeFileFromFd(sourceFd);
   const bytesAtRead = snapshot.size;
   // This rewrites the file it read, so unparseable lines must come back out.
@@ -402,10 +343,8 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
     }
   }
 
-  // Everything between the bounds goes, metadata events (queue-operation,
-  // last-prompt, attachment) included. An unparseable line cannot be claimed
-  // as summarized, and archiving it would write a `{"_archived":true}` stub
-  // with no payload: it is carried to the output instead.
+  // Metadata events between the bounds go too. An unparseable line cannot be
+  // claimed as summarized: carried to the output instead.
   const removed = new Map<number, SdkEvent>(); // by index into allEvents, ascending
   const carried: SdkEntry[] = [];
   for (const [k, entry] of allEvents.slice(removeStartGlobal, removeEndGlobal + 1).entries()) {
@@ -446,10 +385,8 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
     slug: firstRemoved.slug ?? "",
   };
 
-  // Every removed uuid, so an event whose parent pointed into the range is
-  // re-pointed at the summary. The SDK walks parentUuid back from the leaf to
-  // build the API payload; a broken link silently falls back to
-  // timestamp-based stitching, which skips the summary.
+  // A broken parent link makes the SDK fall back to timestamp stitching, which
+  // skips the summary: every child of a removed event is re-pointed.
   const removedUuids = new Set<string>();
   const inherited: string[] = [];
   for (const entry of removed.values()) {
@@ -487,12 +424,7 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
   return { allEvents, removed, removedUuids, summaryUuid, newEvents, bytesAtRead };
 }
 
-/**
- * Kept events whose parent this rewrite removed. The loader check
- * (chain-check.ts) only sees the active chain; this covers every record.
- * Events with no parent (several roots are legal) and events whose parent was
- * already missing before the rewrite are not counted.
- */
+/** The loader check sees only the active chain; this covers every record. Roots and already-missing parents not counted. */
 function danglingParents(newEvents: readonly SdkEntry[], removedUuids: ReadonlySet<string>): number {
   const present = new Set<string>();
   for (const e of newEvents) if (!isRawJsonlLine(e) && e.uuid) present.add(e.uuid);
@@ -514,14 +446,9 @@ interface LateSplice {
 
 function spliceLateAppends(req: CompactRequest, sourceFd: number, prepared: PreparedRewrite): LateSplice | CompactResult {
   const { allEvents, removedUuids, summaryUuid, newEvents, bytesAtRead } = prepared;
-  // Late-arrival splice: what the SDK appended after the snapshot, typically
-  // the agent's own thinking or tool_use that started this compact via Bash.
-  // Lost, a later tool_result would point at a vanished tool_use.
-  //
-  // Each pass advances the cursor exactly to `readUpTo` (see
-  // readSinceOffsetFromFd). A partial trailing line (the SDK mid-write in
-  // another process) gets a short sleep and another pass; one still pending
-  // after the last pass aborts the compact rather than rename over it.
+  // Late-arrival splice: what the SDK appended since the snapshot (often the
+  // tool_use that started this compact). A partial trailing line gets a short
+  // wait; still pending after the last pass, the compact aborts.
   let cursor = bytesAtRead;
   let lateAppended = 0;
   const seenLateUuids = new Set<string>();
@@ -578,19 +505,10 @@ function commitRewrite(
   const { allEvents, removed, removedUuids, summaryUuid, newEvents } = prepared;
   const { cursor, seenLateUuids } = spliced;
   let { lateAppended } = spliced;
-  // The removed events are archived before the rewrite is published.
-  // Archiving after the rename, an archive that throws (ENOSPC, EACCES, a
-  // transcript directory that is not a directory) would lose them for good:
-  // gone from the session file, never in the archive, and the throw would skip
-  // the old-inode drain and the trigger and escape as a raw stack instead of a
-  // result the CLI can print. Archiving first, a failed rewrite leaves them in
-  // both places, and the retry adds nothing because `archiveEvents` skips
-  // uuids already in the archive tail.
-  //
-  // A failure here is reported, not thrown, and leaves the session file as it
-  // was: nothing is published before the rename. Replaced blocks (a rerun of
-  // the same rollup) are recorded as superseded in the same append, so they
-  // too are written only after the gate passed and before the publish.
+  // Archived before publishing: after the rename, a failing archive would lose
+  // the events for good. A failed rewrite leaves them in both places, and a
+  // retry adds nothing (`archiveEvents` skips uuids in the tail). A failure
+  // here is reported, not thrown, with the session file untouched.
   const superseded = supersededRecords(req, prepared);
   try {
     archiveEvents(req.transcriptPath, removed, superseded);
@@ -609,13 +527,9 @@ function commitRewrite(
     };
   }
 
-  // Staged in a sibling temp file and renamed into place: the SDK's appender
-  // reopens the path on each append, so it sees the old file or the new one,
-  // never a half-written one. The temp name carries pid + uuid because two
-  // `tomo lcm` runs (an agent-triggered and a hand-run compact, or two
-  // sessions' housekeeping) can stage over the same session file at once.
-  // Right before the rename, the file must still be the one this read:
-  // another rewriter (a CLI run, a restore) may have published since.
+  // Staged beside and renamed in: the SDK reopens the path per append, so it
+  // never sees half a file. pid + uuid in the temp name, as two runs can stage
+  // at once.
   const output = newEvents.map(serializeJsonlRecord).join("\n") + "\n";
   const stillOurs = refuseIfReplaced(path, sourceFd);
   try {
@@ -676,17 +590,10 @@ function commitRewrite(
 }
 
 /**
- * One archive line marking a summary block a rebuild replaced. The block is
- * also archived as an ordinary `_archived` event; this record says which block
- * and when, and carries its text in plain form so a worse rerun can be undone
- * by hand.
- *
- * It names no replacement: it is written before the publish, and a failed
- * publish leaves it behind while the retry makes a new summary uuid.
- *
- * It has no `type` or `uuid`: archive search reads only user/assistant events
- * (the `_archived` copy covers that), and archive dedupe keys on `uuid`.
- * Superseded records dedupe on (`supersededUuid`, hash of `summary`) instead.
+ * Which summary block a rebuild replaced, with its text, so a worse rerun can
+ * be undone by hand. Names no replacement (written before publish). No `type`
+ * or `uuid`, so search and uuid dedupe skip it; deduped by
+ * (`supersededUuid`, summary hash).
  */
 interface SupersededRecord {
   _superseded: true;
@@ -749,19 +656,11 @@ function unrelatedSummaryConflict(
   return { index, tag: typeof event.blockTag === "string" ? event.blockTag : "legacy" };
 }
 
-/**
- * How much of the archive tail to scan for uuids already there. The duplicate
- * comes from retrying a compact that archived and then failed to publish, so
- * its lines are the newest in the file; the whole transcript grows without
- * limit and is not parsed on every compact. Whichever cap bites first wins.
- */
+/** A retry's duplicates are the newest lines; whichever cap bites first wins. */
 const ARCHIVE_DEDUPE_TAIL_BYTES = 4 * 1024 * 1024;
 const ARCHIVE_DEDUPE_TAIL_LINES = 5000;
 
-/**
- * uuids (and superseded keys) in the archive's tail. Best effort: an
- * unreadable archive yields an empty set, so nothing is skipped.
- */
+/** Best effort: unreadable yields an empty set, so nothing is skipped. */
 function archivedUuidsInTail(transcriptPath: string): Set<string> {
   const uuids = new Set<string>();
   if (!existsSync(transcriptPath)) return uuids;
@@ -802,21 +701,13 @@ function archivedUuidsInTail(transcriptPath: string): Set<string> {
   return uuids;
 }
 
-/**
- * Dedupe key for a superseded record: the replaced block's uuid plus a hash of
- * its text, kept apart from plain event uuids. A retried rerun replaces the
- * same block with the same text, so it maps to the same key.
- */
+/** A retried rerun replaces the same block with the same text: the same key. */
 function supersededKey(uuid: string | undefined, summary: string): string {
   const hash = createHash("sha256").update(summary).digest("hex");
   return `superseded:${uuid ?? ""}:${hash}`;
 }
 
-/**
- * Appends the removed events to the transcript archive. Idempotent over the
- * archive's tail (an event whose uuid is already there is not written again),
- * which lets it run before the rewrite is published (see commitRewrite).
- */
+/** Idempotent over the archive's tail, so it can run before the publish. */
 function archiveEvents(
   transcriptPath: string,
   removed: ReadonlyMap<number, SdkEvent>,

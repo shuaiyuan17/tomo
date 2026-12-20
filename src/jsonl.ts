@@ -2,13 +2,7 @@ import { readFileSync, openSync, closeSync, readSync, fstatSync } from "node:fs"
 import { createHash } from "node:crypto";
 import { log } from "./logger.js";
 
-/**
- * Carrier for a line that could not be parsed as JSON. A `Symbol` key, so it
- * cannot collide with a real field and `JSON.stringify` ignores it: a raw
- * line that leaked into a plain stringify would serialize as `{}` rather than
- * as itself, which is exactly the loss this exists to prevent. Use
- * {@link serializeJsonlRecord} to write records back out.
- */
+/** A Symbol key: `JSON.stringify` ignores it, so a leaked carrier serializes as `{}`; write with {@link serializeJsonlRecord}. */
 const RAW_JSONL_LINE = Symbol("tomo.rawJsonlLine");
 
 export interface RawJsonlLine {
@@ -22,59 +16,31 @@ export function isRawJsonlLine(value: unknown): value is RawJsonlLine {
 }
 
 /**
- * True for a value a JSONL reader may hand out as a record: a plain object,
- * not `null`, a bare number or string, or an array. Every line in the files
- * Tomo reads is an object; one that parses to anything else is corrupt (a
- * hand edit, a half-written line that happens to be valid JSON), and handing
- * it to a consumer that reads `record.role` or `evt.type` throws on the
- * message path. Read-only consumers skip such lines exactly like unparseable
- * ones; `preserveUnparseable` rewriters carry them verbatim.
+ * Only a plain object is a record: anything else is corrupt, and a consumer
+ * reading `record.role` would throw. Readers skip such lines; rewriters carry
+ * them verbatim.
  */
 function isJsonlRecord(value: unknown): value is object {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Serialize one record from `parseJsonl(text, { preserveUnparseable: true })`.
- * Real records stringify; carried-through lines are emitted exactly as read,
- * including any leading/trailing whitespace within the line.
- *
- * This is per-line fidelity, not whole-file fidelity: `parseJsonl` skips
- * blank lines in every mode, so a file round-tripped through parse+serialize
- * loses its blank lines (JSONL has no semantics for them and the SDK never
- * writes them). Every line that carries content survives.
- */
+/** Carried lines come back exactly as read. Blank lines are dropped (JSONL gives them no meaning). */
 export function serializeJsonlRecord(value: unknown): string {
   return isRawJsonlLine(value) ? value[RAW_JSONL_LINE] : JSON.stringify(value);
 }
 
 export interface ParseJsonlOptions {
   /**
-   * Emit an opaque {@link RawJsonlLine} for every line that fails to parse,
-   * in its original position, instead of dropping it.
-   *
-   * Every caller that rewrites the file it read must set this. Dropping is
-   * the right tolerance for a read-only consumer, but a read-modify-rewrite
-   * that emits only what parsed *deletes* the rest: a single mid-file torn
-   * line (a power loss, with a later append landing behind it so `hasPartialTail`
-   * no longer sees it) is silently erased by the next compact or prune, and if
-   * it was an assistant `tool_use` the following `tool_result` is left with a
-   * dangling `tool_use_id`.
-   *
-   * Carried lines have no `type`, `uuid`, `message` or `timestamp`, so the
-   * normal field tests skip them; they are never archived, summarized or
-   * re-stitched, only preserved.
+   * Required for every caller that rewrites what it read: dropping is fine for
+   * a reader, but a rewrite would erase a torn mid-file line (and leave a
+   * dangling `tool_use_id`). Carried lines have no usual fields, so they are
+   * only ever preserved.
    */
   preserveUnparseable?: boolean;
 }
 
-// The overloads are the point: asking to preserve widens the element type,
-// so a caller that opts in cannot then treat entries as plain `T` without
-// narrowing. A future rewriter gets a compile error instead of a `undefined`
-// field read on a carrier. The plain `T[]` shape is offered only when the flag
-// is absent or a literal `false`: a non-literal `boolean` (a CLI flag, a
-// request field) may be true at runtime, so it resolves to the widened union
-// rather than quietly to `T[]`.
+// The overloads widen the type when preserving, so a rewriter must narrow
+// before reading fields; a non-literal `boolean` resolves to the wide union.
 export function parseJsonl<T = unknown>(
   text: string,
   opts: ParseJsonlOptions & { preserveUnparseable: true },
@@ -103,11 +69,7 @@ export function parseJsonl<T = unknown>(
       continue;
     }
     if (!isJsonlRecord(parsed)) {
-      // A line that is valid JSON but not an object (`null`, a bare number, a
-      // quoted string, an array) is not a record any caller can reason about,
-      // and `null` in particular makes every `evt.type` read throw. Readers
-      // skip it like a malformed line; rewriters carry it verbatim rather than
-      // handing it out as a `T`.
+      // Valid JSON but not an object: skipped by readers, carried by rewriters.
       if (opts?.preserveUnparseable) records.push({ [RAW_JSONL_LINE]: line });
       continue;
     }
@@ -139,11 +101,7 @@ const RAW_JSONL_WARNED_MAX = 5_000;
 const rawJsonlWarnedAt = new Map<string, number>();
 
 export interface ReportRawJsonlOptions {
-  /**
-   * A preview run. Logged at debug and not recorded, so the real rewrite that
-   * follows still warns. The nudge check calls `pruneTools({ dryRun: true })`
-   * on every turn: at warn level that would be one line per carrier per turn.
-   */
+  /** At debug and not recorded: the nudge check dry-runs every turn. */
   dryRun?: boolean;
   /** Injected for tests. */
   now?: () => number;
@@ -151,16 +109,9 @@ export interface ReportRawJsonlOptions {
 }
 
 /**
- * Log the carriers in a parsed record list and return how many there were.
- *
- * A preserved line is, by construction, still there on the next rewrite, so
- * without memory this would warn about the same torn line on every compact,
- * every prune and every rotation, forever. Each (file, line) pair is warned
- * about once per {@link RAW_JSONL_REWARN_MS}; repeats within that window go to
- * debug. The byte offset is what a human needs to go and look at the file.
- *
- * Rewriting callers should call this once after parsing: a line nobody can
- * read is worth surfacing even though it is being preserved rather than lost.
+ * Preserved lines persist, so each (file, line) warns once per
+ * {@link RAW_JSONL_REWARN_MS} (repeats at debug), with its byte offset.
+ * Rewriters call it once after parsing.
  */
 export function reportRawJsonlLines(
   records: readonly unknown[],
@@ -203,43 +154,22 @@ export function reportRawJsonlLines(
 export interface JsonlReadProgress {
   bytesRead: number;
   maxBytes: number;
-  /**
-   * Optional wall-clock stop, asked before each chunk like the byte budget:
-   * true means out of time. A file that yields no records (one huge line, a
-   * long run of unparsable lines) never returns to the consumer's own clock
-   * check, so the time budget has to be enforced here too.
-   */
+  /** Asked before each chunk: a file yielding no records never returns to the consumer's own clock. */
   outOfTime?: () => boolean;
   /** Set when a read stopped at the budget with part of a file unread. */
   cutShort?: boolean;
   /** Set when that stop was `outOfTime`, not the byte budget. */
   timedOut?: boolean;
-  /**
-   * Set when the file exists but could not be opened (EACCES, EISDIR, EMFILE,
-   * …): the generator yields nothing either way, and a reader that must tell
-   * an unreadable file from a missing or empty one asks this.
-   */
+  /** Exists but would not open: tells unreadable from missing or empty. */
   openFailed?: boolean;
 }
 
 /**
- * Yield JSONL records newest-first, reading the file backwards in fixed-size
- * chunks so consumers can early-exit without paying for the whole file.
- * Malformed lines, and lines that are not a JSON object, are skipped (same
- * tolerance as parseJsonl). A missing file yields nothing.
- *
- * The carry between chunks is kept as bytes, not text: a UTF-8 code point can
- * straddle a chunk boundary, and decoding it half-read would corrupt it.
- * Splitting at newline bytes is safe: 0x0A never appears inside a multi-byte
- * UTF-8 sequence.
- *
- * `progress`, when given, is a byte budget shared across calls: `bytesRead`
- * is advanced by every chunk read, and once it has passed `maxBytes` the
- * generator reads no further, sets `cutShort` and returns. The test sits
- * before each read rather than with the consumer, because a record is only
- * yielded once its whole line is in memory: one oversized line, or a long run
- * of lines that do not parse, would otherwise be read to the end of the file
- * before any consumer could say stop.
+ * Newest first, reading backwards in chunks, so consumers can stop early;
+ * skips what parseJsonl skips. The carry is bytes (a code point can straddle
+ * chunks; 0x0A never sits inside one). `progress` is a byte budget shared
+ * across calls, checked before each read: one huge line would otherwise be
+ * read to the end before any consumer could say stop.
  */
 export function* iterateJsonlBackwardsSync<T = unknown>(
   path: string,
@@ -317,11 +247,7 @@ function parseJsonlRecord<T>(line: string): T | undefined {
   }
 }
 
-/** Read the first record (a line that parses to a JSON object) of a JSONL
- *  file, or undefined. With `maxBytes`, gives up (undefined) rather than read
- *  further than that into the file looking for one. A reader's helper:
- *  undefined also means the file could not be opened, so it is never grounds
- *  for a rewrite or a cleanup. */
+/** Undefined also when it could not be opened or nothing turned up within `maxBytes`: never grounds for a rewrite or cleanup. */
 export function readFirstJsonlRecordSync<T = unknown>(path: string, maxBytes = Infinity): T | undefined {
   let fd: number;
   try {

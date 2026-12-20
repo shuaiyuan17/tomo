@@ -67,36 +67,14 @@ export type BlockRender =
   | { kind: "empty"; scaffoldFiltered: boolean };
 
 /**
- * Decide what one completed content block ships, from its `type` and length
- * alone.
- *
- * The only place that decides what reaches a channel, and it never inspects
- * the text to judge whether it is "really" a reply: a `text` block is the
- * model's chosen words and always ships, even when it reads like reasoning
- * (`思考: ...`) or tool debris (`count`). `redacted_thinking` carries no
- * readable text and is dropped at collection time.
- *
- * A `thinking` block:
- *   - showThinking on: ships prefixed with THINKING_MARKER.
- *   - showThinking off: the SDK runs thinking `display: "omitted"`, which
- *     leaves a signature-only block with empty text. A non-empty one is dropped
- *     too (shipBlock warns with its length) and reaches neither the channel nor
- *     the transcript: under `omitted` its text is a summary the model did not
- *     write (short, paraphrased), and shipped as a reply it would replace the
- *     reply the model composed, possibly asserting things it never planned. A
- *     model that puts replies in thinking blocks needs a model-side fix.
- *
- * The other rules are per block, and run as the block completes, since that is
- * when it ships:
- *   1. scaffold-leak filter: a leak truncates its own block, not the turn, so
- *      blocks after a `<system-reminder>` slip still ship;
- *   2. bare-NO_REPLY drop: a block whose trailing line(s) are only the token
- *      is dropped whole (text, MEDIA: and STICKER: alike), so housekeeping
- *      narration and its attachments never leak out of a mid-turn slip;
- *   3. fabricated-inbound-marker detection: a line shaped like one of the
- *      harness's inbound markers is reported on the result, and
- *      prepareReplyBlock marks the delivered copy. Nothing is cut and the
- *      transcript is untouched (src/agent/inbound-markers.ts).
+ * Decide what one completed block ships, from its `type` and length alone:
+ * never by judging whether text is "really" a reply (a `text` block always
+ * ships). `thinking`: with showThinking, prefixed with THINKING_MARKER;
+ * without, dropped even when non-empty, since under `omitted` its text is a
+ * summary the model did not write. Then per block: the scaffold-leak filter
+ * truncates that block only; a trailing bare NO_REPLY drops it whole,
+ * attachments included; a fabricated inbound marker is reported for
+ * prepareReplyBlock to mark (inbound-markers.ts).
  */
 export function renderBlock(block: ResponseBlock, showThinking: boolean): BlockRender {
   // With the flag off a thinking block contributes nothing: not to delivery,
@@ -125,7 +103,7 @@ export function renderBlock(block: ResponseBlock, showThinking: boolean): BlockR
  * What one block would put on the wire, or null when it ships nothing:
  * `text` the model's words as rendered (renderBlock), `outgoing` the same
  * with the fabricated-marker advisory when one is due. The outlet rules
- * every model-text outlet runs (src/agent/AGENTS.md "Markers"), whatever
+ * every model-text outlet runs (src/agent/AGENTS.md "Outbound text"), whatever
  * runtime the block came from: it reads no SDK shape.
  */
 export function prepareReplyBlock(
@@ -137,17 +115,10 @@ export function prepareReplyBlock(
   const rendered = renderBlock(block, opts.showThinking);
   if (rendered.kind !== "ship") return null;
 
-  // Mark, don't truncate. The model wrote a line shaped like a fresh inbound
-  // message (`[imessage · …]`, `[group "X"] Sender:`, `<tomo-event …>`,
-  // `System: …`) and, left alone, tends to answer it as if a person had. The
-  // surrounding words are usually a real reply, so the block ships whole with
-  // an advisory on top. Not in renderBlock: it also builds the transcript,
-  // which must stay verbatim.
-  //
-  // Counted at detection, though the block may still reach nobody (no
-  // delivery sink, a sink that refuses it, a suppressed turn): the counter
-  // measures how often the model fabricates a marker, not how often a marked
-  // message lands.
+  // Mark, don't truncate: a line shaped like an inbound message is usually
+  // inside a real reply, so the block ships with an advisory (not in
+  // renderBlock, which also builds the verbatim transcript). Counted at
+  // detection: it measures fabrication, not delivery.
   recordFabricatedMarkers(opts.sessionKey, rendered.fabricatedMarkers);
   const outgoing = rendered.fabricatedMarkers.length > 0
     ? markFabricatedText(rendered.text)
@@ -156,16 +127,10 @@ export function prepareReplyBlock(
 }
 
 /**
- * Join a turn's collected content blocks into its response string.
- *
- * Not delivery (each block shipped as it completed), but what needs the whole
- * turn: the transcript, the response log line, the value `send()`/`steer()`
- * resolve with, and the end-of-turn silence and agent-error checks.
- *
- * Because those checks read this string, a trailing bare NO_REPLY is kept here
- * though its block shipped nothing; otherwise a housekeeping turn would render
- * as empty and get the "I'm not sure how to respond to that." fallback in the
- * transcript.
+ * Join a turn's blocks into its response string, for what needs the whole
+ * turn (transcript, log, the `send()` value, silence and error checks). A
+ * trailing bare NO_REPLY is kept, or a housekeeping turn would read as empty
+ * and get the fallback reply.
  */
 export function renderResponseBlocks(blocks: ResponseBlock[], showThinking: boolean): RenderedTurn {
   const rendered: string[] = [];

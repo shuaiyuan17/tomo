@@ -1,13 +1,9 @@
 import type { RuntimeTool, RuntimeToolAnnotations, RuntimeToolArgs, RuntimeToolResult, RuntimeToolShape } from "../runtime/types.js";
 
 /**
- * Define one of Tomo's own tools. The arguments are those of the Claude Agent
- * SDK's `tool()`, in the same order and with the same inference of the
- * handler's arguments from the schema, but the result is a `RuntimeTool`: a
- * plain record with no runtime behind it. `toClaudeMcpServer` turns a list of
- * them into what the SDK takes.
- *
- * An extra left out is left off the record (never an `undefined` key).
+ * The SDK `tool()`'s arguments and inference, but the result is a plain
+ * `RuntimeTool`; `toClaudeMcpServer` converts. An extra left out is left off,
+ * never an `undefined` key.
  */
 export function defineTool<Shape extends RuntimeToolShape>(
   name: string,

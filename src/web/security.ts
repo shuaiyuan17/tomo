@@ -34,12 +34,9 @@ export function checkRequest(req: IncomingMessage, port: number, api: boolean, e
 }
 
 /**
- * A top-level GET of the page itself. It only fetches the static app shell:
- * every API call it then makes is same-origin and checked on its own, the
- * shell carries no data, and `frame-ancestors 'none'` stops framing. Phone
- * browsers re-issue a discarded tab's original navigation, still labelled
- * cross-site when the page was first opened from another app (a link in
- * Messages), so refusing it shows a bare error page until a manual reload.
+ * The static shell carries no data and every API call is checked on its own.
+ * Phones re-issue a discarded tab's navigation still labelled cross-site (first
+ * opened from Messages), and refusing it shows a bare error page.
  */
 function isTopLevelNavigation(req: IncomingMessage): boolean {
   return (req.method === "GET" || req.method === "HEAD")

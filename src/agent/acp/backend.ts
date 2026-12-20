@@ -1,34 +1,14 @@
 /**
- * A task whose turns run in another vendor's agent CLI (Codex through
- * codex-acp, or Google's Antigravity), driven over the Agent Client Protocol: Tomo starts
- * the unmodified CLI, which signs in and talks to its vendor itself. One
- * turn is one `session/prompt`. The task's `task_*` tools reach it as a
- * stdio MCP server (`tomo task-bridge`) whose calls run here, in this
- * process, against the same SubsessionService a local task uses.
- *
- * The CLI is outside every hook Tomo has on a Claude session, so the fence
- * is the CLI's own sandbox, and two things keep it up (both found by trying
- * the real agents, not assumed):
- *
- * - **Enforced session options.** Codex's default mode ("auto review") lets
- *   its own reviewer approve a step outside the sandbox without asking the
- *   client, and a resumed session falls back to that default. So the
- *   agent's `sessionOptions` (Codex: mode workspace-write) are set after
- *   every session/new and session/resume and checked against what it
- *   reports; a turn never goes out on a session where one did not take.
- * - **Fenced permissions.** Approving a permission request lets the step run
- *   outside the sandbox. The only request allowed is a call to one of the
- *   task's own tools on its own bridge (a server name fresh per open, an MCP
- *   call's exact shape, a known kind; see decidePermission); every other one
- *   is refused, and the refusal is filed as an update the owner can see.
- *
- * Antigravity needs more than that, and is always read-only: see
- * antigravity.ts (a directory of its own per task, and a command run in the
- * sandbox at every start before anything of the task is sent).
- *
- * `session/cancel` ends a turn but does not stop a shell command the agent
- * started: an interrupt, a stop and a shutdown all kill the agent's whole
- * process group (an interrupted task's next turn resumes its session).
+ * A task whose turns run in another vendor's agent CLI (Codex via codex-acp,
+ * Antigravity) over the Agent Client Protocol; one turn is one
+ * `session/prompt`. Its `task_*` tools come back over `tomo task-bridge` and
+ * run here against the same SubsessionService. Outside every Claude hook, the
+ * fence is the CLI's own sandbox, kept up by: session options set and checked
+ * after every session/new and resume (Codex's default mode lets its reviewer
+ * leave the sandbox, and a resume falls back to it); and permission requests
+ * refused except one call to the task's own bridge tools (decidePermission),
+ * each refusal filed as an update. Antigravity: antigravity.ts.
+ * `session/cancel` leaves shell commands running, so a stop kills the process group.
  */
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { scratchIdentity } from "./scratch.js";

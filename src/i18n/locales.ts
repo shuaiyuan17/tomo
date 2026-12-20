@@ -1,11 +1,4 @@
-/**
- * The locales Tomo ships copy for, and how a requested language is matched
- * to one. Pure (no Node or DOM APIs beyond `Intl`) so the web UI imports the
- * same resolution the daemon uses.
- *
- * English is the source catalog: every key exists in `en` first, other
- * locales translate it, and anything missing falls back to English.
- */
+/** Pure (only `Intl`), so the web uses the same resolution. Missing keys fall back to English. */
 export const LOCALES = ["en", "zh-Hans"] as const;
 export type Locale = typeof LOCALES[number];
 export const DEFAULT_LOCALE: Locale = "en";
@@ -14,12 +7,7 @@ export function isLocale(value: unknown): value is Locale {
   return typeof value === "string" && (LOCALES as readonly string[]).includes(value);
 }
 
-/**
- * The shipped locale a BCP 47 tag asks for, or null when none fits.
- * `Intl.Locale#maximize` supplies the likely script, so `zh`, `zh-CN` and
- * `zh-SG` are Simplified Chinese while `zh-TW` / `zh-HK` (Traditional) are
- * not matched rather than shown a script their reader did not ask for.
- */
+/** `maximize` supplies the script: `zh-CN` matches Simplified, `zh-TW` matches nothing rather than the wrong script. */
 export function matchLocale(tag: string | null | undefined): Locale | null {
   if (!tag) return null;
   let locale: Intl.Locale;

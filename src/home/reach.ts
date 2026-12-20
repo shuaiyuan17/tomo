@@ -7,19 +7,10 @@ import type { HomeMover, HomeScene } from "./scene.js";
 import { MAX_WAITING_DRAWN, waitingPosition } from "./waiting.js";
 
 /**
- * Which places each character can walk between, for home_check's warnings
- * and the floor plan. A character can be at its default spot, at any spot
- * its rules name, at any of its wander spots, and a visitor at any seat or
- * any place in the queue at the overflow spot (where the page stands it:
- * waiting.ts). It may have to walk from any of these to any other, so every
- * ordered pair is checked, at the character's own size (walkerOf: the pet
- * NAV_PET, everyone else NAV_WALKER, with the radius and height its `walk`
- * gives), as the page does (web/src/home/three/stage.ts). Where it cannot, the page
- * fades it out and back in; this says why, naming what is in the way.
- *
- * Whether a place can be reached needs only the grid's regions and the
- * landings (as findRoute decides it before its search), so the check never
- * searches a path; the floor plan does, for the lengths it prints.
+ * Which of a character's places (its spot, rule spots, wander spots; for
+ * visitors, seats and the queue) it can walk between, every ordered pair, at
+ * its own size, as the page does. Where it cannot, the page fades it; this
+ * says why. Only regions and landings are needed, so no path is searched.
  */
 
 /** Who walks: Tomo, the visitors, the pet, or one of `characters.others` (`others.<name>`, its place under characters). */
@@ -47,12 +38,7 @@ function moverOf(scene: HomeScene | undefined, who: Mover): HomeMover | undefine
 }
 
 const sized = new Map<string, WalkerSize>();
-/**
- * A character's size for finding its way: the preset for its sort (the pet
- * NAV_PET, everyone else NAV_WALKER), with the footprint radius and height
- * its `walk` gives. The same size is the same object (grids are kept per
- * size).
- */
+/** The same size is the same object: grids are kept per size. */
 export function walkerOf(who: Mover, scene?: HomeScene): WalkerSize {
   const preset = who === "pet" ? NAV_PET : NAV_WALKER;
   const walk = moverOf(scene, who)?.walk;
@@ -152,11 +138,9 @@ export interface Unreachable {
   /** How far the nearest floor the character can stand on is from the place it cannot reach (or leave). */
   nearest: number;
   /**
-   * `outside`: the place is outside the room.
-   * `hop`: there is floor within a hop, but the hop crosses `blockers`.
-   * `far`: no such floor within NAV_MAX_HOP; `blockers` is the nearest thing in the way.
-   * `crowded`: a floor place too close to `blockers` (none: the wall) for a walker this size.
-   * `walled`: a floor place whose floor is cut off; `blockers` is the nearest thing in the way.
+   * `outside` the room; `hop` crosses `blockers`; `far`: no floor within
+   * NAV_MAX_HOP; `crowded`: too close to `blockers` (none: the wall);
+   * `walled`: its floor is cut off.
    */
   why: "outside" | "hop" | "far" | "crowded" | "walled";
   blockers: Hurdle[];

@@ -8,13 +8,10 @@ import { textResult } from "./define-tool.js";
 import type { AskOwner } from "./subsession-tools.js";
 
 /**
- * Who a session's tomo-internal tools act for, built once per session and
- * handed to each tool group's builder.
- *
- * The key alone is not the caller's scope: a summoned group's turn runs on
- * the owner's dm: key, so the methods here are resolved per tool call through
- * the agent's turn audience registry. The plain fields are decided when the
- * session's tool list is built.
+ * Who a session's tomo-internal tools act for. The key alone is not the
+ * scope: a summoned group's turn runs on the owner's dm: key, so the methods
+ * resolve per call through the turn audience registry; the plain fields are
+ * fixed when the tool list is built.
  */
 export interface CallerScope {
   agent: Agent;
@@ -22,43 +19,21 @@ export interface CallerScope {
   key: string;
   /** The owner's own DM session: the only one that gets Tomo's home. */
   ownerSession: boolean;
-  /**
-   * A `groupFullAccess` group's own session (permissions/group-policy.ts): it
-   * gets the owner's tools, which its turns use while `fullAccessTurn` holds.
-   * Decided once, like `ownerSession`: the config is read at start.
-   */
+  /** A `groupFullAccess` group's own session: it gets the owner's tools, used while `fullAccessTurn` holds. */
   fullAccessSession: boolean;
-  /**
-   * A group's own session with `subsessions` on in its policy (permissions/group-policy.ts):
-   * the sub-session tools, scoped to the group. Listed from the session's start;
-   * whether a call may use them is read on the call (`Agent.groupTaskScope`).
-   */
+  /** A group's own session with `subsessions` on: listed from the start, each call checked (`Agent.groupTaskScope`). */
   taskGroupSession: boolean;
   /** The turn in flight belongs to a `groupFullAccess` group (Agent.fullAccessGroup): nothing is barred, and it counts as the owner's own below. */
   fullAccessTurn: () => boolean;
-  /**
-   * Is the turn in flight this session's own? Resolved per tool call: the
-   * server is built once per live session, but a dm: session's audience
-   * changes turn to turn while a group is summoned into it. False for a
-   * summoned-group turn (unless the group is in `groupFullAccess`) and for a
-   * mixed batch.
-   */
+  /** Per call. False for a summoned group's turn (unless `groupFullAccess`) and a mixed batch. */
   isOwnAudience: () => boolean;
   /** The key the schedule and todo tools work under: the turn's scope, or this session's own for a full-access turn. */
   scheduleScope: () => string;
   /** The private-memory bar on the turn in flight (`privateMemoryBarFor`), null when none. */
   barFor: () => PrivateMemoryBar | null;
-  /**
-   * The one group a barred turn belongs to (as for request_permission), or
-   * undefined: a batch spanning several chats.
-   */
+  /** Undefined for a batch spanning several chats. */
   groupOf: (bar: PrivateMemoryBar) => string | undefined;
-  /**
-   * A call a group turn may not make by itself, put to the owner (in full
-   * only privately, PermissionBroker.requestAction). Judged by the group the
-   * turn belongs to, also when it runs on the owner's dm: session. Undefined
-   * when no single group can be asked: the caller's own refusal stands.
-   */
+  /** Judged by the turn's group, also on the owner's session; undefined when no single group can be asked. */
   askOwner: AskOwner;
 }
 

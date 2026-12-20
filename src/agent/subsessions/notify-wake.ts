@@ -7,19 +7,10 @@ import { messageNoteNameOf } from "./notes.js";
 import type { SubsessionServiceDeps } from "./service-types.js";
 
 /**
- * How often a task's unprompted messages (task_reply with nothing from the
- * owner to answer) may wake the main session. The first one in a window wakes
- * it at once; the ones after it within the window are handed over the same
- * way but wake nothing: they ride in with whatever turn the main session runs
- * next, and if none has read them by the end of the window, one wake brings
- * them all. Answers to the owner and questions (task_ask) are never held, nor
- * is a report. Without the limit, a task that sends a run of progress
- * messages costs the main session a turn for each.
- *
- * In memory on purpose: a restart starts every window over, and the start's
- * own wake for unread notes reads what was held. A restart is rare and wakes
- * the main session anyway; one extra wake after it costs less than another
- * persisted field.
+ * How often a task's unprompted messages may wake the main session: the
+ * first in a window wakes it, later ones ride the next turn, and one wake at
+ * the window's end brings any unread. Answers, questions and reports are never
+ * held. In memory: a restart resets windows, and its own wake reads what was held.
  */
 export const NOTIFY_WAKE_WINDOW_MS = 15 * 60_000;
 

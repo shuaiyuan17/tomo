@@ -1,28 +1,12 @@
-// The memory loop as the web's Memory page may see it (docs/web-ui.md,
-// Memory; docs/permissions-and-privacy.md): which lines of a public file were
-// changed lately and by what kind of turn, which findings of the nightly check
-// point at a public file (lens, verdict, status, time, which lines), and
-// counts over public files. The only way src/web reaches memory_writes,
-// memory_checks and memory_runs (tests/memory-ledger-privacy.test.ts).
+// The memory loop as the web's Memory page may see it: recent changes'
+// lines and origin kind, findings on public files, counts. The only way
+// src/web reaches memory_writes, memory_checks and memory_runs
+// (tests/memory-ledger-privacy.test.ts).
 //
-// What never leaves this module: any text the tables hold (a write's removed
-// or added lines, a finding's lines, reason, evidence and resolution), the
-// group or task an origin names, and anything about a path under private/
-// (not listed, not counted). A path is followed through later moves (the
-// ledger's to_path), so a file moved into private/ is private here too, and
-// the caller can drop paths no longer on disk. On the core (MEMORY.md) a
-// finding quoting a line that links into private/ (a line the page withholds)
-// is left out, and so is one whose quoted lines retention dropped. The text a
-// write added and the lines a finding quotes are read only to find their line
-// numbers in content the web already returns (each line compared without
-// trailing space, and only a line found exactly once counts).
-//
-// The database is opened read-only, once per request, with a short busy
-// timeout, and reads at most a bounded number of rows; a write's text is read
-// only for the one file a request opens. A database without these tables (an
-// older one, or none yet) has no marks. A path names a file on disk through
-// the caller's `OnDisk` (exact, or the one spelling a case-ignoring disk has),
-// so two files differing only in case keep their own marks.
+// Never leaves this module: any text the tables hold, the group or task an
+// origin names, anything about a path under private/ (followed through later
+// moves). Text is read only to find line numbers in content the web already
+// returns (a line found exactly once). Read-only, bounded reads.
 import { existsSync } from "node:fs";
 import { openTomoDb, type TomoDb } from "../db/index.js";
 import { foldPath } from "../agent/permission-paths.js";
@@ -67,12 +51,7 @@ export interface PublicLoopSummary {
   /** Public files changed since local midnight, and public files changed outside the memory tools in the last 7 days. */
   changedToday: number; outside: number;
 }
-/**
- * The file on disk now that a path (as the ledger spells it, resolved through
- * moves) names: itself, or on a disk that ignores case the one spelling it
- * there; undefined when there is none (deleted, moved away). Absent: paths are
- * taken as they are.
- */
+/** Itself, or the one spelling a case-ignoring disk has; undefined when gone. Absent: paths taken as they are. */
 export type OnDisk = (path: string) => string | undefined;
 
 export function originKind(origin: string): PublicWriteOrigin {
@@ -153,11 +132,7 @@ export class PublicMemoryMarks {
       moves.set(key, list);
     }
     const after = (a: { at: number; id: number }, b: { at: number; id: number }) => a.at > b.at || (a.at === b.at && a.id > b.id);
-    /**
-     * Where a file named `path` just after row (at, id) is now. Undefined (never shown): private, gone, a chain too
-     * long to trust, older than the moves read, or a later move of a name differing only in case (another file on a
-     * disk that tells case apart, or this one on a disk that does not: either way it cannot be told, so nothing is shown).
-     */
+    /** Undefined (never shown) whenever it cannot be told: private, gone, too long a chain, older than the moves read, a case-only move. */
     const resolve = (path: string, at: number, id: number): string | undefined => {
       // At the oldest move read or before it, a move not read could apply (even one in that same millisecond).
       if (at <= knownSince) return undefined;
@@ -211,11 +186,7 @@ export class PublicMemoryMarks {
     return { writes, checks, ...(lastRunAt !== undefined ? { lastRunAt } : {}) };
   }
 
-  /**
-   * One public file's marks against `content`, the text the web returns for
-   * it. Each line takes the newest change that added it; a finding's lines
-   * are numbered when found. Undefined: no loop data, or a private path.
-   */
+  /** Each line takes the newest change that added it. Undefined: no loop data, or a private path. */
   file(path: string, content: string, onDisk?: OnDisk): PublicFileMarks | undefined {
     if (isPrivateMemoryPath(path)) return undefined;
     return this.read((db, tables) => {
@@ -307,11 +278,7 @@ function loopOf(data: Snapshot, now: Date): PublicLoopSummary {
   return out;
 }
 
-/**
- * An {@link OnDisk} over the files a scan listed: a path is itself when listed;
- * else, on a disk that ignores case (and a complete scan: the caller says),
- * the one listed file that differs from it only in case; else none.
- */
+/** Case-insensitive matching only on a disk that ignores case and a complete scan (the caller says). */
 export function onDiskOf(paths: readonly string[], ignoresCase: boolean): OnDisk {
   const exact = new Set(paths);
   if (!ignoresCase) return (path) => (exact.has(path) ? path : undefined);

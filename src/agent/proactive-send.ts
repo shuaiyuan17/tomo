@@ -23,11 +23,10 @@ import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 export type SendResult = { ok: true; note?: string; reacted?: ReactedMessage } | { ok: false; error: string };
 
 /**
- * The message a reaction went on, as its session's transcript recorded it (appendInboundUser): the
- * session key, the channel, the provider's timestamp (the record's `timestamp`, the same number) and
- * its recorded words, whitespace squeezed, cut at REACTED_TEXT_LIMIT code points (a group line with its
- * sender in front, as the record has it). A client finds the one record with that channel and time whose
- * squeezed content is that text (cut: starts with it) and shows the reaction there.
+ * The message a reaction went on, as its transcript recorded it: session,
+ * channel, the provider timestamp (the record's `timestamp`) and its words
+ * squeezed and cut at REACTED_TEXT_LIMIT, so a client can find the record
+ * (same channel and time, content starting with that text).
  */
 export interface ReactedMessage { session: string; channel: string; at: number; text: string; /** The chat it came in from. */ chatId: string }
 /** Inbound messages remembered for ReactedMessage, the most recent first to go last. */
@@ -52,11 +51,10 @@ export interface SessionCatalog {
 export interface ProactiveSendDeps {
   getChannel(name: string): Channel | undefined;
   isPermissionPrompt?(channel: string, chatId: string, id: string): boolean;
-  /** Is `memory/private/` closed to the turn in flight on this (caller)
-   *  session right now? `Agent.isPrivateMemoryBarred`: the same answer the
-   *  PreToolUse guard and the reply pipeline use. */
+  /** Is `memory/private/` closed to the turn in flight on this caller session?
+   *  (SessionAccess.isPrivateMemoryBarred, as the guard and reply pipeline use.) */
   isPrivateMemoryBarred(sessionKey: string): boolean;
-  /** On a barred turn, must this attachment be dropped? (Agent.isAttachmentBarred.) */
+  /** On a barred turn, must this attachment be dropped? (SessionAccess.isAttachmentBarred.) */
   isAttachmentBarred(sessionKey: string, path: string): boolean;
   getSummonedIdentity(channelName: string, chatId: string): string | undefined;
   /** Router.dmReplyTarget: persisted target, else the owner's configured handle. */
@@ -80,12 +78,10 @@ export interface ProactiveSendDeps {
   listActiveEntries(): SessionEntry[];
   queuePendingNote(sessionKey: string, note: string): void;
   /** Queue a delegate request as a system turn on the target session
-   *  (Agent.handleCronMessage: per-session queue, never rejects).
-   *  `deliveryTarget` pins the turn's delivery to a specific channel/chat
-   *  instead of the session's reply-target resolution. `audiences` is the
-   *  caller's audience (see agent/audience.ts `originAudienceFor`), registered
-   *  for the delegated turn so its session-scoped tools are judged against
-   *  where the request came from, not the session it landed on. */
+   *  (BackgroundTurns.handleCronMessage: per-session queue, never rejects).
+   *  `deliveryTarget` pins its delivery; `audiences`, the caller's
+   *  (`originAudienceFor`), judges its session-scoped tools by where the
+   *  request came from. */
   runDelegateTurn(
     systemMsg: string,
     sessionKey: string,
@@ -95,11 +91,9 @@ export interface ProactiveSendDeps {
 }
 
 /**
- * Proactive messaging into other sessions: direct sends, delegate requests,
- * group renames, reactions, and edit/unsend of own messages. Backs the
- * tomo-internal MCP tools (send_message, list_sessions, rename_group_chat,
- * react_to_message, edit_message, unsend_message) via the Agent's public
- * delegate methods.
+ * Proactive messaging into other sessions: direct sends, delegates, group
+ * renames, reactions, edit and unsend of own messages, for the tomo-internal
+ * tools of those names.
  */
 export class ProactiveSendService {
   private latestInboundMessages = new Map<string, { channelName: string; chatId: string; messageId: string }>();
@@ -115,12 +109,8 @@ export class ProactiveSendService {
    */
   async sendToSession(target: string, rawText: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string }): Promise<SendResult> {
     const text = rawText;
-    // A text that is NO_REPLY and nothing else is the model choosing silence,
-    // as on a reply block (TurnRunner's `silentMatcher`): nothing is sent,
-    // recorded, noted or rung. Otherwise a sub-session or job writing a lone
-    // NO_REPLY to the owner would have it shown verbatim. Only the whole text:
-    // one that merely mentions NO_REPLY, or ends with it after real words, is
-    // sent as written.
+    // A text that is NO_REPLY and nothing else is the model choosing silence:
+    // nothing is sent, recorded, noted or rung. A mention of it is sent as written.
     if (isSilentReply(text)) {
       log.info({ target, callerSessionKey }, "Direct send skipped: the text is NO_REPLY");
       return { ok: true, note: "Note: the message was NO_REPLY, so nothing was sent and nothing was recorded." };
@@ -137,14 +127,10 @@ export class ProactiveSendService {
     }
     let channel: Channel = chatChannel;
 
-    // The outlet guard, same as for a reply block (inbound-markers.ts): a line
-    // that starts with one of Tomo's own inbound marker shapes is the model
-    // writing a "message" nobody sent. Same policy, mark and don't truncate:
-    // the advisory is prepended to the copy that goes on the wire only. The
-    // transcript and the pending note below record the model's words
-    // verbatim, and the tool result says what happened so the caller learns.
-    // Counted at detection with the target session as attribution: that is
-    // the conversation the fabricated line would have misled.
+    // The outlet guard, as for a reply block (inbound-markers.ts): a line in
+    // the shape of an inbound marker gets the advisory on the wire copy only;
+    // transcript and note keep the model's words. Counted against the target
+    // session, the one it would have misled.
     const fabricated = detectFabricatedMarkers(text);
     recordFabricatedMarkers(sessionKey, fabricated);
     const guard = (wire: string): string => (fabricated.length > 0 ? markFabricatedText(wire) : wire);
@@ -152,14 +138,9 @@ export class ProactiveSendService {
       ? `Note: the text contained ${fabricated.length === 1 ? "a line" : `${fabricated.length} lines`} that look like a fabricated inbound marker (${[...new Set(fabricated.map((m) => m.shape))].join(", ")}); it was delivered whole, with a harness advisory prepended so the reader does not take the quoted "message" as real.`
       : undefined;
 
-    // Expressive-send effect: a delivery property of the send. The failure
-    // model matches the channel layer's (degraded bridge, send.rich refusal):
-    // the text always delivers, the effect silently vanishes, and the tool
-    // result note says so. A send must not die on a typo'd effect name
-    // ("laser" for "lasers"): an error is only right when the caller can
-    // retry, and once this returns any retry is a duplicate message. Only
-    // iMessage can render effects; on any other channel the field is dropped
-    // before the send, so nothing leaks into visible text.
+    // Expressive-send effect: the text always delivers, an unknown effect
+    // silently vanishes (noted in the result), since once this returns any
+    // retry is a duplicate. Dropped before the send on channels other than iMessage.
     let effect: string | undefined;
     let effectNote: string | undefined;
     /** Set when a photo/sticker failed after the text had already gone out. */
@@ -219,20 +200,13 @@ export class ProactiveSendService {
       try { this.deps.mirrorMedia(sessionKey, mediaRef, path); mirrored = true; } catch { /* best effort */ }
     };
 
-    // Private attachments follow the caller's audience. The PreToolUse guard
-    // stops a barred turn's send_message; this is the same rule at the outlet,
-    // so it holds whatever route reached it. Judged by the turn that is
-    // asking, not by the target: the owner in their own DM may explicitly
-    // share a private file into a group, while a group turn or a summoned
-    // turn may not. A caller that cannot be identified is refused when the
-    // target is a group (fail closed). The turns live on the caller's session
-    // decide, without a subagent's id: a summoned group's subagent never gets
-    // here once its turn is over (the subagent gate and `ownToolRefusal`
-    // refuse Tomo's own tools first), and the SDK-started turn that reads a
-    // background task's report is the owner's by design
-    // (docs/permissions-and-privacy.md). Checked before anything is sent, so
-    // nothing is half-delivered. Sticker values count: on iMessage they are
-    // file paths.
+    // Private attachments follow the asking turn's audience (the outlet half of
+    // the PreToolUse guard): the owner in their DM may share a private file
+    // into a group, a group or summoned turn may not, and an unknown caller is
+    // refused toward a group. Judged by the caller session's live turns: a
+    // summoned group's subagent cannot reach here after its turn, and an
+    // SDK-started report turn is the owner's by design. Checked before any send;
+    // sticker values count (file paths on iMessage).
     const callerBarred = callerSessionKey === undefined
       ? isGroupSessionKey(sessionKey)
       : this.deps.isPrivateMemoryBarred(callerSessionKey);
@@ -254,12 +228,10 @@ export class ProactiveSendService {
       // Send text first (matches assistant response ordering). The effect
       // rides the text send: it modifies delivery of text, not attachments.
       let textDelivered = false;
-      // Text and pictures as one grouped message where the channel can (imsg
-      // send.multipart), as a reply block does. Not with a reply target or an
-      // effect (a grouped send carries neither), nor when the outlet guard
-      // fired (its advisory goes on the text send). A refusal that proves
-      // nothing went out sends the pieces separately below; any other failure
-      // may have delivered, so nothing of the group is sent again.
+      // Text and pictures as one grouped message where the channel can, not
+      // with a reply target, an effect or the outlet advisory. A refusal that
+      // proves nothing went out sends the pieces separately; any other failure
+      // may have delivered, so nothing is sent again.
       const group = cleanText && !replyToId && !effect && fabricated.length === 0
         && channel.sendGroup && channel.canSendGroup?.(replyTarget.chatId)
         ? groupParts(text, (p) => existsSync(p))
@@ -291,18 +263,10 @@ export class ProactiveSendService {
       } else if (effect) {
         effectNote = `Note: effect "${effect}" was ignored — an effect needs message text to ride on, and this send had only attachments.`;
       }
-      // An attachment that fails must not unsend the text. The text send
-      // above cannot be taken back, so letting a photo or sticker failure
-      // propagate would skip the transcript append and return a tool error
-      // that the model reads as "send it again": the reader gets the text
-      // twice and the picture never. Each attachment is attempted on its own
-      // and its failure recorded, so one bad path does not cancel the ones
-      // behind it; the result is a partial success with the names in it.
-      //
-      // The outcome is kept per piece, in model order, for the same reason
-      // delivery-pipeline.ts keeps `DeliverySegment` for a block: the
-      // transcript below has to record exactly what the reader is known to
-      // have received, and "the photo failed" is not "the caption failed".
+      // An attachment that fails must not unsend the text: an error would read
+      // as "send it again" and the reader would get the text twice. Each
+      // attachment is tried on its own and kept per piece, in order, so the
+      // transcript records exactly what is known to have arrived.
       const attachments: Array<{ label: string; segment: DeliverySegment }> = [];
       const missing = new Set(mediaPaths.filter((p) => !existsSync(p)));
       for (const [index, path] of mediaPaths.entries()) {
@@ -336,12 +300,8 @@ export class ProactiveSendService {
       }
       const failed = attachments.filter((a) => !a.segment.delivered).map((a) => a.label);
       if (failed.length > 0) {
-        // Nothing got through: a failure, not a partial success. With no
-        // text and every attachment refused, `ok: true` would print
-        // "OK (direct)", write the text into the target's transcript as
-        // though it had been said, and queue a pending note announcing a
-        // message. The caller can and should retry, so stop here, before
-        // any of the persistence below.
+        // Nothing got through: a failure the caller should retry, before any
+        // of the persistence below would claim a message was said.
         if (!textDelivered && !attachments.some((a) => a.segment.delivered)) {
           log.warn({ sessionKey, channel: replyTarget.channelName, failed: failed.length }, "Direct send delivered nothing");
           return {
@@ -365,13 +325,10 @@ export class ProactiveSendService {
         .catch(logDirectSendFailure);
     }
 
-    // What the transcript records, and what the pending note describes. On a
-    // clean send both are the model's text verbatim, tags and all. On a
-    // partial one they diverge: the transcript keeps every piece and marks
-    // the ones not known to have shipped with the same `DELIVERY_FAILED_MARKER`
-    // `failedDeliveryEntry` uses, so recall does not read a photo that never
-    // arrived back as something the reader saw. The note, the target
-    // session's own account of the event, names only what did land.
+    // What the transcript records and the pending note describes: the model's
+    // text verbatim on a clean send. On a partial one the transcript marks
+    // pieces not known to have shipped (`DELIVERY_FAILED_MARKER`) and the note
+    // names only what landed.
     const transcriptText = segments
       ? segments.map((s) => (s.delivered ? s.text : `${DELIVERY_FAILED_MARKER}${s.text}`)).join("\n")
       : text;
@@ -421,21 +378,12 @@ export class ProactiveSendService {
   }
 
   /**
-   * Delegate mode: queue a system request for the target session's Claude to
-   * compose and send a message in its own voice and context. Fire-and-forget:
-   * the tool result returns as soon as the request is dispatched, not when
-   * the recipient's Claude finishes.
-   *
-   * `callerAudiences` is the audience of the turn asking for the delegate,
-   * already resolved by the Agent (`originAudienceFor`). It rides along so the
-   * delegated turn is registered under the target session key with the
-   * caller's audience: a delegate requested while a summoned group is steering
-   * the owner's dm: session stays group-scoped after it lands, instead of
-   * picking up the target session's own (owner) scope. Undefined only for
-   * callers with no session at all: the CLI and tests.
-   *
-   * Delegate-to-self is not blocked: the request queues behind the current
-   * turn, so one extra turn fires and nothing loops.
+   * Delegate mode: queue a request for the target session to compose and send
+   * a message in its own voice; returns once dispatched. `callerAudiences`
+   * (`originAudienceFor`) registers the delegated turn under the caller's
+   * audience, so a summoned group's delegate stays group-scoped; undefined only
+   * for callers with no session (CLI, tests). Delegate-to-self is allowed: it
+   * queues one extra turn and cannot loop.
    */
   async delegateToSession(target: string, request: string, callerAudiences?: string[]): Promise<SendResult> {
     const resolved = this.resolveSendTarget(target);
@@ -758,7 +706,7 @@ export class ProactiveSendService {
     return { owner, identities, groups };
   }
 
-  /** `recorded`: its transcript line's words (Agent formatGroupText); absent, the message's own text. */
+  /** `recorded`: its transcript line's words (InboundTurns.formatGroupText); absent, the message's own text. */
   recordLatestInboundMessage(sessionKey: string, channel: Channel, message: IncomingMessage, recorded = message.text): void {
     // Incoming channels are expected to provide provider message ids; keep the
     // guard defensive so synthetic/test messages cannot poison reaction state.

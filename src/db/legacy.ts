@@ -5,14 +5,7 @@ import { writeFileAtomicSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { fileTimestamp } from "../sessions/transcript-names.js";
 import type { TomoDb } from "./index.js";
 
-/**
- * What the stores that moved from a JSON file into the database share for
- * the one-time import of that file and the rollback export back to it: the
- * `meta` rows that record where an import or an export stands, the digest a
- * file is recognised by, the copy of an imported file kept aside, and the
- * placeholder left at its path. The import and export rules themselves stay
- * with each store (they differ: see src/cron/store.ts, src/sessions/pending-notes-store.ts).
- */
+/** Shared plumbing for stores moved from JSON into the database; each store keeps its own import and export rules. */
 
 export function metaValue(db: TomoDb, key: string): string | undefined {
   return db.get<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)?.value;
@@ -32,12 +25,7 @@ export function digestOf(raw: Buffer | string): string {
   return createHash("sha256").update(raw).digest("hex");
 }
 
-/**
- * Copy an imported file's content to `<path>.migrated-<ts>` (fsynced), unless
- * a copy with the same content is already there (a start that imported it and
- * stopped before replacing it). Returns the copy's path. The original is left
- * as it is.
- */
+/** Unless the same content is already aside; the original is left as it is. */
 export function keepAside(path: string, raw: string): string {
   const dir = dirname(path);
   const prefix = `${basename(path)}.migrated-`;
@@ -57,12 +45,7 @@ export function keepAside(path: string, raw: string): string {
   throw new Error("no free name to copy it to");
 }
 
-/**
- * Replace the file at `path` with `body` (fsynced, atomically: the path is
- * never empty in between). A placeholder is valid JSON an older Tomo refuses
- * as its store, so it stops instead of reading a missing file as a fresh
- * install; `movedToDatabase` is how this version recognises one.
- */
+/** Atomic, never empty. An older Tomo refuses the placeholder instead of seeing a fresh install. */
 export function writePlaceholder(path: string, body: { movedToDatabase: string } & Record<string, string>): void {
   mkdirSync(dirname(path), { recursive: true });
   writeJsonAtomicSync(path, body, { fsync: true });

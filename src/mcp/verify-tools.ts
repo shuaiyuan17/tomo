@@ -11,35 +11,19 @@ import { REPORT_CHECKS_TOOL } from "../memory/verify-prompt.js";
 import { REPORT_RECHECKS_TOOL, type RecheckReport } from "../memory/recheck.js";
 
 /**
- * The nightly memory check's tools (memory/verify.ts): the WHOLE set its
- * session gets, served by an in-process MCP server of its own. Read-only by
- * construction: the memory tools' reading half (buildMemoryTools `readOnly`),
- * recall over the owner's DM, and `report_checks`, which only fills the
- * session's in-memory report. Nothing here writes a file, runs a command or
- * reaches the network (tests/memory-verify.test.ts asserts the names).
+ * The whole set the nightly check's session gets: memory reads, recall over
+ * the owner's DM, and `report_checks` (in-memory only). Nothing writes, runs
+ * or reaches the network (tests/memory-verify.test.ts asserts the names).
  */
 export const VERIFY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, "recall_conversation", REPORT_CHECKS_TOOL] as const;
 
-/**
- * The rotating re-check's tools (memory/recheck.ts): the same reading half
- * and recall, and `report_rechecks` in place of `report_checks`. Closed the
- * same way (tests/memory-recheck.test.ts asserts the names).
- */
+/** Closed the same way (tests/memory-recheck.test.ts). */
 export const RECHECK_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, "recall_conversation", REPORT_RECHECKS_TOOL] as const;
 
-/**
- * The owner's private reach, reading only: private/ and the cores readable,
- * nothing writable (the store refuses a write on this access anyway, and no
- * write tool is built).
- */
+/** Private reach, nothing writable. */
 export const VERIFY_MEMORY_ACCESS: MemoryAccess = { privateBarred: false, canWrite: false, canWriteCore: false };
 
-/**
- * Recall bound to the owner's DM session, with the group chats a
- * `scope: "all"` search adds, as the owner's own turn has it. The daemon
- * binds it to its session store through the Agent; the CLI to a read-only
- * store.
- */
+/** The daemon binds it through the Agent, the CLI to a read-only store. */
 export interface VerifyRecallSource {
   search(opts: RecallSearchOpts): SessionMessage[];
   recall(opts: RecallScoredOpts): TranscriptRecall;

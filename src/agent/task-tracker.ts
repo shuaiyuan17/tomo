@@ -46,18 +46,11 @@ const describeTask = (value: string | undefined, taskType: string | undefined) =
   text(taskType === "local_bash" ? redactCommand((value ?? "").replace(/\s+/g, " ")) : value);
 
 /**
- * Merges the SDK's task streams into one per-session list.
- *
- * The background set comes from `background_tasks_changed`, a level with
- * replace semantics: a background task is live exactly while it is in the
- * latest payload, so a missed edge cannot leave a stale row. Foreground
- * subagents (a blocking Agent call) are not in that set; they are added on
- * `task_started` with `is_backgrounded: false` and dropped on their end report
- * or when the turn ends (a blocking call cannot outlive its turn). The edge
- * events only ever enrich a known task: progress, usage, the end status.
- *
- * Every method returns the new state when something visible changed, else
- * undefined, so the caller publishes only real changes.
+ * Merges the SDK's task streams into one per-session list. The background set
+ * is `background_tasks_changed`, a level with replace semantics. Foreground
+ * subagents are added on `task_started` and dropped at their end report or the
+ * turn's end. Edge events only enrich a known task. Methods return the new
+ * state only on a visible change.
  */
 export class TaskTracker {
   private tasks = new Map<string, WatchTask>();

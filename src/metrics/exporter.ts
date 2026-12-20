@@ -7,11 +7,7 @@ import type { CronJob } from "../cron/types.js";
 
 const DEFAULT_METRICS_PORT = 9464;
 
-/**
- * Binding beyond loopback would expose turn/cost/session telemetry to the
- * network with no auth; anything remote should scrape through a collector
- * running on this machine.
- */
+/** Unauthenticated telemetry: loopback only; scrape remotely through a local collector. */
 const METRICS_HOST = "127.0.0.1";
 
 export interface MetricsExporterOptions {
@@ -29,12 +25,7 @@ export interface MetricsExporterOptions {
   };
 }
 
-/**
- * Prometheus exporter for daemon observability. One more WatchBus subscriber
- * (next to the watch socket server): emit points stay the single source of
- * truth and this module never imports agent internals. Serves the standard
- * text exposition on http://127.0.0.1:<port>/metrics.
- */
+/** A WatchBus subscriber; never imports agent internals. */
 export class MetricsExporter {
   readonly registry: Registry;
   private readonly bus: WatchBus;
@@ -179,15 +170,8 @@ export class MetricsExporter {
       labelNames: ["level"],
       registers,
     });
-    // Outgoing blocks in which the model wrote a line shaped like one of the
-    // harness's inbound markers (src/agent/inbound-markers.ts): how often the
-    // guard fires.
-    //
-    // Labelled by shape only, never by session key: prom-client retains every
-    // label combination for the daemon's lifetime, and session keys are
-    // open-ended, so a `session` label would grow the series set without
-    // bound. `shape` is the closed FabricatedMarkerShape set. The warn log
-    // line and the `fabricated-marker` watch event carry the session.
+    // By shape only, never session: prom-client keeps every label set for
+    // the daemon's life, and session keys are unbounded.
     this.fabricatedMarkers = new Counter({
       name: "tomo_fabricated_markers_total",
       help: "Fabricated inbound markers detected in outgoing assistant text, by marker shape.",

@@ -23,11 +23,7 @@ export interface TaskOwnerRoutingDeps {
   dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean;
 }
 
-/**
- * The owner's messages to sub-sessions, on their way in: which task an owner
- * DM is for (`/s <id>`), the `/s` commands, and handing the message to the
- * task together with its inbox record. Holds no state of its own.
- */
+/** The owner's messages to sub-sessions on the way in: addressing (`/s <id>`), `/s` commands, delivery with the inbox record. Stateless. */
 export class TaskOwnerRouting {
   constructor(private readonly deps: TaskOwnerRoutingDeps) {}
 
@@ -38,11 +34,7 @@ export class TaskOwnerRouting {
     return this.deps.dispatchInbound(channel, message, resolution, inboxId);
   }
 
-  /**
-   * Is this owner DM addressed to a sub-session? `"consumed"`: a `/s`
-   * command, answered here. A message: the task's key and the message with
-   * the `/s <id>` prefix taken off.
-   */
+  /** Is this owner DM for a sub-session? `"consumed"`: a `/s` command answered here; else the task key and the message without `/s <id>`. */
   async routeOwnerToTask(channel: Channel, message: IncomingMessage): Promise<"consumed" | { taskKey: string; message: IncomingMessage } | undefined> {
     const service = this.subsessions;
     const scope = this.router.ownerSessionKey();
@@ -96,12 +88,7 @@ export class TaskOwnerRouting {
     await channel.send({ chatId, text }).catch((err) => log.warn({ err }, "Could not answer a /s command"));
   }
 
-  /**
-   * Hand the owner's message to its task. On success the inbox record is
-   * done (the task's table holds it now). A task that is gone or ended, or a
-   * table that cannot be read, sends the message on to the owner's own
-   * session instead, with a line saying where it was meant to go.
-   */
+  /** Hand the owner's message to its task (inbox record done); a gone or ended task or unreadable table sends it to the owner's session with a line saying so. */
   deliverToTask(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean {
     const id = taskIdFromSessionKey(resolution.sessionKey);
     const inbox = this.inbox;

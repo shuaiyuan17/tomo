@@ -46,7 +46,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 
 - `src/cli.ts`, `src/cli/`: commands; `cli/start.ts` wires the daemon.
 - `src/config.ts`: the config, built at import from `config.json` and the environment; `src/config/`: one module per section.
-- `src/agent.ts`: the `Agent`: builds and holds its collaborators, takes channels (`addChannel`), starts and stops, notifies the owner. `src/agent/`: the collaborators: ingress (`inbound-dispatcher.ts`), turn execution, delivery.
+- `src/agent.ts`: the `Agent`: takes channels (`addChannel`), starts and stops, notifies the owner, and is what the CLI, cron and the MCP tools call. `src/agent/agent-parts.ts`: the collaborators it is built from, in order. `src/agent/`: the collaborators: ingress (`inbound-dispatcher.ts`), turn execution, delivery.
 - `src/owner.ts`, `router.ts`, `people.ts`: who is who, admission, session keys, summons.
 - `src/channels/`: Telegram, iMessage (`imsg`), local web. `src/web/`: the supervised HTTP/SSE process. `web/`: the browser UI.
 - `src/sessions/`: registry, transcripts, pending notes, summons. `src/lcm/`: context management. `src/memory/`: the memory tools' store.

@@ -67,12 +67,7 @@ function push(out: Token[], text: string, kind?: TokenKind) {
   else out.push(kind ? { kind, text } : { text });
 }
 
-/**
- * A token that only counts when its end is there. `body` reads on from the
- * opener to where the token ends or breaks off; `end` must match at that
- * point (`keep`: and is part of the token). `then`: the kind it has instead
- * when that follows (and is included). All the patterns are sticky.
- */
+/** Counts only when `end` matches where `body` stops (`keep`: the end is part of it); `then`: its kind when that follows. Patterns are sticky. */
 interface Span { kind: TokenKind; body: RegExp; end: RegExp; keep: boolean; then?: { kind: TokenKind; match: RegExp } }
 
 const BLOCK_COMMENT: Span = { kind: "com", body: /[\s\S]*?(?=\*\/|$)/y, end: /\*\//y, keep: true };
@@ -94,19 +89,12 @@ const SPANS: Record<Exclude<Family, "diff">, Record<string, Span>> = {
   c: { "/*": BLOCK_COMMENT, "`": { kind: "str", body: /(?:\\.|[^`\\])*/y, end: /`/y, keep: true }, '"': DOUBLE, "'": SINGLE },
 };
 
-/** Where `pattern` (sticky) matches from `at` to, or -1. */
 function matchEnd(pattern: RegExp, code: string, at: number): number {
   pattern.lastIndex = at;
   return pattern.test(code) ? pattern.lastIndex : -1;
 }
 
-/**
- * The tokens of `code`: whole matches of `pattern`, and the spans whose
- * opener it captures as `open`. Linear: when a span has no end, every later
- * opener of its kind up to where it broke off has none either, so those are
- * skipped, not read again (a pattern that also held the end would read the
- * rest of the code once per unclosed opener).
- */
+/** Linear: when a span has no end, later openers of its kind up to where it broke off have none either and are skipped. */
 function scanCode(code: string, family: Exclude<Family, "diff">, pattern: RegExp, classify: (match: RegExpExecArray) => TokenKind | undefined): Token[] {
   const out: Token[] = [];
   const noEndBefore = new Map<Span, number>();

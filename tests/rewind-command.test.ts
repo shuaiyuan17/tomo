@@ -1,8 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+// Each shutdown step's label, and its deadline as a test sets it (real by default).
+const shutdownSteps = vi.hoisted(() => ({ labels: [] as string[], deadline: (_label: string, ms: number) => ms }));
+vi.mock("../src/agent/shutdown-step.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/agent/shutdown-step.js")>();
+  return {
+    ...real,
+    boundedShutdownStep: (label: string, ms: number, run: () => Promise<unknown>) => {
+      shutdownSteps.labels.push(label);
+      return real.boundedShutdownStep(label, shutdownSteps.deadline(label, ms), run);
+    },
+  };
+});
 const prepare = vi.hoisted(() => vi.fn());
 const discard = vi.hoisted(() => vi.fn());
 vi.mock("../src/agent/session-rewind.js", async (importOriginal) => ({ ...await importOriginal<typeof import("../src/agent/session-rewind.js")>(), prepareSessionRewind: prepare }));
@@ -289,10 +301,8 @@ describe("/rewind", () => {
     prepare.mockImplementationOnce(() => new Promise(() => {}));
     const holds = () => (agent as unknown as { liveSessionManager: { sessionHolds: Map<string, unknown> } }).liveSessionManager.sessionHolds;
     // The rewind step's 3 s deadline as 50 ms: what matters is that it is bounded, not its length.
-    type Step = (label: string, timeoutMs: number, run: () => Promise<unknown>) => Promise<void>;
-    const steps = agent as unknown as { boundedShutdownStep: Step };
-    const bounded = steps.boundedShutdownStep.bind(agent);
-    steps.boundedShutdownStep = (label, timeoutMs, run) => bounded(label, label === "rewind" ? 50 : timeoutMs, run);
+    shutdownSteps.deadline = (label, ms) => (label === "rewind" ? 50 : ms);
+    onTestFinished(() => { shutdownSteps.deadline = (_label, ms) => ms; });
     void command(channel);
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     expect(holds().size).toBe(1);

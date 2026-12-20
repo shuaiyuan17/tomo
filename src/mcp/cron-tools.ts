@@ -9,27 +9,12 @@ import type { CronJob, CronRunStatus } from "../cron/types.js";
 import { errorMessage } from "../error-text.js";
 
 /**
- * The schedule_* tools of the `tomo-internal` server, over `CronStore`.
- * Deferred (no `alwaysLoad`): most turns do not touch the cron store. The
- * `cron_jobs` table is shared with `tomo cron`, the scheduler and the web
- * process; `tomo cron` is the unrestricted audit surface, not built from
- * these tools.
- *
- * @param storePath  Override the database path (tests).
- * @param caller  The session these tools act on behalf of: a key, or a
- *   getter resolved at call time.
- *
- *   Every tool here is scoped by `canManageJob` (src/cron/scope.ts). The cron
- *   store is one table shared by every session, so unscoped, a group chat
- *   (where any participant can steer the model) could list the text of every
- *   reminder the owner scheduled from their DM, remove or re-enable them, or
- *   create a job that fires a crafted message into the owner's DM.
- *
- *   A getter, because a summoned group's messages run on the owner's `dm:`
- *   session, so a fixed key would hand the group the owner's DM scope. The
- *   getter returns the audience of the turn in flight (`Agent.scopedCallerKey`).
- *
- *   Left undefined, the tools are unscoped (tests and non-session callers).
+ * The schedule_* tools. Deferred: most turns never touch the cron store
+ * (`tomo cron` is the unrestricted audit surface). Every tool is scoped by
+ * `canManageJob`: the table is shared, and a group anyone can steer must not
+ * read, change or aim the owner's jobs. `caller` is a getter for the turn's
+ * audience (`Agent.scopedCallerKey`), since a summoned group runs on the
+ * owner's session; undefined is unscoped (tests).
  */
 export function buildCronTools(
   storePath?: string,
@@ -56,11 +41,7 @@ interface CronCaller {
   storePath: string | undefined;
   callerKey: () => string | undefined;
   manageable: (job: Pick<CronJob, "sessionKey">) => boolean;
-  /**
-   * May this caller aim a job at `session`? A group may only target itself,
-   * because anyone in it can steer the model. A DM, the owner's own, may
-   * schedule into another session ("remind the family group every Sunday").
-   */
+  /** A group targets only itself; the owner's DM may schedule into another session. */
   canTarget: (session: string) => boolean;
 }
 
@@ -133,12 +114,8 @@ function scheduleCreateTool({ storePath, callerKey, canTarget }: CronCaller): Ru
         // Deliberately does not confirm whether the target session exists.
         return textResult(`schedule_create failed: ${ELSEWHERE}`, true);
       }
-      // Validate the schedule on its own, not via `store.add`, whose failures
-      // are about the store. `parseCreatableSchedule` is shared with `tomo
-      // cron add`. A well-formed schedule with no future occurrence (a past
-      // date, a cron pattern that never comes round) is refused too: stored,
-      // it would be `enabled: true, nextRunAt: null`, reported as scheduled
-      // and never picked up by the scan.
+      // A schedule with no future occurrence would be stored as enabled with
+      // no next run: reported scheduled, never picked up.
       const parsed = parseCreatableSchedule(schedule);
       if (parsed.kind === "unparseable") {
         return textResult(`schedule_create failed: invalid schedule "${schedule}": ${parsed.detail}`, true);
@@ -195,10 +172,7 @@ function scheduleListTool({ storePath, manageable }: CronCaller): RuntimeTool {
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(visible.map(summarizeJob), null, 2) },
-          // A bare count: the text of the owner's reminders and which
-          // sessions exist are what is protected. Reported at all because
-          // "no tasks" and "no tasks you can see" differ, and the model would
-          // otherwise tell the user there are none.
+          // A bare count: otherwise the model would say there are none.
           ...(hidden > 0
             ? [{
               type: "text" as const,
@@ -245,10 +219,7 @@ function scheduleEnableTool({ storePath, manageable }: CronCaller): RuntimeTool 
         return textResult(`Job ${id} not found.`);
       }
       if (job === "unschedulable") {
-        // The dead-job shape `schedule_create` refuses, reached from the
-        // other side: a recurring schedule that ran out of occurrences since
-        // the job was created. (A one-shot whose time has passed is not this:
-        // enabling re-arms it for the next poll.)
+        // A recurring schedule that ran out since; a past one-shot re-arms instead.
         const existing = store.get(id);
         const why = existing ? unschedulableReason(existing.schedule, Date.now()) : "it has no future occurrence";
         return textResult(`schedule_enable failed: job ${id} cannot be enabled: ${why}, so it could never fire. `

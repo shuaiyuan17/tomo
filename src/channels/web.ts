@@ -71,11 +71,7 @@ export interface WebPermissionAccess {
   revoke(grantId: string): "revoked" | "unknown" | "unwritable";
 }
 
-/**
- * The owner's sub-sessions as the browser reaches them (Agent.webSubsessions):
- * the owner's own scope only. `message` is the owner writing to one, exactly
- * as `/s <id> <text>` from their DM does.
- */
+/** The owner's own scope only. `message` is the owner writing to one, as `/s <id> <text>` does. */
 export interface WebSubsessionAccess {
   /** The rail's list; with `query`, the tasks matching it (older ones included). */
   list(query?: string): WebSubsessionList;
@@ -89,10 +85,8 @@ export interface WebSubsessionAccess {
     | { ok: true; task: WebSubsession }
     | { ok: false; reason: "unknown" | "nothing" | "newer" | "unreadable" };
   /**
-   * Is `id` a sub-session that the conversation `ownerKey` started (archived
-   * or not), `ownerKey` being the owner conversation the browser shows? False
-   * when that is not the conversation whose tasks `list` gives. undefined: the
-   * table cannot be read right now. What decides whether its subagents and
+   * Did the owner conversation `ownerKey` start `id` (archived or not)?
+   * Undefined: the table cannot be read now. Decides whether its subagents and
    * background commands reach the browser.
    */
   owns?(id: string, ownerKey: string): boolean | undefined;
@@ -148,11 +142,7 @@ function permissionView(r: WebPermissionRequest): WebPermissionRequest {
     ...(r.action ? { action: { tool: r.action.tool, summary: r.action.summary } } : {}) };
 }
 
-/**
- * Typed text never reads as a leading `[Sent an image, saved to: …]` marker
- * (only the server writes those, for real uploads): a leading "[" gets a
- * zero-width space in front, which the marker reader does not skip.
- */
+/** Only the server writes the `[Sent an image, …]` marker: a typed leading "[" gets a zero-width space the reader does not skip. */
 export function neutralizeMarker(text: string): string {
   return text.startsWith("[") ? `\u200b${text}` : text;
 }
@@ -201,12 +191,7 @@ export interface WebChannelOptions {
   reactionsPath?: string;
 }
 
-/**
- * A staged upload is filed at once, whatever its size, where the two folders
- * share a disk: as a clone, or else as a second name for the same file. The
- * staged name goes when the message is recorded (or the new one does, when it
- * is not), so the two names last only as long as the request.
- */
+/** Filed at once on a shared disk, as a clone or a hard link; one of the two names goes when the request settles. */
 const linkStaged: CloneFile = async (source, dest) => {
   if (await cloneFile(source, dest)) return true;
   try { await link(source, dest); return true; } catch { return false; }
@@ -365,11 +350,7 @@ export class WebChannel implements Channel {
   }
   onCommand(_handler: CommandHandler): void { /* No command endpoint; chat remains ordinary Agent input. */ }
 
-  /**
-   * Take one owner message. The whole of it is tracked until its hand-off has
-   * settled: filing uploads and transcribing an audio file take time, and
-   * quiesce() must not let shutdown overtake a message already accepted.
-   */
+  /** Tracked until its hand-off settles: filing and transcription take time, and quiesce() must not overtake an accepted message. */
   async receive(raw: MessageInput): Promise<WebRequest> {
     const work = this.receiveOne(raw);
     const settled = work.then(() => undefined, () => undefined);
@@ -408,15 +389,12 @@ export class WebChannel implements Channel {
       if (!oldest) throw new WebError(429, "request_limit");
       this.receipts.delete(oldest[0]);
     }
-    // The id is taken synchronously, before any await: a second request with
-    // it (a double click, a retry racing the first) is refused as in flight
-    // instead of filing the same uploads twice.
+    // Taken before any await, so a double click or racing retry is refused instead of filing uploads twice.
     if (this.inFlight.has(input.requestId)) throw new WebError(409, "request_in_flight");
     this.inFlight.add(input.requestId);
     this.reservedTextBytes += textBytes;
-    // Attached uploads are claimed and filed like any channel's inbound
-    // images; one that expired or is unknown refuses the message, before
-    // anything is accepted. Until the receipt is durable they stay claimable.
+    // An expired or unknown upload refuses the message before anything is
+    // accepted; until the receipt is durable they stay claimable.
     let uploads: Awaited<ReturnType<WebChannel["fileUploads"]>> | undefined;
     let refiled: WebFiledFile[];
     let voice: boolean;
@@ -441,9 +419,8 @@ export class WebChannel implements Channel {
       ...(filed.length ? { images: filed } : {}), ...(filedFiles.length ? { files: filedFiles } : {}), ...(reply ? { reply } : {}) };
     this.receipts.set(input.requestId, { digest, request, settled: false });
     this.pendingTextBytes += textBytes;
-    // Durable before custody, with the filed paths: a crash after the 202 must
-    // leave a record. Only then do the staged copies go; a failure leaves them
-    // staged, so the page can retry the same ids.
+    // Durable before custody: a crash after the 202 must leave a record. Only
+    // then do the staged copies go, so a failure lets the page retry the ids.
     try { this.journal?.recordReceived(input.requestId, digest, input.text, request.timestamp!, filed, filedFiles, reply); } catch (err) {
       log.warn({ err, requestId: input.requestId }, "Web request could not be recorded; refused");
       uploads?.undo();
@@ -455,9 +432,8 @@ export class WebChannel implements Channel {
     // Images first, then files: the order the iMessage channel writes its markers in.
     // A resend's files are announced exactly as the first time (the same path, name, type and size).
     const notices: SavedFileNotice[] = filedFiles.map((file) => ({ filename: file.name, mimeType: file.type, byteSize: file.size, mimeUnknown: file.typeUnknown, savedPath: file.path, status: "saved" }));
-    // A reply's quote leads, as on iMessage (reply, then attachments); a
-    // reaction is the whole message, worded as an iMessage tapback. The
-    // quoted text is the full original the page sent, not the kept copy.
+    // A reply's quote leads, as on iMessage; a reaction is the whole message.
+    // The quote is the full original the page sent.
     const marker = input.reply?.reaction ? formatReactionMarker(input.reply.reaction, input.reply.text)
       : [input.reply ? formatReplyContextMarker(input.reply.text) : "", images ? formatImageMarker(images.list.length, filed, images.unconverted) : "", formatFileMarker(notices), voiceMarker].filter(Boolean).join(" ");
     const message: IncomingMessage = { id: input.requestId, chatId: WEB_CHAT_ID, senderName: "Owner",
@@ -483,24 +459,17 @@ export class WebChannel implements Channel {
   }
 
   /**
-   * The staged uploads of one message, filed as Telegram and iMessage file
-   * theirs. Images: base64 for the model, and (with saveInboundImages) a copy
-   * under memory/incoming-images as `HHMMSS_web_owner_<id8>.<ext>`. Other
-   * files: through the same inbound file store as iMessage's (storeLocalFile:
-   * memory/incoming-files/<date>/HHMMSS_web_owner_<sanitised name>, its cap,
-   * never overwriting), path only: the marker tells the agent where it is.
-   * Every id is claimed and checked first (present, unexpired, the kind the
-   * message says, not repeated); one bad id refuses the message and nothing
-   * is written. The staged files are not removed here: receive() does that
-   * once the receipt is durable. `undo` removes what this filed, for a
-   * receipt that could not be written.
+   * Filed as Telegram and iMessage file theirs (images as base64 plus a saved
+   * copy, other files through the inbound file store, path only). Every id is
+   * checked first (present, unexpired, the right kind, not repeated); one bad
+   * id refuses the message with nothing written. Staged files stay until
+   * receive() has a durable receipt; `undo` removes what this filed.
    */
   private async fileUploads(imageIds: readonly string[], fileRefs: ReadonlyArray<{ id: string; name: string; type: string }>, requestId: string):
     Promise<{ list: ImageAttachment[]; notices: SavedFileNotice[]; unconverted: number; undo: () => void; finalize: () => void }> {
     if (!this.uploads) throw new WebError(400, "uploads_unavailable");
-    // Without saveInboundImages / saveInboundFiles there is no durable copy to
-    // record with the receipt (and the owner asked for them not to be kept):
-    // refused, and the page does not offer attaching them (bootstrap capabilities).
+    // With nothing kept there is no durable copy to record with the receipt:
+    // refused, and the page does not offer attaching.
     if (imageIds.length && !this.uploads.workspaceDir) throw new WebError(409, "uploads_disabled");
     const fileDir = this.uploads.fileDir;
     if (fileRefs.length && !fileDir) throw new WebError(409, "uploads_disabled");
@@ -543,12 +512,7 @@ export class WebChannel implements Channel {
     return { list, notices, unconverted, undo, finalize: claim.finalize };
   }
 
-  /**
-   * A resend's already-filed files: each path must be one an interrupted
-   * request still awaiting the owner filed (its receipt lists it), and still
-   * be a regular file there. Anything else refuses the message: this is
-   * never a way to name an arbitrary path.
-   */
+  /** Each path must be one an interrupted request's receipt lists and still a regular file: never a way to name an arbitrary path. */
   private refiledFiles(paths: readonly string[]): WebFiledFile[] {
     if (!paths.length) return [];
     if (new Set(paths).size !== paths.length) throw new WebError(409, "upload_missing");
@@ -567,10 +531,9 @@ export class WebChannel implements Channel {
 
   request(id: string): WebRequest { return { ...(this.receipts.get(id)?.request ?? { requestId: id, state: "unknown" }) }; }
   snapshot() {
-    // Unsettled requests and interrupted ones awaiting the owner always ship
-    // (both bounded at admission). Then recent settled ones, so a reloaded
-    // page can still label them, and interrupted ones from the last week, so
-    // their history bubbles keep their badge.
+    // Unsettled and interrupted-awaiting requests always ship (bounded at
+    // admission); then recent settled ones and last week's interrupted ones,
+    // so reloaded pages keep their labels.
     const now = this.now();
     const all = [...this.receipts.values()];
     const must = all.filter((r) => !r.settled || this.awaitingOwner(r));
@@ -599,11 +562,7 @@ export class WebChannel implements Channel {
     return !!this.permissions && !this.tornDown && this.lifecycle?.isServing?.() === true;
   }
 
-  /**
-   * Is the owner's conversation being served to the browser and the app right
-   * now (the doorbell's fallback check, src/agent/doorbell.ts)? A configured
-   * channel is not proof that its HTTP child is up.
-   */
+  /** For the doorbell's fallback: a configured channel is no proof its HTTP child is up. */
   ownerConversationServing(): boolean {
     return !this.tornDown && !!this.ownerId && this.lifecycle?.isServing?.() === true;
   }
@@ -639,10 +598,7 @@ export class WebChannel implements Channel {
     } catch { return null; }
   }
 
-  /**
-   * The broker opened (a request) or closed (null) the card. Replaces the
-   * state; the snapshot carries the same, so a reload still shows it.
-   */
+  /** Replaces the state; the snapshot carries it too, so a reload still shows it. */
   publishCredentialRequest(request: WebCredentialRequest | null): void {
     const view = request ? { id: request.id, name: request.name, purpose: request.purpose, expiresAt: request.expiresAt } : null;
     this.publishQuietly({ type: "credential-request", request: view });
@@ -656,11 +612,7 @@ export class WebChannel implements Channel {
     return { status: result.outcome };
   }
 
-  /**
-   * Where the browser may read a task it was shown: only a task the panel's
-   * send gate would show in `sessionId` right now. Shell and Monitor tasks
-   * also return their output tail, read from the live SDK session.
-   */
+  /** Only a task the panel's send gate would show in `sessionId` now; shell and Monitor tasks add their output tail. */
   async task(sessionId: string, taskId: string, output: boolean, command = false): Promise<WebTaskAccess> {
     const found = this.tasks.locate(sessionId, taskId);
     if (!found) throw new WebError(404, "task_not_found");
@@ -682,10 +634,9 @@ export class WebChannel implements Channel {
   }
 
   /**
-   * The owner acts on one running task from the task view: stop it, or move a foreground one to
-   * the background. Only a task the panel shows right now, and only in the owner conversation
-   * (groups stay read-only in the browser). `done: false` means the SDK did not take it (the
-   * task had just ended, or was no longer in the foreground); the next `tasks` event says which.
+   * Stop a running task or move a foreground one to the background: only one
+   * the panel shows, only in the owner conversation. `done: false`: the SDK did
+   * not take it; the next `tasks` event says why.
    */
   async taskAction(sessionId: string, taskId: string, action: TaskAction): Promise<WebTaskActionResult> {
     const key = this.ownerKey();
@@ -701,11 +652,7 @@ export class WebChannel implements Channel {
     return { done: await this.taskControl.background(found.slot, toolUseId).catch(() => false) };
   }
 
-  /**
-   * The owner pressed Stop: soft-stop the running turn of the owner
-   * conversation the browser shows. The turn ends at the SDK's next
-   * checkpoint and settles like any other; background tasks keep running.
-   */
+  /** Soft stop: the turn ends at the SDK's next checkpoint; background tasks keep running. */
   async stopOwnerTurn(): Promise<WebStopResult> {
     const key = this.ownerKey();
     if (!this.stopTurn || !this.ownerId || !key) throw new WebError(409, "owner_setup_required");
@@ -722,11 +669,9 @@ export class WebChannel implements Channel {
     try { this.events.publish(event); } catch { /* oversized: dropped */ }
   }
   /**
-   * An SDK signal for one session, as the browser shows it. Rate-limit state
-   * is the account's, not a conversation's; it is kept for the Plan usage
-   * card and sent only when it changes. Tool progress is sent at the first
-   * report and then at most every TOOL_PROGRESS_EVERY_MS: the page counts the
-   * seconds in between itself.
+   * Rate-limit state is the account's: kept for the Plan usage card, sent on
+   * change. Tool progress goes at most every TOOL_PROGRESS_EVERY_MS; the page
+   * counts the seconds between.
    */
   private observeSignal(sessionKey: string | undefined, signal: SdkSignal): void {
     if (signal.kind === "rate_limit") {
@@ -769,13 +714,9 @@ export class WebChannel implements Channel {
   }
 
   /**
-   * The owner asks Tomo to compact their session: the owner conversation
-   * the browser shows (the catalog's owner-key rule, as the task panel uses).
-   * First check, here: refused (409 tasks_running) while that session has
-   * running non-ambient tasks. The last check is Tomo's own, when the turn
-   * runs (the event tells it to skip if anything is running). Each request
-   * gets an id; its state (accepted → done | failed, or declined) is
-   * published and kept in the snapshot.
+   * Refused (409 tasks_running) while the owner session has running
+   * non-ambient tasks; Tomo checks again when the turn runs. Each request's
+   * state is published and kept in the snapshot.
    */
   requestCompact(): WebCompactResult {
     const key = this.ownerKey();
@@ -795,11 +736,7 @@ export class WebChannel implements Channel {
     return { status, requestId };
   }
 
-  /**
-   * The daemon key behind a browser session id, for the sessions the browser
-   * catalog shows: the owner conversation (the same owner-key rule) or a
-   * group in the registry. Anything else is not found.
-   */
+  /** The owner conversation or a registry group: what the browser catalog shows. Anything else is not found. */
   private visibleKey(sessionId: string): { key: string; owner: boolean } {
     if (this.ownerId && sessionId === this.ownerId) {
       const key = this.ownerKey();
@@ -830,11 +767,9 @@ export class WebChannel implements Channel {
   }
 
   /**
-   * The owner writes to one of their sub-sessions: the one write the browser
-   * has on a session other than the owner's DM, and only on a `task:` key the
-   * owner's DM owns (Agent.webSubsessions). Groups stay read-only. No receipt
-   * or journal: the task table records it durably (and drops a repeat of the
-   * same request id) before this returns.
+   * The one browser write outside the owner's DM, only on a `task:` key that
+   * DM owns. No receipt: the task table records it durably (dropping a
+   * repeated request id) before this returns.
    */
   messageSubsession(id: string, input: SubsessionMessageInput): WebSubsessionMessageResult {
     if (this.closed || this.tornDown) throw new WebError(503, "ingress_closed");
@@ -845,11 +780,7 @@ export class WebChannel implements Channel {
     return { status: result.duplicate ? "duplicate" : "delivered", task: result.task };
   }
 
-  /**
-   * The owner pressed Done on a finished task that needs them: the same as
-   * `/s <id> done <report>` from their DM. `report` is the report whose ask
-   * the page showed, so a newer report's ask is never cleared by it.
-   */
+  /** As `/s <id> done <report>`. `report` is the one whose ask the page showed, so a newer ask is never cleared. */
   markSubsessionDone(id: string, input: SubsessionDoneInput): WebSubsessionDoneResult {
     if (this.closed || this.tornDown) throw new WebError(503, "ingress_closed");
     if (!this.subsessionAccess) throw new WebError(503, "subsessions_unavailable");
@@ -879,12 +810,7 @@ export class WebChannel implements Channel {
     if (!this.homeAccess || this.tornDown) throw new WebError(503, "home_unavailable");
     return this.homeAccess.snapshot(input);
   }
-  /**
-   * May the browser already read `key`'s task text? The Tasks panel's own
-   * rule (taskRouter): any group, and for DMs only the key the catalog shows
-   * as the owner conversation. Never a sub-session's own tasks: the home
-   * shows a sub-session as a visitor with its title, nothing of its work.
-   */
+  /** The Tasks panel's rule: any group, the owner conversation's DM key, never a sub-session's own tasks. */
   mayShowTask(key: string): boolean { return !isTaskSessionKey(key) && this.taskRouter()(key) !== undefined; }
 
   /** The model a browser session runs on and what it could switch to. Groups read it, never switch it. */
@@ -895,11 +821,9 @@ export class WebChannel implements Channel {
   }
 
   /**
-   * Switch the owner conversation's model through the agent's shared switch
-   * (the one /model uses). `from` is the model the owner reviewed: a different
-   * current model refuses (409 model_changed). Refused while a turn is in
-   * flight (409 turn_in_flight) rather than cutting it off. Nothing is
-   * persisted on any refusal. Open pages re-read on the invalidate event.
+   * Through the shared /model switch. `from` is the model the owner reviewed:
+   * another current model refuses (409 model_changed), as does a turn in
+   * flight. Nothing persists on a refusal.
    */
   switchModel(sessionId: string, model: string, from: string): WebModelChangeResult {
     if (!this.models) throw new WebError(503, "service_unavailable");
@@ -945,9 +869,8 @@ export class WebChannel implements Channel {
     if (this.tornDown || !this.ownerId || !receipt || receipt.settled || !["queued", "running", "failed"].includes(receipt.request.state)) {
       throw markDefiniteFailure(new Error("Web outlet unavailable"));
     }
-    // A picture or file (MEDIA:<path>, or a path STICKER:) is copied into the
-    // outgoing store and shown by id; the path never reaches the browser.
-    // A Telegram sticker file_id has nothing to show here: only its caption goes.
+    // Copied into the outgoing store and shown by id; the path never reaches
+    // the browser. A Telegram sticker file_id shows only its caption.
     const picture = message.photo ?? (message.sticker && /^[/~]/.test(message.sticker) ? message.sticker : undefined);
     let images: string[] | undefined;
     let files: WebSentFile[] | undefined;
@@ -982,31 +905,17 @@ export class WebChannel implements Channel {
     this.blockBytes += bytes;
   }
 
-  /**
-   * A spoken reply (sendVoice): an audio file in the reply, like any other
-   * file. Tomo wrote it under `data/voice-replies`, which the private-path
-   * check bars for model-named files, so it is filed as harness-made.
-   */
+  /** Filed as harness-made: `data/voice-replies` is barred for model-named files. */
   async sendVoice(chatId: string, audioPath: string): Promise<void> {
     await this.deliver({ chatId, text: "", photo: audioPath }, true);
   }
 
   /**
-   * Take back a text block this request showed (Channel.retractBlock): the SDK
-   * superseded the message it came from. The `occurrence`-th (oldest first)
-   * of the request's blocks with exactly this text and no picture or file.
-   * The browser drops it from the live view (`block-retract`).
-   *
-   * Text-only on purpose. A model block that names a picture or file does not
-   * map onto one web block: the pipeline splits it into pieces (caption, each
-   * attachment, a caption sent on its own when its picture failed), and
-   * `text` here is the block's wire text, tags included, which none of those
-   * pieces carries. Matching them would mean guessing which pieces came from
-   * which block, and taking back the wrong one hides a message the owner
-   * should see. The attachment is also already filed in the outgoing store
-   * and the web history under this turn. So a superseded block that carried a
-   * picture stays shown, beside its replacement; this is rare (the SDK
-   * supersedes only after a refusal fallback or a response it dropped).
+   * The `occurrence`-th (oldest first) of this request's text-only blocks with
+   * exactly this text. Text-only on purpose: a block with a picture is split
+   * into pieces that do not carry its wire text, and taking back the wrong
+   * piece hides a message the owner should see. A superseded block with a
+   * picture stays shown beside its replacement (rare).
    */
   async retractBlock(chatId: string, text: string, occurrence: number): Promise<boolean> {
     const wanted = text.trim();
@@ -1025,12 +934,7 @@ export class WebChannel implements Channel {
     return true;
   }
 
-  /**
-   * A picture or file the owner's conversation delivered on another channel
-   * (iMessage, Telegram, a send_message): filed so the web history shows it
-   * too. Only the owner's DM, the conversation the web is the owner's window
-   * onto; a group's stays "no longer available".
-   */
+  /** Delivered on another channel, filed so the web history shows it too. The owner's DM only. */
   mirrorMedia(sessionKey: string, ref: string, path: string, opts: { harnessMade?: boolean } = {}): void {
     if (this.tornDown || !this.outgoing || !ref || sessionKey !== this.ownerKey()) return;
     try { this.outgoing.file(sessionKey, [ref], path, opts); }
@@ -1038,12 +942,9 @@ export class WebChannel implements Channel {
   }
 
   /**
-   * Tomo's tapback on one of the owner's web messages (`react_to_message`):
-   * `messageId` is the request id the message was received under, which is
-   * what the agent records as the latest inbound message. One reaction per
-   * message, as on iMessage: a new one replaces it, `remove` takes it back.
-   * Shown on the message at once and kept across restarts (the transcript
-   * records no reaction of Tomo's, on any channel).
+   * `messageId` is the request id the message came under. One reaction per
+   * message, as on iMessage; kept across restarts, since no transcript records
+   * Tomo's reactions.
    */
   async reactToMessage(_chatId: string, messageId: string, reaction: MessageReaction, remove = false): Promise<void> {
     if (this.tornDown || !this.ownerId) throw markDefiniteFailure(new Error("Web outlet unavailable"));
@@ -1118,11 +1019,7 @@ export class WebChannel implements Channel {
     }
     return { count, bytes };
   }
-  /**
-   * The owner dealt with an interrupted request ("dismiss" in the browser), or
-   * its message is in the transcript: its text can go. Persisted first; the
-   * bubble disappears, the request still reads back as interrupted.
-   */
+  /** Persisted first; the bubble goes, and the request still reads back as interrupted. */
   resolveInterrupted(requestId: string, how: Resolution): WebRequest {
     const receipt = this.receipts.get(requestId);
     if (!receipt || !this.awaitingOwner(receipt)) throw new WebError(404, "not_interrupted");
@@ -1131,18 +1028,11 @@ export class WebChannel implements Channel {
     this.events.publish({ type: "request", request: { ...receipt.request } });
     return { ...receipt.request };
   }
-  /**
-   * Tell the owner's session about every interrupted request not yet
-   * announced (this restart's or an earlier one's), then record that it was
-   * told. A crash in between repeats the notice on the next start rather
-   * than losing it: at least once, never silently zero.
-   */
+  /** At least once: a crash before the record repeats the notice on the next start. */
   announceInterrupted(note: (items: JournalEntry[]) => boolean): void {
     const items = this.unnotifiedAtStart.splice(0);
     if (items.length === 0) return;
-    // Recorded as given only once the notice is durably queued (written and
-    // fsynced). Not persisted → stays "interrupted, not notified": the next
-    // start announces it again.
+    // Only once the notice is durably queued; otherwise the next start announces it again.
     if (!note(items)) return;
     try { this.journal?.markNotified(items.map((e) => e.requestId)); } catch { /* Not recorded: the next start repeats it. */ }
   }
@@ -1184,15 +1074,10 @@ export class WebChannel implements Channel {
       ownerBindings(owner, ch).some((id) => legacySessionKeysForBinding([key], ch, id).length > 0))) return this.ownerId;
   }
   /**
-   * Task text reaches the browser only for sessions its catalog shows. The
-   * board's send gate calls this once per send: one fresh read of the
-   * owner-key rule, then a router for every key in that send. Groups always
-   * show (they are readable in the browser); a DM only when it is the key
-   * `selectOwnerSessionKey` picks in this snapshot, not every legacy key bound
-   * to the owner, which the catalog may be hiding. A
-   * sub-session's key (`task:<id>`) shows only when that same owner
-   * conversation started it (the tasks the rail lists and opens), under a
-   * browser session id of its own; a group's sub-session never does.
+   * The board's send gate, once per send: groups always; a DM only when it is
+   * the key `selectOwnerSessionKey` picks now (not every legacy owner key); a
+   * `task:` key only when that owner conversation started it. A group's
+   * sub-session never.
    */
   private taskRouter(): (key: string) => string | undefined {
     const ownerKey = this.ownerKey();
@@ -1203,13 +1088,7 @@ export class WebChannel implements Channel {
       return ownerKey !== undefined && key === ownerKey && ownerId ? ownerId : undefined;
     };
   }
-  /**
-   * Whether the owner conversation `ownerKey` started the sub-session of
-   * `key`. Asked on every send while a sub-session has tasks on the board,
-   * so an answer is kept: a task never changes who started it, and its id
-   * is never given to another. "Cannot be read right now" is not kept (and
-   * shows nothing).
-   */
+  /** Cached: a task never changes who started it. "Cannot be read" is not cached and shows nothing. */
   private ownsSubsession(ownerKey: string, key: string): boolean {
     const id = taskIdFromSessionKey(key);
     if (!id || !this.subsessionAccess?.owns) return false;
@@ -1228,17 +1107,9 @@ export class WebChannel implements Channel {
     return owned;
   }
   /**
-   * Subagents (local_agent) get their model from their meta.json, else the
-   * first assistant entry of their transcript (readSubagentModel). Looked up
-   * when the task first appears; if neither has it yet, retried after
-   * MODEL_RETRY_DELAYS_MS (1 s, 3 s, 10 s) and then given up for this run.
-   * A task that ended keeps being looked up while the panel still holds it;
-   * once it has left the panel, its retries are dropped.
-   *
-   * A found model ends the lookup (the board caches it, `hasModel`). A lookup
-   * is per run: a resumed subagent (same task id, new run id) is looked up
-   * afresh, so one that left the panel and came back still gets its badge.
-   * Other task types have no model and are never looked up.
+   * Subagents' models come from meta.json, else their transcript; retried after
+   * MODEL_RETRY_DELAYS_MS, then given up for this run. Per run, so a resumed
+   * subagent is looked up afresh. Retries stop once the task leaves the panel.
    */
   private lookUpModels(key: string, tasks: WatchTask[]): void {
     if (!this.taskModel) return;
@@ -1274,10 +1145,8 @@ export class WebChannel implements Channel {
   private observeTasks(key: string, event: Extract<WatchEvent, { type: "tasks" }>): void {
     this.tasks.apply(key, event.tasks, event.ended);
     this.lookUpModels(key, event.tasks);
-    // The owner rule can change with no task event at all; re-run the gate so
-    // a DM that stops being the owner conversation is withdrawn promptly.
-    // Only while the board holds a DM's tasks: with none, there is nothing a
-    // changed owner rule could withdraw, and the next DM task event re-arms it.
+    // The owner rule can change with no task event: re-run the gate while the
+    // board holds a DM's tasks, so a DM that stops being the owner's is withdrawn.
     if (!isGroupSessionKey(key) && !this.ownerKeyTimer) {
       this.ownerKeyTimer = setInterval(() => {
         this.tasks.publish();
@@ -1332,14 +1201,9 @@ export class WebChannel implements Channel {
       this.setSuggestion(sessionId, null);
       if (event.requestId && this.receipts.has(event.requestId)) this.state(event.requestId, "running");
     } else if (event.type === "turn.end" && event.requestId) {
-      // Handed to the SDK and then cut short: it may have run. Say so rather
-      // than "failed", which invites a resend that could run it twice.
-      // Except a turn shutdown cut short (`ok` with `uncertain`) after the
-      // model took the message in: the CLI echoed its own text into the
-      // running turn, or a frame consumed it (read). A join only assumed
-      // (batched behind a promoted steer) is not proof. A taken message was
-      // received, so a restart (say, a turn that ran `tomo restart`) must not
-      // mark it "may have run".
+      // Cut short after the SDK had it: "may have run", not "failed", which
+      // invites a double run. Unless the model provably took it in (echoed or
+      // read; an assumed join is no proof): then it was received.
       const receipt = this.receipts.get(event.requestId);
       const taken = receipt?.taken === true || receipt?.request.read === true;
       if (event.uncertain && !(event.ok && taken)) this.state(event.requestId, "unknown");

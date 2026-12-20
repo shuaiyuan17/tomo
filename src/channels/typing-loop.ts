@@ -1,21 +1,9 @@
 /**
- * The repeating "typing…" indicator shared by the chat channels.
- *
- * Providers expire a typing indicator after a few seconds (or document no
- * decay at all), so a channel re-sends it on a timer for as long as a turn
- * runs. The state machine is the same everywhere:
- *
- * - tick once immediately, then every `intervalMs`;
- * - never let two ticks overlap: a tick still in flight when the next
- *   interval fires makes that interval a no-op, so a slow provider call
- *   cannot pile up requests or race the error counter;
- * - give up after `maxErrors` consecutive failed ticks (checked at the next
- *   interval, so the last failure is not retried);
- * - stop on its own after `ttlMs`, so a turn that never calls stop cannot
- *   leave the indicator running forever;
- * - stop is idempotent. When an `onStop` hook is given (e.g. to turn the
- *   indicator off explicitly), stop first waits for any in-flight tick, so the
- *   "off" call can never land before a late "on".
+ * The repeating "typing…" indicator: providers expire it after seconds. Ticks
+ * never overlap (an interval during a slow tick is skipped), it gives up after
+ * `maxErrors` failures in a row, stops on its own after `ttlMs`, and with an
+ * `onStop` hook waits for an in-flight tick, so "off" never lands before a
+ * late "on".
  */
 
 export interface TypingLoopOptions {
@@ -26,10 +14,7 @@ export interface TypingLoopOptions {
   ttlMs: number;
   /** Consecutive failed ticks after which the loop stops itself. */
   maxErrors: number;
-  /**
-   * Runs once, after the loop has stopped and any in-flight tick settled.
-   * Errors are swallowed: stopping the indicator is best-effort.
-   */
+  /** Once, after any in-flight tick settled. Errors are swallowed. */
   onStop?: () => Promise<unknown> | void;
   /** Called (before stopping) when the loop gives up after `maxErrors`. */
   onGiveUp?: () => void;

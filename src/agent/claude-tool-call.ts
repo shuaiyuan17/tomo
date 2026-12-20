@@ -1,13 +1,8 @@
 /**
- * The Claude side of the tool gate (`runtime/tool-gate.ts`): a PreToolUse
- * payload in, a `ToolCall` for the guards; a `GateDecision` out, the hook
- * output the CLI reads. No SDK import: the payload and the output are typed
- * structurally.
- *
- * Which Claude tool is which kind is decided here and nowhere else. The write
- * tools and the path they name come from `permission-paths.ts`, the subagent
- * tools and their background default from `spawn-gate.ts`, so the adapter and
- * the guards that still read the raw payload cannot disagree.
+ * The Claude side of the tool gate: a PreToolUse payload in, a `ToolCall`
+ * out; a `GateDecision` in, the hook output out. No SDK import. Tool kinds are
+ * decided only here, from `permission-paths.ts` and `spawn-gate.ts`, so the
+ * adapter and guards reading raw payloads cannot disagree.
  */
 import type { GateDecision, ToolCall, ToolCallKind, ToolCaller, ToolGate } from "../runtime/tool-gate.js";
 import { parseMcpToolName } from "../mcp/names.js";
@@ -41,14 +36,9 @@ function kindOf(toolName: string, fields: Record<string, unknown>): ToolCallKind
 }
 
 /**
- * One Claude tool call as a `ToolCall`. `toolInput` is kept by reference;
- * arrays are read like any object (the guards do the same), so they give
- * undefined fields.
- *
- * `background`, as the pending-compact guard judges it
- * (`startsBackgroundTask`): Monitor always; an Agent/Task call unless it says
- * `run_in_background: false` (`agentRunsInBackground`, an unreadable input
- * included); any other tool only with `run_in_background: true`.
+ * One Claude tool call as a `ToolCall` (`toolInput` by reference).
+ * `background`, as the pending-compact guard judges it: Monitor always,
+ * Agent/Task unless `run_in_background: false`, others only with `true`.
  */
 export function claudeToolCall(toolName: string, toolInput: unknown, caller?: ToolCaller): ToolCall {
   const fields = toolInput !== null && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
@@ -64,16 +54,10 @@ export function claudeToolCall(toolName: string, toolInput: unknown, caller?: To
 }
 
 /**
- * A PreToolUse payload as a `ToolCall`, with the caller as the guards read it
- * off the payload:
- * - `agentId` exactly when `agent_id` is truthy, the guards' own test for "a
- *   subagent made this call" (`!input.agent_id`);
- * - `agentType` whenever `agent_type` is not null or undefined, an empty
- *   string included (`agent_type ?? RESERVED` keeps it). It can be there
- *   without an id: the main thread of an `--agent` session.
- * The SDK types both as strings (sdk.d.ts). A payload with any other kind of
- * value there is not one the guards were written for: it throws, and the
- * hook entry (`onFailure: "block"`) refuses the call.
+ * A PreToolUse payload as a `ToolCall`: `agentId` when `agent_id` is truthy
+ * (the guards' subagent test); `agentType` whenever `agent_type` is not
+ * nullish, possibly without an id (an `--agent` session's main thread). Any
+ * non-string there throws, and the `"block"` entry refuses the call.
  */
 export function claudeHookCall(input: ClaudeHookCallInput): ToolCall {
   const agentId = agentField("agent_id", input.agent_id) || undefined;
@@ -125,14 +109,9 @@ export function claudeHookOutput(decision: GateDecision) {
 const gatesBehind = new WeakMap<object, { gate: ToolGate; matcher?: string }>();
 
 /**
- * A gate as one PreToolUse entry with one hook, the shape `mergeHooks`
- * (sdk-options.ts) concatenates. `onFailure: "block"`: by default a hook that
- * throws lets the call through, so the gate's error is left to propagate and
- * the entry refuses the call.
- *
- * The gate is remembered beside the returned object, not on it (the object is
- * what the SDK gets and stays as it was), so another runtime can be handed
- * the very same gate: {@link gateBehind}.
+ * A gate as one PreToolUse entry (`mergeHooks`). `onFailure: "block"`: a
+ * throwing hook would otherwise let the call through. The gate is remembered
+ * beside the object, not on it, for {@link gateBehind}.
  */
 export function asPreToolUseHook(gate: ToolGate, options: { matcher?: string } = {}) {
   const hooks = {

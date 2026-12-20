@@ -4,21 +4,10 @@ import { ASSET_NAME, MAX_SCENE_BYTES } from "./scene.js";
 import { sniffImageType } from "../web/image-type.js";
 
 /**
- * The home's files on disk, read the one careful way both the daemon (scene
- * store, home_check) and the web process (asset route) use:
- *
- *   <workspace>/home/scene.json     the live scene
- *   <workspace>/home/<draft>.json   a draft Tomo checks before replacing it
- *   <workspace>/home/assets/<name>  pictures
- *
- * Nothing is ever followed out of there. `home` and `home/assets` must be
- * real directories at exactly those places (by real path, so neither may be
- * a symlink), every file must be a regular file with a single link (a hard
- * link could alias anything, `memory/private` included), opened with
- * O_NOFOLLOW and read only up to its cap. A name is matched against a closed
- * pattern before it is joined to anything, so `..` and `/` never reach a path.
- *
- * No config, no logger: this module runs in the web process too.
+ * The home's files, read one careful way by the daemon and the web process:
+ * `home/scene.json`, drafts `home/<draft>.json`, pictures `home/assets/<name>`.
+ * Rules in src/home/AGENTS.md (Assets confined). No config, no logger: this
+ * runs in the web process too.
  */
 
 export const HOME_DIR = "home";
@@ -36,11 +25,7 @@ const ASSET_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg
 export type HomeReadError = "missing" | "not_a_file" | "linked" | "too_large" | "outside" | "unreadable";
 export type HomeRead = { ok: true; text: string; stat: Stats } | { ok: false; error: HomeReadError };
 
-/**
- * The real path of `<workspace>/home` (or `home/assets`), only if it is a
- * real directory exactly there; undefined otherwise (missing, a symlink, a
- * file, or a workspace that cannot be resolved).
- */
+/** Undefined unless a real directory exactly there (not a symlink). */
 export function homeDirectory(workspaceDir: string, sub?: typeof ASSETS_DIR): string | undefined {
   try {
     const workspace = realpathSync.native(workspaceDir);
@@ -69,12 +54,7 @@ function readOpened(fd: number, limit: number): { text?: Buffer; stat: Stats; er
   return { text: buffer.subarray(0, length), stat };
 }
 
-/**
- * Opens a file without following a link in its last component, then checks
- * that the path still resolves to exactly itself and to the inode that was
- * opened: a directory above it swapped for a link between the containment
- * check and the open is refused (as "linked"), not read.
- */
+/** After opening, the path must still resolve to itself and the opened inode, so a directory swapped for a link is refused. */
 export function openNoFollow(path: string): number {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
@@ -87,10 +67,7 @@ export function openNoFollow(path: string): number {
   } catch (error) { closeSync(fd); throw error; }
 }
 
-/**
- * Reads `home/<name>` (the scene, or a draft). `name` must match DRAFT_NAME;
- * anything else reads as outside.
- */
+/** A name not matching DRAFT_NAME reads as outside. */
 export function readHomeJson(workspaceDir: string, name: string = SCENE_FILE): HomeRead {
   if (!DRAFT_NAME.test(name)) return { ok: false, error: "outside" };
   const home = homeDirectory(workspaceDir);
@@ -163,10 +140,7 @@ export function listHomeAssets(workspaceDir: string): HomeAssets {
   return result;
 }
 
-/**
- * One asset, by name, from the real `home/assets` directory: everything the
- * serving route needs. `headOnly` reads only that many bytes (for listing).
- */
+/** `headOnly`: read only that many bytes (for listing). */
 function readAsset(dir: string, name: string, headOnly?: number): { bytes: Buffer; type: string; stat: Stats } | { error: string } {
   let fd: number;
   try { fd = openNoFollow(join(dir, name)); }

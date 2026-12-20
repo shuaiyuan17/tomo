@@ -1,9 +1,4 @@
-/**
- * Reading a session's transcript back: the substring search behind
- * `recall_conversation` and the CLI (`searchTranscript`), the scored recall
- * (`recallTranscript`) and the compacted-archive search (`searchArchive`).
- * Read-only. SessionStore's public methods forward here.
- */
+/** Reading a transcript back: substring search, scored recall and the compacted-archive search. Read-only. */
 import { existsSync, statSync } from "node:fs";
 import type { SessionMessage } from "./types.js";
 import { log } from "../logger.js";
@@ -16,11 +11,7 @@ import type { TranscriptReadFile } from "./store-support.js";
 
 /** What a search needs from SessionStore. */
 export interface TranscriptSource {
-  /**
-   * The key's files in read order, newest first (SessionStore.transcriptReadSet).
-   * `listed: false` when the directory could not be listed: only the active
-   * file is in `files` then, whatever else is on disk.
-   */
+  /** Read order, newest first. `listed: false`: the directory could not be listed and only the active file is here. */
   readSet(key: string): { files: TranscriptReadFile[]; hasSidecars: boolean; listed?: boolean };
   /** The key's transcript may not be read yet (LegacyTranscriptMigration.withholdsTranscript). Asked before `readSet`. */
   withheld(key: string): boolean;
@@ -37,14 +28,9 @@ export interface RecallScanBudget {
 }
 
 /**
- * The search runs synchronously on the daemon's event loop, so `maxMs` is how
- * long one `recall_conversation` call may hold up everything else. A DM
- * transcript of about 30,000 records scans well within it.
- *
- * Time is the real bound: a transcript grows a megabyte or two a month and
- * scans at about 5 ms per megabyte, so a byte cap near today's size would cut
- * undated searches short first. `maxBytes` is only a backstop, set well past
- * what 300 ms can scan.
+ * The scan is synchronous on the daemon's event loop, so `maxMs` is how long
+ * one call may hold up everything else. Time is the real bound (about 5 ms per
+ * megabyte); `maxBytes` is only a backstop well past what 300 ms can scan.
  */
 export const RECALL_SCAN_BUDGET: Readonly<RecallScanBudget> = { maxMs: 300, maxBytes: 256 * 1024 * 1024 };
 const RECALL_CLOCK_EVERY = 64;
@@ -83,26 +69,16 @@ export interface TranscriptRecall {
   /** Records too long to score whole: only their beginning was searched
    *  (`RECALL_MAX_SCORED_CHARS`). Absent when there were none. */
   clipped?: number;
-  /**
-   * Set when the scan ran out of budget before reaching the window's lower
-   * bound. `reachedBackTo` is the timestamp of the oldest record it passed, or
-   * null when that is unknown or means nothing (a read set that is not in
-   * time order).
-   */
+  /** Out of budget before the window's lower bound. `reachedBackTo`: the oldest record passed, null when unknown or the set is unordered. */
   stopped?: { reason: "time" | "bytes"; reachedBackTo: number | null };
   /** Bytes the scan read, probes included: what it spent of `maxBytes`. */
   bytesRead?: number;
 }
 
 /**
- * Search the transcript by text query, optionally within a seq or time range.
- * Returns the most recent `limit` matches in chronological order: recall
- * almost always wants the latest mentions.
- *
- * Streams newest first with an early exit, continuing into the rotation
- * archives while the limit is not filled. The early exit is sound only while
- * the read set is chronological, that is, has no legacy sidecar (see
- * `transcriptReadSet`); otherwise `searchTranscriptUnordered` runs.
+ * The most recent `limit` matches, in chronological order. Streams newest
+ * first with an early exit, which is sound only without a legacy sidecar;
+ * otherwise `searchTranscriptUnordered` runs.
  */
 export function searchTranscript(src: TranscriptSource, key: string, opts: {
   query?: string;
@@ -134,12 +110,9 @@ export function searchTranscript(src: TranscriptSource, key: string, opts: {
 
   outer: for (const file of files) {
     for (const msg of iterateJsonlBackwardsSync<SessionMessage>(file)) {
-      // Newest to oldest: past the lower bound nothing older can match, but only
-      // a record whose position is known may end the scan (`break outer` skips
-      // every older archive too). A record that cannot be placed (no seq, no
-      // timestamp, a `timestamp: 0` legacy record) is skipped instead. If every
-      // record is unplaceable (a pre-seq transcript searched by `fromSeq`, a
-      // CLI-only case) the whole family is read to return nothing.
+      // Only a record whose position is known may end the scan (`break outer`
+      // skips older archives too); an unplaceable one (no seq, no timestamp,
+      // `timestamp: 0`) is skipped.
       const seq = usableSeq(msg);
       const time = usableTimestamp(msg);
 
@@ -181,25 +154,15 @@ export function searchTranscript(src: TranscriptSource, key: string, opts: {
 export interface TranscriptSeqRange {
   /** The records found, oldest first: the newest `limit` of the range at most. */
   records: SessionMessage[];
-  /**
-   * False when part of the transcript could not be read (withheld, a file
-   * that exists and could not be opened or read): `records` may then lack
-   * some of the range, and nothing may be concluded from what is missing.
-   */
+  /** False when part could not be read: nothing may be concluded from what is missing. */
   complete: boolean;
 }
 
 /**
- * The records whose seq is in [fromSeq, toSeq], for a reader that must know
- * whether it saw all of them (the runtime hand-off, which records a stretch as
- * told). Unlike `searchTranscript`, which answers "nothing" for a file it
- * cannot open, an unreadable file or unlistable directory makes the answer
- * incomplete.
- *
- * Legacy sidecars are not read: their seqs are another run's. The active file
- * and its rotation archives are in order, so the scan stops at the first
- * record below `fromSeq`. Records with no usable seq or no string content are
- * skipped.
+ * For a reader that must know whether it saw every record (the runtime
+ * hand-off): unlike `searchTranscript`, an unreadable file or unlistable
+ * directory makes the answer incomplete. Sidecars are not read (another seq
+ * run), so the ordered scan stops at the first record below `fromSeq`.
  */
 export function readTranscriptSeqRange(src: TranscriptSource, key: string, fromSeq: number, toSeq: number, limit: number): TranscriptSeqRange {
   if (src.withheld(key)) return { records: [], complete: false };
@@ -233,16 +196,9 @@ export function readTranscriptSeqRange(src: TranscriptSource, key: string, fromS
 }
 
 /**
- * `searchTranscript` over a read set with a legacy sidecar, whose place in
- * time its filename does not give. So:
- *
- * - No early exit, across files or within one: every record is judged on its
- *   own. A full family scan per search, paid only while a sidecar exists.
- * - The result is ordered by the records' timestamps, not by file: newest first
- *   for the `limit` (ties by file order, then position), then reversed.
- * - Seq bounds apply to the active family only. A sidecar's seqs are another
- *   run's and not comparable, so `fromSeq`/`toSeq` are ignored for its records
- *   (they stay in the result). Time bounds apply everywhere.
+ * With a legacy sidecar the filename gives no place in time: no early exit,
+ * results ordered by timestamp, and seq bounds ignored for sidecar records
+ * (another seq run); time bounds apply everywhere.
  */
 function searchTranscriptUnordered(
   files: readonly TranscriptReadFile[],
@@ -293,37 +249,18 @@ function searchTranscriptUnordered(
     return a.position - b.position;
   });
 
-  // No dedupe. A sidecar preserved from an interrupted rotation can hold the
-  // same record as an archive, for good (sidecars are never rewritten). But
-  // the only key is the record's content, and two senders' identical messages
-  // in the same millisecond (a group's "ok") look exactly like one record read
-  // twice. Showing a preserved duplicate is harmless; dropping someone's
+  // No dedupe: two senders' identical messages in the same millisecond look
+  // exactly like one record read twice. A duplicate is harmless; dropping a
   // message is not.
   return hits.slice(0, limit).map((hit) => hit.msg).reverse();
 }
 
 /**
- * Scored search of the transcript: `recall_conversation` with a query.
- *
- * Scores every record in the window against each phrasing in `queries` (see
- * recall-score.ts) and keeps the best `limit`. A word weighs by its rarity
- * among the records scanned, so there is no early exit on `limit`.
- *
- * The read is synchronous on the daemon's event loop, so it stops at the
- * window's lower bound or when `budget` (wall time or bytes) runs out, and
- * `stopped` says how far back it got. The caller reports that rather than
- * present a partial scan as the whole history.
- *
- * `toTime` (`before`) saves reading only per file: a file that starts after it
- * is skipped, but inside a file the scan runs from the newest record and is
- * charged for what it passes. A retry from where the last scan stopped gets
- * further only while that part of the file fits the budget; when it does not,
- * `stopped.reachedBackTo` stays above `toTime` and the caller says that part
- * of history is out of reach.
- *
- * Window rules are `searchTranscript`'s. With a legacy sidecar in the read
- * set, only the budget ends the scan, and the result is ordered by the
- * records' timestamps.
+ * Scored search (recall-score.ts) over the window, best `limit` kept. Weights
+ * come from every record scanned, so there is no early exit on `limit`; the
+ * scan stops at the lower bound or when `budget` runs out, and `stopped` says
+ * how far back it got so the caller never presents a partial scan as the
+ * whole history. `toTime` skips only whole files that start after it.
  */
 export function recallTranscript(src: TranscriptSource, key: string, opts: {
   queries: readonly string[];
@@ -361,10 +298,8 @@ export function recallTranscript(src: TranscriptSource, key: string, opts: {
   };
 
   outer: for (const [fileIndex, { path }] of readSet.files.entries()) {
-    // A file that begins after the window's upper bound holds nothing in it and
-    // is not read, so `before` can reach history a scan from the newest record
-    // would run out of budget before touching. Only a known first-record time
-    // decides.
+    // A file beginning after the window is not read, so `before` can reach
+    // history a scan from the newest record would run out of budget for.
     if (ordered && opts.toTime != null) {
       // The probes are charged too: a long run of skipped files must not
       // outspend the budget.

@@ -42,12 +42,9 @@ import { SessionSkills } from "./session-skills.js";
 import type { ForceCompactHold, LiveSessionManagerDeps } from "./live-session-manager-deps.js";
 
 /**
- * How long a turn that requires the shared prompt variant (a group steers it)
- * waits for a dm: session built with the full prompt to become closable (its
- * turn ended, its background work finished) before it is refused. It waits at
- * the head of the session's queue, so the owner's own messages wait behind it:
- * short enough not to hold them long, long enough for a turn or a short
- * subagent run to finish.
+ * How long a turn that needs the shared prompt waits at the queue head for a
+ * full-prompt `dm:` session to become closable before it is refused. The
+ * owner's messages wait behind it: long enough for a turn or a short subagent.
  */
 export const PROMPT_VARIANT_SWITCH_WAIT_MS = 5 * 60_000;
 /** How often that wait looks again when nothing it can listen for will wake it. */
@@ -62,26 +59,17 @@ const FORCE_COMPACT_IDLE_WAIT_MS = 5 * 60_000;
 export const IDLE_REAP_SWEEP_MS = 60_000;
 
 /**
- * How long the SDK can take to get rid of a closed CLI child: it ends stdin,
- * waits ~2s, sends SIGTERM, and SIGKILLs ~5s after that (ProcessTransport's
- * close() in @anthropic-ai/claude-agent-sdk). A child can be alive, and
- * writing its transcript, for about this long after close().
+ * How long the SDK can take to end a closed CLI child (stdin end, ~2s, SIGTERM,
+ * SIGKILL ~5s later): the child may still write its transcript meanwhile.
  */
 export const SDK_CLI_KILL_MS = 7_000;
 
-/**
- * Upper bound on how long a message (or a /rewind) for a reaped key waits for
- * the old CLI child to exit before resuming. Above SDK_CLI_KILL_MS, so it
- * only gives up on a child the SDK's own SIGKILL did not end.
- */
+/** How long a message or /rewind for a reaped key waits for the old child to exit; above SDK_CLI_KILL_MS. */
 export const IDLE_REAP_CLOSE_WAIT_MS = 10_000;
 
 /**
- * Session-lifecycle failures that a reset-and-retry can fix: a broken resume
- * chain ("No conversation found") or the SDK child going away ("Session is
- * closed", process exit). Matched narrowly: a retry re-runs the whole turn, so
- * a broad match (any error mentioning "session", say from an MCP tool) would
- * repeat side effects the first attempt already performed.
+ * Lifecycle failures a reset-and-retry can fix ("No conversation found", the
+ * child gone). Narrow: a retry re-runs the whole turn and its side effects.
  */
 function isRecoverableSessionError(errMsg: string): boolean {
   return errMsg.includes("No conversation found")
@@ -90,24 +78,18 @@ function isRecoverableSessionError(errMsg: string): boolean {
 }
 
 /**
- * Upper bound on how long shutdown waits for in-flight turns to flush their
- * block transcripts before the daemon exits.
- *
- * The flush is synchronous once a turn's promise settles, and
- * `LiveSession.close()` settles it synchronously, so this is insurance rather
- * than a budget. It stays well under the per-block delivery timeout (one wedged
- * channel send must not hold the daemon open for a minute) and under the ~10s
- * SIGTERM grace init systems allow (a SIGKILL would lose the entries this wait
- * exists to write).
+ * How long shutdown waits for in-flight turns to flush their block transcripts.
+ * Insurance (close() settles turns synchronously): under the per-block delivery
+ * timeout and the ~10s SIGTERM grace, past which SIGKILL loses those entries.
  */
 export const SHUTDOWN_FLUSH_TIMEOUT_MS = Math.min(DELIVERY_TIMEOUT_MS, 5_000);
 /** How long shutdown waits for a hot-mount already inside `setMcpServers` before closing its session. */
 export const SHUTDOWN_MCP_DRAIN_TIMEOUT_MS = 2_000;
 
 /**
- * Owns the live-session lifecycle: creation (with SDK-session resume and
- * pre-resume repair), the system-prompt-hash sweep that retires stale sessions
- * that compact in-process, the send/steer retry policy, and shutdown.
+ * Owns the live-session lifecycle: creation (resume and pre-resume repair), the
+ * prompt-hash sweep that retires sessions compacting in-process, the send/steer
+ * retry policy, and shutdown.
  */
 export class LiveSessionManager {
   private liveSessions = new Map<string, RuntimeSession>();
@@ -144,32 +126,18 @@ export class LiveSessionManager {
   private readonly firstQuotaRetry = new Map<string, string>();
   private liveSessionCreates = new Map<string, Promise<RuntimeSession>>();
   private stopping = false;
-  /**
-   * Turns currently inside runWithRetry. Shutdown waits on these (bounded) so
-   * the process does not exit between a turn's session dying and its block
-   * transcript being flushed.
-   */
+  /** Turns inside runWithRetry: shutdown waits (bounded) for them to flush their transcripts. */
   private inFlightTurns = new Set<Promise<string>>();
-  /**
-   * Keys a /rewind is working on (see suspendForRewind). While a key is held,
-   * no live session is created or handed out for it: turns that arrive
-   * meanwhile (queued messages, steered drains, crons, heartbeats) wait here
-   * and then run on the rewound conversation.
-   */
+  /** Keys a /rewind holds: no session is created or handed out; arriving turns wait, then run on the rewound conversation. */
   private sessionHolds = new Map<string, Promise<void>>();
   /**
-   * Turns inside dispatchTurn, per key. A turn is running from the moment it
-   * is dispatched (still building its session, or built and not yet claimed),
-   * not only once LiveSession.isBusy() says so. suspendForRewind marks every
-   * one present as interrupted, so it ends with TurnInterruptedError at its
-   * next step instead of running later.
+   * Turns inside dispatchTurn, per key, from dispatch on (wider than isBusy()).
+   * suspendForRewind marks each interrupted so it ends at its next step.
    */
   private dispatches = new Map<string, Set<{ interrupted: boolean }>>();
   /**
-   * Per-key generation, bumped by suspendForRewind. A session build captures
-   * it (and the SDK id it resumes) at start and refuses to publish if either
-   * changed, so a build that outlived a rewind's wait cannot publish a session
-   * resuming the pre-rewind conversation.
+   * Per-key generation, bumped by suspendForRewind. A build that sees it (or
+   * the SDK id it resumes) changed refuses to publish a pre-rewind session.
    */
   private generations = new Map<string, number>();
   /** Release for each hold in `sessionHolds`; stop() releases them all. */
@@ -177,11 +145,8 @@ export class LiveSessionManager {
   /** The idle reaper's timer; armed with the first live session, cleared by stop(). */
   private idleReapTimer: ReturnType<typeof setInterval> | undefined;
   /**
-   * Reaped sessions that are closing. The reaper closes a session but leaves
-   * it in `liveSessions` until its CLI child has exited (bounded by
-   * IDLE_REAP_CLOSE_WAIT_MS): that child may still append exit-time records to
-   * the transcript. Every lookup of the key still finds the entry and handles
-   * it (see `closingWait`); the promise here resolves when it is removed.
+   * Reaped sessions still closing: kept in `liveSessions` until their child
+   * exits (it may append to the transcript); resolves when removed (`closingWait`).
    */
   private closing = new WeakMap<RuntimeSession, Promise<void>>();
 
@@ -189,11 +154,7 @@ export class LiveSessionManager {
   /** Owner notices for SDK informational warnings, deduped per tag and session. */
   private readonly informationalNotices: InformationalNotices;
 
-  /**
-   * `runtime`: what opens a session (runtime/session.ts). The Claude runtime
-   * is the only one; a test passes its own to hand the manager a session of
-   * another shape.
-   */
+  /** `runtime`: what opens a session; a test passes its own. */
   constructor(private readonly deps: LiveSessionManagerDeps, private readonly runtime: ClaudeSessionRuntime = new ClaudeRuntime()) {
     this.links = new SessionLinks(deps, (session) => this.sharedPrompt.has(session) ? undefined : this.runtimeOf.get(session));
     const isCurrent = (key: string, session: RuntimeSession): boolean => this.liveSessions.get(key) === session;
@@ -241,10 +202,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * Could a group's turn run on the owner's session `key` now, on the shared
-   * prompt? For the turns waiting until it can (deferred-group-turns.ts).
-   * Advice only: the turn itself is checked again where it is dispatched.
-   * `never`: the live session is on a runtime that has no shared prompt.
+   * Could a group's turn run on the owner's session now, on the shared prompt?
+   * Advice for deferred-group-turns.ts; the turn is checked again at dispatch.
+   * `never`: the live session's runtime has no shared prompt.
    */
   sharedTurnReadiness(key: string): "ready" | "busy" | "never" {
     const live = this.liveSessions.get(key);
@@ -262,11 +222,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * Soft-stop the key's running turn (SDK interrupt); the session stays. False when nothing runs.
-   * A stop the CLI did not take becomes the hard stop, which closes the session: it is then
-   * closed like a timed-out one, kept as closing until its child exits, so the next turn does
-   * not resume beside a CLI that may still append. Runs before the interrupted turn's
-   * rejection can reach the queue: `stop()` interrupts synchronously just before it returns.
+   * Soft-stop the key's running turn; false when nothing runs. A stop the CLI
+   * did not take becomes the hard stop: the session is then kept closing until
+   * its child exits, so the next turn does not resume beside a live writer.
    */
   async stopTurn(key: string): Promise<boolean> {
     const live = this.liveSessions.get(key);
@@ -277,10 +235,8 @@ export class LiveSessionManager {
   }
 
   /**
-   * Is a turn running on this key in any phase: dispatched (still building
-   * its session, or built and not yet claimed), being answered, or held by a
-   * /rewind? Wider than isBusy(), which only sees the answering phase. Used to
-   * refuse a model switch from the web rather than close a session under a turn.
+   * Is a turn on this key in any phase: dispatched, building, answering, or
+   * held by a /rewind? Wider than isBusy().
    */
   hasTurnInFlight(key: string): boolean {
     return this.isBusy(key) || (this.dispatches.get(key)?.size ?? 0) > 0
@@ -288,10 +244,8 @@ export class LiveSessionManager {
   }
 
   /**
-   * Background work on the key's live session that a compact reload would
-   * cut: live non-ambient tasks, and a drained task whose report turn is
-   * still due (bounded by TASK_REPORT_WAIT_MS). Nothing without a
-   * live session.
+   * Background work a compact reload would cut: live non-ambient tasks, and a
+   * task report still due (bounded by TASK_REPORT_WAIT_MS).
    */
   backgroundState(key: string): BackgroundState {
     const live = this.liveSessions.get(key);
@@ -321,11 +275,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * Approve a session-file rewrite and mark the compact pending, in one
-   * synchronous step (see compact-reservations.ts): refused while background
-   * work runs; once approved, new background launches on the session are
-   * denied until it reloads, the rewrite reports no reload pending, or the
-   * reservation's TTL runs out.
+   * Approve a session-file rewrite and mark the compact pending in one
+   * synchronous step (compact-reservations.ts): refused while background work
+   * runs; once approved, new launches are denied until the reload or the TTL.
    */
   reserveCompact(key: string, sdkSessionId: string): ReserveResult {
     // A reaped session's CLI may still be writing the file a rewrite would
@@ -390,11 +342,7 @@ export class LiveSessionManager {
     return this.liveSessions.get(key)?.isAlive() ?? false;
   }
 
-  /**
-   * The skills the key's live session has loaded (web Study): `undefined`
-   * when it has no live session (never creates one), null when it did not
-   * answer.
-   */
+  /** The skills the live session loaded: `undefined` without one (never creates one), null when it did not answer. */
   async readSkills(key: string): Promise<SkillList | null | undefined> {
     const session = this.liveSessions.get(key);
     if (!session?.isAlive()) return undefined;
@@ -412,10 +360,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * The spawn gate's context reading: the nudger's (`lastResult`), unless the
-   * SDK compacted the session since it was taken. A pre-compact number would
-   * keep the gate shut on context that is gone, so it counts as unknown until
-   * the next turn ends with a fresh reading.
+   * The spawn gate's context reading, unless the SDK compacted since: a
+   * pre-compact number would keep the gate shut, so it is unknown until the
+   * next turn ends.
    */
   spawnGateReading(key: string): QueryResult | null {
     const session = this.liveSessions.get(key);
@@ -428,11 +375,7 @@ export class LiveSessionManager {
     return this.liveSessions.get(key)?.lastResult ?? null;
   }
 
-  /**
-   * `abandon`: asked when a build was discarded (rewind, stale id); true
-   * returns the dead session instead of building again, for a turn the rewind
-   * itself stopped.
-   */
+  /** `abandon`: asked after a discarded build; true returns the dead session (the rewind stopped this turn). */
   async getOrCreateLiveSession(key: string, abandon?: () => boolean): Promise<RuntimeSession> {
     for (;;) {
       // A rewind holds this key (wait, then use the rewound conversation), or
@@ -499,17 +442,10 @@ export class LiveSessionManager {
   }
 
   /**
-   * Take a key away from every turn so /rewind can fork its transcript.
-   *
-   * Holds the key first (no live session is created or handed out for it),
-   * then interrupts whatever is running: its requests reject with
-   * TurnInterruptedError, which is never retried. Waits, bounded, for the
-   * session's SDK event loop to end so nothing more is handled or delivered
-   * from it. The CLI child can still append exit-time records after that; the
-   * caller waits for the transcript itself to go quiet. A session the idle
-   * reaper already closed is waited for here (its child's exit, bounded).
-   *
-   * The caller must call `release()` in a finally: held turns wait on it.
+   * Take a key away from every turn so /rewind can fork its transcript: hold
+   * it, interrupt what runs (TurnInterruptedError, never retried), and wait
+   * (bounded) for the SDK loop to end; a reaped session's child too. The
+   * caller waits for the transcript to go quiet, and must `release()` in a finally.
    */
   async suspendForRewind(key: string, timeoutMs = REWIND_SUSPEND_TIMEOUT_MS): Promise<{ stoppedTurn: boolean; droppedMessages: number; release: () => void }> {
     if (this.stopping) throw new RewindError({ kind: "stopping" });
@@ -569,11 +505,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * The Claude account `key`'s conversation is bound to, while that account is
-   * still configured: one removed or renamed in config no longer exists, and
-   * such a conversation is adopted like an unbound one. Read when a session is
-   * built, and by a forced compaction's summary call, which must run on the
-   * same account. Both ask only with subscription profiles on.
+   * The account `key`'s conversation is bound to, while still configured (one
+   * removed from config is adopted like an unbound conversation). A forced
+   * compaction's summary must run on the same account.
    */
   boundProfile(key: string): string | undefined {
     const bound = this.profileBinding.get(key);
@@ -585,12 +519,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * Forced compaction, step 0 (force-compactor.ts): take the key away from
-   * every turn, synchronously. Reserves the session's one rewrite slot
-   * (`reserveForced`: refused while another compact holds it) and holds the
-   * key like a /rewind does, so a queued message, a steered drain, a cron or a
-   * heartbeat waits and then runs on the compacted session. Null when refused
-   * (another rewrite or a rewind holds the key, or shutdown began).
+   * Forced compaction, step 0 (force-compactor.ts): reserve the session's one
+   * rewrite slot and hold the key like a /rewind, synchronously. Null when
+   * another rewrite or a rewind holds it, or shutdown began.
    */
   holdForForceCompact(key: string): ForceCompactHold | null {
     if (this.stopping || this.sessionHolds.has(key)) return null;
@@ -626,16 +557,11 @@ export class LiveSessionManager {
   }
 
   /**
-   * Forced compaction, step 1: with the key held, let the live session finish
-   * what it is doing (a steered turn already promoted; bounded by
-   * `idleTimeoutMs`, then interrupted), call `beforeClose` (the compactor
-   * records the background work as interrupted there; false aborts with the
-   * session untouched), then close it, which stops its background agents and
-   * commands, and wait (bounded) for its CLI child to exit, so nothing appends
-   * to the file the compaction is about to rewrite. Returns the SDK session id
-   * to compact, or null when aborted (also when the closed CLI did not exit in
-   * time: nothing is rewritten under a live writer). A key with no live
-   * session goes straight to `beforeClose`.
+   * Forced compaction, step 1: let the live session finish (bounded, then
+   * interrupted), call `beforeClose` (false aborts, session untouched), close
+   * it, and wait (bounded) for its child to exit. Returns the SDK id to
+   * compact, or null when aborted or the child did not exit: nothing is
+   * rewritten under a live writer.
    */
   async quiesceForForceCompact(
     hold: ForceCompactHold,
@@ -821,29 +747,12 @@ export class LiveSessionManager {
   }
 
   /**
-   * Build the key's session on OpenCode (`chooseRuntime` said so: the owner's
-   * own conversation, on a listed model). The same shape as the Claude branch:
-   * everything asynchronous first (`prepare`: the host, the model, the
-   * conversation created or found), then `open()` and the re-checks of
-   * `publishOrDiscard` with no yield in between.
-   *
-   * Nothing here falls back to Claude. A runtime that is not installed or
-   * does not load, a model the host does not list, a host that does not
-   * start: the build rejects and the turn fails with that message. A
-   * `provider/model` id means nothing to Claude, and a turn quietly answered
-   * by another model than the owner chose is worse than one that says why it
-   * did not run.
-   *
-   * A `dm:` session has both prompts and picks one per model call; any other
-   * has one. A turn that is not the session's own is refused before it
-   * reaches such a session unless `runtimes.opencode.groups` is on and the
-   * session is a `dm:` one (`refuseForeignTurn`).
-   *
-   * A conversation OpenCode no longer has ("No conversation found") starts a
-   * new one here, once, and its id replaces the dead one in place when the
-   * session is published. Not `clearSdkSessionId` as for Claude: that retires
-   * the key's whole entry, and with it the Claude conversation set aside on
-   * it (or, when the dead id was the one set aside, the active Claude link).
+   * Build the key's session on OpenCode, shaped like the Claude branch: all
+   * awaits in `prepare`, then `open()` and `publishOrDiscard` with no yield.
+   * Never falls back to Claude: a turn answered by a model the owner did not
+   * choose is worse than one that says why it failed. A conversation OpenCode
+   * lost starts a new one once, its id replacing the dead one in place (not
+   * `clearSdkSessionId`, which would retire the parked Claude link).
    */
   private async createOpencodeSession(key: string, generation: number, model: ModelRef): Promise<RuntimeSession> {
     const opencode = this.deps.opencode!;
@@ -919,29 +828,12 @@ export class LiveSessionManager {
   }
 
   /**
-   * A turn that is not the owner's own never runs on an OpenCode session,
-   * unless the exception below applies. Such a session has the owner's full
-   * prompt (private memory index, private people) and no shared variant to
-   * reload as, so a turn a summoned group steers, or a mixed batch, is refused
-   * here with no model call: a steer is declined (it runs as its own turn, and
-   * is refused then), anything else gets SharedPromptUnavailableError, and the
-   * caller keeps the turn until the session can run it
-   * (deferred-group-turns.ts), telling only the owner. `/summon` is refused up
-   * front while the owner's conversation is on OpenCode, so this is the
-   * backstop (a summon active before the model was switched in the config
-   * file, a race). The tool gate bars such a turn as well (`barred` in the
-   * session's binding).
-   *
-   * The owner's own turn while a group is summoned runs: nothing private is
-   * shown to anyone but the owner, as on a Claude session that could not be
-   * reloaded. A Claude session is never refused here.
-   *
-   * With `runtimes.opencode.groups` on, a `dm:` session serves such a turn: it
-   * is built with both prompts and picks one per model call, the shared one
-   * and no instruction files on a turn that is not the owner's own, with the
-   * gates judging each tool call for that turn (buildOpencodeRequest, BARRED
-   * TURNS). Any other session (a task's) has no shared prompt, and the rule
-   * above stands for it.
+   * A turn not the owner's own never runs on an OpenCode session: it has the
+   * full prompt and no shared variant, so such a turn is refused with no model
+   * call (a steer declined, else SharedPromptUnavailableError; the caller keeps
+   * it). The backstop behind refusing `/summon`. The owner's own turn during a
+   * summon runs. Exception: with `runtimes.opencode.groups` on, a `dm:` session
+   * serves it with the shared prompt per model call. Never refuses Claude.
    */
   private foreignTurnOnOpencode(key: string, session: RuntimeSession): boolean {
     if (this.runtimeOf.get(session) !== "opencode" || this.deps.isOwnAudienceTurn(key)) return false;
@@ -957,23 +849,16 @@ export class LiveSessionManager {
   }
 
   /**
-   * The last step of building a session, whatever runtime it is on: discard it
-   * if the key moved on while it was being built, else put it in the map and
-   * run `publish` (what only its runtime's branch keeps about it). Returns
-   * whether it was published. Synchronous: the caller comes here straight from
-   * `open()`, with no yield in between.
+   * The last step of any build: discard if the key moved on meanwhile, else
+   * publish into the map. Synchronous, straight from `open()`.
    */
   private publishOrDiscard(
     key: string, session: RuntimeSession, generation: number, resumeId: string | undefined, publish: () => void,
     /** The id the key resumes now, on the session's runtime. */
     linkedId: () => string | undefined = () => this.deps.getSdkSessionId(key),
   ): boolean {
-    // Re-checked after the build's awaits, not only before them: the build
-    // yields (external MCP setup can spend real time on OAuth), and stop() may
-    // have run its one-time sweep of `liveSessions` meanwhile. A session
-    // published now would outlive that sweep, keep an SDK child running, and be
-    // killed at exit with its turn's transcript unflushed. Closing it here
-    // settles that turn synchronously, and dispatchTurn turns it into a refusal.
+    // Re-checked after the build's awaits: stop() may have swept the map
+    // meanwhile, and a session published now would die at exit unflushed.
     if (this.stopping) {
       session.close();
       log.info({ key }, "Discarding a live session that finished building after shutdown began");
@@ -1005,25 +890,11 @@ export class LiveSessionManager {
   }
 
   /**
-   * Idle sessions are closed. Every live session is a CLI child process (plus
-   * one process per stdio MCP server); kept, a group that spoke once would hold
-   * its whole tree resident until the next prompt change or shutdown. Closing
-   * one costs little: the next message resumes it from disk, and the prompt
-   * cache is server-side, so it outlives the child up to its own TTL.
-   *
-   * Only a session with nothing going on is closed: no turn in any phase
-   * (`hasTurnInFlight`), no live task, ambient watchers included (closing
-   * kills them), no task report still due, no compact waiting on its reload,
-   * no explicit MCP reconnect running on it, no SDK id the registry has not
-   * stored yet (`linkStore.isUnpersisted`), and no prompt-stale retirement
-   * already in charge of it.
-   *
-   * The CLI child is still exiting after close() (and may append exit-time
-   * records to the transcript), so the reaped session stays in the map, marked
-   * closing, until the child has exited (bounded). Whatever finds it there
-   * follows its usual rule for a key with a session: a message waits before
-   * resuming, a /rewind waits before its snapshot, a compact reservation is
-   * refused ("session-closing", retried later like any other refusal).
+   * Close idle sessions: each is a CLI child plus its stdio MCP servers, and
+   * resuming from disk is cheap (the prompt cache is server-side). Which
+   * sessions qualify: `src/agent/AGENTS.md`, plus none a prompt-stale
+   * retirement already owns. A reaped one stays in the map, closing, until its
+   * child exits; a compact reservation is meanwhile refused ("session-closing").
    */
   private armIdleReaper(): void {
     const timeoutMs = config.liveSessionIdleTimeoutMs;
@@ -1039,12 +910,8 @@ export class LiveSessionManager {
     const reaped: string[] = [];
     for (const [key, session] of [...this.liveSessions]) {
       if (!session.isAlive() || this.promptRetirement.has(session)) continue;
-      // The report wait is bounded, as in backgroundState(): a result folded
-      // into a turn that was already running never clears the flag, and an
-      // unbounded check would keep such a session alive forever.
-      // isUnpersisted: the registry refused this session's id, so the live
-      // session holds the only usable one until a later turn stores it.
-      // Not variantSwitchBlocker: see there for how the two differ.
+      // The report wait is bounded: a result folded into a running turn never
+      // clears the flag. isUnpersisted: the live session holds the only usable id.
       if (this.hasTurnInFlight(key) || this.linkStore.isUnpersisted(key) || this.workBlocker(key, session)) {
         session.noteActivity();
         continue;
@@ -1067,12 +934,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * Close a session whose query timed out, like a reaped one: its entry stays
-   * (closing) until the CLI child has exited, so the resume that follows does
-   * not start a second child on a transcript the first may still be writing.
-   * Every request the timeout rejected (the owner, merged and steered
-   * messages) lands here; only the first finds the session still the key's
-   * open entry. The conversation stays linked: nothing here unlinks it.
+   * Close a timed-out session like a reaped one, so the resume does not start a
+   * second child on a transcript the first may write. Only the first rejected
+   * request finds it open; the conversation stays linked.
    */
   private closeTimedOut(key: string, session: RuntimeSession | undefined): void {
     if (!session) return;
@@ -1087,23 +951,16 @@ export class LiveSessionManager {
     if (this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeUntilExit(key, session);
   }
 
-  /**
-   * The manager's per-session state a closed session leaves behind: its
-   * prompt-stale mark, its MCP server lists, its MCP health. Every close
-   * path clears it here, through one of the two strategies below (stop()
-   * drops every session).
-   */
+  /** Clear the manager's per-session state a closed session leaves (prompt-stale mark, MCP lists and health). */
   private forgetSessionState(key: string, session: RuntimeSession): void {
     this.promptRetirement.forget(session);
     this.mcp.sessionClosed(key, session);
   }
 
   /**
-   * Close strategy "drop now": the entry leaves the map at once, so the key's
-   * next session can start before this one's CLI child has exited. For a
-   * path that holds the key itself (rewind, forced compaction), one that
-   * ends the conversation (/new, a lost conversation), and shutdown. The
-   * caller ends the session (close() or interrupt()).
+   * Close "drop now": the entry leaves at once. For paths holding the key
+   * themselves (rewind, forced compaction), ending the conversation, and
+   * shutdown. The caller ends the session.
    */
   private dropSession(key: string, session: RuntimeSession): void {
     this.liveSessions.delete(key);
@@ -1111,12 +968,8 @@ export class LiveSessionManager {
   }
 
   /**
-   * Close strategy "keep until exit": close the session but keep its entry,
-   * marked closing, until its CLI child has exited (bounded by
-   * IDLE_REAP_CLOSE_WAIT_MS), so the session that resumes the conversation
-   * does not start a second child on a transcript the first may still be
-   * writing. For the idle reaper, a timeout, closeToResume and the
-   * prompt-variant switch.
+   * Close "keep until exit": the entry stays, closing, until the child exits
+   * (bounded). For the reaper, a timeout, closeToResume and the variant switch.
    */
   private closeUntilExit(key: string, session: RuntimeSession, switchingProfile = false): void {
     session.close();
@@ -1141,22 +994,15 @@ export class LiveSessionManager {
   }
 
   /**
-   * Close the key's session for one that resumes its conversation (a model
-   * switch, the retry after a session error): like a timed-out one, its id is
-   * stored first if the registry still lacks it, and the next session waits
-   * for its CLI to exit. `session`: only if it is still the key's open entry.
-   * Another request's retry may already have replaced it, and after /new its
-   * id must not be linked again.
+   * Close the key's session for one that resumes it (a model switch, a retry):
+   * its id stored first if missing. `session`: only while still the open entry,
+   * since another retry may have replaced it, and after /new it must not relink.
    */
   closeToResume(key: string, session = this.liveSessions.get(key)): void {
     if (session && this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeTimedOut(key, session);
   }
 
-  /**
-   * /new: close the key's session and end every turn already dispatched for
-   * the key, as a /rewind does. None of them is retried: the retry would run
-   * the old conversation's message in the new one.
-   */
+  /** /new: close the session and end every dispatched turn, none retried (it would run in the new conversation). */
   closeForNewSession(key: string): void {
     this.links.discardUnwrittenSwitch(key);
     for (const token of this.dispatches.get(key) ?? []) token.interrupted = true;
@@ -1176,23 +1022,12 @@ export class LiveSessionManager {
     }
   }
 
-  /**
-   * Run one turn, with the retry and shutdown policy below. Registered in
-   * `inFlightTurns` for its whole life so `stop()` can wait for it to finish
-   * flushing before the daemon exits.
-   */
+  /** Run one turn with the retry and shutdown policy, registered in `inFlightTurns` for its whole life. */
   async runWithRetry(req: RunWithRetryRequest): Promise<string> {
-    // Admission closes with stop(). `Agent.stop()` stops the channels only
-    // after this manager finishes, so messages keep arriving during shutdown;
-    // without this gate each would build a live SDK child after stop() swept
-    // the map, invisible to that sweep, which would ship blocks and then die at
-    // exit with its block transcript unflushed.
-    // Every exit from a turn signals completion, hence a `finally` around the
-    // whole dispatch rather than a call in `recordTurnCompletion`: that hook
-    // runs only on the paths that end with a result, and a turn can also leave
-    // via a shutdown refusal, a session closed during shutdown, a query
-    // timeout or an unrecoverable session error. A deferred restart waiting on
-    // the end of the turn must not be stranded by any of them.
+    // Admission closes with stop(): channels stop only after this manager, and
+    // a session built after the sweep would die at exit unflushed. The
+    // `finally` signals completion on every exit (refusal, timeout, error), so
+    // a deferred restart waiting for the turn's end is never stranded.
     let merged = false;
     try {
       if (this.stopping) return this.refuseForShutdown(req, "admitted after stop()");
@@ -1220,14 +1055,8 @@ export class LiveSessionManager {
   }
 
   /**
-   * Decline a turn shutdown will never process, without losing anything it
-   * managed to deliver first.
-   *
-   * A refused turn has usually shipped nothing, but this is also where a turn
-   * admitted before stop() that only got as far as session construction
-   * lands, and the sink is the one thing that knows whether a block escaped.
-   * Flushing an empty sink is a no-op; not flushing a non-empty one loses the
-   * record of a message the owner already has.
+   * Decline a turn shutdown will never process, flushing what it delivered: a
+   * turn admitted before stop() may have shipped a block.
    */
   private refuseForShutdown(req: RunWithRetryRequest, reason: string): string {
     const recorded = req.flushOnShutdown?.() ?? false;
@@ -1240,13 +1069,8 @@ export class LiveSessionManager {
 
   /** A turn whose session shutdown closed under it. */
   private cutShortByShutdown(req: RunWithRetryRequest): string {
-    // Flush before converting: resolving with NO_REPLY makes this a successful
-    // turn to TurnRunner, so its rejection path (which normally flushes a
-    // turn's per-block transcript slots) never runs, and its success path
-    // would record this "NO_REPLY" as the outcome, replacing a block the owner
-    // already has with a claim that the turn was silent. The sink writes what
-    // it delivered and tells TurnRunner it has recorded, which suppresses the
-    // NO_REPLY entry.
+    // Flush first: resolving with NO_REPLY makes this a success to TurnRunner,
+    // whose success path would record "silent" over a block the owner has.
     const recorded = req.flushOnShutdown?.() ?? false;
     req.onShutdownInterrupted?.();
     log.info(
@@ -1306,11 +1130,8 @@ export class LiveSessionManager {
         session = await this.sessionForTurn(key, steer, token);
         // Stopped by /rewind while it was still getting its session.
         if (token.interrupted) throw new TurnInterruptedError();
-        // Shutdown began while the session was being built, so publishOrDiscard
-        // closed it instead of publishing it. Refuse rather than call send() on
-        // it: the "Session is closed" that would come back looks like a session
-        // that ran and died mid-turn, and would record this never-processed
-        // prompt as a silent turn.
+        // Shutdown closed the session mid-build: refuse, or the "Session is
+        // closed" from send() would record this prompt as a silent turn.
         if (this.stopping && !session.isAlive()) {
           return this.refuseForShutdown(req, "session built after stop() began");
         }
@@ -1360,13 +1181,9 @@ export class LiveSessionManager {
       if (token.interrupted) throw new TurnInterruptedError();
       // Refused before anything reached the model. The caller answers it.
       if (err instanceof SharedPromptUnavailableError) throw err;
-      // A turn the CLI ended on an error result is not a session error:
-      // runTurnOnSession already recorded it, and it goes to TurnRunner's error
-      // policy untouched. Never retried: the conversation is intact, and a
-      // re-run would re-send blocks that already shipped. The exceptions: a
-      // resume that cannot find its conversation (the SDK reports it as a
-      // zero-turn error result, so nothing ran; see isResumeMissing), and the
-      // quota retry below.
+      // An error result is no session error: already recorded, and never
+      // retried (blocks may have shipped). Exceptions: a resume that found no
+      // conversation (isResumeMissing) and the quota retry below.
       const route = session && this.subscriptionRoutes.get(session);
       const emptyLimitError = !steer && err instanceof SdkResultError && err.apiError?.kind === "rate_limit" && err.apiError.nothingRan;
       if (route && emptyLimitError && route.rejections === rejectionsAtSend && subscriptionFailoverEnabled()) {
@@ -1388,14 +1205,9 @@ export class LiveSessionManager {
       }
 
       if (errMsg.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
-        // Keep the conversation. Closing the live session kills the SDK child,
-        // so nothing stale keeps running; the transcript and its link stay, and
-        // the next turn (a task report, a message, a wake) resumes it. Retiring
-        // it would turn one slow turn into a sub-session that cannot find its
-        // conversation, or a chat started over on a blank session. Repeats are
-        // bounded where turns start: a sub-session pauses after MAX_FAIL_STREAK
-        // failed turns in a row, and a chat runs a turn only when something
-        // arrives for it.
+        // Keep the conversation: closing kills the child, the next turn resumes.
+        // Retiring it would turn one slow turn into a lost one. Repeats are
+        // bounded where turns start (MAX_FAIL_STREAK for a task).
         log.warn({ err, key }, "Query timed out; closed the live session, the conversation stays linked and resumes on the next turn");
         this.closeTimedOut(key, session);
         throw err;
@@ -1409,15 +1221,9 @@ export class LiveSessionManager {
         // the owner over on a blank session.
         if (this.stopping) throw err;
 
-        // No retry once anything has shipped. If block A reached the owner and
-        // the SDK child then died, re-running the prompt regenerates the turn
-        // and says A again. Skipping the first N blocks by index is not sound:
-        // the retry is a new sampling, which can differ in text, order and
-        // number of blocks, so it would swallow new content or still repeat A.
-        // An error note that the turn died is better than a second copy of A.
-        // Turns that shipped nothing (housekeeping turns with suppressDelivery,
-        // and turns that fail while the child is starting or resuming, where
-        // these errors mostly occur) still retry.
+        // No retry once anything shipped: a re-run is a new sampling, so it
+        // would repeat or swallow blocks; skipping by index is unsound. Turns
+        // that shipped nothing still retry.
         if (hasShipped?.()) {
           log.warn(
             { err, key },
@@ -1446,11 +1252,8 @@ export class LiveSessionManager {
           // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
           return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session built after stop() began");
         }
-        // A session built for this turn has the variant it needs; one somebody
-        // else built meanwhile may not. Never the full prompt for a group's
-        // turn: no retry then, and the original error rather than a refusal:
-        // the first attempt may already have reached the model, and a refusal
-        // says nothing ran (and would queue its messages again).
+        // Never the full prompt for a group's turn: no retry then, and the
+        // original error, since the first attempt may have reached the model.
         if (quotaRetry) {
           const retryRoute = this.subscriptionRoutes.get(retrySession);
           if (!retryRoute || retryRoute.profile.name === route.profile.name
@@ -1501,27 +1304,10 @@ export class LiveSessionManager {
   }
 
   /**
-   * The live session a turn runs on, built with the prompt variant the turn
-   * needs (`deps.promptVariant`, read at dispatch, not when the message was
-   * queued: a summon or a second audience can arrive in between).
-   *
-   * A dm: session has two variants, and a live session keeps the one it was
-   * built with. When that is not the one this turn needs, the session is
-   * closed and resumed from disk as the other, but only when it can be closed
-   * without cutting anything (`variantSwitchBlocker`). Not `retireWhenIdle`:
-   * that waits for the queue to empty, and the turn waiting here would run on
-   * the old prompt first.
-   *
-   * When it cannot be closed right now:
-   * - the owner's own turn (`required` false) runs on the live session as it
-   *   is. Nothing private is shown to anyone but the owner.
-   * - a turn a group is steering waits, up to PROMPT_VARIANT_SWITCH_WAIT_MS,
-   *   and is then refused (SharedPromptUnavailableError; the caller keeps it
-   *   for later, deferred-group-turns.ts). Background work is never stopped
-   *   to make room for it.
-   * - a steer is never the one to close a session: it would cut the turn it
-   *   meant to join. One that must have the shared prompt is declined
-   *   (SteerDeclinedError: back to the queue as its own turn); any other joins.
+   * The live session a turn runs on, with the prompt variant it needs
+   * (`deps.promptVariant`, read at dispatch). Rules: `src/agent/AGENTS.md`
+   * ("two variants"). A steer never closes a session: it would cut the turn it
+   * means to join; one needing the shared prompt is declined (SteerDeclinedError).
    */
   private async sessionForTurn(
     key: string, steer: boolean, token: { interrupted: boolean }, retry?: { session: RuntimeSession; firstPlannedId?: string },
@@ -1595,12 +1381,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * Was the file of this idle session rewritten since it was loaded (a
-   * compact, rollup or prune run from another session or a terminal)? The
-   * reload otherwise waits for the end of a turn, and that turn would run on
-   * the pre-compact context: "Prompt is too long" again, and its records
-   * parented on uuids the compact removed. A busy session is left to the end
-   * of its turn (recordTurnCompletion).
+   * Was this idle session's file rewritten since it loaded (a compact run
+   * elsewhere)? Else the turn would run on the pre-compact context. A busy
+   * session reloads at its turn's end.
    */
   private reloadDueBeforeTurn(key: string, session: RuntimeSession): boolean {
     if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
@@ -1624,16 +1407,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * Why the key's live session cannot be closed and resumed right now, or
-   * undefined when it can.
-   *
-   * Not the idle reaper's check, though they share `workBlocker`. The reaper
-   * counts every dispatch and session build (`hasTurnInFlight`), this one
-   * every dispatch but its own turn's; this one names a rewind or compaction
-   * hold, which the reaper sees through `hasTurnInFlight`; and on an id the
-   * registry lacks the reaper waits (`linkStore.isUnpersisted` only), while
-   * this one stores it now (also when the registry holds another id) and is
-   * blocked only if that write fails.
+   * Why the live session cannot be closed and resumed now, or undefined. Unlike
+   * the reaper's check it ignores its own turn's dispatch, names a rewind or
+   * compaction hold, and stores a missing id now instead of waiting.
    */
   private variantSwitchBlocker(key: string, session: RuntimeSession, own: { interrupted: boolean }): string | undefined {
     if (session.isBusy()) return "a turn is running";
@@ -1652,11 +1428,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * Work on the key's session that closing it would cut, the part the idle
-   * reaper and the prompt-variant switch both check: an explicit MCP
-   * reconnect, a live task (ambient watchers included), a task report still
-   * due (bounded: a result folded into a running turn never clears the
-   * flag), a task moving to the background, a compact waiting on its reload.
+   * Work closing the session would cut, shared by the reaper and the variant
+   * switch: an MCP reconnect, a live task, a task report due (bounded), a task
+   * moving to the background, a compact awaiting its reload.
    */
   private workBlocker(key: string, session: RuntimeSession): string | undefined {
     if (this.mcp.isReconnecting(key)) return "an MCP reconnect is running";
@@ -1669,14 +1443,10 @@ export class LiveSessionManager {
   }
 
   /**
-   * Run one attempt of a turn on a session and do its completion bookkeeping
-   * on every outcome that means the turn happened: a response, or an SDK
-   * error result (budget, an execution or API error: the session is intact,
-   * the turn is over, and its session id and stats must be kept, a failed
-   * first turn included, or it could never be resumed). A steered message
-   * that merged into another request's turn records nothing; that turn's
-   * owner does the bookkeeping. Every other rejection is a session error and
-   * propagates untouched to the caller's retry logic.
+   * Run one attempt and do its bookkeeping whenever the turn happened: a
+   * response or an SDK error result (its id and stats are kept, or it could not
+   * resume). A steer merged into another turn records nothing. Every other
+   * rejection is a session error for the retry logic.
    */
   private async runTurnOnSession(
     key: string,
@@ -1704,17 +1474,10 @@ export class LiveSessionManager {
     return response;
   }
 
-  /**
-   * Post-turn bookkeeping shared by runWithRetry's first attempt and its
-   * session-error retry: capture a new SDK session id, persist stats,
-   * reload after an external compact, and run the context-pressure check.
-   */
+  /** Post-turn bookkeeping: capture a new SDK id, persist stats, reload after an external compact, check context pressure. */
   private recordTurnCompletion(key: string, session: RuntimeSession, outcome: "threshold" | "prompt-too-long" | "turn-failed" = "threshold"): void {
-    // Capture the session id if new, or if an earlier capture could not be
-    // persisted. The registry may refuse a link change while its file is
-    // unreadable (SessionRegistryReadError); the model has already answered,
-    // so that must not fail the turn. The key is retried after the next turn;
-    // until then the live session works and only the durable link is missing.
+    // Capture a new or not-yet-persisted id. A refused registry write must not
+    // fail an answered turn: it is retried after the next turn.
     const sid = session.getSessionId();
     const retry = this.linkStore.isUnpersisted(key);
     const link = this.linkStore.storeLink(key, session, "owed", (err) => {
@@ -1734,12 +1497,8 @@ export class LiveSessionManager {
       // The trigger is consumed now; keep background launches denied until
       // the close below has happened.
       this.compactReservations.holdForReload(key);
-      // The rollup paths refuse while background tasks run and deny new
-      // launches until this reload (compact-reservations.ts), so this only
-      // fires for a rewrite that bypassed the gate (--no-daemon-check). The
-      // reload still has to happen: the in-memory session holds the
-      // pre-compact chain, and any turn it runs would append events parented
-      // on uuids the compact removed.
+      // Only a rewrite that bypassed the gate (--no-daemon-check) gets here.
+      // The reload is still due: the in-memory chain is pre-compact.
       if (session.tasks?.hasActiveBackgroundTasks()) {
         log.warn({ key }, "Compact reload closes a session with background tasks still running");
       }
@@ -1758,12 +1517,8 @@ export class LiveSessionManager {
         this.compactReservations.clear(key);
         log.info({ key }, "Session reloaded after compact");
       }
-      // No context-pressure check for this turn: its QueryResult was measured
-      // against the pre-compact context, so its reading is stale and high,
-      // and would escalate the nudge ladder falsely (a daily rollup right
-      // after a prune that already freed enough). Stale only ever reads high,
-      // so skipping cannot miss a latch reset; the next turn, on the reloaded
-      // session, gives a fresh reading.
+      // No pressure check: this reading is pre-compact, stale and high; the
+      // next turn gives a fresh one.
       return;
     }
 
@@ -1784,12 +1539,8 @@ export class LiveSessionManager {
   }
 
   /**
-   * Close every live session for shutdown; retries are disabled from here on.
-   *
-   * Awaited, because closing a session is only half of shutting a turn down:
-   * the turn still has to observe its rejection and flush what it delivered
-   * into the transcript. Exiting the process before that resolves loses the
-   * record of messages the owner is already holding.
+   * Close every live session for shutdown; no retries from here. Awaited: a
+   * turn must still observe its rejection and flush what it delivered.
    */
   async stop(): Promise<void> {
     // Set before any await: it is the admission gate (runWithRetry), the
@@ -1800,19 +1551,11 @@ export class LiveSessionManager {
     this.compactReservations.dispose();
     if (this.idleReapTimer) { clearInterval(this.idleReapTimer); this.idleReapTimer = undefined; }
 
-    // No hold outlives shutdown. The Agent awaits (bounded) and aborts any
-    // rewind before calling this; a rewind stalled past that budget must not
-    // leave turns parked on its hold. Released turns find `stopping` set and
-    // are refused, and the rewind itself can no longer publish (its publish
-    // step checks the Agent's stopping flag).
+    // No hold outlives shutdown: released turns find `stopping` and are refused.
     for (const release of [...this.holdReleases.values()]) release();
 
-    // Before the sessions are closed. Nothing new joins the hot-mount queue,
-    // and anything queued but unstarted bails at the top of
-    // applyExternalMcpHotMount, so this waits only on an operation already
-    // inside `setMcpServers`. Closing its session first would leave that
-    // control request hanging until the drain budget expired. The queue never
-    // rejects (hotMountExternalMcpServer installs a catch).
+    // Before closing sessions: this waits only on an operation already inside
+    // `setMcpServers`, whose control request would otherwise hang.
     await this.mcp.drain(SHUTDOWN_MCP_DRAIN_TIMEOUT_MS);
 
     // Prompt-stale sessions stay in the map until their idle-boundary
@@ -1827,16 +1570,9 @@ export class LiveSessionManager {
   }
 
   /**
-   * Wait for in-flight turns to settle (and so to flush), bounded.
-   *
-   * Re-snapshots until nothing is left: a single snapshot would abandon a
-   * turn that joins during the wait, and its delivered blocks would never
-   * reach the transcript. Admission is closed by now, so this is a second
-   * guard that costs one pass over an empty set.
-   *
-   * Every pass consumes at least one promise never seen before (`awaited`),
-   * so the loop cannot spin on a settled but not yet removed entry and starve
-   * the timeout timer (a macrotask) in a microtask loop.
+   * Wait (bounded) for in-flight turns to settle, re-snapshotting so a turn
+   * joining meanwhile is not abandoned. Each pass awaits at least one new
+   * promise, so the loop cannot starve the timeout timer.
    */
   private async awaitInFlightFlush(): Promise<void> {
     if (this.inFlightTurns.size === 0) return;

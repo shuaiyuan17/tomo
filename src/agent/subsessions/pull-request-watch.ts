@@ -1,15 +1,8 @@
 /**
- * Keeps the state of the pull requests the owner's tasks opened, for the web
- * UI. In memory only, and read from here only: what a title says is other
- * people's words, so it never goes on the record, in a prompt or in
- * task_status.
- *
- * - Asked only while somebody looks (a browser read the tasks a moment ago)
- *   or the task itself is still at work; never once it is merged or closed.
- * - Never in a request: a view answers with what is known now, and a change
- *   is told to the page like any other change of a task.
- * - At most MAX_ASKING at a time; one that fails is asked again ever more
- *   rarely, and keeps showing what was last known.
+ * The state of PRs the owner's tasks opened, for the web UI only (titles are
+ * others' words: never on the record or in a prompt), in memory. Asked only
+ * while somebody looks or the task works, never once merged or closed, never
+ * inside a request; at most MAX_ASKING at once, failures backed off.
  */
 import { log } from "../../logger.js";
 import type { WebPullRequest } from "../../web/protocol.js";

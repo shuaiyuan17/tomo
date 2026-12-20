@@ -79,15 +79,10 @@ export function extractAttachments(text: string): { cleanText: string; mediaPath
 }
 
 /**
- * The one meaning of a relative attachment path: relative to the workspace
- * (the agent's cwd, so what the model means), never to the daemon's own cwd
- * (launchd starts it in the user's home). An absolute path and one with a
- * leading `~` come back unchanged.
- *
- * The senders anchor a `MEDIA:` path right after extraction, so the string the
- * guards judge is the string a channel opens. Plain concatenation on purpose:
- * `path.join`/`resolve` fold `..` before any symlink is followed, and the
- * guards resolve in kernel order from the spelling they are given.
+ * The one meaning of a relative attachment path: against the workspace (the
+ * agent's cwd), never the daemon's; absolute and `~` paths unchanged. Anchored
+ * at extraction so the guards judge the string a channel opens. Concatenation
+ * on purpose: `join`/`resolve` would fold `..` before symlinks.
  */
 export function anchorAttachmentPath(p: string, workspaceDir: string): string {
   if (p.startsWith("/") || p.startsWith("~")) return p;

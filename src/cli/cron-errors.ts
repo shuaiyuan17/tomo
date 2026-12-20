@@ -2,12 +2,7 @@ import { CronStoreReadError } from "../cron/store.js";
 import type { CreatableSchedule } from "../cron/schedule.js";
 import type { CronJob } from "../cron/types.js";
 
-/**
- * The store could not be read (the database cannot be opened, or an old jobs
- * file is in the way). An error, not an empty store: "no scheduled tasks" over
- * an unreadable one would hide a real backlog. The CLI says so in one line
- * instead of a stack trace.
- */
+/** An error, not an empty store, which would hide a real backlog. One line, no stack trace. */
 export function cronStoreErrorMessage(err: CronStoreReadError): string {
   return `cron store unreadable: ${err.path}${err.detail ? ` (${err.detail})` : ""}`;
 }
@@ -15,11 +10,7 @@ export function cronStoreErrorMessage(err: CronStoreReadError): string {
 /** Where to look next. The jobs live in tomo.db: there is no file to fix or remove. */
 export const CRON_STORE_UNREADABLE_HINT = "`tomo db check` shows the database's state; Tomo imports an old jobs file when it starts.";
 
-/**
- * Run a store operation for a scriptable command: a read failure prints the
- * one-liner and exits non-zero, so callers can tell "no jobs" from "could not
- * look". Anything else propagates unchanged.
- */
+/** A read failure exits non-zero, so scripts can tell "no jobs" from "could not look". */
 export function withCronStore<T>(fn: () => T): T {
   try {
     return fn();
@@ -39,12 +30,7 @@ export interface SafeCronRead {
   unreadablePath?: string;
 }
 
-/**
- * Read the job list for a surface that must keep working without it (the
- * status report, the watch snapshot, the metrics scrape): failing whole would
- * hide everything else they report. The path comes back so the caller can say
- * "unreadable" instead of "none". Non-read errors still propagate.
- */
+/** For surfaces that must work without it; the path lets them say "unreadable", not "none". */
 export function readCronJobsSafely(store: { list(): CronJob[] }): SafeCronRead {
   try {
     return { jobs: store.list() };
@@ -54,12 +40,7 @@ export function readCronJobsSafely(store: { list(): CronJob[] }): SafeCronRead {
   }
 }
 
-/**
- * The `tomo cron add` refusal line for a schedule that cannot be created, in
- * the MCP tool's shape. `parseScheduleString` takes anything it does not
- * recognise as `kind: "cron"`, so a typo reaches croner, which throws only
- * when the expression is evaluated.
- */
+/** A typo parses as `kind: "cron"` and croner throws only on evaluation, so it is evaluated here. */
 export function cronAddRefusal(
   scheduleText: string,
   parsed: Exclude<CreatableSchedule, { kind: "ok" }>,

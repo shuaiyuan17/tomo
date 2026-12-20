@@ -7,14 +7,9 @@ import { applePlace, googlePlace, type Place } from "./places.js";
 import { LinkFetchError, safeFetch, type SafeFetchOptions, type SafeFetchResult } from "./safe-fetch.js";
 
 /**
- * Link cards, server side: what a link's card shows, fetched once and kept,
- * and the pictures and sounds it names, served from here so the browser never
- * connects to the site. The server's own fetch does: a site learns this
- * machine's address, and roughly when a card for its link was first shown.
- *
- * Every fetch goes through safeFetch (safe-fetch.ts). A failure of any kind
- * is an answer like any other, "nothing to show", kept for a while like a
- * success, so a dead link is not fetched again on every render.
+ * Link cards, fetched once by the server, with their pictures and sounds served
+ * from here: the browser never connects to the site (the site learns this
+ * machine's address). A failure is "nothing to show", kept like a success.
  */
 
 /** A page's head is read to here at most. */
@@ -127,10 +122,7 @@ export class LinkPreviews {
     return type ? { type, bytes: got.body } : undefined;
   }
 
-  /**
-   * The route for a picture or sound, named so the page can ask for it (and only for what a card
-   * named). ASSETS_NAMED is over twice PREVIEWS_KEPT: a kept card's names outlast it.
-   */
+  /** Only what a card named; ASSETS_NAMED is over twice PREVIEWS_KEPT, so names outlast their cards. */
   private name(url: string | undefined, kind: "image" | "audio"): string | undefined {
     if (!url) return undefined;
     const id = createHash("sha256").update(`${kind}\n${url}`).digest("hex").slice(0, 32);

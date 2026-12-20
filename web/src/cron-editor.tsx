@@ -15,7 +15,6 @@ import { useTranslation } from "./i18n/index.js";
 import { meta, type Mutator } from "./study-ui.js";
 import "./i18n/ns-cron.js";
 
-/** Keys this file picks at runtime, from literal maps (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: cron:form.mode.*
 // i18n-dynamic: cron:form.unit.*
 // i18n-dynamic: cron:form.problem.*

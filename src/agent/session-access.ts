@@ -25,19 +25,11 @@ export interface SessionAccessDeps {
   notifyOwner: (text: OwnerText) => Promise<boolean>;
 }
 
-/**
- * Policy and privacy decisions for every session and live turn: combines
- * `GroupPolicy`, live `TurnScope`, subagent attribution, task parent scope,
- * Allow-once grants, and hot-reloaded sandbox config.
- */
+/** Policy and privacy decisions for every session and live turn (group policy, turn scope, subagents, task scope, grants, sandbox config). */
 export class SessionAccess {
   constructor(private readonly deps: SessionAccessDeps) {}
 
-  /**
-   * Is a task's owning scope a group? Privacy follows the scope that spawned
-   * the task. An unknown scope (no record, unreadable table) counts as a
-   * group: fail closed.
-   */
+  /** Is a task's owning scope a group? Unknown (no record, unreadable table) counts as one. */
   taskScopeIsGroup(key: string): boolean {
     const parent = this.deps.parentKeyOf(key);
     // A `groupFullAccess` group's task is the owner's equal, like its turns.
@@ -49,11 +41,7 @@ export class SessionAccess {
     return isTaskSessionKey(sessionKey) ? this.taskScopeIsGroup(sessionKey) : isGroupSessionKey(sessionKey);
   }
 
-  /**
-   * What a barred turn of `groupKey` on `sessionKey` may reach right now: its
-   * policy (followed in the file, but for `groupFullAccess`) plus
-   * the Allow-once grants live on this session's turns.
-   */
+  /** What a barred turn of `groupKey` may reach now: its policy plus the session's live Allow-once grants. */
   barredGroupAccess(sessionKey: string, groupKey: string, opts: { once: boolean; agentId?: string } = { once: true }): BarredGroupAccess {
     this.deps.sandboxReload.refresh();
     const turns = this.deps.scope.turnsFor(sessionKey, opts.agentId);
@@ -87,13 +75,7 @@ export class SessionAccess {
     return policy.own.ownerEquivalent ? undefined : policy.tasks;
   }
 
-  /**
-   * What of a group's policy is fixed into its own session when the session is
-   * built (its tool list, its prompt), as one comparable string: the
-   * live-session manager resumes an idle session built under another. Undefined
-   * for any other key, and for the owner's equal, whose session waits for a
-   * restart.
-   */
+  /** A group's policy fixed into its session at build, as one string (an idle session built otherwise is resumed); undefined for the owner's equal. */
   groupSessionLimits(key: string): string | undefined {
     if (!isGroupSessionKey(key)) return undefined;
     this.deps.sandboxReload.refresh();
@@ -130,12 +112,7 @@ export class SessionAccess {
     return this.barredGroupAccess(sessionKey, groupKey, { once: false }).outside === "ask";
   }
 
-  /**
-   * The group whose own chat may manage sub-sessions on the turn in flight on
-   * `sessionKey` (`groupPolicies` `subsessions`, permissions/group-policy.ts),
-   * or undefined: the key is not such a group's, or another group has a part
-   * in the turn. Read on each call, so a switch turned off holds at once.
-   */
+  /** The group whose chat may manage tasks on this turn (its `subsessions` policy), or undefined; read per call. */
   groupTaskScope(sessionKey: string): string | undefined {
     if (!isGroupSessionKey(sessionKey)) return undefined;
     this.deps.sandboxReload.refresh();
@@ -145,11 +122,7 @@ export class SessionAccess {
     return live.every((a) => a === sessionKey || a === "dm") ? sessionKey : undefined;
   }
 
-  /**
-   * The `groupFullAccess` group the turn in flight on `sessionKey` belongs to,
-   * or undefined (permissions/group-policy.ts). Such a turn is treated as the
-   * owner's own: no bar, the owner's tools and prompt.
-   */
+  /** The `groupFullAccess` group the turn in flight belongs to, treated as the owner's own; or undefined. */
   fullAccessGroup(sessionKey: string, agentId?: string): string | undefined {
     const turns = this.deps.scope.turnsFor(sessionKey, agentId);
     const scoped = this.deps.scope.scopedCallerKey(sessionKey, agentId);

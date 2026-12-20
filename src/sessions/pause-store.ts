@@ -13,14 +13,8 @@ function isPauseEntry(value: unknown): value is PauseEntry {
 }
 
 /**
- * /pause state: the raw group keys whose inbound messages are dropped at
- * receipt, before any session, batcher or transcript sees them. Survives
- * restarts and never expires; only /resume lifts a pause. A null filePath
- * keeps the store in memory (tests).
- *
- * A pauses file that cannot be read pauses nothing and is never overwritten
- * (`KeyedJsonFile`); a /pause or /resume still takes effect until the daemon
- * restarts.
+ * /pause state: group keys whose messages are dropped at receipt. Never
+ * expires. An unreadable file pauses nothing and is never overwritten.
  */
 export class PauseStore {
   private readonly file: KeyedJsonFile<PauseEntry>;

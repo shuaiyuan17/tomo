@@ -15,12 +15,7 @@ import { WebError, type WebContext, type WebCronJob, type WebCronScheduleInput, 
 import { isEnoent } from "../fs-utils.js";
 import { webSessionId } from "./owner.js";
 
-/**
- * Optimistic concurrency over what the owner reviewed (the job's intent),
- * not scheduler bookkeeping, so a run starting or finishing between review
- * and confirmation does not invalidate the confirmation, while any edit to
- * the job itself does.
- */
+/** Over the job's intent, not run bookkeeping: a run between review and confirmation does not void it, an edit does. */
 function cronRevision(job: CronJob): string {
   const { id, name, schedule, message, sessionKey, enabled, deleteAfterRun } = job;
   return createHash("sha256").update(JSON.stringify({ id, name, schedule, message, sessionKey, enabled, deleteAfterRun })).digest("hex");
@@ -33,12 +28,7 @@ function webCronJob(job: CronJob): WebCronJob {
     nextRunAt: job.nextRunAt, lastRunAt: job.lastRunAt, lastStatus: job.lastStatus, interruptedAt: job.interruptedAt ?? null };
 }
 
-/**
- * Cron jobs, read fresh from the database the daemon's scheduler uses (its
- * path is handed over by the daemon, never derived here), through the same
- * CronStore as `tomo cron` and the schedule tools. A confirmed change goes
- * through the store's guarded write transaction like theirs.
- */
+/** Fresh from the daemon's database (path handed over), through CronStore and its guarded writes, like `tomo cron`. */
 export class WebCron {
   /** `ownerKey`: the owner's own conversation, where a job made in the Study delivers. */
   constructor(private readonly path: string | undefined, private readonly ownerKey: () => string | undefined = () => undefined) {}
@@ -64,12 +54,7 @@ export class WebCron {
     if (!result) throw new WebError(404, "job_not_found");
     return { ok: true };
   }
-  /**
-   * Change a job's name, message or schedule, if it still has the reviewed
-   * `revision`. Its session never changes. A schedule of another kind brings
-   * the default lifecycle of that kind (a date-time runs once and is deleted,
-   * the others repeat); the same kind keeps the job's own.
-   */
+  /** Only at the reviewed `revision`; the session never changes. A schedule of another kind brings that kind's default lifecycle. */
   async edit(id: string, revision: string, edit: { name?: string; message?: string; schedule?: WebCronScheduleInput }): Promise<WebCronWriteResult> {
     const before = this.read().find((job) => job.id === id);
     if (!before) throw new WebError(404, "job_not_found");
@@ -106,11 +91,7 @@ export class WebCron {
   }
 }
 
-/**
- * The stored schedule for what the page sent. A date-time arrives as wall-clock
- * time plus zone and becomes an instant here, with croner's zone rules; a cron
- * expression with no zone is pinned to this machine's, as `schedule_create` does.
- */
+/** A wall-clock date-time becomes an instant with croner's zone rules; a cron with no zone is pinned to this machine's. */
 function scheduleOf(input: WebCronScheduleInput): CronSchedule {
   if (input.kind === "at") {
     const at = localTimeIn(input.local, input.tz);
@@ -127,11 +108,7 @@ const MAX_CONTEXT_LINES = 20_000;
 const MAX_SUMMARIES = 100;
 const MAX_SUMMARY_CHARS = 8000;
 
-/**
- * Context usage for one session: the persisted usage (what `tomo status`
- * shows), the shared CLI estimator's breakdown, and retained rollup blocks.
- * Unknown stays unknown: no window is `null`, never zero usage.
- */
+/** Unknown stays unknown: no window is `null`, never zero. */
 export async function readSessionContext(entry: SessionEntry | undefined, sdkSessionsDir: string): Promise<WebContext> {
   const usage = entry?.stats;
   const base = { used: usage?.contextMax ? usage.contextUsed : null, max: usage?.contextMax || null, estimated: usage?.contextEstimated ?? false,

@@ -6,26 +6,12 @@ import { MEMORY_CHECK_OUTCOMES, resolveMemoryCheck } from "../memory/checks.js";
 import { MEMORY_CHECK_LIST_TOOL, MEMORY_CHECK_RESOLVE_TOOL, memoryCheckListAnswer } from "../memory/close.js";
 
 /**
- * The owner's DM's two tools for the nightly memory check's findings (stage 3
- * of the memory loop, memory/close.ts):
- * - `memory_check_list` reads the open ones (the only place finding text is
- *   handed to the model), fenced and labelled as data; returning a finding is
- *   what counts toward parking it.
- * - `memory_check_resolve` closes one. `fixed` is checked against the ledger
- *   (an owner-origin change that touched the quoted lines, or moved or
- *   deleted the file), `dismissed` needs a note, `ask_owner` hands it to the
- *   owner.
- *
- * Private: registered only on the owner's own DM session, and only with
- * `memory.verify.act` on (internal-server.ts): shadow mode's tool list is
- * stage 2's. The server is built once per live session while the turn's
- * audience changes per turn, so on every call both ask whether the turn in
- * flight may use them (the owner's own, on the full prompt) and whether the
- * loop still acts; otherwise they refuse with one fixed text before anything
- * is read, so a group's turn learns nothing, not even whether an id exists.
- * Their calls are withheld wherever tool calls are observed (the log, the
- * watch bus, the web UI: agent/tool-summary.ts isMemoryCheckTool), and no
- * answer of resolve names the file.
+ * `memory_check_list` (the only place finding text reaches the model, fenced
+ * as data) and `memory_check_resolve`. Owner DM only, with the loop acting;
+ * every call checks that the turn is the owner's own on the full prompt and
+ * the loop still acts, else refuses with one fixed text before reading
+ * anything (a group learns not even whether an id exists). No resolve answer
+ * names the file.
  */
 export interface MemoryCheckToolDeps {
   db(): TomoDb;

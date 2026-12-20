@@ -12,13 +12,9 @@ export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 export const effortSchema = z.enum(EFFORT_LEVELS);
 
 /**
- * Agent runtimes besides Claude. `opencode`: off by default. File key
- * `runtimes: { opencode: { enabled?, models?, groups? } }`; `models` lists the
- * `provider/model` ids the owner's conversation, a task or
- * `subsessions.defaultModel` may name, and, with `groups` on (off by
- * default), a group's conversation. While it is off, or for an id that is
- * not listed, a `provider/model` id is retired as before (see
- * `retiredConfigKeys`).
+ * `runtimes.opencode`: off by default. `models` lists the `provider/model` ids
+ * the owner's conversation, tasks and (with `groups` on) groups may name;
+ * otherwise such an id is retired (`retiredConfigKeys`).
  */
 export interface RuntimesConfig { opencode: OpencodeRuntimeConfig }
 
@@ -40,11 +36,7 @@ interface ModelSettings {
   runtimes: RuntimesConfig;
   model: string;
   sessionModelOverrides: Record<string, string>;
-  /**
-   * Overrides naming a model the OpenCode runtime lists: kept only on the
-   * owner's key, which is not known until the owner is resolved, and, with
-   * `runtimes.opencode.groups` on, on a group's key (`keepListedOverrides`).
-   */
+  /** Kept only on the owner's key (known after the owner resolves) and, with `groups` on, on a group's. */
   listedOverrides: Array<[key: string, override: string]>;
 }
 

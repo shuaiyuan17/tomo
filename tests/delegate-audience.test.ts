@@ -71,7 +71,7 @@ function internalTools(agent: Agent, callerSessionKey: string): Map<string, Tool
 
 /** Registry internals — the same handle Agent exposes to its own turn paths. */
 function registry(agent: Agent): TurnAudienceRegistry {
-  return agentInternals(agent).turnAudiences;
+  return agentInternals(agent).turnScope.turnAudiences;
 }
 
 function summon(agent: Agent, chatId: string): void {

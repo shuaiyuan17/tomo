@@ -1,23 +1,10 @@
 /**
- * A minimal Agent Client Protocol (ACP) v1 client: newline-delimited
- * JSON-RPC 2.0 over an agent CLI's stdio. Only what the acp backend uses:
- *
- * - out: initialize, session/new, session/resume, session/load,
- *   session/prompt, session/set_config_option, session/cancel (notification);
- * - in: session/update (notification), session/request_permission (request).
- *   Any other request from the agent is answered -32601.
- *
- * No `fs` or `terminal` client capability is declared: the agent uses its
- * own file and shell tools, inside its own sandbox. Incoming messages are
- * checked only for the fields read here; unknown update kinds are passed on
- * untouched (the backend ignores what it does not know).
- *
- * Why not the published SDK: six methods of a frozen wire protocol, against
- * a package that ships breaking majors every few months.
- *
- * The agent runs in its own process group (detached), so `kill()` takes the
- * commands it started with it: an ACP cancel ends the turn but does not stop
- * a shell command already running.
+ * A minimal ACP v1 client: newline-delimited JSON-RPC 2.0 over an agent CLI's
+ * stdio, only the methods the acp backend uses (any other incoming request
+ * gets -32601). No `fs`/`terminal` capability: the agent uses its own tools in
+ * its own sandbox. Not the published SDK: six methods of a frozen protocol
+ * against a package with frequent breaking majors. The agent runs detached in
+ * its own process group, so `kill()` takes its commands along (a cancel does not).
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";

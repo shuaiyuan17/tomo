@@ -1,22 +1,9 @@
 /**
- * `/s`: how the owner names a sub-session from their own chat.
- *
- * - `/s` lists the owner's sub-sessions.
- * - `/s <id>` shows one.
- * - `/s <id> stop` cancels it; `/s <id> start` starts a queued one past the
- *   slot cap; `/s <id> model <alias>` changes its model; `/s <id> done [n]`
- *   says the owner did what its report asked of them (`n`, the report
- *   number `/s <id>` showed them: a newer report's ask is not cleared by it).
- * - `/s <id> <anything else>` is a message to it.
- *
- * Only an exact match of what follows the id is a command (any case,
- * surrounding whitespace allowed). `/s s3 stop the deploy and roll back` is a
- * message, not a cancel: stop ends the task for good, so a near miss must
- * read as words, never as the command.
- *
- * Parsed in InboundDispatcher.enqueueMessage (through TaskOwnerRouting) for
- * the owner's own DM only, never in a channel, which does not yet know who
- * sent it or whether it is a group.
+ * `/s`: how the owner names a sub-session from their chat: list, show, `stop`,
+ * `start` (past the slot cap), `model <alias>`, `done [n]` (report n's ask
+ * only), anything else a message. Only an exact match after the id is a
+ * command: `/s s3 stop the deploy` is a message, since stop is final. Parsed
+ * for the owner's DM only (TaskOwnerRouting), never in a channel.
  */
 
 export type TaskAddress =

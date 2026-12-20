@@ -5,16 +5,7 @@ import { ownerSessionKey, resolveOwner, type LegacyIdentity, type OwnerConfig } 
 // Validation
 // ---------------------------------------------------------------------------
 
-/**
- * Setup-time validation of a handle the owner texts Tomo from. The result is
- * stored already normalized (see normalizeImessageHandle), so what config
- * holds is exactly what chat.db reports.
- *
- * - `ok`: a usable handle, possibly with a note about what was changed.
- * - `confirm`: a usable handle that needs a yes/no first (a 10-digit number
- *   with no country code is assumed to be +1 only when the user says so).
- * - `error`: not usable; ask again.
- */
+/** Stored normalized, as chat.db reports it. `confirm`: a 10-digit number is +1 only if the user says so. */
 export type ImessageHandleCheck =
   | { kind: "ok"; handle: string; note?: string }
   /** `defaultYes`: what Enter means. Only the unambiguous 10-digit US/Canada
@@ -85,15 +76,10 @@ export function checkTelegramUserId(raw: string): { kind: "ok"; id: string } | {
   return { kind: "ok", id: value };
 }
 
-/**
- * The owner's session id, from the name they gave: the first word, lowercased
- * (so re-running setup derives the same key), falling back to "owner".
- */
+/** First word, lowercased, so a rerun derives the same key; "owner" as fallback. */
 export function deriveOwnerName(userName: string): string {
-  // Only [a-z0-9_-]: the session key `dm:<name>` must be canonical, or the
-  // owner's own cron tools refuse it (isCanonicalDmSessionKey). Accents are
-  // dropped ("Željko" → "zeljko"); a name with no such letters ("小明") gets
-  // "owner". The name as typed is kept as displayName.
+  // `dm:<name>` must be canonical or the cron tools refuse it; accents dropped,
+  // no usable letters gives "owner". The typed name stays as displayName.
   const first = userName.trim().split(/\s+/)[0] ?? "";
   const slug = first.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9_-]/g, "");
   return slug || "owner";
@@ -122,12 +108,7 @@ export type OwnerHandlePromptResult =
   | { kind: "skipped" }
   | { kind: "cancelled" };
 
-/**
- * Ask for the owner's iMessage handles, comma-separated, until every entry is
- * valid, or the user explicitly confirms going without (a blank answer alone
- * is not enough: with no handle every iMessage DM is ignored, and that must be
- * a choice).
- */
+/** Going without must be confirmed: a blank answer alone is not enough, as every iMessage DM would be ignored. */
 export async function promptImessageOwnerHandles(prompts: PromptPort): Promise<OwnerHandlePromptResult> {
   for (;;) {
     const answer = await prompts.text({
@@ -205,10 +186,7 @@ function legacyIdentities(cfg: RawConfig): LegacyIdentity[] {
     && (id as LegacyIdentity).name.trim() !== "" && typeof (id as LegacyIdentity).channels === "object");
 }
 
-/**
- * The owner as the daemon would resolve it from this file (owner block,
- * legacy identities, or the single-DM-allowlist adoption). Read-only.
- */
+/** As the daemon resolves it. Read-only. */
 export function currentOwner(cfg: RawConfig): { owner: OwnerConfig | undefined; fromLegacy: boolean } {
   const webOwner = (cfg.web as { ownerIdentity?: unknown } | undefined)?.ownerIdentity;
   const r = resolveOwner({
@@ -230,12 +208,7 @@ function writeOwner(cfg: RawConfig, owner: OwnerConfig): void {
   };
 }
 
-/**
- * Make sure the file has an `owner` block, and return it. An owner the daemon
- * already derives from legacy `identities` is written out as is (same name, so
- * the same session); `identities` itself stays: only the explicit Convert
- * action removes it. With no owner at all, `name` is used.
- */
+/** A legacy-derived owner is written as is (same session); `identities` stays until the explicit Convert. */
 export function ensureOwnerBlock(cfg: RawConfig, name: string): OwnerConfig {
   const { owner } = currentOwner(cfg);
   const result = owner ?? { name, telegram: [], imessage: [] };
@@ -267,13 +240,7 @@ export function setOwnerDisplayName(cfg: RawConfig, displayName: string): OwnerC
   return owner;
 }
 
-/**
- * Convert legacy `identities` into an `owner` block: config only, nothing
- * under the data dir changes. The owner is exactly the one the daemon already
- * uses (`web.ownerIdentity`, else the first identity), so the session key does
- * not move. Returns the other identities' `dm:` keys, whose sessions are left
- * untouched (the caller may offer to disable their cron jobs).
- */
+/** Config only; the owner is the one the daemon already uses, so the key does not move. Returns the others' `dm:` keys. */
 export function convertLegacyIdentities(cfg: RawConfig): { owner: OwnerConfig; otherKeys: string[] } | undefined {
   const identities = legacyIdentities(cfg);
   if (identities.length === 0) return undefined;
@@ -287,14 +254,7 @@ export function convertLegacyIdentities(cfg: RawConfig): { owner: OwnerConfig; o
   return { owner, otherKeys: [...new Set(otherKeys)] };
 }
 
-/**
- * Channels → iMessage → Enable. Enabling must not finish without an owner
- * handle unless the user explicitly confirms leaving iMessage DMs ignored:
- * DM admission fails closed, so an unbound channel answers nobody.
- *
- * The handle is written to `owner.imessage`. Mutates `cfg`; the caller saves
- * it. Returns false when the user cancelled (nothing changed).
- */
+/** Admission fails closed, so finishing without a handle needs explicit confirmation. Mutates `cfg`; false when cancelled. */
 export async function enableImessageWithOwner(cfg: RawConfig, prompts: PromptPort): Promise<boolean> {
   const { owner: existing } = currentOwner(cfg);
   let handles: string[] = [];

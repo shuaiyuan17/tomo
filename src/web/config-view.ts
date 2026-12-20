@@ -55,14 +55,10 @@ const ANY_INDEX_OR_WORD = (k: string) => /^\d{1,4}$/.test(k) || /^[A-Za-z][A-Za-
 const SESSION_KEY = (k: string) => k.length <= 128 && /^[a-z]+:[A-Za-z0-9_.@+:;-]+$/.test(k);
 
 /**
- * The only config paths whose string values are shown. An allowlist, not a
- * denylist of secret-looking names: names that hide a credential cannot be
- * enumerated (`accesskey`, `signingkey`, …), so a string anywhere else,
- * including any field added later, shows as masked. Picked from the fields
- * `config.ts` reads. A path with a wildcard (`*`, any one segment) shows its
- * keys, but its values only when they pass the path's value check (a model
- * id, a chat id, a file path, …); a wildcard path without one never shows a
- * value. Every shown string is also masked if it looks like a credential.
+ * An allowlist, not a denylist of secret-looking names (those cannot be
+ * enumerated), so any other string, including later fields, shows masked. A
+ * wildcard path shows its keys, and values only when they pass its check.
+ * Every shown string is still masked if it looks like a credential.
  */
 const SHOWN_STRING_PATHS: ShownPath[] = [
   shown("model"), shown("effort"), shown("city"), shown("timezone"), shown("workspaceDir"),
@@ -158,11 +154,7 @@ export function configFields(value: Record<string, unknown>): { fields: WebConfi
   return { fields, truncated };
 }
 
-/**
- * What a card may say about where a server runs: a stdio command that does
- * not look like a credential, or a remote server's host (never its path or
- * query: tokens ride there). Null when neither is safe to show.
- */
+/** A stdio command that does not look like a credential, or a remote host (never path or query). Null when neither. */
 function mcpTarget(entry: Record<string, unknown>, type: string): string | null {
   if (type === "stdio") {
     const command = typeof entry.command === "string" ? entry.command.trim() : "";
@@ -193,11 +185,7 @@ function savedMcpServers(value: Record<string, unknown>): unknown {
   return value.mcpServers ?? (isRecord(value.mcp) ? value.mcp.servers : undefined);
 }
 
-/**
- * The saved config.json, for display only. Read in the web process (never
- * the daemon thread), bounded, without following a symlink. Secrets appear
- * only as set / not set; no value derived from them crosses the API.
- */
+/** Bounded, no symlink followed, in the web process. Secrets only as set / not set. */
 export class WebConfigReader {
   constructor(private readonly tomoHome: string) {}
   async read(): Promise<{ value: Record<string, unknown> | null; modifiedAt: number | null }> {
@@ -231,12 +219,7 @@ export class WebConfigReader {
   }
 }
 
-/**
- * The page's MCP view: the saved entries, each marked with how it differs
- * from the config the running daemon started with (`live.loaded`; unknown
- * when the daemon did not answer, so nothing is marked), and the daemon's
- * unset variables per entry. The digests stay in the web process.
- */
+/** Each entry marked with how it differs from what the daemon started with (nothing when it did not answer). Digests stay here. */
 export function mcpView(
   saved: { missing: boolean; servers: WebMcpServer[]; fingerprints: Record<string, string> },
   live: { available: boolean } & WebMcpLive,

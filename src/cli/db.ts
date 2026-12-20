@@ -14,13 +14,7 @@ import { LEGACY_INBOX_FILENAME, exportInboxToFile } from "../agent/durable-inbox
 import { isRecordedProcessLive, readPidFileRecord } from "./pidfile.js";
 import { opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
 
-/**
- * `tomo db`: look at Tomo's database (`~/.tomo/data/tomo.db`) without
- * writing to it, and export a store back to its pre-SQLite file for a
- * rollback. `check` and `dump` open it read-only; `export` (Tomo stopped)
- * writes the file the older Tomo reads and marks the table exported; `repair`
- * (Tomo stopped) copies a damaged database aside.
- */
+/** `check` and `dump` read-only; `export` (Tomo stopped) writes a store back to its pre-SQLite file; `repair` (stopped) copies a damaged database aside. */
 export const dbCommand = new Command("db")
   .description("Inspect Tomo's database (check, dump) and export a store to its old file format");
 
@@ -55,20 +49,13 @@ function canonical(path: string): string {
   }
 }
 
-/**
- * The pid check `tomo backup restore` makes too: a daemon started after it
- * passes is not stopped by it (the operator is the one starting it).
- */
+/** As `tomo backup restore`: a daemon started after the check is the operator's doing. */
 function refuseWhileRunning(): void {
   const record = existsSync(defaultRuntimePaths.pidFile) ? readPidFileRecord(defaultRuntimePaths.pidFile) : null;
   if (record && isRecordedProcessLive(record)) fail("Tomo is running. Stop it first (`tomo stop`).");
 }
 
-/**
- * Take the lock the daemon holds for its whole life (src/db/lock.ts), so a
- * daemon launchd respawns meanwhile waits for it. Refuses, without waiting,
- * when the daemon or another maintenance command holds it.
- */
+/** The daemon's lifetime lock (src/db/lock.ts), so a respawned daemon waits; refuses at once when held. */
 function takeMaintenanceLock(): MaintenanceLock {
   const path = maintenanceLockPath(config.tomoHome);
   const lock = acquireMaintenanceLock(path);
@@ -204,10 +191,8 @@ dbCommand
     if (!target) fail(`Unknown store "${store}". Stores: ${Object.keys(EXPORTS).join(", ")}`);
     if (process.env[TOMO_SESSION_KEY_ENV]?.trim()) fail("`tomo db export` is an operator command; run it from a terminal, not an agent's shell.");
     const rollbackFile = target.file();
-    // The rollback file is written only by a plain export, from the live
-    // database, with Tomo stopped: Tomo imports that file at its next start
-    // (it replaces the table), so anything else written there would replace
-    // the live store. Everything else is a copy to a file of your choosing.
+    // Tomo imports the rollback file at its next start, replacing the table:
+    // only a plain export from the live database, Tomo stopped, may write it.
     if (opts.from && !opts.out) fail("--from needs --out: a copy from another database never goes to the file Tomo imports.");
     if (opts.out && canonical(opts.out) === canonical(rollbackFile)) fail(`--out may not be ${rollbackFile}; run the export without --out to write it.`);
     const rollback = !opts.out;

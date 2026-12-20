@@ -22,18 +22,11 @@ export interface LcmConfig {
    *  is refused, so running ones can drain and a deferred compact can run.
    *  0 or 100 turns it off. When set, must be >= nudgeAtPct. Default 80. */
   blockSpawnAtPct: number;
-  /** Context-usage % at or above which the harness compacts the session itself
-   *  after a turn (stops its background work, prunes, summarizes the oldest
-   *  stretch with a separate model call): `lcm/force-compact.ts`. A turn that
-   *  ends on "Prompt is too long" triggers it at any usage. 0 or 100 turns
-   *  both off. When set, must be >= blockSpawnAtPct. Default 95. */
+  /** At or above it the harness compacts the session itself (lcm/force-compact.ts); "Prompt is too long" triggers it anyway. 0 or 100: off. At least blockSpawnAtPct. Default 95. */
   forceCompactAtPct: number;
   /** Default "sonnet". */
   forceCompactModel: string;
-  /** Days after its last write at which a compaction archive
-   *  (`sessions/_archive_<sdkSessionId>.jsonl`) has its base64 image bytes
-   *  stripped by the daily sweep (`sessions/archive-image-strip.ts`). Text is
-   *  untouched. 0 turns the sweep off. Default 14. */
+  /** Days after a compaction archive's last write before the daily sweep strips its image bytes. 0: off. Default 14. */
   archiveImageStripDays: number;
 }
 
@@ -69,10 +62,8 @@ const lcmSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["nudgeResetPct"], message: "nudgeResetPct must be below nudgeAtPct" });
     return z.NEVER;
   }
-  // The spawn gate never shuts before the first nudge has had a chance to ask
-  // for housekeeping. An omitted value follows a custom nudge threshold that
-  // sits above the stock 80; an explicit one under it is a real error. 0 and
-  // 100 mean off and are always accepted.
+  // The gate never shuts before the first nudge: an omitted value follows a
+  // higher custom nudge threshold; an explicit lower one is an error.
   const blockSpawnAtPct = lcm.blockSpawnAtPct ?? Math.max(DEFAULT_LCM.blockSpawnAtPct, lcm.nudgeAtPct);
   if (blockSpawnAtPct > 0 && blockSpawnAtPct < 100 && blockSpawnAtPct < lcm.nudgeAtPct) {
     ctx.addIssue({ code: "custom", path: ["blockSpawnAtPct"], message: "blockSpawnAtPct must be at least nudgeAtPct (or 0/100 to turn it off)" });

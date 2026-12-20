@@ -1,40 +1,13 @@
 import { isRawJsonlLine } from "../jsonl.js";
 
 /**
- * The ids under which the SDK's loader (`getSessionMessages`) shows the
- * events of a session file, aligned with `events` (undefined for a raw line
- * or an event without a uuid).
- *
- * Usually an event's own `uuid`. The exception is a `type:"attachment"` event
- * with `attachment.type:"queued_command"` (a message delivered mid-turn): the
- * loader turns it into a user message whose uuid is `attachment.source_uuid`.
- *
- * Mirrors @anthropic-ai/claude-agent-sdk 0.3.329, sdk.mjs: `KT` → `zMe`
- * (attachment → user conversion) → `K$` (`uuid: source_uuid || e.uuid`),
- * then `$Me` (which messages are returned). An attachment is mapped to its
- * source_uuid only when every per-event condition there holds:
- *   - `attachment.type === "queued_command"`;
- *   - `prompt` is a string or an array;
- *   - not `isMeta`, unless its `origin` is one `UT` keeps (getSessionMessages
- *     passes `keepMeta: false`, and `$Me` drops such a meta message anyway);
- *   - no `forwardedIntent` with a non-empty `lineage` (`j$`/`bLe`: those are
- *     never converted);
- *   - `source_uuid` is a non-empty string;
- *   - `source_uuid` is not the uuid of another event, nor already taken by an
- *     earlier converted attachment (`n.has(a.uuid)`: the loader then leaves
- *     the attachment as is).
- * Anything else keeps its own uuid. An attachment that is not converted is
- * not shown at all, so its id only matters if it were shared, and the rules
- * above leave a source_uuid to at most one event.
- *
- * Not mirrored: `zMe`'s positional gate (`t`: converted only when a reply
- * follows it on the chain, it was delivered, or it trails the chain). An
- * eligible attachment the loader does not convert for that reason keeps its
- * source_uuid here; that id is unique, never on the loader's chain, and so
- * cannot mask or be mistaken for another event.
- *
- * Re-check this when upgrading the SDK; tests/lcm-chain-contract.test.ts
- * pins it against the installed loader.
+ * The ids `getSessionMessages` shows events under: the event's `uuid`, except
+ * a mid-turn `queued_command` attachment, shown as a user message under its
+ * `source_uuid` when the SDK would convert it (string or array prompt, not
+ * meta, no forwarded lineage, a source_uuid no other event has or took
+ * first). The SDK's positional gate is not mirrored; an id it leaves
+ * unconverted is unique and harmless. Re-check on SDK upgrades:
+ * tests/lcm-chain-contract.test.ts pins it.
  */
 export function loaderVisibleIds(events: readonly unknown[]): (string | undefined)[] {
   const ownUuids = new Set<string>();
@@ -88,13 +61,7 @@ function hasForwardedIntent(value: unknown): boolean {
   return typeof lineage === "string" && lineage.length > 0;
 }
 
-/**
- * Loader-visible ids of the events a rewrite removes, decided per file event
- * of the snapshot. An id that some removed event and some kept event share
- * (only possible for a duplicated uuid) counts as removed: the loader's
- * output cannot tell the two apart, and refusing beats missing a removed
- * event that is still on the chain.
- */
+/** An id shared by a removed and a kept event counts as removed: refusing beats missing one. */
 export function removedLoaderIds(events: readonly unknown[], removed: (index: number) => boolean): Set<string> {
   const out = new Set<string>();
   loaderVisibleIds(events).forEach((id, i) => { if (id !== undefined && removed(i)) out.add(id); });

@@ -9,24 +9,11 @@ import { errorMessage } from "../error-text.js";
 import { TODO_ACTIONS, TODO_RESOLUTIONS, TODO_SOURCES, WAITING_ON, type TodoAction, type TodoResolutionKind, type TodoSource, type WaitingOn } from "./types.js";
 
 /**
- * The todo primitive's store: commitments that outlive a conversation.
- *
- * Not the SDK's TodoWrite / Task* tools, which are one turn's plan. These are
- * kept in `<tomoHome>/data/todos/`:
- *
- * - `todos.json`: the open items, rewritten whole (atomic rename) under an
- *   advisory lock for every mutation;
- * - `done.ndjson`: one line per finished item (done or dropped), append-only.
- *
- * There is no Markdown mirror. Every write goes through this class (the MCP
- * tools, `/todo`, the CLI), and the rules live here, so an item that breaks
- * them is refused when it is written rather than reported later. Direct file
- * writes by the agent are denied by a PreToolUse guard
- * (`src/agent/todo-store-guard.ts`).
- *
- * An unreadable or corrupt `todos.json` is an error, never an empty list:
- * every read and write refuses until the file is fixed, so a bad read can
- * never be saved back as "no todos".
+ * Commitments that outlive a conversation (not the SDK's per-turn todos):
+ * `todos.json` rewritten whole under a lock, `done.ndjson` append-only. All
+ * writes go through here, which holds the rules; direct agent writes are
+ * denied (`src/agent/todo-store-guard.ts`). An unreadable `todos.json` is an
+ * error, never an empty list.
  */
 
 export interface TodoItem {
@@ -92,13 +79,7 @@ export class TodoStoreReadError extends TodoStoreError {
   }
 }
 
-/**
- * Someone else published `todos.json` between our read and our rename, even
- * though we held the lock: a holder on another host (or with an unreadable
- * owner record) still loses it by age, and a hand edit or an older build that
- * ignores the lock never takes it. Retried from a fresh read; reported only
- * if it keeps happening.
- */
+/** A writer that lost or ignored the lock published between our read and rename; retried from a fresh read. */
 export class TodoStoreConflictError extends TodoStoreError {
   constructor(readonly path: string) {
     super(`todo store changed while it was being written: ${path}. Nothing was overwritten; try again.`);
@@ -106,11 +87,7 @@ export class TodoStoreConflictError extends TodoStoreError {
   }
 }
 
-/**
- * Why the store refused: a kind plus what the message needs. The message is
- * English and is what the model's todo tools return; `/todo` translates the
- * rule for the owner instead (src/agent/todo-command.ts).
- */
+/** The message is English (the tools return it); `/todo` translates the rule. */
 export type TodoRule =
   | { kind: "not_real_date"; input: string }
   | { kind: "not_review_time"; input: string }
@@ -202,11 +179,7 @@ export interface StoreFile {
   items: TodoItem[];
 }
 
-/**
- * The text of `todos.json` as a checked store file. Throws TodoStoreReadError
- * (naming `path`) for anything that is not one. Pure: a reader that must not
- * block (the web UI) reads the bytes itself and parses them with this.
- */
+/** Pure, so a non-blocking reader (the web) can read the bytes itself. */
 export function parseTodoFile(raw: string, path: string): StoreFile {
   let data: unknown;
   try {
@@ -228,12 +201,7 @@ export function parseTodoFile(raw: string, path: string): StoreFile {
   return file;
 }
 
-/**
- * Whole records in a stretch of `done.ndjson`, oldest first, for views of the
- * history. Each line is checked before ids are compared: a line that is torn
- * or not a whole record is left out and does not stand in for a later, whole
- * record of the same id. The first whole record of an id wins.
- */
+/** A torn line never stands in for a whole record; the first whole record of an id wins. */
 export function parseResolutions(raw: string): TodoResolution[] {
   const records = new Map<string, TodoResolution>();
   for (const text of raw.split("\n")) {
@@ -261,10 +229,7 @@ const DAY_MS = 86_400_000;
 const REF_MAX_CHARS = 300;
 const REASON_MAX_CHARS = 200;
 
-/**
- * When the next review is: `3d`, `2w`, or a date `YYYY-MM-DD` (local
- * midnight). Must be in the future and no further than `maxReviewDays`.
- */
+/** `3d`, `2w` or `YYYY-MM-DD` (local midnight); future, within `maxReviewDays`. */
 export function parseReviewWhen(input: string, now: number, limits: TodoConfig = todoLimits()): number {
   const text = input.trim().toLowerCase();
   let at: number;
@@ -414,11 +379,7 @@ export class TodoStore {
     });
   }
 
-  /**
-   * Apply one of the four actions. `visible` is checked against the item as it
-   * is on disk, inside the lock; an item the caller may not see is reported
-   * exactly like one that does not exist.
-   */
+/** `visible` is checked inside the lock; an invisible item reads as missing. */
   resolve(id: string, input: ResolveInput, now: number = Date.now(), visible: TodoVisible = () => true): ResolveResult {
     const limits = this.limits;
     const key = id.trim().toLowerCase();
@@ -501,18 +462,12 @@ export class TodoStore {
   }
 
   /**
-   * Lock, read fresh, change, publish atomically. A read error aborts before
-   * anything is written. Just before the rename the file is read again and
-   * compared with what this attempt read: if another writer got in (see
-   * TodoStoreConflictError), nothing is published and the change is redone
-   * from a fresh read.
+   * Lock, read fresh, change, publish atomically; re-read before the rename,
+   * and another writer's change means redo from a fresh read.
    */
   private mutate<T>(fn: (file: StoreFile, closed: Map<string, TodoResolution>) => T): T {
     mkdirSync(this.dir, { recursive: true });
-    // The lock is never reclaimed from a live holder on this host, so a slow
-    // writer makes others wait (or time out) rather than write over it. The
-    // re-read before the rename stays as a second line of defence (another
-    // host, a hand edit, an older build that ignores the lock).
+    // Never reclaimed from a live local holder; the re-read guards the rest.
     return withFileLockSync(this.lockPath, () => {
       for (let attempt = 1; ; attempt++) {
         const state = this.readState();
@@ -569,11 +524,7 @@ export class TodoStore {
   }
 }
 
-/**
- * Append one record and fsync. If the file ends in a torn line (an append cut
- * short), a newline goes first, so the new record starts a line of its own
- * instead of being glued onto the fragment.
- */
+/** A torn last line gets a newline first. */
 function appendDurably(path: string, text: string): void {
   const fd = openSync(path, "a+");
   try {

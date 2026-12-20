@@ -3,13 +3,7 @@ import { McpLiveStatus, type McpConnection } from "../mcp/live-status.js";
 import type { SessionTooling } from "../runtime/session.js";
 import { sanitizeSkillList, type SkillList } from "../workspace/skills-dir.js";
 
-/**
- * A Claude live session's `tooling` capability (runtime/session.ts): what can
- * be read and changed about its MCP servers and skills while it runs. Each is
- * one control request on the session's `Query`; the reads are bounded, with
- * one request in flight. No turn state: the session's turn machinery never
- * touches this, and this never touches a turn.
- */
+/** A Claude live session's `tooling` capability: MCP and skill control requests on its `Query`, bounded reads, no turn state. */
 export class QueryTooling implements SessionTooling {
   constructor(private readonly q: Query, private readonly isAlive: () => boolean) {}
 
@@ -21,13 +15,7 @@ export class QueryTooling implements SessionTooling {
   }
 
   private skillsRead?: Promise<SkillList | null>;
-  /**
-   * The skills this session has loaded (the SDK's `supportedCommands()`,
-   * sanitized: Claude Code's own commands left out). Bounded like the MCP
-   * read: one request in flight, null when it does not answer in time, the
-   * session is closed, or the Query lacks the method. The SDK declares it;
-   * the runtime check is for an older SDK and for test fakes that leave it out.
-   */
+  /** The session's loaded skills (`supportedCommands()`, CLI commands left out), bounded; null on timeout, close, or a Query without the method. */
   async readSkills(timeoutMs = 1000): Promise<SkillList | null> {
     const runtimeQuery = this.q;
     if (!this.isAlive() || typeof runtimeQuery.supportedCommands !== "function") return null;
@@ -38,12 +26,7 @@ export class QueryTooling implements SessionTooling {
     finally { clearTimeout(timer); }
   }
 
-  /**
-   * Ask the CLI to read the skills folder again (the SDK's `reloadSkills()`).
-   * False when the Query lacks the method (an older SDK, a test fake);
-   * rejects when the reload fails.
-   * Only between turns: the caller holds the session (live-session-manager).
-   */
+  /** Reload the skills folder, between turns only; false when the Query lacks the method, rejects on failure. */
   async reloadSkills(): Promise<boolean> {
     const runtimeQuery = this.q;
     if (!this.isAlive()) throw new Error("Session is closed");
@@ -52,11 +35,7 @@ export class QueryTooling implements SessionTooling {
     return true;
   }
 
-  /**
-   * Reconnect one MCP server of this session (the SDK's `reconnectMcpServer`).
-   * Rejects when the SDK refuses or the reconnect fails, and when the Query
-   * lacks the method (an older SDK, a test fake).
-   */
+  /** Reconnect one MCP server; rejects when refused, failed, or the Query lacks the method. */
   async reconnectMcpServer(serverName: string): Promise<void> {
     const runtimeQuery = this.q;
     if (!this.isAlive()) throw new Error("Session is closed");

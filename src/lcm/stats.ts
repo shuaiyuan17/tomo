@@ -14,11 +14,7 @@ const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303F\uFF00-\uFFEF]/u;
 const CJK_TOKEN_WEIGHT = 0.76;
 
-/**
- * Estimate tokens for mixed-script text. Latin/ASCII is roughly 4 chars/token;
- * CJK (Han/Hiragana/Katakana/Hangul plus CJK punctuation/fullwidth forms) is
- * roughly 1 token per 1.3 chars. chars/4 alone underestimates Chinese by ~3x.
- */
+/** About 4 chars per token for Latin, 1.3 for CJK; chars/4 alone undercounts Chinese about 3x. */
 export function estimateTokens(text: string): number {
   let cjk = 0;
   let other = 0;
@@ -29,13 +25,7 @@ export function estimateTokens(text: string): number {
   return Math.ceil(cjk * CJK_TOKEN_WEIGHT + other / 4);
 }
 
-/**
- * Parses an agent-provided timestamp as local time. A datetime without a
- * timezone ("2026-03-28T16:29") already parses as local, but a date alone
- * ("2026-03-28") parses as UTC midnight, so it is taken as the local day's
- * start for a range start and its end for a range end (`--to-time 2026-03-28`
- * includes that whole day).
- */
+/** A bare date parses as UTC midnight, so it becomes the local day's start (or end, so `--to-time` includes the day). */
 function parseLocalTimeBoundary(value: string, edge: "start" | "end"): number {
   const trimmed = value.trim();
   if (DATE_ONLY_RE.test(trimmed)) {
@@ -45,10 +35,7 @@ function parseLocalTimeBoundary(value: string, edge: "start" | "end"): number {
   return new Date(trimmed).getTime();
 }
 
-/**
- * Resolve a time range to conversation event indices in the SDK JSONL.
- * Returns the first and last user/assistant event indices within the range.
- */
+/** First and last user/assistant event indices within the range. */
 export function resolveTimeRange(
   sdkSessionId: string,
   fromTime: string,
@@ -93,12 +80,7 @@ export function resolveTimeRange(
 export interface ContextSection {
   /** 1-based. */
   id: number;
-  /**
-   * Indices into the message sequence this report walks (user/assistant
-   * messages with content, one entry each). Not JSONL line numbers, which
-   * also count tool metadata, summary blocks and unparseable lines, and not
-   * the conversation indices `resolveTimeRange`/`compactSession` use either.
-   */
+  /** Into this report's message sequence: neither JSONL lines nor the indices `compactSession` uses. */
   fromIdx: number;
   toIdx: number;
   /** Estimated. */
@@ -155,14 +137,7 @@ export function computeContextStatsFromEvents(sdkEvents: Iterable<TranscriptEven
   };
 }
 
-/**
- * One event per message, whatever it contains. One per tool_use, each with the
- * whole message's token count, would multiply a parallel-tool turn's tokens by
- * its tool count, and `tomo lcm stats` would point compaction at the wrong
- * ranges. The per-tool detail is in `toolNames`, which the section's tool
- * tally reads. Null for a record that is no message, or an assistant message
- * with no blocks, or none that says anything.
- */
+/** One per message, not per tool_use: that would multiply a parallel-tool turn's tokens. */
 function parseEvent(e: TranscriptEvent): ParsedEvent | null {
   if (e === null || typeof e !== "object" || Array.isArray(e)) return null;
   if (e.type !== "user" && e.type !== "assistant") return null;
@@ -247,11 +222,7 @@ function sectionOf(events: readonly ParsedEvent[], fromIdx: number, toIdx: numbe
   };
 }
 
-/**
- * Cuts where the activity changes for real: the assistant starts using tools,
- * or the user writes again after a tool chain. The assistant's own text
- * between two tool calls is part of the chain.
- */
+/** At real activity changes; text between two tool calls belongs to the chain. */
 function splitSections(events: readonly ParsedEvent[]): ContextSection[] {
   const starts = [0];
   let startActivity = events[0]?.activity;
@@ -268,11 +239,7 @@ function splitSections(events: readonly ParsedEvent[]): ContextSection[] {
 /** Fewer than 10 messages and under 2K tokens. */
 const isSmall = (section: ContextSection): boolean => section.messageCount < 10 && section.tokens < 2000;
 
-/**
- * Merges small adjacent sections to reduce fragmentation: two of one type when
- * either is small, and a small one of another type into the section before it,
- * which is "mixed" from then on.
- */
+/** A small one of another type joins the one before, which becomes "mixed". */
 function mergeSmallSections(sections: readonly ContextSection[]): ContextSection[] {
   const merged: ContextSection[] = [];
   for (const section of sections) {

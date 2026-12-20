@@ -16,14 +16,11 @@ export interface PromptContextNotesHost {
 }
 
 /**
- * What each live session's prompt showed of MEMORY.md and the people roster,
- * and the change notes that tell a session what changed since (a memory or
- * roster edit never retires a session). Owns the snapshot per session, the
- * one note in flight per session, and what a dm: conversation's full prompt
- * showed while its session runs on the shared variant.
- *
- * Only a turn of the session's own audience is ever handed a note, and a
- * session on the shared variant none: both are checked in `take`.
+ * What each live session's prompt showed of MEMORY.md and the roster, and the
+ * notes telling it what changed (an edit never retires a session): snapshot
+ * and one note in flight per session, plus what a dm: conversation's full
+ * prompt showed while on the shared variant. Only the session's own audience
+ * on the full prompt gets a note (`take`).
  */
 export class PromptContextNotes {
   /** The memory index and roster each live session was built with (or last told about). */
@@ -79,34 +76,15 @@ export class PromptContextNotes {
   }
 
   /**
-   * Before a turn on the key's live session: what changed in MEMORY.md and the
-   * people roster since its prompt was built (or since it was last told).
-   *
-   * - Nothing: undefined.
-   * - A small change of whole lines that a note can describe exactly
-   *   (classifyPromptContextChange): the note, and a ticket for
-   *   `settle` / `restore`. The snapshot moves on, so each change
-   *   is told once.
-   * - Anything else (lines reordered, a heading added or removed, too many
-   *   lines): a note that lists nothing and says to read the files again.
-   *   The session is not retired for it: a resumed conversation goes on with
-   *   the system prompt the SDK recorded on its first request (`snapshot` in
-   *   the SDK's `systemPrompt` option), until it is compacted, so a new
-   *   session would show the old text too, and nobody would tell it.
-   * - The strict re-read failed: no lines are listed, never a guess. The same
-   *   "read them again" note goes out only if the lenient read the prompt
-   *   builder does differs from the snapshot, so a persistently unreadable
-   *   record is not told on every turn.
-   *
-   * Undefined too when no live session will take the turn (the next one is
-   * built from the current files anyway), when it is already being retired,
-   * and when the turn is not the session's own audience (below).
-   *
-   * One note in flight per session. Turns for one key overlap (a steer joins
-   * the turn running), and two notes in flight could not be rolled back
-   * independently: one snapshot cannot say "the first change is untold, the
-   * second is told". While a note is in flight a later turn gets none; what
-   * changed meanwhile is handled by the first turn after it ends.
+   * Before a turn on the live session: what changed in MEMORY.md and the
+   * roster since its prompt was built or it was last told. A small whole-line
+   * change: the note and a ticket for `settle`/`restore` (told once). Anything
+   * else: "read the files again" (the session is not retired: a resume keeps
+   * the SDK's recorded prompt anyway). A failed strict re-read lists nothing,
+   * and is told only if the lenient read differs, so an unreadable record is
+   * not told every turn. Undefined with no live session, one being retired, or
+   * a turn not the session's own. One note in flight per session: two could
+   * not be rolled back independently.
    */
   take(key: string): PromptContextTicket | undefined {
     // Only a turn of the session's own audience: a summoned group's turn (or
@@ -140,13 +118,9 @@ export class PromptContextNotes {
   }
 
   /**
-   * The prompt as `session` should get it. The change note is taken before
-   * the turn has its session, and the session can still be replaced after
-   * that (an identity change retires one that compacts in-process in
-   * getOrCreateLiveSession, a session error retries on a new one). A
-   * replacement is built from the current files, so a note written for its predecessor would tell it its prompt
-   * shows text it does not: strip it. The ticket travels with the request
-   * (`RunWithRetryRequest.contextNote`), so this never matches notes by text.
+   * The prompt as `session` should get it: a note taken for a session since
+   * replaced (retired or retried) is stripped, since the replacement is built
+   * from current files. Matched by ticket, never by text.
    */
   promptFor(key: string, ticket: PromptContextTicket | undefined, session: RuntimeSession, prompt: string): string {
     if (!ticket || ticket.session === session || !prompt.startsWith(ticket.prefix)) return prompt;
@@ -160,13 +134,9 @@ export class PromptContextNotes {
   }
 
   /**
-   * The turn that carried the last change note did not complete. The note is
-   * not kept anywhere durable: it describes one session's prompt, and replayed
-   * to a replacement session (built from the current files) it would claim
-   * lines that may since have changed again. Instead, the same live session
-   * goes back to its earlier snapshot, and its next turn describes the change
-   * again from the files as they are then. A replaced session has nothing to
-   * roll back.
+   * The note's turn did not complete: the same live session rolls back to its
+   * earlier snapshot and the next turn describes the change afresh (never
+   * replayed to a replacement, which is built from current files).
    */
   restore(ticket: PromptContextTicket): void {
     const { session } = ticket;

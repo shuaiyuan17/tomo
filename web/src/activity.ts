@@ -5,41 +5,25 @@ import type { ToolRow } from "./subagent.js";
 import { i18n } from "./i18n/index.js";
 
 /**
- * Tomo's own tools (tomo-internal) as the chat shows them: a sentence with
- * an icon and, after it, what came of the call ("Checked on s12 · active",
- * "Listed to-dos · 12 open"), in place of `mcp__tomo-internal__…: {json}`.
- * Everything here reads the `activity` / `outcome` the server parsed
- * (src/web/activity.ts); a row without them, or of a kind this page does not
- * know (a daemon newer than the page), keeps its plain line.
+ * Tomo's own tools as sentences ("Checked on s12 · active"), from the `activity` / `outcome` the server
+ * parsed (src/web/activity.ts). A row without them, or of a kind this page does not know, keeps its plain line.
  */
 
-/**
- * The row's activity, when it is one this page knows, and its result (if it
- * has one) was read: a call that finished with an outcome the server could
- * not read (a new wording) makes no claim about what happened, so it keeps
- * the plain line. A running call and a failed one are sentences.
- */
+/** An outcome the server could not read (a new wording) makes no claim, so the plain line stays. */
 export function knownActivity(row: Pick<ToolRow, "activity" | "result">): ToolActivity | undefined {
   const activity = row.activity;
   if (row.result && !row.result.isError && !row.result.outcome) return undefined;
   return activity && typeof activity === "object" && typeof activity.kind === "string" && activity.kind in KINDS ? activity : undefined;
 }
 
-/**
- * A call the chat leaves out, done or not: what it does shows on a message
- * itself (a reaction, on its bubble). One that failed is most often tried
- * again straight away; one that never went through leaves no reaction, as if
- * there had been none. By name too, for a call whose input was unreadable.
- */
+/** A reaction shows on its bubble; a failed one is usually retried at once. By name too, for an unreadable input. */
 export function shownOnMessage(row: Pick<ToolRow, "name" | "activity">): boolean {
   return row.activity?.kind === "react_to_message" || row.name === "mcp__tomo-internal__react_to_message";
 }
 
-/** What a call did, for the fold's summary ("fed the pet, checked a task"). */
 export type ActivityKind = "task" | "taskCheck" | "message" | "reaction" | "todo" | "schedule" | "ask" | "recall" | "pet" | "home" | "rollup" | "people" | "lookup"
   | "memory" | "memoryRead" | "memorySearch";
 
-/** Per tool: its icon and what it counts as in a fold. */
 const KINDS: Record<ToolActivity["kind"], { icon: LucideIcon; kind: ActivityKind }> = {
   task_spawn: { icon: ListChecksIcon, kind: "task" }, task_message: { icon: CornerDownRightIcon, kind: "task" },
   task_cancel: { icon: BanIcon, kind: "task" }, task_done: { icon: ListChecksIcon, kind: "task" }, task_needs_owner: { icon: ListChecksIcon, kind: "task" }, task_status: { icon: ListChecksIcon, kind: "taskCheck" },
@@ -60,23 +44,19 @@ const KINDS: Record<ToolActivity["kind"], { icon: LucideIcon; kind: ActivityKind
   memory_list: { icon: BookOpenIcon, kind: "memoryRead" }, memory_search: { icon: SearchIcon, kind: "memorySearch" },
 };
 
-/** Tools shown as a card in the chat (activity-card.tsx); every other internal tool is a line. */
 const CARD_KINDS = new Set<ToolActivity["kind"]>(["task_spawn", "task_message", "task_cancel", "send_message",
   "todo_add", "todo_resolve", "schedule_create", "request_permission", "request_credential",
   "memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete"]);
-/** Families whose cards in a row merge into one (3 todo_resolve calls: one card, a line each; so do memory writes). */
 const MERGING: Partial<Record<ToolActivity["kind"], "todo" | "memory">> = {
   todo_add: "todo", todo_resolve: "todo",
   memory_write: "memory", memory_str_replace: "memory", memory_append: "memory", memory_move: "memory", memory_delete: "memory",
 };
-/** The card `row` joins when it follows `previous` directly: both of one family (to-dos, memory writes). */
 export function mergesWith(previous: Pick<ToolRow, "activity" | "result">, row: Pick<ToolRow, "activity" | "result">): boolean {
   const a = knownActivity(previous); const b = knownActivity(row);
   return !!a && !!b && !!MERGING[a.kind] && MERGING[a.kind] === MERGING[b.kind];
 }
 /** Cards a turn shows before the rest fold under "N more activities". */
 export const MAX_TURN_CARDS = 6;
-/** A row shown as a card: one of those tools, with an activity this page knows (and a result it could read, when it has one). */
 export function isCardRow(row: Pick<ToolRow, "activity" | "result">): boolean {
   const activity = knownActivity(row);
   return !!activity && CARD_KINDS.has(activity.kind);
@@ -91,11 +71,10 @@ export function activityKind(row: Pick<ToolRow, "activity" | "result">): Activit
   return activity ? KINDS[activity.kind].kind : undefined;
 }
 
-/** Keys this file picks at runtime, from literal maps and conditionals (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: activity:line.*
 // i18n-dynamic: activity:detail.*
 // i18n-dynamic: activity:kind.*
-/** A key of this namespace. Every one is written out whole below (tests/i18n-catalogs.test.ts finds them); `t` is untyped only so they can sit in lookup maps. */
+/** Every key is written out whole below (tests/i18n-catalogs.test.ts finds them). */
 type Key = `activity:${"line" | "detail" | "kind"}.${string}`;
 const translate = (key: Key, values?: Record<string, unknown>): string => (i18n.t as unknown as (key: string, values?: Record<string, unknown>) => string)(key, values);
 

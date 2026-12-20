@@ -31,7 +31,7 @@ import { i18n, Trans, useTranslation } from "./i18n/index.js";
 const NO_REACTIONS: readonly ShownReaction[] = [];
 const notice = "rounded-xl border bg-muted/60 px-4 py-3 text-[13px] [&_code]:whitespace-nowrap";
 
-/** A recorded row's meta props: two booleans, so the memoized row re-renders only when one flips. */
+/** Two booleans, so the memoized row re-renders only when one flips. */
 function metaProps(previous: MetaStamp | undefined, current: MetaStamp): { showTime: boolean; showChannel: boolean } {
   const shown = metaShown(previous, current);
   return { showTime: shown.time, showChannel: shown.channel };
@@ -42,25 +42,18 @@ function revokeSentImages(requestId: string, entry?: SentAttachments) {
   dropSentPreviews(requestId);
   for (const url of entry.images) URL.revokeObjectURL(url);
 }
-/** How long the recorded bubble may still show the local copy of its picture (the server's loads over it). */
 const PREVIEW_GRACE_MS = 10_000;
-/** The longest a bubble waits for its send to be answered; then it shows, the draft still in the composer. */
 const HOLD_MS = 400;
 
-/**
- * The selected conversation: its recorded history with the tool calls
- * between, this tab's pending messages, the reply streaming in, and the
- * composer. On Home it can open beside the room (`panel`): a pinned column
- * on wide screens, a modal layer on narrow ones.
- */
+/** `panel`: open beside Home's room, pinned when wide, modal when narrow. */
 export const Conversation = memo(function Conversation({ store, agent, session, sessionId, ownerConversation, history: loaded, hidden, inert, panel }: {
   store: WebStore; agent: string; session?: WebSession; sessionId: string;
-  /** The owner's own conversation: their bubbles carry read receipts. */ ownerConversation: boolean;
+  ownerConversation: boolean;
   history: ReturnType<typeof useHistory>;
   hidden: boolean;
-  /** Another modal layer (Tasks overlay, phone drawer) is over it. */ inert: boolean;
+  inert: boolean;
   panel?: { open: boolean; modal: boolean; shown: boolean; /** Opened or closed since the page loaded: it slides in when shown. */ slide?: boolean; onClose: () => void;
-    /** Wide screens only: the conversation can trade places with the room (`main`: it is the middle column, the room a side one). */
+    /** Wide only. `main`: the conversation is the middle column. */
     swap?: { main: boolean; onToggle: () => void } };
 }) {
   const { i18n: activeI18n } = useTranslation(["chat", "common", "home"]);
@@ -75,9 +68,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
 
   const { status: historyStatus, reload, loadOlder } = loaded;
   const history = useSettledHistory(loaded.history, allBlocks);
-  // The rows rise in with the page's entrance when they are there in its first moment.
   const intro = useIntro(!!sessionId && historyStatus !== "loading");
-  // A history that kept its skeleton on screen fades in once it is there (a quick one is simply there).
   // Only a wait on screen counts: one behind another view showed no skeleton.
   const waited = useWaitShown(!!sessionId && historyStatus === "loading" && !hidden);
   const arrival = waited ? { ...intro, className: cn(intro.className, "motion-fade") } : intro;
@@ -92,9 +83,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const filesOn = bootstrap?.capabilities?.files === true; // Any other file: on with saveInboundFiles (filed by path, as iMessage's are).
   const canAttach = writable && live && (uploadsOn || filesOn);
 
-  // Beside the room: Escape closes it. Narrow, it is modal like the Tasks overlay
-  // (focus moves in and stays); wide, it is pinned and only takes the composer's focus on opening.
-  // Gated on `panel.open` (logical open state), not mount, so closing never refocuses the composer.
+  // Gated on `panel.open`, not mount, so closing never refocuses the composer.
   const panelOpen = !!panel?.open, panelModal = !!panel?.modal;
   const closePanel = useRef(panel?.onClose);
   closePanel.current = panel?.onClose;
@@ -115,16 +104,13 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     return () => document.removeEventListener("keydown", onKey);
   }, [panelOpen, panelModal, inert]);
 
-  // Previews of what this tab sent, per request, for its pending bubble.
   const [sent, setSent] = useState<Record<string, SentAttachments>>({});
   const sentRef = useRef(sent);
   sentRef.current = sent;
   useEffect(() => () => {
     for (const [id, entry] of Object.entries(sentRef.current)) revokeSentImages(id, entry);
   }, []);
-  // The request this tab is sending: the stream can show it before the send is answered, and its bubble
-  // waits (a moment at most) so that it comes in the same frame as the draft leaves the composer.
-  // A ref: holding one changes nothing on screen (the whole conversation would render again for it); letting go does.
+  // Its bubble waits (HOLD_MS at most) to come in the frame the draft leaves. A ref: holding changes nothing on screen.
   const held = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const [letGo, setLetGo] = useState(0);
   const onSending = useCallback((requestId: string | null) => {
@@ -134,11 +120,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   useEffect(() => () => clearTimeout(held.current?.timer), []);
 
   const [confirmDismiss, setConfirmDismiss] = useState<string | null>(null);
-  // A quoted message briefly highlights when its reply's quote is clicked.
   const [flashId, setFlashId] = useState<string>();
   const messages = useRef(history.messages);
   messages.current = history.messages;
-  // The flash timers still pending, cleared if the conversation goes first.
   const flashTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => { const timers = flashTimers.current; return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); }; }, []);
   // One object for the rows' whole life: memoized rows never re-render for a new handler.
@@ -157,7 +141,6 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     },
   }), []);
 
-  /** Files dragged over the chat: "Drop to attach" (only files, only where sending is possible). */
   const [dragging, setDragging] = useState(false);
   const dragProps = useMemo(() => ({
     onDragEnter: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); setDragging(true); } },
@@ -205,8 +188,6 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     return undefined;
   }, [requests, sessionId]);
   const turnActive = latest?.state === "running" || latest?.state === "queued" || !!sessionActivity;
-  // Tool calls, inline: read from the session's transcript back to the oldest
-  // loaded message (everything, once the whole history is loaded).
   const toolsSince = historyStatus === "ready" || historyStatus === "loading-older"
     ? (history.nextCursor ? history.messages[0]?.timestamp ?? 0 : 0) : null;
   const tools = useSessionTools(sessionId, toolsSince, revision, turnActive, store.onToolEvent);
@@ -214,11 +195,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const timeline = useMemo(() => interleave(history.messages, tools.items, toolsCutoff), [history.messages, tools.items, toolsCutoff]);
   const parsed = useMemo(() => parseHistory(history.messages), [history.messages]);
   const messageIndex = useMemo(() => new Map(history.messages.map((m, i) => [m.id, i])), [history.messages]);
-  // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
-  // Short quotes are matched for sure only once the whole history is loaded (an older "OK" may be the one).
+  // Short quotes match for sure only once the whole history is loaded (an older "OK" may be the one).
   const complete = !history.nextCursor;
-  // Tomo's reactions on other channels' messages are read from its react_to_message calls here. The same calls
-  // keep the same list, so a poll that brings other tool calls recomputes none of the reactions.
+  // The same react calls keep the same list, so a poll with other tool calls recomputes no reactions.
   const lastReactCalls = useRef<AgentReactCall[]>([]);
   const reactCalls = useMemo(() => {
     const next = agentReactCalls(tools.items);
@@ -227,24 +206,20 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   }, [tools.items]);
   const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls),
     [history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls]);
-  // The recorded messages that show nothing (a tapback its pill says, a silence), by index.
   const hiddenRows = useMemo(() => parsed.map(({ message, parsed: own }) => {
     const request = message.requestId ? requestById.get(message.requestId) : undefined;
     return rowHidden(message.role, own, pilled.has(message.id), !!request && awaitingOwner(request));
   }), [parsed, pilled, requestById]);
   // What a row's meta line is compared with: the last row above it that shows.
   const shownBefore = useMemo(() => previousShown(history.messages, (i) => hiddenRows[i] === true), [history.messages, hiddenRows]);
-  // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
+  // The running turn's calls and reply ride in the last row.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
   const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail)
     .filter((row) => !held.current || hasLiveTail || row.id !== pendingKey({ requestId: held.current.id })), [timeline.entries, pendingUsers, hasLiveTail, letGo]); // eslint-disable-line react-hooks/exhaustive-deps -- `letGo` stands in for the ref `held`
-  // Until the running turn shows a step or a word, dots hold its place under the last message
-  // (they ride in its row and never make one: an empty conversation keeps its greeting).
+  // The dots ride in the last row and never make one: an empty conversation keeps its greeting.
   const thinking = historyStatus !== "loading" && awaitingOutput(turnActive, timeline.trailing.length, blocks.length);
-  // New rows and new reply blocks rise in as they arrive; what the conversation opened with (a load, a
-  // reload, "Load earlier") never does. The entrance is the row's: a sent message keeps its row from
-  // pending bubble to recorded message, so recording it mid-rise swaps the bubble inside, not the animation.
-  // Once its first page is there, also while a later read of it fails: what comes then is as new.
+  // The entrance is the row's: a sent message keeps its row from pending to recorded, so recording it
+  // mid-rise swaps the bubble, not the animation. A later failed read keeps it settled.
   const settled = historyStatus !== "loading" && (historyStatus !== "error" || history.revision !== undefined || history.messages.length > 0);
   const scope = `${sessionId}:${history.revision ?? ""}`; // A rewritten history is a fresh transcript (as for the scroller below).
   const rowIds = useMemo(() => rows.map((row) => row.id), [rows]);

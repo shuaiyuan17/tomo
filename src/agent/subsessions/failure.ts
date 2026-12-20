@@ -25,12 +25,7 @@ function clean(value: string | undefined): string | undefined {
   return CATEGORY.test(v) ? v : undefined;
 }
 
-/**
- * The category: the refusal's own, else one named in the error text (a
- * refusal category, then the API error's type without `_error`), else the
- * SDK's error kind, else "prompt_too_long" for a context overflow. Undefined
- * when nothing says. `refused`: it is a refusal's category.
- */
+/** The failure category: refusal, then one named in the text, then the SDK kind, then "prompt_too_long"; `refused` marks a refusal's. */
 export function classifyFailure(f: TurnFailure | undefined): { category?: string; refused?: true } {
   if (!f) return {};
   const refusal = clean(f.refusal);
@@ -62,11 +57,7 @@ const CONTAMINATED = "Its conversation itself is what fails, so resuming it will
  */
 const REFUSED = "The model refused the turn because of what this conversation holds, so the harness did not try it again and resuming it will likely be refused again: cancel it and start the work over as a new task (task_spawn) with a clean brief built from its checkpoint (task_status shows it), on a different model if one is available.";
 
-/**
- * What a category means for picking the task up again, for the owning
- * session. `refused`: the category is the model's refusal category (any
- * name: the set is the API's, and open).
- */
+/** What a category means for resuming, for the owning session; `refused`: a model refusal category (open set). */
 export function failureHint(category: string | undefined, refused = false): string {
   if (refused) return REFUSED;
   switch (category) {

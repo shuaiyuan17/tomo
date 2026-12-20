@@ -6,17 +6,9 @@ export interface ImageAttachment {
   mediaType: string;
   /** Absolute path on disk if the channel persisted the image (saveInboundImages). */
   savedPath?: string;
-  /**
-   * The source channel marked this image as a sticker (iMessage chat.db
-   * `attachment.is_sticker`). Stickers get their own inline marker, so the
-   * agent knows a sticker arrived and can resend the saved copy as one.
-   */
+  /** chat.db `is_sticker`: its own marker, so the agent can resend the saved copy as a sticker. */
   isSticker?: boolean;
-  /**
-   * The image arrived as HEIC and the `sips` conversion failed or was killed at
-   * its deadline. `data` then holds the original (probably undisplayable)
-   * bytes, so the channel appends a note to the inline marker.
-   */
+  /** HEIC whose `sips` conversion failed: `data` holds the original bytes, and the marker says so. */
   conversionFailed?: boolean;
 }
 
@@ -36,12 +28,7 @@ export interface IncomingMessage {
   chatId: string;
   /** Display name of the sender. */
   senderName: string;
-  /**
-   * Provider-verified stable sender identifier (Telegram user id, normalized
-   * iMessage handle address). Unlike `senderName` it survives profile renames
-   * and is safe to key identity resolution on. Absent when the provider did
-   * not expose a sender handle.
-   */
+  /** Provider-verified and stable across renames, unlike `senderName`: safe to key identity on. */
   senderId?: string;
   text: string;
   images?: ImageAttachment[];
@@ -51,24 +38,11 @@ export interface IncomingMessage {
   isGroup?: boolean;
   /** The bot was mentioned or replied to. */
   isMentioned?: boolean;
-  /**
-   * The web channel's client, when not the browser: `ios` for Tomo for iOS
-   * (its `X-Tomo-Client` header). Only the inbound stamp shows it; the
-   * channel, session and routing stay the web's.
-   */
+  /** `ios` for Tomo for iOS (`X-Tomo-Client`); only the inbound stamp shows it. */
   client?: "ios";
-  /**
-   * What the sender typed, before the channel prefixed any `[replying to ...]`
-   * or attachment markers to `text`. Absent on a tapback, which nobody typed.
-   * The credential broker takes a value from here: an owner answering a prompt
-   * with long-press Reply would otherwise store the marker as part of it.
-   */
+  /** Before any markers were prefixed; absent on a tapback. The credential broker reads it, or a Reply would store the marker in the value. */
   rawText?: string;
-  /**
-   * The sender spoke this message: it carries a voice note (an iMessage audio
-   * message, a Telegram voice message, an audio file from the web or iOS app).
-   * Its transcript, when there is one, is already in `text` (src/voice/inbound.ts).
-   */
+  /** A voice note; its transcript, if any, is already in `text`. */
   voice?: boolean;
   /** How many attachments the provider row carried, loaded or not. */
   attachmentCount?: number;
@@ -81,21 +55,12 @@ export interface IncomingMessage {
   /** Provider id of the message this tapback is on, if it is one. */
   reactedToId?: string;
   chatTitle?: string;
-  /**
-   * Distinguishes two hand-offs that share a provider `id` (an iMessage
-   * attachment follow-up reuses its original message's GUID so replies and
-   * reactions still target it). The durable inbox dedups on (channel, chatId,
-   * id, inboxKey); without this the follow-up would be dropped as a duplicate.
-   * Absent for an ordinary message.
-   */
+  /** Tells apart two hand-offs sharing a provider `id` (an attachment follow-up reuses its message's GUID); the inbox dedups on it. */
   inboxKey?: string;
   /**
-   * This message is a reaction (an iMessage tapback, a Telegram reaction, a
-   * web tapback), worded as `[reacting to: "…"] [tapback: …]`. Its `id` is the
-   * reaction's own (a tapback row GUID, a synthetic `reaction:…` id, a web
-   * request id), not a message anything can react or reply to, so the agent
-   * never records it as the session's latest inbound message: a later
-   * `react_to_message` without `match` still reaches the last real message.
+   * A reaction; its `id` is the reaction's own, nothing to react or reply to,
+   * so it is never the session's latest inbound message (`react_to_message`
+   * without `match` still reaches the last real one).
    */
   isReaction?: boolean;
 }
@@ -109,28 +74,15 @@ export interface OutgoingMessage {
   text: string;
   /** Provider message id to reply to. */
   replyTo?: string;
-  /**
-   * File path to send as a photo. Absolute: the senders anchor a relative
-   * `MEDIA:` path at the workspace (anchorAttachmentPath), and a channel
-   * refuses one that is still relative rather than open it against the
-   * daemon's cwd.
-   */
+  /** Absolute: senders anchor a relative `MEDIA:` path at the workspace, and a channel refuses one still relative. */
   photo?: string;
   /**
-   * Channel-bound, told apart by shape: a Telegram `file_id` (never starts
-   * with `/` or `~`) resends a sticker Telegram already hosts; a local image
-   * path (always starts with `/` or `~`) sends a native iMessage sticker. Each
-   * channel routes its own shape and drops the other. The senders pass the
-   * value on as written: a file_id must not be touched, and iMessage refuses a
-   * value that is not an absolute or `~` path.
+   * A Telegram `file_id` (never starts with `/` or `~`) or a local image path
+   * for an iMessage sticker (always does); each channel drops the other shape.
+   * Passed on as written.
    */
   sticker?: string;
-  /**
-   * iMessage expressive-send effect for the text (one of
-   * IMESSAGE_SEND_EFFECTS). A delivery property: channels that cannot render
-   * effects (Telegram, the AppleScript fallback) ignore it, and it is never
-   * rendered into visible text.
-   */
+  /** One of IMESSAGE_SEND_EFFECTS; ignored where it cannot render, never put into the text. */
   effect?: string;
 }
 
@@ -146,11 +98,7 @@ export interface GroupMessage {
 /** The most parts one grouped message takes (imsg `send.multipart` takes 1 to 20). */
 export const GROUP_MAX_PARTS = 20;
 
-/**
- * The friendly effect names imsg's `send.rich` expands to Apple effect bundle
- * ids (imsg ExpressiveSendEffect.expand). The first four are bubble effects;
- * the rest are full-screen.
- */
+/** imsg's `send.rich` names; the first four are bubble effects, the rest full-screen. */
 export const IMESSAGE_SEND_EFFECTS = [
   "impact", "loud", "gentle", "invisibleink",
   "confetti", "lasers", "fireworks", "balloons", "sparkles",
@@ -158,20 +106,10 @@ export const IMESSAGE_SEND_EFFECTS = [
 ] as const;
 
 /**
- * Provably undelivered. A send fails in one of two ways, and the difference
- * decides whether the caller may try again by another route:
- *
- *  - definite: the channel can prove nothing reached the owner (the file
- *    could not be read, or the provider answered no: a Bot API or imsg RPC
- *    error response). Retrying by another route is safe.
- *  - ambiguous: a timeout, a dead child, a dropped connection. The message
- *    may already be on the phone, and a retry risks a duplicate.
- *
- * Channels attach this marker to the errors they can vouch for; the delivery
- * pipeline (`provablyUndelivered`) reads it to decide whether a caption whose
- * picture failed may go out as text. Anything unmarked is ambiguous. A
- * registered symbol, so the marker survives a module-graph reset (tests) and
- * never depends on `instanceof` across bundles.
+ * Provably undelivered: the channel can prove nothing reached the owner (an
+ * unreadable file, a provider's error response), so another route is safe.
+ * Unmarked errors (timeouts, dead children) are ambiguous: a retry risks a
+ * duplicate. A registered symbol, so it survives module resets and bundles.
  */
 const DEFINITE_FAILURE = Symbol.for("tomo.channel.definiteSendFailure");
 
@@ -189,15 +127,9 @@ export function isDefiniteFailure(err: unknown): boolean {
 }
 
 /**
- * Nothing sent: stronger than definite. A definite failure proves the failing
- * call delivered nothing, not the calls the same `send()` made before it: a
- * refusal on chunk 2 of a long text is definite while chunk 1 is already on
- * the phone.
- *
- * A channel marks this only when the failing `send()` put nothing at all on
- * the wire (the first provider call was refused, or a local check failed
- * before any call). It is the only failure the turn pipeline re-sends a whole
- * block for: anything weaker risks a duplicate.
+ * Stronger than definite, which covers only the failing call (chunk 2 refused
+ * while chunk 1 is on the phone): this `send()` put nothing on the wire. The
+ * only failure the turn pipeline re-sends a whole block for.
  */
 const NOTHING_SENT = Symbol.for("tomo.channel.nothingSent");
 
@@ -211,21 +143,15 @@ export function markNothingSent<T>(err: T): T {
 }
 
 /**
- * `toOggOpus`: an Ogg/Opus copy of the file, for a channel that wants one
- * (null: cannot). `shouldSend`: asked after any conversion, right before the
- * upload (and before a fallback upload); false makes the channel throw
- * `VoiceNotWantedError` with nothing sent (the reply was given up on
- * meanwhile).
+ * `toOggOpus`: an Ogg/Opus copy, null when it cannot. `shouldSend` is asked
+ * right before each upload; false throws `VoiceNotWantedError` with nothing sent.
  */
 export interface SendVoiceOptions {
   toOggOpus?: (m4aPath: string) => Promise<string | null>;
   shouldSend?: () => boolean;
 }
 
-/**
- * A voice reply given up on before its upload (`SendVoiceOptions.shouldSend`
- * turned false): nothing was sent. Not a failure to report.
- */
+/** Given up on before its upload: nothing sent, and not a failure to report. */
 export class VoiceNotWantedError extends Error {
   constructor() {
     super("Voice reply no longer wanted; not sent");
@@ -239,11 +165,7 @@ export function isNothingSent(err: unknown): boolean {
   return err !== null && typeof err === "object" && (err as Record<symbol, unknown>)[NOTHING_SENT] === true;
 }
 
-/**
- * Partly sent: a multi-part send (chunked text) failed after `sent` of its
- * `total` parts had gone out. Lets the turn pipeline tell the next turn what
- * actually arrived instead of "unknown".
- */
+/** `sent` of `total` parts went out, so the next turn is told what arrived instead of "unknown". */
 const PARTS_SENT = Symbol.for("tomo.channel.partsSent");
 
 export function markPartsSent<T>(err: T, sent: number, total: number): T {
@@ -258,16 +180,10 @@ export function partsSent(err: unknown): { sent: number; total: number } | undef
   return (err as Record<symbol, { sent: number; total: number } | undefined>)[PARTS_SENT];
 }
 
-/**
- * Thrown by a channel that found an attachment file unreadable before any
- * request went out. Definite by construction (see `markDefiniteFailure`).
- */
+/** Before any request went out: definite by construction. */
 export class AttachmentUnreadableError extends Error {
   readonly code = "ENOENT";
-  /** `message` replaces the default for a value unreadable for another reason
-   *  than "not on disk" (a channel-bound sticker id handed to a channel that
-   *  sends only files), where "Attachment file not found: CAACAgQ…" would
-   *  read as a missing path. */
+  /** `message` for a value unreadable for another reason (a channel-bound sticker id), where "file not found" would mislead. */
   constructor(readonly path: string, message?: string) {
     super(message ?? `Attachment file not found: ${path}`);
     this.name = "AttachmentUnreadableError";
@@ -276,11 +192,9 @@ export class AttachmentUnreadableError extends Error {
 }
 
 /**
- * Thrown by a channel whose captioned-picture send is two provider calls
- * (imsg: the attachment, then its caption; Telegram: a photo, then an
- * over-limit caption as text) and failed on the second after the first had
- * resolved. `shipped` says what is known delivered; `failure` is the second
- * call's error, with its own definite/ambiguous character intact.
+ * A two-call captioned send failed on the second after the first resolved.
+ * `shipped`: what is known delivered; `failure` keeps its own definite or
+ * ambiguous character.
  */
 export class PartialSendError extends Error {
   /** Full diagnostic of `failure` (stderr, RPC data, …), for logs only. */
@@ -295,39 +209,21 @@ export class PartialSendError extends Error {
 }
 
 /**
- * What a channel reports back about a send the caller cannot otherwise see.
- *
- * Threading support is per message kind, not per channel: iMessage threads
- * text (`send.rich`) and attachments (`send.attachment`), both bridge-only,
- * but never stickers (`send.sticker` takes no `reply_to`, and the bridge has
- * no `stickerReplyTo` selector). The delivery pipeline attaches a reply target
- * to exactly one message and then considers it spent, so a channel that drops
- * it silently leaves the whole turn unthreaded.
+ * What a send did that the caller cannot see. Threading is per message kind
+ * (iMessage threads text and attachments, never stickers), and the pipeline
+ * spends a reply target on exactly one message, so a silent drop leaves the
+ * whole turn unthreaded.
  */
 export interface SendResult {
-  /**
-   * Whether the requested `replyTo` was applied to a message that shipped.
-   * Set it to `false`, and only then, when the caller asked to thread and this
-   * send could not (unsupported kind, bridge down, nothing shipped); the
-   * pipeline then keeps the target for the next send. Omit it when the target
-   * was honoured, none was requested, or the channel has no threading.
-   */
+  /** `false` only when threading was asked and this send could not: the pipeline keeps the target for the next send. */
   threaded?: boolean;
-  /**
-   * Provider ids of the messages this send put on the wire (every chunk of a
-   * long text, the photo of a captioned one), where the provider returned
-   * them. Absent when it returned none; a sub-session records them so the
-   * owner's reply to one routes back to it.
-   */
+  /** Where the provider returned them; a sub-session records them so a reply to one routes back. */
   messageIds?: string[];
 }
 
 export type MessageReaction = "love" | "like" | "dislike" | "laugh" | "emphasize" | "question";
 
-/**
- * A recently seen message in a chat, tracked by channels that support
- * targeted reactions and threaded replies (see Channel.recentMessages).
- */
+/** For targeted reactions and threaded replies (Channel.recentMessages). */
 export interface RecentChatMessage {
   /** Provider message id/GUID. */
   id: string;
@@ -346,45 +242,23 @@ export interface StopTypingOptions {
 export type StopTyping = (options?: StopTypingOptions) => void | Promise<void>;
 
 /**
- * Inbound hand-off. Resolves to whether the agent accepted custody: `true`
- * means it will be processed, or recorded in the transcript as deliberately
- * not processed. `false` means the agent refused it (shutdown drain already
- * past), so nothing downstream remembers it and the channel must not
- * acknowledge it: no dedupe record, no cursor advance. Ignoring the answer
- * turns a refusal into a silent drop.
- *
- * A throw means the hand-off itself broke; channels treat it as "row not
- * handled" and replay.
+ * Resolves to whether the agent took custody. `false` (shutdown drain past):
+ * nothing downstream remembers it, so the channel must not acknowledge it (no
+ * dedupe record, no cursor advance). A throw: the hand-off broke, replay.
  */
 export type MessageHandler = (message: IncomingMessage) => Promise<boolean>;
-/**
- * Slash command handler. `senderId` is the provider-verified sender
- * identifier (Telegram user id, iMessage handle address); unlike `senderName`
- * (a display name), it is safe to use for owner checks.
- */
+/** `senderId` is provider-verified, safe for owner checks; `senderName` is not. */
 export type CommandHandler = (command: string, chatId: string, senderName: string, args?: string, senderId?: string) => Promise<void>;
 
 /**
- * "Would the agent accept a message from this chat at all?", asked by a
- * channel before it does expensive work on an inbound message.
- *
- * An optimisation, not the gate: admission stays in
- * `InboundDispatcher.enqueueMessage`. A channel told `false` must still
- * dispatch the message (text-only, without
- * what it declined to fetch) so the agent makes and logs the real custody
- * decision. Skipping the dispatch would lose the audit trail and, for a group,
- * the `groupSecret` activation path that runs through it.
- *
- * `true` is not permission to deliver, and `false` is only a reason not to
- * spend. Channels that register no predicate stay fully permissive.
+ * Asked before expensive work on an inbound message: an optimisation, not the
+ * gate. A channel told `false` must still dispatch the message text-only so
+ * the agent makes and logs the custody decision (a group's `groupSecret`
+ * activation runs through it).
  */
 export type AdmissionPredicate = (chatId: string) => boolean;
 
-/**
- * A fault in a channel that only the owner can act on. Structured rather than
- * text: the Agent words it in the owner's language (ownerT), which keeps this
- * module free of the i18n module the web build must not pull in.
- */
+/** Structured, so the Agent words it in the owner's language and this module stays free of i18n (the web build must not pull it in). */
 export type ChannelFaultNotice =
   /** imsg kept refusing with -32004 and its restarts for the window ran out. */
   | { kind: "imsgLaneBlocked"; restarts: number; windowMs: number }
@@ -397,12 +271,7 @@ export type ChannelFaultNotice =
   /** Telegram refused the bot token while polling (revoked): the channel keeps trying, but only a new token helps. */
   | { kind: "telegramTokenRefused" };
 
-/**
- * Thrown by {@link Channel.start} when the channel could not come up for a
- * passing reason (the network is down, the provider is busy) and keeps trying
- * by itself, on a timer that closeIngestion() clears. The channel stays
- * loaded; `recovered` resolves once it is up.
- */
+/** Not up for a passing reason and retrying on its own timer (cleared by closeIngestion()); `recovered` resolves once up. */
 export class ChannelStartRetrying extends Error {
   constructor(message: string, readonly recovered: Promise<void>) {
     super(message);
@@ -417,11 +286,9 @@ export interface Channel {
   /** e.g. "telegram", "imessage" */
   readonly name: string;
   /**
-   * True when a thrown hand-off makes this channel deliver the same message
-   * again (imsg: the rowid cursor is not advanced and the row replays). The
-   * agent relies on it when it cannot persist a message: it refuses custody
-   * by throwing and lets the redelivery carry it. A channel that already
-   * acknowledged the message before the hand-off (Telegram) leaves this unset.
+   * A thrown hand-off makes this channel deliver the message again (imsg's
+   * cursor). The agent relies on it to refuse custody of a message it cannot
+   * persist. Unset where the message was acknowledged before the hand-off.
    */
   readonly redeliversUnacknowledged?: boolean;
 
@@ -431,74 +298,40 @@ export interface Channel {
   /** Optional custody feedback when accepted input cannot enter a turn.
    * `unknown` must never trigger automatic transport resubmission. */
   settleMessage?(messageId: string, outcome: "refused" | "unknown"): void;
-  /** Drop an inbound message from anything the channel keeps in memory. The
-   *  ring backing `recentMessages` is filled before dispatch, and a substring
-   *  `match` over it would answer "is the value X?". */
+  /** The `recentMessages` ring is filled before dispatch, and a `match` over it would answer "is the value X?". */
   forgetMessage?(chatId: string, messageId: string): void;
-  /** Delete a message the owner sent from the chat itself, where the platform
-   *  lets a bot do that (Telegram private chats). The credential broker uses it
-   *  on a message that may carry a value. Throws when the platform refuses. */
+  /** Where a bot may (Telegram private chats); used by the credential broker. Throws when refused. */
   deleteInboundMessage?(chatId: string, messageId: string): Promise<void>;
 
   onCommand(handler: CommandHandler): void;
 
   /**
-   * Web only: file an attachment (`MEDIA:` path) that the session `sessionKey`
-   * delivered on another channel, under `ref` (the `mediaRef` its transcript
-   * record carries), so the web history shows it instead of "no longer
-   * available". Best effort, never throws; ignores sessions the web does not
-   * mirror. The path has already passed that delivery's own private-memory
-   * and group checks; the store asks the private-memory question again.
+   * Web only: file an attachment the session delivered elsewhere under its
+   * `mediaRef`, so the web history shows it. Best effort, never throws; the
+   * store asks the private-memory question again.
    */
   mirrorMedia?(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void;
 
-  /**
-   * Register the predicate a channel may consult before spending real
-   * resources (a remote download, a conversion, a write to disk) on an inbound
-   * message (see AdmissionPredicate). The Agent registers one for every
-   * channel; a channel with no such pre-dispatch work does not implement this.
-   */
+  /** Only for a channel with pre-dispatch work worth skipping (see AdmissionPredicate). */
   onAdmission?(predicate: AdmissionPredicate): void;
 
-  /**
-   * Register how this channel tells the owner about a fault in the channel
-   * itself, one it cannot fix on its own (imsg: the -32004 lane restarts ran
-   * out). Resolving false means nothing was delivered.
-   */
+  /** For a fault the channel cannot fix itself. Resolving false: nothing was delivered. */
   onOwnerNotice?(notify: OwnerNotify): void;
 
-  /**
-   * Returning nothing means "delivered as asked". Return a SendResult to
-   * report what the caller cannot see: a `replyTo` the channel could not
-   * honour (SendResult.threaded), or the provider ids of what it sent
-   * (SendResult.messageIds, which Telegram and iMessage return on success).
-   */
+  /** Nothing returned means "delivered as asked"; a SendResult reports an unhonoured `replyTo` or the provider ids. */
   send(message: OutgoingMessage): Promise<SendResult | void>;
 
-  /**
-   * Can {@link sendGroup} send to this chat right now? Synchronous and cheap:
-   * a capability check, no I/O. Absent or false: the caller sends the pieces
-   * one by one, as {@link send} calls.
-   */
+  /** A cheap capability check, no I/O. Absent or false: send the pieces one by one. */
   canSendGroup?(chatId: string): boolean;
 
   /**
-   * Send text and files as one grouped message, parts in the order given
-   * (imsg `send.multipart`). Resolving means every part went out. A definite
-   * failure (`isDefiniteFailure` / `markNothingSent`) proves nothing went out,
-   * and the caller may send the pieces separately instead; any other failure
-   * may have delivered, and nothing is sent again. No reply target: the caller
-   * keeps the separate path for a block that must thread.
+   * Text and files as one grouped message, in order. Resolving means every part
+   * went out; a definite failure lets the caller send the pieces separately;
+   * any other may have delivered. No reply target.
    */
   sendGroup?(message: GroupMessage): Promise<void>;
 
-  /**
-   * Send a spoken reply (an M4A file, src/voice/reply.ts) as this channel's
-   * voice message, where it has one: iMessage an audio-message bubble,
-   * Telegram a voice message, the web an audio attachment. `toOggOpus`
-   * converts the file for a channel that wants Ogg/Opus (null: cannot).
-   * Throws when nothing could be sent.
-   */
+  /** An M4A as this channel's voice message, where it has one. Throws when nothing could be sent. */
   sendVoice?(chatId: string, audioPath: string, options?: SendVoiceOptions): Promise<void>;
 
   setChatTitle?(chatId: string, title: string): Promise<void>;
@@ -506,91 +339,47 @@ export interface Channel {
   reactToMessage?(chatId: string, messageId: string, reaction: MessageReaction, remove?: boolean): Promise<void>;
 
   /**
-   * Edit the text of a message we sent. The time windows are the provider's:
-   * Telegram ~48h for bot messages; iMessage 15 minutes (Apple's limit).
-   *
-   * The iMessage implementation drives Apple's IMCore through the imsg bridge
-   * (`imsg launch`) and gates every call on a startup selector probe: macOS 26
-   * removed both edit selectors, so there it refuses with an explicit error.
-   * Implementers surface an unsupported edit as a thrown error the caller can
-   * report, never a silent no-op.
+   * Windows are the provider's (Telegram ~48h, iMessage 15 minutes). An
+   * unsupported edit (macOS 26 has no edit selector) must throw, never be a
+   * silent no-op.
    */
   editMessage?(chatId: string, messageId: string, text: string): Promise<void>;
 
-  /**
-   * Unsend a message we sent. The time windows are the provider's: Telegram
-   * ~48h for bot messages, silently; iMessage 2 minutes (Apple's limit), and
-   * recipients see a "message was unsent" notice. iMessage needs the imsg
-   * IMCore bridge (`imsg launch`); unlike edit, it works on macOS 26.
-   */
+  /** Telegram ~48h, silently; iMessage 2 minutes, recipients see a notice, bridge required. */
   unsendMessage?(chatId: string, messageId: string): Promise<void>;
 
-  /**
-   * Take back a reply block this channel showed for `chatId`: a block the SDK
-   * superseded. Found by its text, the `occurrence`-th (0-based, oldest
-   * first) of the blocks still shown with exactly that text. Only where it
-   * can go quietly (the web view); true when one was taken back.
-   */
+  /** The `occurrence`-th (0-based, oldest first) block still shown with that text; only where it can go quietly (the web). */
   retractBlock?(chatId: string, text: string, occurrence: number): Promise<boolean>;
 
-  /**
-   * Recently seen messages in a chat, newest first (bounded window), if the
-   * channel tracks them. Backs substring targeting for reactions
-   * (react_to_message `match`) and threaded replies (send_message `reply_to`).
-   */
+  /** Newest first, bounded. Backs `match` for reactions and `reply_to` for replies. */
   recentMessages?(chatId: string): RecentChatMessage[];
 
   /** Returns a stop function. */
   startTyping(chatId: string): StopTyping;
 
-  /**
-   * Rejects with {@link ChannelStartRetrying} when the channel could not come
-   * up for a passing reason and keeps trying by itself.
-   */
+  /** Rejects with {@link ChannelStartRetrying} when it keeps trying by itself. */
   start(): Promise<void>;
 
   /** False while such a start is still retrying: nothing can be sent through it yet. */
   reachable?(): boolean;
 
   /**
-   * Shut the inbound door. Synchronous by contract, and it waits on nothing:
-   * it flips an in-memory flag, clears timers, and may begin a stop that
-   * teardown() awaits (Telegram's polling). The Agent calls it on every
-   * channel first, so "no new work can enter" holds for the whole fleet in one
-   * turn of the event loop, with nothing that can stall or reject in between.
-   *
-   * It refuses only work that has not started; work already inside the parse
-   * path keeps going (see quiesce()). Outbound keeps working: the agent is
-   * still draining turns whose blocks must reach the user.
+   * Synchronous and waits on nothing, so the Agent closes the whole fleet in
+   * one tick. Refuses only work not started (see quiesce()); outbound keeps
+   * working while turns drain.
    */
   closeIngestion(): void;
 
   /**
-   * Wait for work already inside the parse path (attachment download, HEIC
-   * conversion, middleware) to finish handing itself to the agent.
-   *
-   * A row that passed the entry guard just before stop() is mid-parse; it may
-   * already be acknowledged, so refusing it later would lose it. Letting it
-   * complete into the batcher, before the batcher is drained, keeps it
-   * recoverable. Bounded by the caller, and must not throw for ordinary
-   * in-flight failures.
+   * Wait for rows mid-parse to hand themselves to the agent: they may already
+   * be acknowledged, so they must complete into the batcher before it drains.
+   * Bounded by the caller; must not throw for ordinary failures.
    */
   quiesce(): Promise<void>;
 
-  /**
-   * Release the physical resources: kill the child process, end the polling
-   * connection, close file handles. Slow and fallible (grammY's final
-   * `getUpdates` rides a 120 s client timeout), so it runs last, once the
-   * agent has finished draining: nothing durable may wait behind it, and
-   * after it the channel can no longer send.
-   */
+  /** Slow and fallible (grammY's last `getUpdates` rides a 120 s timeout), so it runs last; nothing durable may wait behind it. */
   teardown(): Promise<void>;
 
-  /**
-   * The whole sequence, for shutting one channel down on its own (tests,
-   * scripts). `Agent.stop()` does not call this: it interleaves the phases
-   * across all channels, with the batcher drain and the manager stop between
-   * quiesce and teardown.
-   */
+  /** For one channel alone (tests, scripts); `Agent.stop()` interleaves the phases across channels instead. */
   stop(): Promise<void>;
 }

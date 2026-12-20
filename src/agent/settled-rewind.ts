@@ -55,15 +55,10 @@ async function waitForQuietFile(path: string, quietMs: number, maxWaitMs: number
 }
 
 /**
- * prepareSessionRewind, made robust to the writer /rewind itself just stopped.
- *
- * Closing a live session ends the SDK's event stream at once, but the exiting
- * CLI child then appends exit-time records (last-prompt, cost-state, …) to the
- * transcript; a snapshot taken in that window trips the guard. So: wait for
- * the transcript to go quiet, prepare, and publish; if the guard trips (in
- * prepare or at `publish`), discard the fork and try again, up to `attempts`
- * in all. Any other failure is final. `publish` must be synchronous (nothing
- * may yield before the link swap); a throw from it discards the fork.
+ * prepareSessionRewind, robust to the CLI /rewind just stopped, which appends
+ * exit-time records after its stream ends: wait for quiet, prepare, publish;
+ * if the guard trips, discard and retry up to `attempts`. Other failures are
+ * final. `publish` must be synchronous; a throw discards the fork.
  */
 export async function prepareSettledSessionRewind(
   sessionId: string,

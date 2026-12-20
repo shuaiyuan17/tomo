@@ -1,12 +1,7 @@
 /**
- * A session's tool gates as a list, for a runtime that is not Claude.
- *
- * The list is not built here. `installedHooks` (sdk-options.ts) stays the one
- * place that decides which guards a session gets and in what order; this
- * reads the gate behind each of its `PreToolUse` entries (`gateBehind`,
- * claude-tool-call.ts). So another runtime is handed the same gate closures,
- * in the same order, under the same names, and a guard added to
- * `installedHooks` is on both runtimes without a second list to keep in step.
+ * A session's tool gates as a list for a non-Claude runtime, read off
+ * `installedHooks` (`gateBehind`), which stays the one place deciding guards
+ * and order, so both runtimes get the same closures.
  */
 import type { NamedGate } from "../runtime/tool-gate.js";
 import { gateBehind } from "./claude-tool-call.js";
@@ -15,15 +10,9 @@ import { installedHooks, type BuildHooksArgs, type InstalledHooks } from "./sdk-
 export type { NamedGate };
 
 /**
- * The gates `installedHooks(args)` installs, in its order (the private-memory
- * gate last, which `installedHooks` itself asserts). The entries that are not
- * gates (redaction, the nudge, the compact mark) are left out: they are
- * Claude hooks of other events, and a runtime that needs what they do does it
- * its own way.
- *
- * A `PreToolUse` entry with no gate behind it throws: it would be a guard the
- * Claude path has and this list silently lacks. Every guard is made with
- * `asPreToolUseHook`, so today there is none.
+ * The gates `installedHooks(args)` installs, in order (private-memory last).
+ * Non-gate hooks are left out. A `PreToolUse` entry with no gate behind it
+ * throws: it would be a guard this list silently lacks.
  */
 export function sessionToolGates(args: BuildHooksArgs): NamedGate[] {
   return gatesOf(installedHooks(args));

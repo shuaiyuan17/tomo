@@ -6,17 +6,10 @@ import { log } from "../logger.js";
 export type McpAuthRefreshOutcome = "refreshed" | "failed" | "skipped" | "superseded";
 
 /**
- * How many token exchanges one session may trigger from tool errors, per
- * server, within MCP_AUTH_REFRESH_WINDOW_MS.
- *
- * A rate, not a lifetime quota. Its job is to bound the damage when
- * `isMcpAuthErrorText` misreads an unrelated upstream error: each refresh
- * re-mounts the server, so an unbounded path would exchange a token per
- * failing tool call. A lifetime quota would bound that too, but would also
- * strand a long-lived session permanently: a token stored without `expiresAt`
- * is invisible to the proactive sweep (`isExpiring` is false for it), so this
- * backstop is the only thing that can renew it, and a session outliving the
- * quota would never recover.
+ * Token exchanges one session may trigger from tool errors, per server, per
+ * MCP_AUTH_REFRESH_WINDOW_MS: a rate bounding a misread error, not a lifetime
+ * quota, which would strand a session whose token has no `expiresAt` (the
+ * proactive sweep never sees it; this is its only renewal).
  */
 export const MAX_MCP_AUTH_REFRESHES_PER_WINDOW = 3;
 export const MCP_AUTH_REFRESH_WINDOW_MS = 60 * 60 * 1000;

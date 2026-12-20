@@ -19,16 +19,7 @@ import type { PidFileRecord } from "./pidfile.js";
 
 const TOMO_HOME = defaultRuntimePaths.tomoHome;
 const LOG_FILE = join(defaultRuntimePaths.logsDir, "tomo.log");
-/**
- * The session key to defer this restart to, or null to restart synchronously.
- *
- * `TOMO_SESSION_KEY` alone says only that this process descends from some
- * session's shell at some point: env vars are inherited and outlive the daemon
- * that set them, so a terminal or script that captured them would write a
- * request nobody watches. `TOMO_DAEMON_PID` must also name the daemon running
- * now; a stale environment names a dead or different pid and falls through
- * to the synchronous path. A session without the marker restarts synchronously.
- */
+/** Null for a synchronous restart. `TOMO_DAEMON_PID` must name the running daemon: a captured stale environment falls through. */
 export function deferredRestartSessionKey(
   env: NodeJS.ProcessEnv = process.env,
   runningPid: number | null = getRunningPidRecord()?.pid ?? null,
@@ -63,18 +54,10 @@ export interface StopOutcome {
 }
 
 /**
- * `tomo stop`, testable without a process exit. Every dependency is required:
- * defaults spread under a partial would let one forgotten key in a test boot
- * out the developer's real LaunchAgent.
- *
- * Success is never reported on the strength of:
- *
- * 1. The launchd bootout alone. `isAutostartEnabled()` only checks that the
- *    plist file exists, and `stopLaunchdJob()` swallows "no such job", so a
- *    daemon started by hand would keep running. Always fall through to the pid
- *    file, as `restartAutostart()` does.
- * 2. Having sent SIGTERM. The daemon's handler runs `agent.stop()` first and
- *    can wedge: wait for the pid to go away, and say so when it does not.
+ * Every dependency required, so a test cannot boot out the real LaunchAgent.
+ * Success is never claimed from the bootout alone (a hand-started daemon keeps
+ * running; always fall through to the pid file) nor from having sent SIGTERM
+ * (wait for the pid to go).
  */
 export async function performStopWith(deps: StopDeps): Promise<StopOutcome> {
   const autostart = deps.autostartEnabled();
@@ -152,13 +135,7 @@ export const stopCommand = new Command("stop")
     if (code !== 0) process.exit(code);
   });
 
-/**
- * Persist a CLI-invoked restart's reason, attributing the initiating session
- * so the reason is delivered back to that session (and only there) after the
- * restart. The daemon stamps the env var into every session's Bash
- * environment; `--session` overrides it. A restart from a terminal has
- * neither and is unattributed (legacy blessed-session delivery).
- */
+/** Attributed to the initiating session (env var, or `--session`), so only it gets the reason back. */
 export function recordRestartReason(
   reason: string,
   explicitSession: string | undefined,
@@ -170,12 +147,8 @@ export function recordRestartReason(
 }
 
 /**
- * (Re)start Tomo through its LaunchAgent (kickstart, or bootstrap if it was
- * unloaded) and say how the channels came up. Shared by `tomo restart` and
- * `tomo start` with autostart on: a daemon started outside launchd would race
- * launchd's own, and since the plist restarts only failed exits, a start that
- * stopped on a setup problem waits for exactly this. False when it did not
- * come up (already printed why).
+ * For `tomo restart` and autostart `tomo start`: a daemon outside launchd
+ * would race its own. False when it did not come up (already printed why).
  */
 export async function startThroughLaunchAgent(verb: "Started" | "Restarted"): Promise<boolean> {
   const askedAt = Date.now();
@@ -218,10 +191,8 @@ export const restartCommand = new Command("restart")
   .option("--reason <reason>", "Reason for restart (sent to agent after restart)")
   .option("--session <key>", `Session key the reason belongs to (defaults to $${TOMO_SESSION_KEY_ENV}, injected into every session's shell)`)
   .action(async (opts: { reason?: string; session?: string }) => {
-    // The env pair decides whether deferring is safe; `--session` is only
-    // attribution, never the claim key: only the session that ran the command
-    // has the turn ends and tool results the daemon matches requests against,
-    // so a request filed under another key would never be claimed.
+    // `--session` is attribution only, never the claim key: only the session
+    // that ran the command is matched against.
     const deferTo = deferredRestartSessionKey();
     if (deferTo) {
       const request = createRestartRequest({

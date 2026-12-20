@@ -1,17 +1,9 @@
 import { clean } from "./html-meta.js";
 
-/**
- * What a map link says about its place in its own URL: a name, an address,
- * a coordinate. Any of them may be missing (a short link says nothing until
- * it is followed; a search says only what was searched for).
- */
+/** Any may be missing (a short link says nothing until followed). */
 export interface Place { name?: string; address?: string; lat?: number; lng?: number }
 
-/**
- * maps.apple.com: `/place?name=…&address=…&coordinate=lat,lng` (2025 and
- * later), and the older `/?q=…&ll=lat,lng&address=…` (also `sll`, `center`,
- * `daddr` for a destination).
- */
+/** `/place?name&address&coordinate` and the older `/?q&ll&address` (`sll`, `center`, `daddr`). */
 export function applePlace(url: URL): Place {
   const get = (...keys: string[]) => keys.map((k) => url.searchParams.get(k)).find((v) => v !== null && v.trim() !== "") ?? undefined;
   const point = coordinate(get("coordinate", "ll", "center", "sll"));
@@ -20,13 +12,7 @@ export function applePlace(url: URL): Place {
   return withPoint({ name: name && !coordinate(name) ? name : undefined, address: address !== name ? address : undefined }, point);
 }
 
-/**
- * Google Maps: `/maps/place/<name>/@lat,lng,17z/data=…!3d<lat>!4d<lng>`,
- * `/maps/search/<query>/@…`, `/maps/@lat,lng,…`, `/maps?q=…` and the
- * consent page in front of any of them (`continue=`). A name written as
- * "Name, street, city" keeps the first part as its name, the rest as its
- * address.
- */
+/** Place, search, `@lat,lng` and `?q=` forms, through the consent page; "Name, street, city" splits name from address. */
 export function googlePlace(url: URL, depth = 0): Place {
   const next = url.hostname === "consent.google.com" ? url.searchParams.get("continue") : null;
   if (next && depth < 2) {

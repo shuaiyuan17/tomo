@@ -25,18 +25,11 @@ export class OwnerAdoption {
   }
 
   /**
-   * The one-time adoption of a legacy per-channel session into the owner's
-   * `dm:` key, with everything that is keyed by the session: its cron jobs
-   * (the `cron_jobs` table) and its `sessionModelOverrides` and
-   * `sessionEffortOverrides` entries. Moving only the registry entry would
-   * leave the jobs on the raw key (the next run would fork a fresh session
-   * there) and drop the owner's model.
-   *
-   * Order is what makes it safe to interrupt: a marker naming (from, to) is
-   * written first, then the registry re-key (the step that can refuse, in
-   * which case the marker is removed and the router retries later), then the
-   * follow-ups, then the marker is removed. Both follow-ups are idempotent, and
-   * `prepareOwner` finishes any marker left behind by a crash.
+   * One-time adoption of a legacy per-channel session into the owner's `dm:`
+   * key, with its cron jobs and model and effort overrides. Interruptible: a
+   * (from, to) marker first, then the registry re-key (may refuse: marker
+   * removed, retried later), then idempotent follow-ups, then the marker goes;
+   * `prepareOwner` finishes one left by a crash.
    */
   adoptLegacySession(from: string, to: string): void {
     const marker = this.adoptionMarkerPath;

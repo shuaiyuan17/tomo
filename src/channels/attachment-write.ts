@@ -3,23 +3,11 @@ import { join } from "node:path";
 import { log } from "../logger.js";
 
 /**
- * The one place inbound attachment bytes reach the disk.
- *
- * Every inbound store (images, documents, any-MIME files) builds a
- * deterministic destination name from a second-resolution timestamp, the
- * session key and a short discriminator. Deterministic means collidable: two
- * attachments of one message land in the same second, in the same chat, and
- * can share a discriminator (an 8-character guid prefix, or nothing when the
- * channel supplies no guid). A plain `writeFile` would destroy the first file
- * and return its path twice, so the marker would name one file twice.
- *
- * `wx` puts the create-or-fail decision in the kernel: an `existsSync` check
- * then a write leaves a window, and two attachments of the same message are
- * downloaded concurrently.
- *
- * The name-building helpers below are shared by all three stores. The image
- * store's names are reverse-parsed by isImageFiledFor (web media view), so a
- * change to these formats changes that parser's contract too.
+ * The one place inbound attachment bytes reach the disk. Store names (second,
+ * session, short discriminator) collide when one message brings two
+ * attachments, so nothing is overwritten: `wx` (or `link`) leaves the decision
+ * to the kernel. isImageFiledFor parses image names back, so these formats are
+ * its contract too.
  */
 
 function pad(n: number, width = 2): string {
@@ -36,12 +24,7 @@ export function localTimeStamp(d: Date): string {
   return `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
-/**
- * Replace every character outside `[A-Za-z0-9._-]` with `_`; `fallback` when
- * `part` is undefined or empty. Not the same rules as the stores' filename
- * sanitizers (sanitizeFilenameStem / sanitizeAttachmentFilename), which also
- * strip paths and cap length.
- */
+/** Not the stores' filename sanitizers, which also strip paths and cap length. */
 export function sanitize(part: string | undefined, fallback: string): string {
   if (!part) return fallback;
   const cleaned = part.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -66,13 +49,9 @@ export function splitExt(filename: string): [string, string] {
 }
 
 /**
- * Create `dir` and hand `take` one candidate path after another (`filename`,
- * then `stem-1.ext`, `stem-2.ext`, … up to {@link MAX_COLLISION_ATTEMPTS})
- * until one is free. `take` must create the path and fail with EEXIST when it
- * is taken (`wx`, `link`), so an existing file is never overwritten.
- *
- * @returns what `take` returned, or `null` if every candidate name was taken.
- *          Other filesystem errors propagate.
+ * Tries `filename`, then `stem-1.ext`, … up to {@link MAX_COLLISION_ATTEMPTS}.
+ * `take` must create the path and fail with EEXIST when taken. Null when every
+ * name was taken; other errors propagate.
  */
 export async function claimFreeName<T>(dir: string, filename: string, take: (path: string) => Promise<T>): Promise<T | null> {
   await mkdir(dir, { recursive: true });
@@ -93,14 +72,7 @@ export async function claimFreeName<T>(dir: string, filename: string, take: (pat
   return null;
 }
 
-/**
- * Write `buffer` into `dir` under `filename` or the next free variant of it
- * (see {@link claimFreeName}).
- *
- * @returns the absolute path actually written, or `null` if every candidate
- *          name was taken. Other filesystem errors propagate; the callers
- *          each log and degrade to "not saved".
- */
+/** The path written, or null when every name was taken; other errors propagate. */
 export async function writeWithoutOverwrite(
   dir: string,
   filename: string,

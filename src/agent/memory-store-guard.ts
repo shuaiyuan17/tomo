@@ -9,34 +9,18 @@ import { abs, foldPath, isInside, pathCandidates, realResolve } from "./permissi
 import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, writerAt, redirectTargets } from "./bash-write-targets.js";
 
 /**
- * Why memory has a write guard of its own: the memory tools (src/mcp/
- * memory-tools.ts) are the one way memory is written, so that their checks
- * hold: the version check, the old version kept before a loss, the
- * description, the size limits, the audience. A file tool that writes
- * `memory/x.md` directly skips every one of them.
+ * Markdown under memory/ is written only by the memory tools, so their checks
+ * hold (version check, old version kept, description, size limits, audience).
+ * On every session but a sub-session (whose own guard closes all of memory/),
+ * subagents included. Refuses on `memory/**\/*.md` (lexical, symlink-resolved,
+ * case-folded; `incoming-*` excepted) the file write tools and Bash writes:
+ * redirections, `tee`, `cp`/`mv`/`ln` onto a `.md`, `rm`/`truncate`/`touch`/
+ * `sed -i`/`dd of=` on one, and removing a memory folder or memory/ itself.
+ * The Bash arm is a text filter: it guards against habit, not an adversary.
  *
- * Installed on every session except a sub-session (whose own guard keeps it
- * out of all of `memory/`). It applies to the subagents a session starts too:
- * the SDK runs PreToolUse hooks for their tool calls (with `agent_id`).
- *
- * What it refuses, on `memory/**\/*.md` (lexical, symlink-resolved,
- * case-folded; `incoming-*` attachment folders excepted):
- * - Write / Edit / MultiEdit / NotebookEdit;
- * - Bash writes: a `>`/`>>` redirection (a heredoc appended with `cat >>`
- *   included), `tee`, `cp`/`mv`/`ln` onto a `.md` (or a `.md` copied into a
- *   memory folder), `rm`/`unlink`/`truncate`/`touch`/`sed -i`/`perl -i`/`dd of=`
- *   on one, and `rm`/`rmdir`/`mv` of a memory folder or of memory/ itself.
- * Reads (Read, Grep, Glob, `cat`) are not judged.
- *
- * Like the todo guard, the Bash arm is a text filter on a shell it does not
- * sandbox: an interpreter can write a path the text never spells. It guards
- * against habit, not against an adversary.
- *
- * `memory.storeGuard` sets the mode: `enforce` (default) denies, `warn`
- * allows and logs who wrote what (to find an install's remaining direct
- * writers before enforcing), `off` does nothing. Not on a private-memory-barred
- * turn (a group's, or a summoned one): there it always denies, because the
- * shared core it would write goes into the owner's own prompt.
+ * `memory.storeGuard`: `enforce` (default), `warn` (allow and log, to find
+ * direct writers), `off`. A private-memory-barred turn always denies: the
+ * shared core it would write goes into the owner's prompt.
  */
 export type MemoryStoreGuardMode = "enforce" | "warn" | "off";
 

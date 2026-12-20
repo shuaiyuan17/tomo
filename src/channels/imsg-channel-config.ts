@@ -13,18 +13,9 @@ export interface ImsgChannelConfig {
   dbPath?: string;
   /** Base directory where inbound images are persisted. If omitted, images are not saved to disk. */
   imageStoreBaseDir?: string;
-  /**
-   * Base dir for the path-only any-MIME file store. Undefined means the store
-   * is off, with no fallback to `imageStoreBaseDir`: the "unset follows
-   * saveInboundImages" default lives in the config parser (`saveInboundFiles`
-   * in config.ts) alone, and repeating it here would let
-   * `saveInboundFiles: false` keep writing files.
-   */
+  /** Undefined: off, with no fallback to `imageStoreBaseDir` (the default lives in config.ts alone, or `saveInboundFiles: false` would still write). */
   fileStoreBaseDir?: string;
-  /**
-   * Transcribes a saved audio attachment (an Audio Message) on this Mac
-   * (src/voice/inbound.ts). Unset: no transcripts, the file notice only.
-   */
+  /** Transcribes a saved Audio Message on this Mac. Unset: the file notice only. */
   transcribeVoice?: VoiceTranscriber;
   /** Test seam: how long an audio attachment still landing is waited for. Default AUDIO_ARRIVAL_WAIT_MS. */
   audioArrivalWaitMs?: number;
@@ -38,11 +29,7 @@ export interface ImsgChannelConfig {
   dedupeStorePath?: string | null;
   /** Persistent watch cursor (last seen chat.db rowid). Null/undefined keeps it in memory only. */
   cursorStorePath?: string | null;
-  /**
-   * The owner's iMessage handles, read at each use. Lets the channel notice
-   * that this Mac's account holds one of them, and drop Tomo's own words
-   * coming back as messages (imsg-self-echo.ts). Unset: no owner checks.
-   */
+  /** Read at each use; lets the channel see the account holds one and drop Tomo's own echoes (imsg-self-echo.ts). */
   ownerHandles?: () => readonly string[];
   /** Where those checks are written for `tomo status`. Null/undefined: not written. */
   checksStatePath?: string | null;
@@ -55,10 +42,7 @@ export interface ImsgChannelConfig {
     };
     close(): void;
   };
-  /**
-   * How often to check chat.db for received messages the watch stream never
-   * handled (imsg-inbound-watchdog.ts). Default 2 minutes; 0 turns it off.
-   */
+  /** Rows the watch stream never handled (imsg-inbound-watchdog.ts). Default 2 minutes; 0 turns it off. */
   inboundWatchdogIntervalMs?: number;
   /** Test seam: replacement for child_process.spawn. */
   spawnFn?: typeof nodeSpawn;
@@ -80,17 +64,9 @@ export interface ImsgChannelConfig {
   laneRestartLimit?: number;
   /** The window for {@link laneRestartLimit}. Default 10 minutes. */
   laneRestartWindowMs?: number;
-  /**
-   * Test seam: message-service lookup for satellite (iMessageLite) detection.
-   * Defaults to a read-only chat.db-backed lookup over `dbPath` (or the
-   * standard `~/Library/Messages/chat.db`).
-   */
+  /** Test seam: service lookup for satellite detection; defaults to read-only chat.db. */
   serviceLookup?: ServiceLookup;
-  /**
-   * Test seam: HEIC/HEIF converter. Given a source path and a target format,
-   * returns the path to a temp JPEG/PNG (the channel reads then unlinks it)
-   * or `null` on failure. Defaults to a macOS `sips`-backed implementation.
-   */
+  /** Test seam: returns a temp file the channel reads and unlinks, or null; defaults to `sips`. */
   convertHeic?: (srcPath: string, format: HeicTargetFormat, timeoutMs?: number) => Promise<string | null>;
   /** Override {@link MESSAGE_CONVERSION_BUDGET_MS}. Tests only. */
   conversionBudgetMs?: number;
@@ -104,15 +80,8 @@ export interface ImsgChannelConfig {
   deferredCheckStopWaitMs?: number;
   /** Override {@link MAX_DEFERRED_ATTACHMENT_WATCHES}. Tests only. */
   maxDeferredAttachmentWatches?: number;
-  /**
-   * Test seam: re-reads a message's attachment rows (used when a deferred
-   * attachment arrived with no local path). Defaults to a read-only chat.db
-   * lookup over `dbPath`.
-   */
+  /** Test seam: re-reads attachment rows when a deferred one had no path; defaults to read-only chat.db. */
   attachmentLookup?: AttachmentLookup;
-  /**
-   * Test seam: alpha-channel probe for a source image file. `true`/`false` on
-   * a clean probe, `null` when unknown. Defaults to `sips -g hasAlpha`.
-   */
+  /** Test seam: null when unknown; defaults to `sips -g hasAlpha`. */
   probeHeicAlpha?: (srcPath: string, timeoutMs?: number) => Promise<boolean | null>;
 }

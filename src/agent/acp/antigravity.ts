@@ -1,27 +1,13 @@
 /**
- * Google's Antigravity CLI (`agy acp`) as an agent of the acp backend: what
- * it needs besides the protocol to run fenced, and read-only.
- *
- * Its terminal sandbox (`--sandbox`: sandbox-exec, default deny, no outbound
- * network) holds over ACP, but three things go round it, each found by
- * running it (1.5.32), so each is closed here:
- *
- * - **The owner's own settings.** An `allow: ["command(x)"]` rule in
- *   ~/.gemini/antigravity-cli/settings.json lets a matching command run
- *   outside the sandbox with no permission request. So every task has a
- *   gemini directory of its own (`--gemini-dir`) holding only the settings
- *   written here, again before every start. The sign-in is not in there: the
- *   CLI keeps it in the system keychain and reads it itself.
- * - **The repository.** `.agents/hooks.json` and `.agents/mcp_config.json` in
- *   the session's directory (or in any `--add-dir`) are run outside the
- *   sandbox, with no trust prompt. So the session is opened in an empty
- *   directory Tomo made, and the task's `cwd` is only granted by a
- *   `read_file(...)` rule, which mounts it read-only and looks for no
- *   customizations there.
- * - **A sandbox that is not there.** Where sandbox-exec can't be used,
- *   `--sandbox` has no effect and says nothing, and no ACP message tells. So
- *   each start has the agent run one fixed command first (`fenceProbe`) and
- *   reads what the tool printed, never what the model says about it.
+ * Antigravity (`agy acp`) as an acp agent, fenced and read-only. Its
+ * `--sandbox` holds over ACP, but three things go round it (1.5.32), closed
+ * here: the owner's settings (an `allow: ["command(x)"]` rule runs outside the
+ * sandbox), so each task gets its own `--gemini-dir` with settings rewritten
+ * every start (the sign-in stays in the keychain); the repository's `.agents`
+ * hooks and MCP config, run with no trust prompt, so the session opens in an
+ * empty directory and the `cwd` is mounted read-only by a `read_file(...)`
+ * rule; and a silently absent sandbox, so every start runs `fenceProbe` and
+ * reads what the tool printed, never what the model says.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";

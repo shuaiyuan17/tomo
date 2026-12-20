@@ -38,10 +38,7 @@ export function persona({ deps, res }: RequestContext): void {
   json(res, 200, required(deps.data.persona).list());
 }
 
-/**
- * A persona file saved whole (Memory → Core self), written here in the web
- * process (persona-files.ts). The daemon sees the new text by itself; no RPC.
- */
+/** Written in the web process; the daemon notices by itself. */
 export async function savePersona({ deps, req, res, params }: RequestContext): Promise<void> {
   const name = capture(params, 0);
   const parsed = personaWriteSchema.safeParse(await body(req, PERSONA_BODY_BYTES));
@@ -60,10 +57,7 @@ export async function createCronJob({ deps, req, res }: RequestContext): Promise
   json(res, 200, await deps.data.cron.create(parsed.data));
 }
 
-/**
- * A PATCH with `enabled` pauses or resumes; one without edits the job's name,
- * message or schedule; a DELETE has neither.
- */
+/** PATCH with `enabled` pauses or resumes; without, edits; DELETE has neither. */
 export async function changeCronJob({ deps, req, res, params }: RequestContext): Promise<void> {
   const id = capture(params, 0);
   const raw = await body(req);
@@ -94,11 +88,7 @@ export async function settings({ res, rpc }: RequestContext): Promise<void> {
   json(res, 200, await rpc({ method: "settings" }));
 }
 
-/**
- * One config.json key (settings/web-settings.ts): the daemon checks the
- * value, writes under the config lock and refuses a key that changed since
- * the page showed it.
- */
+/** The daemon checks, writes under the config lock and refuses a key changed since the page showed it. */
 export async function saveSetting({ req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
   const key = capture(params, 0);
   const parsed = settingSaveSchema.safeParse(await body(req));
@@ -110,11 +100,7 @@ export async function groupPolicies({ res, rpc }: RequestContext): Promise<void>
   json(res, 200, await rpc({ method: "group-policies" }));
 }
 
-/**
- * What a group may do on this machine: the daemon checks and writes it
- * (permissions/policy-edit.ts), against the version the page showed. PATCH
- * saves, POST to `/move` moves.
- */
+/** Checked and written by the daemon against the shown version. PATCH saves, POST `/move` moves. */
 export async function saveGroupPolicy({ req, res, params, rpc, currentEpoch, requireOwner }: RequestContext): Promise<void> {
   const id = capture(params, 0);
   const move: string | undefined = params[1];

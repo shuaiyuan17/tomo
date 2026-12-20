@@ -25,12 +25,7 @@ export interface SessionPromptInput extends SessionPromptContext {
 }
 
 export interface SessionPrompt {
-  /**
-   * `[static, BOUNDARY, ...dynamic]` (assembleSystemPrompt) for a session
-   * served by `model`: the id the runtime is asked for, already resolved. A
-   * step of its own because `sdkOptions` resolves the model after the static
-   * prompt is built, and the build calls out (`onPromptContext`).
-   */
+  /** `[static, BOUNDARY, ...dynamic]` for the resolved `model` (a separate step: `sdkOptions` resolves the model later). */
   blocksFor(model: string): string[];
   /** The session's audience is a group: its own key, or a sub-session's owning scope. */
   isGroup: boolean;
@@ -55,11 +50,7 @@ export function isGroupSession(sessionContext: SessionPromptInput | undefined): 
   return subsession ? subsession.groupScope : sessionContext ? isGroupSessionKey(sessionContext.sessionKey) : false;
 }
 
-/**
- * Build a session's prompt. The static prompt is built here, once, and the
- * lines it was built from go to `sessionContext.onPromptContext`, as
- * buildSystemPrompt hands them over; `blocksFor` adds the model's name.
- */
+/** Build a session's prompt: the static part once (its lines go to `onPromptContext`); `blocksFor` adds the model's name. */
 export function buildSessionPrompt(sessionContext: SessionPromptInput | undefined): SessionPrompt {
   const subsession = sessionContext?.subsession;
   const isGroup = isGroupSession(sessionContext);

@@ -2,11 +2,7 @@ import type { McpConnection, McpConnectionState } from "./live-status.js";
 import type { ExternalMcpServerStatus } from "./oauth.js";
 import type { McpOAuthError } from "./oauth-errors.js";
 
-/**
- * One session's SDK-reported connections: a list when the live session
- * answered, `null` when it is live but did not answer (timed out, or an SDK
- * without `mcpServerStatus`), `undefined` when there is no live session.
- */
+/** `null`: live but no answer; `undefined`: no live session. */
 export type McpLiveRead = McpConnection[] | null | undefined;
 
 /** What the live session says about a server, or why it says nothing. */
@@ -32,13 +28,7 @@ export function oauthLabel(status: ExternalMcpServerStatus): McpOAuthLabel {
   return status.authRequired ? "login-required" : "ready";
 }
 
-/**
- * The live session's real connection state, merged with tomo's OAuth state.
- * Connection health comes only from the SDK: "mounted" is never reported as
- * "connected", and with no live session every row says so rather than guess.
- * Configured servers come first in config order, then servers only the
- * session reports (tomo-internal among them), by name.
- */
+/** Health only from the SDK ("mounted" is never "connected"). Configured servers first, in config order. */
 export function mergeMcpStatus(live: McpLiveRead, configured: readonly ExternalMcpServerStatus[]): MergedMcpStatus[] {
   const byName = new Map((live ?? []).map((connection) => [connection.name, connection.status]));
   const liveLabel = (name: string): McpLiveLabel =>

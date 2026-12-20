@@ -22,16 +22,10 @@ export class OwnerAsk {
   private get store(): SubsessionStore { return this.deps.store; }
 
   /**
-   * The owner did what a finished task's report asked of them, or says it no
-   * longer needs doing (`/s <id> done`, or task_done from the owning
-   * session): the task stops showing as "Needs you". `scope` is the session
-   * that asked; a task of another scope is unknown here. `report` is the
-   * report seq the owner answered (task_done carries the one its note
-   * named): a newer report's ask is never cleared by an answer to an older
-   * one (reason "newer", with the record). Without it (a bare `/s <id> done`)
-   * it is report 1: what the owner saw when they typed it is not known, so
-   * once a task has sent a second report the number has to be given.
-   * Not a transition: the task stays finished, and archives like any other.
+   * `/s <id> done` or task_done: the owner did what the report asked; the task
+   * leaves "Needs you" (not a transition). `report` is the seq answered; a
+   * newer report's ask is never cleared ("newer"). A bare `/s <id> done` means
+   * report 1, so after a second report the number is required.
    */
   markDone(scope: string, id: string, report?: number): { ok: true; record: SubsessionRecord } | { ok: false; reason: "unknown" | "nothing" | "unreadable" } | { ok: false; reason: "newer"; record: SubsessionRecord } {
     if (!this.host.available()) return { ok: false, reason: "unreadable" };
@@ -60,12 +54,9 @@ export class OwnerAsk {
   }
 
   /**
-   * The owning session puts a finished task back under "Needs you"
-   * (task_needs_owner): the owner's message took it out, but what its report
-   * asked is not done, or something else is now theirs to do. Its latest
-   * report keeps its number (its note and the kept earlier reports are matched
-   * by it), so a Done already on its way when this lands clears it: that is
-   * the owner saying it is handled. Refused while an ask stands (`asks`).
+   * task_needs_owner: put a finished task back under "Needs you". The report
+   * keeps its number, so a Done already on its way still clears it. Refused
+   * while an ask stands.
    */
   putBackAsk(scope: string, id: string, action: string): { ok: true; record: SubsessionRecord } | { ok: false; reason: "unknown" | "unreadable" | "empty" } | { ok: false; reason: "status" | "asks"; record: SubsessionRecord } {
     if (!this.host.available()) return { ok: false, reason: "unreadable" };

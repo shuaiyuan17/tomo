@@ -1,20 +1,9 @@
 /**
- * `groupPolicies` as the owner's web page reads and writes it. Runs in the
- * daemon; the web process only hands requests over (web/http.ts holds the
- * owner's gate, the supervisor repeats it).
- *
- * A write says what it saw. Each group has a `rev` over everything in the file
- * that decides its access (its policy with the grants, and the older settings
- * that name it). It is compared under the config lock, so a save from a page
- * that missed another tab's, a hand edit's or an "Always allow"'s change is
- * refused, never merged: half of two policies is nobody's policy.
- *
- * The check is the start's, against the disk as it is (`placesFor`, deep).
- * What the page checks while typing is a courtesy.
- *
- * Nothing here touches the live config: the caller has the reload read the
- * file it just wrote (permissions/sandbox-reload.ts), the same way in as for
- * an edit by hand.
+ * `groupPolicies` as the owner's web page reads and writes it, in the daemon.
+ * Each group has a `rev` over everything that decides its access, compared
+ * under the config lock: a save from a stale page is refused, never merged.
+ * The check is the start's, against the disk (`placesFor`, deep). Nothing here
+ * touches the live config: the caller has the reload read the written file.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -261,10 +250,9 @@ function write(target: PolicyEditTarget, file: File, key: string, next: GroupPol
 }
 
 /**
- * Save one group's settings. `accepted`: what the owner said yes to; a save
- * that opens anything else is refused with the list. Another group's broken
- * entry does not stop it: with two broken, neither could be mended. A disk
- * error throws, with nothing written.
+ * `accepted`: what the owner said yes to; a save opening anything else is
+ * refused with the list. Another group's broken entry does not stop it.
+ * A disk error throws, with nothing written.
  */
 export function saveGroupPolicy(target: PolicyEditTarget, key: string, input: { rev: string; entry: GroupPolicyEntry; accepted: readonly PolicyOpening[] }): PolicySaveResult {
   return withConfigLockSync(target.configPath, () => {
@@ -289,11 +277,7 @@ export function saveGroupPolicy(target: PolicyEditTarget, key: string, input: { 
   });
 }
 
-/**
- * Move a group from the older settings to `groupPolicies`, in one write: out of
- * all three of them, and in here. `move`: the proposal the owner saw; another
- * one (the disk or the file changed) is refused.
- */
+/** One write: out of all three older settings and in here. `move` must be the proposal the owner saw. */
 export function moveGroupPolicy(target: PolicyEditTarget, key: string, input: { rev: string; move: string }, otherGroups: boolean): PolicySaveResult {
   return withConfigLockSync(target.configPath, () => {
     const file = fileToEdit(target.configPath);

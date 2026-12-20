@@ -51,10 +51,8 @@ export async function configChannels(): Promise<void> {
       if (p.isCancel(action) || action === "back") continue;
 
       if (action === "token") {
-        // p.password, not p.text, and no initialValue: pre-filling would put
-        // the whole token on screen and in terminal scrollback, where anyone
-        // who can read it can impersonate the bot. As in auth.ts: show
-        // "(set)", never the value, and a blank answer keeps what is there.
+        // p.password with no initialValue: the token must not reach the screen
+        // or scrollback. A blank answer keeps what is there.
         const token = await p.password({
           message: tgToken
             ? "Telegram bot token (set — leave blank to keep existing)"
@@ -147,12 +145,7 @@ export function isGroupAllowlistEntry(channelName: string, id: string): boolean 
   return false;
 }
 
-/**
- * Channels → <channel> → Groups. The allowlist lists activated groups only:
- * DMs are answered for the owner's handles (`tomo config` → Owner) and for
- * nobody else, so a DM entry here is ignored and shown as such. Sending the
- * group secret in a group adds it here too.
- */
+/** Activated groups only: a DM entry here is ignored and shown as such. */
 async function manageAllowlist(
   cfg: Record<string, unknown>,
   channels: Record<string, Record<string, unknown>>,

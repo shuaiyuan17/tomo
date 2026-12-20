@@ -24,14 +24,10 @@ export interface PendingNotesNoticeHost {
 }
 
 /**
- * Tells the owner which pending notes files were moved aside (their notes
- * were not delivered; the file is kept for the owner session to read and
- * resend what matters). The store's marker names them until the notice is
- * sent, so a restart in between sends it then; a send that fails is tried
- * again for a while, unless there is no owner to tell.
- *
- * Lifecycle: nothing is sent before `start()` (the channels are up); `tell()`
- * is the store's quarantine hook; `stop()` drops a pending retry.
+ * Tells the owner which pending notes files were moved aside (kept for the
+ * owner session to resend from). The store's marker names them until sent, so
+ * a restart sends it then; failures retry for a while. Sends only after
+ * `start()`; `tell()` is the store's hook; `stop()` drops a pending retry.
  */
 export class PendingNotesNotice {
   private ready = false;

@@ -35,13 +35,13 @@ export interface WebSupervisorOptions extends WebDataOptions {
   mcpStatus?: () => Promise<Array<{ key: string; connections: McpConnection[] | null }>>;
   /** The `mcpServers` the daemon started with: entry digests and unset variables (config.ts). */
   mcpLoaded?: () => { fingerprints: Record<string, string>; missingEnv: Record<string, string[]> };
-  /** The owner's OAuth sign-in of one server (Agent.startMcpLoginFromWeb / completeMcpLoginFromWeb). */
+  /** The owner's OAuth sign-in of one server (McpWebAdmin.startLogin / completeLogin). */
   mcpLogin?: { start: (server: string) => Promise<WebMcpLoginResult>; complete: (redirect: string) => Promise<WebMcpLoginCompleteResult> };
-  /** Edit `mcpServers` in config.json for the owner (Agent.editMcpConfig). */
+  /** Edit `mcpServers` in config.json for the owner (McpWebAdmin.editConfig). */
   mcpEdit?: (edit: McpConfigEdit) => WebMcpEditResult;
   /** The group permissions page (agent/group-policy-web.ts). */
   groupPolicyPage?: { view: () => Promise<WebGroupPolicies>; save: (id: string, input: GroupPolicySaveInput) => WebGroupPolicySaveResult; move: (id: string, input: GroupPolicyMoveInput) => WebGroupPolicySaveResult };
-  /** Restart Tomo for the owner (Agent.restartFromWeb). */
+  /** Restart Tomo for the owner (McpWebAdmin.restart). */
   restart?: () => "restarting" | "busy" | "already-restarting" | "stopping" | "failed";
   /** The Study's Settings (settings/web-settings.ts). */
   settings?: WebSettingsAccess;
@@ -193,13 +193,7 @@ export class WebSupervisor implements WebLifecycle {
   /** Note why this attempt failed; the exit handler decides what happens next. */
   private fail(reason: string): void { this.lastError = reason; this.failureLoad = this.loadPerCpu(); }
 
-  /**
-   * Schedule the next start after a failure. Never gives up: the delay doubles
-   * per consecutive failure and is capped at MAX_BACKOFF_MS, so a child that
-   * missed its startup deadline under heavy load comes back once the load is
-   * gone instead of staying dead until the daemon restarts. A failure under
-   * heavy load also retries as soon as the load drops, not at the cap.
-   */
+  /** Never gives up: doubling to MAX_BACKOFF_MS, and sooner once the load drops, so a child that missed its deadline under load comes back. */
   private scheduleRestart(): void {
     const cap = this.runtime.maxRestarts;
     if (cap !== undefined && this.restarts >= cap) {
@@ -318,11 +312,8 @@ export class WebSupervisor implements WebLifecycle {
     return (this.runtime.fork ?? ((path, options) => fork(path, [], options)))(entry, {
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import", "tsx"] : [])],
-      // Do not give the HTTP process bot tokens, API keys, SDK hooks, or the
-      // live daemon log destination through its inherited environment. HOME
-      // (USERPROFILE on Windows) is passed on: it is no secret, and without it
-      // `homedir()` in the child falls back to the account's home, not the one
-      // the daemon resolved its paths against (a test run's temp home, say).
+      // No bot tokens, API keys, SDK hooks or log destination for the HTTP
+      // process. HOME is passed, or `homedir()` would ignore the daemon's.
       env: { PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, LANG: process.env.LANG, TZ: process.env.TZ, TOMO_LOG_INLINE: "1", TOMO_LOG_FILE: "" },
     });
   }
@@ -337,28 +328,15 @@ export class WebSupervisor implements WebLifecycle {
   private loadText(): string { return `load ${this.loadPerCpu().toFixed(1)} per CPU`; }
 
   /*
-   * One watchdog tick. A slow child is told apart from a dead one by
-   * these rules, each grounded in what a missed pong can mean:
-   * - Only time this daemon was itself responsive counts. A tick that
-   *   comes late means our own event loop stalled; the child's pong is
-   *   then likely queued behind this very callback. At most
-   *   MAX_CREDITED_BEATS of such a gap count against the child.
-   * - A kill takes two consecutive ticks past the limit with no answer
-   *   in between, and is then confirmed on setImmediate, after the I/O
-   *   poll of that loop turn: a pong (or ready) that arrived while the
-   *   daemon was stalled is queued behind the tick and read there, so
-   *   it still saves the child.
-   * - Silence first makes the child a suspect (logged); it is killed
-   *   only after KILL_AFTER_BEATS, so a child that pauses for seconds
-   *   but answers again is left alone.
-   * - The kill and startup limits stretch with the machine's load
-   *   (load per CPU, capped at MAX_LOAD_FACTOR): under load a live
-   *   child is slow, while a really hung one is still reaped.
-   * - Wall-clock time past WALL_BOUND_FACTOR times the limit counts as
-   *   past the limit too, so a daemon that keeps stalling cannot put
-   *   off reaping a hung child without end.
-   * Startup is judged by "ready" alone: pongs prove a live event loop,
-   * not a finished start.
+   * One watchdog tick: a slow child told apart from a dead one.
+   * - Only time this daemon was responsive counts (a late tick means our own
+   *   loop stalled), at most MAX_CREDITED_BEATS of a gap.
+   * - A kill needs two ticks past the limit with no answer, confirmed on
+   *   setImmediate so a pong queued behind the tick still saves the child.
+   * - Silence makes it a suspect; killed only after KILL_AFTER_BEATS.
+   * - Limits stretch with load (capped at MAX_LOAD_FACTOR); wall-clock past
+   *   WALL_BOUND_FACTOR times the limit counts too, so stalls cannot defer forever.
+   * Startup is judged by "ready" alone.
    */
   private tick(run: Run): void {
     const { heartbeatMs } = run;

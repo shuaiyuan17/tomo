@@ -1,11 +1,4 @@
-/**
- * Calendar date and clock hour of an instant in an IANA time zone, fast
- * enough to run on every ledger row of a year (~36k) per request.
- *
- * `Intl` is the only source of truth (DST comes from the tz database), but
- * formatting every row costs too much, so the zone's UTC offset is cached
- * (see offsetAt).
- */
+/** Fast enough for a year of rows per request: `Intl` is the truth, its offsets cached. */
 
 const HOUR_MS = 3_600_000;
 const MAX_CACHED_HOURS = 200_000;
@@ -39,11 +32,7 @@ function zoneOffsetMs(ts: number, timeZone: string): number {
 
 const DAY_MS = 24 * HOUR_MS;
 
-/**
- * Cached per UTC day when the offset holds all day (a day's start and end
- * agree; a zone changes offset at most once a day), else per UTC hour, else
- * (the transition's own hour) per instant.
- */
+/** Per UTC day when it holds all day, else per hour, else per instant. */
 function offsetAt(ts: number, timeZone: string): number {
   let zone = offsets.get(timeZone);
   if (!zone) offsets.set(timeZone, zone = new Map());

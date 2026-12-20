@@ -65,27 +65,14 @@ export interface UsageStep {
 }
 
 /**
- * Per-turn cost and tokens for `result`, measured against `prev`.
- *
- * `total_cost_usd` and `modelUsage` are cumulative per query() (`modelUsage`
- * covers subagents too; `usage` is the main agent loop only), so a turn's own
- * figures are the delta from the previous result. A counter that went
- * backwards is a reset, not a refund (crash results carry zeroed totals; a
- * mid-session /clear restarts the sum), so the cumulative value is then this
- * turn's own; never record a negative. A result without `modelUsage` (older
- * CLIs, zeroed crash results) falls back to `usage`, already per-turn.
- *
- * The first result after a resume already carries every earlier turn (the SDK
- * continues from the totals the transcript saved):
- *  - With a baseline, the counters were seeded from it and the delta is this
- *    turn's own. A carried total below the baseline means the transcript saved
- *    an older total than Tomo last recorded (e.g. a reload after compaction).
- *    That is not a reset: charging the whole carried total is the over-count
- *    this exists to prevent, so it takes the no-baseline path.
- *  - With no baseline, the carried total is unknown and the SDK exposes no
- *    per-turn cost: this turn's cost is recorded as 0 and its tokens as
- *    `usage`, a one-turn undercount instead of charging the session's
- *    lifetime. The result becomes the baseline for later deltas.
+ * Per-turn cost and tokens for `result`, as the delta from `prev`: the SDK's
+ * totals are cumulative per query() (`modelUsage` includes subagents). A
+ * counter going backwards is a reset (crash results, /clear), never a refund:
+ * the total is then this turn's. No `modelUsage`: per-turn `usage`. The first
+ * result after a resume carries every earlier turn: with a baseline the delta
+ * is exact (a total below it, after a compaction reload, takes the no-baseline
+ * path); without one, cost 0 and `usage` tokens, a one-turn undercount rather
+ * than the session's lifetime, and the result becomes the baseline.
  */
 export function stepUsage(prev: UsageCounters, result: SdkResultLike, sessionId: string | null | undefined): UsageStep {
   const totalCost = result.total_cost_usd ?? 0;

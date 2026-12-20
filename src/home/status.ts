@@ -1,24 +1,15 @@
 import type { HomeWeather } from "./scene.js";
 
 /**
- * What Tomo is doing right now, as its home shows it: one flat record the
- * daemon derives from the watch bus and the page turns into conditions
- * (scene.ts CONDITIONS), sign values and the caption under the room.
- *
- * It says that Tomo is busy and with what kind of thing. Text about the work
- * itself (`task`) is only filled in for conversations the browser may
- * already read, the Tasks panel's rule.
+ * What Tomo is doing, as its home shows it. Busy and with what kind of thing;
+ * `task` text only for conversations the browser may already read.
  */
 export type HomeToolKind = "shell" | "files" | "web" | "search" | "subagent" | "other";
 export type HomeTurnSource = "owner" | "cron" | "heartbeat" | "group" | "other";
 
 
 
-/**
- * What is outside the window, for the configured city (`config.city`).
- * Absent when no city is set or the weather could not be read: the page then
- * shows a clear sky by the viewer's own clock.
- */
+/** Absent with no city or no weather: the page shows a clear sky by the viewer's clock. */
 export interface HomeSky {
   weather: HomeWeather;
   /** By the city's own sunrise and sunset. */

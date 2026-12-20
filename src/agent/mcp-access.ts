@@ -1,22 +1,13 @@
 /**
- * Which MCP server a call is for, and whether a group may use it
- * (`mcpServers` of its policy, permissions/group-policy.ts). Servers run
- * outside the sandbox with the owner's access, so this is the one thing that
- * keeps a group from them, asked on every call by the private-memory gate.
- * What a group's own session is not started with (sdk-options.ts) only keeps
- * the tools it cannot use out of the model's sight.
- *
- * Refused unless named. Servers reach a session from more places than
- * config.json (plugins, the workspace's `.mcp.json`, the owner's claude.ai
- * account), so a call for one nobody listed is refused, known or not.
- *
- * Besides its tools, a server's resources are read with the CLI's own tools
- * (`ReadMcpResourceTool` and its siblings), which name it in `server`. A
- * server's prompts are run by a message that begins with `/mcp__…`, with no
- * tool call; no message of a chat does, Tomo puts its stamp in front
- * (turn-runner.ts). `@server:resource` in a message is not expanded
- * (CLAUDE_CODE_DISABLE_FILE_MENTIONS). tests/e2e/group-mcp.e2e.ts holds the
- * CLI to all three.
+ * Which MCP server a call is for, and whether a group may use it (its policy's
+ * `mcpServers`). Servers run outside the sandbox with the owner's access, so
+ * this check, on every call from the private-memory gate, is what keeps a
+ * group out; leaving tools out at start only hides them. Refused unless named,
+ * since servers arrive from plugins, `.mcp.json` and claude.ai too. Resources
+ * go through the CLI's `ReadMcpResourceTool` family (named in `server`);
+ * prompts (`/mcp__…`) and `@server:resource` cannot start a chat message
+ * (turn-runner.ts stamp, CLAUDE_CODE_DISABLE_FILE_MENTIONS); see
+ * tests/e2e/group-mcp.e2e.ts.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

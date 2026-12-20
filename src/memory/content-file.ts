@@ -21,11 +21,8 @@ export interface ContentFileRules {
 }
 
 /**
- * Where content files may come from: the workspace's `tmp/` (where the agent
- * is told to put temporary files), plus the folders the owner configured
- * (`memory.contentFileRoots`, e.g. where worktrees live). Denied whatever the
- * roots say: memory itself (a private file copied into a shared one), the
- * workspace's `secrets/`, Tomo's own data, logs and config, `~/.ssh` and the
+ * The workspace's `tmp/` plus `memory.contentFileRoots`. Always denied:
+ * memory itself, `secrets/`, Tomo's data, logs and config, `~/.ssh`, the
  * keychains.
  */
 export function contentFileRules(opts: { workspaceDir: string; tomoHome?: string; extraRoots: string[]; userHome?: string }): ContentFileRules {
@@ -57,16 +54,10 @@ function real(p: string): string | null {
 }
 
 /**
- * Read a content file: an absolute path, resolved through links, inside one
- * of the roots, not denied, not named like a credential, a plain file with a
- * single name, at most {@link CONTENT_FILE_MAX_BYTES}, and UTF-8 text.
- * Throws {@link ContentFileError} with the reason.
- *
- * Opened by its real path without following a final link, then checked by
- * the open descriptor; after reading, the real path is resolved again and the
- * file at the checked place must be the one opened (same device and inode),
- * so a folder swapped for a link while this runs is caught. A group's turn
- * never gets here.
+ * Absolute, resolved through links, inside a root, not denied or
+ * credential-named, a single-name plain UTF-8 file under the size cap. Checked
+ * by descriptor and re-resolved after reading (same device and inode), so a
+ * folder swapped for a link mid-read is caught. A group's turn never gets here.
  */
 export function readContentFile(path: unknown, rules: ContentFileRules): string {
   if (typeof path !== "string" || !path.trim()) throw new ContentFileError("content_file needs an absolute path.");
@@ -114,11 +105,8 @@ export function readContentFile(path: unknown, rules: ContentFileRules): string 
       if (n > CONTENT_FILE_MAX_BYTES) throw new ContentFileError(`content_file ${given} is over the ${CONTENT_FILE_MAX_BYTES / 1024} KB limit.`);
     }
     bytes = buf.subarray(0, n);
-    // What was opened must be what is at the checked place now: a folder along
-    // the way swapped for a link (and back) while opening would have opened
-    // another file, which is not the one there afterwards. Its names are
-    // counted again with the descriptor still open, so a hard link made to it
-    // meanwhile (to put it at the checked place) is caught too.
+    // A swap along the way would have opened another file; names counted with
+    // the fd still open also catch a hard link made meanwhile.
     let at: { dev: number; ino: number } | null = null;
     try { at = lstatSync(where); } catch { /* removed meanwhile */ }
     if (real(given) !== where || !at || at.dev !== opened.dev || at.ino !== opened.ino || fstatSync(fd).nlink > 1) {

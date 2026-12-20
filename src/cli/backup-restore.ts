@@ -19,24 +19,12 @@ import { isPidAlive } from "../file-lock.js";
 import { isEnoent } from "../fs-utils.js";
 
 /**
- * Staged, all-or-nothing restore of the directory legs of a backup.
- *
- * Deleting a live tree and then copying over it would, on any failure part-way
- * (ENOSPC on a nearly full disk), leave a state that exists in no backup:
- * `~/.tomo/data` gone and the replacement half-written. So every leg is copied
- * into a sibling staging directory and verified first, and only then swapped:
- * the live tree is renamed aside to `<dest>.pre-restore-<ts>` and the staged
- * tree renamed into place. The aside copies are deleted only once every leg
- * has swapped, so a failure at any point has something to roll back to.
- *
- * Staging is a sibling because `rename`, the one step that cannot
- * half-succeed, only works within a filesystem; a temp directory under `/tmp`
- * would degrade the swap into a copy.
- *
- * At the peak, three copies exist at once: the backup, the live tree and the
- * staged copy. A restore that does not fit is refused up front (the
- * free-space check in restoreLegsStaged), naming both numbers, rather than
- * failing with ENOSPC part-way.
+ * All-or-nothing restore of a backup's directory legs: each is copied into a
+ * sibling staging directory (rename only works within a filesystem) and
+ * verified, then swapped: live renamed to `<dest>.pre-restore-<ts>`, staged
+ * renamed in. Parked copies go only once every leg swapped, so any failure can
+ * roll back. Three copies exist at the peak; one that will not fit is refused
+ * up front.
  */
 
 /** One component of a backup: a source inside the backup and where it goes. */
@@ -49,11 +37,7 @@ export interface RestoreLeg {
   dest: string;
   /** Finishes the staged copy once it matches the backup (throws to abort before anything live moves). */
   prepare?: (staging: string) => void;
-  /**
-   * Names directly under `src` that are not staged at all: not copied, not
-   * compared, not counted for free space. What the backup holds under them
-   * never touches the disk the restore writes to.
-   */
+  /** Not copied, compared or counted: never written to the restore's disk. */
   leaveOut?: string[];
   /** Trees `prepare` copies into the staged copy, beyond the backup's: counted by the free-space check. One that is not there counts as nothing. */
   alsoStaged?: string[];
@@ -61,10 +45,7 @@ export interface RestoreLeg {
   verify?: (staging: string) => void;
 }
 
-/**
- * Seams for tests. Production uses the `node:fs` defaults; the tests inject,
- * for example, a `copy` that throws part-way through.
- */
+/** Test seams (a `copy` that throws part-way, say). */
 export interface StagedRestoreIo {
   /** `filter` is false for what a leg leaves out (`RestoreLeg.leaveOut`): it must not be copied. */
   copy?: (src: string, dest: string, filter?: (path: string) => boolean) => void;
@@ -72,11 +53,7 @@ export interface StagedRestoreIo {
   remove?: (path: string) => void;
   /** Bytes free on the volume holding a path; null disables the check. */
   freeSpace?: (path: string) => number | null;
-  /**
-   * Identity of the volume holding a path, so legs on different volumes are
-   * each checked against their own free space; null falls back to grouping
-   * by parent directory.
-   */
+  /** Each volume against its own free space; null pools by parent directory. */
   volumeOf?: (path: string) => string | null;
   /** Timestamp suffix for the staging/pre-restore names. */
   stamp?: string;
@@ -86,11 +63,7 @@ export interface StagedRestoreIo {
   onWarning?: (message: string) => void;
 }
 
-/**
- * Copy keeping symlinks as the links they are, their text unchanged: never
- * followed, and a relative one is not made to point into the backup. See
- * `manifestTree` for why that matters here.
- */
+/** Links kept as written, never followed: `manifestTree` depends on it. */
 function defaultCopy(src: string, dest: string, filter?: (path: string) => boolean): void {
   cpSync(src, dest, { recursive: true, dereference: false, verbatimSymlinks: true, ...(filter ? { filter } : {}) });
 }
@@ -103,14 +76,7 @@ function isLeftOut(root: string, path: string, leaveOut: readonly string[]): boo
   return rel !== "" && leaveOut.includes(top);
 }
 
-/**
- * Not `existsSync`, which follows symlinks (a broken link reads as absent) and
- * turns every error into "absent". An EIO on the live `config.json` must not
- * read as "nothing to park": the swap would then rename the staged copy over
- * the original with no pre-restore copy, and a rollback would have nothing to
- * put back while reporting itself clean. Only ENOENT and ENOTDIR mean absent;
- * anything else propagates.
- */
+/** Only ENOENT and ENOTDIR are absent: an EIO read as absent would swap with no parked copy to roll back to. */
 function pathExists(path: string): boolean {
   try {
     lstatSync(path);
@@ -122,11 +88,7 @@ function pathExists(path: string): boolean {
   }
 }
 
-/**
- * For cleanup after a failure, where a throw would replace the error that
- * matters. "Unknown" reads as "occupied": the cleanup then leaves the path
- * alone, which is the conservative side.
- */
+/** For cleanup after a failure: "unknown" reads as occupied, the conservative side. */
 function probablyExists(path: string): boolean {
   try {
     return pathExists(path);
@@ -143,16 +105,7 @@ function occupancy(dest: string): RecoveryHint["occupiedBy"] {
   }
 }
 
-/**
- * Entry count, logical size, and an estimate of the allocated size of a tree,
- * symlinks counted as entries in their own right (never followed).
- *
- * `allocated` (blocks, plus a block per directory) is what the free-space
- * check compares against: ten thousand one-byte files are not "10 KB" to the
- * volume that holds them. It is an estimate (block sizes differ between
- * volumes, and a copy un-sparses a sparse file), so the logical size is taken
- * wherever it exceeds the block count.
- */
+/** `allocated` (blocks, a block per directory) is what free space is compared with; the logical size where larger. */
 function measureTree(path: string, leaveOut: readonly string[] = []): { entries: number; bytes: number; allocated: number } {
   const st = lstatSync(path);
   if (!st.isDirectory()) return { entries: 1, bytes: st.size, allocated: allocatedSize(st) };
@@ -187,18 +140,9 @@ function allocatedSize(st: Stats): number {
 }
 
 /**
- * A structural manifest of a tree: every entry, its kind, and its size or link
- * target, in a fixed order. This is the verification of a staged copy.
- *
- * It is a real check only because the copy keeps links as written
- * (`defaultCopy`), so source and staging have identical structure, link
- * texts included. `backup create` keeps them the same way (`copyIfExists` in
- * backup.ts).
- *
- * Not a checksum: backups carry no manifest to check against, so a hash would
- * only prove the copy matches a source just read, at the cost of reading every
- * byte twice. Shape plus per-entry size catches a copy that stopped early,
- * skipped an entry or inflated a link, and names the entry.
+ * The verification of a staged copy: every entry, kind, size or link target.
+ * Real only because copies keep links as written. No checksum: there is
+ * nothing to check it against, and shape plus size catches a short copy.
  */
 function manifestTree(root: string, leaveOut: readonly string[] = []): string[] {
   const out: string[] = [];
@@ -247,11 +191,7 @@ function defaultStamp(): string {
     + `-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}-${process.pid}`;
 }
 
-/**
- * A leg whose original data could not be put back where it belongs. Only
- * produced when a rollback fails (a read-only remount, EIO on the device),
- * which is exactly when the operator must not be told "nothing was replaced".
- */
+/** Only from a failed rollback: exactly when the operator must not hear "nothing was replaced". */
 export interface RecoveryHint {
   label: string;
   /** The live path, and what is sitting there now. */
@@ -265,10 +205,7 @@ export interface RecoveryHint {
   preRestore: string;
 }
 
-/**
- * Thrown by {@link restoreLegsStaged}. `rollbackClean` is the question the CLI
- * has to answer before it prints anything reassuring.
- */
+/** `rollbackClean`: what the CLI must know before saying anything reassuring. */
 export class StagedRestoreError extends Error {
   readonly rollbackClean: boolean;
   readonly recovery: RecoveryHint[];
@@ -331,12 +268,7 @@ interface StagedLeg {
   preRestore: string | null;
 }
 
-/**
- * Restore every leg, or none of them.
- *
- * Throws on failure. Whatever it throws, the live destinations are either all
- * restored or all exactly as they were — never a mixture, and never missing.
- */
+/** Whatever it throws, the live destinations are all restored or all as they were, never mixed, never missing. */
 export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}): void {
   const copy = io.copy ?? defaultCopy;
   const rename = io.rename ?? renameSync;
@@ -346,16 +278,10 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
 
   const staged: StagedLeg[] = [];
 
-  // Phase 0: is there room for the staged copy beside the live tree? Checked
-  // per volume: `config.sdkSessionsDir` can sit on a different disk from
-  // `~/.tomo`, and one sum against one volume would pass while the other
-  // fills, or refuse for bytes that were never going there.
+  // Phase 0: room per volume (sdk-sessions may be on another disk).
   const freeSpace = io.freeSpace ?? defaultFreeSpace;
   const volumeOf = io.volumeOf ?? defaultVolumeOf;
-  // Legs whose volume cannot be identified are pooled: two of them might
-  // share a disk, and vouching for each separately would let both pass on
-  // free space that only one of them can have. Pooling can refuse a restore
-  // that would have fit; splitting can pass one that will not.
+  // Unidentified volumes are pooled: they may share a disk.
   const volumes = new Map<string, { at: string; needed: number }>();
   for (const leg of legs) {
     const at = dirname(leg.dest);
@@ -446,10 +372,7 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
       if (swapped.includes(s)) continue;
       const parked = s.preRestore;
       if (parked) {
-        // Putting the original back is a rename onto the live path, which for
-        // a file leg overwrites whatever is there, so only an absent path
-        // qualifies. Something there cannot be the backup's copy (that rename
-        // is the one that failed): it is foreign, and the operator is told.
+        // Only an absent path qualifies: something there is foreign, and the operator is told.
         let destState: "absent" | "occupied" | "unknown";
         try {
           destState = pathExists(s.leg.dest) ? "occupied" : "absent";
@@ -494,17 +417,9 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
 }
 
 /**
- * Undo the swaps that did happen, newest first, and report anything that could
- * not be undone.
- *
- * The destination is never left empty. The rollback is two renames (restored
- * tree out, original back in), and the second can fail on its own (read-only
- * remount, EIO). Then the restored tree is moved back so something valid
- * occupies the path, and the leg is reported for manual recovery with the
- * location of the original.
- *
- * Failures are reported, never thrown: the caller is already throwing the
- * original error, the only description of what went wrong.
+ * Newest first. The path is never left empty: if putting the original back
+ * fails, the restored tree goes back in and the leg is reported for manual
+ * recovery. Reported, never thrown: the caller is throwing the real error.
  */
 function rollback(
   swapped: StagedLeg[],
@@ -565,27 +480,11 @@ export interface Leftover {
 }
 
 /**
- * Look for the leftovers of an interrupted restore, and put back anything the
- * live path is missing.
- *
- * A restore killed inside phase 2 (`tomo restart`, a laptop lid, an OOM) leaves
- * the live tree parked at `<dest>.pre-restore-<ts>` with either the staged copy
- * or nothing at `dest`. The stamp carries a pid, so a later run's own cleanup
- * never matches an earlier run's names.
- *
- * Recovery covers only the unambiguous case: `dest` missing and exactly one
- * parked copy. When `dest` exists, only the operator can say which is newer;
- * when two are parked, stamps from the same second cannot be ordered. Both
- * are reported and left alone.
- *
- * Names are parsed, not prefix-matched: what this moves onto a live path
- * becomes the live data, so only the exact
- * `<dest>.pre-restore-YYYYMMDD-HHMMSS-<pid>` shape qualifies. A user's own
- * `data.pre-restore-old` is not even reported.
- *
- * Not safe beside another restore: between the two renames of a swap the live
- * path is missing, and this would move the other run's parked original back.
- * Hold {@link acquireRestoreLock}.
+ * A restore killed mid-swap leaves the live tree parked at
+ * `<dest>.pre-restore-<ts>-<pid>`. Only the unambiguous case is put back:
+ * `dest` missing and exactly one parked copy; otherwise reported and left.
+ * Names are parsed exactly. Hold {@link acquireRestoreLock}: mid-swap the live
+ * path is missing, and this would undo another run's swap.
  */
 export function sweepRestoreLeftovers(
   legs: readonly { label: string; dest: string }[],
@@ -675,13 +574,7 @@ export function restoreLockPath(dir: string): string {
   return join(dir, "restore.lock");
 }
 
-/**
- * The pid of a restore working on `dir` right now, or null. Looks only:
- * nothing is created. Null only when there is no lock file, or its pid is
- * gone (the stale lock a restore would itself take over). A lock file that
- * cannot be read, or holds no pid, throws: a restore always writes its pid
- * before the file appears, so that is not a lock anyone can vouch for.
- */
+/** Looks only. Null: no lock file, or its pid is gone. A file with no readable pid throws (a restore writes its pid first). */
 export function liveRestorePid(dir: string, isAlive: (pid: number) => boolean = isPidAlive): number | null {
   const path = restoreLockPath(dir);
   let text: string;
@@ -697,28 +590,11 @@ export function liveRestorePid(dir: string, isAlive: (pid: number) => boolean = 
 }
 
 /**
- * Serialize restores on one `~/.tomo`. Returns the release function.
- *
- * {@link sweepRestoreLeftovers} moves a parked copy back when the live path is
- * missing, and it is missing between the two renames of every swap: a second
- * `tomo backup restore` starting then would move the first one's original
- * back, and the first's rollback would have nothing left. The daemon-running
- * check does not serialize two CLIs; this does.
- *
- * The pid is written to a private file and the lock is `link`ed from it
- * (atomic, fails if the name exists), so a lock is never visible without its
- * pid, and no stopped process can later write through a descriptor to a name
- * taken from it.
- *
- * Staleness is judged by pid, not age: a large restore legitimately runs long.
- * A recycled pid reads as alive and the restore is refused, naming the lock
- * path; a running restore can never read as dead.
- *
- * Two takers judging the same lock stale must not both remove and recreate it
- * (the second removal would take the first's fresh lock), so a takeover
- * happens under a claim lock of the same construction (`restore.lock.claim`),
- * inside which the verdict is re-read. The claim itself is never taken over:
- * that would be the same race one level down.
+ * Serializes restores on one `~/.tomo` (the sweep would undo another's
+ * mid-swap state). The lock is `link`ed from a private file holding the pid,
+ * so it is never visible without one. Stale by pid, not age; a recycled pid
+ * refuses. A takeover happens under a claim lock of the same construction,
+ * re-reading the verdict; the claim itself is never taken over.
  */
 export function acquireRestoreLock(
   dir: string,
@@ -740,11 +616,7 @@ export function acquireRestoreLock(
   const holder = readLockPid(lockPath);
   if (holder !== null && isAlive(holder)) throw new RestoreLockHeldError(lockPath, holder);
 
-  // Holder gone (or the file is not something this module wrote). Take over
-  // only with the claim held, and only if the verdict still stands then.
-  // The claim is never stolen, whatever its pid says (see above). It is held
-  // for microseconds, so a leftover one means a taker died inside that window;
-  // the refusal names the file to remove.
+  // Held for microseconds, so a leftover claim means a taker died in it; the refusal names it.
   const claimPath = `${lockPath}.claim`;
   if (!linkLock(claimPath, pid)) throw new RestoreLockHeldError(claimPath, readLockPid(claimPath));
   try {
@@ -763,10 +635,7 @@ export function acquireRestoreLock(
   return release;
 }
 
-/**
- * Create `target` holding `pid`, atomically and only if it does not exist:
- * write a private file, `link` it into place, remove the private file.
- */
+/** Atomically, only if absent: private file, `link`, unlink. */
 function linkLock(target: string, pid: number): boolean {
   const mine = `${target}.${pid}`;
   writeFileSync(mine, `${pid}\n`);

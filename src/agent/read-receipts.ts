@@ -1,16 +1,8 @@
 /**
- * "Read" receipts: which of the user messages we handed the SDK it has
- * actually consumed.
- *
- * Every message we push carries a client uuid (LiveSession.pushInput). The
- * CLI stamps the uuids a turn has consumed so far on its top-level assistant
- * frames (`user_message_uuids`, in consumption order): every member of a
- * batch it merged into one turn, and any message folded in mid-turn at a
- * tool boundary. A message queued behind the turn shows up in the next
- * turn's frames. Older producers send only `user_message_uuid` (the last
- * one), or nothing, and then there is nothing to report.
- *
- * Observability only: nothing here touches turn state, delivery or queueing.
+ * "Read" receipts: which pushed user messages (each with a client uuid) the
+ * SDK has consumed, from the `user_message_uuids` the CLI stamps on top-level
+ * assistant frames in consumption order. Older producers send only the last
+ * uuid or nothing. Observability only.
  */
 
 /** uuids an assistant frame says its turn has consumed; [] when the producer stamps none. */

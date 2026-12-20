@@ -11,38 +11,20 @@ const isFiledFile = (value: unknown): value is WebFiledFile => {
 };
 
 /**
- * Durable custody for browser messages (append-only JSONL, 0600, fsynced).
+ * Durable custody for browser messages (append-only JSONL, 0600, fsynced): a
+ * `recv` record is on disk before the message goes to the Agent and the
+ * browser hears 202; a terminal `state` record follows at settlement.
  *
- * Written before the browser hears "accepted": a `recv` record is on disk
- * before `WebChannel.receive` hands the message to the Agent, so a hard crash
- * after the 202 cannot lose it without a trace; a terminal `state` record
- * follows when the request settles.
+ * Never replayed: a request unsettled at startup may have been partly acted
+ * on, so it is marked `interrupted` and the owner is told once. Its text is
+ * kept until found in the transcript or dismissed; new requests are refused
+ * when that backlog is too big.
  *
- * Never replayed. A request with no terminal record when the daemon starts
- * may have been handed to the SDK and partly acted on, and the browser that
- * sent it is gone; running it again could repeat whatever it did. It is
- * marked `interrupted` instead (the cron policy for an interrupted run), the
- * browser shows it as such, and the owner's session is told once.
- *
- * An interrupted request keeps its full text until it is resolved: found in
- * the transcript (`recorded`) or dismissed by the owner in the browser
- * (`dismissed`). Neither compaction nor the receipt cap drops it before that;
- * WebChannel refuses new requests instead when the backlog is too big. Text
- * of settled requests is dropped at settlement.
- *
- * Fails closed. If the file cannot be read, or a record before the last line
- * is unreadable, `load()` throws, the journal stays unloaded, and nothing
- * rewrites or appends to the file; WebChannel then refuses new requests. Only
- * a torn last line (a crash mid-append, so that request never got its 202) is
- * skipped.
- *
- * The journal also keeps request-id dedup across restarts: a browser that
- * resends the same request id after a restart gets the recorded outcome (or
- * 409 on different text), never a second execution.
- *
- * Bounded: the last {@link MAX_JOURNAL_RECEIPTS} resolved requests are kept.
- * The file is rewritten (temp + fsync + rename + directory fsync) on load and
- * after every {@link COMPACT_EVERY} appends.
+ * Fails closed: an unreadable file or record (but a torn last line) leaves it
+ * unloaded and untouched, and new requests are refused. Request ids dedupe
+ * across restarts (409 on different text). The last
+ * {@link MAX_JOURNAL_RECEIPTS} are kept; compacted on load and every
+ * {@link COMPACT_EVERY} appends.
  */
 const MAX_JOURNAL_RECEIPTS = 4096;
 const COMPACT_EVERY = 1000;
@@ -58,10 +40,7 @@ type JournalRecord =
   /** The owner's session has been told about this interrupted request. */
   | { op: "notified"; id: string };
 
-/**
- * `files`: where the message's attached non-image files were filed (memory/incoming-files).
- * `reply`: what the message replied or reacted to, kept with the text.
- */
+/** `files`: where attached non-image files were filed. `reply`: what it replied or reacted to. */
 export interface JournalEntry { requestId: string; digest: string; timestamp: number; state: RequestState; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply }
 export interface JournalLoad {
   /** Every retained request, oldest first. Unresolved interrupted ones carry their full text. */
@@ -77,10 +56,9 @@ export interface JournalLoad {
 interface Entry extends JournalEntry { resolved?: Resolution; notified?: boolean }
 
 /**
- * The fields that carry the message itself, dropped once a request settles.
- * Every drop, restore and copy goes through this list, so a field added here
- * cannot be left on disk after settlement. A new field still needs its own
- * parsing in `load()` and its own argument in `recordReceived`.
+ * Dropped at settlement; every drop, restore and copy goes through this list.
+ * A new field still needs its own parsing in `load()` and argument in
+ * `recordReceived`.
  */
 export const PAYLOAD_KEYS = ["text", "images", "files", "reply"] as const satisfies readonly (keyof JournalEntry)[];
 type Payload = Pick<JournalEntry, (typeof PAYLOAD_KEYS)[number]>;
@@ -116,11 +94,7 @@ export class WebRequestJournal {
     this.compactEvery = options.compactEvery ?? COMPACT_EVERY;
   }
 
-  /**
-   * Read the previous run's records, mark what it left unsettled, and compact.
-   * Throws {@link JournalUnavailableError} (and leaves the file untouched) if
-   * the journal cannot be read in full.
-   */
+  /** Marks what the last run left unsettled, then compacts. Throws {@link JournalUnavailableError}, file untouched, if not readable in full. */
   load(): JournalLoad {
     let raw = "";
     try { raw = readFileSync(this.path, "utf8"); } catch (err) {

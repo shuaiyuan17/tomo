@@ -1,9 +1,4 @@
-/**
- * task_finish, and when it is refused: a task may not finish over input it
- * has never read, until it has been refused several turns in a row and
- * finishes with that input quoted in its report. Its own state is that count
- * of refused turns, per task.
- */
+/** task_finish, refused over never-read input until MAX_FINISH_REFUSALS turns in a row; its state is that count per task. */
 import { log } from "../../logger.js";
 import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
@@ -16,11 +11,7 @@ import { type ReportDelivery } from "./report-delivery.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
 import { type TurnInFlight, type TurnTally } from "./turn-plan.js";
 
-/**
- * Turns in a row whose task_finish was refused for unread input, the unread
- * count never going down, after which the next turn's task_finish goes
- * through anyway (the unread input is quoted in its report, and stays owed).
- */
+/** Refused turns in a row, unread never dropping, after which task_finish goes through (the input quoted, still owed). */
 export const MAX_FINISH_REFUSALS = 3;
 /** A forced task_finish's notice (at the top of its report, inside the note's excerpt) lists this many unread inputs… */
 const UNREAD_AT_FINISH_LISTED = 3;
@@ -49,31 +40,19 @@ export class FinishGate {
   private get store(): SubsessionStore { return this.deps.store; }
 
   /**
-   * task_finish refused for unread input, per task (runtime only): in how
-   * many turns in a row, the last refused turn, and how much was unread then.
-   * A turn of the task's own that ends with no refusal clears it; a compact
-   * turn leaves it as it is (it is not the task choosing not to finish, and
-   * with a compact before every turn the streak would never reach its
-   * limit). Only the driver's turns count: a refusal outside one (a
-   * background turn) neither counts nor clears it.
+   * Refused-finish streak per task (in memory): turns, last turn, unread then.
+   * Cleared by a task's own turn ending unrefused; compact turns and
+   * background turns neither count nor clear.
    */
   readonly finishRefusals = new Map<string, { turns: number; turn: number; unread: number }>();
 
   /**
-   * task_finish. Refused while input is pending that the turn in flight does
-   * not carry (it arrived after the turn started, so the task has never seen
-   * it): finishing would leave it unread. The task stays as it is, and that
-   * input is its next turn. Judged under the lock, like task_ask. After
-   * MAX_FINISH_REFUSALS refused turns in a row whose unread count did not go
-   * down, the next turn finishes anyway: the unread input is quoted in the
-   * report and stays pending, answered like any input to a finished task.
-   *
-   * With no driver turn in flight, the call comes from a turn the SDK started
-   * on its own on the task's key (a background report), whose prompt carried
-   * none of the pending input: all of it is unread, except input held for the
-   * owner's wake. Such a refusal does not count toward the streak (so never
-   * forces a finish): background turns come only with background reports, so
-   * they cannot refuse forever, and the input gets a driver turn next.
+   * task_finish: refused while input is pending that the turn does not carry
+   * (never seen), judged under the lock; that input becomes the next turn.
+   * After MAX_FINISH_REFUSALS refused turns with no drop in unread, it
+   * finishes anyway, quoting the input, which stays pending. From a
+   * background turn (no driver), all pending input not held for the owner is
+   * unread, and the refusal does not count toward the streak.
    */
   finish(key: string, report: string, ownerAction?: string): FinishOutcome {
     const record = this.store.byKey(key);
@@ -131,11 +110,8 @@ export class FinishGate {
         return { ...outcome, unread: unread.length };
       }
       const prev = this.finishRefusals.get(id);
-      // A retry in the same turn changes nothing: the turn counts once, with
-      // what its first refusal saw. A turn with less unread than the last
-      // refused one does not count (it is getting through it), but does not
-      // start over either: drops in a row are bounded by the count, so the
-      // streak still ends.
+    // A retry in the same turn counts once; a turn with less unread than the
+    // last neither counts nor resets, so the streak still ends.
       const turns = !prev ? 1 : prev.turn === turn || unread.length < prev.unread ? prev.turns : prev.turns + 1;
       if (prev?.turn !== turn) this.finishRefusals.set(id, { turns, turn, unread: unread.length });
       log.info({ id, unread: unread.length, turns }, "Sub-session task_finish refused: input it has not read is pending");
@@ -154,12 +130,7 @@ export class FinishGate {
   }
 }
 
-/**
- * A forced task_finish's report: a short notice first (the count and the start
- * of each unread input, so the report note's excerpt shows it), the report,
- * then every unread input in full at the end (task_status shows the whole
- * report).
- */
+/** A forced finish's report: a short notice of the unread inputs first, the report, then each unread input in full. */
 function withUnreadAtFinish(report: string, unread: SubsessionInput[]): string {
   const n = unread.length;
   // The start of what was said (an owner relay's own words, a note's text);

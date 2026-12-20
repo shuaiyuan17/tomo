@@ -62,32 +62,24 @@ export class TaskSpeech {
   }
 
   /**
-   * task_reply, the task's one way to speak: an answer when the turn in
-   * flight carries a message the owner wrote to it, otherwise a message it
-   * sends unprompted (notify). Which one decides only the note's heading
-   * and whether an answer to a panel message stays in the panel.
+   * task_reply: an answer when the turn carries a message the owner wrote,
+   * otherwise unprompted news. That decides only the note's heading and whether
+   * a panel answer stays in the panel.
    */
   async reply(key: string, text: string): Promise<SpeakResult> {
     const record = this.host.safeByKey(key);
     return this.speak(key, record && this.answersOwner(record) ? "reply" : "notify", text);
   }
 
-  /**
-   * task_ask: a question only the owner can answer. Sent first, then the
-   * task waits for the owner (nothing autonomous wakes it). A send that
-   * failed leaves the status as it was, so the task can try again.
-   */
+  /** task_ask: sent first, then the task waits for the owner; a failed send leaves the status unchanged. */
   async ask(key: string, question: string): Promise<SpeakResult> {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
     if (record.status !== "active" && record.status !== "waiting") {
       return { ok: false, error: `task_ask needs an active task; this one is ${record.status}. Use task_reply to answer the owner, or task_reopen first.` };
     }
-    // Input this turn does not carry (the owner's answer that arrived while the
-    // question was being sent, or anything already waiting) is pending, and its
-    // kick() found this turn running. Waiting now would strand it (nothing
-    // autonomous wakes waiting(owner)), so the guard, judged under the lock,
-    // keeps the task as it is and that input is its next turn.
+    // Input this turn does not carry is pending; waiting now would strand it,
+    // so the guard (judged under the lock) keeps the task as it is.
     const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.host.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
     if (!this.host.traitsOf(record).localFiles && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
@@ -95,13 +87,9 @@ export class TaskSpeech {
   }
 
   /**
-   * The question's note and the wait on it commit in one database transaction
-   * (the pending notes and the task table share tomo.db): a task never waits
-   * on a question nobody holds, and no question stands for a task that does
-   * not wait on it, whatever crashes when. The wait stores the note's name
-   * (`askViaMain`). When the guard refuses the wait (input is pending), the
-   * note is rolled back with it: the task reads that input first and asks
-   * again if it still needs to.
+   * The question's note and the wait (`askViaMain`) commit in one transaction,
+   * so neither stands without the other. A guard refusing the wait (input
+   * pending) rolls the note back: the task reads that input first.
    */
   private askViaMain(record: SubsessionRecord, question: string, guard: (r: SubsessionRecord) => string | undefined): SpeakResult {
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
@@ -149,22 +137,13 @@ export class TaskSpeech {
     return via === "panel" ? this.keepInPanel(record, kind, body) : this.handToMain(record, kind, body);
   }
 
-  /**
-   * Did the owner write every owner input of the turn in flight in the web
-   * task panel? Then the task's answer stays in the panel. Mixed with one from
-   * the phone or a relay carrying the owner's words, which answer is which
-   * cannot be told, so it goes through the main session.
-   */
+  /** Did the owner write every owner input of this turn in the panel? Only then does the answer stay there. */
   private answersPanel(record: SubsessionRecord): boolean {
     const owner = this.ownerInputsInFlight(record);
     return owner.length > 0 && owner.every((i) => i.source === "panel");
   }
 
-  /**
-   * Does the turn in flight carry the owner's own words (a message to the
-   * task, or a relay with theirs attached, such as their answer to task_ask)?
-   * Then task_reply is an answer, not news.
-   */
+  /** Does the turn carry the owner's own words? Then task_reply is an answer, not news. */
   private answersOwner(record: SubsessionRecord): boolean {
     return this.ownerInputsInFlight(record).length > 0;
   }
@@ -182,10 +161,9 @@ export class TaskSpeech {
   }
 
   /**
-   * An answer to a panel message: no send. It is recorded in the conversation,
-   * which the panel shows and the owning session sees through the mirror like
-   * any exchange the owner had with the task. A record that cannot be written
-   * leaves the answer undelivered (the owner's message stays owed).
+   * An answer to a panel message: recorded in the conversation (shown in the
+   * panel, mirrored to the owning session), not sent. A failed write leaves it
+   * undelivered.
    */
   private keepInPanel(record: SubsessionRecord, kind: SpeakKind, body: string): SpeakResult {
     const at = this.host.now();
@@ -193,10 +171,8 @@ export class TaskSpeech {
     let written = false;
     try {
       written = !!this.store.update(record.id, (r) => {
-        // A retried turn's same answer is already there: one an earlier
-        // attempt wrote while carrying inputs this turn carries again (they
-        // are the ones that may have been seen), each used up once per turn,
-        // so the same words answering a newer message still show.
+        // A retried turn's same answer, written by an earlier attempt carrying
+        // the same inputs, is not added again (each used once per turn).
         const text = truncate(body, CONVERSATION_TEXT_MAX);
         const first = r.pendingInput.at(0)?.seq ?? Infinity;
         const seenThrough = Math.max(r.seenThrough, this.host.unsavedSeen.get(r.id) ?? 0);
@@ -221,21 +197,12 @@ export class TaskSpeech {
   }
 
   /**
-   * The task's words go to the owning session as a pinned `subsession-message`
-   * note (never dropped by the note cap, read by its next turn whatever wakes
-   * it), plus a merged silent wake there. The task is told they were handed
-   * over only once the note is on disk; a note whose write failed is taken
-   * back (not left to reach a turn from memory), and the task is told to try
-   * again. The owning scope is the record's parentKey: a group-owned task's
-   * words go to that group's session, never to the owner's DM.
-   *
-   * The note is named by its words: the same words handed over again while
-   * the first note is still unread (a retry after a failed or cut-short
-   * turn, or after an error the task was shown) add nothing.
-   *
-   * `commit` (task_ask's wait) runs right after the note is saved, with no
-   * await between; when it declines, the note is taken back and nothing is
-   * recorded.
+   * Hand the task's words to the owning session (its parentKey, never the
+   * owner's DM for a group's task) as a pinned `subsession-message` note plus a
+   * merged wake. The task is told so only once the note is on disk; a failed
+   * write is taken back and the task told to retry. Named by its words, so a
+   * retry while the first is unread adds nothing. `commit` (task_ask's wait)
+   * runs right after the save with no await; if it declines, the note goes.
    */
   private handToMain(record: SubsessionRecord, kind: SpeakKind, body: string, commit?: (name: string, at: number) => boolean): SpeakResult {
     const at = this.host.now();
@@ -335,11 +302,8 @@ export class TaskSpeech {
   }
 
   /**
-   * A task stopped waiting on a question it handed to the main session, by
-   * anything but the answer (the owner wrote to it directly, it was
-   * cancelled or failed): the question no longer stands. Its note is taken
-   * back if no turn has read it yet; otherwise the session is told, so it
-   * does not put the question to the owner.
+   * The task stopped waiting on its question by anything but the answer: the
+   * note is taken back if unread, else the session is told not to ask the owner.
    */
   retractQuestion(record: SubsessionRecord, ask: NonNullable<SubsessionRecord["askViaMain"]>, why: string): void {
     const name = ask.note;
@@ -362,13 +326,7 @@ export class TaskSpeech {
     this.host.outward(() => this.deps.messageWake!(parentKey));
   }
 
-  /**
-   * Is a note the message wake is for still unread (queued or in flight) on
-   * the session: a `subsession-message` note, or a `subsession-report` note?
-   * A message note whose wake is held does not count: it waits for the next
-   * turn, or its own wake at the end of the window, and does not bring a
-   * message wake (or its retry) forward.
-   */
+  /** Is a message or report note the message wake is for still unread? A message note whose wake is held does not count. */
   hasWakeNote(parentKey: string): boolean {
     return this.deps.hasPendingNote(parentKey, (n) => isReportNote(n)
       || (messageNoteNameOf(n) !== undefined && !this.notifyWakes.isHeldNote(n)));

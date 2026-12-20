@@ -5,10 +5,7 @@ import { dirname, join } from "node:path";
 import { isEnoent } from "./fs-utils.js";
 import { sleepSync } from "./sleep.js";
 
-/**
- * Is `pid` a live process? EPERM means it exists and is owned by someone
- * else: alive.
- */
+/** EPERM: it exists under another owner, so alive. */
 export function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -18,31 +15,18 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
-/**
- * A lock older than this is reclaimed, even from a live owner on this host,
- * unless the caller sets `neverReclaimLiveOwner`.
- */
+/** Reclaimed past this even from a live owner here, unless `neverReclaimLiveOwner`. */
 const DEFAULT_STALE_MS = 30_000;
 /** How long a contender waits for a live holder before giving up. */
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_POLL_MS = 5;
 
 export interface FileLockOptions {
-  /**
-   * Age past which a lock is reclaimable even though its owner *might* still
-   * be alive (a different host, an unreadable owner record). A lock whose
-   * owner pid is provably dead is reclaimed immediately, whatever its age.
-   */
+  /** Past this a lock is reclaimable though its owner might live; a provably dead owner's lock goes at once. */
   staleMs?: number;
   /** Wait budget before `FileLockTimeoutError`. */
   timeoutMs?: number;
-  /**
-   * Never reclaim, by age, a lock whose owner is on this host and alive.
-   * Default false: past `staleMs` even a live owner loses it. With it set, a
-   * slow holder makes contenders time out instead of letting
-   * them write over it. Owners on another host, or with an unreadable record,
-   * are still judged by age.
-   */
+  /** A live owner on this host keeps it, and contenders time out instead; others are still judged by age. */
   neverReclaimLiveOwner?: boolean;
   /** Sleep between acquisition attempts. */
   pollMs?: number;
@@ -74,12 +58,9 @@ interface LockOwner {
 }
 
 /**
- * Locks this process holds, by lock path → nesting depth. Synchronous code
- * cannot interleave inside one process, so a same-process re-entry is never a
- * race: it is a nested call (`setSdkSessionId` → `clearSdkSessionId`,
- * `mutateRegistry` → `saveRegistry`), and blocking it would be a guaranteed
- * self-deadlock rather than mutual exclusion. Re-entry therefore just bumps
- * the depth; only the outermost frame touches the filesystem.
+ * Path to nesting depth. A same-process re-entry is a nested call, never a
+ * race, and blocking it would self-deadlock: only the outermost frame touches
+ * the filesystem.
  */
 const heldLocks = new Map<string, number>();
 
@@ -89,31 +70,17 @@ export function isFileLockHeldSync(lockPath: string): boolean {
 }
 
 /**
- * Run `fn` with the advisory lock at `lockPath` held, then release it.
+ * Cross-process mutual exclusion for a synchronous read-modify-write: rename
+ * alone makes a publish indivisible but cannot stop a stale snapshot being
+ * published over someone else's.
  *
- * The point is cross-process mutual exclusion for a synchronous
- * read-modify-write on a shared JSON file. Tomo writes both the cron store and
- * the session registry from a long-running daemon and from short-lived CLI
- * processes; an atomic `rename` alone only makes each publish indivisible, it
- * does not stop a writer from publishing a snapshot it read before someone
- * else's publish. That is a lost update, and no re-check inside the write can
- * close it (the check and the rename are still two syscalls).
+ * As `withPidFileLock` (src/cli/pidfile.ts): the lock is a directory holding
+ * one `owner.<token>`, created only by renaming a prepared directory onto the
+ * path (fails on a non-empty one). Reclaiming unlinks an owner entry whose
+ * token is unique to that instance, so a reclaimer can never empty a newer
+ * lock (the ABA a plain rmdir allows).
  *
- * The protocol is the one `withPidFileLock` (src/cli/pidfile.ts) uses,
- * generalized: the lock is a directory whose sole entry `owner.<token>` names
- * the holder, and it is only ever created by `rename(prepared, lockPath)`,
- * never by `mkdir` at the path itself. Rename onto a non-empty directory
- * fails with ENOTEMPTY (held), onto an empty one replaces it atomically, and
- * onto nothing succeeds. So the lock is never observable as "present but
- * ownerless" except mid-reclaim, and reclaiming is a single `unlink` of an
- * owner entry whose token is unique to that lock instance: a reclaimer can
- * only ever empty the instance it judged abandoned, never a newer one that
- * took the path in between (the ABA a plain rmdir would allow).
- *
- * Throws `FileLockTimeoutError` when a live holder keeps it for the whole
- * budget. Callers decide what that means: the same split the stores use for an
- * unreadable file: loud for anything that changes a link, skipped for
- * bookkeeping that must never fail a turn.
+ * Throws `FileLockTimeoutError` when a live holder keeps it past the budget.
  */
 export function withFileLockSync<T>(lockPath: string, fn: () => T, opts: FileLockOptions = {}): T {
   const depth = heldLocks.get(lockPath) ?? 0;
@@ -177,10 +144,8 @@ function acquire(lockPath: string, opts: FileLockOptions): string {
       try {
         unlinkSync(join(lockPath, abandoned.name));
       } catch (err) {
-        // ENOENT: another reclaimer got there first, or the instance changed
-        // underneath; either way retry. Anything else (EACCES on the lock
-        // directory) is not going to fix itself, so fall through to the
-        // deadline rather than spinning on it.
+        // ENOENT: someone else got there; retry. Anything else will not fix
+        // itself: wait out the deadline rather than spin.
         reclaimed = isEnoent(err);
       }
       // The rename now either replaces the emptied lock or finds a new holder.
@@ -204,16 +169,9 @@ function release(lockPath: string, ownerName: string): void {
 }
 
 /**
- * The owner entry to remove if the lock at `lockPath` is abandoned, else null.
- *
- * Two things say abandoned: the owner pid is dead (checked only for a lock
- * written by this host: pids from another machine mean nothing here), or the
- * lock is older than `staleMs`. By default age alone decides, so a live owner
- * that is merely slow loses its lock past `staleMs`. With `keepLiveOwner`
- * (`neverReclaimLiveOwner`) a live owner on this host keeps it and contenders
- * time out instead, because stealing is the lost update the lock exists to
- * prevent; owners on another host or with an unreadable record are still
- * judged by age.
+ * Abandoned: the owner pid is dead (judged only for this host), or the lock is
+ * older than `staleMs`, unless `keepLiveOwner` and the owner lives here
+ * (stealing is the lost update the lock prevents).
  */
 function abandonedOwner(lockPath: string, staleMs: number, keepLiveOwner = false): { name: string; pid: number | null } | null {
   const entry = ownerEntry(lockPath);

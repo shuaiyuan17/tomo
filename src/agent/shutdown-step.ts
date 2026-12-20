@@ -35,13 +35,9 @@ export const OPENCODE_SHUTDOWN_TIMEOUT_MS = 3_000;
 export const CHANNEL_TEARDOWN_TIMEOUT_MS = 5_000;
 
 /**
- * Run one shutdown step under a deadline, swallowing failures.
- *
- * Neither a rejection nor a stall may propagate: every caller is on the path
- * to `process.exit()`, and a step that hangs is a daemon that will not die.
- * The timer is cleared on the fast path so it cannot hold the loop open; work
- * past the deadline is left running, as there is no cancellation to hand a
- * channel.
+ * Run one shutdown step under a deadline, swallowing failures and stalls
+ * (every caller is on the way to `process.exit()`). The timer is cleared on
+ * the fast path; late work is left running.
  */
 export async function boundedShutdownStep(label: string, timeoutMs: number, run: () => Promise<unknown>): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;

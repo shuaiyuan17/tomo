@@ -1,11 +1,8 @@
 /**
- * Where a task's turns run. The service (./service.ts) owns the lifecycle
- * and never talks to a model runtime itself: everything it needs from the
- * session a task's turns run on goes through a TaskBackend, picked per
- * record. `local` (the default) is the session in this process, through
- * the agent's turn runner and session registry: a Claude Agent SDK session,
- * or, for a task on a `provider/model` the OpenCode runtime serves (see
- * runtime/select.ts), an OpenCode one (the same backend with OPENCODE_TRAITS).
+ * Where a task's turns run: the service never talks to a runtime itself, only
+ * to a TaskBackend picked per record. `local` (default): this process's
+ * session, Claude or, for an OpenCode-served `provider/model`, OpenCode
+ * (OPENCODE_TRAITS).
  */
 import type { SubsessionRecord } from "./types.js";
 import type { TaskTurnOutcome } from "./service-types.js";
@@ -22,11 +19,7 @@ export interface BackendTurn {
   start?: boolean;
   /** The highest input seq the prompt carries (0 or unset: none). */
   throughSeq?: number;
-  /**
-   * Nothing new to say: the turn only picks up work cut short (a restart).
-   * A backend whose work went on without this process (a remote session)
-   * finishes that work and sends nothing.
-   */
+  /** Nothing new to say: pick up work cut short; a remote session finishes it and nothing is sent. */
   resumeOnly?: boolean;
   /** The turn carries what the owner said since the task stopped at its spend cap: the cap may be raised on it. */
   ownerApproved?: boolean;
@@ -37,12 +30,7 @@ export interface BackendTurn {
 /** The backends a record can name (`SubsessionRecord.backend`; unset is `local`). */
 export type TaskBackendKind = "local" | "managed" | "acp";
 
-/**
- * What the service asks about a backend instead of about its name: the
- * questions whose answer differs between the Claude session in this process
- * and the others. Cloud-only matters (spend cap, repository, the brief's
- * secrets check, the remote session) stay keyed to `managed`.
- */
+/** What differs between the in-process Claude session and other backends; cloud-only matters stay keyed to `managed`. */
 export interface BackendTraits {
   /** Its turns spend the Claude subscription's quota, so the quota gate (subsessions.quotaPauseAtPct) holds them. */
   readonly claudeQuota: boolean;
@@ -56,11 +44,7 @@ export interface BackendTraits {
 export const LOCAL_TRAITS: BackendTraits = Object.freeze({ claudeQuota: true, harnessCompact: true, localFiles: true });
 /** A session that runs elsewhere and manages itself (Claude Managed Agents). */
 export const CLOUD_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: false });
-/**
- * A local task whose session runs on the OpenCode runtime (runtime/select.ts):
- * another vendor's model and quota, and OpenCode compacts its conversation
- * itself, but the same turn runner, tools and files as a Claude task.
- */
+/** A local task on OpenCode: another vendor's quota, compacting itself, with the same runner, tools and files. */
 export const OPENCODE_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true });
 /** Another vendor's agent CLI on this machine (src/agent/acp/): its own quota and compaction, but local files. */
 export const ACP_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true });
@@ -72,11 +56,7 @@ export interface TaskBackend {
   runTurn(record: BackendRecord, turn: BackendTurn): Promise<TaskTurnOutcome>;
   /** Stop the task's turn in flight, if any, and close its session; hard stop after `timeoutMs`. */
   stop(record: BackendRecord, timeoutMs: number): Promise<void>;
-  /**
-   * Stop only the turn in flight (task_message's interrupt): the session and
-   * what the turn already did stay, and the turn ends `stopped`. False when
-   * no turn runs.
-   */
+  /** Stop only the turn in flight (task_message's interrupt); it ends `stopped`. False when none runs. */
   interruptTurn?(record: BackendRecord): Promise<boolean>;
   /** Close the session (idle), so the next turn is built afresh (a model change). */
   close?(record: BackendRecord): void;
@@ -116,11 +96,7 @@ export interface LocalBackendDeps {
   contextUsage(key: string): { used: number; estimated: boolean; max?: number } | undefined;
 }
 
-/**
- * The session in this process, keyed by the task's session key. Which
- * runtime the session manager builds it on follows the task's model; the
- * traits say what that runtime is like (LOCAL_TRAITS for Claude).
- */
+/** The session in this process, by task key; the runtime follows the task's model, the traits say what it is like. */
 export class LocalBackend implements TaskBackend {
   readonly kind = "local" as const;
   constructor(private readonly deps: LocalBackendDeps, readonly traits: BackendTraits = LOCAL_TRAITS) {}
@@ -170,12 +146,7 @@ export class LocalBackend implements TaskBackend {
   }
 }
 
-/**
- * Stands in for the managed (or acp) backend while it is not set up (the
- * switch is off, or no key): the task's turns fail with a plain reason, and
- * nothing about its remote or agent session is forgotten, so it picks up
- * again once the backend is back.
- */
+/** Stands in for an unset managed or acp backend: turns fail plainly, and nothing remote is forgotten. */
 export class UnavailableBackend implements TaskBackend {
   constructor(private readonly reason: string, readonly kind: TaskBackendKind = "managed", readonly traits: BackendTraits = CLOUD_TRAITS) {}
   runTurn(): Promise<TaskTurnOutcome> {

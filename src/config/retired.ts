@@ -1,26 +1,11 @@
 /**
- * Settings that are accepted but do nothing, found in the config file or the
- * environment. Not a startup blocker (an old config must keep starting); the
- * daemon logs one warning at startup.
- *
- * `maxTurns` / `subsessions.maxTurns` / `TOMO_MAX_TURNS`: no session passes a
- * per-turn tool-round cap. A cap cuts long turns short, and its 75%/90%
- * reminders read to the model as "this whole task is out of turns". Runaway
- * work is bounded by the query timeout and, for a task, by the active-hours
- * cap, the quota gate and the no-progress / failed-turn pauses.
- *
- * `subsessions.ownerMessages: "direct"`: every task's words go through the
- * session that started it ("via-main"), whatever the setting says. "via-main"
- * is accepted silently.
- *
- * `litellm` / `TOMO_LITELLM_BASE_URL` / `TOMO_LITELLM_API_KEY` /
- * `TOMO_LITELLM_MODE`: there is no LiteLLM gateway. The block is not read (so
- * it cannot be invalid), and every model call goes to Anthropic. A
- * `provider/model` id only the proxy could serve (`chatgpt/gpt-5.5`) is not
- * used either: as the default `model` it is replaced by DEFAULT_MODEL; as a
- * `sessionModelOverrides` entry or `subsessions.defaultModel` it is dropped,
- * so that session or task runs on the default; as `lcm.forceCompactModel` it
- * is replaced by that setting's default. The file itself is left as it is.
+ * Settings accepted but ignored, from the file or the environment; one
+ * startup warning, never a blocker. `maxTurns` (and its task and env forms):
+ * a per-turn cap's reminders read as "the whole task is out of turns", and
+ * runaway work is bounded otherwise. `subsessions.ownerMessages: "direct"`:
+ * always via the starting session. `litellm` and its env vars: there is no
+ * gateway; a `provider/model` id only it could serve is replaced by the
+ * default or dropped, the file left as it is.
  */
 const retiredKeys: string[] = [];
 export const retiredConfigKeys: readonly string[] = retiredKeys;

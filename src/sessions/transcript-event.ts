@@ -1,11 +1,7 @@
 /** The shared shape of one SDK transcript (JSONL) event, and its text extraction. */
 import { isTextBlock } from "../agent/content-blocks.js";
 
-/**
- * Fields every reader of an SDK session JSONL relies on. Everything is
- * optional and `content` is `unknown`: a line is whatever was on disk, so
- * readers narrow it before use. A module that needs more fields extends this.
- */
+/** Fields every reader of an SDK JSONL relies on, all optional: a line is whatever was on disk. */
 export interface TranscriptEvent {
   type?: string;
   uuid?: string;
@@ -19,10 +15,7 @@ export interface TranscriptEvent {
   };
 }
 
-/**
- * How a `type: "text"` block with an odd `text` field is read. Each caller
- * keeps its own reading of malformed but parseable lines.
- */
+/** Each caller keeps its own reading of malformed but parseable lines. */
 export interface TextOfContentOptions {
   /** `text` is null/undefined: "skip" the block (default), or read it as "" ("empty") so it still takes a separator. */
   missing?: "skip" | "empty";
@@ -30,12 +23,7 @@ export interface TextOfContentOptions {
   nonString?: "drop" | "stringify";
 }
 
-/**
- * The text of a message's `content`: a string as-is, or the `text` of each
- * text block joined by `sep`. Non-array content and non-text blocks yield
- * nothing. The separator is the caller's (" " for search and previews, "" for
- * rollup classification), and each must stay as it is.
- */
+/** A string as-is, or text blocks joined by `sep` (each caller's own, which must stay as it is). */
 export function textOfContent(content: unknown, sep: string, opts: TextOfContentOptions = {}): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";

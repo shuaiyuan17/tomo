@@ -19,7 +19,6 @@ import "../i18n/ns-groups.js";
 import { say, type Message } from "../i18n/message.js";
 import { ANSWER_ONLY, foldersOf, MORE, notesFor, nothingToSave, untangled, withBudget, withFileWrite, withFolder, withLevel, withList, withMemory, withModel, withServers, withSubsessions, withTools, type Note, type Row } from "./draft.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: groups:level.*
 // i18n-dynamic: groups:about.*
 // i18n-dynamic: groups:row.*

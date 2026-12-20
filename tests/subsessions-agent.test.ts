@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
+import { PendingNotesQueue } from "../src/agent/pending-notes-queue.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { DurableInbox, INBOX_STALE_NOT_PROCESSED } from "../src/agent/durable-inbox.js";
 import { sharedTomoDb } from "../src/db/index.js";
@@ -440,9 +441,8 @@ describe("sub-sessions through the Agent", () => {
     it("keeps the inbox record when the note to the owner's session cannot be written", async () => {
       waitingTask();
       leaveInInbox();
-      const proto = Agent.prototype as unknown as { queuePendingNote(key: string, note: string): boolean };
-      const real = proto.queuePendingNote;
-      const spy = vi.spyOn(proto, "queuePendingNote").mockImplementation(function (this: unknown, key: string, note: string) {
+      const real = PendingNotesQueue.prototype.queueNote;
+      const spy = vi.spyOn(PendingNotesQueue.prototype, "queueNote").mockImplementation(function (this: PendingNotesQueue, key: string, note: string) {
         return note.includes("stale-task-message") ? false : real.call(this, key, note);
       });
       try {

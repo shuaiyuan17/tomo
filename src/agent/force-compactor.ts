@@ -12,37 +12,21 @@ import type { RunningTaskRecord } from "./running-agents-ledger.js";
 import { FORCE_COMPACT_SHUTDOWN_TIMEOUT_MS } from "./shutdown-step.js";
 
 /**
- * Forced compaction: the daemon half (the disk half is lcm/force-compact.ts).
- *
- * When a session's context is about to blow up (a turn ends at or over
- * `lcm.forceCompactAtPct`) or already has (a turn ends on "Prompt is too
- * long", the CLI's local refusal included), the harness compacts it itself
- * instead of asking the session's model, which has no room left to do it:
- *
- *   0. Hold the key, synchronously, at the end of the triggering turn
- *      (`LiveSessionManager.holdForForceCompact`): the one rewrite slot of the
- *      session is reserved (no `tomo lcm` / `lcm_rollup` / second forced run
- *      can start, and none already running is overtaken), and no turn is
- *      handed a session until the compaction is over: the session never runs
- *      a model turn in the middle of it. Unlike a normal compact, background
- *      work does not defer it.
- *   1. Stop the background work: its running subagents and commands are
- *      recorded as interrupted in the running-agents ledger (the same record a
- *      restart leaves), then the session is closed, which is what stops them,
- *      and its CLI child is waited for. A ledger write that fails
- *      aborts before anything is closed.
- *   2–5. `forceCompactSession`: prune, summarize the oldest stretch with a
- *      separate model call, archive as a fallback, cap stale usage readings.
- *   6. One note into the session (what was done), on the owner's DM a second,
- *      owner-only note asking for the daily memory pass of the days it took
- *      (they no longer come due for a rollup, which is where it runs; those
- *      days' passes are recorded as skipped in `memory_runs`), the
- *      interrupted-agents note and its resume turn (like after a restart), and
- *      one owner notice: for a group only its name, never its content.
- *
- * A key that keeps refilling is not compacted forever: at most
- * FORCE_COMPACT_MAX_PER_HOUR runs per key in an hour, then the owner is told
- * once and the session is left alone until the hour has passed.
+ * Forced compaction, the daemon half (the disk half is lcm/force-compact.ts):
+ * when a turn ends at `lcm.forceCompactAtPct` or on "Prompt is too long", the
+ * harness compacts the session itself, since its model has no room to.
+ *   0. Hold the key at the triggering turn's end (`holdForForceCompact`): the
+ *      one rewrite slot is reserved and no turn runs until it is over.
+ *      Background work does not defer it.
+ *   1. Record running subagents and commands as interrupted in the ledger (a
+ *      failed write aborts first), close the session, wait for its child.
+ *   2–5. `forceCompactSession`: prune, summarize, archive as fallback, cap usage.
+ *   6. A note into the session; on the owner's DM an owner-only note asking for
+ *      the daily memory passes of the days it took (recorded as skipped in
+ *      `memory_runs`); the interrupted-agents note and resume turn; one owner
+ *      notice (for a group, only its name).
+ * At most FORCE_COMPACT_MAX_PER_HOUR runs per key an hour, then the owner is
+ * told once and the session left alone.
  */
 
 export const FORCE_COMPACT_MAX_PER_HOUR = 3;

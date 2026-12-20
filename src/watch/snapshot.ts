@@ -25,11 +25,7 @@ function totalCost(entries: CostEntry[]): number {
   return entries.reduce((sum, e) => sum + e.cost, 0);
 }
 
-/**
- * Build the connect-time snapshot for a watch client. Runs per connect, not
- * per event. Costs come from the usage ledger's last week (a cached,
- * incremental read), never from the daemon log.
- */
+/** Per connect; costs from the ledger's last week, never the daemon log. */
 export function buildWatchSnapshot(src: SnapshotSources): WatchSnapshot {
   const costEntries = readCostEntries({ usageDir: src.usageDir, since: costRangeStart("week") }).filter((e) => !e.cloud);
   const day = filterCostEntriesByRange(costEntries, "day");

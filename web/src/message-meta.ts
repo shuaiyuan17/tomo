@@ -18,14 +18,8 @@ const TIME: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
 const DATE_TIME: Intl.DateTimeFormatOptions = { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" };
 const formatters = new Map<string, Intl.DateTimeFormat>();
 /**
- * One Intl formatter per shape and locale. `toLocaleTimeString` /
- * `toLocaleString` with these options format exactly the same, but build a
- * new formatter on every call, which a long history's meta lines would pay for.
- *
- * A formatter keeps the time zone it was made in, while the day dividers
- * read the live local clock: at most once a minute the system time zone is
- * read again (that read builds a formatter itself, so not per call) and a
- * change drops the cache.
+ * Cached formatters: `toLocaleTimeString` builds one per call. A formatter keeps its time zone, so at most
+ * once a minute the zone is read again (that read builds a formatter too) and a change drops the cache.
  */
 let zone: { name: string; checked: number } | undefined;
 const ZONE_CHECK_MS = 60_000;

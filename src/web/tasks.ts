@@ -11,12 +11,7 @@ export const MAX_BOARD_TASKS = 128;
 /** Text length in the snapshot (live updates carry up to 200). */
 export const SNAPSHOT_DESCRIPTION_LIMIT = 80;
 export const SNAPSHOT_SUMMARY_LIMIT = 120;
-/**
- * Worst-case JSON size of `snapshot()`: MAX_BOARD_TASKS compact entries, each
- * well under 3 KiB even when every string is escaped. channels/web.ts reserves
- * this much of the snapshot IPC frame, so the snapshot is never truncated and
- * the browser can treat it as the complete list.
- */
+/** channels/web.ts reserves this much of the IPC frame, so the snapshot is never truncated. */
 export const MAX_SNAPSHOT_TASK_BYTES = MAX_BOARD_TASKS * 3 * 1024;
 /** Ended tasks kept per session for the `/tasks` chat command (never published). */
 const MAX_SESSION_HISTORY = 100;
@@ -36,25 +31,16 @@ export interface TaskBoardOptions {
   now?: () => number;
   retainMs?: number;
   /**
-   * Called once per send (see `publish`) to take one snapshot of who may see
-   * what; the function it returns routes each stored slot (e.g. a session
-   * key) to its browser session id, or undefined while hidden. Every slot in
-   * one send is routed by the same snapshot, so a rule change mid-send cannot
-   * merge two sources into one browser session. Never cached across sends:
-   * nothing sent can be taken back. Hidden slots keep receiving events.
+   * Called once per send: every slot in it is routed by the same snapshot, so a
+   * rule change mid-send cannot merge two sources. Never cached across sends.
+   * Hidden slots keep receiving events.
    */
   router?: () => (slot: string) => string | undefined;
   /** The sub-session a slot is the session of (`s12` for `task:s12`), stamped on its tasks as `subsessionId`. */
   subsessionOf?: (slot: string) => string | undefined;
 }
 
-/**
- * The daemon-side state behind the web "working now" panel: each visible
- * session's live tasks (each `tasks` watch event replaces them) plus tasks that
- * ended within the retention window. Runs in the daemon so a browser that
- * connects late still sees what just finished. Publishes one session's full
- * list whenever it changes.
- */
+/** In the daemon, so a browser that connects late still sees what just finished. */
 export class TaskBoard {
   /** Everything known, per session (bounded by MAX_SESSION_TASKS). */
   private sessions = new Map<string, Map<string, WebTask>>();
@@ -66,11 +52,7 @@ export class TaskBoard {
   private toolUses = new Map<string, Map<string, string>>();
   /** Models learned per slot and task (kept when an update replaces the live tasks). */
   private models = new Map<string, Map<string, string>>();
-  /**
-   * Per slot: tasks that ended, kept past the panel's retention window (up to
-   * MAX_SESSION_HISTORY, HISTORY_RETENTION_MS) for the `/tasks` chat command.
-   * Fed by the same `apply` as the panel; never published to the browser.
-   */
+  /** Ended tasks kept past the panel's window for `/tasks`; never published. */
   private history = new Map<string, Map<string, WebTask>>();
   /** Per slot and task: when progress last changed (for `/tasks`; never published). */
   private activity = new Map<string, Map<string, number>>();
@@ -90,12 +72,7 @@ export class TaskBoard {
     this.subsessionOf = options.subsessionOf ?? (() => undefined);
   }
 
-  /**
-   * The reconnect snapshot: passes the same gate as every update, then
-   * returns exactly what the browser now holds, in a compact form (short
-   * description and summary) bounded by MAX_SNAPSHOT_TASK_BYTES, so it is
-   * never truncated.
-   */
+  /** Through the same gate as every update, compact and bounded by MAX_SNAPSHOT_TASK_BYTES. */
   snapshot(): WebTask[] {
     this.publish();
     return [...this.shown.values()].flat()
@@ -104,12 +81,7 @@ export class TaskBoard {
   }
 
 
-  /**
-   * A task the browser can see right now, by its browser session id: exactly
-   * the set the last `publish` sent (expiry, the owner rule and the capacity
-   * share all applied), re-run first so it is current. Returns the slot it is
-   * stored under. Nothing the panel does not show can be opened.
-   */
+  /** Exactly what the last `publish` sent (re-run first): nothing the panel does not show can be opened. */
   locate(sessionId: string, taskId: string): { slot: string; task: WebTask } | undefined {
     this.publish();
     const slot = this.shownSlots.get(sessionId)?.get(taskId);
@@ -194,13 +166,7 @@ export class TaskBoard {
     this.store(sessionId, next);
   }
 
-  /**
-   * One slot's tasks for the `/tasks` chat command: exactly the slot asked
-   * for, never another (the caller picks the slot the chat may see). Running
-   * tasks come from the panel's live state; ended ones from the panel plus
-   * the history kept past its retention window. Ambient tasks (watchers) are
-   * left out, as the panel hides them by default.
-   */
+  /** Exactly the slot asked for (the caller picks one the chat may see); watchers left out, as on the panel. */
   listFor(slot: string, since: number): SessionTaskList {
     const activity = this.activity.get(slot);
     const running = [...(this.sessions.get(slot)?.values() ?? [])]
@@ -244,13 +210,7 @@ export class TaskBoard {
     this.scheduleForget();
   }
 
-  /**
-   * Drops history past its retention from every slot, on a timer of its own
-   * set for when the oldest entry is due. `remember` only tidies the slot it
-   * writes; a slot that never hears of a task again (a finished sub-session,
-   * whose key is never reused) would keep its last history for as long as the
-   * daemon runs, and nothing else here runs while the board is idle.
-   */
+  /** On its own timer: a slot that never hears of a task again would otherwise keep its history while the board idles. */
   private forget(): void {
     const cutoff = this.now() - HISTORY_RETENTION_MS;
     for (const [slot, history] of [...this.history]) {
@@ -271,16 +231,10 @@ export class TaskBoard {
   }
 
   /**
-   * The gate: every send to the browser (after an event, a capacity change,
-   * the retention timer, an owner-key re-check, or a reconnect snapshot) goes
-   * through here, and nowhere else calls `send`.
-   *
-   * It expires ended tasks, routes each stored slot once, now, and shares
-   * the board's capacity among the slots the browser may see only: running
-   * non-ambient tasks first, round-robin across sessions so one busy session
-   * cannot crowd out another; ended tasks next; watchers last. A session that
-   * is not visible is sent as empty. A running task that does not fit stays
-   * stored and appears as soon as there is room.
+   * The gate: nowhere else calls `send`. Expires ended tasks, routes each slot
+   * once, and shares capacity among visible slots only: running tasks first,
+   * round-robin across sessions, then ended, then watchers. A hidden session
+   * is sent as empty; a running task that does not fit appears when there is room.
    */
   publish(): void {
     const now = this.now();
@@ -369,11 +323,9 @@ export class TaskBoard {
 }
 
 /**
- * Unsettled tasks in the order a cap keeps them: those running first (oldest
- * first), then ended ones whose work runs on, deepest in the task tree first
- * (ties: newest first). A parent is only kept once every running task of its
- * session is, and once every ended task between it and that work, so the
- * rail can always trace it to its running work. Parent cycles are cut.
+ * Running first (oldest first), then ended ones whose work runs on, deepest
+ * first. A parent is kept only with everything between it and its running
+ * work, so the rail can trace it. Parent cycles are cut.
  */
 function capOrder(tasks: ReadonlyMap<string, WebTask>): (a: WebTask, b: WebTask) => number {
   const depth = treeDepth(tasks);
@@ -385,12 +337,7 @@ function capOrder(tasks: ReadonlyMap<string, WebTask>): (a: WebTask, b: WebTask)
   };
 }
 
-/**
- * Settled tasks in the order a cap keeps them: the most recently settled
- * first; on a tie (a parent settles when its last descendant ends) the
- * deeper one first, so a parent is never kept without the task that holds
- * its later settled time.
- */
+/** Most recently settled first; ties deeper first, so a parent is never kept without the task holding its settled time. */
 function settledOrder(tasks: ReadonlyMap<string, WebTask>, settled: ReadonlyMap<string, number | undefined>): (a: WebTask, b: WebTask) => number {
   const depth = treeDepth(tasks);
   return (a, b) => settled.get(b.taskId)! - settled.get(a.taskId)! || depth(b) - depth(a);
@@ -414,12 +361,8 @@ function treeDepth(tasks: ReadonlyMap<string, WebTask>): (task: WebTask) => numb
 }
 
 /**
- * When each of a session's tasks settled: its own end, or the last end of the
- * work it started (its listed descendants), whichever is later; undefined
- * while it or any of that work still runs. An ended subagent whose background
- * command runs on stays listed (the rail shows it working) and leaves the
- * retention window after the last of it ends. Ambient descendants (watchers)
- * are not counted, as the rail does not count them (web/src/tasks.ts).
+ * Its own end or its descendants' last end, whichever is later; undefined
+ * while any still runs. Watchers are not counted (as web/src/tasks.ts).
  * Parent cycles are cut.
  */
 export function settledTimes(tasks: ReadonlyMap<string, WebTask>): Map<string, number | undefined> {

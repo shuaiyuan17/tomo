@@ -7,46 +7,17 @@ import { errorMessage } from "../error-text.js";
 import { compactSessionGated, type CompactRequest, type CompactResult, type StagedRewrite } from "./compact.js";
 
 /**
- * Pre-publish chain check: before LCM replaces a session file, ask the SDK's
- * own loader (`getSessionMessages`, the public reader that rebuilds the
- * parentUuid chain the agent will resume on) whether the rewritten file is
- * still one intact conversation. Only a rewrite that passes is published.
- *
- * Why the SDK and not our own parser: the failure this guards against is the
- * SDK reading the file differently from how we wrote it. A summary whose
- * parent link the loader does not follow, or a successor still pointing at a
- * removed uuid, makes the loader start the chain somewhere later and silently
- * drop everything before it, the summary blocks included. Only the loader
- * can say what it will load, and it says so the same way after an SDK upgrade
- * changes the format (tests/lcm-chain-contract.test.ts pins this).
- *
- * How: the staged rewrite is written, under the same session id, into a
- * throwaway project directory next to the real one (the layout the SDK
- * resolves a `dir` to) and loaded from there. The real session file is not
- * touched until the check has passed.
- *
- * What "intact" means, comparing the loader's chain of the live file with the
- * chain of the staged copy:
- *   - the new summary block is on the chain;
- *   - no removed event is still on it;
- *   - every event that was on the chain and was not removed still is, in the
- *     same order: the older blocks before the summary, the fresh tail after
- *     it (a missing one is an orphaned segment);
- *   - no kept event, on the chain or off it, points at a parent the rewrite
- *     removed (several roots, and parents that were already missing, are fine).
- * Records the open CLI writes after the publish are relink.ts's job.
- * Events the SDK appended between the first read and the snapshot are allowed.
- *
- * Fail closed: when either read throws or comes back empty, or the range is
- * not on the current chain at all, the rewrite is refused. An unverifiable
- * rewrite is not published.
+ * Before publishing a rewrite, the SDK's own loader (`getSessionMessages`)
+ * reads the staged file from a throwaway sibling project dir: only the loader
+ * can say what it will resume (a broken link makes it silently drop
+ * everything before). Intact means: the new block is on the chain, no removed
+ * event is, every kept chain event still is in order, and no kept event
+ * anywhere points at a removed parent. Fails closed: an empty or throwing
+ * read, or a range off the current chain, refuses (src/lcm/AGENTS.md).
  */
 
 export interface ChainCheckOptions {
-  /**
-   * The project working directory the SDK resolves the session under
-   * (`getSessionMessages`'s `dir`): Tomo's workspace.
-   */
+  /** Tomo's workspace: the `dir` the SDK resolves the session under. */
   workspaceDir: string;
   /** Once aborted, the rewrite is refused at its publication gate (shutdown). */
   signal?: AbortSignal;
@@ -71,19 +42,12 @@ const VERIFY_MARKER_FILE = ".tomo-lcm-verify";
 const VERIFY_SUFFIX_RE = /^-lcm-verify-[0-9a-f]{32}$/;
 const VERIFY_DIR_MAX_AGE_MS = 60 * 60 * 1000;
 
-/**
- * Compare the loader's chain of the rewritten file with the chain before it.
- * Pure, exported for tests.
- */
+/** Pure. */
 export function checkRewrittenChain(args: {
   before: readonly string[];
   after: readonly string[];
   summaryUuid: string;
-  /**
-   * Loader-visible ids of the removed events (`removedLoaderIds`), not file
-   * uuids: the loader shows a queued_command attachment under its
-   * source_uuid, and `before`/`after` are the loader's ids.
-   */
+  /** Loader-visible ids, not file uuids: a queued_command shows under its source_uuid. */
   removedIds: ReadonlySet<string>;
 }): ChainVerdict {
   const { before, after, summaryUuid, removedIds } = args;
@@ -120,11 +84,7 @@ export function checkRewrittenChain(args: {
   return { ok: problems.length === 0, problems, tailExpected: tail.length, tailFound };
 }
 
-/**
- * `compactSession`, published only after the SDK's loader has accepted the
- * staged result. On the happy path the session file ends up exactly as
- * `compactSession` would leave it; on any failure it is not touched.
- */
+/** Exactly `compactSession`'s result once the loader accepts; on any failure the file is untouched. */
 export async function compactSessionChecked(req: CompactRequest, opts: ChainCheckOptions): Promise<CompactResult> {
   const loadChain = opts.loadChain ?? sdkLoadChain;
   const refuse = (error: string): CompactResult => ({ success: false, eventsRemoved: 0, eventsAfter: 0, error });
@@ -205,13 +165,7 @@ async function checkStaged(
   }
 }
 
-/**
- * Remove verify dirs a killed process left behind (each holds a full session
- * copy). Only a dir whose name is exactly `<project dir>-lcm-verify-<32 hex>`
- * and that holds the marker file is ours: a real project dir that merely
- * starts with the same prefix (a workspace named `…-lcm-verify-client`) is
- * never touched. Exported for tests.
- */
+/** Only an exact `<project dir>-lcm-verify-<32 hex>` holding the marker is ours. */
 function sweepStaleVerifyDirs(sdkSessionsDir: string, now = Date.now()): void {
   const projects = dirname(sdkSessionsDir);
   const base = basename(sdkSessionsDir);

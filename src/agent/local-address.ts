@@ -3,14 +3,9 @@ import { networkInterfaces } from "node:os";
 import { BlockList, isIP, isIPv4 } from "node:net";
 
 /**
- * Does a URL lead to a service on this machine? For the web tools of a group
- * whose policy has `localhost` off: the sandbox holds the shell's connections,
- * and those tools are not in it.
- *
- * Names are looked up, so `localtest.me` is found out; one that cannot be is
- * treated as local (nothing is lost: it could not be fetched). A name that
- * changes its answer between this and the fetch, or a page that redirects, is
- * not caught here.
+ * Does a URL lead to this machine? For a `localhost`-off group's web tools,
+ * which the sandbox does not hold. Names are resolved; an unresolvable one
+ * counts as local. DNS changes before the fetch and redirects are not caught here.
  */
 const LOCAL = new BlockList();
 LOCAL.addSubnet("127.0.0.0", 8, "ipv4");

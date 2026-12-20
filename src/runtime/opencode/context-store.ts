@@ -1,36 +1,16 @@
 /**
- * Tomo's record of how it manages an OpenCode conversation's context: the
- * summary blocks that stand in for older stretches of it, and how far back
- * tool results are pruned. OpenCode's own history is never changed; the
- * plugin's context hook renders a view from it and this record before every
- * model call (context-view.ts).
+ * Tomo's record of an OpenCode conversation's context: the summary blocks that
+ * stand in for older stretches and how far tool results are pruned. OpenCode's
+ * history is never changed; context-view.ts renders from both. One JSON file
+ * per session key and conversation under `data/opencode/context/`, created on
+ * the first write and replaced whole (temp file, rename) in one synchronous
+ * call.
  *
- * One small JSON file per Tomo session key and OpenCode conversation, under
- * the OpenCode data dir (`data/opencode/context/`). Nothing is created until
- * the first block or prune is written, so a machine that never runs a
- * session on OpenCode has none of it. Each write replaces the file whole
- * (write a temp file, then rename), from one synchronous call, so a reader
- * sees the old record or the new one and two writes in this process cannot
- * interleave.
- *
- * A record that cannot be read is an error, never an empty record: only a
- * missing file (ENOENT, from the read itself) means "no record". Two kinds,
- * told apart by `ContextStoreError.unreadable`:
- * - Unreadable: the file could not be opened or read (EMFILE, EIO, EACCES,
- *   ...). Its content was never seen, so nothing is known to be wrong with
- *   it: the caller keeps it where it is and writes nothing over it, and the
- *   last good state read or written in this process stays available
- *   (`lastGood`).
- * - Damaged: it was read and is not a record of this conversation (not JSON,
- *   an unknown format, another conversation's, invalid). The record holds
- *   summaries of the owner's own conversation and guards nothing, so the
- *   conversation goes on without it, the owner is told, and the file is set
- *   aside (`setAside`) rather than read as empty or left to fail every call
- *   (context.ts).
- *
- * The cache serves a record only while the file is the one it was read
- * from or written as (same inode, size and mtime, checked on the opened
- * file); a damaged file drops it, an unreadable one keeps it as `lastGood`.
+ * Only ENOENT is "no record". `ContextStoreError.unreadable` tells the two
+ * failures apart: unreadable (EMFILE, EIO, EACCES: content never seen, so it is
+ * left alone and `lastGood` stays available) or damaged (read, and not a
+ * record of this conversation: set aside, context.ts). The cache serves a
+ * record only while the opened file has the same inode, size and mtime.
  */
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, type Stats } from "node:fs";
@@ -39,11 +19,8 @@ import { writeJsonAtomicSync, isEnoent } from "../../fs-utils.js";
 import type { BlockLevel } from "../../lcm/blocks.js";
 
 /**
- * A summary block: one stretch of the conversation, from the stored message
- * `firstId` through `lastId` (and the tool results that answer `lastId`'s
- * calls), shown to the model as `text` instead. Ranges are by OpenCode's
- * message ids, which a tool result does not have: it goes with the assistant
- * message that made the call, so no range can split a call from its result.
+ * Stored messages `firstId` through `lastId`, plus the tool results answering
+ * `lastId`'s calls (they have no id of their own), shown as `text`.
  */
 export interface ContextBlock {
   /** `daily 2026-12-14`; absent for a forced block written untagged. */
@@ -75,10 +52,7 @@ export interface PruneMark {
 export interface ContextState {
   /** In conversation order, ranges not overlapping. */
   readonly blocks: readonly ContextBlock[];
-  /**
-   * Every prune made, oldest first. A result any of them covers stays a
-   * placeholder: a later prune with other settings never brings one back.
-   */
+  /** Oldest first. A result any mark covers stays a placeholder whatever a later prune's settings. */
   readonly pruned?: readonly PruneMark[];
 }
 
@@ -136,11 +110,7 @@ export class OpencodeContextStore {
     }
   }
 
-  /**
-   * The state last read from or written to the record in this process, while
-   * the file cannot be read ("unreadable" in the header). Undefined when there
-   * is none, or the last read found the file damaged or gone.
-   */
+  /** The state last read or written in this process, while the file is unreadable. Undefined after a damaged or missing read. */
   lastGood(key: string, sessionID: string): ContextState | undefined {
     return this.cache.get(this.path(key, sessionID))?.state;
   }
@@ -156,11 +126,7 @@ export class OpencodeContextStore {
     this.cache.set(path, { state: frozen, stamp: stampOf(statSync(path)) });
   }
 
-  /**
-   * Move a record that cannot be used out of the way, to `<name>.broken-<ms>`:
-   * kept for a look, no longer read. The new path, or undefined when it could
-   * not be moved (or is not there).
-   */
+  /** To `<name>.broken-<ms>`, kept for a look. The new path, or undefined when it could not be moved or is not there. */
   setAside(key: string, sessionID: string): string | undefined {
     const path = this.path(key, sessionID);
     this.cache.delete(path);
@@ -183,10 +149,7 @@ function contextFilePath(dir: string, key: string, sessionID: string): string {
 
 const stampOf = (stats: Stats): string => `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
 
-/**
- * The record in `path`: empty when the open finds no file, `cached` when the
- * opened file is the one it was read from. `stamp` is undefined for no file.
- */
+/** Empty when the open finds no file (`stamp` undefined), `cached` when the opened file is the one it was read from. */
 function readContextFile(path: string, key: string, sessionID: string, cached?: { state: ContextState; stamp: string }): { state: ContextState; stamp?: string } {
   let fd: number;
   try {

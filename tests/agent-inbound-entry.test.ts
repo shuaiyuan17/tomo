@@ -42,7 +42,7 @@ type AgentInstance = InstanceType<typeof Agent>;
 
 interface Internals {
   router: { summonGroup(channel: string, chatId: string): void };
-  turnAudiences: { begin(...args: unknown[]): number };
+  turnScope: { turnAudiences: { begin(...args: unknown[]): number } };
   turnRunner: { runTurn(spec: Spec): Promise<unknown> };
   promptVariantFor(key: string): { shared: boolean; required: boolean };
 }
@@ -96,7 +96,7 @@ interface Observed {
  *  audience registry answers while that turn is in flight. */
 function observe(agent: AgentInstance): Observed[] {
   const seen: Observed[] = [];
-  const registry = internals(agent).turnAudiences;
+  const registry = internals(agent).turnScope.turnAudiences;
   const begin = registry.begin.bind(registry);
   let lastBegin: Observed["registered"] | undefined;
   vi.spyOn(registry, "begin").mockImplementation((...args: unknown[]) => {

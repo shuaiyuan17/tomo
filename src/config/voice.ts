@@ -2,14 +2,10 @@ import { z } from "zod";
 import { block, boolLike, validated } from "./validate.js";
 
 /**
- * Voice messages (src/voice/). `language`: the BCP-47 locale inbound voice
- * messages are transcribed in (Apple SpeechTranscriber, on this Mac).
- * Default `en-US`. `reply`: in a private chat, answer a voice message with
- * a spoken reply (default true). `replyTextToo`: there, send the text as
- * well (default false: the voice alone, unless it cannot carry the reply;
- * src/voice/reply.ts). `replyInGroups`: a spoken reply after the text in a
- * group (default false: there the spoken copy reads as saying everything
- * twice). Read at each use (the parsed config, not the file).
+ * `language`: BCP-47, for Apple's transcriber (default en-US). `reply`: a
+ * spoken reply in a private chat (default true); `replyTextToo`: the text as
+ * well (default false); `replyInGroups`: spoken after the text in groups
+ * (default false). Read at each use.
  */
 export interface VoiceConfig { language: string; reply: boolean; replyInGroups: boolean; replyTextToo: boolean }
 

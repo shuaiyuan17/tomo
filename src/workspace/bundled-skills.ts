@@ -4,12 +4,9 @@ import { writeFileAtomicSync } from "../fs-utils.js";
 import { renderSkillTemplate } from "../home/skill.js";
 
 /**
- * Copies the bundled skills (`defaults/skills/<name>/`) into the workspace as
- * `.claude/skills/tomo-<name>/`, overwriting so upgrades take effect, and
- * prunes retired `tomo-` skills. The SDK loads them on demand (`skills:
- * "all"`). Markdown files are rendered first: `{{home:<name>}}` placeholders
- * are filled from the home's scene format (home/skill.ts), so a skill that
- * lists the format's conditions or limits cannot drift from the code.
+ * Overwrites `.claude/skills/tomo-<name>/` so upgrades land, prunes retired
+ * ones, and fills `{{home:<name>}}` placeholders (home/skill.ts) so a skill
+ * cannot drift from the code.
  */
 export function syncBundledSkills(defaultSkillsDir: string, targetSkillsDir: string): void {
   if (!existsSync(defaultSkillsDir)) return;

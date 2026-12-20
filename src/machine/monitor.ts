@@ -4,20 +4,10 @@ import type { CpuTimes, ProcessSample } from "./parse.js";
 import { Deadline, type MachineSource, type VolumeSample } from "./source.js";
 
 /**
- * What `GET /api/v1/machine` answers: the CPU, memory, disks and busiest
- * processes of the machine Tomo runs on.
- *
- * It lives in the web process, not the daemon, so nothing here can hold up a
- * conversation. Two rates:
- *
- * - With the page open, the browser asks every few seconds, and only a request
- *   reads the process list, swap and the disks. Nobody asking means none of
- *   that runs; several viewers share one reading (SHARE_MS).
- * - Always, once a minute (STEP_MS), the two figures of the hour's curve: CPU
- *   (a system call, or a line of /proc) and memory (one `vm_stat`, or one
- *   file of /proc). The curve is for "why was it slow ten minutes ago", which
- *   a curve that starts when the page opens cannot answer, and this costs a
- *   few ms a minute. Kept in memory only.
+ * `GET /api/v1/machine`, in the web process so nothing here holds up a
+ * conversation. Process list, swap and disks are read only on request
+ * (shared for SHARE_MS); CPU and memory are sampled every STEP_MS for an
+ * in-memory hour's curve, so "why was it slow ten minutes ago" has an answer.
  */
 
 /** One point of the curve a minute, for an hour. */

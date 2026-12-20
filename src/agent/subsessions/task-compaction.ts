@@ -41,12 +41,9 @@ export class TaskCompaction {
   readonly compactRequested = new Map<string, { before?: number; reason?: string }>();
 
   /**
-   * Per task, the SDK auto-compactions noted in this process whose task-record
-   * reminder no turn has carried to its end yet (noteAutoCompaction). Also
-   * owed when writing postCompactReminder failed, and across background turns
-   * the driver never settles. A turn clears it only when no new one came
-   * during it (afterTurn compares the count). In memory: a restart keeps only
-   * what reached the record.
+   * Per task, auto-compactions whose record reminder no turn has carried to
+   * its end yet (or whose reminder write failed). Cleared only by a turn
+   * during which none came. In memory.
    */
   readonly autoCompacts = new Map<string, number>();
 
@@ -60,14 +57,10 @@ export class TaskCompaction {
   }
 
   /**
-   * The SDK compacted a task's conversation on its own (`compact_boundary`
-   * with trigger "auto": context near the model's window, in the middle of a
-   * turn). Kept with the task's other compactions, with the sizes the SDK
-   * gave. The turn's own reading follows when it ends (`lastContextTokens`).
-   * A `/compact` turn is not told here: its result is recorded when it ends.
-   * Like after a `/compact`, the task's next turn starts with its task record
-   * (postCompactReminder): the SDK's summary does not carry the plan, the
-   * checkpoint or what the owner asked for in full.
+   * The SDK auto-compacted a task mid-turn (`compact_boundary`, "auto"): kept
+   * with its sizes, and the next turn starts with the task record
+   * (postCompactReminder), since the summary drops plan, checkpoint and the
+   * owner's words. `/compact` turns are recorded at their end instead.
    */
   noteAutoCompaction(sessionKey: string, sizes: { before?: number; after?: number }): void {
     const id = taskIdFromSessionKey(sessionKey);

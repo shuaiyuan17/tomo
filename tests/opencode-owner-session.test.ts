@@ -255,7 +255,7 @@ describe("the owner's conversation on a listed OpenCode model", () => {
     expect(await system()).not.toContain(SHARED_PROMPT_MARK);
     await expect(privateRead()).rejects.toThrow("File not found");
     // A group's turn registers on the key meanwhile (as a steered message does).
-    const audiences = (agent as unknown as { turnAudiences: { begin(key: string, audiences: string[]): number; end(key: string, id: number): void } }).turnAudiences;
+    const audiences = agent["turnScope"].turnAudiences;
     const turnId = audiences.begin(OWNER, [GROUP]);
     expect(await system()).toContain(SHARED_PROMPT_MARK);
     await expect(privateRead()).rejects.toThrow("unavailable during a summoned turn");

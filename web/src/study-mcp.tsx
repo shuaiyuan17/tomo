@@ -34,22 +34,20 @@ const MCP_RESTART_ERROR: Record<string, string> = {
 };
 const badge = "rounded-md text-[11px] font-normal tracking-[0.02em]";
 
-/** `plugin:<plugin>:<server>` → its parts; null for any other name. */
 function pluginServer(name: string): { plugin: string; server: string } | null {
   const match = /^plugin:([^:]+):(.+)$/.exec(name);
   return match ? { plugin: match[1]!, server: match[2]! } : null;
 }
 
-/** The SDK's "Executable not found in $PATH" names the transport, not the command; say what it means. */
+/** The SDK's "Executable not found in $PATH" names the transport, not the command. */
 function isCommandNotFound(error: string): boolean {
   return /^Executable not found in \$PATH/i.test(error) || /\bENOENT\b.*\bspawn\b|\bspawn\b.*\bENOENT\b/.test(error);
 }
 
-/** One server's Reconnect button, on the owner conversation's live session. */
+/** On the owner conversation's live session. */
 function McpReconnect({ server, mutator, onDone }: { server: string; mutator: Mutator; onDone: () => void }) {
   const { t } = useTranslation(["study", "common"]);
   const [busy, setBusy] = useState(false);
-  /** How the reconnect went, worded at render. */
   const [note, setNote] = useState<Message | null>(null);
   const run = async () => {
     if (!mutator.bootstrap) return;
@@ -69,10 +67,7 @@ function McpReconnect({ server, mutator, onDone }: { server: string; mutator: Mu
     {note && <span className={meta} role="status">{say(note)}</span>}</span>;
 }
 
-/**
- * The note on top when config.json differs from what the running daemon
- * loaded, with a Restart button (confirmed first: it restarts all of Tomo).
- */
+/** When config.json differs from what the daemon loaded; Restart is confirmed first (it restarts all of Tomo). */
 export function McpRestartNotice({ mutator, started, onRestarted, notice }: { mutator: Mutator; started: boolean; onRestarted: () => void; /** What waits for it, when it is not the MCP servers. */ notice?: string }) {
   const { t } = useTranslation(["study", "common"]);
   const [open, setOpen] = useState(false);
@@ -119,13 +114,7 @@ const MCP_PASTE_RESULT: Record<WebMcpLoginCompleteResult["status"], MessageKey> 
   "unknown-state": "study:mcp.login.pasteUnknown", ambiguous: "study:mcp.login.pasteAmbiguous", failed: "study:mcp.login.pasteFailed",
 };
 
-/**
- * Sign in to one OAuth server: the authorize page opens in a new tab (opened
- * on the click itself, so no popup blocker stops it; a plain link if it
- * does). Signing in lands on Tomo's own listener on this Mac; a browser on
- * another device pastes the address it ended on. `onStarted` lets the card
- * look again until the server is signed in.
- */
+/** Sign-in lands on Tomo's listener on this Mac; a browser on another device pastes the address it ended on. */
 function McpSignIn({ server, mutator, onStarted }: { server: string; mutator: Mutator; onStarted: () => void }) {
   const { t } = useTranslation(["study", "common"]);
   const [busy, setBusy] = useState(false);
@@ -134,7 +123,7 @@ function McpSignIn({ server, mutator, onStarted }: { server: string; mutator: Mu
   const [redirect, setRedirect] = useState("");
   const start = async () => {
     if (!mutator.bootstrap) return;
-    // Opened now, while the click still counts as the person's; pointed at the page once it is known.
+    // Opened while the click still counts as the person's (no popup blocker); pointed at the page once known.
     const tab = window.open("", "_blank");
     setBusy(true); setNote(null);
     try {
@@ -182,7 +171,6 @@ function McpSignIn({ server, mutator, onStarted }: { server: string; mutator: Mu
   </div>;
 }
 
-/** A server's tools: a count that opens the list. */
 function McpTools({ tools }: { tools: WebMcpTool[] }) {
   const { t } = useTranslation(["study", "common"]);
   const [open, setOpen] = useState(false);
@@ -228,7 +216,6 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
     const extra = [...new Set(value.live.sessions.flatMap((s) => (s.connections ?? []).map((c) => c.name)))].filter((name) => !known.has(name)).sort();
     return [...value.servers.map((server) => ({ name: server.name, server })), ...removed.map((name) => ({ name, removed: true })), ...extra.map((name) => ({ name }))];
   }, [value]);
-  // A server added rises in; one gone (removed and restarted) fades and the list closes up.
   const appeared = useAppeared(rows.map(rowName), "mcp");
   const shown = useExiting(rows, rowName);
   const ownerLive = !!value?.live.sessions.some((s) => s.sessionId === ownerId);

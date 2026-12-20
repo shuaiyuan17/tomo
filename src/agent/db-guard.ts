@@ -10,17 +10,10 @@ import { storeCommandSegments, commandWordIndex, landsIn } from "./bash-write-ta
 import { writesTodoStore } from "./todo-store-guard.js";
 
 /**
- * The same guard as the todo store's (todo-store-guard.ts), for
- * `~/.tomo/data/tomo.db` and its `-wal`/`-shm`/`-journal` files, on every
- * session: file tools and Bash writers (redirections, `cp`/`mv`/`rm`/...,
- * `sed -i`) aimed at them are denied, and so is `sqlite3` opening the database
- * without `-readonly`: `sqlite3 tomo.db 'delete from …'` is the habit this
- * exists to stop. Deleting the -wal of a live database loses committed data.
- *
- * Groups and summoned turns never reach the file anyway: their Bash runs in
- * the kernel sandbox, which denies all of `data/` (group-fs-policy.ts), the
- * sidecars included. Like the todo guard this is a text filter on an
- * unsandboxed shell, a guard against habit rather than an adversary.
+ * The todo guard for `~/.tomo/data/tomo.db` and its sidecars, on every
+ * session: file tools and Bash writers aimed at them are denied, and so is
+ * `sqlite3` without `-readonly` (deleting a live -wal loses committed data).
+ * Groups never reach it (the sandbox denies `data/`). A text filter against habit.
  */
 export const DB_WRITE_DENIAL =
   "Tomo's database (`~/.tomo/data/tomo.db`, with its -wal/-shm files) is written only by Tomo itself. Read it with `tomo db dump <table>`, `tomo db check` or `sqlite3 -readonly`; change state through Tomo's tools.";

@@ -19,7 +19,6 @@ import { createCompositionGuard } from "./compose-keys.js";
 import { canRetrySend, compactionText, contextIsHigh, askEndsConversation, reportLeads, shownContext, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: tasks:subsession.error.*
 // i18n-dynamic: tasks:subsession.markDone.error.*
 
@@ -47,19 +46,7 @@ const doneErrorKey = (error: unknown): keyof typeof DONE_ERRORS =>
 
 type Status = "loading" | "ready" | "gone" | "error";
 
-/**
- * One sub-session, opened in the Tasks rail: its brief, what the owner and the
- * task have said to each other, the report, and a box to write to it (the same
- * as `/s <id> …` in the DM). Re-read whenever the rail's list moves (`revision`),
- * so it follows the task live.
- *
- * Until anything has been said, the view leads with what the task is doing
- * (its plan, decisions and updates) under the brief, at full size. Once there
- * is a message or a report, that folds into one line (the step it is on)
- * between the brief and the chat, which opens it again. A task that had
- * finished when it was opened leads with its report, above the brief, and the
- * view opens there.
- */
+/** One sub-session in the Tasks rail; writing to it is `/s <id> …` in the DM. Re-read on `revision`. Layout rules: leadsWithChat, reportLeads. */
 export function SubsessionView({ summary, revision, onBack, send, done, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone;
   /** Its own subagents and background commands, as the rail draws them (TasksPanel's SubsessionWork); absent when it has none. */
   work?: ReactNode }) {

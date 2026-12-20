@@ -1,135 +1,26 @@
 /**
- * One conversation on the embedded OpenCode host, as the manager holds it: a
- * `RuntimeSession` (runtime/session.ts) and nothing more. `OpencodeRuntime`
- * (runtime.ts) builds it, after the session exists on the host, is bound to
- * Tomo's plugin and has its shell environment registered.
+ * One conversation on the embedded OpenCode host, as a `RuntimeSession`. Each
+ * `session.text.ended` is one reply block, delivered behind the pump's queue.
  *
- * A turn. `send()` claims the session, hands the prompt to the host
- * (`sessions.prompt` resolves when the prompt is admitted, not when the turn
- * ends) and waits for the execution's end in the session's events. Each
- * `session.text.ended` is one reply block: prepared by the same rules as a
- * Claude block (`prepareBlock`, given by the caller) and handed to `onBlock`,
- * awaited, one at a time. That wait is behind the pump's queue (event-pump.ts),
- * so a slow channel holds up this session's events and nobody else's.
+ * A block is held until its model call is known to stand (a dropped stream is
+ * retried after `text.ended`): released at the first tool progress after
+ * `step.streamed` or at `step.ended`; dropped at a `step.failed` the owner's
+ * Stop did not cause, at `retry.scheduled`, or on a failed execution. Giving
+ * up after `step.streamed` releases held blocks first (`LATE_DELIVERY_MS`),
+ * accepting partial text in a rare failing turn. The sink owns a delivery
+ * once it has it (`shipBlock`, `abandonDelivery`).
  *
- * A block is held until its model call is known to stand. OpenCode emits
- * `session.text.ended` for a model call whose stream then drops and which it
- * makes again: the text of the failed try is not part of the conversation,
- * and the next try says it again. In 2.5.1 a dropped stream reads
- * `text.ended, step.streamed, [tool.failed,] step.failed, retry.scheduled`,
- * and one that stands reads `text.ended, step.streamed` and then either
- * `step.ended` at once (no tool) or the tools' events (`tool.progress`,
- * `tool.success`, `tool.failed`) and `step.ended` only when the last tool is
- * done. `step.streamed` itself says nothing either way. So a step's blocks
- * are handed on at the first of: `tool.progress` or `tool.success` after
- * `step.streamed` (a tool is running or ran, so the stream stood: the text
- * written before a tool call does not wait for the tool), or `step.ended`.
- * They are dropped at a `step.failed` that no Stop of the owner's was asked
- * before, at `retry.scheduled`, and when the execution fails. When the
- * owner's Stop ends the execution (the step it cut fails too) they are handed
- * on: OpenCode keeps what was said in the conversation. A step's tool calls
- * are counted into the usage row by the same rule.
+ * A turn takes only its own execution: events carry no id, so ownership is
+ * judged by the inbox item delivered first, with bounded waits
+ * (`OWN_ID_WAIT_MS`); what cannot be told apart is the turn's. An execution
+ * with no turn in flight is interrupted.
  *
- * When Tomo itself gives up on the turn (the timeout, a lost stream, a close)
- * after `step.streamed` and with no `step.failed` seen, the held blocks are
- * handed on first, in order, and the turn rejects only when those deliveries
- * have settled or `LATE_DELIVERY_MS` is over (what is still out then is given
- * up on, and nothing of the turn is delivered after it has rejected). That is
- * for a tool that reports no progress (one of Tomo's own) and hangs with the
- * text before it still held.
- *
- * The sink owns a delivery once it has it. The session cannot cancel a
- * delivery it has handed to `onBlock`: there is no cancellation to hand a
- * channel. After a bound (`DELIVERY_TIMEOUT_MS` in a turn, `LATE_DELIVERY_MS`
- * for a turn given up on) it stops handing over further blocks of a turn that
- * has ended and reports the one in flight as abandoned, once; what an
- * already-started delivery still sends (the rest of a block's attachments,
- * say) is the sink's. The Claude session has the same contract
- * (agent/live-session.ts, `shipBlock` and `abandonDelivery`).
- *
- * An accepted trade-off: `step.streamed` is also what a dropped stream emits,
- * with its `step.failed` right behind. If Tomo gives up exactly between the
- * two (the event stream is lost there, or the session is closed before the
- * second is read), the partial text of a failed model call is delivered, in
- * a turn that ends in an error anyway. The other choice loses real text
- * whenever a silent tool hangs, which is the worse failure. On the real host
- * the two events arrive together, and the timeout cannot fall between them:
- * it does not run while events are waiting to be read.
- *
- * Nothing runs without a turn. OpenCode can start an execution by itself (a
- * background command that ended wakes its session). This session has no
- * background work: while no turn of Tomo's is in flight the binding bars
- * every tool (runtime.ts), an execution that starts then is interrupted, and
- * its events are logged and dropped, never delivered.
- *
- * A turn takes only its own execution. Every prompt goes through the host's
- * inbox (`session.inbox.enqueued`, with the id `sessions.prompt` returns),
- * and each execution begins `execution.started`, then `inbox.delivered` with
- * the id of the item it runs first. The execution events carry no id of
- * their own. So a turn takes an execution as its own unless the item it
- * delivers first is known not to be one of the turn's prompts: an item that
- * is not a user prompt (a compaction), one enqueued while no turn was in
- * flight, or any other once the turn's prompts are all back with their ids.
- * An execution that is not the turn's is foreign: its events and its end go
- * to no turn, and do not count as the turn's activity. Otherwise a turn that
- * claims the session while such an execution is still ending (asked for a
- * compaction, say, refused by the plugin's tripwire) would take that
- * execution's end as its own and fail, and its prompt would run as an
- * execution of nobody's and be interrupted. Never a wait without a bound: the
- * id of a prompt not back yet is waited for `OWN_ID_WAIT_MS` at most (and a
- * quarter of the inactivity timeout, which that wait would hold up), and what
- * cannot be told apart is the turn's. A foreign execution whose end is not
- * seen ends at the next `execution.started` (the host runs one at a time),
- * and a turn's own item delivered into a foreign execution makes it the
- * turn's (its id waited for the same way). An execution that becomes known as
- * the turn's own after the owner's Stop is interrupted too, whatever the
- * Stop's own interrupt hit (another execution, none yet, or this one while it
- * was still being told). A prompt call that rejects while its item is being
- * told fails the turn at once, as a prompt the host did not take. Until the
- * host is seen to report its inbox, executions are not told apart at all.
- *
- * No command has a timeout of its own (plugin.ts, "Shell timeout"). What
- * bounds a command that hangs is this session's inactivity timeout: it fails
- * the turn and closes the session, and closing interrupts the execution, which
- * kills the command. `stop()` and `interrupt()` kill it the same way.
- *
- * No plugin, no reply (plugin.ts, "No gate, no tool"). OpenCode can take
- * Tomo's plugin out of a location and go on without it: then the model gets
- * OpenCode's own prompt, not Tomo's. Three checks, each ends the turn with an
- * error and closes the session:
- * - before every prompt, the plugin must say its hooks are in place
- *   (`live`). If not, the prompt is not sent;
- * - the plugin's context hook must have run for every model call of the turn
- *   by the time the model answers it (`plugin.consulted`, counted against
- *   the steps). `live` alone is not enough: it stays true when OpenCode takes
- *   the hooks out without telling the plugin. This is checked before the
- *   step's first block is handed on, so nothing of such a call is delivered;
- * - a permission question nobody answered (`unguarded` from the pump, which
- *   rejects it): a tool call got past where the plugin should have decided.
- *
- * When Tomo gives up on a turn, the session goes with it (timeout, a lost
- * event stream, a command left in the background, the plugin not in place).
- * The execution may still be running on the host, and its late events must
- * not be taken for the next turn's: the next turn gets a new session object
- * on the same conversation, after this one's execution was seen to end
- * (`whenClosed`). A turn OpenCode itself reports as failed leaves the session
- * as it is.
- *
- * Not here: background tasks and live MCP/skills control (`tasks`, `tooling`
- * are left out), merging a message into a running turn (`steer` declines
- * while busy), taking a block back (`onBlockRetract` is never called).
- *
- * Overflow. OpenCode's own compaction is off (host.ts; Tomo manages the
- * context, context.ts), so a request the provider refuses as too long fails
- * the execution (`provider.invalid-request`, with the provider's words). With
- * `recoverOverflow` given, the turn does not fail there: the context is
- * force-compacted, and the session is prompted again with a short note in
- * place of the message, which is stored and unanswered, so the model is not
- * sent it twice. The turn then ends with that execution. Once per turn: a
- * second refusal or a compaction that changed nothing fails it. The
- * compaction is on the turn's inactivity clock, restarted after each stretch
- * it writes (a timeout fails the turn and aborts it); the owner's Stop aborts
- * it and the turn ends as stopped.
+ * No plugin, no reply ("No gate, no tool", plugin.ts): the turn fails and the
+ * session closes when the plugin is not `live` before a prompt, its context
+ * hook did not run before a call's first block, or a permission question went
+ * unanswered. Giving up on a turn closes the session (`whenClosed`). Commands
+ * have no timeout ("Shell timeout"). Not here: background tasks, live
+ * tooling, steering, retraction.
  */
 import { renderResponseBlocks, type ResponseBlock } from "../../agent/block-render.js";
 import { EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, SdkResultError, SteerDeclinedError, type QueryResult } from "../../agent/sdk-result.js";
@@ -178,10 +69,9 @@ export interface OpencodeSessionDeps {
   /** Whether the plugin's hooks are in place in the session's location right now (`TomoPlugin.live`). Asked before every prompt. */
   live: () => boolean;
   /**
-   * How often Tomo's plugin was asked for this session's prompt since
-   * `arm()`. It is, before every model call. If the model answered a call
-   * and it was not, the plugin is not in the host and the session has no
-   * gate.
+   * How often the plugin was asked for this session's prompt since `arm()`:
+   * before every model call. A model call answered without it means the
+   * plugin is not in the host.
    */
   plugin: { arm(): void; consulted(): number };
   /** Take the session's binding off the plugin: from then on it has no tool, no prompt and no shell. */
@@ -194,10 +84,7 @@ export interface OpencodeSessionDeps {
   recordUsage?: UsageRecorder;
   /** The turn's prompt was stored, under `id` when the host said (`sessions.prompt`'s answer); undefined first, as the prompt is sent. */
   onPromptStored?: (id: string | undefined) => void;
-  /**
-   * Force-compact the context after the provider refused a request as too long (`window`: its size, when known). See "Overflow" in the header.
-   * `onRound`: a stretch was written (the inactivity clock restarts).
-   */
+  /** Force-compact after the provider refused a request as too long (`window`: its size, when known); `onRound` restarts the inactivity clock. */
   recoverOverflow?: (window: number | undefined, signal: AbortSignal, onRound: () => void) => Promise<ForceCompactOutcome | null>;
 }
 
@@ -213,11 +100,7 @@ interface Turn {
   streamed: boolean;
   /** `session.step.failed` was seen for the step that is running. */
   stepFailed: boolean;
-  /**
-   * Tool calls of the running step not yet counted into `tools`, by call id.
-   * A call is a tool call of the turn only once its step is known to stand
-   * (`stood`): one a dropped stream cut off is not, whatever ends the step.
-   */
+  /** Tool calls of the running step not yet counted: one counts only once its step is known to stand. */
   pendingCalls: Set<string>;
   /** The calls counted into `tools`, by call id: each counts once, however many events name it. */
   countedCalls: Set<string>;
@@ -262,7 +145,7 @@ interface Turn {
   toolNames: Map<string, string>;
   /** The command of each `shell` call under way, by call id. */
   shellCalls: Map<string, ShellCall>;
-  /** The context was force-compacted for an overflow in this turn (see "Overflow" in the header). */
+  /** The context was force-compacted for an overflow in this turn (`recoverFromOverflow`). */
   overflowRecovered: boolean;
   /** Aborts the forced compaction running for this turn, if one is. */
   recovery: AbortController | undefined;
@@ -336,11 +219,9 @@ export class OpencodeSession implements RuntimeSession {
   }
 
   /**
-   * No message joins a running turn here: OpenCode gives no link from a reply
-   * block to the message it answers. Busy: declined, and TurnRunner hands the
-   * message back to the session's queue as its own turn. The owner's browser
-   * input is declined when idle too, as on the Claude path: it goes through
-   * the queue, never around it.
+   * No message joins a running turn: OpenCode gives no link from a reply block
+   * to the message it answers. Busy, it is declined and goes back to the queue;
+   * the owner's browser input is declined when idle too, as on the Claude path.
    */
   async steer(options: RuntimeSteerOptions): Promise<string> {
     const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, join = {} } = options;
@@ -421,10 +302,8 @@ export class OpencodeSession implements RuntimeSession {
   }
 
   /**
-   * Tell the caller the host may have the prompt: from then on the message
-   * may run, so it must never be sent again. Said as the prompt call goes out
-   * (whatever it answers: saying "not handed over" for a prompt the host took
-   * would run the message twice), or before that at the start of an
+   * From here the message may run, so it must never be sent again. Said as the
+   * prompt call goes out, whatever it answers, or earlier at the start of an
    * execution taken as the turn's.
    */
   private handOff(turn: Turn): void {
@@ -446,11 +325,7 @@ export class OpencodeSession implements RuntimeSession {
     for (const wake of this.idleWaiters.splice(0)) wake();
   }
 
-  /**
-   * Reject the turn in flight, if any. With `sayHeld`, what its running step
-   * said is handed on first when the step's stream was not seen to fail: for
-   * the ways Tomo gives up on a turn that say nothing against the model call.
-   */
+  /** `sayHeld` hands the running step's text on first, unless its stream was seen to fail. */
   private failTurn(err: Error, sayHeld = false): void {
     const turn = this.current;
     if (!turn) return;
@@ -690,9 +565,11 @@ export class OpencodeSession implements RuntimeSession {
   }
 
   /**
-   * See "Overflow" in the header. True when the turn goes on (a new prompt was sent, or the
-   * session closed meanwhile and the turn was settled by that); false to
-   * fail it as the execution failed.
+   * OpenCode's own compaction is off (host.ts), so a too-long request fails the
+   * execution. Force-compact, then prompt again with a short note in place of
+   * the message (already stored, so the model is not sent it twice). Once per
+   * turn: a second refusal, or a compaction that changed nothing, fails it.
+   * True when the turn goes on (or the session closed and settled it).
    */
   private async recoverFromOverflow(turn: Turn, error: unknown): Promise<boolean> {
     const recover = this.deps.recoverOverflow;
@@ -739,11 +616,7 @@ export class OpencodeSession implements RuntimeSession {
     return true;
   }
 
-  /**
-   * One prompt call of `turn`: its inbox id is kept as the turn's own
-   * (`trackOwnPrompt`), and the call is `promptOut` until it settles. The
-   * call's own promise, for the caller to read its answer or failure.
-   */
+  /** Its inbox id is kept as the turn's own, and the call is `promptOut` until it settles. */
   private sendPrompt(turn: Turn, text: string, files: PromptFile[] = []): Promise<unknown> {
     const admitted = Promise.resolve().then(() => this.deps.host.sessions.prompt({ sessionID: this.deps.sessionID, text, ...(files.length > 0 ? { files } : {}) }));
     trackOwnPrompt(turn, admitted);
@@ -753,10 +626,10 @@ export class OpencodeSession implements RuntimeSession {
   }
 
   /**
-   * The host says it did not take the turn's prompt. It may have started it all the same, with the event still on its
-   * way: so the message is not one to send again (handed over, an error result), and the session goes (closing
-   * interrupts), so no later turn of it can read that execution's events. The host's words are an entry of their
-   * own, after Tomo's: whatever they say, the result is not one the manager reads as a resume that found nothing.
+   * The host may have started a prompt it says it did not take, so the message
+   * is not sent again and the session closes (interrupting), so no later turn
+   * reads that execution's events. The host's words follow Tomo's, so the
+   * result never reads as a resume that found nothing.
    */
   private promptNotTaken(err: unknown): void {
     log.warn({ err, session: this.deps.key }, "OpenCode did not take the prompt; the turn fails and the session closes");
@@ -764,10 +637,7 @@ export class OpencodeSession implements RuntimeSession {
     this.interrupt(new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", ["the OpenCode host did not take the prompt", errorMessage(err)], 0));
   }
 
-  /**
-   * An execution is now known to be the turn's own. If the owner's Stop came first (whatever it hit then: another
-   * execution, none yet, or this one while it was still being told), this one is interrupted too.
-   */
+  /** If the owner's Stop came first, whatever it hit then, this execution is interrupted too. */
   private ownExecutionRunning(turn: Turn): void {
     if (turn.stopRequested) void this.fireInterrupt();
   }
@@ -858,12 +728,7 @@ export class OpencodeSession implements RuntimeSession {
     turn.held = [];
   }
 
-  /**
-   * Hand `blocks` on for a turn that is being given up on, in order and one
-   * at a time, then reject it. All of it within `LATE_DELIVERY_MS`: a send
-   * still out then is reported as given up on, the blocks behind it are not
-   * sent, and the turn rejects. Nothing is sent once it has.
-   */
+  /** In order, one at a time, then reject; all within `LATE_DELIVERY_MS`, and nothing is sent once it has rejected. */
   private async sayThenReject(turn: Turn, blocks: ResponseBlock[], err: Error): Promise<void> {
     const onBlock = turn.options.onBlock;
     let expired = false;
@@ -1141,11 +1006,9 @@ export class OpencodeSession implements RuntimeSession {
   }
 
   /**
-   * A `shell` command was left running in the background (the plugin's
-   * tripwire; it should never fire). The command is cancelled, the turn fails
-   * and the session closes: cancelling makes OpenCode start an execution to
-   * report it, and a closed session has no binding, so that one gets no
-   * prompt and no tool. Never throws: the plugin calls it from a hook.
+   * The plugin's tripwire: a `shell` command left in the background. Cancel it,
+   * fail the turn, close the session (the execution OpenCode starts to report
+   * the cancel then has no binding). Never throws: called from a hook.
    */
   backgroundShell(shellID: string): void {
     try {
@@ -1372,12 +1235,7 @@ function addStep(turn: Turn, data: Record<string, unknown>): void {
   if (input + cacheRead + cacheCreated > 0) turn.lastStepPrompt = input + cacheRead + cacheCreated;
 }
 
-/**
- * A request the provider refused for its size. OpenCode reports it as a
- * `provider.invalid-request` with no kind of its own, so the provider's words
- * decide, in the message or the response body: the patterns of
- * `@opencode/ai`'s own overflow check.
- */
+/** A size refusal: OpenCode's `provider.invalid-request` decided by the provider's words, with `@opencode/ai`'s own overflow patterns. */
 export function isOverflowError(error: unknown): boolean {
   if (error === null || typeof error !== "object") return false;
   const { message, response } = error as { message?: unknown; response?: { body?: unknown } };

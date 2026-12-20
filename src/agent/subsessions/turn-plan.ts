@@ -1,9 +1,4 @@
-/**
- * A task's turn as the service plans and tracks it: what is planned
- * (PlannedTurn), what the turn in flight carries (TurnInFlight), and what the
- * task did since its turn began (TurnTally). Per-turn state lives on these,
- * never in a new collection keyed by task.
- */
+/** A task's turn as planned (PlannedTurn), in flight (TurnInFlight) and tallied (TurnTally); per-turn state lives here, never in a new per-task map. */
 import {
   compactInstructions,
   formatContinueEvent,
@@ -20,12 +15,7 @@ import { lastInputSeq, TERMINAL_STATUSES, type SubsessionRecord } from "./types.
 /** A turn whose result could not be written: how soon the task gets its next turn. */
 export const SETTLE_RETRY_MS = 60_000;
 
-/**
- * What the service keeps about a task's turn in flight. One object per turn,
- * set when the driver starts the turn and dropped in its `finally`: nothing
- * of a turn outlives it (invariant S8). A call that arrives with no driver
- * turn running (a background turn) finds none.
- */
+/** The task's turn in flight: set when the driver starts it, dropped in its `finally` (invariant S8); background turns find none. */
 export interface TurnInFlight {
   /** Which turn it is: two turns that carry the same seq still differ. */
   serial: number;
@@ -44,10 +34,8 @@ export interface TurnInFlight {
 }
 
 /**
- * What a task did since its turn began, read when the turn is settled
- * (afterTurn). Dropped when the driver starts a turn and when it settles
- * one. Unlike TurnInFlight it is kept by task, not by turn: the task's tools
- * also add to it in a background turn, and the next driver turn starts clean.
+ * What a task did since its turn began, read at afterTurn and reset at each
+ * start and settle. Kept by task, not turn: its tools add to it in background turns too.
  */
 export interface TurnTally {
   /** Tool calls seen. */
@@ -56,54 +44,28 @@ export interface TurnTally {
   progressChanged: boolean;
   /** It spoke outward (reply / notify / ask / finish). */
   spoke: boolean;
-  /**
-   * Messages it sent that could not be delivered, by their text: the turn's
-   * result keeps the inputs it carried (a completed turn whose answer was
-   * lost is not an answered turn). Only a later send of the same text clears
-   * one: a send of anything else answers something else, and leaves the lost
-   * one lost.
-   */
+  /** Undelivered sends by text: the turn keeps its inputs. Only a later send of the same text clears one. */
   undelivered: Set<string>;
 }
 
 export interface PlannedTurn {
   kind: "compact" | "wake" | "continue";
   prompt: string;
-  /**
-   * The highest input seq this turn carries (0: none). Held in memory only:
-   * the inputs stay on the record until the write that records this turn's
-   * result removes them.
-   */
+  /** The highest input seq carried (0: none), in memory only until the result write removes them. */
   throughSeq: number;
   /** Carries the post-compact reminder: does not count as progress or as no progress. */
   afterCompact: boolean;
   /** The task's count of SDK auto-compactions in this process when it was planned (autoCompacts). */
   autoCompactsSeen?: number;
-  /**
-   * Carries the owner's own words (a message to the task, or theirs attached
-   * to a relay), by each input's stored origin: text the task wrote but did
-   * not send goes to them as its answer (fallback send).
-   */
+  /** Carries the owner's own words (by stored origin): unsent text goes to them as the fallback answer. */
   fromOwner: boolean;
-  /**
-   * Carries a message the owner wrote to the task itself (/s, a reply, the
-   * panel): a turn that says nothing at all keeps it for the next turn. Words
-   * of theirs passed on in a relay ("keep going") may need no answer.
-   */
+  /** Carries a message the owner wrote to the task itself: a silent turn keeps it for the next (a relayed word may need no answer). */
   ownerMessage: boolean;
   resume: boolean;
-  /**
-   * Runs again what an earlier turn may have done (inputs that may have been
-   * seen, or a resume after a cut-short turn): what it hands the main
-   * session may repeat what that turn handed over.
-   */
+  /** Repeats what an earlier turn may have done: what it hands over may repeat that turn's. */
   retry?: boolean;
   start: boolean;
-  /**
-   * A cloud task's turn with nothing new to send (what it carries already
-   * reached the remote session): the backend picks the remote work up and
-   * sends nothing.
-   */
+  /** A cloud turn with nothing new to send: the backend picks up the remote work. */
   resumeOnly?: boolean;
   /** A cloud task: the newest owner input seq that approves a budget raise in this turn. */
   approvalSeq?: number;

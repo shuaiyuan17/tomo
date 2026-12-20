@@ -2,13 +2,7 @@ import type { HomePart, HomeReaction, HomeScene, HomeShape } from "../../../src/
 import { perAxis } from "../../../src/home/geometry.js";
 import type { Vec3 } from "./evaluate.js";
 
-/**
- * The scene as a tree the renderer can build from, without three.js: kinds
- * expanded into instances, `on` resolved, and each node's bounding box so an
- * object knows where the top of the one it rests on is. Placement follows
- * scene.ts PLACEMENT; a part's `scale` does not reach what rests on it.
- * How the renderer nests a node: three/build.ts.
- */
+/** The scene as a buildable tree, without three.js: kinds expanded, `on` resolved, bounding boxes. Placement: scene.ts PLACEMENT; a part's `scale` does not reach what rests on it. */
 
 export interface Box { min: Vec3; max: Vec3 }
 type NodeType = "shape" | "group" | "picture" | "sign" | "window";
@@ -17,11 +11,9 @@ export interface LayoutNode {
   key: string;
   type: NodeType;
   shape?: HomeShape;
-  /** A sphere, cylinder or cone drawn round, not faceted. */
   smooth?: boolean;
   /** The mesh's size (shape, panel, window); unused for a group. */
   size: Vec3;
-  /** Uniform scale of the node's content (its mesh and its parts). */
   scale: number;
   at: Vec3;
   turn: Vec3;
@@ -30,7 +22,6 @@ export interface LayoutNode {
   sign?: string;
   picture?: string;
   reactions: HomeReaction[];
-  /** Inside the node, in its own units. */
   children: LayoutNode[];
   /** Top-level objects resting on this one (their `at` already measured from its top centre). */
   carried: LayoutNode[];
@@ -50,7 +41,7 @@ const MAX_NESTING = 8;
 const ONE: Vec3 = [1, 1, 1], ZERO: Vec3 = [0, 0, 0];
 const EMPTY_BOX: Box = { min: [0, 0, 0], max: [0, 0, 0] };
 
-/** Rotation matrix rows for three.js's default Euler order (XYZ), degrees. */
+/** three.js's default Euler order (XYZ), degrees. */
 export function rotationRows(turn: Vec3): [Vec3, Vec3, Vec3] {
   const radians = (deg: number): number => deg * Math.PI / 180;
   const [x, y, z] = [radians(turn[0]), radians(turn[1]), radians(turn[2])];
@@ -58,7 +49,6 @@ export function rotationRows(turn: Vec3): [Vec3, Vec3, Vec3] {
   const ae = a * e, af = a * f, be = b * e, bf = b * f;
   return [[c * e, -c * f, d], [af + be * d, ae - bf * d, -b * c], [bf - ae * d, be + af * d, a * c]];
 }
-/** `box` scaled, turned and moved into the parent's frame (an axis-aligned box around the result). */
 export function transformBox(box: Box, at: Vec3, turn: Vec3, scale: Vec3 = ONE): Box {
   const [row0, row1, row2] = rotationRows(turn);
   const dot = ([rx, ry, rz]: Vec3, [px, py, pz]: Vec3) => rx * px + ry * py + rz * pz;
@@ -75,11 +65,7 @@ function union(boxes: Box[]): Box {
   if (!first) return EMPTY_BOX;
   return rest.reduce((all, b) => ({ min: perAxis(all.min, b.min, Math.min), max: perAxis(all.max, b.max, Math.max) }), { min: [...first.min], max: [...first.max] });
 }
-/**
- * Where something resting on a node goes, in its (turned) motion frame: the
- * top centre of a shape, picture, sign or window (its own height), or the
- * centre of the top of a group's or kind instance's bounding box.
- */
+/** A group or kind instance: the top centre of its bounding box. */
 function topCentre(node: LayoutNode): Vec3 {
   if (node.type !== "group") return [0, node.size[1] * node.scale, 0];
   if (!node.children.length) return [0, 0, 0];

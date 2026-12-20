@@ -89,11 +89,7 @@ export async function stop({ req, res, rpc, requireOwner, namedEpoch }: RequestC
   json(res, 200, await rpc({ method: "stop", epoch }));
 }
 
-/**
- * The credential card's answer. Its own route, not /messages, which journals
- * the request to requests.jsonl and draws a chat bubble. Nothing here echoes
- * the body: every refusal is a fixed code, and the value is not logged.
- */
+/** Its own route, so nothing is journaled or drawn as a bubble. Refusals are fixed codes; the value is never logged. */
 export async function answerCredential({ req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
   const id = capture(params, 0);
   const parsed = credentialSubmitSchema.safeParse(await body(req));
@@ -139,10 +135,7 @@ export async function linkTile({ deps, req, res, params: [z, x, y] }: RequestCon
   sendLinkAsset(req, res, served);
 }
 
-/**
- * A link card's picture or sound: bytes the server checked (link-preview/media.ts),
- * never a page. A sound is asked for in ranges (Safari plays nothing otherwise).
- */
+/** Checked bytes, never a page. Sounds are served in ranges (Safari plays nothing otherwise). */
 function sendLinkAsset(req: IncomingMessage, res: ServerResponse, asset: ServedAsset): void {
   const headers = { "content-type": asset.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff",
     "content-security-policy": "sandbox; default-src 'none'", "accept-ranges": "bytes" };
@@ -164,11 +157,7 @@ function sendLinkAsset(req: IncomingMessage, res: ServerResponse, asset: ServedA
   res.end(asset.bytes);
 }
 
-/**
- * The client a message came from, by its `X-Tomo-Client` header: `ios/<version>`
- * (or bare `ios`) is Tomo for iOS. Anything else, or none (the browser, an older
- * app), is the web UI itself.
- */
+/** `ios/<version>` (or `ios`) is Tomo for iOS; anything else is the web UI. */
 function webClient(header: string | string[] | undefined): "ios" | undefined {
   return typeof header === "string" && /^ios(?:\/[0-9A-Za-z.+-]{1,32})?$/.test(header) ? "ios" : undefined;
 }

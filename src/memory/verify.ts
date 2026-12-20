@@ -1,39 +1,15 @@
-// The nightly memory check.
+// The nightly memory check: once a local day from VERIFY_HOUR, when the
+// ledger has unverified rows, chunks go to isolated sessions
+// (memory/verify-session.ts) with read-only memory, recall over the owner's
+// DM, and `report_checks`. Verdicts mark changes verified and append fails
+// and holds to `memory_checks`. A session that ends early keeps what it
+// validly reported; only night-wide trouble ends the night. Also runs the
+// outside-edit scan first and, room left, the rotating re-check. It sends
+// nothing itself (memory/close.ts does, with `memory.verify.act`).
 //
-// Once a local day from VERIFY_HOUR (an hourly tick; a daemon that was down
-// then runs it at its next tick), when the ledger has unverified rows, the
-// harness assembles them (memory/verify-input.ts), cuts them into chunks and
-// gives each chunk to its own isolated session (memory/verify-session.ts)
-// whose only tools are read-only memory, recall over the owner's DM, and
-// `report_checks` (mcp/verify-tools.ts). The changes a session gave every
-// verdict are marked verified and its fails and holds appended to
-// `memory_checks`; the rest stay unverified for one more offer. The run is
-// one `memory_runs` row (job `verify`) with how many changes it checked and
-// how many findings it made. A session that ends early (timeout, turn limit,
-// no result) keeps what it validly reported and the next chunk still runs;
-// only what would stop every session (Claude unavailable, a shutdown, the
-// database) ends the night.
-//
-// Before the claim, one scan of the memory folder records edits made outside
-// the memory tools (memory/outside.ts; the first scan of an install only
-// takes a baseline). After the changes, in the same run and inside the same
-// night's budget, a rotating re-check reads a few files whole through the
-// temporal lens (memory/recheck.ts): only when the changes left nothing for a
-// later night, all their sessions completed, and the bytes they used leave
-// room. An owner correction the evidence lens recognised is attributed to the
-// write that added the corrected lines (attributeCorrection).
-//
-// The run itself sends nothing: its findings go to the table, `tomo memory
-// status` (counts), `tomo memory checks` (the owner's terminal) and one log
-// line of counts. Only with `memory.verify.act` on does memory/close.ts put
-// them before the owner's DM.
-//
-// Privacy: the session has the owner's private reach (private/ memory, the DM
-// and the group chats through recall). It shares no session with anyone: no
-// live session, no transcript, no prompt variant is touched, so a summoned
-// group changes nothing here and it runs whatever the summon state. Its
-// prompt, its tool results and its findings reach only the check's own CLI
-// child and tomo.db; the log gets counts and harness-made reasons only.
+// Privacy: it has the owner's private reach but shares no session with
+// anyone; its prompt, tool results and findings reach only its CLI child and
+// tomo.db, and the log gets counts and harness-made reasons only.
 import type { TomoDb } from "../db/index.js";
 import { sharedTomoDb } from "../db/index.js";
 import { localDateTag } from "../lcm/blocks.js";
@@ -56,11 +32,9 @@ import { errorMessage } from "../error-text.js";
 /** The check is due from this local hour. */
 const VERIFY_HOUR = 3;
 /**
- * A `running` verify row is live while its heartbeat (touched at the start
- * and end of each session) is newer than this: one session's limit and a
- * margin. An older one was cut off; the next claim (or the scheduler's tick)
- * records it `interrupted`. Nothing else closes a verify row: the rollup
- * runner's closeInterrupted leaves them alone, since a CLI check may be alive.
+ * A `running` row with an older heartbeat was cut off, and the next claim
+ * records it `interrupted`. Nothing else closes a verify row (a CLI check may
+ * be alive).
  */
 export const VERIFY_LIVE_MS = VERIFY_SESSION_TIMEOUT_MS + 10 * 60 * 1000;
 export const VERIFY_NOTHING_TO_CHECK = "nothing to check";
@@ -88,10 +62,7 @@ export interface MemoryVerifyDeps {
   db?: () => TomoDb;
   /** The memory store the read tools use (no ledger needed: they only read). */
   memoryStore: () => MemoryStore;
-  /**
-   * The memory folder, for the outside-edit scan and the rotating re-check.
-   * Unset: neither runs (only the changes are checked).
-   */
+  /** Unset: no outside-edit scan, no re-check. */
   memoryDir?: string;
   /** The re-check's file and byte limits (default RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES). */
   recheckMaxFiles?: number;
@@ -105,11 +76,7 @@ export interface MemoryVerifyDeps {
   /** Why Claude cannot be used now (e.g. auth not configured), or undefined. */
   unavailable?: () => string | undefined;
   now?: () => number;
-  /**
-   * The daemon's scheduled run: the due rule is checked again inside the
-   * claim. A manual run (`tomo memory verify`) leaves it unset: refused only
-   * while another run is live.
-   */
+  /** The due rule is checked again inside the claim; a manual run is refused only while another is live. */
   scheduled?: boolean;
   /** How often a session in progress touches the heartbeat (default VERIFY_HEARTBEAT_MS). */
   heartbeatMs?: number;
@@ -142,13 +109,7 @@ export interface MemoryVerifyResult {
   corrections: number;
   /** The outside-edit scan: undefined when it did not run (no memory folder given, or it failed). */
   outside?: OutsideResult;
-  /**
-   * Set when the run's outcome could not be written (its row is still
-   * `running`): writes it as it ended (same outcome, end time and counts);
-   * true once written. The daemon's scheduler calls it at its next ticks;
-   * a row never written goes stale and is recorded interrupted
-   * (closeStaleVerifyRuns).
-   */
+  /** The outcome could not be written: rewrites it as it ended, true once written; never written, the row goes stale. */
   retryFinish?: () => boolean;
 }
 
@@ -156,11 +117,9 @@ export interface MemoryVerifyResult {
 const HEARTBEAT = "COALESCE(heartbeat_at, started_at)";
 
 /**
- * Is a check due now? One rule: from VERIFY_HOUR, no live check running,
- * no run of today that ended done, skipped or failed (whatever its reason),
- * and fewer than two interrupted ones (a shutdown, or a process found gone,
- * does not use up the day, once: a crash or restart loop cannot spend
- * again and again). A stale running row of today counts as interrupted.
+ * From VERIFY_HOUR, none live, no run today that ended done, skipped or
+ * failed, and fewer than two interrupted (a restart loop cannot spend the day
+ * over and over). A stale running row counts as interrupted.
  */
 export function memoryVerifyDue(db: TomoDb, now: number, hour = VERIFY_HOUR): boolean {
   const d = new Date(now);
@@ -192,13 +151,7 @@ function closeStaleVerifyRuns(db: TomoDb, now: number): number {
   ));
 }
 
-/**
- * Retire the rows no check will take any more (offered their last time, or
- * waited too long), and record stale runs interrupted: one transaction, and
- * only while no check is live, so no row a live session is judging is
- * retired. Run at every tick (and before a run), whether or not anything is
- * left to check: otherwise rows that are all ineligible would wait forever.
- */
+/** Only while no check is live; every tick, or rows all ineligible would wait forever. */
 export function tidyVerifyRows(db: TomoDb, now: number): { gaveUp: number; agedOut: number } {
   return db.transaction(() => {
     closeStaleVerifyRuns(db, now);
@@ -210,10 +163,7 @@ export function tidyVerifyRows(db: TomoDb, now: number): { gaveUp: number; agedO
 /** This run's row is no longer `running`: another check found it stale and took over. */
 class LostClaim extends Error {}
 
-/**
- * Inside the caller's transaction: touch this run's heartbeat, and throw
- * LostClaim (rolling the transaction back) when its row is no longer ours.
- */
+/** Inside the caller's transaction; throws LostClaim when the row is no longer ours. */
 function holdClaim(db: TomoDb, runId: number, now: number): void {
   if (db.run("UPDATE memory_runs SET heartbeat_at = ? WHERE id = ? AND outcome = 'running'", now, runId) === 0) throw new LostClaim();
 }
@@ -229,19 +179,12 @@ export interface VerifyClaim {
 }
 
 /**
- * Claim tonight's run, in one write transaction (BEGIN IMMEDIATE, so the
- * daemon and a CLI run cannot both pass). While a live check runs: "busy",
- * and nothing is written (no skip either: nothing that uses up the day while
- * another run may still be interrupted and refund). Else: record stale
- * running rows interrupted, give up on the rows that had their last offer
- * or waited too long (only here or in tidyVerifyRows, never under a live
- * run), and then either record a skip (nothing eligible is left, or
- * `unavailable` says why no check can run) or insert this run's `running`
- * row with its first heartbeat. `scheduled` (the daemon's tick): the whole
- * due rule is evaluated again in this transaction, and "not-due" (nothing
- * written) when it no longer holds. `rechecksDue`: files are due for the
- * rotating re-check, so a night without changes still runs. Undefined when
- * the database could not be written.
+ * BEGIN IMMEDIATE, so the daemon and a CLI run cannot both pass. While a check
+ * is live: "busy", nothing written (not even a skip, which would use up the
+ * day). Else stale rows are closed and expired rows given up, then a skip or
+ * this run's `running` row is written. `scheduled`: the due rule is checked
+ * again here. `rechecksDue`: a night without changes still runs. Undefined
+ * when the database could not be written.
  */
 export function claimVerifyRun(db: TomoDb, period: string, now: number, unavailable?: string, scheduled = false, rechecksDue = false): VerifyClaim | "busy" | "not-due" | undefined {
   try {
@@ -413,10 +356,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     return true;
   };
 
-  /**
-   * One isolated session, with this run's heartbeat while it works (a lost
-   * claim aborts it). Returns how it failed, or undefined when it completed.
-   */
+  /** A lost claim aborts it. Undefined when it completed. */
   const session = async (systemPrompt: string, prompt: string, tools: RuntimeTool[]): Promise<VerifySessionFailure | undefined> => {
     const ctl = new AbortController();
     const onAbort = () => ctl.abort();
@@ -478,13 +418,9 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
       buildVerifyTools({ store: deps.memoryStore, recall: deps.recall!, report }),
     );
     const repeatedError = failure === "error" && lastErrorLeft !== undefined;
-    // What was validly reported is kept however the session ended: the
-    // changes with every lens judged are marked verified with their findings
-    // (only for rows this transaction really changed: another run may have
-    // got there first); the rest stay unverified. An offer that never got a
-    // fair run (night-wide trouble, or the second error in a row, with the
-    // one before it) is not counted against the rows. All of it only while
-    // this run still holds its row (checked first, in the same transaction).
+    // Kept however the session ended, only for rows this transaction really
+    // changed and only while the run still holds its row. An offer without a
+    // fair run is not counted against the rows.
     try {
       const conn = db();
       const saved = conn.transaction(() => {
@@ -639,11 +575,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
 }
 
 
-/**
- * Write a run's outcome, only over its own `running` row (another check may
- * have taken it over meanwhile: then nothing is written, and that is done);
- * when the write fails, hand it back to retry.
- */
+/** Only over its own `running` row (taken over: nothing written); a failed write is handed back to retry. */
 function finishRun(db: () => TomoDb, runId: number, endedAt: number, outcome: MemoryVerifyResult["outcome"], reason: string | undefined, counts: { checked: number; found: number; rechecked: number }): Pick<MemoryVerifyResult, "retryFinish"> {
   const finish = (): boolean => {
     try {
@@ -680,13 +612,7 @@ export interface MemoryVerifySchedulerDeps {
   run: (signal: AbortSignal) => Promise<Pick<MemoryVerifyResult, "retryFinish"> | void>;
   /** Record stale runs interrupted and retire ineligible rows (tidyVerifyRows), each tick before the due check. */
   tidy?: () => void;
-  /**
-   * memory/close.ts notifyUrgentFindings: queue the owner's note for urgent
-   * findings no note covers yet. Each tick that is not mid-run,
-   * whether or not a check is due, and after each run; it reads state, so
-   * whatever a stop interrupted is picked up next time. Does nothing in
-   * shadow (it asks memory.verify.act itself).
-   */
+  /** Each tick not mid-run and after each run; reads state, so an interrupted note is picked up next time. A no-op in shadow. */
   notify?: () => void;
   /** How long stop() waits for an aborted run to save what it has (default VERIFY_SETTLE_MS). */
   settleMs?: number;
@@ -715,11 +641,7 @@ export class MemoryVerifyScheduler {
     this.timer = setInterval(tick, this.deps.intervalMs ?? 60 * 60 * 1000);
   }
 
-  /**
-   * Stop ticking and abort a running check, then wait (at most settleMs) for
-   * it to settle: the verdicts already reported are saved and the run is
-   * recorded interrupted before the daemon exits.
-   */
+  /** Waits at most settleMs for the run to save its verdicts and record itself interrupted. */
   async stop(): Promise<void> {
     if (this.initial) clearTimeout(this.initial);
     if (this.timer) clearInterval(this.timer);

@@ -245,7 +245,7 @@ it("a foreground agent moved to the background keeps its turn", async () => {
   scripts = { main: [agentCall("theirs", { run_in_background: false })], theirs: [async () => { here.open(); await over.step(); }, ...tries()] };
   const turn = s.turn(GROUP, "script=main go");
   await here.step();
-  await (s.q as unknown as { backgroundTasks(): Promise<unknown> }).backgroundTasks();
+  await s.q.backgroundTasks();
   await turn;
   over.open();
   await finished("theirs");

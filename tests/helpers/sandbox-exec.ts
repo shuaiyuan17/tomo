@@ -4,7 +4,7 @@
  * CI runs on Linux, which has neither `/usr/bin/sandbox-exec` nor `/bin/zsh`.
  * `sandboxedBashCommand` checks both with `existsSync` before anything else, so
  * on Linux every "returns null when …" test, and every guard assertion about the
- * profile text, used to stop at that first check and pass whatever the branch it
+ * profile text, would stop at that first check and pass whatever the branch it
  * named did. Two separate things are therefore needed:
  *
  *  - `sandboxRuns`: is the sandbox REALLY here (macOS with both binaries)? Only

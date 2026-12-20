@@ -18,8 +18,8 @@ export const OUTER_TMPDIR_ENV = "TOMO_TEST_OUTER_TMPDIR";
  * inherit `TMPDIR`).
  *
  * Each test removes its own dirs, but one that fails half way, or whose code
- * writes once more after the cleanup, leaves some behind: 58 per full run,
- * 53,000 entries and 4.7 GB on one machine before anybody looked.
+ * writes once more after the cleanup, leaves some behind: dozens per full run,
+ * which add up to gigabytes.
  *
  * Only this run's dir is removed, never a sweep over `tomo-*`: other runs, and
  * a live daemon, use the same temp dir. What this cannot catch is a test that

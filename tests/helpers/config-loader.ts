@@ -68,7 +68,7 @@ export function configLoader(prefix = "tomo-config-"): ConfigLoader {
       for (const [name, value] of Object.entries(process.env)) {
         if (name === "HOME" || value === undefined || KEPT_FROM_VITEST_CONFIG.includes(name)) continue;
         const read = /^(TOMO_|IMESSAGE_|IMSG_)/.test(name) || UNPREFIXED_CONFIG_ENV.includes(name);
-        if (read || value.trim() === "") vi.stubEnv(name, undefined as unknown as string);
+        if (read || value.trim() === "") vi.stubEnv(name, undefined);
       }
       for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
       return import("../../src/config.js");

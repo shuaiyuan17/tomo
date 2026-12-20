@@ -9,7 +9,7 @@ import type { ManagedApi, ManagedEvent, ManagedSendEvent, ManagedSession, Manage
 export interface FakeSession {
   id: string;
   status: "idle" | "running" | "rescheduling" | "terminated";
-  events: ManagedEvent[];
+  events: FakeEvent[];
   budgetCents: number | null;
   spentCents: number;
   metadata: Record<string, string>;
@@ -18,8 +18,11 @@ export interface FakeSession {
 }
 
 
+/** An event as the fake records it: every one gets an id (the API's own start event has none). */
+export type FakeEvent = ManagedEvent & { id: string };
+
 /** What the scripted agent does when the client sends an event. */
-export type AgentScript = (api: FakeManagedApi, session: FakeSession, sent: ManagedEvent) => void | Promise<void>;
+export type AgentScript = (api: FakeManagedApi, session: FakeSession, sent: FakeEvent) => void | Promise<void>;
 
 class Queue implements ManagedStream {
   private items: Array<ManagedEvent | null> = [];
@@ -88,7 +91,7 @@ export class FakeManagedApi implements ManagedApi {
   }
 
   /** The agent side: record an event in the history and deliver it to open streams. */
-  emit(sessionId: string, ev: Record<string, unknown>): ManagedEvent {
+  emit(sessionId: string, ev: Record<string, unknown>): FakeEvent {
     const s = this.sessions.get(sessionId)!;
     // Starting to run takes up what is queued: those messages come back processed first.
     if (ev.type === "session.status_running") {
@@ -96,7 +99,7 @@ export class FakeManagedApi implements ManagedApi {
         this.emit(sessionId, { ...queued, processed_at: new Date().toISOString() });
       }
     }
-    const full = { id: this.nextId(), processed_at: new Date().toISOString(), ...ev } as unknown as ManagedEvent;
+    const full = { id: this.nextId(), processed_at: new Date().toISOString(), ...ev } as unknown as FakeEvent;
     if (full.type === "session.status_idle") s.status = "idle";
     if (full.type === "session.status_running") s.status = "running";
     if (full.type === "session.status_terminated") s.status = "terminated";
@@ -106,16 +109,16 @@ export class FakeManagedApi implements ManagedApi {
   }
 
   /** The history holds one entry per id, in processed_at order: a re-emitted event (a processed echo) moves to its new place. */
-  private store(s: FakeSession, ev: ManagedEvent): void {
+  private store(s: FakeSession, ev: FakeEvent): void {
     const at = s.events.findIndex((e) => e.id === ev.id);
     if (at >= 0) s.events.splice(at, 1);
     s.events.push(ev);
   }
 
   /** Emit, but only into the history (as if it happened while no stream was open). */
-  record(sessionId: string, ev: Record<string, unknown>): ManagedEvent {
+  record(sessionId: string, ev: Record<string, unknown>): FakeEvent {
     const s = this.sessions.get(sessionId)!;
-    const full = { id: this.nextId(), processed_at: new Date().toISOString(), ...ev } as unknown as ManagedEvent;
+    const full = { id: this.nextId(), processed_at: new Date().toISOString(), ...ev } as unknown as FakeEvent;
     if (full.type === "session.status_idle") s.status = "idle";
     if (full.type === "session.status_running") s.status = "running";
     this.store(s, full);
@@ -131,8 +134,6 @@ export class FakeManagedApi implements ManagedApi {
   openStreamCount(sessionId: string): number {
     return [...(this.streams.get(sessionId) ?? [])].filter((q) => !q.closed).length;
   }
-
-  // ManagedApi -----------------------------------------------------------
 
   async createAgent(params: unknown) {
     this.calls.push("createAgent");
@@ -208,7 +209,7 @@ export class FakeManagedApi implements ManagedApi {
     if (gate && events.some((e) => e.type === gate.type)) { this.sendGate = undefined; await gate.until; }
     const s = this.sessions.get(sessionId);
     if (!s || s.deleted) throw Object.assign(new Error("not found"), { status: 404 });
-    const data: ManagedEvent[] = [];
+    const data: FakeEvent[] = [];
     for (const event of events) {
       this.calls.push(`send:${event.type}`);
       this.sent.push({ sessionId, event });
@@ -264,7 +265,7 @@ export class FakeManagedApi implements ManagedApi {
 }
 
 /** Send a user message's processed echo, then run a turn: running → agent text → idle end_turn. */
-export function replyTurn(api: FakeManagedApi, sessionId: string, sent: ManagedEvent, text: string): void {
+export function replyTurn(api: FakeManagedApi, sessionId: string, sent: FakeEvent, text: string): void {
   api.emit(sessionId, { type: "user.message", id: sent.id, content: (sent as { content?: unknown }).content, processed_at: new Date().toISOString() });
   api.emit(sessionId, { type: "session.status_running" });
   api.emit(sessionId, { type: "agent.message", content: [{ type: "text", text }] });

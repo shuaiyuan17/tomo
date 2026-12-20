@@ -193,7 +193,7 @@ function seedWorkspace(store: SessionStore): string {
   todo(0.5, { title: "Pick December's book", next: "Post the poll with the three finalists", waiting_on: "me", review_in: "2d", session: "telegram:-2" });
   todo(2, { title: "Upstream fix for the calendar sync bug", next: "Watch the issue; upgrade once a release ships", waiting_on: "external", review_in: "14d", ref: "example/calendar-sync#1203" });
 
-  // Cron lives in Tomo's database (cron_jobs) since #670.
+  // The jobs live in Tomo's database (cron_jobs), so the store opens its path.
   const cronPath = mockConfig.dbPath;
   const cron = new CronStore(cronPath);
   cron.add({ name: "Morning brief", schedule: { kind: "cron", expr: "30 8 * * *" }, message: "Send the morning brief", sessionKey: "dm:owner" });

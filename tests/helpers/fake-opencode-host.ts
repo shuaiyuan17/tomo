@@ -276,7 +276,7 @@ export const FAKE_LOCATION = "/tomo/fake-location";
  * definition does.
  */
 export async function runPluginSetup(plugin: TomoPlugin, options: { failOn?: string; directory?: string } = {}): Promise<PluginHarness> {
-  const callbacks = new Map<string, (event: any) => unknown>();
+  const callbacks = new Map<string, (event: unknown) => unknown>();
   const harness: PluginHarness = {
     order: [],
     namespaces: [],
@@ -295,7 +295,7 @@ export async function runPluginSetup(plugin: TomoPlugin, options: { failOn?: str
       return event;
     },
   };
-  const hook = (domain: string) => async (name: string, callback: (event: any) => unknown) => {
+  const hook = (domain: string) => async (name: string, callback: (event: unknown) => unknown) => {
     const key = `${domain} ${name}`;
     if (!DECLARED_HOOKS[domain]?.includes(name)) throw new Error(`${key} is not a hook of @opencode/plugin 2.5.1`);
     if (options.failOn === key) throw new Error(`registering ${key} failed`);

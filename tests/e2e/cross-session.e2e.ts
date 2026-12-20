@@ -147,7 +147,7 @@ function run(options: Record<string, unknown>): Session & { q: Query } {
 /** A Tomo session, named so the other can address it. `withoutRefuse` drops the setting under test (the control case). */
 function tomoSession(name: string, { withoutRefuse = false, resume, fromBefore }: { withoutRefuse?: boolean; resume?: string; fromBefore?: (agentId: string) => boolean } = {}) {
   const internal = createSdkMcpServer({ name: "tomo-internal", version: "0.0.1", tools: [] });
-  const options = sdkOptions(internal, resume, "claude-sonnet-4-6", { sessionKey: "dm:owner", ...(fromBefore ? { subagentFromBefore: fromBefore } : {}) }) as unknown as Record<string, unknown>;
+  const options = sdkOptions(internal, resume, "claude-sonnet-4-6", { sessionKey: "dm:owner", ...(fromBefore ? { subagentFromBefore: fromBefore } : {}) });
   const settings = { ...(options.settings as Record<string, unknown>) };
   if (withoutRefuse) delete settings.crossSessionInbound;
   return run({ ...options, settings, extraArgs: { ...(options.extraArgs as Record<string, unknown> | undefined), name } });

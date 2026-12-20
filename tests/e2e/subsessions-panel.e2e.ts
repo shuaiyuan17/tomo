@@ -9,7 +9,7 @@ vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/ag
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetConfig } from "../helpers/agent-harness.js";
+import { Agent, MockChannel, agentInternals, installAgentTestHooks, mockConfig, mockSdk, resetConfig } from "../helpers/agent-harness.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { PullRequestClient } from "../../src/agent/subsessions/pull-request-client.js";
@@ -296,7 +296,7 @@ it("keeps the rail's content centred, gap for gap, and both input bars' placehol
     await chat.getByTestId("subsession-scroll").evaluate((el) => { el.scrollTop = 0; });
     await browserExpect.poll(() => chat.getByTestId("subsession-scroll").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     // A scrollbar that takes room (Linux, Windows) sits in the rail's padding, not in the content.
-    const bar = await chat.getByTestId("subsession-scroll").evaluate((el) => ({ width: el.offsetWidth - el.clientWidth, margin: getComputedStyle(el).marginRight }));
+    const bar = await chat.getByTestId("subsession-scroll").evaluate((el: HTMLElement) => ({ width: el.offsetWidth - el.clientWidth, margin: getComputedStyle(el).marginRight }));
     if (bar.width > 0) expect(bar.margin).toBe(`-${bar.width}px`);
     for (const sel of ['[data-subsession="s1"] [aria-label="Brief"]', "[data-testid=subsession-progress]", '[data-subsession="s1"] [data-from="task"]', '[data-subsession="s1"] form'])
       await centred(sel);
@@ -335,7 +335,7 @@ it("a task that asks the owner something leads the rail with what it asks, and t
   await browserExpect(badge).toHaveAttribute("data-badge", "running");
   await browserExpect(badge).toHaveText("2");
   // How many numbers the badge holds at once, from here on: two while one rolls out and the next in.
-  await badge.evaluate((el) => { const w = window as unknown as { digits: number[] }; w.digits = []; new MutationObserver(() => w.digits.push(el.querySelectorAll("[data-slot=rolling-count] > span").length)).observe(el, { childList: true, subtree: true }); });
+  await badge.evaluate((el) => { const w = window as typeof window & { digits: number[] }; w.digits = []; new MutationObserver(() => w.digits.push(el.querySelectorAll("[data-slot=rolling-count] > span").length)).observe(el, { childList: true, subtree: true }); });
   await button.click();
   await browserExpect(rail().getByTestId("subsessions-asking")).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsessions").locator("[data-subsession-row]")).toHaveCount(2);
@@ -350,7 +350,7 @@ it("a task that asks the owner something leads the rail with what it asks, and t
   await browserExpect(badge).toHaveAttribute("data-badge", "asking");
   await browserExpect(badge).toHaveText("1");
   await page.waitForTimeout(400);
-  expect(Math.max(...await page.evaluate(() => (window as unknown as { digits: number[] }).digits))).toBe(1);
+  expect(Math.max(...await page.evaluate(() => (window as typeof window & { digits: number[] }).digits))).toBe(1);
   // s2 asks a question and waits.
   // As task_ask leaves it: the wait's reason names the question in the harness's words, the question itself is kept beside it.
   const question = "Decode thumbnails in the background (2 dropped frames, first paint 80 ms later), or prefetch only?";
@@ -459,7 +459,7 @@ it("shows the pull requests a task opened: a chip opens the request only, and th
   await page.context().route("https://github.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<title>request</title>" }));
   expect(agent.subsessions!.spawn("dm:owner", { title: "Open some pull requests", brief: "x" }).ok).toBe(true);
   for (const n of [1, 2, 3, 4]) {
-    (agent as unknown as { handleToolResult: (...args: unknown[]) => void }).handleToolResult("task:s1", "Bash", `https://github.com/acme/app/pull/${n}\n`, false, undefined, { command: "gh pr create --fill", startedAt: Date.now() });
+    agentInternals(agent).handleToolResult("task:s1", "Bash", `https://github.com/acme/app/pull/${n}\n`, false, undefined, { command: "gh pr create --fill", startedAt: Date.now() });
   }
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const row = rail().locator('[data-subsession-row="s1"]');

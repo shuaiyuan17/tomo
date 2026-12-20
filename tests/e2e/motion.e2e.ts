@@ -61,7 +61,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
-async function open(hash = "", options: BrowserContextOptions = {}, prepare?: (page: Page) => Promise<void>): Promise<Page> {
+async function open(hash = "", options: BrowserContextOptions = {}, prepare?: (page: Page) => Promise<unknown>): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, ...options });
   // The screen window is offered only where the daemon can capture (macOS); offer it on every
   // platform, by path: the first bootstrap carries the entry token in its query. Its stream is
@@ -154,7 +154,7 @@ async function watch(page: Page, selector: string, act: (step: (count?: number) 
 }
 /** Runs in the page. */
 function sampleOf({ selector, pick }: { selector: string; pick: "last" | "first" }): Sample {
-  const w = window as unknown as { ids$?: WeakMap<Element, number>; n$?: number };
+  const w = window as typeof window & { ids$?: WeakMap<Element, number>; n$?: number };
   const ids = w.ids$ ??= new WeakMap(); w.n$ ??= 0;
   const all = document.querySelectorAll<HTMLElement>(selector), el = pick === "last" ? all[all.length - 1] : all[0];
   const t = performance.now();
@@ -591,7 +591,7 @@ async function themeFrames(page: Page, dark: boolean, act: () => Promise<void>, 
   const release = fades ? await holdAnimations(page) : undefined;
   await page.evaluate((selector) => {
     const state = { out: [] as ThemeFrame[], stop: false };
-    (window as unknown as { theme$: typeof state }).theme$ = state;
+    (window as typeof window & { theme$: typeof state }).theme$ = state;
     const tick = () => {
       const el = document.querySelector(selector)!;
       state.out.push({
@@ -606,13 +606,13 @@ async function themeFrames(page: Page, dark: boolean, act: () => Promise<void>, 
   }, pill);
   await act();
   if (release) {
-    await browserExpect.poll(() => page.evaluate(() => (window as unknown as { theme$: { out: ThemeFrame[] } }).theme$.out.some((f) => f.fades.length > 0)), { timeout: 10_000 }).toBe(true);
+    await browserExpect.poll(() => page.evaluate(() => (window as typeof window & { theme$: { out: ThemeFrame[] } }).theme$.out.some((f) => f.fades.length > 0)), { timeout: 10_000 }).toBe(true);
     await release();
   }
-  const last = () => page.evaluate(() => (window as unknown as { theme$: { out: ThemeFrame[] } }).theme$.out.at(-1));
+  const last = () => page.evaluate(() => (window as typeof window & { theme$: { out: ThemeFrame[] } }).theme$.out.at(-1));
   await browserExpect.poll(async () => { const frame = await last(); return !!frame && frame.dark === dark && frame.switching === null && !frame.fades.length && !frame.pillTransitions; }, { timeout: 10_000 }).toBe(true);
   await page.waitForTimeout(100);
-  return page.evaluate(() => { const state = (window as unknown as { theme$: { out: ThemeFrame[]; stop: boolean } }).theme$; state.stop = true; return state.out; });
+  return page.evaluate(() => { const state = (window as typeof window & { theme$: { out: ThemeFrame[]; stop: boolean } }).theme$; state.stop = true; return state.out; });
 }
 const themeFmt = (frames: ThemeFrame[]) => frames.map((f) => `${f.dark ? "D" : "L"}${f.switching === null ? "" : `[${f.switching}]`}:${f.pill}${f.pillTransitions ? "!t" : ""}${f.fades.length ? `~${f.fades.length}` : ""}`).join(" ");
 

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { chromium, devices, expect as browserExpect, type Browser, type Page } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
+import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { expectSlide, slideFrames } from "../helpers/motion-frames.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -67,13 +68,13 @@ async function serveHome(page: Page, home: WebHome): Promise<Served> {
 async function open(options: Parameters<Browser["newPage"]>[0], home: WebHome): Promise<{ page: Page; served: Served; violations: () => Promise<string[]> }> {
   const page = await browser.newPage(options);
   await page.addInitScript(() => {
-    (window as unknown as { cspViolations: string[] }).cspViolations = [];
-    document.addEventListener("securitypolicyviolation", (event) => (window as unknown as { cspViolations: string[] }).cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`));
+    (window as typeof window & { cspViolations: string[] }).cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (event) => (window as typeof window & { cspViolations: string[] }).cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`));
   });
   const served = await serveHome(page, home);
   await page.goto(`${url}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toBeEnabled();
-  return { page, served, violations: () => page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations) };
+  return { page, served, violations: () => page.evaluate(() => (window as typeof window & { cspViolations: string[] }).cspViolations) };
 }
 const homeOf = (over: Partial<WebHome> = {}): WebHome => ({ scene: STARTER_SCENE, revision: "r1", starter: true, status: status(), ...over });
 const caption = (page: Page) => page.getByTestId("home-caption");
@@ -187,7 +188,7 @@ it("the room sits on the theme: a warm dusk fading into the paper in the light t
 }, ROOM_TEST_TIMEOUT_MS);
 
 it("on a phone: the room fills the width under the header, and its view is the owner's to move", async () => {
-  const { page, violations } = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined }, homeOf());
+  const { page, violations } = await open(IPHONE_14, homeOf());
   await page.getByRole("button", { name: /^Menu/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Home" }).click();
   await drawn(page);
@@ -262,7 +263,7 @@ it("re-reads /home at least once a minute while the page shows in a visible tab"
 }, ROOM_TEST_TIMEOUT_MS);
 
 it("back from another app on a phone: the scrim is gone, nothing stays inert, and the status is read again", async () => {
-  const { page, served } = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined }, homeOf());
+  const { page, served } = await open(IPHONE_14, homeOf());
   let reads = 0;
   page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/v1/home") reads++; });
   await page.getByRole("button", { name: /^Menu/ }).click();
@@ -326,7 +327,7 @@ it("the owner looks round the room: orbit all the way, zoom and pan within limit
     return settled(page);
   };
 
-  // Orbit: far past the old ±40° limit, round to the other side of the room.
+  // Orbit: far past ±40°, round to the other side of the room.
   const turned = await drag(-300, 0);
   const swing = Math.abs(((turned.azimuth - start.azimuth + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
   expect(swing).toBeGreaterThan(1.2);
@@ -428,7 +429,7 @@ it("the conversation opens beside the room: same stream as the Conversation page
   await browserExpect(sheet.getByText("Seen from the room.", { exact: true })).toBeVisible();
   await browserExpect(narrow.page.locator("#home")).toHaveAttribute("inert", "");
   await narrow.page.evaluate(() => {
-    const seen = window as unknown as { composerFocused?: boolean };
+    const seen = window as typeof window & { composerFocused?: boolean };
     seen.composerFocused = false;
     document.addEventListener("focusin", (event) => { if ((event.target as Element).matches("#conversation textarea")) seen.composerFocused = true; });
   });
@@ -437,7 +438,7 @@ it("the conversation opens beside the room: same stream as the Conversation page
   await browserExpect(narrow.page.locator("#home")).not.toHaveAttribute("inert", "");
   // Focus went back to the button and stayed there: never into the closing sheet's composer (a phone's keyboard would come up).
   await browserExpect(narrow.page.getByRole("button", { name: /^Conversation beside the room/ })).toBeFocused();
-  expect(await narrow.page.evaluate(() => (window as unknown as { composerFocused?: boolean }).composerFocused)).toBe(false);
+  expect(await narrow.page.evaluate(() => (window as typeof window & { composerFocused?: boolean }).composerFocused)).toBe(false);
   await narrow.page.getByRole("button", { name: /^Conversation beside the room/ }).click();
   await browserExpect(sheet).toBeVisible();
   // While it fades out the scrim lets clicks through to the room.
@@ -476,7 +477,7 @@ it("below 1440px the room is never squeezed between both side columns: the one o
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });
     await browserExpect(tasks).toHaveAttribute("aria-pressed", "true");
     // The conversation again: the rail waits, still open (mounted, so an unsent draft in it survives), and is back once the conversation closes.
-    // It slides out as the conversation slides in (not gone at once, which made the room jump wider first).
+    // It slides out as the conversation slides in (gone at once, it would make the room jump wider first).
     await browserExpect.poll(() => page.locator("#tasks-rail").evaluate((el) => getComputedStyle(el).marginRight)).toBe("0px");
     const railFull = (await page.locator("#tasks-rail").boundingBox())!.width;
     const swap = await slideFrames(page, '[data-testid="home-room"]', "#tasks-rail", () => chat.click());
@@ -485,11 +486,11 @@ it("below 1440px the room is never squeezed between both side columns: the one o
     await browserExpect(page.locator("#tasks-rail")).toBeAttached();
     if (width === 1280) {
       // Narrowed into the overlay layout after the close transition's time, the rail (and what is typed in it) is the same one, never remounted.
-      await page.locator("#tasks-rail").evaluate((el) => { (el as unknown as { kept: boolean }).kept = true; });
+      await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement & { kept: boolean }).kept = true; });
       await page.waitForTimeout(400);
       await page.setViewportSize({ width: 900, height: 760 });
       await page.waitForTimeout(100);
-      expect(await page.locator("#tasks-rail").evaluate((el) => (el as unknown as { kept?: boolean }).kept)).toBe(true);
+      expect(await page.locator("#tasks-rail").evaluate((el) => (el as HTMLElement & { kept?: boolean }).kept)).toBe(true);
       // Now a dialog over the room, it takes focus in (once it is back on screen, a render after it was hidden).
       await browserExpect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#tasks-rail"))).toBe(true);
       await page.setViewportSize({ width, height: 760 });
@@ -519,7 +520,7 @@ it("the conversation and the room trade places on wide screens, remembered; neve
   await page.evaluate(() => { localStorage.setItem("tomo-home-chat-open", "1"); window.location.hash = "home"; });
   await page.reload();
   await drawn(page);
-  // Null until both columns are on the page: right after a reload the room view may not have rendered yet (#1082).
+  // Null until both columns are on the page: right after a reload the room view may not have rendered yet.
   const columns = () => page.evaluate(() => {
     const home = document.querySelector<HTMLElement>("#home"), main = document.querySelector("main#conversation");
     if (!home || !main) return null;
@@ -547,7 +548,7 @@ it("the conversation and the room trade places on wide screens, remembered; neve
   // an offset, or the transform written while it plays), so a slow runner cannot miss it: no counting of frames.
   await page.evaluate(() => {
     const seen = new Set<string>();
-    (window as unknown as { glides: Set<string> }).glides = seen;
+    (window as typeof window & { glides: Set<string> }).glides = seen;
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (this: Element, keyframes, options) {
       if (this.id && /translateX\((?!0px)/.test(JSON.stringify(keyframes))) seen.add(this.id);
@@ -559,7 +560,7 @@ it("the conversation and the room trade places on wide screens, remembered; neve
     }
   });
   await swap.click();
-  await browserExpect.poll(() => page.evaluate(() => [...(window as unknown as { glides: Set<string> }).glides].sort())).toEqual(["conversation", "home"]);
+  await browserExpect.poll(() => page.evaluate(() => [...(window as typeof window & { glides: Set<string> }).glides].sort())).toEqual(["conversation", "home"]);
   await browserExpect(swap).toHaveAttribute("aria-pressed", "true");
   await browserExpect.poll(() => page.evaluate(() => ["home", "conversation"].map((id) => document.getElementById(id)!.getAnimations().length + getComputedStyle(document.getElementById(id)!).transform))).toEqual(["0none", "0none"]);
   await browserExpect(panel.getByText("Line 40 of a long answer.", { exact: true })).toBeInViewport();
@@ -628,8 +629,8 @@ it("the embedded page draws the same room from messages alone, with no request a
     document.addEventListener("securitypolicyviolation", (event) => violations.push(`${event.violatedDirective} ${event.blockedURI}`));
   });
   await page.goto("http://room.test/");
-  const said = () => page.evaluate(() => (window as unknown as { said: Array<{ type: string; name?: string }> }).said);
-  const send = (message: object) => page.evaluate((value) => (window as unknown as { tomoHome: { receive(m: unknown): void } }).tomoHome.receive(value), message);
+  const said = () => page.evaluate(() => (window as typeof window & { said: Array<{ type: string; name?: string }> }).said);
+  const send = (message: object) => page.evaluate((value) => (window as typeof window & { tomoHome: { receive(m: unknown): void } }).tomoHome.receive(value), message);
   await browserExpect.poll(async () => (await said()).map((m) => m.type)).toEqual(["ready"]);
   const display = { v: 1, type: "display", theme: "dark", locale: "en", paused: false, reducedMotion: true, maxFps: null, stats: false, insets: { top: 50, right: 0, bottom: 80, left: 0 } };
   await send(display);
@@ -655,6 +656,6 @@ it("the embedded page draws the same room from messages alone, with no request a
   };
   await browserExpect.poll(red, { timeout: 10_000 }).toBeGreaterThan(2_000);
   expect(await page.locator("#room").boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 700 });
-  expect(await page.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
+  expect(await page.evaluate(() => (window as typeof window & { violations: string[] }).violations)).toEqual([]);
   expect(requests).toHaveLength(1);
 }, ROOM_TEST_TIMEOUT_MS);

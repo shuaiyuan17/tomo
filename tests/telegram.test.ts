@@ -1176,7 +1176,8 @@ describe("the Telegram command menu", () => {
 
     await channel.start();
 
-    expect(calls.map(([, other]) => other?.language_code)).toEqual([undefined, "zh"]);
+    // Set in the background: start() does not wait for the menu.
+    await vi.waitFor(() => expect(calls.map(([, other]) => other?.language_code)).toEqual([undefined, "zh"]));
     const [[english], [chinese]] = calls;
     expect(chinese.map((c) => c.command)).toEqual(english.map((c) => c.command));
     expect(english.find((c) => c.command === "new")?.description).toBe("Start a new conversation");

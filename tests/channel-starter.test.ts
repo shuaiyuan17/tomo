@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 const { startChannels, NoChannelStartedError } = await import("../src/agent/channel-starter.js");
+const { ChannelStartRetrying } = await import("../src/channels/types.js");
 type Channel = import("../src/channels/types.js").Channel;
 type ChannelHealth = import("../src/startup-report.js").ChannelHealth;
 
@@ -68,5 +69,37 @@ describe("startChannels: unexpected failures", () => {
     expect(broken.closed).toBe(1);
     finishSlow();
     await done;
+  });
+});
+
+describe("startChannels: a channel that retries by itself", () => {
+  const retrying = () => {
+    let recover!: () => void;
+    const recovered = new Promise<void>((r) => { recover = r; });
+    return { error: new ChannelStartRetrying("couldn't reach Telegram", recovered), recover: () => recover() };
+  };
+
+  it("keeps it, reports it down, and reports it up when it recovers; the others run meanwhile", async () => {
+    const r = retrying();
+    const telegram = channel("telegram", async () => { throw r.error; });
+    const imessage = channel("imessage", async () => {});
+    const health: Record<string, ChannelHealth> = {};
+    const up = await startChannels(asChannels(telegram, imessage), {
+      explain: (_n, err) => ({ reason: (err as Error).message }), onHealth: (n, h) => { health[n] = h; },
+    });
+    expect(up.map((c) => c.name)).toEqual(["telegram", "imessage"]);
+    expect(health.telegram).toMatchObject({ state: "down", problem: { reason: "couldn't reach Telegram" } });
+    expect(health.imessage).toMatchObject({ state: "up" });
+    expect(telegram.closed).toBe(0);
+    expect(telegram.tornDown).toBe(0);
+
+    r.recover();
+    await vi.waitFor(() => expect(health.telegram).toMatchObject({ state: "up" }));
+  });
+
+  it("does not fail the start when it is the only channel", async () => {
+    const r = retrying();
+    const up = await startChannels(asChannels(channel("telegram", async () => { throw r.error; })), { explain: () => ({ reason: "unreachable" }) });
+    expect(up.map((c) => c.name)).toEqual(["telegram"]);
   });
 });

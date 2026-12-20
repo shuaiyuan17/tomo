@@ -7,6 +7,12 @@ export const DEFAULT_RPC_TIMEOUT_MS = 30_000;
 // Cap on in-flight RPC requests. Past this the pending map is treated as a
 // symptom of a stuck child; new requests fail fast instead of piling up.
 const MAX_PENDING_REQUESTS = 256;
+/**
+ * Requests in a row that timed out with not one line from the child between
+ * them: the child is hung (alive, reading, never answering), and nothing it
+ * holds would ever be answered. Killed so its owner starts a new one.
+ */
+const HUNG_AFTER_SILENT_TIMEOUTS = 3;
 
 /**
  * The imsg child answered the RPC with an error. Definite by construction: the
@@ -83,6 +89,8 @@ export class ImsgRpcConnection {
   /** Requests written and not yet settled (a lane restart waits for them). */
   private readonly inFlight = new Set<Promise<unknown>>();
   private down = false;
+  /** Timeouts since the child last wrote a line (see HUNG_AFTER_SILENT_TIMEOUTS). */
+  private silentTimeouts = 0;
   readonly spawnedAt = Date.now();
 
   constructor(
@@ -184,6 +192,12 @@ export class ImsgRpcConnection {
         // every future write would queue behind it forever.
         this.writeWaiters.get(id)?.();
         reject(new Error(`imsg rpc ${method} timed out after ${timeoutMs}ms`));
+        // The requests it timed out on are never sent again: each may have gone out.
+        if (++this.silentTimeouts >= HUNG_AFTER_SILENT_TIMEOUTS && !this.down) {
+          log.warn({ timeouts: this.silentTimeouts }, "imsg rpc child answers nothing; restarting it");
+          child.kill();
+          this.goDown(`unresponsive (${this.silentTimeouts} requests in a row timed out)`, false);
+        }
       }, timeoutMs);
       timer.unref?.();
       this.pending.set(id, { resolve, reject, timer, method });
@@ -300,6 +314,7 @@ export class ImsgRpcConnection {
       const line = this.stdoutBuffer.slice(0, newline).trim();
       this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
       if (!line) continue;
+      this.silentTimeouts = 0;
       let payload: Record<string, unknown>;
       try {
         payload = JSON.parse(line) as Record<string, unknown>;

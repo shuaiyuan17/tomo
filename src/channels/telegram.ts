@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { LanguageCode, MessageReactionUpdated, ReactionType, ReactionTypeEmoji } from "grammy/types";
 import type { AdmissionPredicate, Channel, IncomingMessage, OutgoingMessage, MessageHandler, CommandHandler, ImageAttachment, DocumentAttachment, MessageReaction, RecentChatMessage, SendResult, SendVoiceOptions } from "./types.js";
-import { AttachmentUnreadableError, PartialSendError, VoiceNotWantedError, markDefiniteFailure, markNothingSent, markPartsSent } from "./types.js";
+import type { OwnerNotify } from "./types.js";
+import { AttachmentUnreadableError, ChannelStartRetrying, PartialSendError, VoiceNotWantedError, markDefiniteFailure, markNothingSent, markPartsSent } from "./types.js";
 import { RecentMessageRing } from "./recent-messages.js";
 import { formatImageMarker } from "./imageStore.js";
 import { formatDocumentMarker, isSupportedDocumentMime } from "./documentStore.js";
@@ -57,6 +58,25 @@ export const POLLING_RESTART_MIN_MS = 3000;
 export const POLLING_RESTART_MAX_MS = 5 * 60 * 1000;
 /** A polling run that stayed up at least this long counts as healthy. */
 export const POLLING_HEALTHY_RUN_MS = 60 * 1000;
+/**
+ * How long one attempt to load the bot's identity (getMe) may take. grammY
+ * retries a network error, a 5xx or a 429 there without end, so without this
+ * bound a start with the network down would never finish.
+ */
+export const TELEGRAM_IDENTITY_TIMEOUT_MS = 30_000;
+/**
+ * Per Bot API call (grammY's default is 500 s). Above the 30 s getUpdates
+ * long poll, with room for a 50 MB upload on a slow uplink.
+ */
+export const TELEGRAM_CLIENT_TIMEOUT_S = 120;
+
+/** getMe did not answer within {@link TELEGRAM_IDENTITY_TIMEOUT_MS}. */
+class TelegramUnreachableError extends Error {
+  constructor() {
+    super(`Telegram did not answer within ${TELEGRAM_IDENTITY_TIMEOUT_MS / 1000} s`);
+    this.name = "TelegramUnreachableError";
+  }
+}
 
 /**
  * Restart delay after a polling run exits. A healthy run (it stayed up past
@@ -169,6 +189,11 @@ export class TelegramChannel implements Channel {
   private readonly voiceAbort = new AbortController();
   private pollingRestartDelayMs = POLLING_RESTART_MIN_MS;
   private pollingRestartTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Resolves the `recovered` of a start() that could not reach Telegram. */
+  private whenReachable: (() => void) | undefined;
+  private ownerNotify: OwnerNotify | undefined;
+  /** The owner has been told Telegram is unreachable (or is being told). */
+  private unreachableTold = false;
   // Per-chat window of message ids and text, filled from inbound dispatch and
   // our own sends (Telegram echoes no bot messages back, so the send paths
   // record them). Backs substring-targeted reactions, threaded replies, and
@@ -190,7 +215,7 @@ export class TelegramChannel implements Channel {
   private readonly chatTails = new Map<string, Promise<void>>();
 
   constructor(token: string, options: TelegramChannelOptions = {}) {
-    this.bot = new Bot(token);
+    this.bot = new Bot(token, { client: { timeoutSeconds: TELEGRAM_CLIENT_TIMEOUT_S } });
     this.imageStoreBaseDir = options.imageStoreBaseDir;
     this.fileStoreBaseDir = options.fileStoreBaseDir;
     this.storagePolicy = options.storagePolicy;
@@ -1053,42 +1078,110 @@ export class TelegramChannel implements Channel {
     this.recent.forget(chatId, messageId);
   }
 
+  reachable(): boolean {
+    return this.bot.isInited();
+  }
+
+  onOwnerNotice(notify: OwnerNotify): void {
+    this.ownerNotify = notify;
+  }
+
+  /**
+   * A token Telegram refuses, or anything unexpected, rejects as it is. When
+   * Telegram does not answer (network down, Telegram busy), it rejects with
+   * {@link ChannelStartRetrying} and keeps trying on the polling backoff.
+   */
   async start(): Promise<void> {
     log.info("Telegram bot starting");
-    await this.bot.init();
+    if (await this.loadIdentity()) {
+      this.startPolling();
+      return;
+    }
+    const recovered = new Promise<void>((resolve) => { this.whenReachable = resolve; });
+    this.restartPollingLater(Date.now(), new TelegramUnreachableError());
+    throw new ChannelStartRetrying("Tomo couldn't reach Telegram, and keeps trying in the background.", recovered);
+  }
+
+  /** True once loaded; false when Telegram did not answer in time. Throws what grammY does not retry. */
+  private async loadIdentity(): Promise<boolean> {
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), TELEGRAM_IDENTITY_TIMEOUT_MS);
+    try {
+      // grammY types its signal with the abort-controller polyfill; Node's is the same at runtime.
+      await this.bot.init(timeout.signal as Parameters<Bot["init"]>[0]);
+    } catch (err) {
+      if (timeout.signal.aborted) return false;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
     this.botUsername = this.bot.botInfo.username;
     log.info({ username: this.botUsername }, "Bot identity loaded");
+    void this.publishCommandMenu();
+    return true;
+  }
 
-    // The command menu: English by default, and a translated menu for clients
-    // set to each other language.
-    await this.bot.api.setMyCommands([...CHAT_COMMANDS]);
-    for (const menu of LOCALIZED_CHAT_COMMAND_MENUS) {
-      await this.bot.api.setMyCommands(menu.commands, { language_code: menu.languageCode as LanguageCode });
+  /**
+   * The command menu: English by default, and a translated menu for clients
+   * set to each other language. Cosmetic: a failure is logged, and the next
+   * start sets it again.
+   */
+  private async publishCommandMenu(): Promise<void> {
+    try {
+      await this.bot.api.setMyCommands([...CHAT_COMMANDS]);
+      for (const menu of LOCALIZED_CHAT_COMMAND_MENUS) {
+        await this.bot.api.setMyCommands(menu.commands, { language_code: menu.languageCode as LanguageCode });
+      }
+    } catch (err) {
+      log.warn({ err: this.redactToken(err) }, "Could not set the Telegram command menu");
     }
-
-    this.startPolling();
   }
 
   private startPolling(): void {
     if (this.stopping) return;
     const startedAt = Date.now();
+    this.poll().then(() => this.restartPollingLater(startedAt), (err: unknown) => {
+      if (err instanceof TelegramUnreachableError) this.tellOwnerUnreachable();
+      this.restartPollingLater(startedAt, err);
+    });
+  }
 
-    const scheduleRestart = (err?: unknown) => {
+  /** Loads the bot's identity first if start() could not, then polls until grammY's loop ends. */
+  private async poll(): Promise<void> {
+    if (!this.bot.isInited()) {
+      if (!(await this.loadIdentity())) throw new TelegramUnreachableError();
       if (this.stopping) return;
-      const { delayMs, nextDelayMs } = nextPollingBackoff(this.pollingRestartDelayMs, Date.now() - startedAt);
-      this.pollingRestartDelayMs = nextDelayMs;
-      if (err) {
-        log.error({ err: this.redactToken(err), delayMs }, "Telegram polling failed, restarting in %ds", Math.round(delayMs / 1000));
-      } else {
-        log.warn({ delayMs }, "Telegram polling ended unexpectedly, restarting in %ds", Math.round(delayMs / 1000));
-      }
-      this.pollingRestartTimer = setTimeout(() => {
-        this.pollingRestartTimer = null;
-        this.startPolling();
-      }, delayMs);
-    };
+      this.whenReachable?.();
+      this.whenReachable = undefined;
+    }
+    await this.bot.start({ allowed_updates: TELEGRAM_ALLOWED_UPDATES });
+  }
 
-    this.bot.start({ allowed_updates: TELEGRAM_ALLOWED_UPDATES }).then(() => scheduleRestart(), (err) => scheduleRestart(err));
+  private restartPollingLater(startedAt: number, err?: unknown): void {
+    if (this.stopping) return;
+    const { delayMs, nextDelayMs } = nextPollingBackoff(this.pollingRestartDelayMs, Date.now() - startedAt);
+    this.pollingRestartDelayMs = nextDelayMs;
+    if (err) {
+      log.error({ err: this.redactToken(err), delayMs }, "Telegram polling failed, restarting in %ds", Math.round(delayMs / 1000));
+    } else {
+      log.warn({ delayMs }, "Telegram polling ended unexpectedly, restarting in %ds", Math.round(delayMs / 1000));
+    }
+    this.pollingRestartTimer = setTimeout(() => {
+      this.pollingRestartTimer = null;
+      this.startPolling();
+    }, delayMs);
+  }
+
+  /**
+   * Once, after a retry also failed: by then the other channels have
+   * started. Not delivered (no channel reached the owner): tried again at the
+   * next failed retry.
+   */
+  private tellOwnerUnreachable(): void {
+    if (this.unreachableTold || this.stopping || !this.ownerNotify) return;
+    this.unreachableTold = true;
+    const untold = () => { this.unreachableTold = false; };
+    this.ownerNotify({ kind: "telegramUnreachable" }).then((delivered) => { if (!delivered) untold(); }, untold);
   }
 
   /**
@@ -1122,7 +1215,7 @@ export class TelegramChannel implements Channel {
 
   /**
    * `bot.stop()` ends the polling loop and makes one final `getUpdates` to
-   * confirm the offset, on grammY's default 500 s client timeout: nothing
+   * confirm the offset, on the client timeout: nothing
    * durable may wait behind it.
    */
   async teardown(): Promise<void> {

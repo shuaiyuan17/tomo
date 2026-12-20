@@ -61,5 +61,7 @@ export function channelFaultText(notice: ChannelFaultNotice): OwnerText {
       return ownerT("notices")("imsgLaneBlocked", { restarts: notice.restarts, minutes: Math.round(notice.windowMs / 60_000) });
     case "imsgMessageSkipped":
       return ownerT("notices")("imsgMessageSkipped", { sender: notice.sender, at: formatDateTime(notice.at) });
+    case "telegramUnreachable":
+      return ownerT("notices")("telegramUnreachable");
   }
 }

@@ -1,24 +1,15 @@
 /**
- * The OpenCode `AgentRuntime`, beside `ClaudeRuntime`. `open()` must be
- * synchronous (the manager re-checks shutdown, holds and the key's generation
- * right after it), so `prepare()`, in the manager's await zone, does
- * everything asynchronous: starts the host, waits for the model to be listed
- * and the plugin to be live in the workspace (rejecting until it is), creates
- * or verifies the session, binds it and registers its shell environment. A
- * prepared session nobody opens is given back with `discard()`. The binding is
- * in place before any prompt, and bars every tool while no turn of Tomo's is
- * in flight.
+ * The OpenCode `AgentRuntime`. `open()` must be synchronous (the manager
+ * re-checks shutdown and generation right after), so `prepare()` does the
+ * async work: host, model listed, plugin live, session created or verified,
+ * bound, shell environment registered. An unopened preparation is given back
+ * with `discard()`. The binding bars every tool while no turn is in flight.
  *
- * One directory: every session runs in `workspaceDir`, and a stored
- * conversation of another directory is answered as gone. `outsideWorkspace`
- * puts OpenCode's `external_directory` action at `ask` for the file tools
- * (the owner's session; never a group's); it is no boundary for `shell`, which
- * Tomo's gates and sandbox bound, and OpenCode's "outside" is the git project
- * around the directory, not the directory.
- *
- * Provider keys and `OPENCODE_*` variables in `process.env` are OpenCode's to
- * read, so the host may list models Tomo never configured; the model is the
- * caller's choice, checked here only for being listed.
+ * Every session runs in `workspaceDir`; another directory's conversation is
+ * gone. `outsideWorkspace` puts OpenCode's `external_directory` at `ask` for
+ * the file tools (owner only); it bounds nothing for `shell`, which Tomo's
+ * gates and sandbox do. OpenCode may list models from provider keys in the
+ * environment; the model is the caller's choice, checked only for being listed.
  */
 import { realpathSync } from "node:fs";
 import { log } from "../../logger.js";

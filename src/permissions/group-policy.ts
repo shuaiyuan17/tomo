@@ -5,14 +5,11 @@ import { MAX_DAILY_USD, policySettings, type PolicyOutside, type PolicyShell } f
 import { resolveModelName } from "../models.js";
 
 /**
- * One resolved policy per group, from `groupPolicies` and the three older
- * settings (`groupSandbox`, `groupShellAllowlist`, `groupFullAccess`).
- * Everything that enforces asks the policy; only the files that validate,
- * reload and write the settings read them. Plain JSON-safe data.
- *
- * Resolved on every question, never kept: the first three settings change
- * live from the next tool call (sandbox-reload.ts), `groupFullAccess` (with
- * preset `owner` added to it) only at a start.
+ * One resolved policy per group, from `groupPolicies` and the older
+ * `groupSandbox`, `groupShellAllowlist` and `groupFullAccess`. Enforcers ask
+ * the policy; only the files that validate, reload and write the settings
+ * read them. Resolved per question: the first three change live
+ * (sandbox-reload.ts), `groupFullAccess` (and preset `owner`) only at a start.
  *
  * | setting | `own` | `barred` |
  * |---|---|---|
@@ -21,16 +18,13 @@ import { resolveModelName } from "../models.js";
  * | `groupFullAccess` / preset `owner` | the owner's equal | as with no such setting |
  * | a `groupPolicies` entry | what it says (policy-config.ts) | same |
  *
- * MCP servers run outside the sandbox with the owner's access: none unless an
- * entry lists them, all for unsandboxed groups and the owner's equal.
- *
- * The owner's equal: a turn of the group (its session, or summoned into the
- * owner's DM) is the owner's own: no private-memory bar, the owner's tools
- * and, on its own session, the owner's prompt. Still not: slash commands from
- * others, `request_credential`, and turns another conversation steers.
- *
- * A group's task is judged under its own `task:` key: `taskAccess`, or the
- * owner's equal when the parent is one.
+ * MCP servers run unsandboxed with the owner's access: none unless an entry
+ * lists them, all for unsandboxed groups and the owner's equal. The owner's
+ * equal: the group's turns count as the owner's own (no private bar, the
+ * owner's tools and, on its session, prompt), except slash commands from
+ * others, `request_credential`, and turns another conversation steers. A
+ * group's task is judged under its `task:` key (`taskAccess`), or as the
+ * owner's equal when its parent is one.
  */
 export interface GroupPolicy {
   groupKey: string;

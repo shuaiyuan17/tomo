@@ -1,27 +1,18 @@
 /**
  * The view of an OpenCode conversation the model is sent: a pure function of
- * the messages the context hook gets (rebuilt from storage for every model
- * call) and Tomo's record (context-store.ts). Each summary block takes its
- * stretch's place as one user message, and pruned tool results become a
- * placeholder (marks only add). Unchanged messages are the hook's own objects;
- * OpenCode's stored history is never written.
+ * the context hook's messages and Tomo's record (context-store.ts). A summary
+ * block replaces its stretch as one user message; pruned tool results become
+ * placeholders. OpenCode's stored history is never written. Deterministic
+ * byte for byte, so the provider's prompt cache holds. Ranges are message
+ * ids; a `tool` message goes with the one before it.
  *
- * Deterministic, byte for byte (no clock, map order or environment), so the
- * provider's prompt cache holds across steps, turns and restarts.
+ * Instruction files: OpenCode injects each `AGENTS.md` once per session (by
+ * its stored history), so a block never takes one in: it is carried after
+ * the block (bounded by `INSTRUCTION_CARRY_CHARS`, newest first), and no
+ * summary reads one.
  *
- * Ranges and marks are message ids; a `tool` message has none, and goes with
- * the message before it, so a call and its result never sit on two sides.
- *
- * Instruction files: OpenCode injects each `AGENTS.md` once per session,
- * looking in its stored history, so a block never takes one in: it is carried
- * after its block, or the session would lose it for good. Carried files are
- * bounded (`INSTRUCTION_CARRY_CHARS`, newest first; characters, not tokens),
- * and a summary never reads one: a turn that strips them would get it back
- * through the summary.
- *
- * Fails closed: a record that does not fit the messages (unknown id, blocks
- * out of order) makes `renderView` throw, and context.ts sends the plain
- * history and sets the record aside.
+ * Fails closed: a record that does not fit the messages makes `renderView`
+ * throw; context.ts sends the plain history and sets the record aside.
  */
 import { globalFreshTailStartIdx, localDateTag, type BlockLevel, type BlockScanEvent } from "../../lcm/blocks.js";
 import { estimateTokens } from "../../lcm/stats.js";

@@ -1,33 +1,26 @@
 /**
- * One conversation on the embedded OpenCode host, as a `RuntimeSession`.
- * `sessions.prompt` resolves when the prompt is admitted; the turn ends with
- * the execution. Each `session.text.ended` is one reply block, delivered
- * behind the pump's queue, so a slow channel holds up only this session.
+ * One conversation on the embedded OpenCode host, as a `RuntimeSession`. Each
+ * `session.text.ended` is one reply block, delivered behind the pump's queue.
  *
- * A block is held until its model call is known to stand (OpenCode emits
- * `text.ended` for a call whose stream then drops and is retried): it goes on
- * at the first `tool.progress`/`tool.success` after `step.streamed`, or at
- * `step.ended`, and is dropped at a `step.failed` the owner's Stop did not
- * cause, at `retry.scheduled`, or when the execution fails. When Tomo gives up
- * after `step.streamed` with no `step.failed` seen, held blocks go on first
- * (`LATE_DELIVERY_MS`), so a silent tool that hangs does not lose the text
- * before it; giving up exactly between a dropped stream's two events delivers
- * partial text in a failing turn, an accepted cost. The sink owns a delivery
- * once it has it, as on the Claude path (`shipBlock`, `abandonDelivery`).
+ * A block is held until its model call is known to stand (a dropped stream is
+ * retried after `text.ended`): released at the first tool progress after
+ * `step.streamed` or at `step.ended`; dropped at a `step.failed` the owner's
+ * Stop did not cause, at `retry.scheduled`, or on a failed execution. Giving
+ * up after `step.streamed` releases held blocks first (`LATE_DELIVERY_MS`),
+ * accepting partial text in a rare failing turn. The sink owns a delivery
+ * once it has it (`shipBlock`, `abandonDelivery`).
  *
- * A turn takes only its own execution. Execution events carry no id, so one
- * is the turn's unless the inbox item it delivers first is known not to be a
- * prompt of the turn; waits for an id are bounded (`OWN_ID_WAIT_MS`), and what
- * cannot be told apart is the turn's. An execution with no turn in flight is
- * interrupted and its events dropped (the binding bars tools then).
+ * A turn takes only its own execution: events carry no id, so ownership is
+ * judged by the inbox item delivered first, with bounded waits
+ * (`OWN_ID_WAIT_MS`); what cannot be told apart is the turn's. An execution
+ * with no turn in flight is interrupted.
  *
  * No plugin, no reply ("No gate, no tool", plugin.ts): the turn fails and the
  * session closes when the plugin is not `live` before a prompt, its context
- * hook did not run before a model call's first block, or a permission question
- * went unanswered. Whenever Tomo gives up on a turn the session goes with it,
- * and the next turn gets a new session object (`whenClosed`). Commands have no
- * timeout ("Shell timeout"): the inactivity timeout bounds them, and closing
- * kills them. Not here: background tasks, live tooling, steering, retraction.
+ * hook did not run before a call's first block, or a permission question went
+ * unanswered. Giving up on a turn closes the session (`whenClosed`). Commands
+ * have no timeout ("Shell timeout"). Not here: background tasks, live
+ * tooling, steering, retraction.
  */
 import { renderResponseBlocks, type ResponseBlock } from "../../agent/block-render.js";
 import { EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, SdkResultError, SteerDeclinedError, type QueryResult } from "../../agent/sdk-result.js";

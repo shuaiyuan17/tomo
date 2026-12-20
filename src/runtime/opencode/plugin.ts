@@ -1,39 +1,27 @@
 /**
  * Tomo's plugin in the embedded OpenCode host: the one place OpenCode asks
- * Tomo anything. One plugin serves every session of the host, so everything is
- * looked up by OpenCode's session id in `SessionBindings`: a session Tomo did
- * not bind gets no tool, no prompt and no shell. Hook names and shapes are
- * those of `@opencode/plugin` 2.5.1; tests/opencode-plugin-contract.test.ts
- * holds them against the real package, since a hook under a name OpenCode does
- * not know is accepted and never called. Only the gate (`tool execute.before`)
- * is relied on to refuse: the other hooks throw on an unknown session too, but
- * OpenCode does not promise to honour that.
+ * Tomo anything. Everything is looked up by OpenCode's session id in
+ * `SessionBindings`: an unbound session gets no tool, prompt or shell. Hook
+ * shapes are `@opencode/plugin` 2.5.1's, held against the real package by
+ * tests/opencode-plugin-contract.test.ts (an unknown hook name is accepted and
+ * never called). Only the gate (`tool execute.before`) is relied on to refuse.
  *
- * No gate, no tool. When `setup` or a `transform` callback throws, OpenCode
- * takes every hook of the plugin out and runs the location without it (no
- * gate, its own prompt, the daemon's environment). So a session's permission
- * rules never say `allow` (`bindingPermissions`), and only the permission hook
- * turns an `ask` into `allow`, for the one call the gate has just approved.
- * With the plugin gone a tool call stops at a question nobody answers; the
- * event pump rejects it and the session ends the turn (`unguarded`). A `shell`
- * line with no command in it (`X=1`) asks nothing, and runs no program.
- * `live()` is a courtesy for a session to check before it prompts, not the guard.
+ * No gate, no tool. If `setup` or a `transform` throws, OpenCode drops the
+ * whole plugin and runs without it. So permission rules never say `allow`
+ * (`bindingPermissions`); only the permission hook turns an `ask` into
+ * `allow`, for the one call the gate approved. Without the plugin a call stops
+ * at an unanswered question, which the event pump rejects (`unguarded`).
+ * `live()` is a courtesy, not the guard.
  *
- * Instruction files. After a `read`, OpenCode puts every `AGENTS.md` from the
- * file's directory up to (not including) the session's directory into the
- * conversation, following links and asking nobody. The gate puts each to the
- * gates first (`instructionFiles`), and the context hook looks again at what
- * was in fact loaded before every model call; left open is a link turned
- * between OpenCode's read and the next model call. A binding that says
- * `stripInstructions` drops all of them instead.
+ * Instruction files. After a `read`, OpenCode loads every `AGENTS.md` up to
+ * the session's directory, asking nobody. The gate puts each to the gates
+ * (`instructionFiles`) and the context hook rechecks before every model call;
+ * a link turned in between is left open. `stripInstructions` drops them all.
  *
- * Shell timeout. OpenCode's `shell` moves a command past its `timeout` to the
- * background and wakes the session when it ends, long after the turn; a Tomo
- * session has no background work. The `create.before` hook sets the timeout to
- * 0 (no limit): the session's inactivity timeout bounds the turn, and
- * interrupting kills the command. The context hook takes `timeout` and
- * `background` out of the schema the model sees, and `execute.after` reports a
- * `shell` that still came back running.
+ * Shell timeout. OpenCode backgrounds a `shell` past its `timeout`, waking the
+ * session long after the turn. `create.before` sets it to 0 (the inactivity
+ * timeout bounds the turn), the context hook hides `timeout` and `background`
+ * from the model, and `execute.after` reports a `shell` still running.
  */
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";

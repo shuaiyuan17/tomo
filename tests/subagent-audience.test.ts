@@ -459,6 +459,19 @@ describe("through the Agent, on every guard", () => {
     } finally { rmSync(summons); }
   });
 
+  it("nor after a start whose summons file cannot be read, which may name a group", async () => {
+    const summons = join(mockConfig.tomoHome, "data", "summons.json");
+    mkdirSync(join(mockConfig.tomoHome, "data"), { recursive: true });
+    writeFileSync(summons, "{ not json");
+    try {
+      await boot();
+      rmSync(join(mockConfig.tomoHome, "data", "subagent-audiences.json"), { force: true });
+      const fresh = new Agent();
+      started.add(fresh);
+      expect((fresh as unknown as { subagentAudiences: SubagentAudiences }).subagentAudiences.audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
+    } finally { rmSync(summons); }
+  });
+
   it("the agent of a group that is the owner's equal is the owner's equal, also on another group's turn", async () => {
     const agent = await boot();
     mockConfig.groupFullAccess = [GROUP];

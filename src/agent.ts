@@ -60,7 +60,7 @@ import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
 import type { QueryResult, ReplyContext, TurnRequest } from "./agent/live-session.js";
 import { isSilentReply } from "./agent/text-utils.js";
-import type { OwnerTurnMessage, TurnOrigin, TurnSender } from "./agent/audience.js";
+import { MIXED_AUDIENCE_KEY, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
 import type { InboundItem } from "./agent/inbound-batcher.js";
 import { subagentTranscriptExists } from "./agent/cross-session-guard.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
@@ -439,8 +439,8 @@ export class Agent {
       join(config.tomoHome, "data", "summons.json"),
       config.summonExpiryMinutes * 60_000,
     );
-    // A summon from before this start: the owner's session may hold agents of its group.
-    if (config.owner) this.turnScope.noteInitialSummons(ownerSessionKey(config.owner), summons.keys());
+    // A summon from before this start: the owner's session may hold agents of its group (of an unknown one, when the file is unreadable).
+    if (config.owner) this.turnScope.noteInitialSummons(ownerSessionKey(config.owner), summons.isUnreadable() ? [MIXED_AUDIENCE_KEY] : summons.keys());
     this.router = new OwnerRouter(config.owner, this.sessions, config.channelAllowlists, summons,
       (from, to) => this.ownerAdoption.adoptLegacySession(from, to));
     this.ownerNotices = new OwnerNotices({

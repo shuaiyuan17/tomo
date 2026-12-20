@@ -1,6 +1,22 @@
-import { afterAll, describe, it, expect, beforeEach, afterEach } from "vitest";
+import { afterAll, describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+
+// Root-safe read failure: the suite can run as root, where chmod fails no read.
+const failRead = vi.hoisted(() => ({ path: null as string | null }));
+vi.mock("node:fs", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...orig,
+    readFileSync: ((...args: Parameters<typeof orig.readFileSync>) => {
+      if (failRead.path !== null && args[0] === failRead.path) {
+        throw Object.assign(new Error(`EACCES: permission denied, open '${failRead.path}'`), { code: "EACCES" });
+      }
+      return orig.readFileSync(...args);
+    }) as typeof orig.readFileSync,
+  };
+});
+
 import { PauseStore } from "../src/sessions/pause-store.js";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -15,6 +31,7 @@ describe("PauseStore", () => {
   });
 
   afterEach(() => {
+    failRead.path = null;
     rmSync(TEST_DIR, { recursive: true, force: true });
   });
 
@@ -52,9 +69,47 @@ describe("PauseStore", () => {
     expect(existsSync(FILE)).toBe(false);
   });
 
-  it("starts empty when the file is corrupt", () => {
+  it("never overwrites a file it could not parse", () => {
     writeFileSync(FILE, "{ not json\n");
     const store = new PauseStore(FILE);
     expect(store.isPaused("telegram:-987")).toBe(false);
+
+    // The pause takes effect in this process, and the file is left for repair.
+    store.pause("telegram:-111", "Kevin", 1000);
+    expect(store.isPaused("telegram:-111")).toBe(true);
+    expect(store.resume("telegram:-111")).toBe(true);
+    expect(readFileSync(FILE, "utf-8")).toBe("{ not json\n");
+  });
+
+  it("never overwrites a file it could not read", () => {
+    new PauseStore(FILE).pause("telegram:-987", "Kevin", 1000);
+    const before = readFileSync(FILE, "utf-8");
+
+    failRead.path = FILE;
+    const store = new PauseStore(FILE);
+    failRead.path = null;
+    expect(store.isPaused("telegram:-987")).toBe(false);
+    store.pause("telegram:-111");
+    expect(readFileSync(FILE, "utf-8")).toBe(before);
+    expect(new PauseStore(FILE).isPaused("telegram:-987")).toBe(true);
+  });
+
+  it("treats a file without a pauses object as unreadable, not empty", () => {
+    writeFileSync(FILE, JSON.stringify({ version: 1 }));
+    new PauseStore(FILE).pause("telegram:-111");
+    expect(JSON.parse(readFileSync(FILE, "utf-8"))).toEqual({ version: 1 });
+  });
+
+  it("keeps a row of the wrong shape through a rewrite", () => {
+    writeFileSync(FILE, JSON.stringify({ version: 1, pauses: { "telegram:-1": { pausedAt: "yesterday" }, "telegram:-2": { pausedAt: 5 } } }));
+    const store = new PauseStore(FILE);
+    expect(store.isPaused("telegram:-1")).toBe(false);
+    expect(store.isPaused("telegram:-2")).toBe(true);
+    store.pause("telegram:-3", undefined, 7);
+    expect(JSON.parse(readFileSync(FILE, "utf-8")).pauses).toEqual({
+      "telegram:-1": { pausedAt: "yesterday" },
+      "telegram:-2": { pausedAt: 5 },
+      "telegram:-3": { pausedAt: 7 },
+    });
   });
 });

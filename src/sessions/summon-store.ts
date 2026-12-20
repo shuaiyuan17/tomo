@@ -1,7 +1,5 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { writeJsonAtomicSync } from "../fs-utils.js";
-import { log } from "../logger.js";
+import { isRecord } from "../is-record.js";
+import { KeyedJsonFile } from "./keyed-json-file.js";
 
 export interface SummonEntry {
   /** Lowercased identity name whose dm: session owns the group. */
@@ -11,9 +9,9 @@ export interface SummonEntry {
   lastActivityAt: number;
 }
 
-interface SummonFile {
-  version: number;
-  summons: Record<string, SummonEntry>;
+function isSummonEntry(value: unknown): value is SummonEntry {
+  return isRecord(value) && typeof value.identity === "string" && value.identity !== ""
+    && typeof value.summonedAt === "number" && typeof value.lastActivityAt === "number";
 }
 
 const DEFAULT_SUMMON_EXPIRY_MS = 60 * 60 * 1000;
@@ -28,17 +26,30 @@ const TOUCH_PERSIST_INTERVAL_MS = 60_000;
  * An entry lapses after `expiryMs` of group inactivity, checked lazily on the
  * next access (there is no timer). A null filePath keeps the store in memory
  * (tests).
+ *
+ * A summon routes a group into the owner's private session, so an unknown one
+ * routes nothing: a summons file that cannot be read summons no group and is
+ * never overwritten (`KeyedJsonFile`), and a row of the wrong shape is no
+ * summon. `isUnreadable` lets the daemon treat the owner's session as one a
+ * group may have been summoned into.
  */
 export class SummonStore {
-  private summons = new Map<string, SummonEntry>();
+  private readonly file: KeyedJsonFile<SummonEntry>;
+  private readonly summons: Map<string, SummonEntry>;
   private lastPersistedTouch = new Map<string, number>();
 
   constructor(
-    private readonly filePath: string | null,
+    filePath: string | null,
     /** Expire after this much group inactivity. <= 0 disables expiry. */
     private readonly expiryMs: number = DEFAULT_SUMMON_EXPIRY_MS,
   ) {
-    this.load();
+    this.file = new KeyedJsonFile(filePath, "summons", isSummonEntry);
+    this.summons = this.file.load();
+  }
+
+  /** The summons file exists and could not be read: which groups were summoned is unknown. */
+  isUnreadable(): boolean {
+    return this.file.isUnreadable();
   }
 
   /** Active entry under `entry`, or a just-lapsed one under `expired` (removed as a side effect). */
@@ -47,7 +58,7 @@ export class SummonStore {
     if (!entry) return {};
     if (this.expiryMs > 0 && now - entry.lastActivityAt > this.expiryMs) {
       this.summons.delete(rawKey);
-      this.persist();
+      this.file.save(this.summons);
       return { expired: entry };
     }
     return { entry };
@@ -60,12 +71,12 @@ export class SummonStore {
 
   set(rawKey: string, identity: string, now = Date.now()): void {
     this.summons.set(rawKey, { identity, summonedAt: now, lastActivityAt: now });
-    this.persist();
+    this.file.save(this.summons);
   }
 
   delete(rawKey: string): boolean {
     const deleted = this.summons.delete(rawKey);
-    if (deleted) this.persist();
+    if (deleted) this.file.save(this.summons);
     return deleted;
   }
 
@@ -77,30 +88,7 @@ export class SummonStore {
     const lastPersisted = this.lastPersistedTouch.get(rawKey) ?? 0;
     if (now - lastPersisted >= TOUCH_PERSIST_INTERVAL_MS) {
       this.lastPersistedTouch.set(rawKey, now);
-      this.persist();
-    }
-  }
-
-  private load(): void {
-    if (!this.filePath || !existsSync(this.filePath)) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.filePath, "utf-8")) as SummonFile;
-      for (const [key, entry] of Object.entries(raw.summons ?? {})) {
-        if (entry?.identity) this.summons.set(key, entry);
-      }
-    } catch (err) {
-      log.warn({ err, file: this.filePath }, "Could not load summons file; starting empty");
-    }
-  }
-
-  private persist(): void {
-    if (!this.filePath) return;
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true });
-      const data: SummonFile = { version: 1, summons: Object.fromEntries(this.summons) };
-      writeJsonAtomicSync(this.filePath, data);
-    } catch (err) {
-      log.warn({ err, file: this.filePath }, "Could not persist summons file");
+      this.file.save(this.summons);
     }
   }
 }

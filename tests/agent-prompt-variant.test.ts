@@ -181,7 +181,7 @@ describe("the prompt variant each kind of turn runs on", () => {
     await tg.simulateMessage(groupMsg("@tomo group hello"));
     await drainQueue(agent);
     internals(agent).router.summonGroup("telegram", GROUP_CHAT);
-    await agent.handleRestartForSession("System: GROUP-RESTART-NOTICE", GROUP);
+    await agent["backgroundTurns"].handleRestartForSession("System: GROUP-RESTART-NOTICE", GROUP);
     await drainQueue(agent);
     expect(ran("GROUP-RESTART-NOTICE")).toEqual([{ session: OWNER, variant: "shared" }]);
     await agent.stop();

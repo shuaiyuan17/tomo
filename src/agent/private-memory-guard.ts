@@ -43,7 +43,7 @@ export type PrivateMemoryBar = "group-session" | "summoned-turn";
  *
  * Read by the PreToolUse hook (sdk-options.ts; through it, the `send_message`
  * tool), by `Agent.isPrivateMemoryBarred` (the outbound `MEDIA:` check in
- * delivery-pipeline.ts and proactive-send.ts) and `Agent.isAttachmentBarred`,
+ * delivery-pipeline.ts and proactive-send.ts) and `SessionAccess.isAttachmentBarred`,
  * and by the memory tools' `access` and the permission tool's `scope` getters
  * (mcp/internal-server.ts). A second copy of this rule is how one of them
  * ends up open while the others are shut.

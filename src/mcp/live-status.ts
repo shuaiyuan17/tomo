@@ -23,7 +23,7 @@ const MAX_MCP_ERROR_CHARS = 240;
 /**
  * What a status read keeps of an error before the daemon scrubs the
  * configured values out of it and cuts it to MAX_MCP_ERROR_CHARS
- * (Agent.readMcpStatuses). Longer, so no configured value is cut in half
+ * (McpWebAdmin.readMcpStatuses). Longer, so no configured value is cut in half
  * before that scrub could recognise it.
  */
 const MAX_MCP_RAW_ERROR_CHARS = 4000;
@@ -84,7 +84,7 @@ function sanitizeTools(raw: unknown): McpTool[] | undefined {
     const { name, description, annotations } = item as { name?: unknown; description?: unknown; annotations?: unknown };
     if (typeof name !== "string" || !TOOL_NAME_RE.test(name)) return [];
     const notes = annotations && typeof annotations === "object" ? annotations as { readOnly?: unknown; destructive?: unknown } : {};
-    // Cut to one line and MAX_MCP_TOOL_DESCRIPTION_CHARS by the daemon, after it scrubs the configured values (Agent.readMcpStatuses).
+    // Cut to one line and MAX_MCP_TOOL_DESCRIPTION_CHARS by the daemon, after it scrubs the configured values (McpWebAdmin.readMcpStatuses).
     const text = typeof description === "string" ? rawText(description, MAX_MCP_RAW_ERROR_CHARS, false).trim() : "";
     return [{
       name,

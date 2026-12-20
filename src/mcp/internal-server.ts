@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
+import { managedReady, managedRepo } from "../agent/managed/wiring.js";
 import { buildMessageTools } from "./message-tools.js";
 import { callerScope, type CallerScope } from "./caller-scope.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
@@ -196,8 +197,8 @@ function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
       : (ownerSession ? isOwnAudience() : fullAccessTurn()) ? callerSessionKey : undefined),
     ...(taskGroupSession ? { groupScope: true } : {}),
     ownerMessages: () => agent.turnOwnerMessages(callerSessionKey),
-    managedReady: () => agent.managedReady(),
-    managedRepo: (repo, branch) => agent.managedRepo(repo, branch),
+    managedReady,
+    managedRepo,
     acpAgents: () => (config.acp.enabled ? config.acp.agents : undefined),
     // A summoned group's turn asks the owner in that group; allowed, the call runs as the owner's own.
     // Not for a `subsessions` group: a turn it may not manage them on is refused.

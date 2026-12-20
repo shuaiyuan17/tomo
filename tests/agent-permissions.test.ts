@@ -325,7 +325,7 @@ describe("groupFullAccess through the Agent", () => {
     registry(agent).begin(GROUP_KEY, [GROUP_KEY]);
     expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
     expect(agent.isPrivateMemoryBarred(GROUP_KEY)).toBe(false);
-    expect(agent.isAttachmentBarred(GROUP_KEY, join(mockConfig.workspaceDir, "memory", "private", "x.md"))).toBe(false);
+    expect(agent["sessionAccess"].isAttachmentBarred(GROUP_KEY, join(mockConfig.workspaceDir, "memory", "private", "x.md"))).toBe(false);
     // Nothing to ask for: the turn is not sandboxed.
     expect((await call(GROUP_KEY, { path: EXTERNAL, access: "write", reason: "x" })).content[0].text).toBe(PERMISSION_NOT_SANDBOXED);
     const own = tools(GROUP_KEY);

@@ -469,7 +469,7 @@ export interface TurnRunnerDeps {
    *  the outbound half of the fence whose inbound half is the PreToolUse guard
    *  (agent/private-memory-guard.ts). */
   isPrivateMemoryBarred(sessionKey: string): boolean;
-  /** On a barred turn, must this attachment be dropped? (Agent.isAttachmentBarred.) */
+  /** On a barred turn, must this attachment be dropped? (SessionAccess.isAttachmentBarred.) */
   isAttachmentBarred?(sessionKey: string, path: string): boolean;
   /** Speak a reply into the chat as a voice message (src/voice/reply.ts). Never throws. */
   voiceReply?(target: { channel: Channel; chatId: string; isGroup: boolean }, response: string, options?: VoiceReplyOptions): Promise<string | null>;

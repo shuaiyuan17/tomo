@@ -56,7 +56,7 @@ export interface ProactiveSendDeps {
    *  session right now? `Agent.isPrivateMemoryBarred`: the same answer the
    *  PreToolUse guard and the reply pipeline use. */
   isPrivateMemoryBarred(sessionKey: string): boolean;
-  /** On a barred turn, must this attachment be dropped? (Agent.isAttachmentBarred.) */
+  /** On a barred turn, must this attachment be dropped? (SessionAccess.isAttachmentBarred.) */
   isAttachmentBarred(sessionKey: string, path: string): boolean;
   getSummonedIdentity(channelName: string, chatId: string): string | undefined;
   /** Router.dmReplyTarget: persisted target, else the owner's configured handle. */

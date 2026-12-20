@@ -35,13 +35,13 @@ export interface WebSupervisorOptions extends WebDataOptions {
   mcpStatus?: () => Promise<Array<{ key: string; connections: McpConnection[] | null }>>;
   /** The `mcpServers` the daemon started with: entry digests and unset variables (config.ts). */
   mcpLoaded?: () => { fingerprints: Record<string, string>; missingEnv: Record<string, string[]> };
-  /** The owner's OAuth sign-in of one server (Agent.startMcpLoginFromWeb / completeMcpLoginFromWeb). */
+  /** The owner's OAuth sign-in of one server (McpWebAdmin.startLogin / completeLogin). */
   mcpLogin?: { start: (server: string) => Promise<WebMcpLoginResult>; complete: (redirect: string) => Promise<WebMcpLoginCompleteResult> };
-  /** Edit `mcpServers` in config.json for the owner (Agent.editMcpConfig). */
+  /** Edit `mcpServers` in config.json for the owner (McpWebAdmin.editConfig). */
   mcpEdit?: (edit: McpConfigEdit) => WebMcpEditResult;
   /** The group permissions page (agent/group-policy-web.ts). */
   groupPolicyPage?: { view: () => Promise<WebGroupPolicies>; save: (id: string, input: GroupPolicySaveInput) => WebGroupPolicySaveResult; move: (id: string, input: GroupPolicyMoveInput) => WebGroupPolicySaveResult };
-  /** Restart Tomo for the owner (Agent.restartFromWeb). */
+  /** Restart Tomo for the owner (McpWebAdmin.restart). */
   restart?: () => "restarting" | "busy" | "already-restarting" | "stopping" | "failed";
   /** The Study's Settings (settings/web-settings.ts). */
   settings?: WebSettingsAccess;

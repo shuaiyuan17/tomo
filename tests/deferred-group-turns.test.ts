@@ -490,7 +490,7 @@ describe("a group's background turn while the owner's session is busy", () => {
     internals(agent).router.summonGroup("telegram", GROUP_CHAT);
     const state = busy(agent);
     tg.clearDelivered();
-    await agent.handleRestartForSession("RESTART-NOTICE", GROUP);
+    await agent["backgroundTurns"].handleRestartForSession("RESTART-NOTICE", GROUP);
     await drainQueue(agent);
     expect(ran("RESTART-NOTICE")).toEqual([]);
     expect(rows()).toHaveLength(1);

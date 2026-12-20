@@ -9,14 +9,10 @@ import type { SessionMessage } from "./sessions/types.js";
 import { isGroupSessionKey } from "./sessions/keys.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
-import { managedReady, managedRepo } from "./agent/managed/wiring.js";
-import type { RepoSpawn } from "./agent/managed/repos.js";
 import type { BarredGroupAccess } from "./permissions/group-policy.js";
 import { ownerSessionKey } from "./owner.js";
 import { DOORBELL_SHUTDOWN_TIMEOUT_MS } from "./agent/doorbell.js";
 import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-status-file.js";
-import type { McpConfigEdit } from "./mcp/config-edit.js";
-import type { McpWebAdmin } from "./agent/mcp-web-admin.js";
 import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
@@ -45,16 +41,6 @@ export class Agent extends AgentParts {
   protected override tomoTools(key: string): RuntimeTool[] { return buildTomoInternalTools(this, key); }
   protected override tomoMcpServer(key: string): ReturnType<typeof createTomoInternalMcpServer> { return createTomoInternalMcpServer(this, key); }
   protected override ownerTaskTools(): RuntimeTool[] { return ownerTaskToolCatalog(this); }
-
-  /** Why a cloud task can't be spawned right now, or undefined when it can (task_spawn backend "managed"). */
-  managedReady(): Promise<string | undefined> {
-    return managedReady();
-  }
-
-  /** Whether a cloud task may work on this repository, and what its record keeps of it (task_spawn `repo`). */
-  managedRepo(repo: string, branch?: string): Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }> {
-    return managedRepo(repo, branch);
-  }
 
   barredGroupAccess(sessionKey: string, groupKey: string, opts: { once: boolean; agentId?: string } = { once: true }): BarredGroupAccess {
     return this.sessionAccess.barredGroupAccess(sessionKey, groupKey, opts);
@@ -250,20 +236,12 @@ export class Agent extends AgentParts {
     return this.sessionAccess.isPrivateMemoryBarred(sessionKey);
   }
 
-  isAttachmentBarred(sessionKey: string, path: string): boolean {
-    return this.sessionAccess.isAttachmentBarred(sessionKey, path);
-  }
-
   async handleCronMessage(message: string, sessionKey: string, options: CronTurnOptions = {}): Promise<boolean> {
     return this.backgroundTurns.handleCronMessage(message, sessionKey, options);
   }
 
   async handleContinuity(prompt: string): Promise<void> {
     return this.backgroundTurns.handleContinuity(prompt);
-  }
-
-  handleRestartForSession(prompt: string, sessionKey: string): Promise<void> {
-    return this.backgroundTurns.handleRestartForSession(prompt, sessionKey);
   }
 
   // Proactive messaging (send_message, list_sessions, rename_group_chat,
@@ -461,16 +439,6 @@ export class Agent extends AgentParts {
     }
   }
 
-  // The web Study's MCP view and actions (agent/mcp-web-admin.ts).
-  readMcpStatuses(): ReturnType<McpWebAdmin["readMcpStatuses"]> { return this.mcpWeb.readMcpStatuses(); }
-  mcpOAuthStates(): ReturnType<McpWebAdmin["mcpOAuthStates"]> { return this.mcpWeb.mcpOAuthStates(); }
-  startMcpLoginFromWeb(serverName: string): ReturnType<McpWebAdmin["startLogin"]> { return this.mcpWeb.startLogin(serverName); }
-  completeMcpLoginFromWeb(redirect: string): ReturnType<McpWebAdmin["completeLogin"]> { return this.mcpWeb.completeLogin(redirect); }
-  editMcpConfig(edit: McpConfigEdit): ReturnType<McpWebAdmin["editConfig"]> { return this.mcpWeb.editConfig(edit); }
-  restartFromWeb(): ReturnType<McpWebAdmin["restart"]> { return this.mcpWeb.restart(); }
-  readOwnerSkills(): ReturnType<McpWebAdmin["readOwnerSkills"]> { return this.mcpWeb.readOwnerSkills(); }
-  reconnectOwnerMcpServer(serverName: string): ReturnType<McpWebAdmin["reconnectOwnerServer"]> { return this.mcpWeb.reconnectOwnerServer(serverName); }
-
   /** Channel + per-session vitals snapshot for the watch server. */
   watchOverview(): { channels: string[]; sessions: WatchSessionInfo[] } {
     return watchOverview(this.channels, this.sessions);
@@ -597,8 +565,8 @@ export class Agent extends AgentParts {
       log.info({ reason, sessionKey }, "Restart reason found, notifying agent");
       const prompt = formatTomoEvent("restart", `Restarted. Reason: ${neutralizeTomoEventTags(reason)} ${CONTINUITY_DELIVERY_NOTE}`);
       const delivery = sessionKey
-        ? this.handleRestartForSession(prompt, sessionKey)
-        : this.handleContinuity(prompt);
+        ? this.backgroundTurns.handleRestartForSession(prompt, sessionKey)
+        : this.backgroundTurns.handleContinuity(prompt);
       delivery.catch((err) => log.error({ err }, "Failed to send restart reason"));
     }
   }
@@ -666,7 +634,7 @@ export class Agent extends AgentParts {
     await this.forceCompactor.stop();
     this.detachRunningAgents?.();
     this.detachRunningAgents = undefined;
-    await this.boundedShutdownStep("task backends", ACP_SHUTDOWN_TIMEOUT_MS, () => this.subsessionWiring.stopBackends());
+    await boundedShutdownStep("task backends", ACP_SHUTDOWN_TIMEOUT_MS, () => this.subsessionWiring.stopBackends());
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
     const sweep = this.maintenance.stop();
@@ -674,11 +642,11 @@ export class Agent extends AgentParts {
     this.commands.stop();
 
     if (sweep) {
-      await this.boundedShutdownStep("mcp token sweep", MCP_SWEEP_SHUTDOWN_TIMEOUT_MS, () => sweep);
+      await boundedShutdownStep("mcp token sweep", MCP_SWEEP_SHUTDOWN_TIMEOUT_MS, () => sweep);
     }
 
     try {
-      await this.boundedShutdownStep(
+      await boundedShutdownStep(
         "channel quiesce",
         CHANNEL_QUIESCE_TIMEOUT_MS,
         () => Promise.all(this.channels.map((ch) => ch.quiesce())),
@@ -695,7 +663,7 @@ export class Agent extends AgentParts {
         // between waits and attempts and discards any fork) and give it a
         // bounded moment. LiveSessionManager.stop() releases any hold a
         // stalled one still has.
-        await this.rewinds.stop((run) => this.boundedShutdownStep("rewind", REWIND_SHUTDOWN_TIMEOUT_MS, run));
+        await this.rewinds.stop((run) => boundedShutdownStep("rewind", REWIND_SHUTDOWN_TIMEOUT_MS, run));
 
         // Closing the live sessions rejects their in-flight turns, and those
         // turns still have to flush the blocks they delivered into the
@@ -704,15 +672,15 @@ export class Agent extends AgentParts {
         await this.liveSessionManager.stop();
         // Its sessions are closed by the manager above; this ends the host. Nothing when no OpenCode session ever ran.
         const opencodeClosing = this.opencodeHost.shutdown();
-        if (opencodeClosing) await this.boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);
+        if (opencodeClosing) await boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);
       } finally {
         // The last turns' ledger rows are queued writes; let them land
         // before the doorbell and teardown spend what is left of the deadline.
-        await this.boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.usageLedger.idle());
+        await boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.usageLedger.idle());
         // While the chats are still up, after the last turns drained: a
         // message already in the app conversation keeps its ping.
-        await this.boundedShutdownStep("doorbell", DOORBELL_SHUTDOWN_TIMEOUT_MS, () => this.doorbell.flush());
-        await this.boundedShutdownStep(
+        await boundedShutdownStep("doorbell", DOORBELL_SHUTDOWN_TIMEOUT_MS, () => this.doorbell.flush());
+        await boundedShutdownStep(
           "channel teardown",
           CHANNEL_TEARDOWN_TIMEOUT_MS,
           () => Promise.all(this.channels.map((ch) => ch.teardown())),
@@ -722,11 +690,6 @@ export class Agent extends AgentParts {
         this.ignoredDms?.flushPending();
       }
     }
-  }
-
-  /** agent/shutdown-step.ts; a method so a test can shorten one step's deadline. */
-  private boundedShutdownStep(label: string, timeoutMs: number, run: () => Promise<unknown>): Promise<void> {
-    return boundedShutdownStep(label, timeoutMs, run);
   }
 
   /**

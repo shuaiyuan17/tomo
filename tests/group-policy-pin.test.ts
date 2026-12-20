@@ -169,7 +169,7 @@ async function reachOn(agent: AgentInstance, key: string): Promise<{ files: stri
     if (bash.command?.includes(ELSEWHERE)) shell += " +elsewhere";
   }
   const attachments = ([["elsewhere", join(ELSEWHERE, "f.txt")], ["extraRead", join(READ_DIR, "f.txt")], ["private memory", privateFile]] as const)
-    .filter(([, path]) => !agent.isAttachmentBarred(key, path)).map(([name]) => name);
+    .filter(([, path]) => !agentInternals(agent).sessionAccess.isAttachmentBarred(key, path)).map(([name]) => name);
   return { files: allowed, attachments, shell };
 }
 
@@ -524,9 +524,9 @@ describe("when a change counts", () => {
 
   it("an attachment and a permission request follow the file too", async () => {
     const { agent } = await running();
-    expect(agent.isAttachmentBarred(GROUP, join(READ_DIR, "f.txt"))).toBe(true);
+    expect(agentInternals(agent).sessionAccess.isAttachmentBarred(GROUP, join(READ_DIR, "f.txt"))).toBe(true);
     write(entry({ extraRead: [READ_DIR] }));
-    expect(agent.isAttachmentBarred(GROUP, join(READ_DIR, "f.txt"))).toBe(false);
+    expect(agentInternals(agent).sessionAccess.isAttachmentBarred(GROUP, join(READ_DIR, "f.txt"))).toBe(false);
     const ask = await toolsOf(agent, GROUP).find((t) => t.name === "request_permission")!.handler({ path: READ_DIR, access: "read", reason: "x" }, {});
     expect(ask.content[0].text).toMatch(/already/);
   });

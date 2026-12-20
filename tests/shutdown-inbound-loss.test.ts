@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { vi } from "vitest";
@@ -7,6 +7,18 @@ vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js"
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+// Each shutdown step's label, and its deadline as a test sets it (real by default).
+const shutdownSteps = vi.hoisted(() => ({ labels: [] as string[], deadline: (_label: string, ms: number) => ms }));
+vi.mock("../src/agent/shutdown-step.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/agent/shutdown-step.js")>();
+  return {
+    ...real,
+    boundedShutdownStep: (label: string, ms: number, run: () => Promise<unknown>) => {
+      shutdownSteps.labels.push(label);
+      return real.boundedShutdownStep(label, shutdownSteps.deadline(label, ms), run);
+    },
+  };
+});
 
 import {
   Agent,
@@ -119,13 +131,13 @@ describe("shutdown does not silently drop inbound messages", () => {
     await agent.start();
     agent["subsessionWiring"].stopBackends = () => new Promise<void>(() => {});
     // The steps' deadlines as 20 ms: what matters is that each one is bounded and in what order they run.
-    type Step = (label: string, timeoutMs: number, run: () => Promise<unknown>) => Promise<void>;
-    const steps = agent as unknown as { boundedShutdownStep: Step };
-    const bounded = steps.boundedShutdownStep.bind(agent);
-    const labels: string[] = [];
-    steps.boundedShutdownStep = (label, _timeoutMs, run) => { labels.push(label); return bounded(label, 20, run); };
+    shutdownSteps.labels = [];
+    shutdownSteps.deadline = () => 20;
+    onTestFinished(() => { shutdownSteps.deadline = (_label, ms) => ms; });
 
     await agent.stop();
+
+    const { labels } = shutdownSteps;
 
     expect(labels).toContain("task backends");
     expect(labels.indexOf("usage ledger")).toBeLessThan(labels.indexOf("doorbell"));

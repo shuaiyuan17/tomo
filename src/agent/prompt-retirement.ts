@@ -48,7 +48,7 @@ export interface PromptRetirementHost {
 /**
  * Which live sessions run on an out-of-date identity prompt, and their
  * retirement. Owns the hash of the identity prompt as last seen and the set
- * of sessions marked prompt-stale. Such a session STAYS in the manager's map,
+ * of sessions marked prompt-stale. Such a session stays in the manager's map,
  * so an in-flight conversation keeps its steering target; each is retired at
  * its own next idle boundary instead of all at once.
  */
@@ -74,28 +74,28 @@ export class PromptRetirement {
   }
 
   /**
-   * Detect changes to the prompt's IDENTITY parts (SOUL, AGENT, IDENTITY,
-   * harness rules — `buildIdentityPrompt`) and mark the live sessions that
-   * compact IN-PROCESS prompt-stale (`compactsInProcess`). MEMORY.md and
+   * Detect changes to the prompt's identity parts (SOUL, AGENT, IDENTITY,
+   * harness rules: `buildIdentityPrompt`) and mark the live sessions that
+   * compact in-process prompt-stale (`compactsInProcess`). MEMORY.md and
    * people-roster edits do not count: a live session is told about those as a
    * note before its next turn (prompt-context-notes.ts).
    *
-   * WHY ONLY THOSE. The SDK records a conversation's system prompt and every
+   * Why only those: the SDK records a conversation's system prompt and every
    * resume sends that record, whatever prompt it is handed. A compaction
    * inside a live process (SDK auto-compaction, `/compact`) writes a new
-   * record: the prompt THAT PROCESS was started with (checked on SDK
+   * record: the prompt that process was started with (checked on SDK
    * 0.3.337). So for a session that compacts in-process, closing a stale
    * process before its compaction is what lets the compaction record the new
    * text. A session tomo's LCM compacts (on disk, then a reload: a new process
-   * built from the current files) gains nothing from a retirement — the
-   * resume replays the record either way — and lost its background work, MCP
-   * connections and warm process for it. Those are left alone.
+   * built from the current files) gains nothing from a retirement (the
+   * resume replays the record either way) and would lose its background
+   * work, MCP connections and warm process for it. Those are left alone.
    *
    * A task session (`task:`) compacts in-process too, but is left out: its
    * prompt does not include the identity parts.
    *
    * A stale session is not retired on the spot: yanking a busy one out of the
-   * map orphaned its in-flight turn as a steering target. Each is retired at
+   * map would orphan its in-flight turn as a steering target. Each is retired at
    * its own next idle boundary (no turn in flight, no queued/steered work) by
    * retireWhenIdle, so active conversations finish undisturbed.
    */
@@ -121,39 +121,38 @@ export class PromptRetirement {
   }
 
   /**
-   * Close a prompt-stale session once it is truly idle — the next message for
+   * Close a prompt-stale session once it is truly idle: the next message for
    * its key then starts a process with the new prompt, which the session's
    * next in-process compaction records. An already-idle
    * session closes synchronously (its idle boundary is now). Closing a busy
    * session instead would reject its in-flight turn, and runWithRetry's
    * reset-and-retry branch would re-run the whole turn, repeating side effects
-   * its first half already performed — so the close waits for true idleness.
+   * its first half already performed, so the close waits for true idleness.
    *
    * Closed like any session whose conversation goes on (closeToResume): an
    * SDK id the registry has not stored yet is stored first (a refused write
    * is logged, and the session closes anyway), and the entry stays, closing,
-   * until the CLI child has exited. Retiring used to drop the entry at once
-   * and skip the store, so the next session could resume another
-   * conversation than this one, next to a child still writing.
+   * until the CLI child has exited. Dropping the entry at once and skipping
+   * the store would let the next session resume another conversation than
+   * this one, next to a child still writing.
    */
   private async retireWhenIdle(key: string, session: RuntimeSession): Promise<void> {
     // waitForIdle resolves when no turn is in flight, but a queued send()
     // woken by the same turn-completion can start a new turn before this
-    // continuation runs — re-check so a live conversation is never cut.
+    // continuation runs: re-check so a live conversation is never cut.
     //
     // Background tasks count too. A turn that launched a background subagent
-    // ends while the subagent keeps working, and close() kills it mid-run —
-    // so an edit to a prompt file (SOUL.md…) during a long agent run used to
-    // cut the agent off. Wait for the SDK to report the
-    // background set empty, but only up to a cap: a hung task must not keep
-    // a stale prompt alive forever.
+    // ends while the subagent keeps working, and close() kills it mid-run, so
+    // an edit to a prompt file (SOUL.md…) would cut a long agent run off. Wait
+    // for the SDK to report the background set empty, but only up to a cap: a
+    // hung task must not keep a stale prompt alive forever.
     // The cap starts at the first foreground-idle moment with background work,
     // not when retirement was scheduled: a long turn must not use it up and
     // leave a subagent it launched at the very end with no wait at all.
     let backgroundDeadline: number | null = null;
     let backgroundCapHit = false;
-    // Every exit from a wait re-checks isBusy(): a new turn can start while
-    // we wait on background work, and retiring then would reject it.
+    // Every exit from a wait re-checks isBusy(): a new turn can start during
+    // the wait on background work, and retiring then would reject it.
     // A runtime with no background tasks is never waited on: idle is idle.
     const tasks = session.tasks;
     const waitingOnBackground = () =>
@@ -184,7 +183,7 @@ export class PromptRetirement {
     }
     this.promptStale.delete(session);
     // Replaced or closed by another path (error reset, compact reload,
-    // shutdown) while we waited — nothing left to retire.
+    // shutdown) during the wait: nothing left to retire.
     if (!this.host.isCurrent(key, session)) return;
     this.host.closeToResume(key, session);
     log.info({ key }, "Prompt-stale session retired at idle boundary");

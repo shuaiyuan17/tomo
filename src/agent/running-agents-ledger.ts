@@ -11,23 +11,23 @@ import { asPreToolUseHook } from "./claude-tool-call.js";
  * Subagents and background commands that were running when the daemon went
  * away, kept on disk so the next start can tell each session what was cut off.
  *
- * WHY CONTINUOUS. A crash, SIGKILL or power loss runs no shutdown code, so a
- * list written only on the way down would cover just the graceful restart.
- * Instead every session's live set is mirrored on each start and end (the
- * `tasks` events the web Tasks panel reads: REPLACE semantics, so a task that
+ * Written continuously: a crash, SIGKILL or power loss runs no shutdown code,
+ * so a list written only on the way down would cover just the graceful
+ * restart. Every session's live set is mirrored on each start and end (the
+ * `tasks` events the web Tasks panel reads: replace semantics, so a task that
  * ended normally, was stopped, or finished with its turn simply drops out).
  * Each change is an atomic write (tmp + rename); progress-only changes are
  * written at most every `activityWriteMs`.
  *
- * ON START, whatever the previous run left under `running` moves to
- * `interrupted` (persisted at once, so a task of THIS run can never be mistaken
+ * On start, whatever the previous run left under `running` moves to
+ * `interrupted` (persisted at once, so a task of this run can never be mistaken
  * for one of the last). The daemon tells each session about its entries and
  * then acknowledges them: one notice per interruption, not one per restart.
  *
- * ON SHUTDOWN the ledger is frozen before sessions are closed: tearing a
+ * On shutdown the ledger is frozen before sessions are closed: tearing a
  * session down empties its task set, and that must not read as "finished".
  *
- * RESUME CAP (`autoResume` on). The startup notice tells the session to resume
+ * Resume cap (`autoResume` on). The startup notice tells the session to resume
  * its resumable subagents, and nothing else keeps track of offers: the one
  * gate is `gateResume`, called by a PreToolUse hook on every SendMessage. A
  * resumable agent found interrupted gets an entry in `resumes`; a SendMessage
@@ -46,7 +46,7 @@ export type InterruptedKind = "agent" | "command";
 export interface RunningTaskRecord {
   sessionKey: string;
   taskId: string;
-  /** `agent`: a subagent (resumable by id, Explore/Plan aside). `command`: a background shell — never resumable. */
+  /** `agent`: a subagent (resumable by id, Explore/Plan aside). `command`: a background shell, never resumable. */
   kind: InterruptedKind;
   taskType: string;
   subagentType?: string;
@@ -85,7 +85,7 @@ export interface RunningAgentsLedgerOptions {
   /** Throttle for writes that only move `lastActivityAt`. Default 30 s. */
   activityWriteMs?: number;
   warn?: (obj: Record<string, unknown>, msg: string) => void;
-  /** Keep resume counts and gate SendMessage on them (see RESUME CAP). */
+  /** Keep resume counts and gate SendMessage on them (see the resume cap in the module header). */
   autoResume?: boolean;
 }
 
@@ -191,9 +191,9 @@ export class RunningAgentsLedger {
   /**
    * The harness is about to close this session on purpose (a forced
    * compaction): what it is running now is cut off exactly as by a restart.
-   * Its running entries move to `interrupted` — the same record a restart
+   * Its running entries move to `interrupted` (the same record a restart
    * leaves, told to the session and resumed through the same notice and
-   * SendMessage gate — and, with `autoResume`, each resumable one gets a
+   * SendMessage gate) and, with `autoResume`, each resumable one gets a
    * resume entry. Written before the caller closes anything; returns the
    * records moved, or null when the write failed (the caller must not close
    * the session then: the agents would be lost without a record).
@@ -242,7 +242,7 @@ export class RunningAgentsLedger {
     });
   }
 
-  /** A session's full live task set after a change (REPLACE semantics); `ended`: runs that ended with it. */
+  /** A session's full live task set after a change (replace semantics); `ended`: runs that ended with it. */
   observe(sessionKey: string, tasks: readonly WatchTask[], ended: readonly { taskId: string; status: string }[] = []): void {
     if (this.frozen) return;
     const cut = this.cutOff.get(sessionKey);
@@ -394,10 +394,9 @@ export class RunningAgentsLedger {
 const RESUME_TOOL = "SendMessage";
 
 /**
- * The resume cap's only enforcement point (see RESUME CAP). `gate` is
+ * The resume cap's only enforcement point (see the module header). `gate` is
  * RunningAgentsLedger.gateResume for the session. A `gate` that throws
- * refuses the call (a gate that throws is a refusal) rather than letting an
- * uncounted resume through.
+ * refuses the call rather than letting an uncounted resume through.
  */
 export function resumeGate(gate: (taskId: string) => string | null): ToolGate {
   return (call) => {

@@ -104,7 +104,7 @@ export class InboundDispatcher {
 
   /**
    * Route an inbound message into the InboundBatcher or per-session queue.
-   * Resolves to whether the agent took CUSTODY of the message.
+   * Resolves to whether the agent took custody of the message.
    */
   async enqueueMessage(channel: Channel, message: IncomingMessage): Promise<boolean> {
     if (channel.name === "web" && (this.deps.isStopping() || this.deps.isRestoring() || message.isGroup || message.chatId !== "owner")) return false;

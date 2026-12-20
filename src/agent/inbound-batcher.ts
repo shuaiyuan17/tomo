@@ -65,18 +65,17 @@ export class InboundBatcher {
   /**
    * Shutdown: close admission and surrender everything still parked here.
    *
-   * The batcher is pure memory — `pendingBatches` is a Map and nothing about
-   * it is persisted — while the channel that fed it has usually already
-   * acknowledged the message (imsg commits its rowid cursor the moment the
-   * enqueue returns). So an item still sitting here when the process exits is
-   * gone in both directions at once: never processed, and never replayed.
-   * Handing it back to the caller is what lets it reach the transcript
-   * instead.
+   * The batcher is memory only (nothing in `pendingBatches` is persisted),
+   * while the channel that fed it has usually already acknowledged the
+   * message (imsg commits its rowid cursor the moment the enqueue returns).
+   * So an item still sitting here when the process exits would be never
+   * processed and never replayed. Handing it back to the caller lets it
+   * reach the transcript instead.
    *
    * Synchronous, and it sets `stopping` before it yields anything, so the
    * sweep is one-time: a late `enqueue` is refused rather than landing in a
    * Map nobody will look at again. Clearing the settle bookkeeping also
-   * releases any parked drain — `waitForBatchSettle` sees no deadline and
+   * releases any parked drain: `waitForBatchSettle` sees no deadline and
    * returns, and `drainPendingBatch` then finds its batch already taken.
    */
   drainForShutdown(): Map<string, InboundItem[]> {
@@ -98,17 +97,16 @@ export class InboundBatcher {
    * here: the caller queues mention-required groups directly, because
    * per-message mention filtering would be lost.
    *
-   * Fire-and-forget: returns as soon as the message is queued, NOT when the
-   * SDK turn completes. If a caller (e.g. a channel adapter) awaits this,
-   * that's fine — they don't block the next ingress on an in-flight turn,
-   * which is what lets rapid messages pile up for the queue to coalesce.
+   * Fire-and-forget: returns as soon as the message is queued, not when the
+   * SDK turn completes, so a caller (a channel adapter) that awaits this does
+   * not block the next ingress on an in-flight turn, which is what lets rapid
+   * messages pile up for the queue to coalesce.
    *
-   * Returns whether the message was TAKEN. `false` (only past
+   * Returns whether the message was taken. `false` (only past
    * `drainForShutdown`) means nothing here will ever look at it again, and the
    * answer has to travel back to the channel: a channel that reads a refusal
    * as success records its dedupe GUID and commits its cursor for a message
-   * that no longer exists anywhere — acknowledged and gone at once, which is
-   * the precise failure this class was changed to stop.
+   * that no longer exists anywhere.
    */
   enqueue(
     sessionKey: string,
@@ -118,9 +116,9 @@ export class InboundBatcher {
     inboxId?: string,
   ): boolean {
     // Past drainForShutdown nothing here will ever run again, so accepting an
-    // item would be the same silent drop this class just closed. Ingestion is
-    // closed and the channels are quiesced before the drain, so reaching this
-    // is already the exception — log it, and tell the caller.
+    // item would drop it silently. Ingestion is closed and the channels are
+    // quiesced before the drain, so reaching this is already the exception:
+    // log it, and tell the caller.
     if (this.stopping) {
       log.warn(
         { sessionKey, messageId: message.id, channel: channel.name },
@@ -136,7 +134,7 @@ export class InboundBatcher {
     batch.push(item);
     this.pendingBatches.set(sessionKey, batch);
 
-    // With steering on, the drain runs OUTSIDE the per-session queue so it
+    // With steering on, the drain runs outside the per-session queue so it
     // can inject into an in-flight turn instead of waiting behind it. The
     // settle window still applies either way (iMessage fragments must
     // coalesce before they reach the model). Without steering, queueing the
@@ -249,7 +247,7 @@ export class InboundBatcher {
         await this.host.processInboundItems(items, true);
         return;
       }
-      // No turn in flight, or one this batch may not join — process through
+      // No turn in flight, or one this batch may not join: process through
       // the ordinary per-session queue.
       this.host.enqueueInbound(sessionKey, items);
       return;

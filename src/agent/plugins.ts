@@ -16,7 +16,7 @@ import { isEnoent } from "../fs-utils.js";
 export interface PluginSpec {
   ref: string;
   /** True when the ref is known to be a filesystem path ("path" object form).
-   *  Undefined for string form — inferred from the ref shape. */
+   *  Undefined for string form: inferred from the ref shape. */
   isPath?: boolean;
   skipMcpDiscovery?: boolean;
 }
@@ -65,7 +65,7 @@ function isDirectory(p: string): boolean {
 
 /** Signals that a directory actually contains plugin components. Some
  *  marketplace plugins define everything (e.g. lspServers) in the marketplace
- *  entry itself, leaving an empty cache dir — passing those to the SDK loads
+ *  entry itself, leaving an empty cache dir: passing those to the SDK loads
  *  nothing, which deserves a warning rather than silence. */
 const COMPONENT_MARKERS = [
   ".claude-plugin/plugin.json",
@@ -125,7 +125,7 @@ export type PluginResolution =
  *
  *  Called at session spawn (not config load): CLI-installed plugin paths are
  *  version-pinned (cache/<mkt>/<name>/<version>) and change on update, with
- *  old dirs deleted after ~7 days — resolving late keeps a long-running
+ *  old dirs deleted after ~7 days; resolving late keeps a long-running
  *  daemon pointing at live paths. Unresolvable entries are skipped with a
  *  warning; a bad plugin ref should never take sessions down. */
 export function resolvePlugins(
@@ -178,7 +178,7 @@ export function inspectPlugins(
   });
 }
 
-/** The session start's log line for one resolution (unchanged wording). */
+/** The session start's log line for one resolution. */
 function logResolution(result: PluginResolution): void {
   switch (result.status) {
     case "resolved":

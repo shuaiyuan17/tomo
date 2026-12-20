@@ -11,14 +11,14 @@ export interface PromptContextNotesHost {
   liveSession(key: string): RuntimeSession | undefined;
   /** Is the session being retired for an identity-prompt change (prompt-retirement.ts)? */
   isPromptStale(session: RuntimeSession): boolean;
-  /** Was the session built with the SHARED prompt variant? */
+  /** Was the session built with the shared prompt variant? */
   hasSharedPrompt(session: RuntimeSession): boolean;
 }
 
 /**
  * What each live session's prompt showed of MEMORY.md and the people roster,
- * and the change notes that tell a session what changed since (#621: a memory
- * or roster edit never retires a session). Owns the snapshot per session, the
+ * and the change notes that tell a session what changed since (a memory or
+ * roster edit never retires a session). Owns the snapshot per session, the
  * one note in flight per session, and what a dm: conversation's full prompt
  * showed while its session runs on the shared variant.
  *
@@ -89,7 +89,7 @@ export class PromptContextNotes {
    *   is told once.
    * - Anything else (lines reordered, a heading added or removed, too many
    *   lines): a note that lists nothing and says to read the files again.
-   *   The session is NOT retired for it: a resumed conversation goes on with
+   *   The session is not retired for it: a resumed conversation goes on with
    *   the system prompt the SDK recorded on its first request (`snapshot` in
    *   the SDK's `systemPrompt` option), until it is compacted, so a new
    *   session would show the old text too, and nobody would tell it.
@@ -102,7 +102,7 @@ export class PromptContextNotes {
    * built from the current files anyway), when it is already being retired,
    * and when the turn is not the session's own audience (below).
    *
-   * ONE NOTE IN FLIGHT PER SESSION. Turns for one key overlap (a steer joins
+   * One note in flight per session. Turns for one key overlap (a steer joins
    * the turn running), and two notes in flight could not be rolled back
    * independently: one snapshot cannot say "the first change is untold, the
    * second is told". While a note is in flight a later turn gets none; what
@@ -143,8 +143,8 @@ export class PromptContextNotes {
    * The prompt as `session` should get it. The change note is taken before
    * the turn has its session, and the session can still be replaced after
    * that (an identity change retires one that compacts in-process in
-   * getOrCreateLiveSession, a session error retries on a new one). A replacement is built from the current
-   * files, so a note written for its predecessor would tell it its prompt
+   * getOrCreateLiveSession, a session error retries on a new one). A
+   * replacement is built from the current files, so a note written for its predecessor would tell it its prompt
    * shows text it does not: strip it. The ticket travels with the request
    * (`RunWithRetryRequest.contextNote`), so this never matches notes by text.
    */

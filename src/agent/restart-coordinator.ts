@@ -50,18 +50,18 @@ export class RestartCoordinator {
   /**
    * A session-originated `tomo restart` is acknowledged only when its Bash
    * result comes back through the SDK event stream. Starting the helper here
-   * gives us an exact persistence boundary instead of racing daemon shutdown
+   * gives an exact persistence boundary instead of racing daemon shutdown
    * against an arbitrary timer.
    *
-   * ASSUMPTION, worth stating because nothing enforces it: we treat the
-   * arrival of the streamed `tool_result` event as proof that the SDK child
-   * has already written that result to its transcript. There is no flush
-   * handshake — the event says the child produced the result, not that it
-   * durably recorded it. If the child batches its JSONL writes, a restart
-   * fired on this event could still race the write, which would land us back
-   * in #257 with a narrower window. The end-of-turn fallback is strictly safer
-   * on that axis (the turn is over, so the write has happened), and this path
-   * exists because it is *sooner*. Revisit if the SDK ever exposes a flush.
+   * Assumption, unenforced: the arrival of the streamed `tool_result` event
+   * is taken as proof that the SDK child has already written that result to
+   * its transcript. There is no flush handshake: the event says the child
+   * produced the result, not that it durably recorded it. If the child
+   * batches its JSONL writes, a restart fired on this event could still race
+   * the write, and the transcript would get the CLI's interrupted/rejected
+   * fallback in place of the result. The end-of-turn fallback is safer on
+   * that axis (the turn is over, so the write has happened); this path exists
+   * because it is sooner. Revisit if the SDK ever exposes a flush.
    *
    * `BashOutput` is accepted alongside `Bash`: a backgrounded
    * `tomo restart &`-style invocation returns its marker through the
@@ -98,11 +98,10 @@ export class RestartCoordinator {
     if (!request) return;
 
     if (this.restartInFlight) {
-      // DRAIN, don't just return. This marker's own file is already consumed,
-      // but a second `tomo restart` in the same turn leaves a second file, and
-      // returning here left it on disk: the restart completes, and within the
-      // TTL the next turn's fallback claims the straggler and restarts AGAIN,
-      // announcing the older reason.
+      // Drain, don't just return. This marker's own file is already consumed,
+      // but a second `tomo restart` in the same turn leaves a second file;
+      // left on disk, the next turn's fallback would claim it within the TTL
+      // after the restart and restart again, announcing the older reason.
       const alsoDropped = this.drainRestartRequests(sessionKey, "superseded");
       this.queuePendingErrorNote(
         sessionKey,
@@ -133,7 +132,7 @@ export class RestartCoordinator {
   /**
    * Throw away restart requests this daemon will not honour, and say so.
    *
-   * `superseded`: a restart is not a queue — once one is in flight, every
+   * `superseded`: a restart is not a queue: once one is in flight, every
    * other request for that session is answered by it, and leaving a file
    * behind means the daemon comes back up and restarts a second time off a
    * request nobody is waiting on. `shutting-down`: a restart would resurrect a
@@ -175,19 +174,18 @@ export class RestartCoordinator {
    * the Bash tool result, and the model writes the command: `tomo restart
    * >/dev/null`, a redirect into a log, or `... | tail -1` all discard it. The
    * CLI has already told the owner a restart is coming, so the turn ending is
-   * the backstop — later than the acknowledgement boundary #257 wants, but
-   * still after the SDK recorded the tool result, and infinitely better than
-   * silently doing nothing. A request claimed here is one that mid-turn
+   * the backstop: later than the acknowledgement boundary, but still after the
+   * SDK recorded the tool result. A request claimed here is one that mid-turn
    * acknowledgement missed, so log it: a rising rate means the model has
    * settled on a redirecting invocation and the happy path has gone dark.
    */
   handleTurnComplete(sessionKey: string): void {
     if (this.stopping) {
-      // `tomo stop` MUST NOT be undone by a restart. The completion signal
+      // `tomo stop` must not be undone by a restart. The completion signal
       // fires on shutdown exits too (that is the point of the `finally`), so
       // without this a session that had just asked for a restart would have
       // its request claimed here and spawn a helper that brings the daemon
-      // straight back up — the user's stop silently reversed.
+      // straight back up, silently reversing the stop.
       this.drainRestartRequests(sessionKey, "shutting-down");
       return;
     }

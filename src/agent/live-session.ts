@@ -39,7 +39,7 @@ import { ReadReceiptTracker } from "./read-receipts.js";
 import { createClaimLock } from "../runtime/session.js";
 import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall } from "../runtime/session.js";
 
-// Re-exported so existing `./live-session.js` imports keep working.
+// Re-exported for callers that import them from `./live-session.js`.
 export {
   QUERY_TIMEOUT_ERROR_PREFIX,
   STEER_MERGED,
@@ -64,11 +64,6 @@ export {
 export type { MessageRequest, ReplyContext, SendOptions, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
 import type { MessageRequest, ReplyContext, SendOptions, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
 
-/**
- * One block's in-flight delivery. `abandoned` is the latch that keeps
- * `onBlockAbandoned` to exactly one call per block, whoever gives up first —
- * the delivery budget expiring, the sink throwing, or the session closing.
- */
 /** A block handed to one request's `onBlock`, kept so `supersedes` can take it back. */
 interface ShippedBlock {
   req: TurnRequest;
@@ -78,6 +73,11 @@ interface ShippedBlock {
   seq: number;
 }
 
+/**
+ * One block's in-flight delivery. `abandoned` is the latch that keeps
+ * `onBlockAbandoned` to exactly one call per block, whoever gives up first:
+ * the delivery budget expiring, the sink throwing, or the session closing.
+ */
 interface OutstandingDelivery {
   req: TurnRequest;
   abandoned: boolean;
@@ -92,20 +92,19 @@ export interface LiveSessionSettings {
   /**
    * A tool from mounted external MCP server `serverName` failed with an
    * authorization error. The host refreshes that server's OAuth token and
-   * re-mounts it, so the NEXT call in this same session works without the
-   * owner re-running `/mcp login`.
+   * re-mounts it, so the next call in this session works without the owner
+   * re-running `/mcp login`.
    *
-   * The reported outcome drives this session's retry budget: only an actually
-   * attempted exchange (`refreshed` / `failed`) is charged against it. A
-   * `skipped` result — nothing to refresh, or an interactive `/mcp login`
-   * already owns the credential — costs nothing, so a 401 arriving mid-login
-   * does not burn the session's ability to recover afterwards.
+   * Only an attempted exchange (`refreshed` / `failed`) is charged against
+   * this session's retry budget. `skipped` (nothing to refresh, or an
+   * interactive `/mcp login` owns the credential) costs nothing, so a 401
+   * arriving mid-login does not use up the session's later recovery.
    */
   onMcpAuthError?: (serverName: string) => Promise<McpAuthRefreshOutcome> | McpAuthRefreshOutcome;
   /** Clock for the MCP auth-refresh rate window. Injected by tests. */
   now?: () => number;
   /**
-   * `turn`: the running turn's reply context, ONLY for a main-thread `Bash`
+   * `turn`: the running turn's reply context, only for a main-thread `Bash`
    * result whose tool_use was issued by that same, still-running turn.
    * Anything that cannot be tied to the turn (background output, subagent
    * calls, a result arriving after its turn ended) carries none.
@@ -113,7 +112,7 @@ export interface LiveSessionSettings {
    */
   onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall) => void;
   /**
-   * Set when this session RESUMES an existing SDK session: its id and the
+   * Set when this session resumes an existing SDK session: its id and the
    * usage baseline persisted for it, if any. The SDK's first result on a
    * resume already carries the totals the transcript saved, so per-turn
    * deltas start from `baseline` instead of 0. See `turnUsage`.
@@ -204,12 +203,12 @@ export class LiveSession implements RuntimeSession {
   /**
    * Live, non-ambient background tasks (subagents, background shells,
    * workflows) as last reported by the SDK's `background_tasks_changed`
-   * message, which carries the full set with REPLACE semantics. A turn can
-   * end while these keep running; closing the session then kills them.
+   * message, which carries the full set (replace, not merge). A turn can end
+   * while these keep running; closing the session then kills them.
    */
   private backgroundTaskIds = new Set<string>();
   /**
-   * Live AMBIENT tasks (watchers the model left running on purpose). They do
+   * Live ambient tasks (watchers the model left running on purpose). They do
    * not hold a compact or a prompt retirement, but closing the session kills
    * them too, so the idle reaper must not (see LiveSessionManager).
    */
@@ -295,8 +294,8 @@ export class LiveSession implements RuntimeSession {
   private onInformational: LiveSessionSettings["onInformational"];
   private onAgentStarted: LiveSessionSettings["onAgentStarted"];
   private onToolAnswered: LiveSessionSettings["onToolAnswered"];
-  // Maps tool_use_id → tool name so we can label tool_result log lines
-  // (the result event only carries the use id, not the original name).
+  // tool_use_id → tool name, to label tool_result log lines (the result event
+  // carries only the use id).
   private pendingToolNames = new Map<string, string>();
   /** Main-thread tool_use id → the reply context of the turn that issued it. */
   private pendingToolTurns = new Map<string, ReplyContext>();
@@ -307,16 +306,15 @@ export class LiveSession implements RuntimeSession {
   private activityTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * Depth of in-flight `onBlock` delivery. While > 0 the inactivity timer is
-   * DISARMED and refreshes are ignored — see shipBlock for why.
+   * disarmed and refreshes are ignored (see shipBlock).
    */
   private deliverySuspensions = 0;
   /**
-   * The block whose `onBlock` is currently being awaited, if any. Published so
-   * `close()` can give up on it SYNCHRONOUSLY — a session that is being torn
-   * down must not leave a transcript slot open while the sink waits out the
-   * delivery budget. At most one exists at any instant, because delivery is
-   * serialized (handleEvent does not pull the next event until shipBlock has
-   * returned).
+   * The block whose `onBlock` is being awaited, if any, so `close()` can give
+   * up on it synchronously: a session being torn down must not leave a
+   * transcript slot open while the sink waits out the delivery budget. At
+   * most one exists at a time: handleEvent does not pull the next event until
+   * shipBlock has returned.
    */
   private outstandingDelivery: OutstandingDelivery | null = null;
 
@@ -446,7 +444,7 @@ export class LiveSession implements RuntimeSession {
     return this.backgroundTaskIds.size > 0;
   }
 
-  /** True while the SDK reports ANY live background task, ambient ones included. */
+  /** True while the SDK reports any live background task, ambient ones included. */
   hasAnyLiveTasks(): boolean {
     return this.backgroundTaskIds.size > 0 || this.ambientTaskIds.size > 0;
   }
@@ -456,7 +454,7 @@ export class LiveSession implements RuntimeSession {
     this.lastActivity = Date.now();
   }
 
-  /** Epoch ms of the last activity — see `lastActivity`. */
+  /** Epoch ms of the last activity; see `lastActivity`. */
   lastActivityAt(): number {
     return this.lastActivity;
   }
@@ -556,10 +554,10 @@ export class LiveSession implements RuntimeSession {
   }
 
   private refreshActivityTimeout(): void {
-    // Inactivity accounting is SUSPENDED while a block is being delivered.
-    // Guarded here as well as at the suspend site because send()/steer() can
-    // refresh from another task while the event loop sits in `await onBlock`,
-    // which would silently re-arm the timer we just disarmed.
+    // Inactivity accounting is suspended while a block is being delivered.
+    // Guarded here as well as at the suspend site: send()/steer() can refresh
+    // from another task while the event loop sits in `await onBlock`, which
+    // would re-arm the disarmed timer.
     if (this.deliverySuspensions > 0) return;
     if (!this.alive || !this.isBusy()) {
       this.clearActivityTimeout();
@@ -575,25 +573,24 @@ export class LiveSession implements RuntimeSession {
   }
 
   /**
-   * A local timeout means the SDK child may still be working on input we have
-   * already yielded. Close the live child instead of merely clearing request
+   * A local timeout means the SDK child may still be working on input already
+   * yielded. Close the live child instead of only clearing request
    * bookkeeping; otherwise later sends can be pushed into a stale in-flight
-   * conversation that this wrapper now believes is idle. Closing kills the
-   * child only: the conversation itself stays linked, and the next turn
-   * resumes it (LiveSessionManager's timeout branch).
+   * conversation that this wrapper believes is idle. Closing kills the child
+   * only: the conversation stays linked, and the next turn resumes it
+   * (LiveSessionManager's timeout branch).
    */
   private timeoutTurn(err: Error): void {
-    // FAIL FIRST, THEN CLOSE. close() now rejects the in-flight turn itself,
-    // with a generic "Session is closed" — running it first would hand the
-    // caller that instead of this specific timeout, and LiveSessionManager
-    // keys on the timeout prefix to keep the conversation and wait out the
-    // child's exit before resuming.
+    // Fail first, then close. close() rejects the in-flight turn itself with a
+    // generic "Session is closed", which would hide this timeout, and
+    // LiveSessionManager keys on the timeout prefix to keep the conversation
+    // and wait out the child's exit before resuming.
     this.failTurn(err);
     this.close();
   }
 
   /**
-   * True while a turn is in flight — including steered messages the CLI may
+   * True while a turn is in flight, including steered messages the CLI may
    * still run as a follow-up turn after the current one resolves.
    */
   isBusy(): boolean {
@@ -609,19 +606,17 @@ export class LiveSession implements RuntimeSession {
    * Claim an SDK-initiated (unowned) turn for the session's default delivery
    * target, synchronously.
    *
-   * SYNCHRONOUS IS THE POINT. The check and the assignment happen in one step
-   * with no await between them, so this can never interleave with the
-   * check-and-claim in `acquireTurn` — whichever runs first wins and the other
-   * observes a busy session. That is half of "wait for idle then claim is
-   * atomic"; the other half is the loop in `acquireTurn`.
+   * The check and the assignment happen with no await between them, so this
+   * cannot interleave with the check-and-claim in `acquireTurn`: whichever
+   * runs first wins and the other sees a busy session. That is half of what
+   * makes "wait for idle, then claim" atomic; the other half is the loop in
+   * `acquireTurn`.
    *
-   * Called on the FIRST event of an unowned turn whatever that event carries —
-   * a root `tool_use` claims exactly like text does. It used to claim only on
-   * `text`/`thinking`, which left a tool-first autonomous turn invisible to
-   * `isBusy()`: a heartbeat, cron or user `send()` sailed through
-   * `waitForIdle()`, took `currentRequest` for itself and cleared `parts`, and
-   * the unowned turn's later text then flowed out through the WRONG turn's
-   * sink.
+   * Called on the first event of an unowned turn whatever it carries: a root
+   * `tool_use` claims like text does. Claiming only on text would leave a
+   * tool-first autonomous turn invisible to `isBusy()`, so a heartbeat, cron
+   * or `send()` could take `currentRequest` and clear `parts`, and the unowned
+   * turn's later text would go out through the wrong turn's sink.
    */
   private claimUnownedTurn(reason: string): TurnRequest | null {
     if (this.currentRequest) return this.currentRequest;
@@ -636,29 +631,27 @@ export class LiveSession implements RuntimeSession {
   }
 
   /**
-   * WHOSE RESULT IS THIS. Results are matched to requests by position, so one
-   * extra result shifts every later reply onto the next request: on
-   * 2026-11-14 a web message got "I'm not sure how to respond to that." and
-   * its real reply went to a context nudge that arrived next, whose output is
-   * suppressed, so the reply reached nobody.
+   * Whose result is this? Results are matched to requests by position, so one
+   * extra result shifts every later reply onto the next request (a real reply
+   * can land on a suppressed context nudge and reach nobody).
    *
-   * The extra result came from the CLI itself. On resume it re-delivers the
+   * The CLI makes such extra results itself: on resume it re-delivers the
    * notification of a background task the previous process left running
    * (`task_notification`, status "stopped") and closes it with a result of
    * its own: success, `num_turns: 0`, empty text, no `user_message_uuids`,
-   * `origin: { kind: "task-notification" }` (reproduced against the real CLI).
+   * `origin: { kind: "task-notification" }`.
    *
    * Ignored ("foreign": the caller drops it and the current turn goes on):
    * 1. a result the CLI started for a task notification, when the current
-   *    request is one we sent (has a client uuid) and the result does not
-   *    name it (nor one merged into it) in `user_message_uuids`;
+   *    request is one sent from here (has a client uuid) and the result does
+   *    not name it (nor one merged into it) in `user_message_uuids`;
    * 2. backstop for anything unstamped: a success with zero turns, no text
    *    and no assistant frame this turn is nobody's answer.
    *
    * A stamped result that does not name the current request (nor one merged
-   * into it) is only REPORTED: it still ends the current request as before.
-   * Re-aligning on it would need delivery itself to be owned by uuid (blocks
-   * ship before the result arrives), which is a larger change.
+   * into it) is only reported: it still ends the current request. Re-aligning
+   * on it would need delivery itself to be owned by uuid (blocks ship before
+   * the result arrives).
    */
   private attributeResult(result: SdkResultLike): "ours" | "foreign" {
     const current = this.currentRequest;
@@ -674,13 +667,12 @@ export class LiveSession implements RuntimeSession {
     const stamped = result.user_message_uuids ?? (result.user_message_uuid ? [result.user_message_uuid] : []);
     const merged = this.mergedRequests.map((m): string | undefined => (m as Partial<MessageRequest>).message?.uuid).filter((id): id is string => !!id);
     const namesOurs = stamped.includes(mine) || merged.some((id) => stamped.includes(id));
-    // A result that NAMES our message is ours whatever its origin. The CLI
-    // folds a queued message into the turn it runs for a background task's
-    // notification and stamps that result `origin: task-notification` with
-    // OUR uuid. Dropping it on origin alone left the request open after the
-    // CLI went idle, and 10 minutes later the inactivity timeout fired on a
-    // turn that had long ended (s58 2026-11-28, s62 2026-11-29: both
-    // sub-sessions were simply waiting on a background job).
+    // A result that names this request's message is ours whatever its origin.
+    // The CLI folds a queued message into the turn it runs for a background
+    // task's notification and stamps that result `origin: task-notification`
+    // with our uuid. Dropping it on origin alone would leave the request open
+    // after the CLI went idle, until the inactivity timeout fired on a turn
+    // that had long ended.
     if (result.origin?.kind === "task-notification" && !namesOurs) return ignore("task-notification turn");
 
     if (stamped.length === 0) {
@@ -706,19 +698,13 @@ export class LiveSession implements RuntimeSession {
    * Claim an unowned turn from its first assistant event, labelling the claim
    * with the kind of block that opened it.
    *
-   * The label is not decoration. On 2026-08-28 a DM reply the owner never
-   * received was traced to `reason: "assistant_thinking"` in the log: the model
-   * had written its answer inside a `thinking` block, and with `showThinking`
-   * off that block was dropped. Nothing was broken and nothing was logged above
-   * info — the reply simply did not exist as far as delivery was concerned, and
-   * it took a log forensics pass to establish that. So an unowned turn that
-   * opens with a thinking block the flag would hide is a warn, with the length
-   * that made it worth noticing.
+   * The label is how a lost reply is traced: a model that writes its answer
+   * inside a `thinking` block with `showThinking` off has it dropped, with
+   * nothing else logged above info. So an unowned turn that opens with a
+   * thinking block the flag hides is a warn, with its length.
    *
-   * A NON-EMPTY such block is dropped by renderBlock too, so this is still a
-   * shape worth seeing in the log. Nothing about the claim
-   * itself depends on the block's content — `shipBlock` decides delivery, as
-   * it does for every other block.
+   * Nothing about the claim itself depends on the block's content: `shipBlock`
+   * decides delivery, as for every other block.
    */
   private claimFirstUnownedEvent(content: unknown[]): void {
     let reason = "assistant_event";
@@ -729,9 +715,8 @@ export class LiveSession implements RuntimeSession {
       if (isThinkingBlock(block)) {
         reason = "assistant_thinking";
         openedWithHiddenThinking = !this.showThinking;
-        // TRIMMED, because that is the length the delivery rule reads: a
-        // whitespace-only block is the `omitted` residue and delivers nothing,
-        // and the warn must not claim otherwise.
+        // Trimmed, as the delivery rule reads it: a whitespace-only block is
+        // the `omitted` residue and delivers nothing.
         chars = block.thinking.trim().length;
         break;
       }
@@ -753,47 +738,38 @@ export class LiveSession implements RuntimeSession {
   /**
    * Hand one completed content block to the turn's delivery sink.
    *
-   * Awaited by the event loop, which is what keeps blocks in model order: the
-   * next SDK event is not pulled until this one has shipped. A send that fails
-   * is logged and swallowed — a dead channel must not abort a turn that is
-   * still doing useful work.
+   * Awaited by the event loop, which keeps blocks in model order: the next SDK
+   * event is not pulled until this one has shipped. A send that fails is
+   * logged and swallowed: a dead channel must not abort a turn that is still
+   * doing useful work.
    *
-   * INACTIVITY ACCOUNTING IS SUSPENDED FOR THE DURATION OF THE SEND.
+   * Inactivity accounting is suspended for the send. The inactivity timer is
+   * there to notice a model that stopped producing; a slow channel is not
+   * that. Refreshes happen only as SDK events are consumed, and none are
+   * consumed during `await onBlock`, so a wedged send (iMessage) would run the
+   * clock down on a healthy turn and kill the session. The timer is disarmed
+   * before the await and re-armed after, and delivery has its own, shorter
+   * budget: a block that exceeds it is abandoned (logged, reported to the
+   * sink), and the turn continues.
    *
-   * The inactivity timer exists to notice a MODEL that has stopped producing.
-   * A slow channel is not that, but it used to look exactly like it: the timer
-   * was refreshed on the event that carried this block and then we sat in
-   * `await onBlock`, unable to refresh again, because refreshes only happen
-   * when we consume an SDK event and we are no longer consuming any. Real
-   * events kept arriving and piling up in the SDK's own queue, invisible to
-   * the timer. A wedged iMessage send therefore ran the clock down on a
-   * perfectly healthy turn and killed the session — the owner got his late
-   * block AND a spurious timeout error.
-   *
-   * So the timer is disarmed before the await and re-armed after, and delivery
-   * gets its own, much shorter budget instead. A block that blows that budget
-   * is abandoned: logged, reported to the sink as abandoned, turn continues.
-   * The turn is never killed for it.
-   *
-   * ABANDONMENT IS DECIDED HERE, NOT DEFERRED TO THE LATE PROMISE. The promise
-   * is left running because there is no cancellation to hand a channel, but the
-   * block's OUTCOME OF RECORD is settled the moment we give up on it — the sink
-   * is told (`onBlockAbandoned`) before the next block is handed over. Letting
-   * the late promise write the outcome instead is what let block B's transcript
-   * entry overtake block A's, or made A's vanish entirely when its send never
-   * settled at all.
+   * Abandonment is decided here, not by the late promise. The promise keeps
+   * running (a channel cannot be cancelled), but the block's outcome of record
+   * is settled when it is given up: the sink is told (`onBlockAbandoned`)
+   * before the next block is handed over. Left to the late promise, block B's
+   * transcript entry could overtake A's, or A's vanish when its send never
+   * settles.
    */
   private async shipBlock(block: ResponseBlock, shippedTo?: ShippedBlock[]): Promise<void> {
     if (block.type === "thinking" && !this.showThinking) {
-      // DROPPED, with a warn that records the length. Under `omitted` a
+      // Dropped, with a warn that records the length. Under `omitted` a
       // non-empty thinking block is a summary of what the model wrote, not
-      // the words themselves (see the header), and a summary delivered as a
-      // reply puts words in the model's mouth. Empty thinking blocks are the
-      // normal case and stay silent, so this cannot flood the log; the rate
-      // of these warns is the signal that the model is still composing
-      // replies in thinking blocks. Remembered for the end of the turn: a
-      // turn whose only content was a dropped thinking block must resolve
-      // silent, without the "no reply text" warn an empty turn gets.
+      // its words (see renderBlock in block-render.ts), and delivered as a
+      // reply it would put words in the model's mouth. Empty thinking blocks
+      // are the normal case and stay silent; the rate of these warns shows
+      // whether the model still composes replies in thinking blocks.
+      // Remembered for the end of the turn: a turn whose only content was a
+      // dropped thinking block resolves silent, without the "no reply text"
+      // warn an empty turn gets.
       const chars = block.text.trim().length;
       if (chars > 0) {
         this.droppedThinkingThisTurn = true;
@@ -814,13 +790,11 @@ export class LiveSession implements RuntimeSession {
     if (!req || !onBlock) {
       if (!this.unownedTurnDropLogged) {
         this.unownedTurnDropLogged = true;
-        // ERROR, not warn: this is the one path on which a block the model
-        // actually wrote reaches nobody and is never retried. Silent loss of
-        // the owner's reply is the worst failure this subsystem has, so it must
-        // not sit at a level that routine log reading skips. Latched to once
-        // per turn so a chatty orphan turn cannot flood the log. Logged HERE,
-        // at the drop, rather than at claim time: a turn that claims nothing
-        // because it opened with a tool call has lost no content yet.
+        // Error, not warn: this is the one path on which a block the model
+        // wrote reaches nobody and is never retried. Latched to once per turn
+        // so a chatty orphan turn cannot flood the log. Logged at the drop,
+        // not at claim time: a turn that claims nothing because it opened with
+        // a tool call has lost no content yet.
         log.error(
           { session: this.sessionKey },
           "Unowned SDK turn has no default delivery target; DROPPING the content block",
@@ -829,8 +803,8 @@ export class LiveSession implements RuntimeSession {
       return;
     }
 
-    // A text block reaching the sink is the model having said its piece; any
-    // earlier dropped-thinking episode is moot from here.
+    // A text block reaching the sink is the model having said its piece; an
+    // earlier dropped thinking block no longer needs repeating.
     if (block.type === "text") this.undeliveredReplyPending = false;
     // Counted for every call, tracked or not: `seq` must match the sink's count.
     const seq = this.nextBlockCall(req);
@@ -889,12 +863,11 @@ export class LiveSession implements RuntimeSession {
    * them is never sent. Unknown uuids (a user message, an earlier turn) are
    * left alone.
    *
-   * Decided (owner, 12/12): a superseded block is not part of the turn's
-   * answer, so it leaves the response, and with it an `always` transcript,
-   * even where the channel could not take it back (iMessage, Telegram). An
-   * `on-delivery` entry already written for a block the web view then drops
-   * stays. Both are rare: the SDK supersedes only after a refusal fallback or
-   * a response it dropped.
+   * A superseded block is not part of the turn's answer, so it leaves the
+   * response, and with it an `always` transcript, even where the channel
+   * could not take it back (iMessage, Telegram). An `on-delivery` entry
+   * already written for a block the web view then drops stays. Both are rare:
+   * the SDK supersedes only after a refusal fallback or a response it dropped.
    */
   private async dropSuperseded(uuids: readonly unknown[]): Promise<void> {
     let dropped = 0;
@@ -935,17 +908,15 @@ export class LiveSession implements RuntimeSession {
     } finally {
       if (this.outstandingDelivery === outstanding) this.outstandingDelivery = null;
       this.deliverySuspensions--;
-      // Back on the clock, with a FULL window: the turn has been making
-      // progress the whole time, it was only our accounting that was paused.
+      // Back on the clock with a full window: only the accounting was paused.
       this.refreshActivityTimeout();
     }
   }
 
   /**
    * Report this block to the sink as given up on, exactly once. The send
-   * itself keeps running — there is no cancellation to hand a channel — but
-   * its OUTCOME OF RECORD is settled here, in order, at the moment we stop
-   * treating it as pending.
+   * keeps running (a channel cannot be cancelled), but its outcome of record
+   * is settled here, in order (see shipBlock).
    */
   private abandonDelivery(outstanding: OutstandingDelivery): void {
     if (outstanding.abandoned) return;
@@ -955,29 +926,26 @@ export class LiveSession implements RuntimeSession {
 
   private async handleEvent(event: SDKMessage): Promise<void> {
     this.lastActivity = Date.now();
-    // A RETIRED SESSION HANDLES NOTHING. close() rejected every request, but
-    // the SDK can still hand over events it had already buffered — and the
-    // event loop may have been parked in `await onBlock` when close() ran.
-    // With no current request, the next assistant event would be claimed as
-    // an unowned turn and shipped to the default target: text from a turn
-    // the owner just stopped with /rewind, arriving after the rewind reply.
+    // A closed session handles nothing. close() rejected every request, but
+    // the SDK can still hand over events it had buffered, and the event loop
+    // may have been parked in `await onBlock` when close() ran. With no
+    // current request, the next assistant event would be claimed as an
+    // unowned turn and shipped to the default target: text from a turn the
+    // owner just stopped with /rewind, arriving after the rewind reply.
     if (!this.alive) return;
     this.refreshActivityTimeout();
 
-    // Everything the SDK says ABOUT the turn (retry, rate limit, refusal, tool
+    // Everything the SDK says about the turn (retry, rate limit, refusal, tool
     // progress, typed error, model, suggestion) goes to the watch bus for the
     // web UI. Observability only: it never touches turn state.
     const signal = sdkSignalOf(event);
     if (signal) this.publishSignal(signal);
 
-    // Events originating inside a subagent (Agent tool) carry
-    // parent_tool_use_id. They must never reach the channel-facing callbacks:
-    // the subagent's interim narration would ship to the user as Tomo's own
-    // words mid-turn, and its text would pollute `parts` (so it could also
-    // surface in the final response — or be silently dropped, depending on
-    // whether a request happened to be in flight when the block arrived).
-    // The subagent's outcome reaches the user when the main agent folds the
-    // Agent tool result into its own reply.
+    // Events from inside a subagent (Agent tool) carry parent_tool_use_id and
+    // never reach the channel-facing callbacks: the subagent's narration would
+    // ship as Tomo's own words mid-turn, and its text would pollute `parts`.
+    // Its outcome reaches the user when the main agent folds the Agent tool
+    // result into its own reply.
     const parentToolUseId = (event as { parent_tool_use_id?: string | null }).parent_tool_use_id ?? null;
     if (parentToolUseId) {
       this.logSubagentEvent(event, this.subagentTypeById.get(parentToolUseId) ?? "subagent");
@@ -988,42 +956,29 @@ export class LiveSession implements RuntimeSession {
     // once, the first frame that names it. Observability only.
     if (event.type === "assistant") this.publishRead(event);
 
-    // An `assistant` event carries COMPLETE content blocks. There are no
-    // deltas to reassemble (#292 removed streaming), so this is the earliest
-    // moment a block is finished and can ship. Waiting for `result` instead is
-    // what left the owner unanswered for the length of a turn.
+    // An `assistant` event carries complete content blocks (no deltas), so
+    // this is the earliest moment a block is finished and can ship.
     //
-    // WHAT AWAITING shipBlock DOES AND DOES NOT BUY US. It orders our own
-    // sends: the next SDK event is not handled until this block has reached
-    // the channel, so blocks arrive in model order. It does NOT hold back the
-    // CLI. `Query.readMessages()` (SDK 0.3.246) drains the transport into an
-    // internal queue on its own schedule, independent of how fast we consume
-    // it — so by the time block A is on the owner's phone the CLI has very
-    // likely already started, and may already have finished, the tool_use that
-    // A precedes. Blocking the CLI is not something this layer can do and is
-    // not what the feature needs: the requirement is "my text reaches him
-    // while the turn is still running", which is exactly what awaiting here
-    // delivers.
+    // Awaiting shipBlock orders the sends: the next SDK event is not handled
+    // until this block has reached the channel, so blocks arrive in model
+    // order. It does not hold back the CLI: `Query.readMessages()` drains the
+    // transport into an internal queue on its own schedule, so by the time
+    // block A is delivered the CLI has likely started, maybe finished, the
+    // tool_use A precedes. What is needed is that text reaches the owner while
+    // the turn is still running, and that is what this gives.
     if (event.type === "assistant" && event.message?.content) {
       this.turnSawAssistant = true;
-      // CLAIM ON THE FIRST EVENT OF THE TURN, WHATEVER IT CARRIES.
-      //
-      // An assistant event with no owner is an SDK-initiated (autonomous /
-      // task-notification) turn, and it is in flight from this instant — even
-      // when its first event is only a root `tool_use` and the text comes
-      // minutes later. Claiming here is what makes `isBusy()` true for the
-      // whole of such a turn, so a heartbeat, cron or user `send()` queues
-      // behind it instead of stealing `currentRequest` (and clearing `parts`)
-      // out from under it and receiving its text in the wrong sink.
+      // Claimed on the first event of the turn, whatever it carries (see
+      // claimUnownedTurn).
       if (!this.currentRequest) this.claimFirstUnownedEvent(event.message.content);
 
-      // AN API ERROR MESSAGE IS NOT A REPLY. When a request fails, the CLI
+      // An API error message is not a reply. When a request fails, the CLI
       // writes the failure as a synthetic assistant message: `error` names the
       // kind and the text is its own error line ("Not logged in · Please run
-      // /login", "API Error: 529 …"). Shipping that text put a raw CLI error in
-      // the owner's chat as if the model had said it, and kept it in `parts`
-      // as the turn's answer. It is held here instead and becomes the turn's
-      // failure at the result (handleResult), unless the turn goes on.
+      // /login", "API Error: 529 …"). Shipped, it would be a raw CLI error in
+      // the owner's chat as if the model had said it, and the turn's answer in
+      // `parts`. It is held instead and becomes the turn's failure at the
+      // result (handleResult), unless the turn goes on.
       const apiError = signal?.kind === "error" ? signal.error : undefined;
       if (apiError) {
         const lines: string[] = [];
@@ -1068,7 +1023,7 @@ export class LiveSession implements RuntimeSession {
           await this.shipBlock(text, record?.shipped);
         } else if (isThinkingBlock(block)) {
           // Kept as a typed block; whether it reaches the channel is decided
-          // by renderBlock from the TYPE, never from the text.
+          // by renderBlock from the type, never from the text.
           // `redacted_thinking` carries no readable text and never gets here.
           const thinking: ResponseBlock = { type: "thinking", text: block.thinking };
           this.parts.push(thinking);
@@ -1111,7 +1066,7 @@ export class LiveSession implements RuntimeSession {
   /**
    * The `system` events handleEvent reacts to: task tracking, background
    * task changes, MCP init status, informational notices, compaction.
-   * Synchronous, in the order handleEvent has always run them.
+   * Synchronous.
    */
   private handleSystemEvent(event: SDKMessage): void {
     if (isTaskSystemMessage(event as { type?: string; subtype?: string })) {
@@ -1188,17 +1143,15 @@ export class LiveSession implements RuntimeSession {
     } = this.usage.turnUsage(result, this.sessionId);
     this.usage.recordResult(result, this.sessionId, this.currentRequest?.replyContext);
 
-    // A NON-SUCCESS RESULT IS STILL THE END OF THE TURN — but not a
-    // successful one. `subtype` names why the CLI stopped early (budget, an
-    // execution error; a max-turns result is an ordinary end now, see
-    // describeResultFailure); `is_error` on a `success` result marks a
-    // turn that ended on an API error, with the error text in `result`.
-    // Neither throws: the SDK yields these like any other result, so
-    // without this branch they resolved as ordinary turns — the owner got
-    // partial text or the generic "I'm not sure how to respond to that.",
-    // cron recorded a clean run, and nothing was logged.
+    // A non-success result still ends the turn, as a failure. `subtype` names
+    // why the CLI stopped early (budget, an execution error; a max-turns
+    // result is an ordinary end, see describeResultFailure); `is_error` on a
+    // `success` result marks a turn that ended on an API error, with the text
+    // in `result`. The SDK yields these like any other result, so unhandled
+    // they would resolve as ordinary turns: partial text or a generic reply,
+    // a clean cron run, and nothing logged.
     // A turn the owner stopped ends on an error-shaped result (the CLI was
-    // interrupted). That is what he asked for: no failure, no error notice.
+    // interrupted). That is what was asked for: no failure, no error notice.
     const stopped = this.stopRequestedFor !== null && this.stopRequestedFor === this.currentRequest;
     this.stopRequestedFor = null;
     if (stopped) {
@@ -1217,7 +1170,6 @@ export class LiveSession implements RuntimeSession {
       );
     }
 
-    // Store result stats, get context usage, then resolve
     this.compactedSinceLastResult = false;
     this.lastResult = {
       costUsd: turnCost,
@@ -1230,18 +1182,12 @@ export class LiveSession implements RuntimeSession {
       usageBaseline: baseline,
     };
 
-    // Await context usage before resolving so stats are complete
+    // Awaited before resolving so the stats are complete.
     await this.usage.logContextUsage(result, turnCost, totalCost, input, output, cacheRead, cacheCreated);
 
-    // The turn is over. Its blocks have ALREADY shipped, one by one, as they
-    // completed; what is assembled here is only the response string — the
-    // transcript, the log line, and the value send()/steer() resolve with.
-    // TEXT ONLY IN THE RESULT. When no assistant frame carried text but the
-    // result has some (it is the turn's final text), it becomes the turn's
-    // closing text block and goes through the same path as any other:
-    // rendered (scaffold filter, fabricated-marker advisory), shipped to the
-    // sink, and joined into the response below. Never when frames did carry
-    // text: the result repeats it.
+    // The turn is over. Its blocks have already shipped as they completed;
+    // what is assembled here is only the response string: the transcript, the
+    // log line, and the value send()/steer() resolve with.
     // A reply cut short: shipped now with its mark, or, when the turn failed,
     // handed to the failure so the owner gets the text and the error as one
     // message (TurnRunner). Only for the request it belongs to: a joined
@@ -1272,6 +1218,10 @@ export class LiveSession implements RuntimeSession {
       }
       else await this.shipBlock(held.block, this.messageRecord(held.uuid)?.shipped);
     }
+    // Text only in the result: when no assistant frame carried text but the
+    // result has some, it becomes the turn's closing text block and takes the
+    // same path as any other (rendered, shipped, joined into the response).
+    // Never when frames did carry text: the result repeats it.
     if (!failure && !stopped && !this.parts.some((part) => part.type === "text")) {
       const finalText = result.result?.trim();
       if (finalText) {
@@ -1283,16 +1233,12 @@ export class LiveSession implements RuntimeSession {
     if (rendered.scaffoldFiltered) {
       log.warn({ sessionKey: this.sessionKey }, "model scaffold leak filtered");
     }
-    // A turn whose only content was a dropped thinking block resolves as a
-    // bare NO_REPLY — silent to the channel, honest in the transcript —
-    // rather than the generic fallback, which the runner WOULD deliver.
-    // A turn that ended with NO text at all used to resolve as "I'm not
-    // sure how to respond to that.", which the runner delivered. Every time
-    // that line reached a channel it was a symptom (a result that belonged
-    // to another turn, 2026-11-14), never an answer. Now it resolves
-    // EMPTY_REPLY: silent to the channel, reported as not-a-success.
-    // A turn the model ended on purpose (literal NO_REPLY, or a dropped
-    // thinking block) stays an ordinary silent NO_REPLY.
+    // A turn with no text at all resolves EMPTY_REPLY: silent to the channel,
+    // reported as not a success (a generic fallback line reaching a channel
+    // was always a symptom, such as a result that belonged to another turn,
+    // never an answer). A turn the model ended on purpose (literal NO_REPLY,
+    // or only a dropped thinking block) or the owner stopped resolves as an
+    // ordinary silent NO_REPLY.
     if (!rendered.text && !failure && !stopped && !this.droppedThinkingThisTurn) {
       log.warn(
         { session: this.sessionKey, turns: result.num_turns, subtype: result.subtype },
@@ -1306,11 +1252,11 @@ export class LiveSession implements RuntimeSession {
     const req = this.currentRequest;
     if (failure?.isAuthFailureBeforeAnyWork && this.resendAfterAuthFailure(req)) return;
     if (this.pendingSteers.length === 0) this.clearActivityTimeout();
-    // A failed turn REJECTS its owner (blocks already shipped stay shipped;
+    // A failed turn rejects its owner (blocks already shipped stay shipped;
     // the sink flushes their transcript slots on the rejection path) rather
-    // than resolving with a note the block sink would deliver as if the
-    // model had said it — bypassing the turn's error policy and reporting
-    // a clean run to cron.
+    // than resolving with a note the sink would deliver as if the model had
+    // said it, bypassing the turn's error policy and reporting a clean run to
+    // cron.
     let shown = this.isInteractiveTurn();
     if (failure) await req?.reject(failure);
     else await req?.resolve(response);
@@ -1330,12 +1276,11 @@ export class LiveSession implements RuntimeSession {
     this.promotedSteerText = null;
 
     if (this.pendingSteers.length > 0) {
-      // Steered messages that missed this turn's tool boundaries were
-      // queued by the CLI and run next. Promote only the FIRST as the
-      // next turn's owner (it resolves with that turn's response); the rest
-      // stay pending — if the CLI batches them into the promoted turn we
-      // detect it via replay echoes (see matchSteerEchoes), otherwise
-      // they're promoted in order by subsequent results.
+      // Steered messages that missed this turn's tool boundaries were queued
+      // by the CLI and run next. Only the first becomes the next turn's owner
+      // (it resolves with that turn's response); the rest stay pending. If
+      // the CLI batches them into the promoted turn, the replay echoes show it
+      // (matchSteerEchoes); otherwise later results promote them in order.
       const [first, ...rest] = this.pendingSteers;
       this.pendingSteers = rest;
       this.currentRequest = first.req;
@@ -1348,23 +1293,21 @@ export class LiveSession implements RuntimeSession {
   }
 
   /**
-   * ONE MORE TRY FOR A LOGIN REFUSED BEFORE ANY WORK.
+   * One more try for a login refused before any work.
    *
    * The first request of a freshly started CLI child (after a compact reload,
-   * a restart) has been seen to fail with "Not logged in" and the next one,
-   * moments later, to go through. Failing the turn there dropped the owner's
-   * message for a state that had already passed. So the same message is put
-   * on the input queue once more, and only when a second run cannot repeat
-   * anything: the failed turn made no tool call and produced nothing of the
-   * model's own (so no block of it shipped), no steered message is merged or
-   * waiting, and nobody asked to stop it. A second failure (the account
-   * really is logged out) fails the turn like any other.
+   * a restart) can fail with "Not logged in" while the next one, moments
+   * later, goes through; failing the turn would drop the owner's message for
+   * a state that has already passed. So the same message is queued once
+   * more, only when a second run cannot repeat anything: the failed turn made
+   * no tool call and produced nothing of the model's own (so no block
+   * shipped), no steered message is merged or waiting, and nobody asked to
+   * stop it. A second failure (really logged out) fails the turn as usual.
    *
-   * THE REQUEST NEVER LETS GO OF THE SESSION. It stays `currentRequest`
-   * across the resend, so the session is busy throughout: nothing else can
-   * claim it in between, and the retried turn can be steered into and stopped
-   * like the first. True when the message was resent (the caller returns
-   * without settling the request).
+   * The request stays `currentRequest` across the resend, so the session is
+   * busy throughout: nothing else can claim it in between, and the retried
+   * turn can be steered into and stopped like the first. True when the
+   * message was resent (the caller returns without settling the request).
    */
   private resendAfterAuthFailure(req: TurnRequest | null): boolean {
     const owner = req as MessageRequest | null;
@@ -1392,8 +1335,8 @@ export class LiveSession implements RuntimeSession {
       for (const block of event.message.content) {
         if (isToolUseBlock(block)) {
           if (block.id) this.pendingToolNames.set(block.id, block.name);
-          // A subagent can itself spawn a subagent — track the nested
-          // Agent/Task id so its descendants log the right agent name too.
+          // A subagent can spawn a subagent: track the nested Agent/Task id so
+          // its descendants log the right agent name too.
           if (block.id && (block.name === "Agent" || block.name === "Task")) {
             const subType = (block.input as { subagent_type?: string } | undefined)?.subagent_type;
             if (subType) this.subagentTypeById.set(block.id, subType);
@@ -1427,7 +1370,7 @@ export class LiveSession implements RuntimeSession {
   /** The request whose turn the owner asked to stop; its result is a clean end, not a failure. */
   private stopRequestedFor: TurnRequest | null = null;
   /**
-   * SOFT STOP (the SDK's `interrupt()`): the CLI ends the running turn at its
+   * Soft stop (the SDK's `interrupt()`): the CLI ends the running turn at its
    * next checkpoint and still yields a `result`, so the session, its SDK
    * child and its background tasks all stay. Unlike `interrupt(err)` below,
    * which fails the turn and closes the session. False when nothing is running.
@@ -1448,7 +1391,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   /**
-   * Stop ONE task (a subagent, a shell command) at the owner's request; the turn and the
+   * Stop one task (a subagent, a shell command) at the owner's request; the turn and the
    * session carry on, and the SDK reports the task as `stopped`. False when it could not be asked.
    */
   async stopTask(taskId: string): Promise<boolean> {
@@ -1545,17 +1488,6 @@ export class LiveSession implements RuntimeSession {
     }
   }
 
-  /**
-   * Steered-message bookkeeping from the CLI's replay events (requires the
-   * --replay-user-messages flag, passed via extraArgs when config.steering
-   * is on; non-replay user events never carry steered text verbatim, so
-   * matching is restricted to isReplay events to avoid false positives).
-   * Two shapes appear:
-   *   - A pending steer's text echoed mid-turn → the CLI injected it into
-   *     the in-flight turn at a tool boundary; fold it into this turn.
-   *   - The promoted steer's own text echoed at its turn's start → the CLI
-   *     batched the remaining queued steers into that promoted turn.
-   */
   private joinRequest(req: MessageRequest, echoed: boolean): void {
     req.mirrorJoined = req.onJoined?.(this.currentRequest?.replyContext, echoed) ?? false;
     if (req.onJoined && this.currentRequest?.replyContext) this.currentRequest.replyContext.webJoined = true;
@@ -1563,6 +1495,17 @@ export class LiveSession implements RuntimeSession {
     if (this.currentRequest?.replyContext && req.replyContext?.voice !== undefined) this.currentRequest.replyContext.voice = req.replyContext.voice;
     this.mergedRequests.push(req);
   }
+  /**
+   * Steered-message bookkeeping from the CLI's replay events (the
+   * --replay-user-messages flag, passed via extraArgs when config.steering is
+   * on). Only isReplay events are matched: other user events never carry
+   * steered text verbatim, and matching them could give false positives.
+   * Two shapes appear:
+   *   - A pending steer's text echoed mid-turn: the CLI injected it into the
+   *     in-flight turn at a tool boundary; fold it into this turn.
+   *   - The promoted steer's own text echoed at its turn's start: the CLI
+   *     batched the remaining queued steers into that promoted turn.
+   */
   private matchSteerEchoes(content: unknown): void {
     if (this.pendingSteers.length === 0) return;
 
@@ -1601,24 +1544,22 @@ export class LiveSession implements RuntimeSession {
    *
    * Held only until the claim is made, never for the length of the turn, so a
    * second caller enters the section and starts its own wait as soon as the
-   * first has dispatched. Nothing on the event-loop side takes this lock —
-   * `claimUnownedTurn` is synchronous — so the section can never be waiting on
-   * a turn that is waiting on it.
+   * first has dispatched. Nothing on the event-loop side takes this lock
+   * (`claimUnownedTurn` is synchronous), so the section can never be waiting
+   * on a turn that is waiting on it.
    */
   private readonly withClaimLock = createClaimLock();
 
   /**
    * Take ownership of the next turn for `req` and dispatch it.
    *
-   * ATOMIC CHECK-AND-CLAIM. `await waitForIdle(); this.currentRequest = req;`
-   * was not: two woken waiters both observed an idle session and both claimed
-   * (the second silently clearing the first's `parts`), and an unowned turn
-   * could claim in the window between the wait resolving and the assignment,
-   * after which the turn's text left through the wrong sink. Here the busy
-   * check and the assignment are in ONE synchronous step with no await between
-   * them, re-tested after every wake, so exactly one claimant can win — against
-   * another `send()` and against `claimUnownedTurn` alike. The lock around it
-   * keeps waiters in arrival order rather than letting them race on wake.
+   * The busy check and the assignment are one synchronous step, re-tested
+   * after every wake, so exactly one claimant wins, against another `send()`
+   * and against `claimUnownedTurn` alike. With `await waitForIdle()` followed
+   * by the assignment, two woken waiters could both claim (the second clearing
+   * the first's `parts`), or an unowned turn could claim in between and send
+   * its text through the wrong sink. The lock keeps waiters in arrival order
+   * instead of racing on wake.
    */
   private async acquireTurn(req: MessageRequest): Promise<void> {
     await this.withClaimLock(async () => {
@@ -1635,9 +1576,9 @@ export class LiveSession implements RuntimeSession {
           this.pushInput(req.message, req.replyContext?.requestId, req.onPromptHandedOff);
           return;
         }
-        // Steered messages can keep the session busy past the turn that the
+        // Steered messages can keep the session busy past the turn the
         // agent-level queue serialized against (they may run as a follow-up
-        // turn), so wait for true idleness before dispatching.
+        // turn).
         await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
       }
     });
@@ -1657,9 +1598,9 @@ export class LiveSession implements RuntimeSession {
           parent_tool_use_id: null,
           // Provenance. The SDK treats an absent origin as unattributed and
           // fails closed at its strict isHuman() gates, so a host relaying a
-          // person's message must stamp {kind:"human"} explicitly; harness
-          // turns (cron, continuity) carry their own kind. Omitted when the
-          // caller gives none, which keeps the unattributed behaviour.
+          // person's message must stamp {kind:"human"}; harness turns (cron,
+          // continuity) carry their own kind. Omitted when the caller gives
+          // none.
           ...(origin ? { origin } : {}),
         },
         resolve,
@@ -1682,9 +1623,9 @@ export class LiveSession implements RuntimeSession {
    * (config `steering`). The CLI delivers it at the next tool-call boundary;
    * if the turn has no boundary left, the CLI queues it and runs it as the
    * next turn. Resolution:
-   *   - merged into the in-flight turn → resolves with STEER_MERGED; the
-   *     turn's owner request resolves with the combined response.
-   *   - ran as its own follow-up turn → resolves with that turn's response.
+   *   - merged into the in-flight turn: resolves with STEER_MERGED; the turn's
+   *     owner request resolves with the combined response.
+   *   - ran as its own follow-up turn: resolves with that turn's response.
    * Falls back to a plain send() when no turn is in flight.
    */
   async steer(options: SteerOptions): Promise<string> {
@@ -1701,27 +1642,22 @@ export class LiveSession implements RuntimeSession {
     }
     if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff });
 
-    // THE TURN THIS IS JOINING MAY BE SILENT. A steered message is answered in
-    // the in-flight turn's reply text, and a turn started with
-    // `suppressDelivery` (heartbeat, LCM rollup, context nudge) never puts its
-    // reply text on the owner's phone — so the answer to a question asked
-    // mid-heartbeat used to vanish, with only "Cron output suppressed from
-    // chat delivery" in the log. The note travels with the message because
-    // that is the only place the model reliably reads it (owner's suggestion,
-    // 2026-08-28).
+    // The turn this joins may be silent. A steered message is answered in the
+    // in-flight turn's reply text, and a turn started with `suppressDelivery`
+    // (heartbeat, LCM rollup, context nudge) never delivers its reply text, so
+    // the answer would vanish. The note travels with the message because that
+    // is the only place the model reliably reads it.
     //
-    // Best-effort by construction: if the CLI finds no tool boundary left it
-    // queues this message and runs it as its OWN turn instead, whose reply
-    // text does ship. The note is then merely redundant — the model answers
-    // via send_message and stays silent in reply text — which is the cheap
-    // side of the trade against an answer nobody ever sees.
+    // Best-effort: if the CLI finds no tool boundary left, it runs this
+    // message as its own turn, whose reply text does ship. The note is then
+    // only redundant (the model answers via send_message and stays silent in
+    // reply text), the cheap side of the trade.
     //
-    // WHOSE QUESTION IT IS decides the target, not whose session is running:
-    // a summoned-group message runs on the owner's dm: session behind a summon
+    // Whose question it is decides the target, not whose session runs: a
+    // summoned group's message runs on the owner's dm: session behind a summon
     // reminder that says "reply in the group", and this note lands after it.
-    // Naming the session key here would win by position and answer the group
-    // privately to the owner, leaving the asker with nothing — the same
-    // silence as above, one audience over.
+    // Naming the session key would win by position and answer the group
+    // privately to the owner, leaving the asker with nothing.
     const targets = audience?.length ? audience : (this.sessionKey ? [this.sessionKey] : []);
     const injected = this.currentRequest?.silentDelivery === true && targets.length > 0
       ? `${text}\n${silentTurnSteerNote(targets)}`
@@ -1732,9 +1668,9 @@ export class LiveSession implements RuntimeSession {
     return new Promise<string>((resolve, reject) => {
       const req: MessageRequest = {
         replyContext, onJoined,
-        // priority "next" is the CLI's default for queued commands; set it
+        // "next" is the CLI's default priority for queued commands; set
         // explicitly so mid-turn injection (drained at tool boundaries via
-        // getCommandsByMaxPriority("next")) doesn't depend on the default.
+        // getCommandsByMaxPriority("next")) does not depend on the default.
         message: {
           type: "user",
           message: { role: "user", content: content as never },
@@ -1748,8 +1684,8 @@ export class LiveSession implements RuntimeSession {
         ...(onBlockAbandoned ? { onBlockAbandoned } : {}),
         ...(onBlockRetract ? { onBlockRetract } : {}),
       };
-      // Keyed on the text the CLI actually received (note included) — that is
-      // what it echoes back, and matchSteerEchoes compares verbatim.
+      // Keyed on the text the CLI received (note included): that is what it
+      // echoes back, and matchSteerEchoes compares verbatim.
       this.pendingSteers.push({ req, text: injected });
       this.pushInput(req.message, replyContext?.requestId, onPromptHandedOff);
       onHandedOff?.();
@@ -1777,26 +1713,26 @@ export class LiveSession implements RuntimeSession {
   }
 
   /**
-   * Resolves once the SDK event loop has ended — after close(), no further
-   * event will be handled. Note the CLI child may still be exiting (and
-   * appending its exit-time metadata to the transcript) after this resolves.
+   * Resolves once the SDK event loop has ended: after close(), no further
+   * event will be handled. The CLI child may still be exiting (and appending
+   * its exit-time metadata to the transcript) after this resolves.
    */
   whenEventLoopDone(): Promise<void> {
     return this.eventLoopDone;
   }
 
   /**
-   * Resolves once a CLOSED session is fully gone: its event loop has ended
-   * AND the CLI child has exited, so it can no longer append exit-time
+   * Resolves once a closed session is fully gone: its event loop has ended
+   * and the CLI child has exited, so it can no longer append exit-time
    * records to the transcript. Never rejects. Call it after close(); on a
-   * live session it resolves at once (there is nothing to wait for).
+   * live session it resolves at once.
    *
-   * WAITS ON THE CHILD ITSELF, UNBOUNDED. The SDK's cleanup (asyncDispose)
+   * Waits on the child itself, unbounded: the SDK's cleanup (asyncDispose)
    * stops waiting for the exit after about 2s, so on its own it can resolve
    * while the child is still writing. The child is read off the runtime
    * Query (`transport.process`, not in the SDK's types, so probed at
-   * runtime); without it, the SDK's bounded wait is all there is.
-   * Callers bound the whole wait (IDLE_REAP_CLOSE_WAIT_MS).
+   * runtime); without it, the SDK's bounded wait is all there is. Callers
+   * bound the whole wait (IDLE_REAP_CLOSE_WAIT_MS).
    */
   whenClosed(): Promise<void> {
     return this.closedSettled ?? Promise.resolve();
@@ -1839,21 +1775,19 @@ export class LiveSession implements RuntimeSession {
   }
 
   /**
-   * Retire the session. Everything here is SYNCHRONOUS on purpose: shutdown
-   * has a few seconds at most, and both of the things that used to be left
-   * asynchronous cost the owner transcript entries.
+   * Retire the session. Everything here is synchronous: shutdown has a few
+   * seconds at most, and either step left asynchronous loses transcript
+   * entries.
    *
-   * OPEN DELIVERY, ABANDONED HERE. A block whose send is still outstanding
-   * holds an open transcript slot, and every slot behind it. Waiting for the
-   * 60s delivery budget to expire (it is the only other thing that closes the
-   * slot) means the flush that follows shutdown finds it still dangling. So we
-   * give up on it now, in order, before anything else can be dispatched.
+   * An open delivery is abandoned here. A block whose send is outstanding
+   * holds an open transcript slot, and every slot behind it; left to the
+   * delivery budget (the only other thing that closes it), the flush after
+   * shutdown would find it still open.
    *
-   * IN-FLIGHT TURN, REJECTED HERE. `consumeEvents` also rejects it, but only
-   * once the SDK's async iterator has actually ended — and it cannot end while
-   * the event loop is parked in `await onBlock` on a wedged send. That left
-   * the owner's turn pending for a full delivery budget after the daemon had
-   * decided to exit, which is exactly the window shutdown does not have.
+   * The in-flight turn is rejected here. `consumeEvents` also rejects it, but
+   * only once the SDK's iterator has ended, which it cannot while the event
+   * loop is parked in `await onBlock` on a wedged send: the turn would stay
+   * pending for a full delivery budget after the daemon decided to exit.
    */
   close(): void {
     // Read before q.close(): the transport is the SDK's, and closing may drop it.

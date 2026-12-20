@@ -167,6 +167,21 @@ describe("redactLogRecord survives hostile records", () => {
     }
   });
 
+  it("a record the walker fails on goes out as a placeholder, not as it is", () => {
+    // An array whose `map` throws: classified fine, then the walk itself throws.
+    const hostile = new Proxy(["sk-ant-abcdefghij123456"], {
+      get: (target, key, receiver) => { if (key === "map") throw new Error("no map"); return Reflect.get(target, key, receiver) as unknown; },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const out = JSON.stringify([redactLogRecord({ list: hostile }), redactSerializedError({ message: "x", list: hostile })]);
+      expect(out).not.toContain("sk-ant-");
+      expect(out).toContain("[Redaction failed]");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("caps depth instead of overflowing the stack", () => {
     const root: Record<string, unknown> = {};
     let cursor = root;

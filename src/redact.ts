@@ -301,7 +301,17 @@ const LOG_CENSOR = "[Redacted]";
 
 const LOG_WALK: WalkOptions = { censor: () => LOG_CENSOR, scrubStrings: true };
 
+/** What a value the walker failed on is logged as: never the value itself. */
+const REDACTION_FAILED = "[Redaction failed]";
+
 let warnedRedactionFailure = false;
+
+function redactionFailed(err: unknown): void {
+  // console, not `log`: importing the logger here would be a cycle.
+  if (warnedRedactionFailure) return;
+  warnedRedactionFailure = true;
+  console.warn("[tomo] log redaction failed; the record's fields are replaced by a placeholder:", err);
+}
 
 /**
  * Deep-redact a log record: censor secret-named fields at any depth, and run
@@ -324,14 +334,9 @@ export function redactLogRecord<T>(record: T): T {
   try {
     return walk(record, undefined, LOG_WALK, new Set(), 0) as T;
   } catch (err) {
-    // Something unforeseen: losing every later log line to a redaction bug
-    // would be worse than the record going out behind only `redact.paths`.
-    // console, not `log`: importing the logger here would be a cycle.
-    if (!warnedRedactionFailure) {
-      warnedRedactionFailure = true;
-      console.warn("[tomo] log redaction failed; records pass through with path-based redaction only:", err);
-    }
-    return record;
+    // The line still goes out (its message is not part of the record), without what could not be redacted.
+    redactionFailed(err);
+    return { redaction: REDACTION_FAILED } as T;
   }
 }
 
@@ -352,8 +357,9 @@ export function redactLogRecord<T>(record: T): T {
 export function redactSerializedError(value: unknown): unknown {
   try {
     return walk(value, undefined, LOG_WALK, new Set(), 0);
-  } catch {
-    return value;
+  } catch (err) {
+    redactionFailed(err);
+    return REDACTION_FAILED;
   }
 }
 

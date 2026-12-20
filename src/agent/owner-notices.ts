@@ -124,7 +124,8 @@ export class OwnerNotices {
     const persisted = this.router.getReplyTarget(ownerKey);
     const configured = this.router.deriveReplyTargetFromConfig(owner.name);
     // In that order, then any other handle of the owner: the first on a
-    // channel that is running (one that could not start is not loaded).
+    // channel that is running (one that could not start is not loaded, and
+    // one still retrying its start cannot send).
     const candidates: Array<ReplyTarget | undefined> = [persisted, configured,
       ...OWNER_CHANNELS.map((channelName): ReplyTarget | undefined => {
         const first = ownerBindings(owner, channelName)[0];
@@ -133,7 +134,7 @@ export class OwnerNotices {
     for (const target of candidates) {
       if (!isPrivateBinding(target)) continue;
       const channel = this.getChannel(target.channelName);
-      if (channel) return { channel, chatId: target.chatId };
+      if (channel && channel.reachable?.() !== false) return { channel, chatId: target.chatId };
     }
     return undefined;
   }

@@ -175,13 +175,14 @@ export class VerifyReport {
     const out: MemoryCheckFinding[] = [];
     for (const [j, g] of grouped) {
       const ids = g.ids.sort((a, b) => a - b);
-      const rows = ids.map((id) => this.rows.get(id)!);
+      const [firstRow] = ids.map((id) => this.rows.get(id)!);
+      if (firstRow === undefined) continue;
       out.push({
         writeIds: ids,
         // From every change the entry named, covered or not: its reason and
         // lines may quote an older one, whose ledger text goes first.
         firstWriteAt: Math.min(...j.named.map((id) => this.rows.get(id)!.at)),
-        path: verifyRowFile(rows[0]),
+        path: verifyRowFile(firstRow),
         lens: g.lens,
         verdict: j.verdict as "fail" | "hold",
         reason: j.reason ?? "",

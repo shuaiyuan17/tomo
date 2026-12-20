@@ -225,7 +225,8 @@ function ledgerLines(opts: MemoryStatusOptions, now: Date): string[] {
       const passes = readMemoryRuns(db, "pass", tags);
       const withChecks = hasChecksTable(db);
       const checks = dayChecks(db, days, withChecks);
-      const rows: string[][] = [["Day", "Daily pass", "Pass writes", "All writes", "Checked"]];
+      const header = ["Day", "Daily pass", "Pass writes", "All writes", "Checked"];
+      const rows: string[][] = [header];
       for (const day of days) {
         const tag = localDateTag(day);
         const all = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE at >= ? AND at < ?", day.getTime(), dayStart(day, 1).getTime())?.n ?? 0);
@@ -234,8 +235,8 @@ function ledgerLines(opts: MemoryStatusOptions, now: Date): string[] {
         const pass = day.getTime() === today.getTime() && runs.length === 0 ? "not due yet" : runText(decisiveRun(runs), runs.length);
         rows.push([tag, pass, String(passWrites), String(all), checkCell(checks.get(tag), all)]);
       }
-      const widths = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
-      const table = rows.map((r) => r.map((cell, c) => (c === r.length - 1 ? cell : cell.padEnd(widths[c]))).join("  ").trimEnd());
+      const widths = header.map((_, c) => Math.max(...rows.map((r) => r[c]?.length ?? 0)));
+      const table = rows.map((r) => r.map((cell, c) => (c === r.length - 1 ? cell : cell.padEnd(widths[c] ?? 0))).join("  ").trimEnd());
 
       const weeks: string[] = [];
       for (let i = 0; i < MEMORY_STATUS_WEEKS; i++) {

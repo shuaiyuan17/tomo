@@ -126,11 +126,11 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
   let more = 0;
   for (const file of files) {
     const text = file.content.toString("utf8").split("\n");
-    for (let i = 0; i < text.length; i++) {
-      const m = SAID_LINE_RE.exec(text[i]);
-      if (!m || weekOfLocalDate(m[1], m[2], m[3]) !== week || ALREADY_CHECKED_RE.test(text[i])) continue;
+    for (const [i, lineText] of text.entries()) {
+      const [, y, mo, d] = SAID_LINE_RE.exec(lineText) ?? [];
+      if (y === undefined || mo === undefined || d === undefined || weekOfLocalDate(y, mo, d) !== week || ALREADY_CHECKED_RE.test(lineText)) continue;
       if (lines.length >= max) { more++; continue; }
-      const chars = Array.from(text[i].trim());
+      const chars = Array.from(lineText.trim());
       lines.push({ path: file.path, line: i + 1, text: chars.length <= SAID_LINE_MAX_CHARS ? chars.join("") : `${chars.slice(0, SAID_LINE_MAX_CHARS - 1).join("")}…` });
     }
   }

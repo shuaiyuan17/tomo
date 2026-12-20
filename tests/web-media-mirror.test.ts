@@ -69,7 +69,7 @@ function runner(channel: Channel, options: { mirror?: boolean; voiceReply?: Turn
   return { runner: new TurnRunner(deps), transcript, mirrored, notes };
 }
 const spec = (channel: Channel, overrides: Partial<TurnSpec> = {}): TurnSpec => ({
-  key: "dm:owner", prompt: "show me", stampChannelName: channel.name,
+  key: "dm:owner", source: "user", prompt: "show me", stampChannelName: channel.name,
   typing: { channel, chatId: "c1", passiveListen: false }, delivery: { kind: "reply", channel, chatId: "c1" },
   silentMatcher: isSilentReply, transcript: "on-delivery",
   errors: { visibleError: "reply", response: "deliver", thrown: "deliver", thrownLogMessage: "x" }, ...overrides,

@@ -29,8 +29,8 @@ export function summaryEventText(summary: string, eventCount: number, blockTag?:
  * it does not matter.
  */
 function summarizedEventCount(content: string): number | undefined {
-  const match = content.match(/^\[(?:[^\]]+? — )?(\d+) events? summarized\]/);
-  return match ? parseInt(match[1], 10) : undefined;
+  const count = /^\[(?:[^\]]+? — )?(\d+) events? summarized\]/.exec(content)?.[1];
+  return count === undefined ? undefined : parseInt(count, 10);
 }
 
 /**
@@ -64,7 +64,7 @@ export function summaryBlocksFromEvents(events: Iterable<unknown>): SummaryBlock
     const message = e.message as { content?: unknown } | undefined;
     const content = typeof message?.content === "string" ? message.content : "";
     const tag = typeof e.blockTag === "string" ? e.blockTag : "legacy";
-    blocks.push({ tag, level: tag === "legacy" ? "legacy" : tag.split(" ")[0],
+    blocks.push({ tag, level: tag === "legacy" ? "legacy" : tag.replace(/ .*$/s, ""),
       timestamp: typeof e.timestamp === "string" ? e.timestamp : "",
       eventsSummarized: summarizedEventCount(content) ?? 0, content });
   }

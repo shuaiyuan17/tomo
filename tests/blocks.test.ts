@@ -129,6 +129,24 @@ describe("resolveBlockRange — daily fresh-tail behavior", () => {
     expect(result).toBeNull();
   });
 
+  // dailyFreshTail is validated as >= 0, so 0 is a valid setting: keep nothing.
+  it("compacts every raw event of today when dailyFreshTail is 0", () => {
+    const today = todayTag();
+    const events = Array.from({ length: 6 }, (_, i) => mkEvent(today, 9, i % 2 === 0 ? "user" : "assistant"));
+    archivePath = writeArchive(sessionId, events);
+
+    mockedConfig.lcm.dailyFreshTail = 0;
+    try {
+      expect(resolveBlockRange(sessionId, "daily", today)).toMatchObject({
+        firstUuid: events[0]?.uuid,
+        lastUuid: events[5]?.uuid,
+        description: `create daily ${today}: 6 events`,
+      });
+    } finally {
+      mockedConfig.lcm.dailyFreshTail = 32;
+    }
+  });
+
   // A past day is cold: its rollup compacts every raw event, whatever the
   // count. Below, at and above DAILY_FRESH_TAIL (32): before the fix a past day
   // with <= 32 events returned null ("No events found") and stayed raw in the

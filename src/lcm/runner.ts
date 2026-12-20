@@ -505,7 +505,6 @@ export class RollupRunner {
           const last = this.lastNudged.get(k, now);
           return !last || now - last >= NUDGE_COOLDOWN_MS;
         });
-        if (fresh.length === 0) continue;
 
         // One nudge per tick per session: several in one message let the model
         // run them in one turn, and back-to-back compacts race the SDK's
@@ -516,6 +515,7 @@ export class RollupRunner {
           a.period.localeCompare(b.period),
         );
         const next = fresh[0];
+        if (next === undefined) continue;
 
         log.info(
           { sessionKey, picking: `${next.level} ${next.period}`, deferred: fresh.length - 1 },

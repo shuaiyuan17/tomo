@@ -198,12 +198,10 @@ export function isWarmTailCandidate(e: BlockScanEvent): boolean {
 export function globalFreshTailStartIdx(events: BlockScanEvent[], n: number): number {
   if (n <= 0) return events.length;
   const candidateIdx: number[] = [];
-  for (let i = 0; i < events.length; i++) {
-    if (isWarmTailCandidate(events[i])) candidateIdx.push(i);
+  for (const [i, e] of events.entries()) {
+    if (isWarmTailCandidate(e)) candidateIdx.push(i);
   }
-  if (candidateIdx.length === 0) return events.length;
-  if (candidateIdx.length <= n) return candidateIdx[0];
-  return candidateIdx[candidateIdx.length - n];
+  return candidateIdx[Math.max(0, candidateIdx.length - n)] ?? events.length;
 }
 
 function monthForIsoWeekTag(weekTag: string): string | null {
@@ -238,8 +236,7 @@ function warmSuffixPeriods(events: BlockScanEvent[], tailStart: number): {
   const months = new Set<string>();
   const years = new Set<string>();
 
-  for (let i = tailStart; i < events.length; i++) {
-    const e = events[i];
+  for (const e of events.slice(tailStart)) {
     if (e.type !== "user" && e.type !== "assistant") continue;
     if (e.isCompactSummary) continue;
     if (!e.timestamp) continue;
@@ -274,8 +271,8 @@ export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel,
   if (events.length === 0) return null;
   const convIdxOf = (globalIdx: number): number | null => {
     let conv = 0;
-    for (let i = 0; i < events.length; i++) {
-      if (events[i].type === "user" || events[i].type === "assistant") {
+    for (const [i, e] of events.entries()) {
+      if (e.type === "user" || e.type === "assistant") {
         if (i === globalIdx) return conv;
         conv++;
       }
@@ -298,13 +295,9 @@ export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel,
     }
   }
 
-  const matches: number[] = []; // global indices
-  for (let i = 0; i < events.length; i++) {
-    if (matchesLevelPeriod(events[i], level, resolvedPeriod)) matches.push(i);
-  }
-
-  if (matches.length === 0) {
-    return null;
+  const matches: { idx: number; e: BlockScanEvent }[] = []; // idx: global index
+  for (const [idx, e] of events.entries()) {
+    if (matchesLevelPeriod(e, level, resolvedPeriod)) matches.push({ idx, e });
   }
 
   // A daily rollup keeps a fresh tail of the newest raw events; the existing
@@ -322,38 +315,40 @@ export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel,
     // same boundary) absorbs them.
     const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
     const rawOutsideTail = matches.filter(
-      (idx) => !events[idx].isCompactSummary && idx < tailStart,
+      (m) => !m.e.isCompactSummary && m.idx < tailStart,
     );
     if (rawOutsideTail.length === 0) {
       // All of this day's raw is in the warm tail: only an existing block to rebuild.
-      if (!matches.some((idx) => events[idx].isCompactSummary)) {
+      if (!matches.some((m) => m.e.isCompactSummary)) {
         return null;
       }
-      effectiveMatches = matches.filter((idx) => events[idx].isCompactSummary);
+      effectiveMatches = matches.filter((m) => m.e.isCompactSummary);
     } else {
       effectiveMatches = matches.filter(
-        (idx) => idx < tailStart || events[idx].isCompactSummary,
+        (m) => m.idx < tailStart || m.e.isCompactSummary,
       );
     }
   } else if (level === "daily" && resolvedPeriod === localDateTag(new Date())) {
     const tail = dailyFreshTail();
-    const rawOnly = matches.filter((idx) => !events[idx].isCompactSummary);
+    const rawOnly = matches.filter((m) => !m.e.isCompactSummary);
     if (rawOnly.length <= tail) {
       // All raw is in the fresh tail: only an existing block to rebuild.
-      if (!matches.some((idx) => events[idx].isCompactSummary)) {
+      if (!matches.some((m) => m.e.isCompactSummary)) {
         return null;
       }
-      effectiveMatches = matches.filter((idx) => events[idx].isCompactSummary);
+      effectiveMatches = matches.filter((m) => m.e.isCompactSummary);
     } else {
-      const tailStart = rawOnly[rawOnly.length - tail];
-      effectiveMatches = matches.filter((idx) => idx < tailStart || events[idx].isCompactSummary);
+      // A tail of 0 keeps nothing: the tail starts past the last event.
+      const tailStart = rawOnly[rawOnly.length - tail]?.idx ?? events.length;
+      effectiveMatches = matches.filter((m) => m.idx < tailStart || m.e.isCompactSummary);
     }
   }
 
-  const firstIdx = effectiveMatches[0];
-  const lastIdx = effectiveMatches[effectiveMatches.length - 1];
-  const fromConv = convIdxOf(firstIdx);
-  const toConv = convIdxOf(lastIdx);
+  const first = effectiveMatches[0];
+  const last = effectiveMatches.at(-1);
+  if (first === undefined || last === undefined) return null;
+  const fromConv = convIdxOf(first.idx);
+  const toConv = convIdxOf(last.idx);
   if (fromConv === null || toConv === null) return null;
 
   const existingBlock = events.find(
@@ -370,8 +365,8 @@ export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel,
     blockTag: tag,
     fromIdx: fromConv,
     toIdx: toConv,
-    firstUuid: events[firstIdx].uuid,
-    lastUuid: events[lastIdx].uuid,
+    firstUuid: first.e.uuid,
+    lastUuid: last.e.uuid,
     description,
   };
 }
@@ -573,9 +568,8 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
       }
       continue;
     }
-    m = MONTHLY_TAG_RE.exec(tag);
-    if (m) {
-      const year = m[1];
+    const year = MONTHLY_TAG_RE.exec(tag)?.[1];
+    if (year !== undefined) {
       if (warmPeriods.years.has(year)) continue;
       if (year !== currentYear) {
         yearlyChildrenByYear.set(year, (yearlyChildrenByYear.get(year) ?? 0) + 1);
@@ -614,8 +608,7 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
   // not make a day due, or it would be nudged forever. Once the boundary moves
   // past them they count, and the rebuild absorbs them.
   const rawDays = new Map<string, { total: number; conversational: number }>();
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i];
+  for (const [i, e] of events.entries()) {
     if (e.type !== "user" && e.type !== "assistant") continue;
     if (e.isCompactSummary) continue;
     if (!e.timestamp) continue;

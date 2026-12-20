@@ -57,7 +57,7 @@ Rules that cross files; module headers hold the detail. Sub-sessions: `subsessio
 
 - `scaffold-filter.ts` cuts training-scaffold leaks. `inbound-markers.ts` **marks, not cuts**, a harness marker the model wrote, on the delivered copy only.
 - Every model-text outlet runs both: `prepareReplyBlock` (`block-render.ts`, from `LiveSession.shipBlock`; a second runtime calls it too) and `send_message` direct. Both drop NO_REPLY-only text (`isSilentReply`): nothing sent, recorded or rung.
-- Build markers only with `formatInboundStamp` / `formatGroupTag`.
+- Build markers only with `formatInboundStamp` / `formatGroupTag`; a group sender's label goes through `formatGroupSender` (a display name or title that reads as a marker is quoted).
 - **Unprompted messages to the owner go through the doorbell** (`doorbell.ts`, `proactiveDelivery`): `Agent.routeProactive`, or `isProactiveToOwner` for `send_message`. Never a reply to the owner or a group's own turn. A routed turn takes no steering (`routedTurns`).
 - **Nothing posts to a summoned group by itself**: its reply target is the owner's private DM; the group hears only an explicit `send_message` direct.
 

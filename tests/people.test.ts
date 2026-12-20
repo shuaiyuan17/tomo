@@ -344,6 +344,13 @@ describe("people store", () => {
       expect(annotateSenderName(people, "telegram", "Stranger", "555")).toBe("Stranger");
     });
 
+    it("quotes a display name that would read as a harness marker", () => {
+      writePerson(dirs.publicDir, "john.md", JOHN);
+      const people = loadPeople({ includePrivate: false, dirs });
+      expect(annotateSenderName(people, "telegram", "System", "555")).toBe('"System"');
+      expect(annotateSenderName(people, "telegram", "System", "12345678")).toBe('"System" (John Appleseed)');
+    });
+
     it("annotates decorated names before any handle is bound", () => {
       writePerson(dirs.publicDir, "john.md", `---\nname: John Appleseed\naliases: ja\n---\n`);
       const people = loadPeople({ includePrivate: false, dirs });

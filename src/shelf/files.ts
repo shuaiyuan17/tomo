@@ -5,27 +5,11 @@ import { openNoFollow } from "../home/files.js";
 import { isEnoent } from "../fs-utils.js";
 
 /**
- * The Shelf: things Tomo made for the owner to keep and open again, one file
- * each, directly in `<workspace>/shelf/`. No manifest: the folder is the
- * truth. A file's name is its identity (writing the same name again updates
- * it in place), its extension its kind, and its title comes from an HTML
- * `<title>` or a Markdown file's first `# ` heading, else the name.
- *
- * Read the way home assets are (src/home/files.ts): `shelf` must be a real
- * directory exactly there (by real path, so never a symlink), a name is
- * matched against a closed pattern before it is joined to anything, and a
- * file must be an ordinary single-link file (a hard link could alias
- * anything, `memory/private` included), opened with O_NOFOLLOW and checked
- * again after the open. Dot files are not looked at.
- *
- * One level of folders: a real directory directly in `shelf/` (a name in
- * SHELF_NAME, never a link, its real path inside the shelf) is a folder on
- * the Shelf, and its files are read the same way. Anything deeper, and a
- * folder that cannot be read, is not shown. A file is addressed by its path:
- * `<name>` at the top or `<folder>/<name>` (shelfPath / parseShelfPath), and
- * no other shape.
- *
- * No config, no logger: this module runs in the web process.
+ * The Shelf (`<workspace>/shelf/`, docs/web-ui.md): the folder is the truth, a
+ * name is identity, the extension its kind, the title from `<title>` or a
+ * first `# `. Read as home assets are (src/home/AGENTS.md, Assets confined),
+ * dot files ignored, one level of real folders. No config, no logger: this
+ * runs in the web process.
  */
 
 export const SHELF_DIR = "shelf";
@@ -42,13 +26,7 @@ export const MAX_SHELF_FILE_BYTES = 50 * 1024 * 1024;
 /** How much of an HTML or Markdown file is read for its title. */
 const TITLE_HEAD_BYTES = 16 * 1024;
 const MAX_TITLE_CHARS = 200;
-/**
- * A name a shelf file may have: any characters a person would use in a file
- * name (any script, spaces, dashes, punctuation, emoji) but no `/` or `\`,
- * no control or invisible formatting character (no bidi tricks), and not
- * starting with a dot or a space (so never a dot file, `.` or `..`). Matched
- * before the name is joined to anything; it is only ever one path component.
- */
+/** Any script, spaces, emoji; no slash, control or invisible format character, no leading dot or space. One path component. */
 const SHELF_NAME = /^[^./\\\s\p{Cc}\p{Cf}][^/\\\p{Cc}\p{Cf}]{0,199}$/u;
 
 export type ShelfKind = "page" | "markdown" | "text" | "pdf" | "image" | "slides" | "document" | "spreadsheet" | "file";
@@ -106,13 +84,7 @@ function isShelfName(name: string): boolean {
   return SHELF_NAME.test(name) && Buffer.byteLength(name) <= 255;
 }
 
-/**
- * A request's path split into its folder and name: `<name>` or
- * `<folder>/<name>`, each part one SHELF_NAME component (so no `..`, no
- * dot, no empty part, no leading `/`, no backslash, no control character).
- * Undefined for every other shape. The path is never decoded again here: a
- * literal `%2e%2e` is a name like any other.
- */
+/** `<name>` or `<folder>/<name>`, each a SHELF_NAME component; never decoded again (`%2e%2e` is a name). */
 export function parseShelfPath(path: string): { folder?: string; name: string } | undefined {
   const [first, second, ...more] = path.split("/");
   if (first === undefined || more.length > 0) return undefined;
@@ -130,11 +102,7 @@ export function shelfKind(name: string): ShelfKind {
   return KINDS[ext] ?? "file";
 }
 
-/**
- * The real path of `<workspace>/shelf`; null when it does not exist (nothing
- * made yet). Throws ShelfUnreadableError when it is there but is not a real
- * directory exactly there.
- */
+/** Null when absent; throws ShelfUnreadableError when not a real directory exactly there. */
 function shelfDirectory(workspaceDir: string): string | null {
   let workspace: string;
   try { workspace = realpathSync.native(workspaceDir); } catch { throw new ShelfUnreadableError(); }
@@ -149,28 +117,15 @@ function shelfDirectory(workspaceDir: string): string | null {
   }
 }
 
-/**
- * What is at the top of the shelf, newest first, at most MAX_SHELF_ITEMS
- * (readShelf has the folders too).
- */
+/** Top level only; readShelf has the folders. */
 export async function listShelf(workspaceDir: string): Promise<ShelfItem[]> {
   return (await readShelf(workspaceDir)).items;
 }
 
 /**
- * What is on the shelf: the files at the top and one level of folders with
- * theirs, each newest first, at most MAX_SHELF_ITEMS. Files that could not be
- * served (a name outside SHELF_NAME, a link, a hard link, not an ordinary
- * file, over MAX_SHELF_FILE_BYTES) are left out; so is a folder that is a
- * link, a dot folder, one that cannot be read, and anything deeper. Throws
- * ShelfUnreadableError when the shelf itself cannot be read: unreadable is
- * not empty.
- *
- * Asynchronous and bounded, so a huge shelf never holds the web process:
- * at most MAX_SHELF_SCANNED directory entries are looked at in all, and at
- * most MAX_SHELF_LISTED items listed (their titles read) in all. Whatever a
- * limit cut (those two, MAX_SHELF_ITEMS, MAX_SHELF_FOLDERS) sets
- * `truncated`; a folder's `count` is then what was seen.
+ * Unservable files and unreadable or linked folders are left out; throws when
+ * the shelf itself is unreadable. Bounded (MAX_SHELF_SCANNED entries,
+ * MAX_SHELF_LISTED titles); any cut sets `truncated`.
  */
 export async function readShelf(workspaceDir: string, options: ShelfReadOptions = {}): Promise<ShelfListing> {
   const dir = shelfDirectory(workspaceDir);
@@ -233,11 +188,7 @@ async function directoryIdentity(path: string): Promise<string | undefined> {
   try { const stat = await lstat(path); return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : undefined; } catch { return undefined; }
 }
 
-/**
- * A directory's entries, at most what is left of the scan budget (an
- * opendir walk stops there: a huge folder is never read whole); undefined
- * when it cannot be read.
- */
+/** Stops at the scan budget, so a huge folder is never read whole. */
 async function scan(path: string, budget: { scan: number; truncated: boolean }): Promise<{ entries: Dirent[]; cut: boolean } | undefined> {
   const entries: Dirent[] = [];
   let cut = false;
@@ -256,10 +207,7 @@ async function scan(path: string, budget: { scan: number; truncated: boolean }):
   return { entries, cut };
 }
 
-/**
- * The real path of `<shelf>/<name>` when it is a real directory exactly
- * there (not a link, its real path inside the shelf); undefined otherwise.
- */
+/** Only a real directory exactly there, inside the shelf. */
 function folderPath(dir: string, name: string): string | undefined {
   if (!isShelfName(name)) return undefined;
   const want = join(dir, name);
@@ -306,11 +254,7 @@ async function toItems(dir: string, found: Found[], folder?: string): Promise<Sh
   return items;
 }
 
-/**
- * An HTML file's `<title>` or a Markdown file's first `# ` heading, from its
- * first bytes. Opened as openNoFollow does (O_NOFOLLOW, then the same inode
- * and real path as asked), asynchronously.
- */
+/** Opened as openNoFollow does, asynchronously. */
 async function readTitle(path: string, kind: "page" | "markdown"): Promise<string | undefined> {
   let handle: FileHandle;
   try { handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return undefined; }
@@ -354,14 +298,7 @@ export interface ShelfFile {
   name: string;
 }
 
-/**
- * Opens one shelf file, by its path (`<name>` or `<folder>/<name>`,
- * parseShelfPath), for serving; undefined for every refusal (no such file,
- * any other shape of path, a folder that is a link or not a real directory
- * in the shelf, a file that is a link or hard link, not an ordinary file,
- * larger than MAX_SHELF_FILE_BYTES, no readable shelf), so the route answers
- * them all with the same 404. `name` in the result is the file's own name.
- */
+/** Undefined for every refusal, so the route answers all with the same 404. */
 export function openShelfFile(workspaceDir: string, path: string): ShelfFile | undefined {
   const parsed = parseShelfPath(path);
   if (!parsed) return undefined;
@@ -382,12 +319,7 @@ export function openShelfFile(workspaceDir: string, path: string): ShelfFile | u
   } catch { closeSync(fd); return undefined; }
 }
 
-/**
- * A PDF by its bytes, not its name: the file starts with the `%PDF-` header.
- * The one test for serving a shelf file as `application/pdf`, which in Safari
- * is unsandboxed, in the app's own origin (src/web/api/shelf.ts shelfPdfCsp): an
- * HTML file named `.pdf` never passes it.
- */
+/** By bytes: a PDF is served unsandboxed in Safari (shelfPdfCsp), so an HTML file named `.pdf` must not pass. */
 export function isPdfBytes(bytes: Uint8Array): boolean {
   return bytes.length >= 5 && Buffer.from(bytes.subarray(0, 5)).toString("latin1") === "%PDF-";
 }

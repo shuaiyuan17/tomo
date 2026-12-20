@@ -23,9 +23,9 @@ export interface SdkEvent extends TranscriptEvent {
   type: string;
   message?: {
     role: string;
-    content: any;
+    content: unknown;
   };
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 /** `readWholeFileFromFd` on a path. Exported for tests only. */

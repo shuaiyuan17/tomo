@@ -92,7 +92,7 @@ async function correctedAfterPass(opts: { sourceFinding?: boolean } = {}) {
 describe("the evidence lens marks a correction", () => {
   it("report_checks takes `correction` on the evidence verdict only; the prompt tells the checker when to set it", () => {
     const tools = buildVerifyTools({ store: reader, recall, report: new VerifyReport([]) });
-    const schema = tools.find((t) => t.name === "report_checks")!.inputSchema as Record<string, { element: { shape: Record<string, { unwrap(): { shape: Record<string, unknown> } }> } }>;
+    const schema = tools.find((t) => t.name === "report_checks")!.inputSchema as unknown as Record<string, { element: { shape: Record<string, { unwrap(): { shape: Record<string, unknown> } }> } }>;
     const entry = schema.entries.element.shape;
     expect(Object.keys(entry.evidence.unwrap().shape)).toContain("correction");
     for (const lens of ["temporal", "preservation", "placement"]) expect(Object.keys(entry[lens].unwrap().shape)).not.toContain("correction");

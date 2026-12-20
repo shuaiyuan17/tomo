@@ -275,6 +275,18 @@ describe("the gate lets a call through", () => {
   });
 });
 
+describe("an event that is not an object", () => {
+  it("is refused by every hook that acts on one, and execute.after passes it by", async () => {
+    for (const hook of ["tool execute.before", "session context", "session generate", "session compaction", "session title", "shell create.before", "permission evaluate"]) {
+      for (const event of [null, "ses_owner", 7]) {
+        await expect(harness.fire(hook, event as unknown as Record<string, unknown>), `${hook} on ${String(event)}`).rejects.toThrow();
+      }
+    }
+    await expect(harness.fire("tool execute.after", null as unknown as Record<string, unknown>)).resolves.toBeNull();
+    expect(binding.judged).toEqual([]);
+  });
+});
+
 describe("the gate refuses", () => {
   const input = { command: "ls" };
 

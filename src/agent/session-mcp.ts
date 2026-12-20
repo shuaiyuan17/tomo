@@ -12,6 +12,7 @@ import { McpHealthMonitor, MCP_PRE_TURN_WAIT_MS } from "./mcp-health.js";
 import { SenderProxies, senderProxy } from "./sender-proxy.js";
 import { withTimeout } from "./with-timeout.js";
 
+/** An explicit (web or chat) reconnect's wait. Must stay under the web's MCP_RECONNECT_RPC_TIMEOUT_MS (src/web/protocol.ts), so the page sees the daemon's answer, not its own timeout. */
 const MCP_MANUAL_RECONNECT_WAIT_MS = 20_000;
 
 type McpDeps = Pick<LiveSessionManagerDeps,

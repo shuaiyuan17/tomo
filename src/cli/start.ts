@@ -169,7 +169,7 @@ async function startForeground(): Promise<void> {
     return verifySettled;
   });
 
-  await agent.start();
+  await agent.start({ previousRunStoppedCleanly: previousStartupReport?.state === "stopped" });
   scheduler.start();
   memoryVerify.start();
   petScheduler.start();

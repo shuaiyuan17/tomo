@@ -62,12 +62,12 @@ function crash(agent: Agent): void {
   agentInternals(agent).inboxCustody.inbox?.close();
 }
 
-async function boot(settleMs = 0): Promise<{ agent: Agent; channel: MockChannel }> {
+async function boot(settleMs = 0, opts: { previousRunStoppedCleanly?: boolean } = {}): Promise<{ agent: Agent; channel: MockChannel }> {
   resetConfig({ inbox: true, imessageInboundSettleMs: settleMs, tomoHome: mockConfig.tomoHome });
   const agent = new Agent();
   const channel = new MockChannel("imessage");
   agent.addChannel(channel);
-  await agent.start();
+  await agent.start(opts);
   return { agent, channel };
 }
 
@@ -351,6 +351,32 @@ describe("durable inbox: a message whose turn keeps taking Tomo down", () => {
       expect(lines).toContain(INBOX_GIVEN_UP_NOT_PROCESSED);
       expect(notify).toHaveBeenCalledTimes(1);
       expect(notify.mock.calls[0][0]).toContain("given up on it");
+      await last.agent.stop();
+    } finally {
+      notify.mockRestore();
+    }
+  });
+});
+
+describe("durable inbox: a message still queued across clean restarts", () => {
+  it("is not counted toward giving up, and is answered when its turn comes", async () => {
+    // A long settle window keeps it queued; a clean stop leaves it for replay.
+    const first = await boot(60_000);
+    await first.channel.simulateMessage(makeMsg({ id: "queued", chatId: "579", text: "still waiting" }));
+    await first.agent.stop();
+    for (let i = 0; i < 3; i++) {
+      const again = await boot(60_000, { previousRunStoppedCleanly: true });
+      expect(openInbox().pending().map((r) => [r.message.id, r.status, r.replays ?? 0])).toEqual([["queued", "received", 0]]);
+      await again.agent.stop();
+    }
+
+    const notify = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
+    try {
+      mockSdk.responseFn = async () => "answered at last";
+      const last = await boot(0, { previousRunStoppedCleanly: true });
+      await waitFor(() => expect(last.channel.delivered.map((d) => d.text)).toEqual(["answered at last"]));
+      expect(transcript("imessage:579")).not.toContain(INBOX_GIVEN_UP_NOT_PROCESSED);
+      expect(notify).not.toHaveBeenCalled();
       await last.agent.stop();
     } finally {
       notify.mockRestore();

@@ -44,25 +44,21 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
   format?: (v: number) => string; labelEvery?: (index: number) => boolean }) {
   const { t } = useTranslation("cost");
   const [hover, setHover] = useState<number | null>(null);
-  const { totals, bottoms, tops, scale, lines } = useMemo(() => {
-    const totals = columns.map((c) => sum(c.parts));
-    const bottoms = columns.map((c) => firstPart(c.parts));
-    const tops = columns.map((c) => lastPart(c.parts));
-    const scale = niceMax(Math.max(0, ...totals));
-    return { totals, bottoms, tops, scale, lines: [0, scale / 2, scale] };
+  const { stacks, scale, lines } = useMemo(() => {
+    const stacks = columns.map((column) => ({ column, total: sum(column.parts), bottom: firstPart(column.parts), top: lastPart(column.parts) }));
+    const scale = niceMax(Math.max(0, ...stacks.map((stack) => stack.total)));
+    return { stacks, scale, lines: [0, scale / 2, scale] };
   }, [columns]);
-  const active = hover != null ? columns[hover] : null;
-  const activeTotal = hover != null ? totals[hover] : 0;
+  const shown = hover != null ? stacks[hover] : undefined;
+  const active = shown?.column;
+  const activeTotal = shown?.total ?? 0;
   return <div className="relative" role="group" aria-label={t("byHourLabel")}>
     <div className="relative ml-9" style={{ height }}>
       {lines.map((value) => <div key={value} className="absolute right-0 -left-9 flex items-center" style={{ bottom: `${(value / scale) * 100}%`, transform: "translateY(50%)" }}>
         <span className="w-8 pr-1.5 text-right text-[10.5px] tabular-nums text-muted-foreground">{format(value)}</span>
         <span className="h-px flex-1" style={{ background: value === 0 ? "var(--axis)" : "var(--grid)" }} /></div>)}
       <div className="absolute inset-0 flex items-end gap-[2px]" onPointerLeave={() => setHover(null)}>
-        {columns.map((column, index) => {
-          const total = totals[index];
-          const bottom = bottoms[index];
-          const top = tops[index];
+        {stacks.map(({ column, total, bottom, top }, index) => {
           return <div key={column.key} data-col tabIndex={0} role="img" aria-label={`${column.title}: ${format(total)}`}
             onPointerEnter={() => setHover(index)} onFocus={() => setHover(index)} onBlur={() => setHover(null)}
             className="relative flex h-full min-w-0 flex-1 flex-col-reverse items-center rounded-sm outline-offset-1">

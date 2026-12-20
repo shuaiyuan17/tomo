@@ -52,8 +52,8 @@ const TASKS_NAMES = new Set(["task", "tasks"]);
  * command. Returns the trimmed arguments, or undefined when it is not one.
  */
 export function parseTasksCommand(text: string, botUsername?: string): { args: string } | undefined {
-  const match = /^\/([A-Za-z]+)(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/.exec(text.trim());
-  if (!match || !TASKS_NAMES.has(match[1].toLowerCase())) return undefined;
-  if (match[2] !== undefined && (!botUsername || match[2].toLowerCase() !== botUsername.toLowerCase())) return undefined;
-  return { args: (match[3] ?? "").trim() };
+  const [, name, addressee, args] = /^\/([A-Za-z]+)(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/.exec(text.trim()) ?? [];
+  if (name === undefined || !TASKS_NAMES.has(name.toLowerCase())) return undefined;
+  if (addressee !== undefined && (!botUsername || addressee.toLowerCase() !== botUsername.toLowerCase())) return undefined;
+  return { args: (args ?? "").trim() };
 }

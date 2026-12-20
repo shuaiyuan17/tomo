@@ -49,7 +49,9 @@ const reinstallCommand = new Command("reinstall")
       // killed with the daemon before the new plist is written, so it runs in
       // its own session, which outlives this process if need be.
       console.log(`Reinstalling the LaunchAgent (output also in ${REINSTALL_LOG_PATH})…`);
-      const code = await runDetachedAndWait(process.execPath, [...process.execArgv, process.argv[1], "autostart", "reinstall", "--detached-worker"], REINSTALL_LOG_PATH);
+      const cli = process.argv[1];
+      if (cli === undefined) { console.error("Cannot determine the tomo CLI path."); process.exitCode = 1; return; }
+      const code = await runDetachedAndWait(process.execPath, [...process.execArgv, cli, "autostart", "reinstall", "--detached-worker"], REINSTALL_LOG_PATH);
       try { process.stdout.write(readFileSync(REINSTALL_LOG_PATH, "utf8")); } catch { /* nothing written */ }
       process.exitCode = code;
       return;

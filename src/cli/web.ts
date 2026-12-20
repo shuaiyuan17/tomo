@@ -49,7 +49,9 @@ async function runTailscaleCommand(assumeYes: boolean): Promise<number> {
       return pid !== null && record?.daemonPid === pid && record.state === "running";
     },
     restart: () => new Promise((resolve) => {
-      const child = spawn(process.execPath, [...process.execArgv, process.argv[1], "restart"], { stdio: "inherit" });
+      const cli = process.argv[1];
+      if (cli === undefined) { resolve(false); return; }
+      const child = spawn(process.execPath, [...process.execArgv, cli, "restart"], { stdio: "inherit" });
       child.once("error", () => resolve(false));
       child.once("exit", (code) => resolve(code === 0));
     }),

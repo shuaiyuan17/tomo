@@ -510,9 +510,10 @@ export class HomeStage {
     const apply = (parts?: Built["parts"]) => {
       if (!parts) return;
       for (const part of parts) {
-        if (used >= GLOW_LIGHTS) return;
+        const light = this.glowLights[used];
+        if (!light) return;
         if (part.weights.glow <= 0 || !part.motion.visible) continue;
-        const light = this.glowLights[used++];
+        used++;
         const { min, max } = part.node.box;
         // The box is in the motion frame, its scale already applied.
         part.motion.localToWorld(this.scratchVec.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2 + 0.05));
@@ -523,7 +524,7 @@ export class HomeStage {
     };
     apply(this.built?.parts);
     for (const character of this.characters.values()) { if (used >= GLOW_LIGHTS) break; apply(character.body?.parts); }
-    for (let i = used; i < GLOW_LIGHTS; i++) this.glowLights[i].intensity = 0;
+    for (const light of this.glowLights.slice(used)) light.intensity = 0;
   }
 
   resize(width: number, height: number): void {

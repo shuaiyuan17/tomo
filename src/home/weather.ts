@@ -81,7 +81,8 @@ export interface CityWeather {
 export function parseWeatherAnswer(value: unknown): CityWeather | undefined {
   const parsed = answerSchema.safeParse(value);
   if (!parsed.success) return undefined;
-  const current = parsed.data.current_condition[0];
+  const [current] = parsed.data.current_condition;
+  if (!current) return undefined;
   const out: CityWeather = { weather: weatherOfCode(Number(current.weatherCode)) };
   if (current.temp_C !== undefined && numeric.safeParse(current.temp_C).success) out.tempC = Math.round(Number(current.temp_C));
   const area = parsed.data.nearest_area?.[0];

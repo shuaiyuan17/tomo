@@ -39,7 +39,7 @@ export function classifyFailure(f: TurnFailure | undefined): { category?: string
   const named = clean(/"(?:api_refusal_category|refusal_category)"\s*:\s*"([a-z0-9_]+)"/i.exec(detail)?.[1]);
   if (named) return { category: named, refused: true };
   // The innermost error type: {"type":"error","error":{"type":"invalid_request_error",…}}.
-  const types = [...detail.matchAll(/"type"\s*:\s*"([a-z0-9_]+)"/gi)].map((m) => m[1].toLowerCase()).filter((t) => t !== "error");
+  const types = [...detail.matchAll(/"type"\s*:\s*"([a-z0-9_]+)"/gi)].flatMap((m) => (m[1] === undefined ? [] : [m[1].toLowerCase()])).filter((t) => t !== "error");
   const type = types.at(-1);
   if (type && clean(type)) return { category: type.replace(/_error$/, "") };
   const kind = clean(f.errorKind);

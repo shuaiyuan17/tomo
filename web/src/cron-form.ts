@@ -96,11 +96,10 @@ export function draftOf(schedule?: WebCronJob["schedule"], now = new Date()): Sc
     return unit ? { ...draft, mode: "every", unit, every: String(schedule.everyMs / UNIT_MS[unit]) } : { ...draft, mode: "every", unit: "minutes", every: String(schedule.everyMs / MINUTE) };
   }
   const base = { ...draft, expr: schedule.expr, ...(schedule.tz ? { tz: schedule.tz } : {}) };
-  const fields = schedule.expr.trim().split(/\s+/);
-  if (fields.length === 5 && fields[2] === "*" && fields[3] === "*" && /^\d{1,2}$/.test(fields[0]) && /^\d{1,2}$/.test(fields[1])
-    && Number(fields[0]) < 60 && Number(fields[1]) < 24) {
-    const days = daysOf(fields[4]);
-    if (days?.length) return { ...base, mode: "days", time: `${pad(Number(fields[1]))}:${pad(Number(fields[0]))}`, days };
+  const [, minute, hour, dow] = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+(\S+)$/.exec(schedule.expr.trim()) ?? [];
+  if (minute && hour && dow && Number(minute) < 60 && Number(hour) < 24) {
+    const days = daysOf(dow);
+    if (days?.length) return { ...base, mode: "days", time: `${pad(Number(hour))}:${pad(Number(minute))}`, days };
   }
   return { ...base, mode: "custom" };
 }

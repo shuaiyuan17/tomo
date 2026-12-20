@@ -34,8 +34,9 @@ export async function serverBuild(): Promise<ServerBuild> {
 
 /** Between tries while the server answers; the number of them is how often one is made. */
 const ANSWERED_DELAYS_MS = [300, 1_000, 2_000];
-/** Between tries while it does not: a restart takes seconds, and there is nothing better to do than wait for it. */
-const DOWN_DELAYS_MS = [500, 1_000, 2_000, 4_000];
+/** Between tries while it does not, then DOWN_LAST_DELAY_MS each time: a restart takes seconds, and there is nothing better to do than wait for it. */
+const DOWN_DELAYS_MS = [500, 1_000, 2_000];
+const DOWN_LAST_DELAY_MS = 4_000;
 const sleep = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); });
 
 /**
@@ -51,9 +52,10 @@ export function chunk<T>(load: () => Promise<T>, deps: { build: () => Promise<Se
       try { return await load(); }
       catch (error) {
         const build = await deps.build();
-        if (build === "down") { await deps.sleep(DOWN_DELAYS_MS[Math.min(down++, DOWN_DELAYS_MS.length - 1)]); continue; }
-        if (answered >= (build === "other" ? 1 : ANSWERED_DELAYS_MS.length)) throw new ChunkLoadError(error);
-        await deps.sleep(ANSWERED_DELAYS_MS[answered++]);
+        if (build === "down") { await deps.sleep(DOWN_DELAYS_MS[down++] ?? DOWN_LAST_DELAY_MS); continue; }
+        const wait = ANSWERED_DELAYS_MS[answered++];
+        if (wait === undefined || (build === "other" && answered > 1)) throw new ChunkLoadError(error);
+        await deps.sleep(wait);
       }
     }
   };

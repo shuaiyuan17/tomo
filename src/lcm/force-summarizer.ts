@@ -164,6 +164,7 @@ export function summaryModels(
   const entries = Object.entries(split);
   const sum = entries.reduce((total, [, m]) => total + m.costUsd, 0);
   if (Math.abs(sum - costUsd) <= 1e-9 * Math.max(1, costUsd)) return split;
-  if (entries.length === 1) return { [entries[0][0]]: { ...entries[0][1], costUsd } };
+  const [only] = entries;
+  if (entries.length === 1 && only) return { [only[0]]: { ...only[1], costUsd } };
   return undefined;
 }

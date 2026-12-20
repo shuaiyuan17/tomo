@@ -97,7 +97,7 @@ export function sweepUploads(dir: string, now = Date.now()): number {
       const stat = statSync(path);
       // A claimed one is being filed right now, however old it is: dated from its claim (a rename moves ctime).
       const since = name.includes(".claim-") ? Math.max(stat.mtimeMs, stat.ctimeMs) : stat.mtimeMs;
-      if (now - since > UPLOAD_TTL_MS) { markGone(dir, name.split(".")[0]); unlinkSync(path); }
+      if (now - since > UPLOAD_TTL_MS) { markGone(dir, name.replace(/\..*/s, "")); unlinkSync(path); }
       else left++;
     } catch { /* gone already */ }
   }
@@ -295,12 +295,12 @@ export function recoverClaims(dir: string, recorded: (requestId: string) => bool
   try { names = readdirSync(dir); } catch { return 0; }
   let restored = 0;
   for (const name of names) {
-    const match = /^([a-f0-9]{32}\.[a-z]+)\.claim-([A-Za-z0-9-]{1,64})$/.exec(name);
-    if (!match) continue;
+    const [, file, id, requestId] = /^(([a-f0-9]{32})\.[a-z]+)\.claim-([A-Za-z0-9-]{1,64})$/.exec(name) ?? [];
+    if (file === undefined || id === undefined || requestId === undefined) continue;
     const path = join(dir, name);
     try {
-      if (recorded(match[2])) { markGone(dir, match[1].split(".")[0]); unlinkSync(path); }
-      else { renameSync(path, join(dir, match[1])); restored++; }
+      if (recorded(requestId)) { markGone(dir, id); unlinkSync(path); }
+      else { renameSync(path, join(dir, file)); restored++; }
     } catch { /* raced */ }
   }
   return restored;

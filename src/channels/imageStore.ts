@@ -62,11 +62,11 @@ export function imageSessionSegment(sessionKey: string): string {
  * chat "1234". Compared case-insensitively (handles such as emails).
  */
 export function isImageFiledFor(filename: string, sessionKeys: readonly string[]): boolean {
-  const match = /^\d{6}_(.+)$/.exec(filename.toLowerCase());
-  if (!match) return false;
+  const rest = /^\d{6}_(.+)$/.exec(filename.toLowerCase())?.[1];
+  if (rest === undefined) return false;
   return sessionKeys.some((key) => {
     const segment = `${imageSessionSegment(key).toLowerCase()}_`;
-    return match[1].startsWith(segment) && /^[a-z0-9._-]{1,8}(?:-\d+)?\.[a-z0-9]+$/.test(match[1].slice(segment.length));
+    return rest.startsWith(segment) && /^[a-z0-9._-]{1,8}(?:-\d+)?\.[a-z0-9]+$/.test(rest.slice(segment.length));
   });
 }
 
@@ -178,7 +178,7 @@ export function findExifOrientation(
   let i = 2;
   while (i + 4 <= buffer.length) {
     if (buffer[i] !== 0xff) return null;
-    const marker = buffer[i + 1];
+    const marker = buffer.readUInt8(i + 1);
     // SOS (0xDA) or EOI: stop scanning
     if (marker === 0xda || marker === 0xd9) return null;
     // Standalone markers without length

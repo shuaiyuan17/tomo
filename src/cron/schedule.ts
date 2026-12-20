@@ -111,10 +111,9 @@ function unitMs(unit: string): number {
 export function parseStaleAfter(text: string): number | null {
   const trimmed = text.trim();
   if (trimmed === "0") return 0;
-  const match = /^(\d+)\s*(s|secs?|m|mins?|h|hrs?|d|days?)$/i.exec(trimmed);
-  if (!match) return null;
-  const val = Number(match[1]);
-  const ms = val * unitMs(match[2]);
+  const [, digits, unit] = /^(\d+)\s*(s|secs?|m|mins?|h|hrs?|d|days?)$/i.exec(trimmed) ?? [];
+  if (digits === undefined || unit === undefined) return null;
+  const ms = Number(digits) * unitMs(unit);
   return Number.isSafeInteger(ms) ? ms : null;
 }
 
@@ -284,18 +283,16 @@ export function computeNextRun(schedule: CronSchedule, fromMs: number): number |
 
 export function parseScheduleString(input: string): CronSchedule {
   // "in 20m", "in 2h", "in 1d"
-  const relMatch = input.match(/^in\s+(\d+)\s*(s|secs?|m|mins?|h|hrs?|d|days?)$/i);
-  if (relMatch) {
-    const val = Number(relMatch[1]);
-    const ms = val * unitMs(relMatch[2]);
+  const [, inDigits, inUnit] = /^in\s+(\d+)\s*(s|secs?|m|mins?|h|hrs?|d|days?)$/i.exec(input) ?? [];
+  if (inDigits !== undefined && inUnit !== undefined) {
+    const ms = Number(inDigits) * unitMs(inUnit);
     return { kind: "at", at: new Date(Date.now() + ms).toISOString() };
   }
 
   // "every 30m", "every 2h"
-  const everyMatch = input.match(/^every\s+(\d+)\s*(s|secs?|m|mins?|h|hrs?|d|days?)$/i);
-  if (everyMatch) {
-    const val = Number(everyMatch[1]);
-    const ms = val * unitMs(everyMatch[2]);
+  const [, everyDigits, everyUnit] = /^every\s+(\d+)\s*(s|secs?|m|mins?|h|hrs?|d|days?)$/i.exec(input) ?? [];
+  if (everyDigits !== undefined && everyUnit !== undefined) {
+    const ms = Number(everyDigits) * unitMs(everyUnit);
     return { kind: "every", everyMs: ms };
   }
 
@@ -320,9 +317,8 @@ export function defaultCronZone(): string {
  * place it, or when the date does not exist (Feb 30).
  */
 export function localTimeIn(local: string, tz: string): string | null {
-  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
-  if (!parts) return null;
-  const [y, mo, d, h, mi] = parts.slice(1).map(Number);
+  const [, y, mo, d, h, mi] = (/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local) ?? []).map(Number);
+  if (y === undefined || mo === undefined || d === undefined || h === undefined || mi === undefined) return null;
   const day = new Date(Date.UTC(y, mo - 1, d));
   if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d || h > 23 || mi > 59) return null;
   try {

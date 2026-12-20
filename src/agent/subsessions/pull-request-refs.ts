@@ -40,17 +40,17 @@ const MAX_NUMBER = 2_147_483_647;
  */
 export function parsePullRequestUrl(text: string): PullRequestRef | undefined {
   if (text.length > 1000) return undefined;
-  const match = /^https:\/\/([^/?#@:\\\s]+)\/([^?#\\\s%]+?)\/(pull|-\/merge_requests)\/([1-9]\d{0,9})$/.exec(text);
-  if (!match) return undefined;
-  const host = match[1].toLowerCase();
-  const names = match[2].split("/");
-  const number = Number(match[4]);
-  const provider: PullRequestProvider = match[3] === "pull" ? "github" : "gitlab";
+  const [, rawHost, path, kind, digits] = /^https:\/\/([^/?#@:\\\s]+)\/([^?#\\\s%]+?)\/(pull|-\/merge_requests)\/([1-9]\d{0,9})$/.exec(text) ?? [];
+  if (!rawHost || !path || !kind || !digits) return undefined;
+  const host = rawHost.toLowerCase();
+  const names = path.split("/");
+  const number = Number(digits);
+  const provider: PullRequestProvider = kind === "pull" ? "github" : "gitlab";
   if (!HOST.test(host) || number > MAX_NUMBER || !names.every((name) => NAME.test(name))) return undefined;
   // GitLab projects sit under one or more groups (20 levels at most), GitHub's under one owner.
   if (provider === "github" ? names.length !== 2 : names.length < 2 || names.length > 21) return undefined;
   const project = names.join("/");
-  return { url: `https://${host}/${project}/${match[3]}/${number}`, provider, host, project, number };
+  return { url: `https://${host}/${project}/${kind}/${number}`, provider, host, project, number };
 }
 
 /** Two links to the same request (GitHub and GitLab paths are case-insensitive). */
@@ -113,7 +113,7 @@ function simpleCommands(source: string): Words[] {
       word = `${word ?? ""}\0`; i++;
     };
     while (i < source.length) {
-      const c = source[i];
+      const c = source.charAt(i);
       if (c === end) { i++; endCommand(); return; }
       if (c === "\\") { if (source[i + 1] !== "\n") word = (word ?? "") + (source[i + 1] ?? ""); i += 2; continue; }
       if (c === "'") {
@@ -171,7 +171,7 @@ function simpleCommands(source: string): Words[] {
           continue;
         }
         if (c === "<") words.push(READS_FILE);
-        while (i < source.length && "<>&|".includes(source[i])) i++;
+        while (i < source.length && "<>&|".includes(source.charAt(i))) i++;
         redirect = true;
         continue;
       }
@@ -194,9 +194,9 @@ const CREATES_NOTHING = /^(?:--(?:web|dry-run|help)(?:=.*)?|-[defyw]*w[defyw]*|-
 /** A command's words from its name on. */
 function fromName(words: Words): Words {
   let at = 0;
-  while (at < words.length) {
-    if (BEFORE_COMMAND.has(words[at]) || /^[A-Za-z_]\w*\+?=/.test(words[at])) at++;
-    else if (words[at] === "timeout" && /^\d+(?:\.\d+)?[smhd]?$/.test(words[at + 1] ?? "")) at += 2;
+  for (let word = words[at]; word !== undefined; word = words[at]) {
+    if (BEFORE_COMMAND.has(word) || /^[A-Za-z_]\w*\+?=/.test(word)) at++;
+    else if (word === "timeout" && /^\d+(?:\.\d+)?[smhd]?$/.test(words[at + 1] ?? "")) at += 2;
     else break;
   }
   return words.slice(at);
@@ -219,7 +219,10 @@ function mayPrintLink(words: Words, creates: readonly (PullRequestProvider | und
   // `set -e`; alone it prints every variable.
   if (name === "set") return args.length === 0 || !args.every((arg) => /^[-+]/.test(arg) || arg === "pipefail");
   // GitLab answers a push with the merge request its branch already has.
-  if (name === "git") return !GIT_PRINTS_NO_LINK.has(args[0]) || (args[0] === "push" && creates.includes("gitlab"));
+  if (name === "git") {
+    const [sub] = args;
+    return sub === undefined || !GIT_PRINTS_NO_LINK.has(sub) || (sub === "push" && creates.includes("gitlab"));
+  }
   if (!FILTERS.has(name)) return true;
   if (name === "tee") return false;
   if (name === "grep" && args.some((arg) => /^-(?:-|[A-Za-z]*[rRf])/.test(arg))) return true;

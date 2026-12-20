@@ -1301,13 +1301,13 @@ export class LiveSession implements RuntimeSession {
     this.currentRequest = null;
     this.promotedSteerText = null;
 
-    if (this.pendingSteers.length > 0) {
+    const [first, ...rest] = this.pendingSteers;
+    if (first !== undefined) {
       // Steered messages that missed this turn's tool boundaries were queued
       // by the CLI and run next. Only the first becomes the next turn's owner
       // (it resolves with that turn's response); the rest stay pending. If
       // the CLI batches them into the promoted turn, the replay echoes show it
       // (matchSteerEchoes); otherwise later results promote them in order.
-      const [first, ...rest] = this.pendingSteers;
       this.pendingSteers = rest;
       this.currentRequest = first.req;
       this.onTurnClaimed();
@@ -1564,8 +1564,9 @@ export class LiveSession implements RuntimeSession {
         return;
       }
       const idx = this.pendingSteers.findIndex((e) => e.text === text);
-      if (idx !== -1) {
-        const [entry] = this.pendingSteers.splice(idx, 1);
+      const entry = this.pendingSteers[idx];
+      if (entry !== undefined) {
+        this.pendingSteers.splice(idx, 1);
         this.joinRequest(entry.req, true);
         log.info({ session: this.sessionKey }, "Steered message joined the in-flight turn");
       }

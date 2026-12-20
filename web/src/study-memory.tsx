@@ -55,7 +55,8 @@ function sectionOf(path: string, overview: WebMemoryOverview | undefined): Secti
   if (!overview) return "other";
   if (path === overview.you.core?.path || path === overview.you.person?.path) return "you";
   const parts = path.split("/");
-  if (parts.length >= 3 && lower(parts[0]) === "groups") return "groups";
+  const [top] = parts;
+  if (top !== undefined && parts.length >= 3 && lower(top) === "groups") return "groups";
   if (overview.people.some((p) => p.path === path)) return "people";
   const dirs = parts.slice(0, -1).map(lower);
   if (dirs.includes("journal")) return "journals";

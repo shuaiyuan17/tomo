@@ -597,7 +597,8 @@ export function needsOwner(record: Pick<SubsessionRecord, "status" | "ownerActio
 
 /** One line, trimmed, at most `max` characters (by code point, so a pair is never split; trimmed again after the cut, so it reads back the same). */
 export function oneLine(text: string, max: number): string {
-  return Array.from(text.trim().split("\n")[0].trim()).slice(0, max).join("").trimEnd();
+  const [first = ""] = text.trim().split("\n");
+  return Array.from(first.trim()).slice(0, max).join("").trimEnd();
 }
 
 /**

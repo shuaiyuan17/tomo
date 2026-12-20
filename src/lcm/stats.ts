@@ -220,13 +220,17 @@ function tallyTools(entries: Iterable<readonly [name: string, count: number]>): 
 }
 
 function toolEntry(used: string): [name: string, count: number] {
-  const [name, count] = used.split(":");
-  return [name, parseInt(count || "0")];
+  const sep = used.lastIndexOf(":");
+  if (sep < 0) return [used, 0];
+  return [used.slice(0, sep), parseInt(used.slice(sep + 1) || "0")];
 }
 
-/** The section of `events` from `fromIdx` to `toIdx`, both included. Its `id` is given once the sections are merged. */
-function sectionOf(events: readonly ParsedEvent[], fromIdx: number, toIdx: number): ContextSection {
+/** The section of `events` from `fromIdx` to `toIdx`, both included; null when that is empty. Its `id` is given once the sections are merged. */
+function sectionOf(events: readonly ParsedEvent[], fromIdx: number, toIdx: number): ContextSection | null {
   const slice = events.slice(fromIdx, toIdx + 1);
+  const first = slice[0];
+  const last = slice.at(-1);
+  if (first === undefined || last === undefined) return null;
   const toolNames = slice.flatMap((ev) => ev.toolNames ?? []);
   const toolRatio = slice.filter((e) => e.activity === "tool").length / slice.length;
   return {
@@ -236,8 +240,8 @@ function sectionOf(events: readonly ParsedEvent[], fromIdx: number, toIdx: numbe
     tokens: slice.reduce((sum, e) => sum + e.tokens, 0),
     messageCount: slice.length,
     type: toolRatio > 0.6 ? "tool_ops" : toolRatio < 0.2 ? "conversation" : "mixed",
-    earliestAt: slice[0].timestamp,
-    latestAt: slice[slice.length - 1].timestamp,
+    earliestAt: first.timestamp,
+    latestAt: last.timestamp,
     toolsUsed: tallyTools(toolNames.map((name) => [name, 1])),
     toolCallCount: toolNames.length,
   };
@@ -249,19 +253,16 @@ function sectionOf(events: readonly ParsedEvent[], fromIdx: number, toIdx: numbe
  * between two tool calls is part of the chain.
  */
 function splitSections(events: readonly ParsedEvent[]): ContextSection[] {
-  if (events.length === 0) return [];
-  const sections: ContextSection[] = [];
-  let start = 0;
-  for (let i = 1; i < events.length; i++) {
-    const { activity, type } = events[i];
-    if (activity === events[start].activity) continue;
+  const starts = [0];
+  let startActivity = events[0]?.activity;
+  for (const [i, { activity, type }] of events.entries()) {
+    if (activity === startActivity) continue;
     if (activity === "tool" || type === "user") {
-      sections.push(sectionOf(events, start, i - 1));
-      start = i;
+      starts.push(i);
+      startActivity = activity;
     }
   }
-  sections.push(sectionOf(events, start, events.length - 1));
-  return sections;
+  return starts.flatMap((from, k) => sectionOf(events, from, (starts[k + 1] ?? events.length) - 1) ?? []);
 }
 
 /** Fewer than 10 messages and under 2K tokens. */

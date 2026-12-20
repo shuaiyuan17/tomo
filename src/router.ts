@@ -367,19 +367,20 @@ export class OwnerRouter {
       }
     }
     const list = [...candidates];
-    if (list.length === 0) return sessionKey;
+    const [only] = list;
+    if (only === undefined) return sessionKey;
 
     if (list.length === 1) {
       try {
-        this.adopt(list[0], sessionKey);
+        this.adopt(only, sessionKey);
       } catch (err) {
         log.warn(
-          { err, from: list[0], to: sessionKey },
+          { err, from: only, to: sessionKey },
           "Session adoption could not be persisted; routing to the existing channel-scoped session and retrying on the next message",
         );
-        return list[0];
+        return only;
       }
-      log.info({ from: list[0], to: sessionKey }, "Adopted the owner's earlier per-channel session");
+      log.info({ from: only, to: sessionKey }, "Adopted the owner's earlier per-channel session");
       return sessionKey;
     }
 

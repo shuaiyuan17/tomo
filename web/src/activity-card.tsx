@@ -154,7 +154,7 @@ function RawPanel({ rows }: { rows: readonly ToolRow[] }) {
  * id) so paging and live updates do not close it.
  */
 function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact }: {
-  rows: readonly ToolRow[]; state: CardState; head: { k: string; values?: Record<string, string> }; children?: ReactNode; footer?: ReactNode;
+  rows: readonly [ToolRow, ...ToolRow[]]; state: CardState; head: { k: string; values?: Record<string, string> }; children?: ReactNode; footer?: ReactNode;
   rawOpen: boolean; onRawOpen: (open: boolean) => void; compact?: boolean;
 }) {
   const { t } = useTranslation(["activity", "chat"]);
@@ -274,8 +274,9 @@ function SendCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: 
   const activity = row.activity;
   const session = activity.targetId ? env.sessions.find((s) => s.id === activity.targetId) : undefined;
   const name = session?.title || activity.target;
-  const prefix = activity.target.split(":")[0];
-  const channel = !activity.toOwner && (CHANNELS as readonly string[]).includes(prefix) ? t(`card.via.${prefix as (typeof CHANNELS)[number]}`) : undefined;
+  const [prefix] = activity.target.split(":");
+  const via = CHANNELS.find((c) => c === prefix);
+  const channel = !activity.toOwner && via ? t(`card.via.${via}`) : undefined;
   const values = { name };
   // A direct message to the conversation on screen is its next bubble: the card only says so (unless the tool noted something went wrong).
   const here = activity.mode === "direct" && state === "done" && !row.result?.outcome?.note && (activity.toOwner ? !!env.ownerConversation : !!activity.targetId && activity.targetId === env.sessionId);
@@ -355,7 +356,7 @@ function MoreLines({ open, children }: { open: boolean; children: ReactNode }) {
 /** Lines a to-do card shows before "N more". */
 const TODO_LINES = 3;
 /** to-do calls in a row: one card, a line each (the first three, then "N more"). */
-function TodoCard({ rows, running, raw }: { rows: TodoRow[]; running: boolean; raw: CardProps["raw"] }) {
+function TodoCard({ rows, running, raw }: { rows: readonly [TodoRow, ...TodoRow[]]; running: boolean; raw: CardProps["raw"] }) {
   const { t } = useTranslation("activity");
   const [all, setAll] = useState(false);
   const states = rows.map((row) => stateOf(row, running));
@@ -509,7 +510,7 @@ function MemoryLine({ row, state }: { row: MemoryRow; state: CardState }) {
 }
 
 /** Memory writes in a row: one card, a line each (the first three, then "N more"); a refused one is a red line in it. */
-function MemoryCard({ rows, running, raw }: { rows: MemoryRow[]; running: boolean; raw: CardProps["raw"] }) {
+function MemoryCard({ rows, running, raw }: { rows: readonly [MemoryRow, ...MemoryRow[]]; running: boolean; raw: CardProps["raw"] }) {
   const { t } = useTranslation("activity");
   const [all, setAll] = useState(false);
   const states = rows.map((row) => stateOf(row, running));
@@ -540,19 +541,21 @@ function MemoryCard({ rows, running, raw }: { rows: MemoryRow[]; running: boolea
 interface CardProps { row: ToolRow; state: CardState; raw: { rawOpen: boolean; onRawOpen: (open: boolean) => void } }
 
 /** A card for `rows` (one call, or a run of the same kind), or null when they are not a card's (the caller shows lines). */
-export const ActivityCard = memo(function ActivityCard({ rows, running, rawOpen, onRawOpen }: { rows: readonly ToolRow[]; running: boolean; rawOpen: boolean; onRawOpen: (open: boolean) => void }) {
-  const row = rows[0];
+export const ActivityCard = memo(function ActivityCard({ rows, running, rawOpen, onRawOpen }: { rows: readonly [ToolRow, ...ToolRow[]]; running: boolean; rawOpen: boolean; onRawOpen: (open: boolean) => void }) {
+  const [row, ...rest] = rows;
   const activity = knownActivity(row);
   if (!activity) return null;
   const props = { state: stateOf(row, running), raw: { rawOpen, onRawOpen } };
   switch (activity.kind) {
     case "todo_add": case "todo_resolve": {
-      const todos = rows.flatMap((r) => { const a = knownActivity(r); return a && (a.kind === "todo_add" || a.kind === "todo_resolve") ? [{ ...r, activity: a }] : []; });
+      const todos: [TodoRow, ...TodoRow[]] = [{ ...row, activity },
+        ...rest.flatMap((r) => { const a = knownActivity(r); return a && (a.kind === "todo_add" || a.kind === "todo_resolve") ? [{ ...r, activity: a }] : []; })];
       return <TodoCard rows={todos} running={running} raw={props.raw} />;
     }
     case "memory_write": case "memory_str_replace": case "memory_append": case "memory_move": case "memory_delete": {
-      const writes = rows.flatMap((r) => { const a = knownActivity(r); return a && (a.kind === "memory_write" || a.kind === "memory_str_replace" || a.kind === "memory_append"
-        || a.kind === "memory_move" || a.kind === "memory_delete") ? [{ ...r, activity: a }] : []; });
+      const writes: [MemoryRow, ...MemoryRow[]] = [{ ...row, activity },
+        ...rest.flatMap((r) => { const a = knownActivity(r); return a && (a.kind === "memory_write" || a.kind === "memory_str_replace" || a.kind === "memory_append"
+        || a.kind === "memory_move" || a.kind === "memory_delete") ? [{ ...r, activity: a }] : []; })];
       return <MemoryCard rows={writes} running={running} raw={props.raw} />;
     }
     case "schedule_create": return <ScheduleCard row={{ ...row, activity }} {...props} />;

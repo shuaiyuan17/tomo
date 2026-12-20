@@ -197,9 +197,10 @@ function tree(list: WebTask[]): TaskRow[] {
     for (const list of byParent.values()) if (list.length >= 2) for (const t of list) folded.add(t.taskId);
     for (const sibling of siblings) if (!folded.has(sibling.taskId)) visit(sibling, depth);
     for (const [key, list] of byParent) {
-      if (list.length < 2) continue;
+      const [first] = list;
+      if (!first || list.length < 2) continue;
       for (const t of list) placed.add(t.taskId);
-      rows.push({ task: list[0], depth: Math.min(depth, MAX_TASK_DEPTH), folded: list, foldKey: key });
+      rows.push({ task: first, depth: Math.min(depth, MAX_TASK_DEPTH), folded: list, foldKey: key });
     }
   };
   visitAll(roots, 0, "");
@@ -215,19 +216,17 @@ function tree(list: WebTask[]): TaskRow[] {
  */
 export interface TreeGuide { last: boolean; through: number[] }
 export function treeGuides(depths: readonly number[]): TreeGuide[] {
-  const n = depths.length;
-  const out = new Array<TreeGuide>(n);
+  const out: TreeGuide[] = [];
   // Active depths that still have a sibling below the current row (before climbing shallower).
   const active = new Set<number>();
-  for (let i = n - 1; i >= 0; i--) {
-    const depth = depths[i];
+  for (const depth of [...depths].reverse()) {
     for (const level of active) if (level > depth) active.delete(level);
     const through: number[] = [];
     for (let level = 1; level < depth; level++) if (active.has(level)) through.push(level);
-    out[i] = { last: !active.has(depth), through };
+    out.push({ last: !active.has(depth), through });
     active.add(depth);
   }
-  return out;
+  return out.reverse();
 }
 
 /**
@@ -246,9 +245,8 @@ export function runningCount(tasks: WebTask[]): number {
 export function modelLabel(raw: string): string {
   // A context-window tag (`[1m]`) is not part of the name.
   const id = raw.replace(/\[[^\]]*\]$/, "");
-  const match = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
-  if (match) {
-    const [, family, major, minor] = match;
+  const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id) ?? [];
+  if (family !== undefined && major !== undefined) {
     return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor !== undefined ? `.${minor}` : ""}`;
   }
   return id.replace(/^claude-/, "");

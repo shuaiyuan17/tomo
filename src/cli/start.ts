@@ -939,7 +939,12 @@ async function startDaemon(): Promise<void> {
   let errSizeBefore = 0;
   try { errSizeBefore = statSync(errFile).size; } catch { /* fresh file */ }
 
-  const child = spawn(process.execPath, [process.argv[1], "start", "--foreground"], {
+  const cli = process.argv[1];
+  if (cli === undefined) {
+    console.error("Cannot determine the tomo CLI path.");
+    process.exit(1);
+  }
+  const child = spawn(process.execPath, [cli, "start", "--foreground"], {
     detached: true,
     stdio: ["ignore", "ignore", errFd],
     env: {

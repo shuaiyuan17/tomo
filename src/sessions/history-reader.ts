@@ -85,7 +85,8 @@ export async function readHistoryPage(
       // The page plus the one record that says there is more are already
       // held, and by its mtime everything in this file is older than all of
       // them (see MTIME_MARGIN_MS for what that assumes).
-      if (tail.length > 100 && stat.mtimeMs + MTIME_MARGIN_MS < tail[100].timestamp) continue;
+      const oldestHeld = tail[100];
+      if (oldestHeld !== undefined && stat.mtimeMs + MTIME_MARGIN_MS < oldestHeld.timestamp) continue;
       scanned += stat.size;
       if (scanned > MAX_SCAN_BYTES) throw new HistoryReadError("history_too_large");
       // Read only up to the size snapshot, so an active writer cannot make the
@@ -106,10 +107,9 @@ export async function readHistoryPage(
             || !Number.isFinite(m.timestamp) || typeof m.channel !== "string") continue;
           if (before && (m.timestamp > before.time || (m.timestamp === before.time && order >= before.order))) continue;
           // Prune records older than the 101st candidate before binary search or hashing.
-          if (tail.length > 100) {
-            const cutoff = tail[100];
-            if (m.timestamp < cutoff.timestamp || (m.timestamp === cutoff.timestamp && order <= cutoff.order)) continue;
-          }
+          const cutoff = tail[100];
+          if (cutoff !== undefined
+            && (m.timestamp < cutoff.timestamp || (m.timestamp === cutoff.timestamp && order <= cutoff.order))) continue;
           const candidate: CandidateRecord = { fileName, ordinal, line, order, role: m.role, content: m.content,
             timestamp: m.timestamp, channel: m.channel, ...(m.requestId ? { requestId: m.requestId } : {}),
             ...(m.turnId ? { turnId: m.turnId } : {}),
@@ -118,7 +118,8 @@ export async function readHistoryPage(
           let low = 0; let high = tail.length;
           while (low < high) {
             const middle = (low + high) >>> 1;
-            if (compare(position(tail[middle]), candidatePos) > 0) low = middle + 1;
+            const pivot = tail[middle];
+            if (pivot !== undefined && compare(position(pivot), candidatePos) > 0) low = middle + 1;
             else high = middle;
           }
           tail.splice(low, 0, candidate);
@@ -127,14 +128,14 @@ export async function readHistoryPage(
       } finally { lines.close(); stream.destroy(); }
     } finally { await fd.close(); }
   }
-  const hasMore = tail.length > 100;
   const selected = tail.slice(0, 100).reverse();
+  const [oldest] = selected;
   // Hash only the selected page, not every scanned line.
   const messages: HistoryRecord[] = selected.map(({ fileName, ordinal, line, order: _order, ...message }) => {
     const id = createHash("sha256").update(`${fileName}:${ordinal}:${line}`).digest("base64url");
     return { id, ...message };
   });
   if (Buffer.byteLength(JSON.stringify(messages)) > 2 * 1024 * 1024) throw new HistoryReadError("history_too_large");
-  return { messages, revision, nextCursor: hasMore
-    ? Buffer.from(JSON.stringify({ v: CURSOR_VERSION, ...position(selected[0]), revision })).toString("base64url") : null };
+  return { messages, revision, nextCursor: tail.length > 100 && oldest !== undefined
+    ? Buffer.from(JSON.stringify({ v: CURSOR_VERSION, ...position(oldest), revision })).toString("base64url") : null };
 }

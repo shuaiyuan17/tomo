@@ -54,10 +54,8 @@ const step = (field: string, cycle: number): number | undefined => {
  * hourly at a minute.
  */
 function cronText(expr: string, locale?: string): string | undefined {
-  const fields = expr.trim().split(/\s+/);
-  if (fields.length !== 5) return undefined;
-  const [minute, hour, dom, month, dow] = fields;
-  if (dom !== "*" || month !== "*") return undefined;
+  const [minute, hour, dom, month, dow, ...extra] = expr.trim().split(/\s+/);
+  if (minute === undefined || hour === undefined || dow === undefined || extra.length || dom !== "*" || month !== "*") return undefined;
   if (dow === "*" && hour === "*") {
     const every = step(minute, 60);
     if (every) return i18n.t("cron:scheduleWords.everyMinutes", { count: every });
@@ -77,6 +75,7 @@ function cronText(expr: string, locale?: string): string | undefined {
   const unique = [...new Set(days.map((d) => d! % 7))].sort((a, b) => a - b);
   // 4 Jan 2026 is a Sunday (cron's day 0).
   const name = (d: number, weekday: "long" | "short") => formatDate(new Date(2026, 0, 4 + d), { weekday }, locale);
-  if (unique.length === 1) return i18n.t("cron:scheduleWords.weekly", { day: name(unique[0], "long"), time });
+  const [only, ...others] = unique;
+  if (only !== undefined && !others.length) return i18n.t("cron:scheduleWords.weekly", { day: name(only, "long"), time });
   return i18n.t("cron:scheduleWords.days", { days: formatList(unique.map((d) => name(d, "short"))), time });
 }

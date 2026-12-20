@@ -168,6 +168,5 @@ export function planNeedsReason(before: readonly SubsessionPlanStep[], after: re
   const finished = new Set(done);
   const kept = before.map((s) => s.text).filter((text) => !finished.has(text));
   // The steps that stayed must open the new plan, in their order; anything after them is an addition.
-  if (after.length < kept.length) return true;
-  return kept.some((text, i) => after[i].text !== text);
+  return kept.some((text, i) => after[i]?.text !== text);
 }

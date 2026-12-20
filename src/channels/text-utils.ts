@@ -35,7 +35,7 @@ export function neutralizeMarkerDelimiters(text: string): string {
     // C0/C1 control characters, newline included.
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ")
-    .replace(MARKER_DELIMITERS_RE, (c) => FULLWIDTH_DELIMITERS[c]);
+    .replace(MARKER_DELIMITERS_RE, (c) => FULLWIDTH_DELIMITERS[c] ?? c);
 }
 
 /**

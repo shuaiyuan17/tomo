@@ -110,7 +110,7 @@ export async function safeFetch(raw: string, options: SafeFetchOptions): Promise
       continue;
     }
     if (status < 200 || status >= 300) { response.resume(); throw new LinkFetchError("status"); }
-    const [type, ...params] = String(response.headers["content-type"] ?? "").split(";");
+    const [type = "", ...params] = String(response.headers["content-type"] ?? "").split(";");
     const contentType = type.trim().toLowerCase();
     if (!options.accept(contentType)) { response.destroy(); throw new LinkFetchError("type"); }
     const charset = params.map((p) => /^\s*charset\s*=\s*"?([^";\s]+)/i.exec(p)?.[1]).find(Boolean);
@@ -129,8 +129,9 @@ async function checkedAddress(url: URL, options: SafeFetchOptions, deadline: Abo
       if (error instanceof LinkFetchError) throw error;
       throw new LinkFetchError("network");
     });
-  if (!found.length || !found.every((entry) => allowed(entry.address))) throw new LinkFetchError("address");
-  return found[0];
+  const [first] = found;
+  if (first === undefined || !found.every((entry) => allowed(entry.address))) throw new LinkFetchError("address");
+  return first;
 }
 
 function open(url: URL, address: { address: string; family: number }, options: SafeFetchOptions, deadline: AbortSignal): Promise<IncomingMessage> {
@@ -191,7 +192,8 @@ async function read(response: IncomingMessage, options: SafeFetchOptions, deadli
       chunks.push(chunk);
       size += chunk.length;
       // Only the new bytes (and a few before them, for a mark split across chunks) are looked at.
-      const tail = chunks.length > 1 ? Buffer.concat([chunks[chunks.length - 2].subarray(-16), chunk]) : chunk;
+      const previous = chunks.at(-2);
+      const tail = previous ? Buffer.concat([previous.subarray(-16), chunk]) : chunk;
       if (options.enough?.(tail)) { stop(); return { body: Buffer.concat(chunks), partial: true }; }
     }
   } catch (error) {

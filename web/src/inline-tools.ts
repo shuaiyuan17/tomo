@@ -62,7 +62,7 @@ export function interleave(messages: readonly HistoryMessage[], items: readonly 
   let next = 0;
   for (const message of messages) {
     const run = [];
-    while (next < rows.length && times.get(rows[next].id)! < message.timestamp) run.push(rows[next++]);
+    for (let row = rows[next]; row && times.get(row.id)! < message.timestamp; row = rows[++next]) run.push(row);
     for (const block of groupRows(run).filter(isToolBlock)) entries.push({ kind: "tools", block: keyed(block) });
     entries.push({ kind: "message", message });
   }

@@ -134,10 +134,9 @@ export function parsePersonFile(content: string, filePath: string, isPrivate: bo
   };
 
   for (const line of lines.slice(1, end)) {
-    const m = /^([A-Za-z][\w-]*)\s*:\s*(.*)$/.exec(line.trim());
-    if (!m) continue;
-    const key = m[1].toLowerCase();
-    const value = m[2];
+    const [, rawKey, value] = /^([A-Za-z][\w-]*)\s*:\s*(.*)$/.exec(line.trim()) ?? [];
+    if (rawKey === undefined || value === undefined) continue;
+    const key = rawKey.toLowerCase();
     if (key === "name") record.name = stripQuotes(value);
     else if (key === "aliases") record.aliases = parseAliases(value);
     else if (key === "timezone") {
@@ -576,10 +575,8 @@ export function renderParticipantLabels(opts: {
   const covered = new Set<string>();
   const labeledPeople = new Set<PersonRecord>();
 
-  const labelFor = (person: PersonRecord | undefined, namesSeen: string[]): string => {
-    const latest = namesSeen[namesSeen.length - 1];
+  const labelFor = (person: PersonRecord | undefined, latest: string, earlier: string[]): string => {
     if (!person) {
-      const earlier = namesSeen.slice(0, -1);
       return earlier.length > 0 ? `${latest} (also seen as: ${earlier.join(", ")})` : latest;
     }
     const details: string[] = [];
@@ -597,7 +594,8 @@ export function renderParticipantLabels(opts: {
   };
 
   for (const [senderId, names] of Object.entries(participantIds)) {
-    if (names.length === 0) continue;
+    const latest = names.at(-1);
+    if (latest === undefined) continue;
     for (const n of names) covered.add(n);
     const person =
       findPersonByHandle(people, channelName, senderId) ??
@@ -606,7 +604,7 @@ export function renderParticipantLabels(opts: {
       if (labeledPeople.has(person)) continue;
       labeledPeople.add(person);
     }
-    labels.push(labelFor(person, names));
+    labels.push(labelFor(person, latest, names.slice(0, -1)));
   }
 
   for (const name of participants) {
@@ -616,7 +614,7 @@ export function renderParticipantLabels(opts: {
       if (labeledPeople.has(person)) continue;
       labeledPeople.add(person);
     }
-    labels.push(labelFor(person, [name]));
+    labels.push(labelFor(person, name, []));
   }
 
   return labels;

@@ -205,7 +205,7 @@ export async function compactSessionGated(
   try {
     const prepared = prepareRewrite(req, sourceFd);
     if ("success" in prepared) return prepared;
-    const removedIds = removedLoaderIds(prepared.allEvents, (i) => prepared.removeSet.has(i));
+    const removedIds = removedLoaderIds(prepared.allEvents, (i) => prepared.removed.has(i));
     const refusal = await gate({
       output: prepared.newEvents.map(serializeJsonlRecord).join("\n") + "\n",
       summaryUuid: prepared.summaryUuid,
@@ -273,7 +273,8 @@ function openForRewrite(req: CompactRequest): CompactResult | { path: string; so
 
 interface PreparedRewrite {
   allEvents: SdkEntry[];
-  removeSet: Set<number>;
+  /** The events the rewrite removes, by index into allEvents, ascending. Never an unparseable line. */
+  removed: Map<number, SdkEvent>;
   removedUuids: Set<string>;
   summaryUuid: string;
   newEvents: SdkEntry[];
@@ -297,25 +298,21 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
     reportRawJsonlLines(allEvents, { sessionId: req.sdkSessionId, op: "compact" });
   }
 
-  const convIndices: number[] = []; // indices into allEvents for user/assistant
-  for (let i = 0; i < allEvents.length; i++) {
-    const entry = allEvents[i];
-    if (isRawJsonlLine(entry)) continue;
-    if (entry.type === "user" || entry.type === "assistant") {
-      convIndices.push(i);
+  const convs: { idx: number; event: SdkEvent }[] = []; // user/assistant, idx into allEvents
+  for (const [idx, event] of allEvents.entries()) {
+    if (isRawJsonlLine(event)) continue;
+    if (event.type === "user" || event.type === "assistant") {
+      convs.push({ idx, event });
     }
   }
 
-  let removeStartGlobal: number;
-  let removeEndGlobal: number;
+  let firstConv: { idx: number; event: SdkEvent };
+  let lastConv: { idx: number; event: SdkEvent };
   if (req.fromUuid && req.toUuid) {
-    const at = (uuid: string) => convIndices.find((i) => {
-      const e = allEvents[i];
-      return !isRawJsonlLine(e) && e.uuid === uuid;
-    });
+    const at = (uuid: string) => convs.find((c) => c.event.uuid === uuid);
     const a = at(req.fromUuid);
     const b = at(req.toUuid);
-    if (a === undefined || b === undefined || a > b) {
+    if (a === undefined || b === undefined || a.idx > b.idx) {
       return {
         success: false, eventsRemoved: 0, eventsAfter: allEvents.length,
         error: a === undefined || b === undefined
@@ -323,29 +320,24 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
           : `Invalid range: ${req.fromUuid} is after ${req.toUuid}`,
       };
     }
-    removeStartGlobal = a;
-    removeEndGlobal = b;
+    firstConv = a;
+    lastConv = b;
   } else {
-    if (req.fromIdx < 0 || req.toIdx >= convIndices.length || req.fromIdx > req.toIdx) {
+    const a = convs[req.fromIdx];
+    const b = convs[req.toIdx];
+    if (a === undefined || b === undefined || req.fromIdx > req.toIdx) {
       return {
         success: false, eventsRemoved: 0, eventsAfter: allEvents.length,
-        error: `Invalid range: ${req.fromIdx}-${req.toIdx} (${convIndices.length} conversation events)`,
+        error: `Invalid range: ${req.fromIdx}-${req.toIdx} (${convs.length} conversation events)`,
       };
     }
-    removeStartGlobal = convIndices[req.fromIdx];
-    removeEndGlobal = convIndices[req.toIdx];
+    firstConv = a;
+    lastConv = b;
   }
-
-  // convIndices holds only real events, so this guard narrows the type and
-  // aborts only if that ever breaks.
-  const firstAnchor = allEvents[removeStartGlobal];
-  const lastAnchor = allEvents[removeEndGlobal];
-  if (isRawJsonlLine(firstAnchor) || isRawJsonlLine(lastAnchor)) {
-    return {
-      success: false, eventsRemoved: 0, eventsAfter: allEvents.length,
-      error: "Internal: compaction range anchor resolved to an unparseable line",
-    };
-  }
+  let removeStartGlobal = firstConv.idx;
+  let removeEndGlobal = lastConv.idx;
+  const firstAnchor = firstConv.event;
+  const lastAnchor = lastConv.event;
 
   if (
     (req.expectedFirstUuid && firstAnchor.uuid !== req.expectedFirstUuid) ||
@@ -373,8 +365,7 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
 
   // Rebuild: see CompactRequest.blockTag.
   if (req.blockTag) {
-    for (let i = 0; i < allEvents.length; i++) {
-      const entry = allEvents[i];
+    for (const [i, entry] of allEvents.entries()) {
       if (isRawJsonlLine(entry)) continue;
       if (entry.isCompactSummary && entry.blockTag === req.blockTag) {
         if (i < removeStartGlobal) removeStartGlobal = i;
@@ -412,20 +403,20 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
   }
 
   // Everything between the bounds goes, metadata events (queue-operation,
-  // last-prompt, attachment) included.
-  const removeSet = new Set<number>();
-  for (let i = removeStartGlobal; i <= removeEndGlobal; i++) {
-    // An unparseable line cannot be claimed as summarized, and archiving it
-    // would write a `{"_archived":true}` stub with no payload. It is carried
-    // to the output instead.
-    if (isRawJsonlLine(allEvents[i])) continue;
-    removeSet.add(i);
+  // last-prompt, attachment) included. An unparseable line cannot be claimed
+  // as summarized, and archiving it would write a `{"_archived":true}` stub
+  // with no payload: it is carried to the output instead.
+  const removed = new Map<number, SdkEvent>(); // by index into allEvents, ascending
+  const carried: SdkEntry[] = [];
+  for (const [k, entry] of allEvents.slice(removeStartGlobal, removeEndGlobal + 1).entries()) {
+    if (isRawJsonlLine(entry)) carried.push(entry);
+    else removed.set(removeStartGlobal + k, entry);
   }
 
   // Find the parentUuid chain endpoints. Expansion only ever moves the bounds
   // onto an isCompactSummary event, so this is a real event too.
   const firstRemoved = allEvents[removeStartGlobal];
-  if (isRawJsonlLine(firstRemoved)) {
+  if (firstRemoved === undefined || isRawJsonlLine(firstRemoved)) {
     return {
       success: false, eventsRemoved: 0, eventsAfter: allEvents.length,
       error: "Internal: compaction range start resolved to an unparseable line",
@@ -439,7 +430,7 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
     type: "user",
     message: {
       role: "user",
-      content: summaryEventText(req.summary, removeSet.size, req.blockTag),
+      content: summaryEventText(req.summary, removed.size, req.blockTag),
     },
     uuid: summaryUuid,
     isSidechain: false,
@@ -461,9 +452,7 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
   // timestamp-based stitching, which skips the summary.
   const removedUuids = new Set<string>();
   const inherited: string[] = [];
-  for (const idx of removeSet) {
-    const entry = allEvents[idx];
-    if (isRawJsonlLine(entry)) continue; // removeSet already excludes these
+  for (const entry of removed.values()) {
     // What a removed summary had replaced is now replaced by this one.
     inherited.push(...compactedTailOf(entry));
     if (entry.uuid) removedUuids.add(entry.uuid);
@@ -473,23 +462,16 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
   summaryEvent.compactedTail = [...inherited.slice(-COMPACTED_TAIL_UUIDS), ...[...removedUuids].slice(-COMPACTED_TAIL_UUIDS)];
   for (const uuid of inherited) removedUuids.add(uuid);
 
-  const newEvents: SdkEntry[] = [];
-
-  for (let i = 0; i < removeStartGlobal; i++) {
-    newEvents.push(allEvents[i]);
-  }
+  const newEvents: SdkEntry[] = allEvents.slice(0, removeStartGlobal);
 
   newEvents.push(summaryEvent);
 
   // Unparseable lines from inside the collapsed range go right after the
   // summary: the closest surviving position, still before everything that
   // followed them.
-  for (let i = removeStartGlobal; i <= removeEndGlobal; i++) {
-    if (isRawJsonlLine(allEvents[i])) newEvents.push(allEvents[i]);
-  }
+  for (const entry of carried) newEvents.push(entry);
 
-  for (let i = removeEndGlobal + 1; i < allEvents.length; i++) {
-    const entry = allEvents[i];
+  for (const entry of allEvents.slice(removeEndGlobal + 1)) {
     if (isRawJsonlLine(entry)) {
       newEvents.push(entry);
       continue;
@@ -502,7 +484,7 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
   }
 
   req.corruptRewriteForTest?.(newEvents);
-  return { allEvents, removeSet, removedUuids, summaryUuid, newEvents, bytesAtRead };
+  return { allEvents, removed, removedUuids, summaryUuid, newEvents, bytesAtRead };
 }
 
 /**
@@ -593,7 +575,7 @@ function spliceLateAppends(req: CompactRequest, sourceFd: number, prepared: Prep
 function commitRewrite(
   req: CompactRequest, path: string, sourceFd: number, prepared: PreparedRewrite, spliced: LateSplice,
 ): CompactResult {
-  const { allEvents, removeSet, removedUuids, summaryUuid, newEvents } = prepared;
+  const { allEvents, removed, removedUuids, summaryUuid, newEvents } = prepared;
   const { cursor, seenLateUuids } = spliced;
   let { lateAppended } = spliced;
   // The removed events are archived before the rewrite is published.
@@ -611,7 +593,7 @@ function commitRewrite(
   // too are written only after the gate passed and before the publish.
   const superseded = supersededRecords(req, prepared);
   try {
-    archiveEvents(req.transcriptPath, allEvents, removeSet, superseded);
+    archiveEvents(req.transcriptPath, removed, superseded);
   } catch (err) {
     log.warn({
       err,
@@ -671,7 +653,7 @@ function commitRewrite(
 
   appendCompactTrigger(req.sdkSessionId, req.sdkSessionsDir, "compact");
 
-  const eventsRemoved = removeSet.size;
+  const eventsRemoved = removed.size;
   const eventsAfter = newEvents.length + postRenameDrain.appended;
   log.info({
     sessionId: req.sdkSessionId,
@@ -720,9 +702,7 @@ interface SupersededRecord {
 function supersededRecords(req: CompactRequest, prepared: PreparedRewrite): SupersededRecord[] {
   if (!req.blockTag) return [];
   const records: SupersededRecord[] = [];
-  for (const idx of Array.from(prepared.removeSet).sort((a, b) => a - b)) {
-    const event = prepared.allEvents[idx];
-    if (isRawJsonlLine(event)) continue;
+  for (const event of prepared.removed.values()) {
     if (!event.isCompactSummary || event.blockTag !== req.blockTag) continue;
     const content = event.message?.content;
     const summary = typeof content === "string" ? content : JSON.stringify(content ?? "");
@@ -747,13 +727,12 @@ function findUnrelatedSummaryInExpansionGap(
   origStartGlobal: number,
   origEndGlobal: number,
 ): { index: number; tag: string } | null {
-  for (let i = removeStartGlobal; i < origStartGlobal; i++) {
-    const conflict = unrelatedSummaryConflict(events[i], blockTag, i);
-    if (conflict) return conflict;
-  }
-  for (let i = origEndGlobal + 1; i <= removeEndGlobal; i++) {
-    const conflict = unrelatedSummaryConflict(events[i], blockTag, i);
-    if (conflict) return conflict;
+  const gaps: [from: number, to: number][] = [[removeStartGlobal, origStartGlobal], [origEndGlobal + 1, removeEndGlobal + 1]];
+  for (const [from, to] of gaps) {
+    for (const [k, event] of events.slice(from, to).entries()) {
+      const conflict = unrelatedSummaryConflict(event, blockTag, from + k);
+      if (conflict) return conflict;
+    }
   }
   return null;
 }
@@ -840,8 +819,7 @@ function supersededKey(uuid: string | undefined, summary: string): string {
  */
 function archiveEvents(
   transcriptPath: string,
-  allEvents: readonly SdkEntry[],
-  removeSet: Set<number>,
+  removed: ReadonlyMap<number, SdkEvent>,
   superseded: readonly SupersededRecord[] = [],
 ): void {
   const dir = dirname(transcriptPath);
@@ -850,10 +828,7 @@ function archiveEvents(
   const alreadyArchived = archivedUuidsInTail(transcriptPath);
   const archiveLines: string[] = [];
   let skipped = 0;
-  for (const idx of Array.from(removeSet).sort((a, b) => a - b)) {
-    const event = allEvents[idx];
-    // removeSet never holds a carrier (see prepareRewrite).
-    if (isRawJsonlLine(event)) continue;
+  for (const [idx, event] of removed) {
     // An event with no uuid cannot be recognised on a retry; archiving it
     // twice is better than losing it.
     if (event.uuid && alreadyArchived.has(event.uuid)) { skipped++; continue; }

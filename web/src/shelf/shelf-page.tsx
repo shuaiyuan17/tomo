@@ -176,7 +176,7 @@ function useWiderThan(px: number): [(node: HTMLElement | null) => void, boolean]
     observer.current = null;
     if (!node) return;
     setWide(node.getBoundingClientRect().width >= px);
-    observer.current = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= px));
+    observer.current = new ResizeObserver(([entry]) => { if (entry) setWide(entry.contentRect.width >= px); });
     observer.current.observe(node);
   }, [px]);
   return [measure, wide];

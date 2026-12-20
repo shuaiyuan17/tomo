@@ -102,7 +102,7 @@ export async function configChannels(): Promise<void> {
       // One backend, so this is a toggle rather than a picker: writing the
       // provider key enables the channel, removing it turns iMessage off.
       if (action === "toggle" && imEnabled) {
-        delete channels.imessage.provider;
+        delete channels.imessage?.provider;
         cfg.channels = channels;
         saveConfig(cfg);
         p.log.success("iMessage disabled");
@@ -168,11 +168,11 @@ async function manageAllowlist(
     if (allowlist.length === 0) {
       p.log.info("No group is activated on this channel. Send the group secret in a group (`tomo config` → Group chats), or add its ID here.");
     }
-    for (let i = 0; i < allowlist.length; i++) {
-      const dm = isDmAllowlistEntry(channelName, allowlist[i]);
+    for (const [i, entry] of allowlist.entries()) {
+      const dm = isDmAllowlistEntry(channelName, entry);
       options.push({
         value: `remove:${i}`,
-        label: allowlist[i],
+        label: entry,
         hint: dm ? "ignored: a DM entry (only the owner's DMs are answered) — select to remove" : "select to remove",
       });
     }

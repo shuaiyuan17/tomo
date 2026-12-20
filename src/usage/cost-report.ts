@@ -42,7 +42,9 @@ const split = (): WebCostSplit => ({ you: 0, background: 0, scheduled: 0, tasks:
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const upper = sorted[mid];
+  const lower = sorted.length % 2 ? upper : sorted[mid - 1];
+  return upper === undefined || lower === undefined ? NaN : (lower + upper) / 2;
 }
 
 interface DayAcc { costUsd: number; turns: number; byCategory: WebCostSplit; overcounted: boolean; backfilled: boolean }
@@ -71,7 +73,8 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
   const files = reader.files();
   const wanted = new Set([...monthFilesFor(files, from, to), ...monthFilesFor(files, glanceFrom, today)]);
   // The earliest file says since when anything is recorded.
-  if (files.length > 0) wanted.add(files[0]);
+  const [firstFile] = files;
+  if (firstFile !== undefined) wanted.add(firstFile);
   const chosen = files.filter((f) => wanted.has(f));
   const months = reader.rows(chosen);
   // History rebuilt from the activity log (backfill.ndjson): all before the ledger started, so it never overlaps the month files.
@@ -79,7 +82,8 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
   const perFile = [...months, backfill];
 
   let recordedSince: number | null = null;
-  for (const rows of files.length > 0 ? [months[0], backfill] : [backfill]) {
+  const [firstMonth = []] = months;
+  for (const rows of [firstMonth, backfill]) {
     for (const row of rows) if (recordedSince === null || row.ts < recordedSince) recordedSince = row.ts;
   }
   const firstRecorded = recordedSince === null ? null : localParts(recordedSince, timeZone).date;
@@ -155,9 +159,11 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
       if (row.overcounted) totals.overcountedCostUsd += row.costUsd;
 
       const h = hours[hour];
-      h.costUsd += row.costUsd;
-      h.turns++;
-      h.byCategory[row.category] += row.costUsd;
+      if (h) {
+        h.costUsd += row.costUsd;
+        h.turns++;
+        h.byCategory[row.category] += row.costUsd;
+      }
 
       let session = sessions.get(row.sessionKey);
       if (!session) {
@@ -221,10 +227,11 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
         unsplitByCategory[row.category] += unsplit;
       }
 
-      if (top > 0 && (topRows.length < top || row.costUsd > topRows[topRows.length - 1].row.costUsd)) {
-        let i = topRows.length;
-        while (i > 0 && topRows[i - 1].row.costUsd < row.costUsd) i--;
-        topRows.splice(i, 0, { row, date });
+      const lowest = topRows.at(-1);
+      if (top > 0 && (topRows.length < top || (lowest !== undefined && row.costUsd > lowest.row.costUsd))) {
+        // Kept highest first: the new row goes before the first one it beats.
+        const beaten = topRows.findIndex((t) => t.row.costUsd < row.costUsd);
+        topRows.splice(beaten === -1 ? topRows.length : beaten, 0, { row, date });
         if (topRows.length > top) topRows.pop();
       }
     }

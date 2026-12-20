@@ -52,7 +52,7 @@ export function chatRows(entries: readonly TimelineEntry[], pending: readonly We
   if (live && !rows.length) rows.push({ kind: "live", id: "live", key: "live", anchor: false });
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
-    if (row.kind === "pending" || (row.kind === "message" && row.message.role === "user")) { rows[i] = { ...row, anchor: true }; break; }
+    if (row?.kind === "pending" || (row?.kind === "message" && row.message.role === "user")) { rows[i] = { ...row, anchor: true }; break; }
   }
   return rows;
 }

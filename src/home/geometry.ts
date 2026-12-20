@@ -22,7 +22,8 @@ import type { HomePart, HomeReaction, HomeScene, HomeShape } from "./scene.js";
 
 export type Vec3 = [number, number, number];
 /** Row-major 3×3 rotation, a translation and a uniform scale (applied before the rotation). */
-interface Frame { r: number[]; t: Vec3; s: number }
+type Mat3 = [number, number, number, number, number, number, number, number, number];
+interface Frame { r: Mat3; t: Vec3; s: number }
 export interface Box { min: Vec3; max: Vec3 }
 
 const IDENTITY: Frame = { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0], s: 1 };
@@ -30,9 +31,10 @@ const IDENTITY: Frame = { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0], s: 1 };
 /** Safety stop for the walk; well above MAX_OBJECTS so the count check still sees an overflow. */
 const WALK_BUDGET = 4000;
 
-function rotation(turn: readonly number[] | undefined): number[] {
+function rotation(turn: Readonly<Vec3> | undefined): Mat3 {
   if (!turn || (turn[0] === 0 && turn[1] === 0 && turn[2] === 0)) return IDENTITY.r;
-  const [x, y, z] = turn.map((d) => (d * Math.PI) / 180);
+  const radians = (degrees: number): number => (degrees * Math.PI) / 180;
+  const [x, y, z] = [radians(turn[0]), radians(turn[1]), radians(turn[2])];
   const [a, b] = [Math.cos(x), Math.sin(x)];
   const [c, d] = [Math.cos(y), Math.sin(y)];
   const [e, f] = [Math.cos(z), Math.sin(z)];
@@ -43,19 +45,26 @@ function rotation(turn: readonly number[] | undefined): number[] {
     b * f - a * e * d, b * e + a * f * d, a * c,
   ];
 }
-function mul(m: number[], n: number[]): number[] {
-  const out = new Array<number>(9);
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) out[i * 3 + j] = m[i * 3] * n[j] + m[i * 3 + 1] * n[3 + j] + m[i * 3 + 2] * n[6 + j];
-  return out;
+// Literal indices, not array destructuring, in these two: placement runs them for every part, and destructuring is much slower.
+function mul(m: Mat3, n: Mat3): Mat3 {
+  return [
+    m[0] * n[0] + m[1] * n[3] + m[2] * n[6], m[0] * n[1] + m[1] * n[4] + m[2] * n[7], m[0] * n[2] + m[1] * n[5] + m[2] * n[8],
+    m[3] * n[0] + m[4] * n[3] + m[5] * n[6], m[3] * n[1] + m[4] * n[4] + m[5] * n[7], m[3] * n[2] + m[4] * n[5] + m[5] * n[8],
+    m[6] * n[0] + m[7] * n[3] + m[8] * n[6], m[6] * n[1] + m[7] * n[4] + m[8] * n[7], m[6] * n[2] + m[7] * n[5] + m[8] * n[8],
+  ];
 }
-function apply(frame: Frame, point: readonly number[]): Vec3 {
-  const r = frame.r;
-  const p = point.map((v) => v * frame.s);
-  return [r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + frame.t[0], r[3] * p[0] + r[4] * p[1] + r[5] * p[2] + frame.t[1], r[6] * p[0] + r[7] * p[1] + r[8] * p[2] + frame.t[2]];
+function apply(frame: Frame, point: Readonly<Vec3>): Vec3 {
+  const { r, s, t } = frame;
+  const x = point[0] * s, y = point[1] * s, z = point[2] * s;
+  return [r[0] * x + r[1] * y + r[2] * z + t[0], r[3] * x + r[4] * y + r[5] * z + t[1], r[6] * x + r[7] * y + r[8] * z + t[2]];
 }
 /** `parent` then a child at `at`, turned by `turn`, scaled by `scale`. */
-function child(parent: Frame, at: readonly number[] | undefined, turn: readonly number[] | undefined, scale = 1): Frame {
+function child(parent: Frame, at: Readonly<Vec3> | undefined, turn: Readonly<Vec3> | undefined, scale = 1): Frame {
   return { t: apply(parent, at ?? [0, 0, 0]), r: mul(parent.r, rotation(turn)), s: parent.s * scale };
+}
+/** `f` on each axis of `a` and `b`. */
+export function perAxis(a: Readonly<Vec3>, b: Readonly<Vec3>, f: (x: number, y: number) => number): Vec3 {
+  return [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])];
 }
 /** The world box of a local box (corners transformed, then bounded). */
 function boxIn(frame: Frame, local: Box): Box {
@@ -63,15 +72,17 @@ function boxIn(frame: Frame, local: Box): Box {
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < 8; i++) {
     const p = apply(frame, [i & 1 ? local.max[0] : local.min[0], i & 2 ? local.max[1] : local.min[1], i & 4 ? local.max[2] : local.min[2]]);
-    for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], p[k]); max[k] = Math.max(max[k], p[k]); }
+    min[0] = Math.min(min[0], p[0]); max[0] = Math.max(max[0], p[0]);
+    min[1] = Math.min(min[1], p[1]); max[1] = Math.max(max[1], p[1]);
+    min[2] = Math.min(min[2], p[2]); max[2] = Math.max(max[2], p[2]);
   }
   return { min, max };
 }
 function union(a: Box | undefined, b: Box): Box {
   if (!a) return { min: [...b.min], max: [...b.max] };
-  return { min: [0, 1, 2].map((k) => Math.min(a.min[k], b.min[k])) as Vec3, max: [0, 1, 2].map((k) => Math.max(a.max[k], b.max[k])) as Vec3 };
+  return { min: perAxis(a.min, b.min, Math.min), max: perAxis(a.max, b.max, Math.max) };
 }
-export function centre(box: Box): Vec3 { return [0, 1, 2].map((k) => (box.min[k] + box.max[k]) / 2) as Vec3; }
+export function centre(box: Box): Vec3 { return perAxis(box.min, box.max, (lo, hi) => (lo + hi) / 2); }
 
 /** What a part is: exactly one of these, or a group. */
 export type PartWhat = "shape" | "kind" | "picture" | "sign" | "window" | "group";
@@ -119,7 +130,7 @@ export const ROUNDED_BOX_EDGE = 0.25;
  * two sides are equal. With no side longer than the others (too low to stand
  * up, say) it is a cushion with fully round edges, never a squashed capsule.
  */
-export function edgeRadius(shape: HomeShape, size: readonly number[]): number {
+export function edgeRadius(shape: HomeShape, size: Readonly<Vec3>): number {
   const shortest = Math.min(size[0], size[1], size[2]);
   return shape === "capsule" ? shortest / 2 : shape === "rounded-box" ? shortest * ROUNDED_BOX_EDGE : 0;
 }
@@ -138,7 +149,8 @@ function leafBox(part: HomePart): Box {
 export function placeScene(scene: HomeScene): Placement {
   let budget = WALK_BUDGET;
   let truncated = false;
-  const kinds = scene.kinds ?? {};
+  // Own entries only: a kind named like an Object.prototype key ("constructor") is not defined by that.
+  const kinds = new Map(Object.entries(scene.kinds ?? {}));
   const ids = new Map<string, number>();
   scene.objects.forEach((object, index) => { if (object.id && !ids.has(object.id)) ids.set(object.id, index); });
 
@@ -150,24 +162,25 @@ export function placeScene(scene: HomeScene): Placement {
     if (what.includes("shape") || what.includes("picture") || what.includes("sign") || what.includes("window")) {
       leaves.push({ object, part, box: boxIn(frame, leafBox(part)), solid: what.includes("shape"), ...(toggles.length ? { toggles } : {}) });
     }
-    if (part.kind !== undefined && kinds[part.kind] && !stack.includes(part.kind)) {
-      for (const sub of kinds[part.kind].parts) walk(sub, child(frame, sub.at, sub.turn, sub.scale), object, leaves, [...stack, part.kind], toggles);
+    const kind = part.kind !== undefined ? kinds.get(part.kind) : undefined;
+    if (part.kind !== undefined && kind && !stack.includes(part.kind)) {
+      for (const sub of kind.parts) walk(sub, child(frame, sub.at, sub.turn, sub.scale), object, leaves, [...stack, part.kind], toggles);
     }
     for (const sub of part.parts ?? []) walk(sub, child(frame, sub.at, sub.turn, sub.scale), object, leaves, stack, toggles);
   };
 
   const placed = new Map<number, PlacedObject>();
   const placing = new Set<number>();
-  const place = (index: number): PlacedObject => {
+  const place = (index: number, part: HomePart): PlacedObject => {
     const done = placed.get(index);
     if (done) return done;
-    const part = scene.objects[index];
     let base: Frame = IDENTITY;
     let on: number | undefined;
     const target = part.on !== undefined ? ids.get(part.on) : undefined;
+    const targetPart = target !== undefined ? scene.objects[target] : undefined;
     placing.add(index);
-    if (target !== undefined && target !== index && !placing.has(target)) {
-      const below = place(target);
+    if (target !== undefined && targetPart && target !== index && !placing.has(target)) {
+      const below = place(target, targetPart);
       on = target;
       // Its top, in its turned frame, but not its scale: what rests on it is not part of it.
       base = { ...child(below.frame, [0, topOf(below), 0], undefined), s: 1 };
@@ -182,7 +195,7 @@ export function placeScene(scene: HomeScene): Placement {
     placed.set(index, result);
     return result;
   };
-  const objects = scene.objects.map((_, index) => place(index));
+  const objects = scene.objects.map((part, index) => place(index, part));
   return { objects, truncated };
 }
 

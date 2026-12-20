@@ -115,6 +115,13 @@ describe("home scene check", () => {
     expect(one(change)).toContain(expected);
   });
 
+  it("a kind or spot named like an Object.prototype key is not defined by that", () => {
+    expect(one((s) => { s.objects.push({ kind: "constructor" }); })).toContain('objects[2]: kind "constructor" is not defined');
+    expect(one((s) => { s.characters.tomo.kind = "constructor"; })).toContain('characters.tomo.kind: kind "constructor" is not defined');
+    expect(one((s) => { s.characters.tomo.spot = "constructor"; })).toContain('characters.tomo.spot: spot "constructor" is not defined');
+    expect(one((s) => { s.characters.visitors.overflow = "constructor"; })).toContain('characters.visitors.overflow: spot "constructor" is not defined');
+  });
+
   it("a pet rule to a known spot passes", () => {
     expect(check((s) => { s.characters.pet = { kind: "guest", spot: "seat", rules: [{ when: "pet:sleeping", spot: "chair" }] }; }).ok).toBe(true);
   });

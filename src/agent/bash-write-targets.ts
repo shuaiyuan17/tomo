@@ -122,12 +122,11 @@ const PREFIXES: ReadonlySet<string> = new Set(["sudo", "command", "env", "nice",
  */
 export function commandWordIndex(tokens: string[]): number {
   let i = 0;
-  while (i < tokens.length) {
-    const t = tokens[i];
+  for (let t = tokens[i]; t !== undefined; t = tokens[i]) {
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { i++; continue; }
     if (PREFIXES.has(t)) {
       i++;
-      while (i < tokens.length && tokens[i].startsWith("-")) i++;
+      while (tokens[i]?.startsWith("-")) i++;
       continue;
     }
     return i;
@@ -140,7 +139,9 @@ export function commandWordIndex(tokens: string[]): number {
  * `sed` and `perl` count only with `-i`, as "sed -i" / "perl -i".
  */
 export function writerAt(tokens: string[], at: number, writers: ReadonlySet<string>): string | null {
-  const word = tokens[at].split("/").pop() ?? "";
+  const program = tokens[at];
+  if (program === undefined) return null;
+  const word = program.split("/").pop() ?? "";
   if (word === "sed" || word === "perl") return tokens.slice(at + 1).some((t) => /^-[a-zA-Z]*i/.test(t)) ? `${word} -i` : null;
   return writers.has(word) ? word : null;
 }
@@ -160,12 +161,12 @@ function isWriteCommandName(name: string): boolean {
  * itself a place the command writes.
  */
 export function pathQualifiedVerbIndex(tokens: string[]): number {
-  let start = 0;
-  while (start < tokens.length && LIST_KEYWORDS.has(tokens[start])) start++;
+  const start = tokens.findIndex((token) => !LIST_KEYWORDS.has(token));
+  if (start === -1) return -1;
   const offset = commandWordIndex(tokens.slice(start));
   if (offset === -1) return -1;
   const word = tokens[start + offset];
-  return word.includes("/") && isWriteCommandName(word.slice(word.lastIndexOf("/") + 1)) ? start + offset : -1;
+  return word !== undefined && word.includes("/") && isWriteCommandName(word.slice(word.lastIndexOf("/") + 1)) ? start + offset : -1;
 }
 
 const basename = (word: string): string => word.slice(word.lastIndexOf("/") + 1);
@@ -183,13 +184,14 @@ function verbTokens(cmd: string): string[] {
   return segmentSpans(withSubstitutionsSplit(cmd)).flatMap(({ segment, source }) => {
     const tokens = bashTokens(segment);
     const at = pathQualifiedVerbIndex(tokens);
-    if (at !== -1) {
-      tokens[at] = basename(tokens[at]);
+    const program = tokens[at];
+    if (program !== undefined) {
+      tokens[at] = basename(program);
       return tokens;
     }
     const whole = operatorSplitWords(source);
-    const wholeAt = pathQualifiedVerbIndex(whole);
-    return wholeAt === -1 ? tokens : [basename(whole[wholeAt]), ...tokens];
+    const wholeProgram = whole[pathQualifiedVerbIndex(whole)];
+    return wholeProgram === undefined ? tokens : [basename(wholeProgram), ...tokens];
   });
 }
 
@@ -202,9 +204,9 @@ function programPaths(text: string): string[] {
   const programs: string[] = [];
   for (const part of segmentSpans(withSubstitutionsSplit(text))) {
     for (const words of [bashTokens(part.segment), operatorSplitWords(part.source)]) {
-      const at = pathQualifiedVerbIndex(words);
-      if (at === -1) continue;
-      programs.push(words[at]);
+      const program = words[pathQualifiedVerbIndex(words)];
+      if (program === undefined) continue;
+      programs.push(program);
       break;
     }
   }
@@ -238,7 +240,7 @@ function dropFirst(words: string[], word: string): void {
  * stays in its word. `repoints` is the lists to look for `git -C` in, the
  * quote-aware one first.
  */
-export function segmentWords({ segment, source }: SegmentSpan): { flat: string[]; whole: string[]; repoints: string[][] } {
+export function segmentWords({ segment, source }: SegmentSpan): { flat: string[]; whole: string[]; repoints: [string[], string[]] } {
   const tokens = bashTokens(segment);
   const words = operatorSplitWords(source);
   const programs = programPaths(source);
@@ -252,7 +254,7 @@ export function segmentWords({ segment, source }: SegmentSpan): { flat: string[]
  * space or operator? `/data/My` is that of `/data/My Docs/x`.
  */
 export function isCutOf(piece: string, word: string): boolean {
-  return word.length > piece.length && word.startsWith(piece) && /[\s;|&()<>]/.test(word[piece.length]);
+  return word.length > piece.length && word.startsWith(piece) && /[\s;|&()<>]/.test(word.charAt(piece.length));
 }
 
 /** The first write verb this command names, or null. */
@@ -381,12 +383,11 @@ export function segmentSpans(cmd: string): SegmentSpan[] {
  * Without the flag, the process cwd.
  */
 export function segmentCwd(tokens: string[], cwd: string): string {
-  for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i] === "-C" && tokens[i + 1] !== undefined && isAbsoluteish(tokens[i + 1])) {
-      return expandTilde(tokens[i + 1]);
-    }
-    const wt = /^--work-tree=(.+)$/.exec(tokens[i]);
-    if (wt && isAbsoluteish(wt[1])) return expandTilde(wt[1]);
+  for (const [i, token] of tokens.entries()) {
+    const next = tokens[i + 1];
+    if (token === "-C" && next !== undefined && isAbsoluteish(next)) return expandTilde(next);
+    const workTree = /^--work-tree=(.+)$/.exec(token)?.[1];
+    if (workTree !== undefined && isAbsoluteish(workTree)) return expandTilde(workTree);
   }
   return cwd;
 }
@@ -493,7 +494,7 @@ function readWord(text: string, start: number, stopAt: string): { word: string; 
   let word = "";
   let i = start;
   while (i < text.length) {
-    const ch = text[i];
+    const ch = text.charAt(i);
     if (ch === "\\") {
       if (i + 1 < text.length) word += text[i + 1];
       i += 2;
@@ -521,7 +522,7 @@ function readWord(text: string, start: number, stopAt: string): { word: string; 
 
 /** Index of the quote that closes the one at `open`, or -1. */
 function closingQuote(text: string, open: number): number {
-  const quote = text[open];
+  const quote = text.charAt(open);
   for (let i = open + 1; i < text.length; i++) {
     if (quote === "\"" && text[i] === "\\") i++;
     else if (text[i] === quote) return i;
@@ -540,7 +541,8 @@ export function shellWords(text: string, splitAt = ""): string[] {
   const words: string[] = [];
   let i = 0;
   while (i < text.length) {
-    if (/\s/.test(text[i]) || splitAt.includes(text[i])) {
+    const ch = text.charAt(i);
+    if (/\s/.test(ch) || splitAt.includes(ch)) {
       i++;
       continue;
     }
@@ -557,12 +559,11 @@ export function shellWords(text: string, splitAt = ""): string[] {
  * the command and its arguments.
  */
 export function argumentWords(segment: string): string[] {
-  const words = shellWords(segment);
+  const words = shellWords(segment).values();
   const out: string[] = [];
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i];
+  for (const w of words) {
     if (/^\d*(>>?|<<?-?)&(\d+|-)$/.test(w)) continue; // 2>&1: complete in itself
-    if (/^\d*(>>?&?|<<?-?|&>>?)$/.test(w)) { i++; continue; } // its target is the next word
+    if (/^\d*(>>?&?|<<?-?|&>>?)$/.test(w)) { words.next(); continue; } // its target is the next word
     if (/^\d*(>>?|<<?-?)/.test(w)) continue;
     out.push(w);
   }

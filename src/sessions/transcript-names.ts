@@ -129,7 +129,10 @@ export function freeSuffixedName(dir: string, base: string, kind: "legacy" | "am
 export function suffixedNameTime(name: string): number | null {
   const m = /-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.jsonl$/.exec(name);
   if (!m) return null;
-  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  const [, year, month, day, hour, minute, second] = m.map(Number);
+  if (year === undefined || month === undefined || day === undefined
+    || hour === undefined || minute === undefined || second === undefined) return null;
+  return Date.UTC(year, month - 1, day, hour, minute, second);
 }
 
 /**

@@ -576,7 +576,7 @@ export class MemoryStore {
     let folder: string | undefined;
     if (prefix !== undefined && prefix.trim() && prefix.trim() !== "/" && prefix.trim() !== ".") {
       folder = prefix.trim().replace(/^(\.\/)+/, "").replace(/\/+$/, "");
-      if (folder.startsWith("/") || folder.split("/").some((p) => !p || p === "." || p === "..") || /^memory$/i.test(folder.split("/")[0])) {
+      if (folder.startsWith("/") || folder.split("/").some((p) => !p || p === "." || p === "..") || /^memory(\/|$)/i.test(folder)) {
         throw new MemoryToolError(`${prefix} is not a folder inside memory/. Give it relative to memory/, e.g. "private/work/".`);
       }
       if (access.privateBarred && isPrivateMemoryPath(folder)) throw new MemoryToolError(PRIVATE_BARRED_REFUSAL);
@@ -620,11 +620,10 @@ export class MemoryStore {
     const want = Math.max(1, Math.floor(limit ?? READ_DEFAULT_LINES));
     const out: string[] = [];
     let chars = 0;
-    let i = start - 1;
-    for (; i < total && out.length < want; i++) {
-      if (chars + lines[i].length + 1 > READ_MAX_CHARS && out.length > 0) break;
-      out.push(lines[i]);
-      chars += lines[i].length + 1;
+    for (const line of lines.slice(start - 1, start - 1 + want)) {
+      if (chars + line.length + 1 > READ_MAX_CHARS && out.length > 0) break;
+      out.push(line);
+      chars += line.length + 1;
     }
     const end = start - 1 + out.length;
     const whole = start === 1 && end >= total;
@@ -679,8 +678,7 @@ export class MemoryStore {
     for (const file of files) {
       const lines = (file.content ?? Buffer.alloc(0)).toString("utf8").split("\n");
       const barredCore = access.privateBarred && isCoreMemoryPath(file.path);
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
+      for (const [i, line] of lines.entries()) {
         if (line.trim() === "" || (barredCore && isPrivateIndexLine(line))) continue;
         const item = { order: order++, path: file.path, line: i + 1, text: line };
         const lower = line.toLocaleLowerCase();

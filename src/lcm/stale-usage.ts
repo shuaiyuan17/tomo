@@ -96,8 +96,7 @@ export function cliAnchorUsage(events: readonly unknown[]): number | undefined {
  */
 export function capStaleUsage(entries: SdkEntry[], ceiling: number | ((index: number) => number), now: Date = new Date()): number {
   let changed = 0;
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
+  for (const [i, e] of entries.entries()) {
     if (isRawJsonlLine(e)) continue;
     const cap = Math.max(2, Math.floor(typeof ceiling === "number" ? ceiling : ceiling(i)));
     if (e.type !== "assistant" || !e.message || typeof e.message !== "object") continue;
@@ -177,9 +176,9 @@ function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: number)
       e = parent;
     }
     let sum = base;
-    for (let k = path.length - 1; k >= 0; k--) {
-      sum += own(path[k]);
-      if (path[k].uuid) memo.set(path[k].uuid!, sum);
+    for (const r of path.reverse()) {
+      sum += own(r);
+      if (r.uuid) memo.set(r.uuid, sum);
     }
     return sum;
   };

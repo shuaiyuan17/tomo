@@ -201,7 +201,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   }, [history.messages, requestById, sent]);
 
   const latest = useMemo(() => {
-    for (let i = requests.length - 1; i >= 0; i--) if (requests[i].sessionId === sessionId) return requests[i];
+    for (let i = requests.length - 1; i >= 0; i--) { const request = requests[i]; if (request?.sessionId === sessionId) return request; }
     return undefined;
   }, [requests, sessionId]);
   const turnActive = latest?.state === "running" || latest?.state === "queued" || !!sessionActivity;
@@ -228,12 +228,12 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls),
     [history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls]);
   // The recorded messages that show nothing (a tapback its pill says, a silence), by index.
-  const hiddenRows = useMemo(() => history.messages.map((message, i) => {
+  const hiddenRows = useMemo(() => parsed.map(({ message, parsed: own }) => {
     const request = message.requestId ? requestById.get(message.requestId) : undefined;
-    return rowHidden(message.role, parsed[i].parsed, pilled.has(message.id), !!request && awaitingOwner(request));
-  }), [history.messages, parsed, pilled, requestById]);
+    return rowHidden(message.role, own, pilled.has(message.id), !!request && awaitingOwner(request));
+  }), [parsed, pilled, requestById]);
   // What a row's meta line is compared with: the last row above it that shows.
-  const shownBefore = useMemo(() => previousShown(history.messages, (i) => hiddenRows[i]), [history.messages, hiddenRows]);
+  const shownBefore = useMemo(() => previousShown(history.messages, (i) => hiddenRows[i] === true), [history.messages, hiddenRows]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
   const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail)
@@ -295,7 +295,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     const { parsed: own } = parsed[index] ?? {};
     // A tapback said by its pill has no line: the gap is the row's before it.
     if (own?.tapback) return !pilled.has(row.message.id);
-    return row.message.role === "assistant" && own?.body.trim() === "NO_REPLY" && !!parsed[index - 1]?.parsed.tapback && !pilled.has(history.messages[index - 1].id);
+    const before = parsed[index - 1];
+    return row.message.role === "assistant" && own?.body.trim() === "NO_REPLY" && !!before?.parsed.tapback && !pilled.has(before.message.id);
   };
   const claim = useCallback((key: string) => scroller.current?.claim(key), []);
   const onSent = useCallback((requestId: string, value: SentAttachments) => setSent((old) => ({ ...old, [requestId]: value })), []);
@@ -352,8 +353,10 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
           {row.kind === "pending" ? pending(row.request) : (() => {
             const { message } = row;
             const index = messageIndex.get(message.id)!;
+            const entry = parsed[index];
+            if (!entry) return null;
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
-            return <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
+            return <RecordedMessage message={message} parsed={entry.parsed} quotedId={entry.quotedId} request={request}
               reactions={reactions.get(message.id) ?? NO_REACTIONS} pilled={pilled.has(message.id)}
               {...metaProps(shownBefore[index], message)}
               flash={flashId === message.id}
@@ -361,8 +364,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
           })()}</div>}
         {rowIndex === rows.length - 1 && <>
           {timeline.trailing.map((block) => toolBlock(block, turnActive, appearedSteps.has(block.key)))}
-          {blocks.map((block, i) => <LiveReply key={block.id} block={block} enter={appearedBlocks.has(block.id)} agent={agent} sessionId={sessionId}
-            continued={i > 0 && blockKey(blocks[i - 1]) === blockKey(block)} />)}
+          {blocks.map((block, i) => { const before = blocks[i - 1];
+            return <LiveReply key={block.id} block={block} enter={appearedBlocks.has(block.id)} agent={agent} sessionId={sessionId}
+              continued={!!before && blockKey(before) === blockKey(block)} />; })}
           {thinking && <ThinkingDots afterTapback={lastIsTapback(row)} />}
         </>}
         {/* A change of day: at the end of the earlier row, so no row ever changes at its top (chat-rows.ts). */}

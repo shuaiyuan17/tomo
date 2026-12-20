@@ -27,9 +27,10 @@ function plain(text: string): string {
 export function parseIdentityName(markdown: string): string | undefined {
   for (const raw of markdown.split(/\r?\n/)) {
     const line = plain(raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""));
-    const match = /^(?:name|名字|名称|姓名)\s*[:：]\s*(.+)$/i.exec(line);
-    if (!match) continue;
-    const name = match[1].split(/\s+[—–-]\s+|\s*[(（]/)[0].trim().replace(/[.,;。，；]+$/, "");
+    const [, written] = /^(?:name|名字|名称|姓名)\s*[:：]\s*(.+)$/i.exec(line) ?? [];
+    if (written === undefined) continue;
+    const [beforeNote = ""] = written.split(/\s+[—–-]\s+|\s*[(（]/);
+    const name = beforeNote.trim().replace(/[.,;。，；]+$/, "");
     if (name && name.length <= MAX_AGENT_NAME && !/[<>\n]/.test(name)) return name;
   }
   return undefined;

@@ -143,7 +143,8 @@ export class SubsessionWiring {
     const modelAndBackground = (record: SubsessionRecord): SubsessionLive => {
       if (record.backend === "acp") {
         const agent = record.acp?.agent;
-        const label = agent && Object.hasOwn(config.acp.agents, agent) ? config.acp.agents[agent].label : agent;
+        const entry = agent && Object.hasOwn(config.acp.agents, agent) ? config.acp.agents[agent] : undefined;
+        const label = entry ? entry.label : agent;
         return { background: false, ...(record.model ? { model: record.model } : {}), ...(label ? { agent: label } : {}) };
       }
       const chosen = record.backend === "managed"

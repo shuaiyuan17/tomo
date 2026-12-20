@@ -159,7 +159,8 @@ export class OutgoingMediaStore {
     const dropped: Entry[] = [];
     let bytes = 0;
     for (let i = lines.length - 1; i >= 0; i--) {
-      const entry = parseEntry(lines[i]);
+      const line = lines[i];
+      const entry = line === undefined ? undefined : parseEntry(line);
       if (!entry) continue;
       indexed.add(entry.id);
       bytes += entry.size ?? this.storedSize(entry);
@@ -209,7 +210,7 @@ export class OutgoingMediaStore {
     const entries = this.entries();
     for (let i = entries.length - 1; i >= 0; i--) {
       const e = entries[i];
-      if (e.sessionKey === sessionKey && e.keys.some((k) => keys.has(k))) return { id: e.id, type: e.type, ...(e.name !== undefined ? { name: e.name, size: e.size } : {}) };
+      if (e !== undefined && e.sessionKey === sessionKey && e.keys.some((k) => keys.has(k))) return { id: e.id, type: e.type, ...(e.name !== undefined ? { name: e.name, size: e.size } : {}) };
     }
     return undefined;
   }

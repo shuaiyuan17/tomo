@@ -61,7 +61,7 @@ export function networksOf(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): Blo
       const family = entry.family === "IPv4" ? "ipv4" : "ipv6";
       // A /0 interface prefix (some tunnels) would refuse everything: the address itself still is.
       if (bits === 0) list.addAddress(entry.address, family);
-      else list.addSubnet(net.split("%")[0], bits, family);
+      else list.addSubnet(net.replace(/%.*/s, ""), bits, family);
     }
   }
   return list;

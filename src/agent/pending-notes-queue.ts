@@ -66,8 +66,10 @@ function isPinnedNote(note: string): boolean {
 /** Drop oldest unpinned notes until `arr` fits the cap (pinned ones always stay). */
 function capNotes(arr: string[]): number {
   let dropped = 0;
-  for (let i = 0; i < arr.length && arr.length > MAX_PENDING_NOTES;) {
-    if (isPinnedNote(arr[i])) { i++; continue; }
+  for (let i = 0; arr.length > MAX_PENDING_NOTES;) {
+    const note = arr[i];
+    if (note === undefined) break;
+    if (isPinnedNote(note)) { i++; continue; }
     arr.splice(i, 1);
     dropped++;
   }
@@ -229,8 +231,8 @@ export class PendingNotesQueue {
    */
   withdrawNote(sessionKey: string, match: (note: string) => boolean): boolean {
     const arr = this.queued(sessionKey);
-    let idx = arr.length - 1;
-    while (idx >= 0 && !match(arr[idx])) idx -= 1;
+    let idx = -1;
+    for (const [i, note] of arr.entries()) if (match(note)) idx = i;
     if (idx < 0) return false;
     arr.splice(idx, 1);
     // Best effort: the disk never had it if its own write failed.

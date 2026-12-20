@@ -218,11 +218,12 @@ export class InboundDispatcher {
       if (!allowed.includes(item)) item.channel.settleMessage?.(item.message.id, "refused");
     }
     this.deps.inbox()?.markDone(inboxIdsOf(items.filter((item) => !allowed.includes(item))));
-    if (allowed.length === 0) return;
-
     const routed = allowed.map((item) => this.rerouteQueuedItemToActiveSummon(item));
-    const receiptKey = allowed[0].resolution.sessionKey;
-    const routedKey = routed[0].resolution.sessionKey;
+    const [received] = allowed;
+    const [first] = routed;
+    if (received === undefined || first === undefined) return;
+    const receiptKey = received.resolution.sessionKey;
+    const routedKey = first.resolution.sessionKey;
     if (routedKey !== receiptKey) {
       this.enqueueInboundForSession(routedKey, routed, steer, "rerouting queued group message to summoned session");
       return;
@@ -245,7 +246,7 @@ export class InboundDispatcher {
     let requeued = false;
     try {
       if (routed.length === 1) {
-        await this.deps.inboundTurns().handleMessage(routed[0].channel, routed[0].message, steer, routed[0].resolution, routed[0].userRecorded, hooks, routed[0]);
+        await this.deps.inboundTurns().handleMessage(first.channel, first.message, steer, first.resolution, first.userRecorded, hooks, first);
         return;
       }
       await this.deps.inboundTurns().handleBatchedMessages(routed, steer, hooks);
@@ -387,11 +388,12 @@ export class InboundDispatcher {
       withConfigLockSync(CONFIG_PATH, () => {
         const cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
         const channels = (cfg.channels ?? {}) as Record<string, Record<string, unknown>>;
-        if (!channels[channel.name]) channels[channel.name] = {};
-        const allowlist = ((channels[channel.name].allowlist ?? []) as string[]);
+        const entry = channels[channel.name] || {};
+        channels[channel.name] = entry;
+        const allowlist = ((entry.allowlist ?? []) as string[]);
         if (!allowlist.includes(chatId)) {
           allowlist.push(chatId);
-          channels[channel.name].allowlist = allowlist;
+          entry.allowlist = allowlist;
           cfg.channels = channels;
           backupConfigFile();
           writeJsonAtomicSync(rewriteTargetSync(CONFIG_PATH), cfg, { mode: 0o600 });

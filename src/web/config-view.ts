@@ -107,7 +107,7 @@ const SHOWN_STRING_PATHS: ShownPath[] = [
 function showsStringAt(path: string[], values: string[]): boolean {
   return SHOWN_STRING_PATHS.some(({ pattern, value, key }) => {
     if (pattern.length !== path.length || !pattern.every((part, i) => part === "*" || part === path[i])) return false;
-    const wild = pattern.flatMap((part, i) => part === "*" ? [path[i]] : []);
+    const wild = path.filter((_, i) => pattern[i] === "*");
     if (!wild.length) return true;
     // A wildcard path without both checks never shows a value.
     return !!value && !!key && wild.every(key) && values.every(value);
@@ -122,7 +122,8 @@ function secretName(segment: string): boolean {
  *  Numbers / booleans: shown unless a path segment names a credential or it
  *  is an opaque MCP value. Objects that reach the depth limit: masked. */
 function masked(path: string[], value: unknown): boolean {
-  if (mcpServerPath(path) && !SAFE_MCP_KEYS.has(path[path[0] === "mcp" ? 3 : 2])) return true;
+  const mcpKey = path[path[0] === "mcp" ? 3 : 2];
+  if (mcpServerPath(path) && (mcpKey === undefined || !SAFE_MCP_KEYS.has(mcpKey))) return true;
   const values = Array.isArray(value) ? value : [value];
   if (values.some((item) => typeof item === "string")) {
     const strings = values.filter((item): item is string => typeof item === "string");

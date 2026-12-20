@@ -89,9 +89,10 @@ function destinationsOf(verb: string, args: string[]): string[] | undefined {
   if (verb === "dd") return args.filter((t) => t.startsWith("of=")).map((t) => t.slice(3));
   if (verb !== "cp" && verb !== "ln") return undefined;
   const t = args.indexOf("-t");
-  if (t !== -1 && args[t + 1] !== undefined) return [args[t + 1]];
-  const operands = args.filter((a) => !a.startsWith("-"));
-  return operands.length ? [operands[operands.length - 1]] : [];
+  const dir = t === -1 ? undefined : args[t + 1];
+  if (dir !== undefined) return [dir];
+  const last = args.filter((a) => !a.startsWith("-")).at(-1);
+  return last === undefined ? [] : [last];
 }
 
 /**

@@ -99,7 +99,8 @@ function defaultCopy(src: string, dest: string, filter?: (path: string) => boole
 function isLeftOut(root: string, path: string, leaveOut: readonly string[]): boolean {
   if (leaveOut.length === 0) return false;
   const rel = relative(root, path);
-  return rel !== "" && leaveOut.includes(rel.split(sep)[0]);
+  const [top = ""] = rel.split(sep);
+  return rel !== "" && leaveOut.includes(top);
 }
 
 /**
@@ -642,9 +643,9 @@ function leftoverNames(names: string[], prefix: string): { name: string; stamp: 
   const out: { name: string; stamp: string; pid: number }[] = [];
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
-    const m = STAMP.exec(name.slice(prefix.length));
-    if (!m) continue;
-    out.push({ name, stamp: m[1], pid: Number(m[2]) });
+    const [, stamp, pid] = STAMP.exec(name.slice(prefix.length)) ?? [];
+    if (stamp === undefined || pid === undefined) continue;
+    out.push({ name, stamp, pid: Number(pid) });
   }
   return out.sort((a, b) => a.stamp.localeCompare(b.stamp) || a.pid - b.pid);
 }

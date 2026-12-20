@@ -3,24 +3,27 @@ import { credentialSubmitSchema, messageInputSchema, modelChangeSchema, permissi
   type WebCompaction, type WebRequest } from "../protocol.js";
 import { LINK_URL_MAX } from "../link-kind.js";
 import type { ServedAsset } from "../link-preview/service.js";
-import { body, cursorParam, json, type RequestContext } from "./route.js";
+import { body, capture, cursorParam, json, type RequestContext } from "./route.js";
 
 export function sessions({ deps, res }: RequestContext): void {
   const { sessions, ownerId, setupRequired } = deps.data.catalog();
   json(res, 200, { sessions, ownerId, setupRequired });
 }
 
-export async function history({ deps, res, url, params: [sessionId] }: RequestContext): Promise<void> {
+export async function history({ deps, res, url, params }: RequestContext): Promise<void> {
+  const sessionId = capture(params, 0);
   json(res, 200, await deps.data.history(sessionId, url.searchParams.get("cursor") ?? undefined));
 }
 
-export async function tools({ deps, res, url, params: [sessionId] }: RequestContext): Promise<void> {
+export async function tools({ deps, res, url, params }: RequestContext): Promise<void> {
+  const sessionId = capture(params, 0);
   const transcript = url.searchParams.get("transcript") ?? undefined;
   if (transcript !== undefined && !/^[A-Za-z0-9_-]{0,32}$/.test(transcript)) throw new WebError(400, "invalid_cursor");
   json(res, 200, await deps.data.tools(sessionId, { from: cursorParam(url, "from"), after: cursorParam(url, "after"), transcript }));
 }
 
-export async function context({ deps, res, params: [sessionId], rpc }: RequestContext): Promise<void> {
+export async function context({ deps, res, params, rpc }: RequestContext): Promise<void> {
+  const sessionId = capture(params, 0);
   const value = await deps.data.context(sessionId);
   const recentCompactions = await rpc({ method: "context-events", sessionId }).catch(() => []) as WebCompaction[];
   json(res, 200, { ...value, recentCompactions });
@@ -43,7 +46,8 @@ export async function switchModel({ req, res, rpc, currentEpoch, requireOwner }:
   json(res, 200, await rpc({ method: "model-switch", epoch, sessionId: parsed.data.sessionId, model: parsed.data.model, from: parsed.data.from }));
 }
 
-export async function requestStatus({ res, params: [requestId], rpc }: RequestContext): Promise<void> {
+export async function requestStatus({ res, params, rpc }: RequestContext): Promise<void> {
+  const requestId = capture(params, 0);
   const value = await rpc({ method: "request", requestId }) as WebRequest;
   json(res, 200, value);
 }
@@ -62,7 +66,8 @@ export async function sendMessage({ req, res, rpc, requireOwner, namedEpoch }: R
   json(res, 202, await rpc({ method: "message", input, epoch }));
 }
 
-export async function dismiss({ req, res, params: [requestId], rpc, requireOwner, namedEpoch }: RequestContext): Promise<void> {
+export async function dismiss({ req, res, params, rpc, requireOwner, namedEpoch }: RequestContext): Promise<void> {
+  const requestId = capture(params, 0);
   const epoch = namedEpoch();
   await body(req); // Content is unused; read so the connection stays clean.
   requireOwner();
@@ -89,7 +94,8 @@ export async function stop({ req, res, rpc, requireOwner, namedEpoch }: RequestC
  * the request to requests.jsonl and draws a chat bubble. Nothing here echoes
  * the body: every refusal is a fixed code, and the value is not logged.
  */
-export async function answerCredential({ req, res, params: [id], rpc }: RequestContext, epoch: string): Promise<void> {
+export async function answerCredential({ req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
+  const id = capture(params, 0);
   const parsed = credentialSubmitSchema.safeParse(await body(req));
   if (!parsed.success) throw new WebError(400, "invalid_credential");
   json(res, 200, await rpc({ method: "credential-submit", epoch, id, input: parsed.data }));
@@ -103,7 +109,8 @@ export async function revokePermission({ req, res, rpc }: RequestContext, epoch:
 }
 
 /** The permission card's answer, on its own route so nothing is journaled. */
-export async function answerPermission({ req, res, params: [id], rpc }: RequestContext, epoch: string): Promise<void> {
+export async function answerPermission({ req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
+  const id = capture(params, 0);
   const parsed = permissionDecisionSchema.safeParse(await body(req));
   if (!parsed.success) throw new WebError(400, "invalid_decision");
   json(res, 200, await rpc({ method: "permission-decide", epoch, id, decision: parsed.data.decision }));
@@ -118,7 +125,8 @@ export async function linkPreview({ deps, res, url, params: [sessionId] }: Reque
 }
 
 /** A link card's picture or sound, fetched by the server for the page (link-preview/service.ts). */
-export async function linkAsset({ deps, req, res, params: [id] }: RequestContext): Promise<void> {
+export async function linkAsset({ deps, req, res, params }: RequestContext): Promise<void> {
+  const id = capture(params, 0);
   const served = !deps.linkPreviews ? undefined : await deps.linkPreviews.asset(id);
   if (!served) throw new WebError(404, "not_found");
   sendLinkAsset(req, res, served);

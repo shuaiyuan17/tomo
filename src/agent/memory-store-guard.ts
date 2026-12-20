@@ -51,10 +51,9 @@ interface Ctx { cwd: string; memoryDir: string }
 
 /** The spellings of memory/ to compare against: as configured, and its real path. */
 function memoryRoots(ctx: Ctx): string[] {
-  const roots = [abs(ctx.memoryDir, ctx.cwd)];
+  const root = abs(ctx.memoryDir, ctx.cwd);
   const real = realResolve(ctx.memoryDir, ctx.cwd, true);
-  if (real !== null && foldPath(real) !== foldPath(roots[0])) roots.push(real);
-  return roots;
+  return real !== null && foldPath(real) !== foldPath(root) ? [root, real] : [root];
 }
 
 /** `p` relative to memory/ (folded), or undefined when it is not at or under it, by either spelling. */
@@ -86,7 +85,7 @@ const isMarkdown = (p: string): boolean => /\.md$/i.test(p.replace(/\/+$/, ""));
  * folder counts: a root-level `incoming-x.md` is a note.
  */
 function inIncoming(rel: string, p?: string, cwd?: string): boolean {
-  if (!rel.split("/")[0].startsWith("incoming-")) return false;
+  if (!rel.startsWith("incoming-")) return false;
   return rel.includes("/") || (p !== undefined && cwd !== undefined && isDir(p, cwd));
 }
 /** Is `p` an existing folder (following links)? */
@@ -144,7 +143,8 @@ function withoutHeredocBodies(command: string): string {
     out.push(line);
     // `<<<` is a here-string (one word of input), not a heredoc.
     const m = /(?<!<)<<(?!<)(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w-]*))/.exec(line);
-    if (m) end = { word: m[2] ?? m[3] ?? m[4], tabs: m[1] === "-" };
+    const word = m?.[2] ?? m?.[3] ?? m?.[4];
+    if (word !== undefined) end = { word, tabs: m?.[1] === "-" };
   }
   return out.join("\n");
 }

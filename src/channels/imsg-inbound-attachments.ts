@@ -563,9 +563,9 @@ export class ImsgAttachmentIntake {
 
     // Deliver in order. One not fully accepted stays queued (and blocks the
     // ones after it, preserving order) for the next poll.
-    while (watch.undelivered.length > 0) {
+    for (let next = watch.undelivered[0]; next !== undefined; next = watch.undelivered[0]) {
       if (!this.isLiveWatch(watch)) return;
-      if (!await this.deliverFollowUp(watch, watch.undelivered[0])) break;
+      if (!await this.deliverFollowUp(watch, next)) break;
       watch.undelivered.shift();
     }
     if (!this.isLiveWatch(watch)) return;

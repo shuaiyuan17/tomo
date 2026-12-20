@@ -195,14 +195,13 @@ export function selectVerifyRows(db: TomoDb, now: number, maxBytes = VERIFY_NIGH
   ).map(rowOf);
   const rows: VerifyRow[] = [];
   let bytes = 0;
-  let i = 0;
-  for (; i < all.length; i++) {
-    const size = verifyRowBytes(all[i]);
+  for (const row of all) {
+    const size = verifyRowBytes(row);
     if (rows.length > 0 && bytes + size > maxBytes) break;
-    rows.push(all[i]);
+    rows.push(row);
     bytes += size;
   }
-  const rest = all.slice(i);
+  const rest = all.slice(rows.length);
   return { rows, bytes, left: rest.length, leftBytes: rest.reduce((n, r) => n + verifyRowBytes(r), 0) };
 }
 

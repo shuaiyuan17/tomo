@@ -365,7 +365,7 @@ function writeVerbTargetDenial(
     // same segment as `rm -rf /tmp/scratch` must not hold `rm` to `/dev/null`.
     const absolute = [...flatPaths, ...wholePaths].filter((token) => !HARMLESS_REDIRECT_TARGET.test(token));
     // Where `git -C` / `--work-tree` points, read both ways like the paths.
-    const [wholeCwd, flatCwd] = repoints.map((words) => segmentCwd(words, cwd));
+    const [wholeCwd, flatCwd] = [segmentCwd(repoints[0], cwd), segmentCwd(repoints[1], cwd)];
     const segCwds = [wholeCwd, ...withoutCuts([flatCwd], [wholeCwd], literal)].filter((dir, i, all) => dir !== cwd && all.indexOf(dir) === i);
     // A git segment repointed at an absolute worktree names its place even when
     // its pathspecs are relative.

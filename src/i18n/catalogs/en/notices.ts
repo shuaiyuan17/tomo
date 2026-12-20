@@ -51,6 +51,7 @@ export const notices = {
   imsgLaneBlocked: "⚠️ iMessage keeps refusing to send (imsg rpc error -32004, mutation lane blocked). Tomo restarted the imsg rpc process {{restarts}} times in the last {{minutes}} minutes and has stopped restarting it for now, so iMessage replies may fail until it clears. Check `imsg status`; restarting Messages.app or Tomo usually clears it.",
   imsgMessageSkipped: "⚠️ An iMessage from {{sender}} ({{at}}) kept failing on my side, so I skipped it to let the ones after it through. It may not have been handled. Please check it in Messages, and tell me if it needs an answer.",
   telegramUnreachable: "⚠️ Tomo can't reach Telegram (the network or Telegram is down). I'm running on the other channels and keep trying Telegram in the background; messages sent there wait until it connects.",
+  telegramTokenRefused: "⚠️ Telegram no longer accepts Tomo's bot token (it was revoked or changed). Telegram stays offline until you set the new token with `tomo config` and run `tomo restart`.",
   mcpDown: "⚠️ MCP server \"{{server}}\" is down: {{failures}} reconnects in a row failed. Its tools fail until it reconnects. Try /mcp reconnect {{server}} (or Reconnect on the web MCP page), or /new for a fresh session.",
   mcpOAuth: {
     authorize: "MCP login required for {{server}}.\n",

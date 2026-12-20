@@ -547,12 +547,13 @@ describe("nextPollingBackoff", () => {
  *
  * grammY acknowledges an update BEFORE our middleware runs: `handleUpdates`
  * sets `lastTriedUpdateId` and only then calls the middleware, and `bot.stop()`
- * confirms `lastTriedUpdateId + 1` with a final `getUpdates` without waiting for
- * the middleware stack (grammy 1.45.1, out/bot.js). So there is no such thing
- * as declining an update back to Telegram: an update refused half-way through
- * a photo download is LOST, not replayed. The guard therefore sits at the
- * ENTRY, and anything already inside the middleware has to be allowed to
- * finish into the agent — which is what `quiesce()` waits for.
+ * confirms `lastTriedUpdateId + 1` (read when it is called) with a final
+ * `getUpdates` without waiting for the middleware stack (grammy 1.48.0,
+ * out/bot.js). An update refused half-way through a photo download is LOST,
+ * not replayed. The guard therefore sits at the ENTRY, polling stops when it
+ * closes (so a later update of the batch is not confirmed and comes again),
+ * and anything already inside the middleware has to be allowed to finish into
+ * the agent — which is what `quiesce()` waits for.
  */
 describe("TelegramChannel shutdown phases", () => {
   const makeChannel = () => offlineTelegram();
@@ -622,24 +623,57 @@ describe("TelegramChannel shutdown phases", () => {
     expect(seen).toEqual([]);
   });
 
-  it("keeps sending while ingestion is closed, and only teardown ends the bot", async () => {
+  it("keeps sending while ingestion is closed, and teardown waits for polling to end", async () => {
     const { channel, bot } = makeChannel();
     const sent: string[] = [];
     bot.api.sendMessage = async (_chatId: unknown, text: string) => {
       sent.push(text);
       return { message_id: 1 };
     };
-    let stopped = false;
-    (bot as unknown as { stop: () => Promise<void> }).stop = async () => { stopped = true; };
+    let stops = 0;
+    let confirmed!: () => void;
+    const confirming = new Promise<void>((resolve) => { confirmed = resolve; });
+    (bot as unknown as { stop: () => Promise<void> }).stop = async () => { stops++; await confirming; };
 
     channel.closeIngestion();
+    expect(stops).toBe(1);
     // The agent is still draining turns here; outbound must survive it.
     await channel.send({ chatId: "42", text: "delivered during the drain" });
     expect(sent).toEqual(["delivered during the drain"]);
-    expect(stopped).toBe(false);
 
+    let tornDown = false;
+    const teardown = channel.teardown().then(() => { tornDown = true; });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(tornDown).toBe(false);
+    confirmed();
+    await teardown;
+    expect(stops).toBe(1);
+  });
+
+  // The final getUpdates confirms up to the update in hand when polling
+  // stops; one of the same batch refused after that is not confirmed, so
+  // Telegram sends it again at the next start.
+  it("leaves an update refused after ingestion closed for Telegram to send again", async () => {
+    const offsets: number[] = [];
+    let polls = 0;
+    const { channel, bot } = makeChannel();
+    bot.api.deleteWebhook = async () => true;
+    bot.api.getUpdates = (params: { offset: number; timeout?: number }, signal?: AbortSignal) => {
+      offsets.push(params.offset);
+      if (params.timeout === undefined) return Promise.resolve([]);
+      if (polls++ === 0) return Promise.resolve([textUpdate(10, "in hand"), textUpdate(11, "refused")]);
+      return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    };
+    const seen: string[] = [];
+    // SIGTERM lands while the first update of the batch is in hand.
+    channel.onMessage(async (msg) => { seen.push(msg.text); channel.closeIngestion(); return true; });
+    (channel as unknown as { startPolling(): void }).startPolling();
+
+    await vi.waitFor(() => expect(seen).toEqual(["in hand"]));
+    await channel.quiesce();
     await channel.teardown();
-    expect(stopped).toBe(true);
+
+    expect(Math.max(...offsets)).toBe(11);
   });
 });
 

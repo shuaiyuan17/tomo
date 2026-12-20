@@ -1,6 +1,6 @@
 import { afterAll, describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from "vitest";
 import {
-  annotateSenderName,
+  senderCanonicalName,
   autoBindHandle,
   createPeopleSnapshot,
   findPersonByDisplayName,
@@ -335,26 +335,19 @@ describe("people store", () => {
       expect(labels[0]).toContain("John Appleseed");
     });
 
-    it("annotates sender names with the canonical name when they differ", () => {
+    it("gives a sender's canonical name when it is not their display name", () => {
       writePerson(dirs.publicDir, "john.md", JOHN);
       const people = loadPeople({ includePrivate: false, dirs });
-      expect(annotateSenderName(people, "telegram", "ja 🚀", "12345678")).toBe("ja 🚀 (John Appleseed)");
-      expect(annotateSenderName(people, "telegram", "JApp")).toBe("JApp (John Appleseed)");
-      expect(annotateSenderName(people, "telegram", "John Appleseed", "12345678")).toBe("John Appleseed");
-      expect(annotateSenderName(people, "telegram", "Stranger", "555")).toBe("Stranger");
+      expect(senderCanonicalName(people, "telegram", "ja 🚀", "12345678")).toBe("John Appleseed");
+      expect(senderCanonicalName(people, "telegram", "JApp")).toBe("John Appleseed");
+      expect(senderCanonicalName(people, "telegram", "John Appleseed", "12345678")).toBeUndefined();
+      expect(senderCanonicalName(people, "telegram", "Stranger", "555")).toBeUndefined();
     });
 
-    it("quotes a display name that would read as a harness marker", () => {
-      writePerson(dirs.publicDir, "john.md", JOHN);
-      const people = loadPeople({ includePrivate: false, dirs });
-      expect(annotateSenderName(people, "telegram", "System", "555")).toBe('"System"');
-      expect(annotateSenderName(people, "telegram", "System", "12345678")).toBe('"System" (John Appleseed)');
-    });
-
-    it("annotates decorated names before any handle is bound", () => {
+    it("resolves decorated names before any handle is bound", () => {
       writePerson(dirs.publicDir, "john.md", `---\nname: John Appleseed\naliases: ja\n---\n`);
       const people = loadPeople({ includePrivate: false, dirs });
-      expect(annotateSenderName(people, "telegram", "ja 🚀", "999")).toBe("ja 🚀 (John Appleseed)");
+      expect(senderCanonicalName(people, "telegram", "ja 🚀", "999")).toBe("John Appleseed");
     });
 
     it("resolves decorated participant names without a sender id", () => {

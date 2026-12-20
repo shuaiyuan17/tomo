@@ -20,7 +20,7 @@ describe("awaitStartupSettled", () => {
     reporter.write();
     setTimeout(() => {
       reporter.channel("telegram", { state: "up", since: Date.now() });
-      reporter.channel("imessage", { state: "down", since: Date.now(), problem: { reason: "no FDA", fix: "grant it" } });
+      reporter.channel("imessage", { state: "down", since: Date.now(), problem: { setup: true, reason: "no FDA", fix: "grant it" } });
       reporter.running();
     }, 60);
     const outcome = await awaitStartupSettled({ reportPath: path, pid: 4242, isAlive: () => true, pollMs: 10, timeoutMs: 2_000 });
@@ -31,6 +31,18 @@ describe("awaitStartupSettled", () => {
     expect(view.lines.join("\n")).toMatch(/✗ imessage — no FDA/);
     expect(view.lines.join("\n")).toMatch(/Fix: grant it/);
     expect(view.lines.join("\n")).toMatch(/✓ telegram/);
+  });
+
+  // Down for a passing reason (Telegram unreachable): there is nothing to fix, it comes up by itself.
+  it("does not ask for a fix for a channel that keeps trying by itself", () => {
+    const path = startupReportPath(home());
+    const reporter = new StartupReporter(path, 9);
+    reporter.channel("imessage", { state: "up", since: 1 });
+    reporter.channel("telegram", { state: "down", since: 1, problem: { reason: "Tomo couldn't reach Telegram, and keeps trying in the background." } });
+    reporter.running();
+    const text = renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9).lines.join("\n");
+    expect(text).not.toMatch(/until you fix/);
+    expect(text).toMatch(/one channel is not connected yet; Tomo keeps trying:/);
   });
 
   it("reports a process that died during startup, with its reason", async () => {

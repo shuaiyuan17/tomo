@@ -20,7 +20,7 @@
  * (`[group …]`, see formatGroupText) is labelled "Group", never "Owner".
  */
 import type { SessionMessage } from "../sessions/types.js";
-import { formatTomoEvent, isoTimestampWithOffset } from "../tomo-event.js";
+import { formatTomoEvent, isoTimestampWithOffset, neutralizeTomoEventTags } from "../tomo-event.js";
 
 /** How much transcript text a hand-off carries at most, counted over the rendered lines. */
 const HANDOFF_BUDGET_CHARS = 12_000;
@@ -53,10 +53,13 @@ function speaker(message: SessionMessage): string {
   return message.content.trimStart().startsWith("[group") ? "Group" : "Owner";
 }
 
-/** The record's text with every line after the first indented, line terminators normalised first (VT, FF and NEL too: a renderer may break a line on them). */
+/**
+ * The record's text with every line after the first indented, line terminators normalised first (VT, FF and NEL too: a renderer may break a line on them).
+ * The transcript keeps what people typed, so an envelope look-alike in it is neutralised here as on the way in.
+ */
 function body(content: string): string {
   // eslint-disable-next-line no-control-regex -- VT and FF are line breaks to some renderers, exactly what is normalised
-  return content.trim().replace(/\r\n|[\n\r\u000B\u000C\u0085\u2028\u2029]/g, `\n${CONTINUATION}`);
+  return neutralizeTomoEventTags(content.trim()).replace(/\r\n|[\n\r\u000B\u000C\u0085\u2028\u2029]/g, `\n${CONTINUATION}`);
 }
 
 /** `[time] Who: ` for the record. */

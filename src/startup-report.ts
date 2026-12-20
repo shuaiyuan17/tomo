@@ -106,10 +106,20 @@ export function readStartupReport(path: string): StartupReport | null {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<StartupReport> | null;
     if (!parsed || typeof parsed.pid !== "number" || typeof parsed.state !== "string"
       || !parsed.channels || typeof parsed.channels !== "object") return null;
+    // Read by status and doctor, and by the next start to tell the owner: a shape another version wrote is left out.
+    if (parsed.previousExit !== undefined && !isUncleanExit(parsed.previousExit)) delete parsed.previousExit;
     return parsed as StartupReport;
   } catch {
     return null;
   }
+}
+
+function isUncleanExit(value: unknown): value is UncleanExit {
+  const exit = value as Partial<UncleanExit> | null;
+  return typeof exit === "object" && exit !== null
+    && (exit.state === "failed" || exit.state === "crashed" || exit.state === "vanished")
+    && typeof exit.pid === "number" && typeof exit.at === "number"
+    && (exit.problem === undefined || (typeof exit.problem === "object" && exit.problem !== null && typeof exit.problem.reason === "string"));
 }
 
 /** What identifies "the same setup problem" across starts: the reason and each down channel's reason. */

@@ -71,6 +71,8 @@ export const TELEGRAM_IDENTITY_TIMEOUT_MS = 30_000;
 export const TELEGRAM_CLIENT_TIMEOUT_S = 120;
 
 /** getMe did not answer within {@link TELEGRAM_IDENTITY_TIMEOUT_MS}. */
+type TelegramFault = "telegramUnreachable" | "telegramTokenRefused";
+
 class TelegramUnreachableError extends Error {
   constructor() {
     super(`Telegram did not answer within ${TELEGRAM_IDENTITY_TIMEOUT_MS / 1000} s`);
@@ -189,11 +191,12 @@ export class TelegramChannel implements Channel {
   private readonly voiceAbort = new AbortController();
   private pollingRestartDelayMs = POLLING_RESTART_MIN_MS;
   private pollingRestartTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollingStopped: Promise<void> | undefined;
   /** Resolves the `recovered` of a start() that could not reach Telegram. */
   private whenReachable: (() => void) | undefined;
   private ownerNotify: OwnerNotify | undefined;
-  /** The owner has been told Telegram is unreachable (or is being told). */
-  private unreachableTold = false;
+  /** What the owner has been told (or is being told) about this channel. */
+  private readonly ownerTold = new Set<TelegramFault>();
   // Per-chat window of message ids and text, filled from inbound dispatch and
   // our own sends (Telegram echoes no bot messages back, so the send paths
   // record them). Backs substring-targeted reactions, threaded replies, and
@@ -1141,7 +1144,10 @@ export class TelegramChannel implements Channel {
     if (this.stopping) return;
     const startedAt = Date.now();
     this.poll().then(() => this.restartPollingLater(startedAt), (err: unknown) => {
-      if (err instanceof TelegramUnreachableError) this.tellOwnerUnreachable();
+      if (err instanceof TelegramUnreachableError) this.tellOwner("telegramUnreachable");
+      // Revoked while running (a refused token at start is a setup problem):
+      // only the owner can set a new one, so the retries alone would go on unheard.
+      else if (err instanceof GrammyError && err.error_code === 401) this.tellOwner("telegramTokenRefused");
       this.restartPollingLater(startedAt, err);
     });
   }
@@ -1173,22 +1179,24 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * Once, after a retry also failed: by then the other channels have
-   * started. Not delivered (no channel reached the owner): tried again at the
-   * next failed retry.
+   * Once per fault. Unreachable is told only after a retry also failed: by
+   * then the other channels have started. Not delivered (no channel reached
+   * the owner): tried again at the next failed retry.
    */
-  private tellOwnerUnreachable(): void {
-    if (this.unreachableTold || this.stopping || !this.ownerNotify) return;
-    this.unreachableTold = true;
-    const untold = () => { this.unreachableTold = false; };
-    this.ownerNotify({ kind: "telegramUnreachable" }).then((delivered) => { if (!delivered) untold(); }, untold);
+  private tellOwner(kind: TelegramFault): void {
+    if (this.ownerTold.has(kind) || this.stopping || !this.ownerNotify) return;
+    this.ownerTold.add(kind);
+    const untold = () => { this.ownerTold.delete(kind); };
+    this.ownerNotify({ kind }).then((delivered) => { if (!delivered) untold(); }, untold);
   }
 
   /**
-   * `stopping` also stops `startPolling` from rearming itself. It does not
-   * stop grammY's current `getUpdates` loop (that needs `bot.stop()`, network
-   * work for `teardown()`), so updates may still arrive after this; `ingest`
-   * declines them at the entry.
+   * `stopping` also stops `startPolling` from rearming itself, and grammY's
+   * loop is stopped here, not at teardown. Its final `getUpdates` confirms
+   * the updates up to the one in hand at this call (grammY reads the offset
+   * then), and the loop asks for no more. An update of the same batch that
+   * `ingest` refuses after this is not confirmed: Telegram sends it again at
+   * the next start. Only the stop's network call is left for `teardown()`.
    */
   closeIngestion(): void {
     log.info("Telegram bot: closing ingestion");
@@ -1199,6 +1207,16 @@ export class TelegramChannel implements Channel {
       clearTimeout(this.pollingRestartTimer);
       this.pollingRestartTimer = null;
     }
+    void this.stopPolling();
+  }
+
+  /** grammY's stop, begun once; `teardown()` reports how it ended. */
+  private stopPolling(): Promise<void> {
+    if (!this.pollingStopped) {
+      this.pollingStopped = this.bot.stop();
+      this.pollingStopped.catch(() => { /* awaited and reported by teardown() */ });
+    }
+    return this.pollingStopped;
   }
 
   /**
@@ -1214,14 +1232,14 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * `bot.stop()` ends the polling loop and makes one final `getUpdates` to
-   * confirm the offset, on the client timeout: nothing
-   * durable may wait behind it.
+   * Waits for the stop `closeIngestion()` began: one final `getUpdates` to
+   * confirm the offset, on the client timeout, so nothing durable may wait
+   * behind it.
    */
   async teardown(): Promise<void> {
     log.info("Telegram bot stopping");
     this.stopping = true;
-    await this.bot.stop();
+    await this.stopPolling();
   }
 
   async stop(): Promise<void> {

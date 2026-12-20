@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isEnoent, writeAllSync, writeFileAtomicSync } from "../fs-utils.js";
+import { log } from "../logger.js";
 import { webReplySchema, type RequestState, type WebFiledFile, type WebReply } from "./protocol.js";
 
 const isFiledFile = (value: unknown): value is WebFiledFile => {
@@ -281,8 +282,9 @@ export class WebRequestJournal {
       mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
       writeFileAtomicSync(this.path, lines.length ? `${lines.join("\n")}\n` : "", { mode: 0o600, fsync: true });
       return true;
-    } catch {
-      // Compaction is an optimisation: the append-only file stays valid.
+    } catch (err) {
+      // Compaction is an optimisation: the append-only file stays valid, and grows until one succeeds.
+      log.warn({ err }, "Could not compact the web request journal; tried again later");
       return false;
     }
   }

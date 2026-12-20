@@ -49,7 +49,12 @@ export class TaskOwnerRouting {
     const typed = message.rawText ?? message.text;
     const address = typed ? parseTaskAddress(typed) : undefined;
     if (address && address.kind !== "message") {
-      await this.answerTaskCommand(channel, message.chatId, scope, address);
+      const answering = this.answerTaskCommand(channel, message.chatId, scope, address);
+      // A stop waits for the task's turn to end (up to half a minute), and
+      // this runs on the channel's own handler, which every other message
+      // waits behind. The task is cancelled before the wait begins.
+      if (address.kind === "stop") void answering;
+      else await answering;
       return "consumed";
     }
     if (address) {
@@ -75,7 +80,7 @@ export class TaskOwnerRouting {
     }
   }
 
-  /** `/s`, `/s <id>`, `/s <id> stop|start|model <name>`: answered in the chat it came from. */
+  /** `/s`, `/s <id>`, `/s <id> stop|start|model <name>`: answered in the chat it came from. Never rejects. */
   private async answerTaskCommand(channel: Channel, chatId: string, scope: string, address: Exclude<TaskAddress, { kind: "message" }>): Promise<void> {
     const t = ownerT("subsessions");
     const service = this.subsessions!;

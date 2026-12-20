@@ -305,6 +305,16 @@ describe("`tomo init --force` over an existing config", () => {
     expect(JSON.parse(readFileSync(cfg, "utf-8"))).toEqual({ model: "fresh" });
   });
 
+  // ~/.tomo on a disk that is not mounted: read as "no config", init would run every prompt and then fail creating it.
+  it("refuses, before any prompt, a Tomo home that is a link to a folder that is not there", async () => {
+    const { readExistingConfig } = await import("../src/cli/init.js");
+    const home = join(dir, ".tomo");
+    symlinkSync(join(dir, "unmounted", "tomo"), home);
+    expect(() => readExistingConfig(join(home, "config.json"))).toThrow(/not there/);
+    // A fresh install has no folder at all: nothing to read, as before.
+    expect(readExistingConfig(join(dir, "fresh", "config.json"))).toBeUndefined();
+  });
+
   it("rotates a config that parses, as before", async () => {
     const { writeInitConfig } = await import("../src/cli/init.js");
     const cfg = join(dir, ".tomo", "config.json");

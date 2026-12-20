@@ -241,6 +241,27 @@ describe("sub-sessions through the Agent", () => {
       await agent.stop();
     });
 
+    // Stopping waits for the task's turn to end, up to half a minute: never on the channel's own handler,
+    // which holds every other chat's messages behind it (Telegram's polling loop, imsg's lane).
+    it("/s <id> stop releases the channel at once, and answers when the task has stopped", async () => {
+      const { agent, channel } = await boot();
+      mockSdk.responseFn = (text) => (text.includes("subsession-") ? new Promise(() => {}) : "owner reply");
+      agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
+      await waitFor(() => expect(taskPrompts("task:s1").length).toBeGreaterThan(0));
+      const manager = (agent as unknown as { liveSessionManager: { hasTurnInFlight(key: string): boolean } }).liveSessionManager;
+      const inFlight = manager.hasTurnInFlight.bind(manager);
+      let turnEnds = false;
+      manager.hasTurnInFlight = (key) => (key === "task:s1" ? !turnEnds : inFlight(key));
+
+      const handled = channel.simulateMessage(owner("/s s1 stop")).then(() => true);
+      expect(await Promise.race([handled, new Promise<boolean>((r) => setTimeout(() => r(false), 1_000))])).toBe(true);
+      expect(agent.subsessions!.get("s1")?.status).toBe("cancelled");
+
+      turnEnds = true;
+      await waitFor(() => expect(channel.delivered.at(-1)?.text).toMatch(/s1/));
+      await agent.stop();
+    });
+
     it("hands /s <id> <words> to the task, without the prefix and without an owner turn", async () => {
       const { agent, channel } = await boot();
       mockSdk.responseFn = (text) => (text.includes("subsession-") ? new Promise(() => {}) : "owner reply");

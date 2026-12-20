@@ -27,7 +27,7 @@ export function snapshotDb(dbPath: string, dest: string): boolean {
     db.close();
   }
   try {
-    verifyDbFile(dest);
+    verifyDbFile(dest, { allowNewerSchema: true });
   } catch (err) {
     for (const p of dbFamily(dest)) rmSync(p, { force: true });
     throw err;
@@ -35,9 +35,14 @@ export function snapshotDb(dbPath: string, dest: string): boolean {
   return true;
 }
 
-/** Throws unless the database file at `path` passes `PRAGMA integrity_check`. */
-export function verifyDbFile(path: string): void {
-  const db = openTomoDb(path, { readOnly: true, allowNewerSchema: true });
+/**
+ * Throws unless the database file at `path` passes `PRAGMA integrity_check`,
+ * and, unless `allowNewerSchema`, with DbSchemaTooNewError when a newer Tomo
+ * wrote it (a backup copies what is there; a restore must not leave what this
+ * Tomo refuses to start on).
+ */
+export function verifyDbFile(path: string, opts: { allowNewerSchema?: boolean } = {}): void {
+  const db = openTomoDb(path, { readOnly: true, allowNewerSchema: opts.allowNewerSchema === true });
   try {
     const result = db.check(true);
     if (result.length !== 1 || result[0] !== "ok") {

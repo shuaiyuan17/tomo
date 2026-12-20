@@ -63,5 +63,7 @@ export function channelFaultText(notice: ChannelFaultNotice): OwnerText {
       return ownerT("notices")("imsgMessageSkipped", { sender: notice.sender, at: formatDateTime(notice.at) });
     case "telegramUnreachable":
       return ownerT("notices")("telegramUnreachable");
+    case "telegramTokenRefused":
+      return ownerT("notices")("telegramTokenRefused");
   }
 }

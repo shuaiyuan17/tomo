@@ -96,6 +96,7 @@ import { watchBus } from "../src/watch/bus.js";
 const WEB_UNAVAILABLE = "Web UI unavailable; messaging channels remain active.";
 const initialSigint = process.listeners("SIGINT");
 const initialSigterm = process.listeners("SIGTERM");
+const initialSighup = process.listeners("SIGHUP");
 const initialExit = process.listeners("exit");
 beforeEach(() => {
   mkdirSync(fixture.root, { recursive: true }); fixture.enabled = true; fixture.constructionFails = false;
@@ -107,6 +108,7 @@ afterEach(async () => {
   for (const channel of fixture.registered) await channel.stop();
   for (const listener of process.listeners("SIGINT")) if (!initialSigint.includes(listener)) process.removeListener("SIGINT", listener);
   for (const listener of process.listeners("SIGTERM")) if (!initialSigterm.includes(listener)) process.removeListener("SIGTERM", listener);
+  for (const listener of process.listeners("SIGHUP")) if (!initialSighup.includes(listener)) process.removeListener("SIGHUP", listener);
   for (const listener of process.listeners("exit")) if (!initialExit.includes(listener)) process.removeListener("exit", listener);
   rmSync(fixture.root, { recursive: true, force: true });
 });
@@ -210,6 +212,19 @@ it("on a second SIGTERM while stopping (tomo restart under launchd sends two), s
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fixture.lifecycle.filter((line) => line === "agent stop")).toHaveLength(1);
     expect(exit).toHaveBeenCalledOnce();
+  } finally { exit.mockRestore(); }
+});
+// A foreground run whose terminal closes: Node's default for SIGHUP is to die with no cleanup.
+it("on SIGHUP stops as on SIGTERM", async () => {
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
+  try {
+    await startCommand.parseAsync(["--foreground"], { from: "user" });
+    fixture.lifecycle = [];
+    const added = process.listeners("SIGHUP").filter((listener) => !initialSighup.includes(listener)) as Array<() => void>;
+    expect(added).toHaveLength(1);
+    added[0]!();
+    await vi.waitFor(() => expect(fixture.lifecycle).toContain("exit"));
+    expect(fixture.lifecycle.slice(-2)).toEqual(["agent stop", "exit"]);
   } finally { exit.mockRestore(); }
 });
 it("refuses to start on a database a newer Tomo migrated, and says so in the startup report", async () => {

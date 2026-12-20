@@ -51,7 +51,7 @@ Rules that cross files; module headers hold the detail. Sub-sessions: `subsessio
 ## Durable inbox (`durable-inbox.ts`)
 
 - Committed AFTER admission (allowlist, `/pause`, a pasted OAuth callback, the group secret never reach disk) and BEFORE custody returns. A refused message returns custody too, so the iMessage cursor moves (logged once per chat per hour).
-- At start `received` rows re-dispatch through the live path; `started` ones are only noted (the turn may have acted). Past `inboxReplayMaxAgeMinutes` or channel gone: recorded as not processed. A row replayed twice that is still `received` (its turn took Tomo down, most likely) is recorded as not processed and the owner told; replays are counted before the dispatch. Shutdown and crash handler leave rows for the next start.
+- At start `received` rows re-dispatch through the live path; `started` ones are only noted (the turn may have acted). Past `inboxReplayMaxAgeMinutes` or channel gone: recorded as not processed. A channel still retrying (`reachable()` false): replayed once it is up. A row replayed twice that is still `received` (its turn took Tomo down, most likely) is recorded as not processed and the owner told; replays are counted before the dispatch. Shutdown and crash handler leave rows for the next start.
 - A row is `started` only once the runtime has the prompt; a throw before that leaves it for replay. Its transcript entry is marked on the row (`markRecorded`), so a replay never writes it twice.
 - Web requests never replay from here (live HTTP outlet; the web channel journals before its 202). Attachments are kept as `savedPath`, never bytes. Tests use `inbox: false` unless they opt in.
 
@@ -60,6 +60,7 @@ Rules that cross files; module headers hold the detail. Sub-sessions: `subsessio
 - `scaffold-filter.ts` cuts training-scaffold leaks. `inbound-markers.ts` **marks, not cuts**, a harness marker the model wrote, on the delivered copy only.
 - Every model-text outlet runs both: `prepareReplyBlock` (`block-render.ts`, from `LiveSession.shipBlock`; a second runtime calls it too) and `send_message` direct. Both drop NO_REPLY-only text (`isSilentReply`): nothing sent, recorded or rung.
 - Build markers only with `formatInboundStamp` / `formatGroupTag`; a group sender's label goes through `formatGroupSender` (a display name or title that reads as a marker is quoted).
+- What people wrote reaches the model through `neutralizeTomoEventTags` (the inbound turn's body, the inbox's interrupted note, the runtime hand-off); the transcript keeps it as typed.
 - **Unprompted messages to the owner go through the doorbell** (`doorbell.ts`, `proactiveDelivery`): `Agent.routeProactive`, or `isProactiveToOwner` for `send_message`. Never a reply to the owner or a group's own turn. A routed turn takes no steering (`routedTurns`).
 - **Nothing posts to a summoned group by itself**: its reply target is the owner's private DM; the group hears only an explicit `send_message` direct.
 

@@ -437,6 +437,25 @@ describe("the database (data/tomo.db)", () => {
     expect(errors.join("\n")).toContain("Nothing was replaced");
     expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":["live"]}');
   });
+
+  // This Tomo would refuse to start on it: restoring it would leave the owner with no working Tomo.
+  it("restore refuses a backup whose database a newer Tomo wrote, and replaces nothing", async () => {
+    liveFixture();
+    const { openTomoDb } = await import("../src/db/index.js");
+    openTomoDb(dbPath()).close();
+    expect((await run(["create"])).exitCodes).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    const staged = openTomoDb(join(paths.backups, name, "data", "tomo.db"));
+    staged.run("PRAGMA user_version = 9999");
+    staged.close();
+    writeFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), '{"jobs":["live"]}');
+
+    const { errors, exitCodes } = await run(["restore", name]);
+    expect(exitCodes).toEqual([1]);
+    expect(errors.join("\n")).toMatch(/written by a newer Tomo \(schema version 9999/);
+    expect(errors.join("\n")).toContain("Nothing was replaced");
+    expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":["live"]}');
+  });
 });
 
 /**

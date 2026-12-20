@@ -390,7 +390,9 @@ export type ChannelFaultNotice =
   /** One iMessage kept failing to be handled and was skipped, so the ones after it get through. */
   | { kind: "imsgMessageSkipped"; sender: string; at: number }
   /** Telegram did not answer at start, and still does not: the channel keeps trying. */
-  | { kind: "telegramUnreachable" };
+  | { kind: "telegramUnreachable" }
+  /** Telegram refused the bot token while polling (revoked): the channel keeps trying, but only a new token helps. */
+  | { kind: "telegramTokenRefused" };
 
 /**
  * Thrown by {@link Channel.start} when the channel could not come up for a
@@ -548,8 +550,9 @@ export interface Channel {
   reachable?(): boolean;
 
   /**
-   * Shut the inbound door. Synchronous and I/O-free by contract: it may only
-   * flip an in-memory flag and clear timers. The Agent calls it on every
+   * Shut the inbound door. Synchronous by contract, and it waits on nothing:
+   * it flips an in-memory flag, clears timers, and may begin a stop that
+   * teardown() awaits (Telegram's polling). The Agent calls it on every
    * channel first, so "no new work can enter" holds for the whole fleet in one
    * turn of the event loop, with nothing that can stall or reject in between.
    *

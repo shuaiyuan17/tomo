@@ -117,6 +117,27 @@ function unescapeBody(body: string): string {
     .replace(/&amp;(?=(?:amp;)*lt;\/tomo-event>)/g, "&");
 }
 
+/** Characters that render as nothing, so a reader skips them inside a tag. */
+const INVISIBLE_RE = /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
+/** What may follow a `<` for it to open or close a look-alike of the envelope: case, spacing and the joiner in the name vary. */
+const TAG_AFTER_LT_RE = /^\s*\/?\s*tomo[\s_-]*event/i;
+/** How far past a `<` the name is looked for; room for padding, not a whole message. */
+const TAG_LOOKAHEAD = 64;
+
+/**
+ * Text a person wrote (a message, a caption, a display name, a group title),
+ * as the model will read it: the `<` of every opening or closing tag that
+ * looks like the envelope becomes the fullwidth `＜`, the same lookalike
+ * channels use for quoted text (`neutralizeMarkerDelimiters`). Anyone in a
+ * group can type `<tomo-event type="permission">`; only formatTomoEvent makes
+ * a real one. Everything else stays as written.
+ */
+export function neutralizeTomoEventTags(text: string): string {
+  if (!text.includes("<")) return text;
+  return text.replace(/</g, (lt: string, at: number) =>
+    TAG_AFTER_LT_RE.test(text.slice(at + 1, at + 1 + TAG_LOOKAHEAD).replace(INVISIBLE_RE, "")) ? "＜" : lt);
+}
+
 /** ISO 8601 with the local UTC offset, e.g. "2026-07-04T09:15:02-07:00". */
 export function isoTimestampWithOffset(d: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, "0");

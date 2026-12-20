@@ -46,7 +46,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); rmSync(shelf, { recursive: true, force: true }); });
 
-function put(name: string, body: string, ageS = 0) {
+function put(name: string, body: string | Buffer, ageS = 0) {
   const path = join(shelf, name);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, body);
@@ -478,6 +478,80 @@ it("on a wide screen a PDF shows in the pane, in the browser's own viewer, with 
   await browserExpect(pane).toContainText("No preview for this kind of file.");
   await browserExpect(pane.getByTestId("shelf-pdf")).toHaveCount(0);
   await browserExpect(pane.getByRole("button", { name: "Open not-really.pdf in a new tab" })).toHaveCount(0);
+});
+
+/** Four seconds of VP8 (a codec this open-source Chromium decodes; it has no H.264), a keyframe every half second. */
+const CLIP = readFileSync(resolve(import.meta.dirname, "../fixtures/shelf-clip.webm"));
+
+it("on a wide screen a video plays in the pane, in the browser's own player, read in ranges so it can seek", async () => {
+  put("Walkthrough.webm", CLIP, 10);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const ranges: Array<{ range?: string; status: number }> = [];
+  page.on("response", (r) => {
+    if (r.url().includes("/api/v1/shelf/video?name=Walkthrough.webm")) ranges.push({ range: r.request().headers().range, status: r.status() });
+  });
+  await goShelf("#shelf/Walkthrough.webm");
+  const pane = page.getByTestId("shelf-pane");
+  const video = pane.getByTestId("shelf-video");
+  await browserExpect(video).toBeVisible();
+  await browserExpect(video).toHaveAttribute("src", "/api/v1/shelf/video?name=Walkthrough.webm");
+  await browserExpect(video).toHaveAttribute("controls", "");
+  await browserExpect(video).toHaveAttribute("playsinline", "");
+  await browserExpect(video).toHaveAttribute("preload", "metadata");
+  await browserExpect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
+  expect(await video.evaluate((v: HTMLVideoElement) => [Math.round(v.duration), v.videoWidth, v.videoHeight])).toEqual([4, 64, 48]);
+  // Seeks: the player asks for the part it wants, and the server answers with it.
+  expect(await video.evaluate((v: HTMLVideoElement) => new Promise<number>((done) => { v.addEventListener("seeked", () => done(v.currentTime), { once: true }); v.currentTime = 3; }))).toBe(3);
+  // (A player may also read the whole file once; WebKit does for WebM. Every range asked for is answered as one.)
+  expect(ranges.filter((r) => r.range).length).toBeGreaterThan(0);
+  expect(ranges.filter((r) => r.range).every((r) => r.status === 206)).toBe(true);
+  // Plays.
+  await video.evaluate((v: HTMLVideoElement) => { v.muted = true; v.currentTime = 0; return v.play(); });
+  await browserExpect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.3);
+  // Full screen and Download stay beside it.
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  expect(await pane.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1600, height: 900 });
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).not.toHaveAttribute("data-expanded");
+  const download = page.waitForEvent("download");
+  await pane.getByRole("button", { name: "Download Walkthrough.webm" }).click();
+  expect((await download).suggestedFilename()).toBe("Walkthrough.webm");
+});
+
+it("a video the browser cannot play gets the no-preview card and its download, never a black box", async () => {
+  // An H.264 file (which this Chromium cannot decode) behaves the same: the player's error event.
+  put("broken.mp4", "\u0000\u0000\u0000\u0018ftypmp42 not really a video", 10);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf("#shelf/broken.mp4");
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(pane).toContainText("No preview for this kind of file.");
+  await browserExpect(pane.getByTestId("shelf-video")).toHaveCount(0);
+  await browserExpect(pane.getByRole("button", { name: "Download broken.mp4" })).toHaveCount(2);
+  // Another video, picked next, gets its own try.
+  put("Walkthrough.webm", CLIP, 5);
+  await page.getByTestId("shelf").getByRole("button", { name: "Refresh" }).click();
+  await page.getByRole("button", { name: "Open Walkthrough.webm" }).click();
+  await browserExpect(pane.getByTestId("shelf-video")).toBeVisible();
+});
+
+it("on a narrow screen a video plays in the file overlay, and one that cannot says so beside its download", async () => {
+  put("Walkthrough.webm", CLIP, 10);
+  put("broken.mov", "not a video", 5);
+  await page.setViewportSize({ width: 900, height: 900 });
+  await goShelf();
+  await page.getByRole("button", { name: "Open Walkthrough.webm" }).click();
+  const preview = page.locator("[data-file-preview]");
+  const video = preview.locator("[data-preview-video]");
+  await browserExpect(video).toHaveAttribute("src", "/api/v1/shelf/video?name=Walkthrough.webm");
+  await browserExpect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
+  await page.keyboard.press("Escape");
+  await browserExpect(preview).toHaveCount(0);
+  await page.getByRole("button", { name: "Open broken.mov" }).click();
+  await browserExpect(preview.locator("[data-preview-none]")).toBeVisible();
+  await browserExpect(preview.locator("video")).toHaveCount(0);
+  const download = page.waitForEvent("download");
+  await preview.getByRole("button", { name: "Download broken.mov" }).click();
+  expect((await download).suggestedFilename()).toBe("broken.mov");
 });
 
 it("on a touch screen a PDF is not framed (iPadOS draws only its first page): the pane offers the new tab", async () => {

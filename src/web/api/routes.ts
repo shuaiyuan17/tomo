@@ -80,6 +80,7 @@ export const ROUTES: readonly Route[] = [
   { method: "GET", path: "/api/v1/shelf", gate: "read", handle: shelf.shelf },
   { method: "GET", path: "/api/v1/shelf/file", gate: "read", handle: shelf.shelfFile },
   { method: "GET", path: "/api/v1/shelf/pdf", gate: "read", handle: shelf.shelfPdf },
+  { method: "GET", path: "/api/v1/shelf/video", gate: "read", handle: shelf.shelfVideo },
 
   // Study
   { method: "GET", path: "/api/v1/todos", gate: "read", handle: study.todos },

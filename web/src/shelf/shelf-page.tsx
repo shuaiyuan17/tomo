@@ -26,6 +26,7 @@ import { useToday } from "../subsessions.js";
 import { useItemTime } from "../use-now.js";
 import { trapTab, useMediaQuery } from "../layers.js";
 import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
+import { isVideoName, VideoPlayer } from "../video-player.js";
 import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
 import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, type ShelfCategory } from "./groups.js";
 
@@ -48,6 +49,8 @@ export const shelfFileUrl = (name: string) => `/api/v1/shelf/file?name=${encodeU
  * header) it only says whether there is a PDF to frame: 204 or 404.
  */
 export const shelfPdfUrl = (name: string, webkit = false) => `/api/v1/shelf/pdf?name=${encodeURIComponent(name)}${webkit ? "&viewer=webkit" : ""}`;
+/** The route a shelf video plays from in the page's `<video>`, in ranges (src/web/api/shelf.ts shelfVideo). */
+export const shelfVideoUrl = (name: string) => `/api/v1/shelf/video?name=${encodeURIComponent(name)}`;
 
 /**
  * The iframe's sandbox. The response carries the same one in its CSP; never
@@ -361,7 +364,7 @@ const ShelfCard = memo(function ShelfCard({ item, autoOpen, selected, select }: 
   const { t } = useTranslation("shelf");
   const url = shelfFileUrl(shelfPath(item));
   const backToList = closeToList;
-  const file = useFileOpener(item.name, url, backToList);
+  const file = useFileOpener(item.name, url, backToList, undefined, isVideoName(item.name) ? shelfVideoUrl(shelfPath(item)) : undefined);
   const [picture, setPicture] = useState<string | undefined>();
   const Icon = ICONS[item.kind];
   // Which opening a read belongs to: one dismissed meanwhile (Back) shows nothing when it lands.
@@ -508,6 +511,10 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
   useEffect(() => { if (expanded) toggle.current?.focus(); }, [expanded]);
   const framesPdf = !useMediaQuery(NO_PDF_FRAME_QUERY) && navigator.pdfViewerEnabled !== false;
   const pdf = usePdfCheck(item, item.kind === "pdf" && framesPdf);
+  // The item whose video the browser could not show: it gets the no-preview card (and its download) instead.
+  const version = `${shelfPath(item)}:${item.updatedAt}`;
+  const [failedVideo, setFailedVideo] = useState<string>();
+  const video = isVideoName(item.name) && failedVideo !== version;
   let content;
   if (item.kind === "page") {
     content = <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid="shelf-frame"
@@ -517,6 +524,10 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
     // sandboxed frame; the response's CSP sandboxes it where the viewer allows (src/web/api/shelf.ts shelfPdfCsp).
     content = <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={shelfPdfUrl(shelfPath(item), isWebKit())} title={item.title} referrerPolicy="no-referrer" data-testid="shelf-pdf"
       className="size-full rounded-xl border bg-muted/30 shadow-xs" />;
+  } else if (video) {
+    content = <div className="grid size-full place-items-center">
+      <VideoPlayer key={version} src={shelfVideoUrl(shelfPath(item))} title={item.title} onFailed={() => setFailedVideo(version)} data-testid="shelf-video"
+        className="max-h-full max-w-full rounded-xl shadow-xs" /></div>;
   } else if ((reads && read.state !== "ready") || (item.kind === "pdf" && framesPdf && pdf !== "other")) {
     const failed = reads ? read.state === "failed" : pdf === "failed";
     content = <p className={cn("m-0 p-4 text-[13px]", failed ? "text-destructive" : "text-muted-foreground")}>{failed ? t("failed") : t("pane.loading")}</p>;

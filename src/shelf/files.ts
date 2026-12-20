@@ -324,6 +324,18 @@ export function isPdfBytes(bytes: Uint8Array): boolean {
   return bytes.length >= 5 && Buffer.from(bytes.subarray(0, 5)).toString("latin1") === "%PDF-";
 }
 
+/**
+ * The type a shelf video is served as to the page's `<video>`
+ * (`/api/v1/shelf/video`), by its extension; undefined for anything else.
+ * Only ever a video type, with `nosniff`: a browser plays it or gives up,
+ * and never renders it as a page, whatever its bytes are.
+ */
+export function shelfVideoType(name: string): string | undefined {
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1]?.toLowerCase() ?? "";
+  return VIDEO_TYPES[ext];
+}
+const VIDEO_TYPES: Record<string, string> = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm" };
+
 /** Reads an opened shelf file whole (it must still be the size it was opened at). */
 export function readShelfFile(file: ShelfFile): Buffer | undefined {
   try {

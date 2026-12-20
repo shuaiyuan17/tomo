@@ -26,10 +26,10 @@ export type MessagePart =
   /** Files (not pictures) the agent sent, by outgoing-store id: a download card each. */
   | { kind: "sentFiles"; files: SentFile[] };
 export interface SentFile { id: string; name: string; size: number }
-export interface InboundFile { name: string; size?: string; path?: string }
+interface InboundFile { name: string; size?: string; path?: string }
 
 /** Thumbnails shown per message; the rest are counted as "+N more". */
-export const MAX_IMAGES = 20;
+const MAX_IMAGES = 20;
 const MARKER = /\[Sent (an image|a sticker|\d+ images|\d+ stickers|a document|\d+ documents|a file|\d+ files)([^\]]*)\]/g;
 const count = (noun: string) => (/^\d+/.test(noun) ? Number.parseInt(noun, 10) : 1);
 const fileName = (path: string) => path.replace(/^.*\//, "");
@@ -93,7 +93,7 @@ export function splitAttachments(content: string): MessagePart[] {
  * as usual. (Every MEDIA: tag of a message is rewritten, so the model cannot
  * write a token of its own.)
  */
-export const SENT_TOKEN = /MEDIA:web:(?:([a-f0-9]{32})|gone|file:([a-f0-9]{32}):(\d{1,12}):([A-Za-z0-9._-]{1,120}))(?![A-Za-z0-9_-])/g;
+const SENT_TOKEN = /MEDIA:web:(?:([a-f0-9]{32})|gone|file:([a-f0-9]{32}):(\d{1,12}):([A-Za-z0-9._-]{1,120}))(?![A-Za-z0-9_-])/g;
 export function splitMessage(content: string): MessagePart[] {
   const parts: MessagePart[] = [];
   let run: MessagePart & { kind: "sent" | "sentFiles" } | null = null;

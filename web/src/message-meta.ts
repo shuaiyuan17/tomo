@@ -53,7 +53,7 @@ export function messageDateTime(timestamp: number, locale?: string): string {
 }
 
 /** A message's time shows again once this long has passed since the message before it. */
-export const META_TIME_GAP_MS = 5 * 60_000;
+const META_TIME_GAP_MS = 5 * 60_000;
 export interface MetaStamp { timestamp: number; channel?: string }
 /**
  * What a message's meta line shows outright: its time after a pause (or a new day, or as the first

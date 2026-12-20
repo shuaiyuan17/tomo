@@ -7,8 +7,8 @@ export const RAIL_MIN = 280;
 export const RAIL_MAX = 720;
 /** The conversation never gets narrower than this because of the rail. */
 export const CHAT_MIN = 480;
-export const RAIL_KEY_STEP = 16;
-export const RAIL_KEY_STEP_LARGE = 64;
+const RAIL_KEY_STEP = 16;
+const RAIL_KEY_STEP_LARGE = 64;
 
 export interface RailBounds { min: number; max: number }
 

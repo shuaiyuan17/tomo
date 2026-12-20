@@ -29,7 +29,7 @@ const isBuiltIn = (skill: WebSkill) => !skill.plugin && skill.name.startsWith("t
 interface Group { key: string; kind: "own" | "builtIn" | "plugin"; plugin?: string; skills: WebSkill[] }
 
 /** Your own skills first, then the bundled ones, then each plugin's (by plugin name); by name within. */
-export function groupSkills(skills: WebSkill[]): Group[] {
+function groupSkills(skills: WebSkill[]): Group[] {
   const own: WebSkill[] = []; const builtIn: WebSkill[] = []; const plugins = new Map<string, WebSkill[]>();
   for (const skill of skills) {
     if (skill.plugin) plugins.set(skill.plugin, [...plugins.get(skill.plugin) ?? [], skill]);

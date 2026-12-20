@@ -19,7 +19,7 @@ import { splitThinking } from "./thinking.js";
  */
 export interface ReplyContext { verb: "replying" | "reacting"; excerpt: string | null; truncated: boolean }
 /** formatReplyContextMarker cuts excerpts at this many code points (then adds "…"). */
-export const REPLY_EXCERPT_LIMIT = 60;
+const REPLY_EXCERPT_LIMIT = 60;
 
 const PREFIX = /^((?:\[[^\]]*\]\s*)*?)\[(replying|reacting) to(?:: "(.*?)"| an earlier message)\]\s*/s;
 const FULLWIDTH: Record<string, string> = { "［": "[", "］": "]", "＜": "<", "＞": ">" };

@@ -20,7 +20,7 @@ export function uploadLimits(capabilities: WebBootstrap["capabilities"]): Upload
 }
 const TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/heif"]);
 
-export type AttachmentStatus = "uploading" | "done" | "failed";
+type AttachmentStatus = "uploading" | "done" | "failed";
 export interface Attachment {
   key: string;
   file: File;
@@ -41,7 +41,7 @@ export interface Attachment {
 }
 
 /** Whether a picked/dropped/pasted file may be attached (by its declared type; the server checks the bytes). */
-export function isAttachableImage(file: { type: string; name: string }): boolean {
+function isAttachableImage(file: { type: string; name: string }): boolean {
   if (TYPES.has(file.type.toLowerCase())) return true;
   // Some browsers leave HEIC untyped.
   return !file.type && /\.(heic|heif)$/i.test(file.name);

@@ -10,7 +10,7 @@ import { serverBuild } from "./chunk.js";
 const RELOADED_KEY = "tomo-chunk-reload";
 const DRAFT_KEY = "tomo-draft-handoff";
 /** At most one such reload in this time per tab: a chunk that stays broken must not reload the page for ever. */
-export const RELOAD_EVERY_MS = 10 * 60_000;
+const RELOAD_EVERY_MS = 10 * 60_000;
 const POLL_MS = 500;
 
 /** The chat composer: whether a reload now would lose something of it, and its draft. */

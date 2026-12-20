@@ -30,17 +30,19 @@ export const WALK_MAX_DURATION = 3.5;
 /** A short walk takes at least this long (it would look like a twitch). */
 export const WALK_MIN_DURATION = 0.45;
 /** A hop takes this long, longer the further it goes (up to NAV_MAX_HOP). */
-export const HOP_MIN_DURATION = 0.35, HOP_MAX_DURATION = 0.5;
+const HOP_MIN_DURATION = 0.35;
+export const HOP_MAX_DURATION = 0.5;
 /** Metres walked while turning to face a new stretch of the path. */
-export const TURN_DISTANCE = 0.2;
+const TURN_DISTANCE = 0.2;
 /** Seconds before arriving (on foot) spent turning to the spot's facing; also how long a turn on the spot takes. */
 export const ARRIVE_TURN = 0.3;
 /** Seconds to shrink away, and again to grow back, in a blink. */
 export const BLINK_TIME = 0.3;
 /** A little bounce per step while walking: one every STEP_LENGTH metres, STEP_HEIGHT high. */
-export const STEP_LENGTH = 0.32, STEP_HEIGHT = 0.07;
+const STEP_LENGTH = 0.32;
+export const STEP_HEIGHT = 0.07;
 /** Seconds over which a move started mid-move eases out the bounce it had. */
-export const CARRY_BOB = 0.15;
+const CARRY_BOB = 0.15;
 /** Seconds of easing in, and out, at the ends of a walk. */
 const RAMP = 0.2;
 /** Closer than this is the same place. */
@@ -83,7 +85,7 @@ export interface WalkPlan {
   /** How faded, and how far up a step, it was when this move started (a new target mid-move): eased back to 1 and 0. */
   carry?: Carry;
 }
-export interface Carry { fade?: number; bob?: number }
+interface Carry { fade?: number; bob?: number }
 
 export interface RouteOptions {
   speed?: number;
@@ -107,7 +109,7 @@ export interface WalkPose {
   fade: number;
 }
 
-export const angleLerp = (a: number, b: number, t: number): number => { const d = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI; return a + d * t; };
+const angleLerp = (a: number, b: number, t: number): number => { const d = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI; return a + d * t; };
 export const smooth = (t: number): number => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const flat = (a: Vec3, b: Vec3): number => Math.hypot(b[0] - a[0], b[2] - a[2]);
@@ -162,11 +164,11 @@ function walked(u: number, ramp: number): number {
 }
 
 /** Nothing to do: already there, facing the right way. */
-export function planStill(at: Vec3, yaw: number): WalkPlan {
+function planStill(at: Vec3, yaw: number): WalkPlan {
   return { kind: "still", duration: 0, from: at, to: at, fromYaw: yaw, toYaw: yaw, phases: [], hopsOn: false };
 }
 /** Turn on the spot. */
-export function planTurn(at: Vec3, fromYaw: number, toYaw: number): WalkPlan {
+function planTurn(at: Vec3, fromYaw: number, toYaw: number): WalkPlan {
   return { kind: "turn", duration: ARRIVE_TURN, from: at, to: at, fromYaw, toYaw, phases: [], hopsOn: false };
 }
 /** Shrink away at `from`, grow back at `to`. */

@@ -19,7 +19,7 @@ export function voiceLocaleLabel(locale: string, uiLanguage: string): string {
 }
 
 /** How soon a card whose speech helper is still being built asks again. */
-export const VOICE_PREPARING_RETRY_MS = 5_000;
+const VOICE_PREPARING_RETRY_MS = 5_000;
 
 /**
  * The voice message language (config `voice.language`), in the Study's Config

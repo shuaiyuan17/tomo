@@ -24,7 +24,7 @@ import type { Vec3 } from "./evaluate.js";
  */
 
 export interface Box { min: Vec3; max: Vec3 }
-export type NodeType = "shape" | "group" | "picture" | "sign" | "window";
+type NodeType = "shape" | "group" | "picture" | "sign" | "window";
 export interface LayoutNode {
   /** Stable path through the scene ("o3/p1"), for phases and diffing. */
   key: string;
@@ -51,14 +51,14 @@ export interface LayoutNode {
   box: Box;
 }
 
-export const DEFAULT_COLOR = "#bfb3a0";
-export const DEFAULT_SIGN_COLOR = "#2a2622";
-export const DEFAULT_SIGN_BACKGROUND = "#f4efe6";
-export const DEFAULT_WINDOW_FRAME = "#f1ead9";
+const DEFAULT_COLOR = "#bfb3a0";
+const DEFAULT_SIGN_COLOR = "#2a2622";
+const DEFAULT_SIGN_BACKGROUND = "#f4efe6";
+const DEFAULT_WINDOW_FRAME = "#f1ead9";
 /** Nodes built at most, whatever the scene says (the server's own limit is MAX_OBJECTS). */
-export const NODE_BUDGET = 2_000;
+const NODE_BUDGET = 2_000;
 /** Nesting followed at most, kinds included (the server checks MAX_DEPTH). */
-export const MAX_NESTING = 8;
+const MAX_NESTING = 8;
 
 const ONE: Vec3 = [1, 1, 1], ZERO: Vec3 = [0, 0, 0];
 const EMPTY_BOX: Box = { min: [0, 0, 0], max: [0, 0, 0] };
@@ -93,7 +93,7 @@ function union(boxes: Box[]): Box {
  * top centre of a shape, picture, sign or window (its own height), or the
  * centre of the top of a group's or kind instance's bounding box.
  */
-export function topCentre(node: LayoutNode): Vec3 {
+function topCentre(node: LayoutNode): Vec3 {
   if (node.type !== "group") return [0, node.size[1] * node.scale, 0];
   if (!node.children.length) return [0, 0, 0];
   return [(node.box.min[0] + node.box.max[0]) / 2, node.box.max[1], (node.box.min[2] + node.box.max[2]) / 2];

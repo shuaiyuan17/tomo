@@ -16,4 +16,3 @@ export const resources = {
 } satisfies { en: typeof en } & Record<Exclude<Locale, "en">, Translation<typeof en>>;
 
 export type WebResources = typeof en;
-export const NAMESPACES = Object.keys(en) as (keyof WebResources)[];

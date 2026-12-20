@@ -107,12 +107,12 @@ export function samePolicy(a: GroupPolicyEntry, b: GroupPolicyEntry): boolean {
 
 /** One problem at one row (and at one directory or server in it). */
 export interface Note { row: Row; item?: string; kind: NoteText; other?: string; fix?: Fix }
-export type NoteText =
+type NoteText =
   | "localhostMemory" | "memoryLocalhost" | "localhostCommands" | "commandsLocalhost" | "localhostBlocked" | "blockedLocalhost"
   | "folderBlocked" | "blockedFolder" | "pathForm" | "pathMissing" | "pathHome" | "pathTomo" | "pathClosed" | "pathRunsLater" | "pathReadOnly"
   | "denyLink" | "denyMemory" | "denyLoaded" | "serverName" | "serverBuiltIn" | "mix"
   | "budgetAmount" | "modelUnknown" | "toolName" | "sharedForm" | "sharedClosed" | "folderNoWrite" | "noWriteFolder" | "localhostShared" | "sharedLocalhost";
-export interface Fix { kind: "turnOff" | "turnOn" | "notLoaded" | "unblock" | "remove" | "readOnly" | "allMemory"; apply: (entry: GroupPolicyEntry) => GroupPolicyEntry }
+interface Fix { kind: "turnOff" | "turnOn" | "notLoaded" | "unblock" | "remove" | "readOnly" | "allMemory"; apply: (entry: GroupPolicyEntry) => GroupPolicyEntry }
 
 const PATH_TEXT: Record<string, NoteText> = {
   path_form: "pathForm", path_unresolved: "pathMissing", path_home: "pathHome", path_tomo: "pathTomo", path_closed: "pathClosed",

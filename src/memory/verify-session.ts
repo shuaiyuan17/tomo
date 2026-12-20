@@ -8,6 +8,7 @@ import { resolveModelName } from "../models.js";
 import { sdkCallUsage, type ForceSummaryUsage } from "../lcm/force-summarizer.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
+import { errorMessage } from "../error-text.js";
 
 /**
  * One session of the nightly memory check (memory/verify.ts), the way
@@ -175,7 +176,7 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
       if (signal.aborted) throw new VerifySessionError("stopped", { cause: err });
       if (timedOut) throw new VerifySessionError("timeout", { cause: err });
       if (err instanceof VerifySessionError) throw err;
-      const kind = classify(err instanceof Error ? err.message : String(err));
+      const kind = classify(errorMessage(err));
       if (kind === "unavailable") throw new VerifyUnavailableError({ cause: err });
       throw new VerifySessionError(kind ?? "error", { cause: err });
     } finally {

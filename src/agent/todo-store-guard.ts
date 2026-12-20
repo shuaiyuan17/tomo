@@ -4,7 +4,7 @@ import { ALLOW, deny, type ToolCall, type ToolGate } from "../runtime/tool-gate.
 import { asPreToolUseHook } from "./claude-tool-call.js";
 import { pathCandidates } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
-import { storeCommandSegments, commandWordIndex, expandTilde, landsIn, redirectTargets } from "./bash-write-targets.js";
+import { storeCommandSegments, commandWordIndex, expandTilde, writerAt, landsIn, redirectTargets } from "./bash-write-targets.js";
 
 /**
  * The todo store has a guard of its own on every session, the owner's DM
@@ -70,20 +70,13 @@ function bashWritesInto(command: string, ctx: { cwd: string; todosDir: string })
     const redirects = redirectTargets(segment);
     if (redirects.some((t) => landsIn(t, [ctx.todosDir], cwd, false))) return true;
     const at = commandWordIndex(tokens);
-    const verb = at === -1 ? null : writerAt(tokens, at);
+    const verb = at === -1 ? null : writerAt(tokens, at, WRITE_VERBS);
     if (!verb) continue;
     const args = tokens.slice(at + 1);
     const paths = destinationsOf(verb, args) ?? args.flatMap((word) => pathCandidates(word));
     if (paths.some((p) => landsIn(p, [ctx.todosDir], cwd, DESTRUCTIVE.has(verb)))) return true;
   }
   return false;
-}
-
-/** The writer this command is, or null. `sed`/`perl` only with `-i`. */
-function writerAt(tokens: string[], at: number): string | null {
-  const word = tokens[at].split("/").pop() ?? "";
-  if (word === "sed" || word === "perl") return tokens.slice(at + 1).some((t) => /^-[a-zA-Z]*i/.test(t)) ? `${word} -i` : null;
-  return WRITE_VERBS.has(word) ? word : null;
 }
 
 /**

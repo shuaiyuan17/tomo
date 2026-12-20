@@ -1,10 +1,10 @@
-import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { withConfigLockSync } from "../config-file.js";
 import { backupConfigFile } from "../agent/model-switch.js";
 import { CONFIG_PATH, voiceLanguageSchema } from "../config.js";
-import { writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
+import { readConfigJson, writeConfigJson } from "../settings/config-json.js";
 import type { WebVoiceSettings } from "../web/protocol.js";
 
 /**
@@ -34,22 +34,6 @@ export interface VoiceSettingsDeps {
   /** Copy config.json aside before it is rewritten (default: the config backup /model uses too). */
   backup?: () => void;
   waitMs?: number;
-}
-
-/**
- * config.json as it is on disk; {} only when nothing is there at all. A
- * symlink whose target is gone (a volume not mounted) throws rather than
- * reading as empty, so the write does not replace it with a near-empty file.
- */
-function readConfig(path: string): Record<string, unknown> {
-  try { lstatSync(path); } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw err;
-  }
-  const parsed = JSON.parse(readFileSync(path, "utf-8")) as unknown;
-  // Not an object (an array, a number): voice.language could not be kept in it.
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("config.json is not a JSON object");
-  return parsed as Record<string, unknown>;
 }
 
 const PREPARING = Symbol("preparing");
@@ -87,13 +71,11 @@ export function createVoiceSettings(deps: VoiceSettingsDeps): VoiceSettingsAcces
         mkdirSync(dirname(configPath), { recursive: true });
         // Shared config lock, re-read inside it: other keys are kept as they are on disk.
         withConfigLockSync(configPath, () => {
-          const cfg = readConfig(configPath);
+          const cfg = readConfigJson(configPath);
           const voice = cfg.voice && typeof cfg.voice === "object" && !Array.isArray(cfg.voice) ? cfg.voice as Record<string, unknown> : {};
           cfg.voice = { ...voice, language: match };
           backup();
-          // Through a config.json symlink to the file it names: the atomic
-          // rename would otherwise put a plain file where the link was.
-          writeJsonAtomicSync(lstatSync(configPath, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync(configPath) : configPath, cfg, { mode: 0o600 });
+          writeConfigJson(configPath, cfg);
         });
       } catch (err) {
         log.error({ err }, "Failed to save voice.language");

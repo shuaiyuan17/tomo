@@ -8,6 +8,7 @@ import { log } from "../logger.js";
 import { claimFreeName, sanitize } from "./attachment-write.js";
 import { MAX_DOCUMENT_BYTES } from "./documentStore.js";
 import { buildFilePath, type FileSaveMeta } from "./fileStore.js";
+import { isEnoent } from "../fs-utils.js";
 
 /**
  * How much an inbound file may take on disk, and how a large one gets there
@@ -102,7 +103,7 @@ export async function assertRoom(dir: string, bytes: number, limits: SourceLimit
 async function storedInDay(dir: string, sessionKey: string | undefined): Promise<number> {
   let names: string[];
   try { names = await readdir(dir); } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    if (isEnoent(err)) return 0;
     throw err;
   }
   const prefix = `${sanitize(sessionKey, "session")}_`;

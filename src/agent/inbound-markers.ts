@@ -65,6 +65,7 @@ import {
   LEGACY_SYSTEM_PREFIX,
   TOMO_EVENT_OPEN_TAG,
 } from "../tomo-event.js";
+import { clip } from "../watch/protocol.js";
 
 /** Separates the channel name from the timestamp in an inbound stamp. */
 const STAMP_SEPARATOR = " · ";
@@ -307,14 +308,10 @@ export function detectFabricatedMarkers(text: string): FabricatedMarker[] {
     found.push({
       shape: hit.shape,
       line: i + 1,
-      text: clipMarker(line.trim()),
+      text: clip(line.trim(), MARKER_LOG_LIMIT),
     });
   }
   return found;
-}
-
-function clipMarker(line: string): string {
-  return line.length <= MARKER_LOG_LIMIT ? line : `${line.slice(0, MARKER_LOG_LIMIT)}…`;
 }
 
 /**

@@ -89,6 +89,7 @@ function absoluteHttp(value: string, base: string): string | undefined {
   } catch { return undefined; }
 }
 
-function dropEmpty<T extends object>(value: T): T {
+/** `value` without its undefined and empty-string fields. */
+export function dropEmpty<const T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== "")) as T;
 }

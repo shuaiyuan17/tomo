@@ -144,6 +144,7 @@ import { createClaimLock } from "../session.js";
 import type { RuntimeSendOptions, RuntimeSession, RuntimeSteerOptions, ShellCall } from "../session.js";
 import type { PumpItem, SessionEvents } from "./event-pump.js";
 import type { OpencodeHost, PromptFile, RawEvent } from "./host.js";
+import { errorMessage } from "../../error-text.js";
 
 /** What one block puts on the wire, or null when it ships nothing: `prepareReplyBlock` of agent/block-render.ts, with the session's settings applied. */
 export type PrepareBlock = (block: ResponseBlock) => { text: string; outgoing: string } | null;
@@ -733,7 +734,7 @@ export class OpencodeSession implements RuntimeSession {
       if (this.current !== turn) return true;
       log.warn({ err, session: this.deps.key }, "OpenCode did not take the prompt after a forced compaction; the turn fails and the session closes");
       this.promptOut = undefined;
-      this.interrupt(new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", ["the OpenCode host did not take the prompt after a forced compaction", err instanceof Error ? err.message : String(err)], turn.steps));
+      this.interrupt(new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", ["the OpenCode host did not take the prompt after a forced compaction", errorMessage(err)], turn.steps));
       return true;
     }
     if (this.current === turn && turn.stopRequested) void this.fireInterrupt();
@@ -762,7 +763,7 @@ export class OpencodeSession implements RuntimeSession {
   private promptNotTaken(err: unknown): void {
     log.warn({ err, session: this.deps.key }, "OpenCode did not take the prompt; the turn fails and the session closes");
     this.promptOut = undefined;
-    this.interrupt(new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", ["the OpenCode host did not take the prompt", err instanceof Error ? err.message : String(err)], 0));
+    this.interrupt(new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", ["the OpenCode host did not take the prompt", errorMessage(err)], 0));
   }
 
   /**

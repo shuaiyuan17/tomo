@@ -24,6 +24,8 @@ import {
 import { convertHeicImage, heicHasAlpha, looksLikeHeic, SIPS_TIMEOUT_MS, type HeicTargetFormat } from "./heic.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
 import { DEFAULT_CHAT_DB_PATH } from "./imsg-rpc.js";
+import { truncate } from "../truncate.js";
+import { sleep } from "../sleep.js";
 
 /**
  * Total wall-clock a single inbound message may spend converting HEIC
@@ -337,7 +339,7 @@ export class ImsgAttachmentIntake {
         isMentioned: original.isMentioned,
         chatTitle: original.chatTitle,
       },
-      excerpt: trimmed.length > 80 ? `${trimmed.slice(0, 79)}…` : trimmed,
+      excerpt: truncate(trimmed, 80),
       timer: null,
       deadlineTimer: null,
     };
@@ -1139,7 +1141,7 @@ export class ImsgAttachmentIntake {
     };
     if (await complete()) return true;
     while (Date.now() < deadline && !this.deps.isStopping()) {
-      await new Promise((resolve) => setTimeout(resolve, AUDIO_ARRIVAL_POLL_MS));
+      await sleep(AUDIO_ARRIVAL_POLL_MS);
       if (await complete()) {
         log.info({ path: filePath, reportedMissing }, "Audio attachment landed after its message; reading it now");
         return true;

@@ -1,3 +1,5 @@
+import { truncate } from "./truncate.js";
+
 /**
  * Turn a channel's startup failure into one sentence a person can act on.
  *
@@ -173,7 +175,7 @@ function firstLine(err: unknown): string {
   // A Telegram request URL carries the bot token: never show it.
   const line = (text.split("\n").find((l) => l.trim())?.trim() ?? "").replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot<token>").replace(/\d{5,}:[A-Za-z0-9_-]{20,}/g, "<token>");
   if (!line) return "It failed to start (no details; see ~/.tomo/logs/tomo.log).";
-  return line.length > 240 ? `${line.slice(0, 239)}…` : line;
+  return truncate(line, 240);
 }
 
 /** Why the whole daemon could not start (or stopped): for the report `tomo status` shows. */

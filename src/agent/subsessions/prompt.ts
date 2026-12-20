@@ -4,7 +4,7 @@ import { isGroupSessionKey } from "../../sessions/keys.js";
 import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { SHELF_DIR } from "../../shelf/files.js";
 import type { OwnerTurnMessage } from "../audience.js";
-import { truncate } from "./record-helpers.js";
+import { truncate } from "../../truncate.js";
 import type { ManagedRepoState, SubsessionConversationEntry, SubsessionRecord } from "./types.js";
 
 /** Where the owner's Shelf is (src/shelf/files.ts): the configured workspace's shelf/. */

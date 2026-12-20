@@ -36,13 +36,14 @@ import { dirname } from "node:path";
 import { log } from "../../logger.js";
 import { acpAgentKind, type AcpAgentConfig } from "../../config.js";
 import { antigravityEnv, antigravityHome, fenceProbe, gitDirsFor, prepareAntigravityHome, type AntigravityHome, type ReportedCall } from "./antigravity.js";
-import { truncate } from "../subsessions/record-helpers.js";
+import { truncate } from "../../truncate.js";
 import { formatReopenEvent } from "../subsessions/prompt.js";
 import { ACP_TRAITS, type BackendRecord, type BackendTurn, type TaskBackend } from "../subsessions/backend.js";
 import type { TaskTurnOutcome } from "../subsessions/service-types.js";
 import type { AcpTaskState, SubsessionRecord } from "../subsessions/types.js";
 import { AcpClosedError, AcpConnection, AcpRpcError, type AcpAgentInfo, type AcpConfigOption, type AcpHandlers, type AcpPermissionOutcome, type AcpPermissionRequest, type AcpSessionUpdate, type AcpSpawnSpec } from "./client.js";
 import type { OpenTaskBridge } from "./task-bridge-server.js";
+import { errorMessage } from "../../error-text.js";
 
 /** How long a stop waits after SIGTERM before SIGKILL. */
 const KILL_GRACE_MS = 3000;
@@ -765,5 +766,5 @@ function describe(err: unknown, stderr?: string, kind?: ReturnType<typeof acpAge
     const tail = stderr?.trim().split("\n").at(-1);
     return `${err.message}${tail ? ` (${tail})` : ""}`;
   }
-  return err instanceof Error ? err.message : String(err);
+  return errorMessage(err);
 }

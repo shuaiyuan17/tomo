@@ -35,7 +35,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, type Stats } from "node:fs";
 import { join } from "node:path";
-import { writeJsonAtomicSync } from "../../fs-utils.js";
+import { writeJsonAtomicSync, isEnoent } from "../../fs-utils.js";
 import type { BlockLevel } from "../../lcm/blocks.js";
 
 /**
@@ -182,7 +182,6 @@ function contextFilePath(dir: string, key: string, sessionID: string): string {
 }
 
 const stampOf = (stats: Stats): string => `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
-const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
 
 /**
  * The record in `path`: empty when the open finds no file, `cached` when the
@@ -193,7 +192,7 @@ function readContextFile(path: string, key: string, sessionID: string, cached?: 
   try {
     fd = openSync(path, "r");
   } catch (err) {
-    if (isMissing(err)) return { state: EMPTY_CONTEXT };
+    if (isEnoent(err)) return { state: EMPTY_CONTEXT };
     throw recordError(path, `cannot be read${codeOf(err)}`, err, true);
   }
   let text: string;

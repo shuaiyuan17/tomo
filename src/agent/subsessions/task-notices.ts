@@ -11,7 +11,8 @@ import { formatTomoEvent } from "../../tomo-event.js";
 import { type SubsessionStore } from "./store.js";
 import { formatNoticeNote, messageNoteNameOf, noticeNoteName, type NoticeCause } from "./notes.js";
 import { type SubsessionRecord } from "./types.js";
-import { isOwnerInput, truncate } from "./record-helpers.js";
+import { isOwnerInput } from "./record-helpers.js";
+import { truncate } from "../../truncate.js";
 import type { ServiceHost } from "./service-host.js";
 
 /** How much of each unanswered message a failure notice quotes. */

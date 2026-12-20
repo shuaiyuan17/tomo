@@ -14,10 +14,10 @@ import {
 } from "./config/owner-setup.js";
 import { errorMessage } from "../error-text.js";
 import { parseAnthropicAuthConfig } from "../auth.js";
-import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { LAUNCH_AGENT_PATH } from "./service.js";
 import type { TelegramSenders, TelegramTokenCheck } from "./setup-probes.js";
+import { isExecutableFile } from "../fs-utils.js";
 
 export type InitChannel = "telegram" | "imessage";
 
@@ -298,15 +298,6 @@ export function ownerSummary(owner: OwnerConfig): string {
     ...(owner.telegram.length ? [`Telegram: ${owner.telegram.join(", ")}`] : []),
     ...(owner.imessage.length ? [`iMessage: ${owner.imessage.join(", ")}`] : []),
   ].join("\n");
-}
-
-function isExecutableFile(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
 }
 
 /**

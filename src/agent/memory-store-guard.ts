@@ -6,7 +6,7 @@ import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
 import { ALLOW, deny } from "../runtime/tool-gate.js";
 import { asPreToolUseHook } from "./claude-tool-call.js";
 import { abs, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
-import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, redirectTargets } from "./bash-write-targets.js";
+import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, writerAt, redirectTargets } from "./bash-write-targets.js";
 
 /**
  * Why memory has a write guard of its own: the memory tools (src/mcp/
@@ -160,7 +160,7 @@ function bashMemoryWrite(command: string, ctx: Ctx): string | null {
     // Words as the shell splits them (a quoted path keeps its spaces), without redirections.
     const words = argumentWords(segment);
     const at = commandWordIndex(words);
-    const verb = at === -1 ? null : writerAt(words, at);
+    const verb = at === -1 ? null : writerAt(words, at, FILE_WRITERS);
     if (!verb) continue;
     const args = words.slice(at + 1);
     const operands = args.flatMap((word) => pathCandidates(word)).filter((w) => !w.startsWith("-"));
@@ -209,12 +209,6 @@ function intoMemoryFolder(dest: string, ctx: Ctx): string | undefined {
   const rel = underMemory(dest, ctx);
   if (rel === undefined || inIncoming(rel, dest, ctx.cwd)) return undefined;
   return dest;
-}
-
-function writerAt(tokens: string[], at: number): string | null {
-  const word = tokens[at].split("/").pop() ?? "";
-  if (word === "sed" || word === "perl") return tokens.slice(at + 1).some((t) => /^-[a-zA-Z]*i/.test(t)) ? `${word} -i` : null;
-  return FILE_WRITERS.has(word) ? word : null;
 }
 
 /**

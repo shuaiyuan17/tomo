@@ -45,7 +45,7 @@ import type { InboundItem } from "./agent/inbound-batcher.js";
 import type { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import type { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
 import type { DeferredGroupTurns } from "./agent/deferred-group-turns.js";
-import type { DurableInbox } from "./agent/durable-inbox.js";
+import type { DurableInbox, InboxRecord } from "./agent/durable-inbox.js";
 import type { ChatCommandHandler } from "./agent/commands.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
@@ -989,22 +989,29 @@ export class Agent {
     if (opencodeWarming) await opencodeWarming;
     // A channel broken by a setup mistake is reported and left out; the rest run (agent/channel-starter.ts).
     const configured = this.channels.map((ch) => ch.name);
-    this.channels = await startChannels(this.channels, { onHealth: (name, health) => this.channelHealthListener?.(name, health) });
+    const whenUp = new Map<string, () => void>();
+    this.channels = await startChannels(this.channels, {
+      onHealth: (name, health) => {
+        this.channelHealthListener?.(name, health);
+        if (health.state === "up") whenUp.get(name)?.();
+      },
+    });
     const down = new Set(configured.filter((name) => !this.channels.some((ch) => ch.name === name)));
+    const retrying = new Set(this.channels.filter((ch) => ch.reachable?.() === false).map((ch) => ch.name));
     // A file moved aside before now (this start, or a run that went away before telling the owner).
     this.pendingNotesNotice.start();
     this.tellDatabaseDamaged();
     // A message whose channel did not come up stays in the inbox for the
-    // next start: answering it now could not be delivered. Interrupted ones
+    // next start, and one whose channel is still retrying waits for it to
+    // come up: answering either now could not be delivered. Interrupted ones
     // need no channel; they become notes.
-    const replayNow = recovered.filter((rec) => !(rec.status === "received" && down.has(rec.channel)));
+    const waits = (rec: InboxRecord) => rec.status === "received" && (down.has(rec.channel) || retrying.has(rec.channel));
     // Ahead of the inbox: a group message replayed there that never waited goes behind them.
     this.deferredTurns.load();
-    try {
-      this.inboxReplay.replayInbox(replayNow);
-    } catch (err) {
-      // Replay is recovery, never a startup prerequisite.
-      log.error({ err }, "Durable inbox replay failed");
+    this.replayInbox(recovered.filter((rec) => !waits(rec)));
+    for (const name of retrying) {
+      const held = recovered.filter((rec) => rec.status === "received" && rec.channel === name);
+      if (held.length > 0) whenUp.set(name, () => { whenUp.delete(name); if (!this.stopping) this.replayInbox(held); });
     }
     this.deferredTurns.poll();
     try {
@@ -1046,6 +1053,15 @@ export class Agent {
         ? this.handleRestartForSession(prompt, sessionKey)
         : this.handleContinuity(prompt);
       delivery.catch((err) => log.error({ err }, "Failed to send restart reason"));
+    }
+  }
+
+  /** Replay is recovery, never a startup prerequisite. */
+  private replayInbox(records: InboxRecord[]): void {
+    try {
+      this.inboxReplay.replayInbox(records);
+    } catch (err) {
+      log.error({ err }, "Durable inbox replay failed");
     }
   }
 

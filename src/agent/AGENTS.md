@@ -51,7 +51,7 @@ Rules that cross files; module headers hold the detail. Sub-sessions: `subsessio
 ## Durable inbox (`durable-inbox.ts`)
 
 - Committed AFTER admission (allowlist, `/pause`, a pasted OAuth callback, the group secret never reach disk) and BEFORE custody returns. A refused message returns custody too, so the iMessage cursor moves (logged once per chat per hour).
-- At start `received` rows re-dispatch through the live path; `started` ones are only noted (the turn may have acted). Past `inboxReplayMaxAgeMinutes` or channel gone: recorded as not processed. A row replayed twice that is still `received` (its turn took Tomo down, most likely) is recorded as not processed and the owner told; replays are counted before the dispatch. Shutdown and crash handler leave rows for the next start.
+- At start `received` rows re-dispatch through the live path; `started` ones are only noted (the turn may have acted). Past `inboxReplayMaxAgeMinutes` or channel gone: recorded as not processed. A channel still retrying (`reachable()` false): replayed once it is up. A row replayed twice that is still `received` (its turn took Tomo down, most likely) is recorded as not processed and the owner told; replays are counted before the dispatch. Shutdown and crash handler leave rows for the next start.
 - A row is `started` only once the runtime has the prompt; a throw before that leaves it for replay. Its transcript entry is marked on the row (`markRecorded`), so a replay never writes it twice.
 - Web requests never replay from here (live HTTP outlet; the web channel journals before its 202). Attachments are kept as `savedPath`, never bytes. Tests use `inbox: false` unless they opt in.
 

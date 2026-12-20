@@ -5,12 +5,7 @@ import { basename, dirname } from "node:path";
 import { inheritedEnv } from "../child-env.js";
 import { btrfsSource, parseMeminfo, parsePageSize, parsePs, parseProcStat, parsePsi, parseStat, parseSysctl, parseVmStat, type CpuTimes, type MemorySample, type Pressure, type ProcessSample, type SwapSample } from "./parse.js";
 
-/**
- * Where the machine's figures come from. Load, uptime and (macOS) CPU are a
- * system call in this process; the rest is a small system tool on macOS (`ps`,
- * `vm_stat`, `sysctl`: a few ms each) and a read of /proc on Linux.
- * Everything asynchronous resolves to null when it cannot be had in time.
- */
+/** A system call or a small tool on macOS, /proc on Linux; async readings resolve null when late. */
 export interface MachineSource {
   platform: "macos" | "linux" | "other";
   /** Time every core has spent working and idle since boot, added up. */
@@ -42,12 +37,7 @@ function run(file: string, args: string[]): Promise<string | null> {
 
 const read = (path: string) => readFile(path, "utf8").catch(() => null);
 
-/**
- * `work`, or null after READ_TIMEOUT_MS. A file system call cannot be
- * cancelled, and a tool stuck in the kernel outlives even SIGKILL, so a call
- * under a key that has not come back yet is joined, not repeated: at once
- * null when its time is already up. A dead disk holds one thread, not all.
- */
+/** A stuck syscall cannot be cancelled, so a pending call under a key is joined, not repeated: a dead disk holds one thread. */
 export class Deadline {
   private readonly pending = new Map<string, Promise<unknown>>();
   constructor(private readonly ms = READ_TIMEOUT_MS) {}

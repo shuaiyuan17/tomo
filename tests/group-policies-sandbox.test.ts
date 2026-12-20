@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -43,7 +43,7 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { attachmentBarredFor, privateMemoryGate, SHELL_OFF_DENIAL } = await import("../src/agent/private-memory-guard.js");
+const { attachmentBarredFor, attachmentRefusalReason, privateMemoryGate, SHELL_OFF_DENIAL } = await import("../src/agent/private-memory-guard.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
@@ -212,6 +212,93 @@ describe("files.deny", () => {
     expect(denied).toContain("done");
     expect(denied).not.toContain("SECRET");
   }, 20_000);
+});
+
+// An attachment is a read: what the group's file tools may read it may ship,
+// on its own session and summoned into the owner's alike. Private memory,
+// Tomo's state and credentials stay closed to an unsandboxed group; a
+// sandboxed one also keeps the Shelf closed.
+describe("attachments follow the preset's reach", () => {
+  const SHELF_CLIP = join(fx.ws, "shelf", "clip.mp4");
+  const SECRET = join(fx.ws, "secrets", "token.txt");
+  const DATA = join(fx.tomoHome, "data", "usage.ndjson");
+  beforeEach(() => { put(SHELF_CLIP, "MP4\n"); put(SECRET); put(DATA); });
+  const UNSANDBOXED: GroupPolicyEntry = { preset: "unsandboxed" };
+  const SANDBOXED: GroupPolicyEntry = { preset: "sandboxed" };
+  /** On the group's own session, and summoned into the owner's session with the group steering. */
+  const barred = (entry: GroupPolicyEntry, path: string) => {
+    const access = accessOf(entry);
+    const own = attachmentBarredFor(path, "group-session", GROUP, () => undefined, () => access);
+    const summoned = attachmentBarredFor(path, "summoned-turn", "dm:owner", () => GROUP, () => access);
+    expect(summoned, `summoned and own differ for ${path}`).toBe(own);
+    return own;
+  };
+
+  it("an unsandboxed group ships a Shelf file, as its file tools read it", () => {
+    expect(may(UNSANDBOXED, "Read", SHELF_CLIP)).toBe(true);
+    expect(barred(UNSANDBOXED, SHELF_CLIP)).toBe(false);
+    expect(barred(UNSANDBOXED, join(PROJECT, "plan.txt"))).toBe(false);
+  });
+
+  it("an unsandboxed group still may not ship private memory or Tomo's state", () => {
+    expect(barred(UNSANDBOXED, PRIVATE)).toBe(true);
+    expect(barred(UNSANDBOXED, DATA)).toBe(true);
+  });
+
+  it("an unsandboxed group may not ship a credential its file tools read", () => {
+    const signIns = [join(fx.home, ".ssh", "id"), put(join(fx.home, ".aws", "credentials")), put(join(fx.home, ".config", "gh", "hosts.yml")), put(join(fx.home, ".netrc"))];
+    for (const path of [SECRET, ...signIns]) {
+      expect(may(UNSANDBOXED, "Read", path), path).toBe(true);
+      expect(barred(UNSANDBOXED, path), path).toBe(true);
+    }
+  });
+
+  it("an unsandboxed group may not ship Tomo's config, logs or other files outside the workspace", () => {
+    const paths = [join(fx.tomoHome, "config.json"), put(join(fx.tomoHome, "logs", "tomo.log")), put(join(fx.tomoHome, "credentials", "x.json"))];
+    for (const path of paths) expect(barred(UNSANDBOXED, path), path).toBe(true);
+  });
+
+  it("an unsandboxed group may not ship a hard link, which may be another name for a credential or private memory", () => {
+    const dir = join(fx.ws, "notes");
+    mkdirSync(dir, { recursive: true });
+    const toKey = join(dir, "id-copy");
+    const toPrivate = join(dir, "note-copy.md");
+    rmSync(toKey, { force: true });
+    rmSync(toPrivate, { force: true });
+    linkSync(join(fx.home, ".ssh", "id"), toKey);
+    linkSync(PRIVATE, toPrivate);
+    try {
+      expect(barred(UNSANDBOXED, toKey)).toBe(true);
+      expect(barred(UNSANDBOXED, toPrivate)).toBe(true);
+      expect(attachmentRefusalReason([toKey])).toContain("more than one hard link");
+      expect(attachmentRefusalReason([SECRET])).not.toContain("hard link");
+    } finally {
+      rmSync(toKey, { force: true });
+      rmSync(toPrivate, { force: true });
+    }
+  });
+
+  it("an unsandboxed group ships nothing while a sign-in directory cannot be listed", () => {
+    expect(barred(UNSANDBOXED, SHELF_CLIP)).toBe(false);
+    const claude = join(fx.home, ".claude");
+    mkdirSync(claude, { recursive: true });
+    chmodSync(claude, 0o300);
+    try {
+      expect(barred(UNSANDBOXED, SHELF_CLIP)).toBe(true);
+    } finally {
+      chmodSync(claude, 0o755);
+      rmSync(claude, { recursive: true, force: true });
+    }
+  });
+
+  it("a sandboxed or work group ships neither the Shelf nor secrets/", () => {
+    for (const entry of [SANDBOXED, WORK]) {
+      expect(barred(entry, SHELF_CLIP), entry.preset).toBe(true);
+      expect(barred(entry, SECRET), entry.preset).toBe(true);
+      expect(barred(entry, PRIVATE), entry.preset).toBe(true);
+    }
+    expect(barred(WORK, join(PROJECT, "plan.txt"))).toBe(false);
+  });
 });
 
 describe("sign-ins", () => {

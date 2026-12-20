@@ -235,6 +235,8 @@ function makeRig(settings: {
   /** Stand in for the host's runWithRetry — for responses that never had
    *  content blocks (LiveSessionManager's fabricated fallbacks). */
   runWithRetry?: TurnRunnerDeps["runWithRetry"];
+  /** A barred turn: the private-memory bar and the attachment check the host wires. */
+  attachmentBarred?: (path: string) => boolean;
 } = {}): Rig {
   const order: string[] = [];
   const channel = new OrderedChannel(order);
@@ -252,7 +254,8 @@ function makeRig(settings: {
     queueDeliveryFailureNote: (_key, note) => { errorNotes.push(note); },
     blockRetryDelayMs: 0,
     startTurnTyping: (): StopTyping => async () => {},
-    isPrivateMemoryBarred: () => false,
+    isPrivateMemoryBarred: () => settings.attachmentBarred !== undefined,
+    ...(settings.attachmentBarred ? { isAttachmentBarred: (_key: string, path: string) => settings.attachmentBarred!(path) } : {}),
     delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
   };
   const runner = new TurnRunner(deps);
@@ -1493,4 +1496,23 @@ describe("a block that fabricates an inbound marker is MARKED, not truncated", (
     expect(events.filter((e) => e.type === "fabricated-marker")).toHaveLength(1);
   });
 
+});
+
+describe("an attachment the turn's audience may not read", () => {
+  it("is dropped, the words still go, and the next turn is told why", async () => {
+    const r = rig({ attachmentBarred: (path) => path === "/shelf/clip.mp4" });
+    expect(await r.run([assistant([textBlock('here it is MEDIA:"/shelf/clip.mp4"')]), result()])).toBe(true);
+    expect(r.channel.sent.map((m) => m.text)).toEqual(["here it is"]);
+    expect(r.channel.sent.some((m) => m.photo)).toBe(false);
+    expect(r.errorNotes).toHaveLength(1);
+    expect(r.errorNotes[0]).toContain("/shelf/clip.mp4");
+    expect(r.errorNotes[0]).toContain("this turn's audience may not read");
+    expect(r.errorNotes[0]).toContain("not sent");
+  });
+
+  it("an allowed attachment leaves no note", async () => {
+    const r = rig({ attachmentBarred: () => false });
+    expect(await r.run([assistant([textBlock('here it is MEDIA:"/nonexistent/clip.mp4"')]), result()])).toBe(true);
+    expect(r.errorNotes).toEqual([]);
+  });
 });

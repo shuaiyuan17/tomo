@@ -13,7 +13,7 @@ import {
   isDmSessionKey,
 } from "../sessions/keys.js";
 import { anchorAttachmentPath, extractAttachments, isSilentReply } from "./text-utils.js";
-import { isPrivateAttachmentPath } from "./private-memory-guard.js";
+import { attachmentRefusalReason, isPrivateAttachmentPath } from "./private-memory-guard.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
 import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";
@@ -221,7 +221,7 @@ export class ProactiveSendService {
         log.warn({ sessionKey, callerSessionKey, count: privatePaths.length }, "Direct send refused: an attachment is one the calling turn may not read");
         return {
           ok: false,
-          error: `Not sent: ${privatePaths.length === 1 ? "an attachment names" : `${privatePaths.length} attachments name`} a file this turn's audience may not read (under \`memory/private/\`, or outside what this group may read). Nothing was delivered.`,
+          error: `Not sent: ${privatePaths.length === 1 ? "an attachment names" : `${privatePaths.length} attachments name`} a file this turn's audience may not read (${attachmentRefusalReason(privatePaths)}). Nothing was delivered.`,
         };
       }
     }

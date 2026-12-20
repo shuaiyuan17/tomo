@@ -8,13 +8,14 @@ import { loadedSettingsFiles } from "./setting-sources.js";
 import { barredSearch, callIsBarredSearch, callIsHomeWrite, callNamesAmbiguousPath, callReachesHarnessData, callReachesOtherGroupMemory, callReachesPrivateMemory, isHarnessDataAccess, isHomeWrite, isOtherGroupMemoryAccess, isPrivateMemoryAccess, otherGroupMemoryDirs, SEARCH_TOOLS, SEND_MESSAGE_TOOL, attachmentPathsIn, effectiveSearchRoot, isSendMessageCall, messageOf } from "./private-memory-access.js";
 import { GROUPS_MEMORY_SUBDIR, groupMemoryDir, isMemoryPathVisible, seesAllMemory } from "../workspace/memory-index.js";
 export { barredSearch, isHarnessDataAccess, isHomeWrite, isPrivateMemoryAccess, SEARCH_TOOLS, SEND_MESSAGE_TOOL };
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { leadsToThisMachine } from "./local-address.js";
 import { abs, foldPath, isAmbiguousPath, isInside, realResolve } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
-import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy } from "./group-fs-policy.js";
+import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, reachesTomoHome, type GroupPathPolicy } from "./group-fs-policy.js";
+import { SHELF_DIR } from "../shelf/files.js";
 import type { BarredGroupAccess, BarredGroupAccessFor, MemoryView } from "../permissions/group-policy.js";
 import { isMcpCall, mcpDenial, projectMcpServers } from "./mcp-access.js";
 import { groupTempDir } from "./group-temp.js";
@@ -502,8 +503,11 @@ function toolPathOf(toolInput: unknown): string {
 
 /**
  * True when this barred turn must drop `path` as an attachment (`MEDIA:` /
- * `STICKER:`). An attachment is a read, so the file tools' read policy applies
- * (an unsandboxed group: the private, other-group and permanent denies alone).
+ * `STICKER:`). An attachment is a read, so the file tools' read policy applies:
+ * an unsandboxed group ships what its file tools may read, the Shelf included,
+ * but never private memory, Tomo's state, other groups' memory, a credential
+ * ({@link credentialAttachmentPath}) or a file with several hard links
+ * ({@link hasSeveralNames}); any other group also keeps the Shelf closed.
  */
 export function attachmentBarredFor(
   path: string,
@@ -512,8 +516,10 @@ export function attachmentBarredFor(
   scopedCallerKey: () => string | undefined,
   accessOf: (groupKey: string) => BarredGroupAccess | undefined,
 ): boolean {
-  if (isAmbiguousPath(expandTilde(path), config.workspaceDir)) return true;
-  if (isPrivateAttachmentPath(path)) return true;
+  const expanded = expandTilde(path);
+  if (isAmbiguousPath(expanded, config.workspaceDir)) return true;
+  if (landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR })) return true;
+  if (harnessDataDirs().some((dir) => landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: dir, privateDir: dir }))) return true;
   // What a turn may not read it may not ship, sandboxed or not.
   const ownGroup = groupKeyFor(bar, sessionKey, scopedCallerKey);
   const ownGroupDir = ownGroup ? groupMemoryDir(ownGroup) : undefined;
@@ -521,8 +527,49 @@ export function attachmentBarredFor(
   if (isOtherGroupMemoryAccess("Read", { file_path: path }, groupCtx)) return true;
   const group = groupAccessFor(bar, sessionKey, accessOf, scopedCallerKey);
   if (group && memoryPathHidden(path, group.access.memory, ownGroupDir)) return true;
-  if (group?.access.files.everywhere) return false;
-  return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.access.files, undefined, group?.key, undefined, ownTempDirFor(bar, ownGroup))) !== null;
+  if (group?.access.files.everywhere) return hasSeveralNames(expanded) || credentialAttachmentPath(expanded);
+  if (isPrivateAttachmentPath(path)) return true;
+  return groupPathDenial("Read", { file_path: expanded }, config.workspaceDir, groupPolicy(group?.access.files, undefined, group?.key, undefined, ownTempDirFor(bar, ownGroup))) !== null;
+}
+
+/**
+ * For a group whose file tools reach every path: is `path` one it may still not
+ * attach? Its shell reads sign-ins, but a file in a group's chat is one message
+ * away from anyone in it. Every permanent deny but the Shelf (`secrets/`, the
+ * logs, the keychains, Tomo's config and web token), every sign-in directory,
+ * and Tomo's home outside the workspace. A sign-in directory that cannot be
+ * listed (a link out of it cannot be found) refuses every attachment.
+ */
+function credentialAttachmentPath(path: string): boolean {
+  if (reachesTomoHome(path, config.tomoHome, config.workspaceDir)) return true;
+  const policy = groupPolicy({ read: [], write: [], checked: true });
+  const shelf = join(config.workspaceDir, SHELF_DIR);
+  const open: GroupPathPolicy = { ...policy, readDirs: ["/"], readFiles: [], writeDirs: [], denyDirs: policy.denyDirs.filter((dir) => dir !== shelf) };
+  return groupPathDenial("Read", { file_path: path }, config.workspaceDir, open) !== null;
+}
+
+/**
+ * A regular file with more than one name: from a group whose shell can make
+ * hard links, it may be another name for a closed file (a sign-in, private
+ * memory), which nothing here can tell. Not there: false (nothing is sent).
+ * Cannot be examined: true.
+ */
+export function hasSeveralNames(path: string): boolean {
+  try {
+    const st = statSync(resolve(config.workspaceDir, expandTilde(path)));
+    return st.isFile() && st.nlink > 1;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code !== "ENOENT" && code !== "ENOTDIR";
+  }
+}
+
+/** Why attachments were refused, for the model: the hard-link rule named when it is what applies. */
+export function attachmentRefusalReason(paths: readonly string[]): string {
+  const general = "under `memory/private/`, a secret or sign-in, or outside what this group may read";
+  return paths.some(hasSeveralNames)
+    ? `${general}; a file with more than one hard link is never attached from a group, as it may be another name for such a file`
+    : general;
 }
 
 /** Is `path` the folder `rel` under memory/, named as it is or by its real location, and no link itself (or not made yet)? */

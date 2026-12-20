@@ -51,7 +51,7 @@ A turn "a group is steering" means a group session for its whole life, and your 
 - Only an allowlist of environment variables (PATH, HOME, locale and the like), never the daemon's credentials. No start-up files (`zsh -f`); git ignores `~/.gitconfig`.
 - The profile is passed inline, never written to a file the shell could edit.
 
-The same path policy applies to `Read`/`Write`/`Edit`/`Grep`/`Glob` and `MEDIA:` attachments on those turns, the attachments of a group's final reply included.
+The same path policy applies to `Read`/`Write`/`Edit`/`Grep`/`Glob` and `MEDIA:` attachments on those turns, the attachments of a group's final reply included. An `unsandboxed` group's attachments follow its file tools instead: anything they may read (the Shelf included) can be attached, but not `memory/private/`, Tomo's state, another group's memory folder, or a credential: `secrets/`, the sign-in folders (`~/.ssh`, the keychains, `~/.aws`, `~/.config/gh`, `.netrc`, `.npmrc` and the like), Tomo's logs and the rest of Tomo's home outside the workspace. Nor a file with more than one hard link (it may be another name for one of those), and nothing at all while a sign-in folder cannot be listed. These keep a credential from going out by a slip or one request in the chat; they are no boundary against that group's shell, which can read the files. An attachment dropped from a reply is named to Tomo in a note on its next turn; the rest of the message is still sent.
 
 **Also closed on group-steered turns:**
 

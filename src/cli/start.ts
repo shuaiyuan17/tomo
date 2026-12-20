@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { acquirePidFile, readPidFileRecord, releasePidFile } from "./pidfile.js";
+import { SHUTDOWN_DEADLINE_MS } from "./service.js";
 import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } from "../db/lock.js";
 import { getRunningPid } from "./status-info.js";
 import { opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
@@ -811,31 +812,79 @@ function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): v
   // that could only signal itself (scheduleRestart in src/agent/commands.ts)
   // asks for a non-zero exit so launchd brings it back.
   const exitCode = (): number => (process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0);
+  const onSignal = shutdownOnSignal({
+    log,
+    stopParts,
+    stopAgent: () => agent.stop(),
+    deadlineMs: SHUTDOWN_DEADLINE_MS,
+    exit: (outcome) => {
+      if (outcome === "overran") {
+        startupReporter?.ended("crashed", { reason: `Shutdown did not finish within ${SHUTDOWN_DEADLINE_MS / 1000}s; Tomo exited without finishing it.` });
+      } else {
+        startupReporter?.stopped();
+      }
+      releasePidFile(PID_FILE);
+      process.exit(exitCode());
+    },
+  });
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+}
+
+/**
+ * The signal handler's shutdown: one per process, however many signals come
+ * (`tomo restart` under launchd sends two: `kickstart -k`, then its own
+ * SIGTERM), and bounded by `deadlineMs` whatever a step does. `exit` is
+ * called exactly once.
+ */
+export function shutdownOnSignal(deps: {
+  log: { warn: (obj: object, msg: string) => void; error: (obj: object, msg: string) => void };
+  stopParts: () => Promise<void>;
+  stopAgent: () => Promise<void>;
+  deadlineMs: number;
+  exit: (outcome: "stopped" | "overran") => void;
+}): () => void {
+  const { log } = deps;
+  let stopping = false;
+  let exited = false;
+  let deadline: NodeJS.Timeout | undefined;
+  const exitOnce = (outcome: "stopped" | "overran"): void => {
+    if (exited) return;
+    exited = true;
+    clearTimeout(deadline);
+    deps.exit(outcome);
+  };
   const shutdown = async (): Promise<void> => {
     try {
-      await stopParts();
+      await deps.stopParts();
     } catch (err) {
       log.error({ err }, "A part of Tomo failed to stop; stopping the agent anyway");
     }
     // `agent.stop()` bounds and swallows its own steps; a throw escaping it
     // is logged, and the exit still happens.
     try {
-      await agent.stop();
+      await deps.stopAgent();
     } catch (err) {
       log.error({ err }, "Agent shutdown failed; exiting anyway");
     }
-    startupReporter?.stopped();
-    releasePidFile(PID_FILE);
-    process.exit(exitCode());
+    exitOnce("stopped");
   };
-  const onSignal = (): void => {
+  return () => {
+    if (stopping) {
+      log.warn({}, "Already shutting down; signal ignored");
+      return;
+    }
+    stopping = true;
+    deadline = setTimeout(() => {
+      log.error({ deadlineMs: deps.deadlineMs }, "Shutdown did not finish in time; exiting without it");
+      exitOnce("overran");
+    }, deps.deadlineMs);
+    deadline.unref();
     shutdown().catch((err: unknown) => {
       log.error({ err }, "Shutdown failed; exiting anyway");
-      process.exit(exitCode());
+      exitOnce("stopped");
     });
   };
-  process.on("SIGINT", onSignal);
-  process.on("SIGTERM", onSignal);
 }
 
 async function startDaemon(): Promise<void> {

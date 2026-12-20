@@ -198,6 +198,20 @@ it("still refuses startup without an existing messaging channel", async () => {
     expect(fixture.registered).toEqual([]);
   } finally { exit.mockRestore(); error.mockRestore(); }
 });
+it("on a second SIGTERM while stopping (tomo restart under launchd sends two), stops once", async () => {
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
+  try {
+    await startCommand.parseAsync(["--foreground"], { from: "user" });
+    fixture.lifecycle = [];
+    const [onSigterm] = process.listeners("SIGTERM").filter((listener) => !initialSigterm.includes(listener)) as Array<() => void>;
+    onSigterm();
+    onSigterm();
+    await vi.waitFor(() => expect(fixture.lifecycle).toContain("exit"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fixture.lifecycle.filter((line) => line === "agent stop")).toHaveLength(1);
+    expect(exit).toHaveBeenCalledOnce();
+  } finally { exit.mockRestore(); }
+});
 it("refuses to start on a database a newer Tomo migrated, and says so in the startup report", async () => {
   const dbPath = `${fixture.root}/scheduler-db/data/tomo.db`;
   mkdirSync(`${fixture.root}/scheduler-db/data`, { recursive: true });

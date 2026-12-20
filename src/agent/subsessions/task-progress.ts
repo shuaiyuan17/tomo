@@ -19,7 +19,6 @@ export interface TaskProgressHost extends ServiceHost {
 export class TaskProgress {
   constructor(private readonly host: TaskProgressHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 

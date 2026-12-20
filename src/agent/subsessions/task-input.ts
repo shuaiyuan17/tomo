@@ -40,7 +40,6 @@ export interface TaskInputHost extends ServiceHost {
 export class TaskInput {
   constructor(private readonly host: TaskInputHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
@@ -63,32 +62,31 @@ export class TaskInput {
     if (ownerMessages.length === 0) {
       // A pause the harness made at one of its limits (usage, time on its
       // own, no progress, failing turns) is there so the owner knows, not to
-      // keep the owning session out: it speaks for the owner, and its note
-      // lifts the pause, on the record as its doing.
+      // keep the owning session out: its note lifts the pause, recorded as its
+      // doing.
       const released = this.releaseByMain(id, text);
       if (released) return released;
-      // Any other wait for the owner ends only with the owner's own words:
-      // a question (the session must not answer it for them: a note would
-      // only make the task ask again, and the two could go round for good),
-      // a stop the owner made, a self-restart, and a wait that recorded
-      // nothing (fail closed). The note is kept, held, and goes to the task
-      // with the owner's word.
+      // Any other wait for the owner ends only with the owner's own words: a
+      // question (a note answering it would only make the task ask again, and
+      // the two could go round for good), a stop the owner made, a
+      // self-restart, and a wait that recorded nothing (fail closed). The note
+      // is held and goes to the task with the owner's word.
       const held = this.holdForAnswer(id, text);
       if (held) return held;
     }
-    // The owning session's own words are a note from it, never the owner's
-    // word: only messages the harness copied from the owner's own turn
-    // (`ownerMessages`) count as the owner's input, for everything gated on
-    // the owner (the wall-clock cap, the quota gate, the handback). A task
-    // waiting on a question it handed to the main session is woken either
-    // way, and told whether the owner's answer came with it.
+    // Only messages the harness copied from the owner's own turn
+    // (`ownerMessages`) are the owner's input, for everything gated on the
+    // owner (the wall-clock cap, the quota gate, the handback); the session's
+    // own words are its note. A task waiting on a question it handed to the
+    // main session is woken either way, and told whether the answer came with
+    // it.
     const origin: InputOrigin = ownerMessages.length > 0
       ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n"), saidAt: Math.max(...ownerMessages.map((m) => m.at)) }
       : { from: "main", words: text };
     // Framed as the answer to the question the main session put to the owner
-    // (an old record's question sent straight to the owner too). A note
-    // with none of the owner's words is the session's own (autonomous) work:
-    // it queues a task waiting on something external, never past the cap.
+    // (an old record's question sent straight to the owner too). A note with
+    // none of the owner's words queues a task waiting on something external,
+    // never past the cap.
     const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r, answeredAsk) => formatRelayEvent(text, r.askViaMain?.text, ownerMessages, answeredAsk), origin);
     if (!outcome.ok || !opts.interrupt) return outcome;
     return { ...outcome, interrupted: inFlight !== undefined && this.interruptTurn(id, inFlight) };
@@ -248,10 +246,9 @@ export class TaskInput {
       this.host.kick(id);
       return outcome;
     }
-    // Queued: the main session's own note waits for its slot and goes with
-    // the first turn (a note that woke a waiting task asks the scheduler for
-    // one now). The owner's words never wait for a slot, whether they came as
-    // a message or attached to a relay: they start the task, like
+    // Queued: the main session's own note waits for its slot (a note that
+    // woke a waiting task asks the scheduler for one now). The owner's words,
+    // as a message or attached to a relay, start the task like
     // `/s <id> start`.
     if (origin.from !== "owner") {
       // The note is on the task already: a failed start must not fail its delivery.
@@ -261,10 +258,10 @@ export class TaskInput {
     try {
       this.host.startTask(id, "the owner wrote to it");
     } catch (err) {
-      // The message is on the task already: it must not be reported as
-      // undelivered (the caller would hand it to the owning session too).
-      // The scheduler starts it from the table at the next recheck (and
-      // after a restart), past the slot cap.
+      // The message is on the task already: reporting it undelivered would
+      // make the caller hand it to the owning session too. The scheduler
+      // starts it from the table at the next recheck (and after a restart),
+      // past the slot cap.
       log.error({ err, id }, "Could not start a queued sub-session for the owner's message; trying again shortly");
       this.host.armRegistryRecheck();
     }

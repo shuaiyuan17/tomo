@@ -32,7 +32,7 @@ export interface CheckBacksHost extends ServiceHost {
   kick(id: string): void;
   schedule(): void;
   transition(id: string, event: SubsessionEvent, opts?: TransitionOptions): TransitionOutcome;
-  /** THE one check before destructive cleanup (TableUpkeep.mayCleanUp). */
+  /** The one check before destructive cleanup (TableUpkeep.mayCleanUp). */
   mayCleanUp(record: SubsessionRecord): boolean;
   /** A harness notice about a task, to its owning session (TaskNotices.tellScope). */
   tellScope(record: SubsessionRecord, notice: OwnerText, cause: NoticeCause): void;
@@ -41,7 +41,6 @@ export interface CheckBacksHost extends ServiceHost {
 export class CheckBacks {
   constructor(private readonly host: CheckBacksHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
@@ -98,10 +97,10 @@ export class CheckBacks {
    * A check-back that fires while the task waits for the owner. Only the
    * owner wakes it, so the check-back gets no turn of its own; it is kept as
    * input, held for the owner's wake (recovery must not take it for a turn
-   * cut short), and the next turn sees it. It is handled, not failed: a
-   * refusal here read as an error to the cron scheduler, which retried a
-   * one-shot twice and then disabled it. A recurring job firing again while
-   * the same check-back still waits adds nothing.
+   * cut short), and the next turn sees it. It is handled, not failed: the
+   * cron scheduler would read a refusal as an error, retry a one-shot and
+   * then disable it. A recurring job firing again while the same check-back
+   * still waits adds nothing.
    */
   private deferCheckBack(record: SubsessionRecord, prompt: string, depth = 0): boolean {
     const text = `${formatTomoEvent("subsession-continue", "This check-back fired while you were waiting for the owner. Look at it now, with what the owner sent; act on it only if it still matters.", { name: record.id })}\n\n${prompt}`;
@@ -145,14 +144,13 @@ export class CheckBacks {
     for (const task of this.store.list()) {
       if (task.status !== "waiting" || task.waitingOn !== "external") continue;
       if (task.waitingReason === BACKGROUND_WAIT_REASON) {
-        // Waiting on its own background work: it wakes on the report. Work
-        // that is gone with no report reaching it (a restart ends it; a
-        // report that landed while its turn was still ending) would leave it
-        // waiting forever.
+        // It wakes on the report. Work that is gone with no report reaching
+        // it (a restart ends it; a report that landed while its turn was
+        // still ending) would leave it waiting forever.
         if (this.host.backendFor(task).hasBackgroundWork?.(task) === true) {
-          // Background work that never ends (a dev server, a watcher left
-          // running) would keep it waiting for good, uncounted by
-          // maxActiveHours: once an hour it gets a turn to look.
+          // Work that never ends (a dev server, a watcher) would keep it
+          // waiting for good, uncounted by maxActiveHours: once an hour it
+          // gets a turn to look.
           const since = task.transitions.at(-1)?.at ?? this.host.now();
           if (this.host.now() - since < BACKGROUND_WAIT_MAX_MS) continue;
           this.host.transition(task.id, "cron_wake", {

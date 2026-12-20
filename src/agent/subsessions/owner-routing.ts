@@ -30,7 +30,6 @@ export interface TaskOwnerRoutingDeps {
 export class TaskOwnerRouting {
   constructor(private readonly deps: TaskOwnerRoutingDeps) {}
 
-  // The agent's own members, by the names the methods below were written with.
   private get subsessions(): SubsessionService | undefined { return this.deps.subsessions(); }
   private get router(): Pick<OwnerRouter, "ownerSessionKey" | "resolve"> { return this.deps.router(); }
   private get inbox(): DurableInbox | undefined { return this.deps.inbox(); }
@@ -93,8 +92,8 @@ export class TaskOwnerRouting {
 
   /**
    * Hand the owner's message to its task. On success the inbox record is
-   * done (the task's table holds it now). A task that is gone or ended — or
-   * a table that cannot be read — sends the message on to the owner's own
+   * done (the task's table holds it now). A task that is gone or ended, or a
+   * table that cannot be read, sends the message on to the owner's own
    * session instead, with a line saying where it was meant to go.
    */
   deliverToTask(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean {
@@ -113,9 +112,9 @@ export class TaskOwnerRouting {
     let result = hand(closeRecord);
     const closed = result.ok && !result.duplicate && closeRecord !== undefined;
     if (!result.ok && result.reason === "unreadable" && closeRecord) {
-      // The write failed as a whole. The task alone, as before the database
-      // held both: an inbox that cannot be written must not keep the message
-      // from its task (a replay finds it there, by its id, and stops).
+      // The write failed as a whole: hand it to the task alone. An inbox that
+      // cannot be written must not keep the message from its task (a replay
+      // finds it there, by its id, and stops).
       result = hand();
     }
     if (result.ok) {

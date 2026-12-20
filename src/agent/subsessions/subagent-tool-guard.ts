@@ -7,9 +7,8 @@ import { SUBSESSION_SELF_TOOL_NAMES } from "../../mcp/subsession-tools.js";
  * The task_* tools a sub-session speaks and reports through belong to its own
  * turns, never to a subagent it starts with the Agent tool. A subagent sees
  * the session's whole tool list, MCP tools included, so without this guard a
- * subagent could finish the task with its own report, ask the owner, or
- * rewrite the plan (11/28: a task handed in a subagent's report as its own
- * and ended early).
+ * subagent could finish the task early with its own report, ask the owner, or
+ * rewrite the plan.
  *
  * A call carries `caller.agentId` only when it comes from a subagent (Claude:
  * PreToolUse's `agent_id`, absent on the session's own thread), whatever the

@@ -7,7 +7,7 @@ import { log } from "../../logger.js";
  * other CronStore instances, and `CronStore.list()` does not reload, so a
  * snapshot kept across turns would miss new jobs and keep deleted ones.
  *
- * An unreadable store is NOT zero jobs: `count` answers `undefined`
+ * An unreadable store is not zero jobs: `count` answers `undefined`
  * (unknown), so nobody concludes a check-back was lost or that there is
  * none to wait for, and `removeAll` throws.
  */

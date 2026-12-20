@@ -47,7 +47,6 @@ export interface SpawnInput { title: string; brief: string; quote?: string[]; mo
 export class SpawnAdmission {
   constructor(private readonly host: ServiceHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
@@ -124,10 +123,9 @@ export class SpawnAdmission {
       if (own >= GROUP_MAX_OPEN) return { ok: false, error: `This group already has ${own} open sub-sessions (at most ${GROUP_MAX_OPEN} for a group). Finish or cancel one first.` };
       if (open >= cfg.maxOpen - 1) return { ok: false, error: `${open} sub-sessions are already open, and the last slot (limit ${cfg.maxOpen}) is kept for the owner. Finish or cancel one first.` };
     }
-    // A new id must not land on a task session the registry still links
-    // (a lost table, say): the new task would resume that conversation's
-    // history. From an unreadable registry nothing is known about those, so
-    // no new id is given out at all, and the caller is told so.
+    // A new id must not land on a task session the registry still links (a
+    // lost table, say): the new task would resume that conversation's
+    // history. With the registry unreadable, no new id is given out at all.
     if (!this.reserveRegistryIds()) {
       return { ok: false, error: "The session registry can't be read right now, so no new sub-session can be started safely. Try again later." };
     }
@@ -148,7 +146,7 @@ export class SpawnAdmission {
    * A local task's model, checked for spawn: a `provider/model` id is
    * accepted only when the OpenCode runtime may run a task of `parentKey` on
    * it. With the switch off the answer is validateTaskModel's alone, so such
-   * an id is an unknown model, as before there was a second runtime.
+   * an id is an unknown model.
    */
   private localModelProblem(parentKey: string, model: string): string | null {
     const opencode = this.deps.opencode?.enabled() ? this.deps.opencode : undefined;

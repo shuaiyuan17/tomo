@@ -44,7 +44,6 @@ export interface TaskSpeechHost extends ServiceHost {
 export class TaskSpeech {
   constructor(private readonly host: TaskSpeechHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
@@ -83,12 +82,11 @@ export class TaskSpeech {
     if (record.status !== "active" && record.status !== "waiting") {
       return { ok: false, error: `task_ask needs an active task; this one is ${record.status}. Use task_reply to answer the owner, or task_reopen first.` };
     }
-    // Input this turn does not carry — the owner's answer that arrived while
-    // the question was being sent, or anything that was already waiting
-    // before the ask — is pending, and its kick() found this turn running.
-    // Waiting now would strand it (nothing autonomous wakes waiting(owner)),
-    // so the guard, judged under the lock, keeps the task as it is and that
-    // input is its next turn.
+    // Input this turn does not carry (the owner's answer that arrived while the
+    // question was being sent, or anything already waiting) is pending, and its
+    // kick() found this turn running. Waiting now would strand it (nothing
+    // autonomous wakes waiting(owner)), so the guard, judged under the lock,
+    // keeps the task as it is and that input is its next turn.
     const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.host.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
     if (!this.host.traitsOf(record).localFiles && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
@@ -96,13 +94,13 @@ export class TaskSpeech {
   }
 
   /**
-   * The question's note and the wait on it go
-   * together, in ONE database transaction (the pending notes and the task
-   * table share tomo.db): a task never waits on a question nobody holds, and
-   * no question stands for a task that does not wait on it, whatever crashes
-   * when. The wait stores the note's name (`askViaMain`). When the guard
-   * refuses the wait (input is pending), the note is rolled back with it:
-   * the task reads that input first and asks again if it still needs to.
+   * The question's note and the wait on it commit in one database transaction
+   * (the pending notes and the task table share tomo.db): a task never waits
+   * on a question nobody holds, and no question stands for a task that does
+   * not wait on it, whatever crashes when. The wait stores the note's name
+   * (`askViaMain`). When the guard refuses the wait (input is pending), the
+   * note is rolled back with it: the task reads that input first and asks
+   * again if it still needs to.
    */
   private askViaMain(record: SubsessionRecord, question: string, guard: (r: SubsessionRecord) => string | undefined): SpeakResult {
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
@@ -152,12 +150,11 @@ export class TaskSpeech {
 
   /**
    * Did the owner write every owner input of the turn in flight in the web
-   * task panel? Then the task's answer stays in the panel.
+   * task panel? Then the task's answer stays in the panel. Mixed with one from
+   * the phone or a relay carrying the owner's words, which answer is which
+   * cannot be told, so it goes through the main session.
    */
   private answersPanel(record: SubsessionRecord): boolean {
-    // Only when all of them came from the panel. Mixed with one from the
-    // phone or a relay carrying the owner's words, which answer is which
-    // cannot be told, so it goes through the main session.
     const owner = this.ownerInputsInFlight(record);
     return owner.length > 0 && owner.every((i) => i.source === "panel");
   }
@@ -184,11 +181,10 @@ export class TaskSpeech {
   }
 
   /**
-   * An answer to a panel message: no send. It is
-   * recorded in the conversation, which the panel shows, and which the
-   * owning session sees through the mirror like any exchange the owner had
-   * with the task. A record that cannot be written leaves the answer
-   * undelivered (the owner's message stays owed).
+   * An answer to a panel message: no send. It is recorded in the conversation,
+   * which the panel shows and the owning session sees through the mirror like
+   * any exchange the owner had with the task. A record that cannot be written
+   * leaves the answer undelivered (the owner's message stays owed).
    */
   private keepInPanel(record: SubsessionRecord, kind: SpeakKind, body: string): SpeakResult {
     const at = this.host.now();
@@ -224,14 +220,13 @@ export class TaskSpeech {
   }
 
   /**
-   * The task's words go to the owning session as
-   * a PINNED `subsession-message` note (never dropped by the note cap, read
-   * by its next turn whatever wakes it), plus a merged silent wake there.
-   * The task is told they were handed over only once the note is on disk; a
-   * note whose write failed is taken back (not left to reach a turn from
-   * memory), and the task is told to try again. The owning scope is the
-   * record's parentKey: a group-owned task's words go to that group's
-   * session, never to the owner's DM.
+   * The task's words go to the owning session as a pinned `subsession-message`
+   * note (never dropped by the note cap, read by its next turn whatever wakes
+   * it), plus a merged silent wake there. The task is told they were handed
+   * over only once the note is on disk; a note whose write failed is taken
+   * back (not left to reach a turn from memory), and the task is told to try
+   * again. The owning scope is the record's parentKey: a group-owned task's
+   * words go to that group's session, never to the owner's DM.
    *
    * The note is named by its words: the same words handed over again while
    * the first note is still unread (a retry after a failed or cut-short
@@ -269,9 +264,7 @@ export class TaskSpeech {
     };
     const already = this.deps.hasPendingNote(record.parentKey, own);
     used.add(matched ?? name);
-    // The note and `commit` (task_ask's wait) in ONE transaction: the
-    // question is on the main session's queue exactly when the task waits on
-    // it. A refused wait rolls the note back with it.
+    // The note and task_ask's wait in one transaction (see askViaMain).
     const together = !already && !!commit;
     let refused = false;
     if (!already) {
@@ -380,7 +373,7 @@ export class TaskSpeech {
       || (messageNoteNameOf(n) !== undefined && !this.notifyWakes.isHeldNote(n)));
   }
 
-  /** Track a message that did or did not reach its destination (see sendOut). */
+  /** Track a message that did or did not reach its destination (see TurnTally.undelivered). */
   private markDelivery(id: string, words: string, delivered: boolean): void {
     if (delivered) this.host.tally.get(id)?.undelivered.delete(words);
     else this.host.tallyOf(id).undelivered.add(words);

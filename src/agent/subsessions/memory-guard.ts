@@ -6,16 +6,14 @@ import { writesTodoStore } from "../todo-store-guard.js";
 
 /**
  * Sub-sessions do not write memory directly: the main session writes it from
- * their reports (11/24 decision), except that the owner's tasks may write
- * under memory/projects/ through memory_write and memory_append (11/29; the
- * 11/24 reason was two sessions writing one file, which those tools' version
- * checks now catch). This guard still refuses every direct write. The first
- * line is the prompt, which
- * carries no memory instructions at all; this PreToolUse guard is the second.
- * It denies, on a task session, direct writes to `<workspace>/memory/` and to
- * the workspace prompt files — the same write detection as the todo-store
- * guard (file tools by path; Bash redirections and writer verbs by target).
- * Reading stays open: a task may look things up in memory.
+ * their reports. The owner's tasks may write under memory/projects/ through
+ * memory_write and memory_append, whose version checks catch two sessions
+ * writing one file; every direct write is refused. The first line is the
+ * prompt, which carries no memory instructions at all; this PreToolUse guard
+ * is the second. It denies, on a task session, direct writes to
+ * `<workspace>/memory/` and to the workspace prompt files, with the same write
+ * detection as the todo-store guard (file tools by path; Bash redirections and
+ * writer verbs by target). Reading stays open: a task may look things up in memory.
  *
  * Like the todo guard, the Bash arm is a text filter and cannot be complete;
  * it guards against habit, not against an adversary.

@@ -13,12 +13,11 @@ const SHELF_PATH = join(defaultRuntimePaths.workspaceDir, SHELF_DIR);
 /**
  * A sub-session's system prompt. Not buildSystemPrompt(): no SOUL, AGENT or
  * IDENTITY, no memory instructions, no MEMORY.md, no people roster, no home
- * note. The memory instructions are what would teach it to write memory, and
- * "sub-sessions don't write memory" is meant to hold by construction (with
- * the read-only guard as the second line). Identical for every task — the
- * brief and the owner's words arrive in the first `subsession-start` event —
- * so it is one cacheable prefix, and it never takes an `onContext` callback:
- * a task neither receives memory-change notes nor is retired by them.
+ * note. Without the memory instructions a task is never taught to write
+ * memory (the read-only guard is the second line). Identical for every task
+ * (the brief and the owner's words arrive in the first `subsession-start`
+ * event), so it is one cacheable prefix; it takes no `onContext` callback, so a
+ * task neither receives memory-change notes nor is retired by them.
  */
 export function buildSubsessionPrompt(opts: { agentName: string; ownerName: string }): string {
   return `You are ${opts.agentName}, working on one long-running task for ${opts.ownerName}, in your own session, separate from the main conversation. The brief and the owner's own words arrive in the first <tomo-event type="subsession-start"> message.
@@ -241,10 +240,9 @@ export function formatContinueEvent(ts: Date): string {
 /** A message from the owning session. */
 export function formatRelayEvent(text: string, answers?: string, ownerMessages: readonly OwnerTurnMessage[] = [], answeredAsk?: string): string {
   // The owner's own messages, copied by the harness from the turn they wrote
-  // them in: the only part of a relay that is the owner's word.
-  // Every line of theirs starts with "> " and every line of the note with
-  // "| ", and the count is given: a note that writes a header like this one
-  // with a message under it is still "| " lines, never one of theirs.
+  // them in, are the only part of a relay that is the owner's word. Their lines
+  // start with "> ", the note's with "| ", and the count is given: a note that
+  // writes a header like this one with a message under it is still "| " lines.
   const owner = ownerMessages.length > 0
     ? [
       `The owner's own ${ownerMessages.length === 1 ? "message" : `${ownerMessages.length} messages`}, copied by the harness exactly as they wrote ${ownerMessages.length === 1 ? "it" : "them"} (not retold), every line starting with "> ":`,

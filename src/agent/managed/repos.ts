@@ -62,7 +62,7 @@ export interface GitHubApi {
    * refused before validation (403) when it may not, after (422) when it may.
    */
   canPush(repo: string): Promise<boolean | undefined>;
-  /** The tree of a commit. */
+  /** The tree sha of a commit. */
   commitTree(repo: string, sha: string): Promise<string>;
   /** A tree's entries, one level deep. */
   getTree(repo: string, sha: string): Promise<GitHubTreeEntry[]>;

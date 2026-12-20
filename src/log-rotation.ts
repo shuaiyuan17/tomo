@@ -456,8 +456,9 @@ export class RotatingLogFile {
       if (!Number.isInteger(pid) || pid <= 0) return true;
       if (pid === process.pid) return !this.compressing;
       return !this.isAlive(pid);
-    } catch {
-      return true;
+    } catch (err) {
+      // Gone already: nothing to take over. Unreadable may still be a live holder's.
+      return isEnoent(err);
     }
   }
 

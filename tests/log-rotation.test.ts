@@ -155,6 +155,18 @@ describe("RotatingLogFile", () => {
     expect(existsSync(`${path}.rotate-lock`)).toBe(false);
   });
 
+  it.skipIf(process.getuid?.() === 0)("does not take over a lock it cannot read: it may be a live holder's", () => {
+    const lock = `${path}.rotate-lock`;
+    writeFileSync(lock, "999999");
+    chmodSync(lock, 0o000);
+    const { s } = stream({ isAlive: () => false });
+    s.configure({ maxBytes: 1_500, keep: 2 });
+    for (let i = 0; i < 20; i++) s.write(line(i));
+    s.check();
+    expect(listRotated(path)).toEqual([]);
+    expect(existsSync(lock)).toBe(true);
+  });
+
   it.skipIf(process.getuid?.() === 0)("does not rotate onto a .1 it could not see: a folder it cannot list stops the rotation", () => {
     writeFileSync(`${path}.1`, "the previous rotation\n");
     writeFileSync(path, Array.from({ length: 50 }, (_, i) => line(i)).join(""));

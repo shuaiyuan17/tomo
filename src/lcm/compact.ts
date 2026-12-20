@@ -34,6 +34,21 @@ export function getCompactTriggerPath(sdkSessionId: string, sdkSessionsDir: stri
 }
 
 /**
+ * Leaves the line that makes the harness reload the live session (appended: a
+ * compact or prune earlier in the same turn left its own). It runs after the
+ * rewrite is published, so a failure is a warning, not a throw: the rewrite is
+ * durable, and a caller that saw a throw would take it as not done.
+ */
+export function appendCompactTrigger(sdkSessionId: string, sdkSessionsDir: string, kind: "compact" | "prune"): void {
+  const triggerPath = getCompactTriggerPath(sdkSessionId, sdkSessionsDir);
+  try {
+    appendFileSync(triggerPath, `${kind === "compact" ? COMPACT_TRIGGER_MARK : "prune "}${new Date().toISOString()}\n`);
+  } catch (err) {
+    log.warn({ err, sessionId: sdkSessionId, triggerPath }, "Could not write the reload trigger; the rewrite is published, but the live session is not told to reload");
+  }
+}
+
+/**
  * Whether a compact (not only a tool-result prune, which leaves the same
  * file for the same reload) wrote the pending trigger. Read it before
  * checkAndClearCompactTrigger.
@@ -654,8 +669,7 @@ function commitRewrite(
     }, "Post-rename old-inode drain stopped with partial SDK write still pending");
   }
 
-  // The trigger makes the harness reload the session.
-  appendFileSync(getCompactTriggerPath(req.sdkSessionId, req.sdkSessionsDir), `${COMPACT_TRIGGER_MARK}${new Date().toISOString()}\n`);
+  appendCompactTrigger(req.sdkSessionId, req.sdkSessionsDir, "compact");
 
   const eventsRemoved = removeSet.size;
   const eventsAfter = newEvents.length + postRenameDrain.appended;

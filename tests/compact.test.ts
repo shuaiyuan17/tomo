@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { log } from "../src/logger.js";
 import {
   compactSession, compactSessionGated,
   checkAndClearCompactTrigger, getCompactTriggerPath, pendingTriggerIsCompact,
@@ -281,6 +282,27 @@ describe("compactSession", () => {
     expect(out[1].isCompactSummary).toBe(true);
     // Chain still walks: event 4's parent should now be the summary
     expect(out[2].parentUuid).toBe(out[1].uuid);
+  });
+
+  it("reports a published rewrite as done when the reload trigger cannot be written, and warns", () => {
+    const events = seedFiveEvents();
+    // A directory where the trigger file goes: the append fails for every uid.
+    mkdirSync(getCompactTriggerPath(sessionId, sdkSessionsDir));
+    const warn = vi.spyOn(log, "warn");
+
+    try {
+      const result = compactSession({
+        sdkSessionId: sessionId, sdkSessionsDir, fromIdx: 1, toIdx: 3,
+        expectedFirstUuid: events[1].uuid, expectedLastUuid: events[3].uuid,
+        summary: "compacted middle", transcriptPath: archivePath,
+      });
+
+      expect(result).toMatchObject({ success: true, eventsRemoved: 3, eventsAfter: 3 });
+      expect(readFileSync(path, "utf-8").trim().split("\n")).toHaveLength(3);
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ sessionId, err: expect.anything() }), expect.stringContaining("reload trigger"));
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("writes a summary header every reader of it takes apart (block count, CLI preview, forced-compaction merge)", () => {

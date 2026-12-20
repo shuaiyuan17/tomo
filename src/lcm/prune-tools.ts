@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, openSync, closeSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { dirname } from "node:path";
 import { appendFileDurableSync, FileReplacedError, refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
 import { getSdkSessionPath } from "../sessions/index.js";
-import { getCompactTriggerPath } from "./compact.js";
+import { appendCompactTrigger } from "./compact.js";
 import { log } from "../logger.js";
 import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import {
@@ -239,9 +239,7 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     log.warn({ sessionId: req.sdkSessionId }, "Post-rename old-inode drain stopped with partial SDK write still pending");
   }
 
-  // The trigger makes the harness reload the live session. Appended: a compact
-  // earlier in the same turn left its own line there.
-  appendFileSync(getCompactTriggerPath(req.sdkSessionId, req.sdkSessionsDir), `prune ${new Date().toISOString()}\n`);
+  appendCompactTrigger(req.sdkSessionId, req.sdkSessionsDir, "prune");
 
   log.info({
     sessionId: req.sdkSessionId,

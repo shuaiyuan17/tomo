@@ -129,6 +129,19 @@ describe("pruneTools", () => {
     expect(existsSync(getCompactTriggerPath(sessionId))).toBe(true);
   });
 
+  it("reports a published prune as done when the reload trigger cannot be written, and warns", () => {
+    const { bigContent } = seedSession();
+    // A directory where the trigger file goes: the append fails for every uid.
+    mkdirSync(getCompactTriggerPath(sessionId), { recursive: true });
+    const warn = vi.spyOn(log, "warn");
+
+    const res = pruneTools({ sdkSessionId: sessionId, minSize: 500 });
+
+    expect(res).toMatchObject({ success: true, totalCharsRemoved: 1000 });
+    expect(readFileSync(path, "utf-8")).not.toContain(bigContent);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ sessionId, err: expect.anything() }), expect.stringContaining("reload trigger"));
+  });
+
   it("dry run reports findings without modifying the file", () => {
     seedSession();
     const before = readFileSync(path, "utf-8");

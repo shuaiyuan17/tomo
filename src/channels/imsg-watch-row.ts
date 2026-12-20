@@ -75,10 +75,10 @@ export function isImessageService(service: string): boolean {
 export function parseWatchRowCommand(text: string): { command: string; args: string } | undefined {
   const tasksCommand = parseTasksCommand(text);
   if (!tasksCommand && !text.startsWith("/")) return undefined;
-  const parts = text.slice(1).split(/\s+/);
-  const command = tasksCommand ? TASKS_COMMAND : parts[0];
+  const [first = "", ...rest] = text.slice(1).split(/\s+/);
+  const command = tasksCommand ? TASKS_COMMAND : first;
   if (!KNOWN_COMMANDS.has(command)) return undefined;
-  return { command, args: tasksCommand ? tasksCommand.args : parts.slice(1).join(" ") };
+  return { command, args: tasksCommand ? tasksCommand.args : rest.join(" ") };
 }
 
 /** The non-empty markers, space-joined, in front of the text (if any). */

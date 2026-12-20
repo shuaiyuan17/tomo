@@ -10,7 +10,7 @@ import { useAgentName } from "./agent-name.js";
 import { ApiError, mutate } from "./api.js";
 import { effortText, modelErrorRefreshes, modelErrorText, pickTarget, switchCopy } from "./model-picker.js";
 import { useResource } from "./study-data.js";
-import { useWaitShown } from "./motion.js";
+import { reducedMotion, useWaitShown } from "./motion.js";
 import { useTranslation } from "./i18n/index.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 
@@ -37,8 +37,7 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
   useEffect(() => { setTarget(null); setResult(null); setError(null); setDraft(""); }, [session?.id]);
   useEffect(() => {
     if (!target) return;
-    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    confirmCard.current?.scrollIntoView?.({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+    confirmCard.current?.scrollIntoView?.({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
     confirmButton.current?.focus({ preventScroll: true });
   }, [target]);
   // Loading, or still the previously selected conversation's view: the page fades in once a skeleton had shown.

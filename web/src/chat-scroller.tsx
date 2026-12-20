@@ -8,7 +8,7 @@ import {
 import { openingAnchors, type ChatRow as Row } from "./chat-rows.js";
 import { jumpLabel, jumpVisible, unseenKeys } from "./inline-tools.js";
 import { useChatGlide } from "./chat-glide.js";
-import { useMountedFor } from "./motion.js";
+import { reducedMotion, useMountedFor } from "./motion.js";
 import { endOf, useRubberBand } from "./rubber-band.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
@@ -44,7 +44,6 @@ const Anchors = createContext<ReadonlySet<string>>(NONE);
 const DOWN_KEYS: ReadonlySet<string> = new Set(["End", "PageDown", "ArrowDown", " "]);
 /** What ends a press, wherever the pointer is by then. */
 const RELEASE = ["pointerup", "pointercancel", "blur"] as const;
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
  * `keys`: the conversation's messages in order (messageKey / pendingKey /

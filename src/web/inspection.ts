@@ -16,7 +16,7 @@ import { isEnoent } from "../fs-utils.js";
 import { webSessionId } from "./owner.js";
 
 /**
- * Optimistic concurrency over what the owner reviewed — the job's intent —
+ * Optimistic concurrency over what the owner reviewed (the job's intent),
  * not scheduler bookkeeping, so a run starting or finishing between review
  * and confirmation does not invalidate the confirmation, while any edit to
  * the job itself does.

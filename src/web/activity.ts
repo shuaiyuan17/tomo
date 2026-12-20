@@ -13,8 +13,8 @@ import { TODO_ACTIONS, WAITING_ON } from "../todos/types.js";
  *
  * Two parsers, both pure and both server-side, so the browser never parses a
  * clipped JSON text or the tools' English sentences:
- * - `toolActivity` reads a call's RAW input (before the 4,000-character clip
- *   of the INPUT pane) and keeps only the fields a card shows, each clipped
+ * - `toolActivity` reads a call's raw input (before the 4,000-character clip
+ *   of the input pane) and keeps only the fields a card shows, each clipped
  *   and scrubbed on its own. Picking fields by name is also what keeps the
  *   input redaction (which blanks any key that looks like `session`/`token`)
  *   from blanking a send target or a schedule's destination session.
@@ -52,9 +52,12 @@ export function internalToolName(name: string): string | undefined {
   return name.startsWith(INTERNAL_TOOL_PREFIX) ? name.slice(INTERNAL_TOOL_PREFIX.length) : undefined;
 }
 
-/** Scrubbed WHOLE, then clipped: a registered secret cut at the clip would no longer match the scrubber. */
+/**
+ * Scrubbed whole, then clipped: a registered secret cut at the clip would not
+ * match the scrubber. Whitespace is collapsed only after the scrub too: a
+ * secret with a run of spaces in it would not match once collapsed.
+ */
 const clean = (value: string, limit: number, oneLine = false) => {
-  // Normalised only after the scrub too: a registered secret with a run of spaces in it would not match once collapsed.
   const raw = redactText(scrubSecretValues(value));
   const scrubbed = oneLine ? raw.replace(/\s+/g, " ").trim() : raw;
   return scrubbed.length > limit ? { text: scrubbed.slice(0, limit), truncated: true as const } : { text: scrubbed };
@@ -279,12 +282,6 @@ function scheduleParts(schedule: unknown): Partial<ToolOutcome> {
 }
 const count = (n: number): ToolOutcome => ({ count: n });
 
-/**
- * What a successful call's result says happened, or undefined when the text
- * is not in a shape this knows (an older or newer wording). `noop`: the tool
- * returned normally but nothing happened (a note held for the owner's word, a
- * job not found, a pet asleep); its value is the tool's own sentence.
- */
 /** react_to_message's `Target: {"channel","at","text"}` line (src/mcp/internal-server.ts), read strictly: anything off is none. */
 function reactedTarget(text: string): ToolOutcome["reacted"] {
   const found = /^Target: (\{.*\})$/m.exec(text);
@@ -296,6 +293,12 @@ function reactedTarget(text: string): ToolOutcome["reacted"] {
   } catch { return undefined; }
 }
 
+/**
+ * What a successful call's result says happened, or undefined when the text
+ * is not in a shape this knows (an older or newer wording). `noop`: the tool
+ * returned normally but nothing happened (a note held for the owner's word, a
+ * job not found, a pet asleep); its value is the tool's own sentence.
+ */
 export function toolOutcome(name: string, output: string): ToolOutcome | undefined {
   const tool = internalToolName(name);
   if (!tool) return undefined;

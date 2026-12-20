@@ -51,11 +51,10 @@ export async function configChannels(): Promise<void> {
       if (p.isCancel(action) || action === "back") continue;
 
       if (action === "token") {
-        // p.password, not p.text, and no initialValue: pre-filling rendered
-        // the whole token on screen and into terminal scrollback, where
-        // anyone who can read it can impersonate the bot. auth.ts
-        // already does it this way — display "(set)", never the
-        // value, and treat a blank answer as "keep what's there".
+        // p.password, not p.text, and no initialValue: pre-filling would put
+        // the whole token on screen and in terminal scrollback, where anyone
+        // who can read it can impersonate the bot. As in auth.ts: show
+        // "(set)", never the value, and a blank answer keeps what is there.
         const token = await p.password({
           message: tgToken
             ? "Telegram bot token (set — leave blank to keep existing)"
@@ -109,9 +108,7 @@ export async function configChannels(): Promise<void> {
         p.log.success("iMessage disabled");
       }
 
-      // Enabling asks for the owner's handle: DM admission fails closed, so
-      // without one every iMessage DM is ignored — allowed only as an
-      // explicit choice.
+      // Enabling asks for the owner's handle (see enableImessageWithOwner).
       if ((action === "toggle" && !imEnabled) || action === "owner") {
         if (await enableImessageWithOwner(cfg, clackPrompts)) {
           saveConfig(cfg);
@@ -151,7 +148,7 @@ export function isGroupAllowlistEntry(channelName: string, id: string): boolean 
 }
 
 /**
- * Channels → <channel> → Groups. The allowlist lists ACTIVATED GROUPS only:
+ * Channels → <channel> → Groups. The allowlist lists activated groups only:
  * DMs are answered for the owner's handles (`tomo config` → Owner) and for
  * nobody else, so a DM entry here is ignored and shown as such. Sending the
  * group secret in a group adds it here too.

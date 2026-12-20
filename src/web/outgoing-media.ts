@@ -7,16 +7,16 @@ import { anchorAttachmentPath, MEDIA_RE, STICKER_RE } from "../agent/text-utils.
 import { MAX_FILE_BYTES, sanitizeAttachmentFilename } from "../channels/fileStore.js";
 
 /**
- * Images the agent SENT, as the web UI shows them (`MEDIA:<path>` /
- * a path `STICKER:<path>` in a reply). The path is the model's: it can name
+ * Images the agent sent, as the web UI shows them (`MEDIA:<path>` or a path
+ * `STICKER:<path>` in a reply). The path is the model's: it can name
  * anything, and a /tmp file is soon gone. So at delivery the web channel
- * COPIES the picture into this store (`<workspace>/memory/outgoing-images/`),
+ * copies the picture into this store (`<workspace>/memory/outgoing-images/`),
  * under a random id, and records which turn named which path. The browser
  * only ever asks by id; history replaces each tag with the id it was filed
  * under, or with "gone" (an older message, another channel's turn, a refused
- * file) — never the path.
+ * file), never the path.
  *
- * Filed only: a regular file outside memory/private (the P0-2 guard, #464).
+ * Filed only: a regular file outside memory/private (the private-memory guard).
  * A picture (leading bytes PNG/JPEG/GIF/WebP/HEIC) of at most
  * MAX_OUTGOING_BYTES is shown as one; any other file (a .md, a .pdf, a .zip)
  * of at most MAX_OUTGOING_FILE_BYTES is filed as `<id>.bin` under its

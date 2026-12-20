@@ -5,7 +5,7 @@ export const MASK = "•••";
 
 /**
  * Redact a shell command line before it reaches the browser (the task panel
- * shows background commands). BEST EFFORT, defence in depth — not a
+ * shows background commands). Best effort, defence in depth, not a
  * security boundary: the web UI is the owner's alone (token + tailnet), and
  * the task view shows tool inputs as they are. Applied on the server (the
  * task tracker before clipping, the board before any send, the
@@ -48,8 +48,8 @@ export function redactText(text: string): string {
 export const SECRET_KEY = /password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth|authorization|credential|cookie|session|private[_-]?key/i;
 
 /**
- * A tool call's input for the browser: a field whose NAME is secret-ish
- * (SECRET_KEY) is replaced by the mask whole — string, number or object;
+ * A tool call's input for the browser: a field whose name is secret-ish
+ * (SECRET_KEY) is replaced by the mask whole (string, number or object);
  * a `command` string (Bash, Monitor…) goes through redactCommand; every
  * other string through redactText (the shape-based rules), at any depth.
  * Keys are kept; the shape is unchanged. Past MAX_DEPTH a nested value is

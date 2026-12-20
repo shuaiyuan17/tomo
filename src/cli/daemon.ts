@@ -22,21 +22,12 @@ const LOG_FILE = join(defaultRuntimePaths.logsDir, "tomo.log");
 /**
  * The session key to defer this restart to, or null to restart synchronously.
  *
- * Two conditions, not one. `TOMO_SESSION_KEY` alone says only that this
- * process descends from SOME session's shell at SOME point — env vars are
- * inherited by every child and survive the daemon that set them, so a restart
- * typed into a terminal that once had a session's environment, or run from a
- * script that captured it, would defer: write a request file, print "restart
- * scheduled", and be watched by nobody. Requiring `TOMO_DAEMON_PID` to name
- * the daemon that is running RIGHT NOW makes the claim self-validating —
- * a stale environment names a dead or different PID and falls through to the
- * synchronous path, which is the correct behaviour when there is no live
- * daemon to observe the handshake.
- *
- * A session spawned by a daemon predating `TOMO_DAEMON_PID` has no marker and
- * so restarts synchronously — the pre-existing behaviour, self-healing after
- * one restart. Returning the key rather than a boolean keeps the caller from
- * having to re-derive (and re-null-check) something already proven here.
+ * `TOMO_SESSION_KEY` alone says only that this process descends from some
+ * session's shell at some point: env vars are inherited and outlive the daemon
+ * that set them, so a terminal or script that captured them would write a
+ * request nobody watches. `TOMO_DAEMON_PID` must also name the daemon running
+ * now; a stale environment names a dead or different pid and falls through
+ * to the synchronous path. A session without the marker restarts synchronously.
  */
 export function deferredRestartSessionKey(
   env: NodeJS.ProcessEnv = process.env,
@@ -58,7 +49,7 @@ export interface StopDeps {
   /** The live pid-file record, or null. Reaps a stale file as a side effect. */
   runningRecord: () => PidFileRecord | null;
   alive: (pid: number) => boolean;
-  /** Full identity check — is the RECORDED process still the one on that pid? */
+  /** Full identity check: is the recorded process still the one on that pid? */
   recordLive: (record: PidFileRecord) => boolean;
   kill: (pid: number, signal: NodeJS.Signals) => void;
   wait: (pid: number, timeoutMs: number) => Promise<boolean>;
@@ -72,34 +63,23 @@ export interface StopOutcome {
 }
 
 /**
- * `tomo stop`, as a pure-ish function so it can be tested without a process
- * exit. Every dependency is REQUIRED: an earlier draft took
- * `Partial<StopDeps>` and spread it over real defaults, so one forgotten key
- * in a future test would have quietly booted out the developer's actual
- * LaunchAgent. Tests must state the whole world they are running in.
+ * `tomo stop`, testable without a process exit. Every dependency is required:
+ * defaults spread under a partial would let one forgotten key in a test boot
+ * out the developer's real LaunchAgent.
  *
- * Two things this must not do, both of which it used to:
+ * Success is never reported on the strength of:
  *
- * 1. Report success on the strength of the launchd bootout alone.
- *    `isAutostartEnabled()` only checks that the plist FILE exists, and
- *    `stopLaunchdJob()` passes `ignoreFailure: true` so "no such job" is
- *    swallowed. With the plist on disk but the running daemon started by hand,
- *    the old code booted out a job that was not loaded, printed "Stopped
- *    Tomo", and left the manual daemon polling Telegram and holding the `imsg
- *    rpc` child — after which `tomo start` said "already running" with no
- *    explanation. So: always fall through to the pid file, exactly as
- *    `restartAutostart()` already does.
- *
- * 2. Report success on the strength of having SENT SIGTERM. The signal is
- *    asynchronous and the daemon's handler runs `agent.stop()` first, so the
- *    old `kill(); console.log("Stopped Tomo")` was true only by coincidence —
- *    and false outright when the handler was wedged. Wait for the pid to go
- *    away, and say so honestly when it does not.
+ * 1. The launchd bootout alone. `isAutostartEnabled()` only checks that the
+ *    plist file exists, and `stopLaunchdJob()` swallows "no such job", so a
+ *    daemon started by hand would keep running. Always fall through to the pid
+ *    file, as `restartAutostart()` does.
+ * 2. Having sent SIGTERM. The daemon's handler runs `agent.stop()` first and
+ *    can wedge: wait for the pid to go away, and say so when it does not.
  */
 export async function performStopWith(deps: StopDeps): Promise<StopOutcome> {
   const autostart = deps.autostartEnabled();
-  // Read the pid BEFORE the bootout: launchd may reap the process, and a pid
-  // read afterwards would be null and indistinguishable from "not running".
+  // Read the pid before the bootout: launchd may reap the process, and a pid
+  // read afterwards would be indistinguishable from "not running".
   const record = deps.runningRecord();
 
   if (autostart) {
@@ -119,29 +99,25 @@ export async function performStopWith(deps: StopDeps): Promise<StopOutcome> {
   }
   const pid = record.pid;
 
-  // The bootout above may already have taken it down — and, since that was
-  // an await, the pid may by now belong to someone else. Confirm the recorded
-  // identity immediately before signalling, not just before the bootout:
-  // SIGTERMing a stranger who inherited a recycled pid is worse than doing
-  // nothing. Either way, wait for the pid to actually disappear.
+  // The bootout may already have taken it down, and after that await the pid
+  // may belong to someone else: confirm the recorded identity right before
+  // signalling, since SIGTERMing a stranger is worse than doing nothing.
   const stopped = { code: 0, message: `Stopped Tomo (PID ${pid})${autostartNote}.` };
   if (deps.alive(pid)) {
-    // Identity changed under us: the daemon is gone and the pid is someone
-    // else's. Nothing to signal, and nothing to wait 60s for either.
+    // The daemon is gone and the pid is someone else's: nothing to signal or
+    // wait for.
     if (!deps.recordLive(record)) return stopped;
     try {
       deps.kill(pid, "SIGTERM");
     } catch {
-      /* raced away between the liveness check and the signal — the wait below settles it */
+      /* raced away between the liveness check and the signal: the wait below settles it */
     }
   }
 
   if (await deps.wait(pid, deps.timeoutMs)) return stopped;
 
-  // The pid is alive, but is it still OUR daemon? The poll is deliberately
-  // cheap (`kill(pid, 0)`), so a daemon that exited and had its pid recycled
-  // by an unrelated process looks identical to one that is wedged. Confirm
-  // once, here, rather than 600 times during the poll.
+  // The poll is plain liveness, which cannot tell a wedged daemon from a
+  // recycled pid: confirm identity once, here.
   if (!deps.recordLive(record)) return stopped;
 
   return {
@@ -179,10 +155,9 @@ export const stopCommand = new Command("stop")
 /**
  * Persist a CLI-invoked restart's reason, attributing the initiating session
  * so the reason is delivered back to that session (and only there) after the
- * restart. The env var is stamped into every session's Bash environment by
- * the daemon; the --session flag exists as an explicit override. Terminal-run
- * restarts have neither → unattributed → legacy blessed-session delivery.
- * Exported for tests; `reasonFile`/`env` are injectable for the same reason.
+ * restart. The daemon stamps the env var into every session's Bash
+ * environment; `--session` overrides it. A restart from a terminal has
+ * neither and is unattributed (legacy blessed-session delivery).
  */
 export function recordRestartReason(
   reason: string,
@@ -243,12 +218,10 @@ export const restartCommand = new Command("restart")
   .option("--reason <reason>", "Reason for restart (sent to agent after restart)")
   .option("--session <key>", `Session key the reason belongs to (defaults to $${TOMO_SESSION_KEY_ENV}, injected into every session's shell)`)
   .action(async (opts: { reason?: string; session?: string }) => {
-    // The env pair decides whether deferring is safe at all; an explicit
-    // --session is ATTRIBUTION and never the claim key. Filing under the
-    // --session value was wrong: only the session that ran the command has
-    // turn ends and tool results the daemon matches requests against, so
-    // `tomo restart --session <other>` produced a request nobody could claim,
-    // which sat until the sweep and never restarted anything.
+    // The env pair decides whether deferring is safe; `--session` is only
+    // attribution, never the claim key: only the session that ran the command
+    // has the turn ends and tool results the daemon matches requests against,
+    // so a request filed under another key would never be claimed.
     const deferTo = deferredRestartSessionKey();
     if (deferTo) {
       const request = createRestartRequest({
@@ -275,10 +248,8 @@ export const restartCommand = new Command("restart")
       const pid = record.pid;
       process.kill(pid, "SIGTERM");
       console.log(`Stopping Tomo (PID ${pid})…`);
-      // Bounded, on the same budget as `tomo stop` and the LaunchAgent
-      // restart. This was `while (isRunning(pid)) await sleep(300)` with no
-      // deadline and no output: SIGTERM landing mid-turn against a hung SDK
-      // query left `tomo restart` sitting at a blank prompt indefinitely.
+      // Bounded, on the same budget as `tomo stop`: SIGTERM landing mid-turn
+      // against a hung SDK query must not leave the command waiting forever.
       if (!await waitForExit(pid, DAEMON_STOP_TIMEOUT_MS) && isRecordedProcessLive(record)) {
         console.error(
           `Tomo (PID ${pid}) is still running ${Math.round(DAEMON_STOP_TIMEOUT_MS / 1000)}s after SIGTERM; `
@@ -288,7 +259,6 @@ export const restartCommand = new Command("restart")
       }
       console.log(`Stopped Tomo (PID ${pid})`);
     }
-    // Import and run start as daemon
     const { spawn } = await import("node:child_process");
     const child = spawn(process.execPath, [process.argv[1], "start"], {
       stdio: "inherit",

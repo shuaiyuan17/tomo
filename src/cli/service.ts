@@ -54,10 +54,9 @@ export async function enableAutostart(): Promise<void> {
       throw new Error(`Cannot back up the installed LaunchAgent before replacing it: ${(err as Error).message}`, { cause: err });
     }
   }
-  // Wait for the manual daemon to actually exit before handing the pid file
-  // to launchd. Bootstrapping while it was still inside its graceful shutdown
-  // — and with its exclusion claim already unlinked — started a second daemon
-  // alongside it. If it will not die, refuse rather than double up.
+  // Wait for a manually started daemon to exit before handing the pid file to
+  // launchd: bootstrapping during its graceful shutdown would start a second
+  // daemon beside it. If it will not die, refuse (stopRecordedDaemon throws).
   await stopRecordedDaemon(PID_FILE);
 
   writePlistAtomically(LAUNCH_AGENT_PLIST_PATH, plist);
@@ -120,47 +119,42 @@ export async function restartAutostart(): Promise<void> {
   }
   const domain = guiDomain();
   const askedAt = Date.now();
-  // The record's pid is what a NEW pid file must differ from; the pid we
-  // signal and wait on is only meaningful if it is still the recorded daemon.
-  // A recycled pid (SIGKILLed daemon, pid inherited by an editor) is alive but
-  // not ours: SIGTERMing it would kill a stranger, and waiting on it would
-  // time out on a process that is never going to exit for us.
+  // The record's pid is what a new pid file must differ from; the pid we
+  // signal and wait on must still be the recorded daemon. A recycled pid is
+  // alive but not ours: SIGTERM would kill a stranger, and the wait would time
+  // out.
   const oldRecord = readPidFileRecord(PID_FILE);
   const recordedPid = oldRecord?.pid ?? null;
   const oldPid = oldRecord !== null && isRecordedProcessLive(oldRecord) ? oldRecord.pid : null;
 
-  // Happy path: service is loaded → kickstart restarts it in place.
-  // If the plist is on disk but the service isn't loaded (e.g. after `tomo stop`
-  // which calls bootout), kickstart fails — bootstrap it from the plist instead.
+  // A loaded job is restarted in place by kickstart. When the plist is on disk
+  // but the job is not loaded (after `tomo stop`, which boots it out),
+  // kickstart fails: bootstrap it from the plist instead.
   try {
     await runLaunchctl(["kickstart", "-k", `${domain}/${LAUNCH_AGENT_LABEL}`]);
   } catch {
     await runLaunchctl(["bootstrap", domain, LAUNCH_AGENT_PLIST_PATH]);
   }
 
-  // If the running tomo wasn't actually the launchd-managed instance (e.g.
-  // started via `tomo start` directly), kickstart -k won't reach it. SIGTERM
-  // the PID-file PID directly so it exits and launchd can take over.
-  // Re-confirm the identity NOW, after the launchctl await: kickstart may
-  // already have reaped the old daemon and its pid can have been recycled in
-  // the meantime.
+  // A tomo launchd did not start (`tomo start` by hand) is out of
+  // kickstart's reach: SIGTERM it so launchd can take over. Identity is
+  // re-confirmed after the launchctl await, since kickstart may have reaped
+  // the old daemon and its pid been recycled meanwhile.
   if (oldPid !== null && oldRecord !== null && isRecordedProcessLive(oldRecord)) {
     try { process.kill(oldPid, "SIGTERM"); } catch { /* already dead */ }
   }
 
-  // kickstart returns as soon as SIGTERM is sent; wait for the old process to
-  // actually exit and a new one to come up before reporting success. Graceful
-  // shutdown can take tens of seconds if SIGTERM lands mid-turn (agent waits
-  // for the in-flight assistant response to finish before closing).
+  // kickstart returns once SIGTERM is sent: wait for the old process to exit
+  // and a new one to come up (see DAEMON_STOP_TIMEOUT_MS).
   const timeoutSec = Math.round(DAEMON_STOP_TIMEOUT_MS / 1000);
   const deadline = Date.now() + DAEMON_STOP_TIMEOUT_MS;
   let waitingOn = oldPid;
   for (let tick = 1; Date.now() < deadline; tick++) {
     await sleep(300);
     if (waitingOn !== null && isPidAlive(waitingOn)) {
-      // The poll is cheap liveness; every ~3s confirm it is still OUR daemon
-      // on that pid, so a recycled pid cannot hold the wait for the whole
-      // budget. (`ps` once per ten ticks, not once per tick.)
+      // The poll is cheap liveness; every tenth tick (~3s) `ps` confirms it is
+      // still our daemon, so a recycled pid cannot hold the wait for the whole
+      // budget.
       if (tick % 10 !== 0 || (oldRecord !== null && isRecordedProcessLive(oldRecord))) continue;
       waitingOn = null;
     }
@@ -186,9 +180,8 @@ function readPidFile(): number | null {
 }
 
 /**
- * Unload the running LaunchAgent job without removing the plist.
- * The service stops now, but will come back at next login.
- * Use disableAutostart() to remove permanently.
+ * Unload the running LaunchAgent job without removing the plist: the job
+ * comes back at next login. disableAutostart() removes it for good.
  */
 export async function stopLaunchdJob(): Promise<void> {
   if (!isMacOS()) {
@@ -216,9 +209,8 @@ async function runLaunchctl(
   }
 }
 
-/** launchd's post-SIGTERM grace period, in whole seconds. The same bound
- *  `tomo stop` gives the daemon, so a shutdown that launchd starts gets
- *  exactly as long as one a human starts. */
+/** launchd's post-SIGTERM grace period, in whole seconds: the same bound
+ *  `tomo stop` gives the daemon. */
 export const LAUNCH_AGENT_EXIT_TIMEOUT_SEC = Math.ceil(DAEMON_STOP_TIMEOUT_MS / 1000);
 
 export interface PlistInputs {
@@ -355,13 +347,13 @@ const defaultPathDeps: PathDeps = {
 /**
  * A path to the running node binary that survives a package-manager upgrade.
  *
- * `process.execPath` is the resolved binary, which under Homebrew is a
- * versioned keg (`<prefix>/Cellar/node@24/24.11.1/bin/node`). Written into the
- * plist as is, the daemon stops starting the moment an upgrade removes that
- * keg. Homebrew keeps two version-free links to it: `<prefix>/opt/<formula>`
- * (follows upgrades of the same formula, so the major version stays put) and
- * `<prefix>/bin/node` (whatever node is linked). The first one that resolves
- * to the very binary we are running wins; anything else is left untouched.
+ * Under Homebrew `process.execPath` is a versioned keg
+ * (`<prefix>/Cellar/node@24/24.11.1/bin/node`); written into the plist as is,
+ * the daemon stops starting once an upgrade removes that keg. Homebrew keeps
+ * two version-free links: `<prefix>/opt/<formula>` (same formula, so the major
+ * version stays put) and `<prefix>/bin/node` (whatever node is linked). The
+ * first that resolves to the running binary wins; anything else is returned
+ * unchanged.
  */
 export function stableNodePath(execPath: string, deps: PathDeps = defaultPathDeps): string {
   const match = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/.exec(execPath);

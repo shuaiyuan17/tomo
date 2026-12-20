@@ -11,20 +11,17 @@ import {
 
 const PID_FILE = defaultRuntimePaths.pidFile;
 
-// Liveness lives in exactly one place. There used to be three copies of a
-// `kill(pid, 0)` wrapper (here, start.ts, service.ts) and they disagreed about
-// EPERM, so a daemon owned by another uid was "dead" to two of them.
+// Liveness lives in one place (pidfile.ts; see isPidAlive there).
 export { isPidAlive, isRecordedProcessLive, waitForExit, DAEMON_STOP_TIMEOUT_MS };
 
 /**
  * The record in the daemon's pid file, or null when it is absent or stale.
- * Stale files are removed — under the pid-file lock, so this can never delete
- * a claim that a starting daemon has just re-taken.
+ * Stale files are removed under the pid-file lock, so this never deletes a
+ * claim a starting daemon has just re-taken.
  *
- * "Stale" means the recorded process is gone — including the pid-reuse case,
- * where the pid is alive but is now some OTHER process (see
- * {@link isRecordedProcessLive}). It deliberately does NOT mean "we could not
- * prove it is alive": a cross-uid daemon answers EPERM and stays.
+ * "Stale" means the recorded process is gone, including a pid now held by
+ * another process (see {@link isRecordedProcessLive}). It does not mean "could
+ * not prove it is alive": a cross-uid daemon answers EPERM and stays.
  */
 export function getRunningPidRecord(pidFile = PID_FILE): PidFileRecord | null {
   return readLivePidFileRecord(pidFile);

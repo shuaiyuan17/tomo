@@ -65,10 +65,9 @@ function refuseWhileRunning(): void {
 }
 
 /**
- * Take the lock the daemon holds for its whole
- * life (src/db/lock.ts), so a daemon launchd respawns meanwhile waits for it.
- * Refuses, without waiting, when the daemon or another maintenance command
- * holds it.
+ * Take the lock the daemon holds for its whole life (src/db/lock.ts), so a
+ * daemon launchd respawns meanwhile waits for it. Refuses, without waiting,
+ * when the daemon or another maintenance command holds it.
  */
 function takeMaintenanceLock(): MaintenanceLock {
   const path = maintenanceLockPath(config.tomoHome);
@@ -205,7 +204,7 @@ dbCommand
     if (!target) fail(`Unknown store "${store}". Stores: ${Object.keys(EXPORTS).join(", ")}`);
     if (process.env[TOMO_SESSION_KEY_ENV]?.trim()) fail("`tomo db export` is an operator command; run it from a terminal, not an agent's shell.");
     const rollbackFile = target.file();
-    // THE ROLLBACK FILE is written only by a plain export, from the live
+    // The rollback file is written only by a plain export, from the live
     // database, with Tomo stopped: Tomo imports that file at its next start
     // (it replaces the table), so anything else written there would replace
     // the live store. Everything else is a copy to a file of your choosing.

@@ -42,9 +42,8 @@ function clip(text: string, limit: number): { text: string; cut: boolean } {
  * What the daemon knows of a task beyond its record. `background`:
  * SubsessionService.backgroundRunning (only a waiting(external) task carries
  * it). `model`: the model id its turns run on, resolved (the record's, else
- * the configured default).
+ * the configured default). `agent`: an acp task's agent label from the config.
  */
-/** What the daemon knows about a task beyond its record: `agent`, an acp task's agent label from the config. */
 export interface SubsessionLive { background?: boolean; model?: string; agent?: string; pullRequests?: WebPullRequest[] }
 
 /** An acp agent's label is the owner's config text: kept short in the rail. */
@@ -83,7 +82,7 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
     status,
     ...(status === "waiting" && record.waitingOn ? { waitingOn: record.waitingOn } : {}),
     ...(action ? { ownerAction: clip(action, OWNER_ACTION_MAX).text, reportSeq: reportNumber(record) } : {}),
-    // What it asks, for the list's row: the question itself (the wait's reason only names it, in the harness's words), on one line, as short as what a report asks.
+    // For the list's row: the question on one line, as short as what a report asks.
     ...(asked ? { ask: clip(joinedLine(asked, OWNER_ACTION_MAX + 1), OWNER_ACTION_MAX).text } : {}),
     ...(step ? { step: clip(step, PLAN_STEP_MAX).text } : {}),
     ...(progress ? { progress } : {}),
@@ -226,9 +225,9 @@ export function subsessionDetail(record: SubsessionRecord, scope: string, now: n
   const earlierReports = (Array.isArray(record.earlierReports) ? record.earlierReports : [])
     .filter((e) => !!e && typeof e.seq === "number" && typeof e.text === "string").slice(-EARLIER_REPORTS_LIMIT)
     .map((e) => { const c = clip(e.text, BRIEF_LIMIT); return { seq: e.seq, text: c.text, ...(c.cut ? { truncated: true as const } : {}) }; });
-  // The steps ahead mean something only while the task can still take them.
   const compactions = (Array.isArray(record.compactions) ? record.compactions : []).filter((c) => !!c && c.ok === true && isTimestamp(c.at))
     .map((c): WebSubsessionCompaction => ({ at: c.at, by: c.by, ...(tokenCount(c.before) ? { before: Math.round(c.before) } : {}), ...(tokenCount(c.after) ? { after: Math.round(c.after) } : {}) }));
+  // The steps ahead mean something only while the task can still take them.
   const plan = OPEN.has(view.status) && record.plan?.length ? record.plan.map((step) => ({ text: clip(step.text, PLAN_STEP_MAX).text, status: step.status })) : undefined;
   return {
     ...view,

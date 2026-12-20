@@ -38,10 +38,10 @@ export interface InitAnswers {
 }
 
 /**
- * The config `tomo init` writes. It carries a single `owner` — never the
- * legacy `identities` — and channel allowlists only list groups, so none is
- * written: the owner's DMs are admitted through `owner`, and groups stay off
- * until activated with the secret.
+ * The config `tomo init` writes. It carries a single `owner`, never the legacy
+ * `identities`, and no channel allowlist (those list groups only): the owner's
+ * DMs are admitted through `owner`, and groups stay off until activated with
+ * the secret.
  */
 export function buildInitConfig(a: InitAnswers & { ownerName?: string }): { config: Record<string, unknown>; owner: OwnerConfig } {
   const owner: OwnerConfig = {
@@ -355,9 +355,8 @@ export type ClaudeRuntimeCheck =
   /** An API key will be used (no login needed): from ANTHROPIC_API_KEY, or saved in config.json. */
   | { kind: "ok"; version: string; auth: "api-key"; keySource: "environment" | "config" }
   | { kind: "not-logged-in"; version: string }
-  /** The check itself could not run to a verdict (rate limit, network,
-   *  timeout): the login may be fine — retry, don't send the user to a
-   *  browser login. */
+  /** The check could not reach a verdict (rate limit, network, timeout): the
+   *  login may be fine, so retry rather than send the user to a browser login. */
   | { kind: "unverified"; version: string; reason: "rate-limited" | "network" | "timeout"; detail: string }
   | { kind: "missing"; error: string };
 
@@ -375,10 +374,10 @@ export function classifyVerifyFailure(err: unknown): "rate-limited" | "network" 
 }
 
 /**
- * `tomo init`'s prerequisite. Tomo does NOT need a separately installed and
- * PATH-visible `claude`: sessions run the Agent SDK's bundled Claude Code
- * binary, and since #421 `/login` does too. So check that binary, and whether
- * it is logged in — unless an API key will be used, which needs no login.
+ * `tomo init`'s prerequisite. Tomo needs no separately installed `claude` on
+ * the PATH: sessions and `/login` run the Agent SDK's bundled Claude Code
+ * binary. So check that binary, and whether it is logged in, unless an API key
+ * will be used, which needs no login.
  */
 export async function checkClaudeRuntime(deps: {
   resolveExecutable?: () => string;
@@ -457,14 +456,14 @@ function clone<T>(value: T): T {
 }
 
 /**
- * The config `tomo init` writes, MERGED onto an existing one (`--force`).
- * Only what init asks again is replaced: the owner (for the channels picked
- * now — the name is decided by the caller and never silently changed), the
- * picked channels' token / provider, the model, the city if one was given,
- * the group secret if a new one was made, and `auth` when the user chose to
- * save an environment API key. Everything else — `auth`, model overrides,
- * web, allowlists, passive groups, `cliPath`, plugins, MCP servers,
- * an existing group secret… — is carried over untouched.
+ * The config `tomo init` writes, merged onto an existing one (`--force`). Only
+ * what init asks again is replaced: the owner (for the channels picked now;
+ * the caller decides the name, never silently changed), the picked channels'
+ * token and provider, the model, the city if given, the group secret if a new
+ * one was made, and `auth` when the user chose to save an environment API key.
+ * Everything else (an existing `auth`, model overrides, web, allowlists,
+ * passive groups, `cliPath`, plugins, MCP servers, an existing group secret)
+ * is carried over untouched.
  */
 export function mergeInitConfig(
   existing: RawConfig | undefined,
@@ -478,10 +477,10 @@ export function mergeInitConfig(
   const replaced = new Set<string>();
 
   const freshOwner = fresh.owner as { name: string; displayName?: string; telegram: string[]; imessage: string[] };
-  // The owner the daemon resolves today — an explicit `owner` block, or one
-  // derived from legacy `identities` / adopted from the allowlist. Basing the
-  // merge on the block alone dropped the handles of a legacy owner for every
-  // channel not picked now (e.g. Telegram DMs stopped being admitted).
+  // The owner the daemon resolves today: an explicit `owner` block, or one
+  // derived from legacy `identities` or adopted from the allowlist. The block
+  // alone would drop a legacy owner's handles for every channel not picked now
+  // (Telegram DMs would stop being admitted).
   const explicit = (typeof existing.owner === "object" && existing.owner !== null ? existing.owner : {}) as Record<string, unknown>;
   const resolved = currentOwner(existing).owner;
   const oldOwner: Record<string, unknown> = {
@@ -524,8 +523,8 @@ export function mergeInitConfig(
   return { config: out, kept, replaced: [...replaced] };
 }
 
-/** Left empty, MEMORY.md said "call them ." and the session was dm:owner.
- *  The "what should your assistant call you?" answer must not be empty. */
+/** The "what should your assistant call you?" answer must not be empty: an
+ *  empty one makes MEMORY.md say "call them ." and the session dm:owner. */
 export function requireUserName(value: string | undefined): string | undefined {
   return (value ?? "").trim() ? undefined : "Type a name or nickname (you can change it later).";
 }
@@ -553,14 +552,13 @@ export async function decideOwnerName(
 }
 
 /**
- * Pre-create the owner's `dm:` session — unless that would strand history.
+ * Pre-create the owner's `dm:` session, unless that would strand history.
  *
  * - The owner key already has (or had) an entry: nothing to do.
- * - A legacy per-channel session of the owner exists (an install from before
- *   identities, or a raw session from the open-channel era): do NOT
- *   pre-create. An existing owner entry blocks the one-time adoption, which
- *   is what would carry that history, its cron jobs and its model override
- *   into `dm:<owner>`; the daemon's first start does that adoption.
+ * - A legacy per-channel session of the owner exists: do not pre-create. An
+ *   existing owner entry blocks the one-time adoption (on the daemon's first
+ *   start) that carries that history, its cron jobs and its model override
+ *   into `dm:<owner>`.
  * - Otherwise create the metadata-only entry, so every channel connected
  *   later joins it.
  */

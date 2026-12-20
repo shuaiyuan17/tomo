@@ -11,17 +11,16 @@ import { fetchedPage, mayBeAssistant, metaModels, parseEntry, reportUnreadable, 
 
 /**
  * Bounded, read-only pages over one subagent's transcript
- * (`<sdkSessionsDir>/<sdkSessionId>/subagents/agent-<taskId>.jsonl`, the
- * layout `listSubagents` documents; a local_agent's task_id is its agentId).
- * What the SDK's records look like is known only to sdk-transcript.ts (which
- * also says why this is not the SDK's own reader); this module turns its
- * normalised entries into clipped, scrubbed view items.
+ * (subagentTranscriptFile). What the SDK's records look like is known only
+ * to sdk-transcript.ts (which also says why this is not the SDK's own
+ * reader); this module turns its normalised entries into clipped, scrubbed
+ * view items.
  *
  * Pages are byte windows over complete JSONL lines, so they are cheap to
  * page backwards ("load earlier") and to tail (`after` = the previous
  * page's `end`) while the subagent is still writing. Every text is clipped
- * and secret-scrubbed; the subagent's own prompt (its first user message) is
- * not returned, as the task panel never carries prompts either.
+ * and secret-scrubbed. The subagent's own prompt (its first user message) is
+ * in no page: readSubagentBrief serves it.
  */
 
 export const PAGE_BYTES = 256 * 1024;
@@ -102,12 +101,12 @@ function itemsFromEntry(entry: Entry, offset: number, redact?: ToolRedaction): S
   return itemsFromBlocks(entry, entry.content, offset, redact);
 }
 
-/** Optional server-side masking of tool inputs and outputs (the main chat applies #492's redaction). */
+/** Optional server-side masking of tool inputs and outputs (the main chat's, session-tools.ts). */
 export interface ToolRedaction {
   /** Redacts a call's input; `name` lets a caller drop the body of a call it withholds. */
   input: (input: Record<string, unknown>, name: string) => Record<string, unknown>;
   output: (text: string) => string;
-  /** Asked with the RAW input: does this call reach memory/private? Its tool item is then marked `privateOutput`. */
+  /** Asked with the raw input: does this call reach memory/private? Its tool item is then marked `privateOutput`. */
   reachesPrivate?: (name: string, input: Record<string, unknown>) => boolean;
   /**
    * Read Tomo's own tool calls into `activity` (activity.ts). Only where the
@@ -198,7 +197,7 @@ function itemsFromBlocks(entry: Extract<Entry, { kind: "message" }>, content: Bl
   return items;
 }
 
-/** An activity's text fields through the caller's output redaction too (the main chat's #492 rules). */
+/** An activity's text fields through the caller's output redaction too. */
 function redactActivity<T extends object>(activity: T, redact?: ToolRedaction): T {
   if (!redact) return activity;
   return Object.fromEntries(Object.entries(activity).map(([key, value]) => [key, key === "kind" ? value
@@ -215,8 +214,8 @@ function todoEntry(todo: { content: string; status: TodoEntry["status"]; activeF
 /**
  * Links as they may be sent: a URL that the UI's redaction would change (a
  * token in its query string, a credential shape) is left out rather than
- * shown altered or whole;
- * titles are clipped and scrubbed. Undefined when none is left.
+ * shown altered or whole; titles are clipped and scrubbed. Undefined when
+ * none is left.
  */
 function sources(links: ReadonlyArray<WebLink | undefined>, redact?: ToolRedaction): WebSource[] | undefined {
   const kept = links.flatMap((link): WebSource[] => {
@@ -323,7 +322,7 @@ export async function readSubagentPage(sdkSessionsDir: string, sdkSessionId: str
     const start = all || cursor.after !== undefined ? page.start : kept[0].line.offset;
     const end = all || cursor.after === undefined ? page.end : kept.at(-1)!.line.offset + kept.at(-1)!.line.bytes;
     // Lines the parser did not recognise: said in the page (the view notes
-    // it) and logged once per file — a changed format must not read as empty.
+    // it) and logged once per file. A changed format must not read as empty.
     const unreadable = kept.filter((entry) => entry.problems.length);
     reportUnreadable(canonical, "subagent", unreadable.length, unreadable.flatMap((entry) => entry.problems));
     return { items, start, end, size, hasEarlier: start > 0, ...(unreadable.length ? { unreadable: unreadable.length } : {}) };
@@ -354,9 +353,9 @@ async function openUnder(sdkSessionsDir: string, path: string): Promise<FileHand
 }
 
 /**
- * The model a subagent runs on. First from its meta.json — written when the
- * subagent is spawned, so it is there before any transcript entry:
- * `pickedEffortModel` (the resolved id), else `model`. Then, as a fallback,
+ * The model a subagent runs on. First from its meta.json, written when the
+ * subagent is spawned and so there before any transcript entry (metaModels).
+ * Then, as a fallback,
  * `message.model` of the first assistant entry in its transcript (the SDK's
  * task events carry no model). Undefined when neither has one yet.
  */
@@ -400,9 +399,9 @@ async function readTranscriptModel(sdkSessionsDir: string, sdkSessionId: string,
 }
 
 /**
- * The brief: the text of the transcript's FIRST entry, when it is a user
- * entry (the prompt the subagent was spawned with). Later user entries —
- * messages sent while it ran, including after a resume — are never the
+ * The brief: the text of the transcript's first entry, when it is a user
+ * entry (the prompt the subagent was spawned with). Later user entries
+ * (messages sent while it ran, including after a resume) are never the
  * brief. Clipped to BRIEF_LIMIT characters and secret-scrubbed.
  */
 export async function readSubagentBrief(sdkSessionsDir: string, sdkSessionId: string, taskId: string): Promise<SubagentBrief | undefined> {

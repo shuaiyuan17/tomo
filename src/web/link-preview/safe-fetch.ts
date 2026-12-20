@@ -14,7 +14,7 @@ import { isPublicAddress } from "./address.js";
  * the page. So:
  *
  * - http and https only, on their default ports, with no credentials in the URL;
- * - the host is resolved here and EVERY address it has must be public
+ * - the host is resolved here and every address it has must be public
  *   (address.ts), and the connection goes to the address that was checked
  *   (the socket's `lookup` returns it), so a name that answers differently a
  *   moment later (DNS rebinding) changes nothing;

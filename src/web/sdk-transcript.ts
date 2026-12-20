@@ -1,33 +1,34 @@
 import { join } from "node:path";
 
 /**
- * EVERYTHING the web views know about the Claude Agent SDK's on-disk
+ * Everything the web views know about the Claude Agent SDK's on-disk
  * transcript format lives in this module: where the files are, which JSONL
  * records are conversation messages, where their content blocks sit, and
  * what a queued message looks like. The readers (subagent-reader.ts,
  * session-tools.ts) see only the normalised `Entry` below.
  *
- * Why not the SDK's own readers (`getSessionMessages`, `getSubagentMessages`,
- * `listSubagents`)? As of 0.3.325 each call reads the WHOLE file
- * (`readFile`; a main transcript over 5 MiB from its last compact boundary
- * on), parses every line and rebuilds the parentUuid chain before it
- * applies `limit`/`offset` as an array slice; it has no byte cursor, so the
- * 2-second live tail would re-read a multi-megabyte transcript every poll and
- * "load earlier" would re-read it per page. Its `dir` is a project working
+ * The SDK's own readers (`getSessionMessages`, `getSubagentMessages`,
+ * `listSubagents`) do not fit, as of 0.3.325: each call reads the whole file
+ * (a main transcript over 5 MiB from its last compact boundary on), parses
+ * every line and rebuilds the parentUuid chain before applying
+ * `limit`/`offset` as an array slice. With no byte cursor, the 2-second live
+ * tail would re-read a multi-megabyte transcript every poll and "load
+ * earlier" would re-read it per page. Its `dir` is a project working
  * directory resolved against `CLAUDE_CONFIG_DIR`, not the sessions directory
  * the daemon hands the web process, and its messages carry no byte offset to
  * key a stable item id on. `listSubagents` returns ids, not paths, from an
- * unbounded recursive walk. So the bounded byte-window reader stays, and the
- * format it depends on is pinned instead: tests/web-sdk-transcript-agreement
- * runs the SDK's readers and ours over the same files and fails when they
- * stop agreeing (an SDK upgrade that changes the format fails a test instead
- * of emptying the view), and a record the parser does not recognise is
- * COUNTED (`problems`), surfaced in the view and logged once per file —
+ * unbounded recursive walk.
+ *
+ * So this bounded byte-window reader pins the format instead:
+ * tests/web-sdk-transcript-agreement.test.ts runs the SDK's readers and ours
+ * over the same files, so an SDK upgrade that changes the format fails a test
+ * instead of emptying the view; and a record the parser does not recognise
+ * is counted (`problems`), surfaced in the view and logged once per file,
  * never silently dropped.
  *
  * The content blocks themselves (text / thinking / tool_use / tool_result /
  * image) are the Anthropic Messages API's public shapes, which the SDK
- * stores verbatim (`SessionMessage.message`). The few TOOL formats the views
+ * stores verbatim (`SessionMessage.message`). The few tool formats the views
  * read more closely live here too: TodoWrite's input (the todo list),
  * WebFetch's `url`, and the links a WebSearch result lists.
  */
@@ -58,9 +59,9 @@ export function metaModels(raw: string): unknown[] {
   const meta = JSON.parse(raw) as { pickedEffortModel?: unknown; model?: unknown } | null;
   const model = meta?.model;
   const picked = meta?.pickedEffortModel;
-  // A spawn-time override is an alias ("fable", "opus"). `pickedEffortModel` is
-  // not always the id that alias resolved to: a "fable" subagent spawned from an
-  // Opus session wrote `pickedEffortModel: "claude-opus-5-5"` and ran on
+  // A spawn-time override is an alias ("fable", "opus"), and `pickedEffortModel`
+  // is not always the id it resolved to: a "fable" subagent spawned from an Opus
+  // session can record `pickedEffortModel: "claude-opus-5-5"` and run on
   // claude-fable-5-2. Trust it only when it is of the alias's family; otherwise
   // say nothing, so the transcript's own model is read.
   if (typeof model === "string" && !model.startsWith("claude-") && model !== "inherit") {
@@ -120,8 +121,8 @@ export function parseEntry(line: string): { entry: Entry; problems: Problem[] } 
   const ts = typeof r.timestamp === "string" ? Date.parse(r.timestamp) || undefined : undefined;
   // A message sent while the subagent was busy is first written as a
   // `queued_command` attachment; the SDK later folds it into the next API
-  // request (an `api-request-blob` entry, the API's own copy — never shown,
-  // so it is not shown twice).
+  // request (an `api-request-blob` entry, the API's own copy, never shown so
+  // that it is not shown twice).
   if (r.type === "attachment") {
     const attachment = r.attachment as { type?: unknown; prompt?: unknown } | undefined;
     if (attachment?.type !== "queued_command" || typeof attachment.prompt !== "string" || !attachment.prompt.trim()) return { entry: { kind: "other" }, problems: [] };
@@ -316,7 +317,7 @@ const MAX_REPORTED_FILES = 1_024;
 export function setUnreadableReporter(fn: ((report: UnreadableReport) => void) | undefined): void { reporter = fn; }
 
 /**
- * Report a file's unreadable entries (`count` lines, for these reasons) ONCE
+ * Report a file's unreadable entries (`count` lines, for these reasons) once
  * per file for the life of the process; later reads of it stay quiet.
  */
 export function reportUnreadable(file: string, view: UnreadableReport["view"], count: number, problems: readonly Problem[]): void {

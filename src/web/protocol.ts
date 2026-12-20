@@ -27,7 +27,7 @@ export { WEB_REPLY_TEXT_LIMIT } from "./reply-limits.js";
  * The earlier message a web message answers, as the iMessage channel sees a
  * long-press Reply or a tapback: its text, quoted to the agent by the same
  * `[replying to: "…"]` / `[reacting to: "…"] [tapback: …]` markers
- * (channels/text-utils.ts). With `reaction` the message IS the tapback, and
+ * (channels/text-utils.ts). With `reaction` the message is the tapback, and
  * carries no text or attachments of its own.
  */
 export const webReplySchema = z.object({
@@ -49,8 +49,8 @@ export const messageInputSchema = z.object({
     type: z.string().max(255),
   }).strict()).min(1).max(6).optional(),
   /** Resending an interrupted message: files it already filed (their paths, as
-   *  its request lists them), attached again from where they are — never a
-   *  path the daemon did not file for an interrupted request. */
+   *  its request lists them), attached again from where they are. Never a path
+   *  the daemon did not file for an interrupted request. */
   refiled: z.array(z.string().min(1).max(4096)).min(1).max(6).optional(),
   /** Replying to (or, with `reaction`, reacting to) an earlier message. */
   reply: webReplySchema.optional(),
@@ -318,8 +318,10 @@ export type ToolActivity =
   | { kind: "task_message"; id: string; text: string; textTruncated?: true; withOwner?: true }
   | { kind: "task_cancel" | "task_done" | "task_needs_owner"; id: string; reason?: string }
   | { kind: "task_status"; id?: string }
-  /** `text`: the message without its MEDIA:/STICKER: tags (`media`: file names only; `stickers`: how many); `chars`: the whole message's length. */
-  /** `toOwner`: to the owner's own conversation; `targetId`: the WebSession.id of the conversation it went to. */
+  /**
+   * `text`: the message without its MEDIA:/STICKER: tags (`media`: file names only; `stickers`: how many); `chars`: the whole message's length.
+   * `toOwner`: to the owner's own conversation; `targetId`: the WebSession.id of the conversation it went to.
+   */
   | { kind: "send_message"; target: string; toOwner?: true; targetId?: string; mode: "direct" | "delegate"; text: string; textTruncated?: true; chars: number; media?: string[]; stickers?: number;
     replyTo?: string; effect?: string }
   | { kind: "react_to_message"; target: string; reaction: string; remove?: true }
@@ -436,11 +438,6 @@ export interface WebUsageWindow {
   resetsAt: number | null;
   active: boolean; elevated: boolean;
 }
-/**
- * Claude subscription usage, as the `/usage` command reads it. `state` names
- * what happened: ok, empty (the endpoint returned no windows), or why it
- * failed (no_token, network, timeout, http_error, …).
- */
 export interface WebUsageProfile {
   name: string;
   selected: boolean;
@@ -449,6 +446,11 @@ export interface WebUsageProfile {
   windows: WebUsageWindow[];
 }
 
+/**
+ * Claude subscription usage, as the `/usage` command reads it. `state` names
+ * what happened: ok, empty (the endpoint returned no windows), or why it
+ * failed (no_token, network, timeout, http_error, …).
+ */
 export interface WebUsage {
   profiles?: WebUsageProfile[];
   state: "ok" | "empty" | "api_key" | "no_token" | "credentials_unreadable" | "token_expired" | "refresh_pending"
@@ -487,7 +489,7 @@ export interface WebCostDay {
   byCategory: WebCostSplit;
   /** Before the first ledger row: nothing was recorded (not "a $0 day"). */
   recorded: boolean;
-  /** Before the #389 fix (Sep 23): too high, shown marked, never compared. */
+  /** Holds rows charged too high (before 2026-09-23, UsageLedgerRow.overcounted): shown marked, never compared. */
   overcounted: boolean;
   /** Rebuilt from the activity log (backfill.ndjson). */
   backfilled: boolean;
@@ -731,14 +733,15 @@ export interface WebCredentialResult { status: "stored" | "cancelled" }
  * A group's open `request_permission` (src/permissions/broker.ts), for the
  * owner's card: the group, the path as the harness resolved it, read or
  * write, the agent's own reason and the triggering call. One per group.
+ * `action`: a tool call the group's turn may not make by itself (path empty,
+ * access meaningless); it is allowed once or denied.
  */
-/** `action`: a tool call the group's turn may not make by itself (path empty, access meaningless); it is allowed once or denied. */
 export interface WebPermissionRequest { id: string; code: string; group: string; path: string; access: "read" | "write"; reason: string; command?: string; expiresAt: number; action?: { tool: string; summary: string } }
 /** The card's answer (POST /permissions/<id>). */
 export const permissionDecisionSchema = z.object({ decision: z.enum(["once", "always", "deny"]) }).strict();
 export type WebPermissionDecision = z.infer<typeof permissionDecisionSchema>["decision"];
 export interface WebPermissionResult { status: "allowed_once" | "allowed_always" | "denied"; grantId?: string }
-/** Take back a group's Always allow (POST /permissions/revoke), by its grant id. The Permissions page (PR-3) builds on it. */
+/** Take back a group's Always allow (POST /permissions/revoke), by its grant id. */
 export const permissionRevokeSchema = z.object({ grantId: z.string().regex(/^G-[A-HJ-NP-Z2-9]{6}$/) }).strict();
 export interface WebPermissionRevokeResult { status: "revoked" }
 /** A file (not a picture) the agent sent, filed in the outgoing media store: shown as a card, fetched as a download. */
@@ -765,15 +768,15 @@ export type WebEvent =
   | { type: "suggestion"; sessionId: string; text: string | null }
   /** The home's scene or one of its pictures changed: the page re-reads /home. */
   | { type: "home"; revision: string }
-  /** What Tomo is doing changed. REPLACE semantics. */
+  /** What Tomo is doing changed. Replaces the page's copy. */
   | { type: "home-status"; status: HomeStatus }
   /** Tomo wants to look at its home: an open Home page answers with POST /home/snapshot. */
   | { type: "home-look"; requestId: string }
-  /** The open credential request for the card; null: none (answered, refused, expired). REPLACE semantics. */
+  /** The open credential request for the card; null: none (answered, refused, expired). Replaces the page's copy. */
   | { type: "credential-request"; request: WebCredentialRequest | null }
-  /** Every open permission request; empty: none. REPLACE semantics. */
+  /** Every open permission request; empty: none. Replaces the page's copy. */
   | { type: "permission-requests"; requests: WebPermissionRequest[] }
-  /** All tasks of one session, live and recently ended. REPLACE semantics. */
+  /** All tasks of one session, live and recently ended. Replaces the page's copy for that session. */
   | { type: "tasks"; sessionId: string; tasks: WebTask[] }
   /** Tomo reacted to (null: took back its reaction on) one of the owner's web messages. */
   | { type: "reaction"; sessionId: string; requestId: string; reaction: WebReaction | null };
@@ -786,10 +789,11 @@ export interface WebBootstrap extends WebCatalog {
   blocks: Extract<WebEvent, { type: "block" }>[];
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
-  /** Optional features this daemon serves (absent on older daemons). */
-  /** `uploads`: images can be attached; `files`: any other file can. */
-  /** `maxImageBytes` / `maxFileBytes`: the largest upload taken as an image / as any other file. */
-  /** `homePage`: the version (SHA-256) of the embedded room page, GET /home/page; absent: none, or an older daemon. */
+  /**
+   * Optional features this daemon serves (absent on older daemons). `uploads`: images can be attached; `files`: any
+   * other file can. `maxImageBytes` / `maxFileBytes`: the largest upload taken as an image / as any other file.
+   * `homePage`: the version (SHA-256) of the embedded room page, GET /home/page; absent: none, or an older daemon.
+   */
   capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
@@ -800,7 +804,7 @@ export interface WebBootstrap extends WebCatalog {
   reactions?: Record<string, WebReaction>;
   /** What the UI calls the agent (config `agent.name`, else IDENTITY.md, else "Tomo"); absent on older daemons. */
   agentName?: string;
-  /** Config `locale`: the UI's default language (absent: unset, or an older daemon — the browser's language). */
+  /** Config `locale`: the UI's default language. Absent (unset, or an older daemon): the browser's language. */
   locale?: Locale;
   /** The open credential request, so a reload still shows the card (absent: none, or an older daemon). */
   credentialRequest?: WebCredentialRequest | null;
@@ -1377,7 +1381,7 @@ export interface WebCompactResult { status: "queued" | "already_requested"; requ
  * The latest compact request and where it stands: accepted (queued for
  * Tomo), declined (refused: tasks were running), done (the turn finished and
  * the recorded context clearly dropped), unverified (the turn finished but
- * no drop is visible — Tomo may have skipped it), failed (it did not finish).
+ * no drop is visible: Tomo may have skipped it), failed (it did not finish).
  */
 export interface WebCompactState { requestId: string; state: "accepted" | "declined" | "done" | "unverified" | "failed"; at: number }
 

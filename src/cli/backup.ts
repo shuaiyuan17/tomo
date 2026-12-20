@@ -48,14 +48,12 @@ export class BackupDirError extends Error {}
 
 /**
  * The backups directory: `backup.dir` from config.json when set, otherwise
- * `~/Backups/tomo`. create, list, prune and restore all go through this, so
- * they can never disagree about where the backups are.
+ * `~/Backups/tomo`. Every subcommand goes through this, so they never disagree.
  *
  * An unusable setting throws rather than falling back to the default: an
- * invalid `backup.dir`, and also a config.json that could not be read at all
- * (then nobody can say whether `backup.dir` was set). The setting exists to
- * move multi-gigabyte archives off a disk; quietly writing them back onto
- * that disk is the outcome it was set to prevent.
+ * invalid `backup.dir`, or a config.json that could not be read (then nobody
+ * can say whether `backup.dir` was set). The setting exists to keep
+ * multi-gigabyte archives off a disk; falling back would write them onto it.
  */
 export function resolveBackupsDir(): { dir: string; configured: boolean } {
   const backup = config.backup;
@@ -70,19 +68,16 @@ export function resolveBackupsDir(): { dir: string; configured: boolean } {
 }
 
 /**
- * Check a CONFIGURED backups directory before any subcommand uses it. The
- * default directory is not checked and keeps its old behaviour (created on
- * demand by `create`).
+ * Check a configured backups directory before any subcommand uses it. The
+ * default directory is not checked (`create` makes it on demand).
  *
- * - It must already EXIST, and is never created. When the disk it lives on
- *   is not mounted, its parent can still exist, or be creatable, on the
- *   system disk, and `mkdir -p` would put the whole backup exactly where the
- *   setting was meant to keep it off. Making the directory once by hand is
- *   the price of that guarantee.
- * - It must NOT BE A MOUNT POINT itself. An unmounted disk can leave an empty
+ * - It must already exist, and is never created: with its disk unmounted, its
+ *   parent can still exist or be creatable on the system disk, and `mkdir -p`
+ *   would put the backup exactly where the setting keeps it off.
+ * - It must not be a mount point itself: an unmounted disk can leave an empty
  *   directory at its mount point on the system disk, indistinguishable from
- *   the real thing by any check made then. A folder INSIDE the disk simply
- *   vanishes with it, which the existence check above catches.
+ *   the real one. A folder inside the disk vanishes with it, which the
+ *   existence check catches.
  * - It must not sit inside anything a backup copies or a restore replaces,
  *   or a backup would copy itself and a restore would delete its own source.
  * - For `create`, it must be writable.
@@ -95,7 +90,7 @@ export function assertUsableBackupsDir(
   const fix = `Mount the disk or create the directory, or change backup.dir in ${CONFIG_PATH} `
     + `(remove it to use the default ${defaultBackupsDir()}).`;
   for (const src of sources) {
-    // Lexically AND on real paths: either side may sit behind a symlink.
+    // Lexically and on real paths: either side may sit behind a symlink.
     if (isInsideDir(dir, src) || isInsideDir(realOrSelf(dir), realOrSelf(src))) {
       throw new BackupDirError(
         `Backup directory ${dir} is inside ${src}, which backups copy and restores replace. Change backup.dir in ${CONFIG_PATH}.`,
@@ -204,11 +199,9 @@ function deviceOfNearest(path: string): string | null {
   }
 }
 
-// Local backups are one leg of three (local / iCloud / R2), and each one is a
-// full copy — they do not dedupe. A daily archive grew from 1.7 GB to 2.8 GB
-// over two weeks, so 14 days was holding 32 GB on a disk that was down to 21 GB
-// free. Seven days of local history plus the other two legs is the trade we
-// picked (2026-08-16). Override with TOMO_BACKUP_RETENTION_DAYS.
+// Each local backup is a full copy (no dedupe) of a multi-gigabyte tree, and
+// local backups are one of three legs (local, iCloud, R2), so a week of local
+// history is enough. Override with TOMO_BACKUP_RETENTION_DAYS.
 export const DEFAULT_RETENTION_DAYS = 7;
 /** Ten years. Past this a value is a typo or a units mix-up, not a policy. */
 export const MAX_RETENTION_DAYS = 3650;
@@ -216,28 +209,16 @@ export const MAX_RETENTION_DAYS = 3650;
 /**
  * Resolve the retention window from `TOMO_BACKUP_RETENTION_DAYS`.
  *
- * This used to be a bare `Number(env ?? 7)`, which failed in both directions
- * and silently. `"7d"` — a plausible typo in a shell profile or a launchd
- * `EnvironmentVariables` block — is `NaN`, so `Date.now() - NaN` is `NaN`,
- * every `date < NaN` is false, and pruning stops entirely with no "Pruned N"
- * line to notice: exactly the unbounded growth this file's comment above was
- * written about. `0` (or a negative) puts the cutoff at or after now, so the
- * backup that was just created is itself deleted, along with every other one,
- * and the command then prints `Backup complete: 0 B` because the size is read
- * after the prune.
- *
  * Anything not a finite value in [1, MAX_RETENTION_DAYS] falls back to the
- * default and says so — including an empty string, which is how a shell
- * profile most often 'unsets' a variable.
+ * default and says so, including an empty string (how a shell profile most
+ * often "unsets" a variable). A non-number such as `"7d"` would make the
+ * cutoff NaN and silently stop pruning; `0` or less would delete every
+ * backup, the one just made included; a huge value disables pruning as
+ * thoroughly as NaN.
  */
 export function resolveRetentionDays(raw: string | undefined): number {
   if (raw === undefined) return DEFAULT_RETENTION_DAYS;
   const parsed = Number(raw);
-  // An UPPER bound as well as a lower one. A retention of a million days is
-  // not a policy, it is a typo or a units mix-up (milliseconds, seconds), and
-  // it disables pruning exactly as thoroughly as NaN did — silently, and with
-  // the same unbounded-growth consequence the comment above describes. Ten
-  // years is far past any plausible intent.
   if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 1 || parsed > MAX_RETENTION_DAYS) {
     console.warn(
       `Ignoring TOMO_BACKUP_RETENTION_DAYS=${JSON.stringify(raw)} `
@@ -259,24 +240,16 @@ function timestamp(): string {
 /** True when `child` is `parent` or sits under it. Both resolved first. */
 function isInsideDir(child: string, parent: string): boolean {
   const rel = relative(resolve(parent), resolve(child));
-  // `..` as a path COMPONENT, not as a prefix: `..backups` is a child.
+  // `..` as a path component, not as a prefix: `..backups` is a child.
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 /**
- * The session registry and transcripts, WHEN they are not already inside
- * `~/.tomo/data`.
+ * The session registry and transcripts when `SESSIONS_DIR` (`runtime-paths.ts`)
+ * has moved them out of `~/.tomo/data`: copying only `data/` would then back up
+ * no conversation history at all, silently.
  *
- * `runtime-paths.ts` lets `SESSIONS_DIR` move them anywhere — onto a bigger
- * disk, out of a synced folder — and the backup copied `TOMO_HOME/data` and
- * nothing else. So on an overridden install the command printed "Backup
- * complete" over an archive containing zero transcripts and no session
- * registry, and a restore from it came back with no conversation history at
- * all. The failure was silent in both directions, which is the worst shape a
- * backup bug can have.
- *
- * Returns null on a default install, where `data/` already carries them and a
- * second leg would only duplicate the copy.
+ * Null on a default install, where `data/` already carries them.
  */
 function externalSessionsDir(): string | null {
   const sessionsDir = config.sessionsDir;
@@ -287,17 +260,15 @@ function externalSessionsDir(): string | null {
 /**
  * Filter for the workspace leg. Skips `.claude/` (its skills are copied
  * separately) and the workspace's top-level `tmp/`, which the harness reserves
- * for downloads and generated scratch files. Agents park build output and
- * worktrees there; one night it doubled a backup from 3.9 GB to 7.5 GB and
- * nearly filled the disk. Only the top-level `tmp` is skipped — a `tmp`
- * folder deeper in the tree is ordinary content.
+ * for downloads and scratch files: agents park build output and worktrees
+ * there, enough to double a backup. A `tmp` folder deeper in the tree is
+ * ordinary content.
  */
 export function workspaceBackupFilter(workspaceSrc: string): (src: string) => boolean {
   return (src) => {
     if (src.includes(`${sep}.claude${sep}`) || src.endsWith(`${sep}.claude`)) return false;
-    // Compared case-insensitively: on the default case-insensitive APFS an
-    // existing `TMP/` *is* the scratch directory, and cpSync reports its
-    // on-disk spelling.
+    // Case-insensitive: on the default case-insensitive APFS an existing
+    // `TMP/` is the scratch directory, and cpSync reports its on-disk spelling.
     const top = relative(workspaceSrc, src).split(sep)[0];
     return top.toLowerCase() !== "tmp";
   };
@@ -305,18 +276,16 @@ export function workspaceBackupFilter(workspaceSrc: string): (src: string) => bo
 
 /**
  * False for entries a backup cannot copy: Unix sockets, FIFOs and device
- * nodes. Node's `cpSync` has no branch for them and throws
- * `ERR_INTERNAL_ASSERTION` ("Unreachable code"), which aborted the whole
- * backup and left a `<stamp>.tmp` directory behind. A long-running helper
- * that listens on a socket inside the workspace was enough to trigger it.
- * They carry no data, so skipping them loses nothing.
+ * nodes. Node's `cpSync` throws `ERR_INTERNAL_ASSERTION` on them, which would
+ * abort the whole backup (a helper listening on a socket in the workspace is
+ * enough). They carry no data, so skipping them loses nothing.
  */
 export function isCopyableEntry(src: string): boolean {
   let st;
   try {
     st = lstatSync(src);
   } catch {
-    // Vanished between readdir and copy: let cpSync report it as before.
+    // Vanished between readdir and copy: let cpSync report it.
     return true;
   }
   return !(st.isSocket() || st.isFIFO() || st.isCharacterDevice() || st.isBlockDevice());
@@ -476,13 +445,9 @@ function dirSize(dir: string): number {
 
 /**
  * The only shape a backup directory name may have: `YYYY-MM-DD_HHMM`, as
- * produced by `timestamp()`.
- *
- * `listBackups` has always filtered on this, but `tomo backup restore <date>`
- * joined its argument onto the backups directory unchecked — so `restore ../../..` named
- * an arbitrary directory, which the restore then treats as a backup: it
- * `rmSync`s the live `~/.tomo/data` and `sdk-sessions` and copies whatever it
- * finds (or nothing) over them. Same predicate, both places.
+ * produced by `timestamp()`. Both `listBackups` and `restore` check it; an
+ * unchecked `restore ../../..` would treat an arbitrary directory as a backup
+ * and replace the live data with it.
  */
 export function isBackupName(name: string): boolean {
   return /^\d{4}-\d{2}-\d{2}_\d{4}$/.test(name);
@@ -494,7 +459,6 @@ function listBackups(backupsDir: string): { name: string; path: string; date: Da
     .filter((e) => e.isDirectory() && isBackupName(e.name))
     .map((e) => {
       const full = join(backupsDir, e.name);
-      // Parse date from folder name: YYYY-MM-DD_HHMM
       const [datePart, timePart] = e.name.split("_");
       const [y, m, d] = datePart.split("-").map(Number);
       const hh = Number(timePart.slice(0, 2));
@@ -547,21 +511,13 @@ function removeStaleStaging(backupsDir: string): void {
 }
 
 /**
- * Where `confirm()` draws its prompt.
- *
- * `rl.question` echoes the prompt to the interface's `output` stream, and the
- * restore tests drive the real command through commander with only
- * `process.stdin` faked — so every one of them printed a stray
- * "Proceed? [y/N] " into the middle of `npm test`'s output, 15 in all, with
- * nothing to say which test it came from. `process.stdin` is read at call
- * time (the tests swap it with `Object.defineProperty`), but the output side
- * has no such seam, and the tests cannot pass an argument through commander.
- * Hence a module-level one.
+ * Where `confirm()` draws its prompt. Module-level so the restore tests, which
+ * drive the real command through commander with only `process.stdin` faked,
+ * can keep the prompt out of the test output.
  */
 let promptOutput: NodeJS.WritableStream = process.stdout;
 
-/** Redirect the confirmation prompt; returns the previous stream so a caller
- *  can put it back. Exists for the tests — nothing in the CLI moves it. */
+/** Redirect the confirmation prompt (tests only); returns the previous stream. */
 export function setPromptOutput(stream: NodeJS.WritableStream): NodeJS.WritableStream {
   const previous = promptOutput;
   promptOutput = stream;
@@ -579,67 +535,49 @@ async function confirm(prompt: string): Promise<boolean> {
 }
 
 /**
- * A backup directory that passed validation, identified by BOTH its canonical
- * path and its filesystem identity.
- *
- * The path alone is not an identity. `realpathSync` answers "what does this
- * name point at right now", so a directory renamed away and replaced by
- * another ordinary directory at the same pathname resolves to the identical
- * string. `dev`+`ino` is what distinguishes the two.
+ * A backup directory that passed validation, identified by both its canonical
+ * path and its filesystem identity. The path alone is not an identity: a
+ * directory renamed away and replaced by another at the same pathname
+ * resolves to the identical string; `dev`+`ino` tells them apart.
  */
 export interface ResolvedBackup {
   /** Canonical path, symlinks resolved. */
   path: string;
-  /** Device id — an inode number is only unique within its filesystem. */
   dev: number;
-  /** Inode number, captured at validation time. */
+  /** Captured at validation time. */
   ino: number;
 }
 
 /**
  * Resolve `date` to the directory `restore` may read, or null to refuse.
+ * Restore replaces the live trees with the backup's, so the argument must pass
+ * four checks:
  *
- * Restore is the most destructive command here: for each of four components it
- * `rmSync`s the live tree and copies the backup's over it. So the argument has
- * to survive four separate questions, not one.
- *
- * 1. SHAPE. `YYYY-MM-DD_HHMM`, the same predicate `listBackups` applies. Alone
- *    this stops `restore ../../..`.
- * 2. KIND. `lstatSync`, NOT `statSync` or `existsSync`, both of which follow
- *    the link and answer about the target. A symlink at
- *    `~/Backups/tomo/2026-08-30_0142` pointing anywhere passes a shape check
- *    and an existence check while being a redirect, so the entry must be a
- *    real directory.
- * 3. CONTAINMENT, ON REAL PATHS. `realpathSync` both sides and require the
- *    candidate to sit directly inside the backups root. Lexical containment is
- *    not enough once any ancestor can be a link, and the root itself is under
- *    `homedir()`, which is a symlink on plenty of setups.
- * 4. IDENTITY. `dev`+`ino` from the same `lstat` that answered (2), so the
- *    caller can prove later that it is still looking at the same directory
- *    and not a replacement wearing its name.
+ * 1. Shape: `YYYY-MM-DD_HHMM` (`isBackupName`), which alone stops `../../..`.
+ * 2. Kind: `lstatSync`, not `statSync` or `existsSync`, which follow a link;
+ *    a symlink with a backup's name pointing anywhere must be refused.
+ * 3. Containment on real paths: the candidate sits directly inside the
+ *    backups root. Lexical containment is not enough once an ancestor can be
+ *    a link, and `homedir()` is one on plenty of setups.
+ * 4. Identity: `dev`+`ino` from the same `lstat` as (2), so the caller can
+ *    prove later it still has the same directory and not a replacement.
  */
 export function resolveBackupPath(date: string, backupsDir: string): ResolvedBackup | null {
   if (!isBackupName(date)) return null;
   const candidate = join(backupsDir, date);
   try {
-    // Refuses a symlink, a file, a socket — anything that is not a directory
-    // in its own right. The same stat supplies the identity below, so the
-    // kind and the identity describe ONE entry, not two observations that a
-    // swap could straddle. What this does not do is pin the entry: the
-    // `realpathSync` that follows is a separate syscall, and a directory
-    // renamed in between yields A's identity with B at the path. Node's `fs`
-    // has no `openat`, so no sequence of pathname syscalls can close that;
-    // it is the same residual as content changing under the copy itself.
+    // One stat gives both the kind and the identity, so no swap can straddle
+    // them. It does not pin the entry: a rename between it and `realpathSync`
+    // yields A's identity with B at the path. Node's `fs` has no `openat` to
+    // close that; it is the same residual as content changing under the copy.
     const entry = lstatSync(candidate);
     if (!entry.isDirectory()) return null;
     const realRoot = realpathSync(backupsDir);
     const realCandidate = realpathSync(candidate);
-    // Directly inside, not merely underneath: a backup is always one level
-    // down, so there is nothing to gain from accepting deeper paths.
+    // Directly inside, not merely underneath: a backup is always one level down.
     if (realCandidate !== join(realRoot, date)) return null;
     return { path: realCandidate, dev: entry.dev, ino: entry.ino };
   } catch {
-    // Missing, unreadable, or a broken link — all equally not restorable.
     return null;
   }
 }
@@ -658,7 +596,6 @@ function sameBackup(a: ResolvedBackup, b: ResolvedBackup | null): boolean {
 export const backupCommand = new Command("backup")
   .description("Backup and restore tomo data");
 
-// Default action: create a backup
 backupCommand
   .command("create", { isDefault: true })
   .description("Create a backup of all tomo data")
@@ -677,12 +614,11 @@ backupCommand
     const backupsDir = target.dir;
     const externalSessions = externalSessionsDir();
     const ts = timestamp();
-    // Staged as a sibling, `<stamp>.tmp` next to `<stamp>`, so the final
-    // rename never crosses a filesystem wherever the directory lives.
+    // Staged as the sibling `<stamp>.tmp`, so the final rename never crosses
+    // a filesystem.
     const dest = join(backupsDir, ts);
     const tmpDest = dest + ".tmp";
 
-    // Clean up any leftover partial backup
     if (existsSync(tmpDest)) {
       rmSync(tmpDest, { recursive: true, force: true });
     }
@@ -714,7 +650,7 @@ backupCommand
         console.log("  [--] workspace/ (not found)");
       }
 
-      // 2b. .claude/skills/ (custom skills — preserve symlinks to avoid bloating backup)
+      // 2b. .claude/skills/, symlinks kept as links so the backup does not bloat
       const skillsSrc = join(workspaceSrc, ".claude", "skills");
       const skillsDest = join(workspaceDest, ".claude", "skills");
       if (existsSync(skillsSrc)) {
@@ -740,8 +676,7 @@ backupCommand
         console.log("  [--] data/ (not found)");
       }
 
-      // 3b. sessions/ — only when SESSIONS_DIR has moved them out of data/,
-      // which the leg above already carries.
+      // 3b. sessions/, only when SESSIONS_DIR has moved them out of data/
       if (externalSessions) {
         if (copyIfExists(externalSessions, join(tmpDest, "sessions"))) {
           console.log("  [ok] sessions/");
@@ -759,7 +694,6 @@ backupCommand
         console.log("  [--] sdk-sessions/ (not found)");
       }
 
-      // Atomically move tmp dir to final destination
       renameSync(tmpDest, dest);
     } catch (err) {
       // A failed copy (a full disk, say) must not keep the space it took.
@@ -767,7 +701,6 @@ backupCommand
       throw err;
     }
 
-    // Prune old backups
     const pruned = pruneOldBackups(backupsDir);
 
     const size = dirSize(dest);
@@ -818,13 +751,10 @@ backupCommand
   .command("restore <date>")
   .description("Restore from a backup (e.g. 2026-04-10_1430)")
   .action(async (date: string) => {
-    // Refuse to restore while daemon is running
     if (existsSync(PID_FILE)) {
-      // readPidFileRecord + isRecordedProcessLive, not a bare kill(pid, 0):
-      // the pid file carries an identity line (so a whole-file Number() is
-      // NaN), and a pid inherited by an unrelated process must not block a
-      // restore. isPidAlive also treats EPERM as alive, so a daemon owned by
-      // another uid is correctly refused instead of silently restored over.
+      // Not a bare kill(pid, 0): the pid file carries an identity line, a pid
+      // reused by an unrelated process must not block a restore, and EPERM
+      // (a daemon owned by another uid) counts as alive.
       const record = readPidFileRecord(PID_FILE);
       if (record && isRecordedProcessLive(record)) {
         console.error("Tomo daemon is running. Run `tomo stop` first.");
@@ -844,10 +774,10 @@ backupCommand
       return;
     }
 
-    // ONE RESTORE AT A TIME, and the lock is taken BEFORE the leftover sweep
-    // and held across the prompt. The sweep moves a parked copy back when the
-    // live path is missing — and for the two renames in the middle of another
-    // restore's swap, it is missing. See acquireRestoreLock.
+    // One restore at a time, the lock taken before the leftover sweep and held
+    // across the prompt: the sweep moves a parked copy back when the live path
+    // is missing, which it is in the middle of another restore's swap. See
+    // acquireRestoreLock.
     let releaseRestoreLock: () => void;
     try {
       releaseRestoreLock = acquireRestoreLock(TOMO_HOME);
@@ -860,8 +790,8 @@ backupCommand
       throw err;
     }
     // And the lock the daemon holds for its whole life (src/db/lock.ts): a
-    // daemon launchd respawns mid-restore waits for this, and then sees the
-    // restored tree. The pid check above only gives the friendlier message.
+    // daemon launchd respawns mid-restore waits for it, then sees the restored
+    // tree. The pid check above only gives the friendlier message.
     const maintenanceLock = acquireMaintenanceLock(maintenanceLockPath(TOMO_HOME));
     if (!maintenanceLock) {
       releaseRestoreLock();
@@ -872,14 +802,11 @@ backupCommand
 
     // And the lock of whoever has data/opencode open or is changing it
     // (`tomo runtime install | remove`, a ChatGPT sign-in): that folder is
-    // copied into the staged data/ below and must not change between here
-    // and the swap. Taken only when this home has something of OpenCode's
-    // (the folder, as whatever it is, or the lock file itself), so a home
-    // without the runtime gets nothing OpenCode-related from a restore. A
-    // first install that starts during the prompt below is kept out by the
-    // restore lock taken above (refuseDuringRestore, install.ts: why the
-    // order holds). The file is in the Tomo home, outside what is swapped.
-    // Never waited for.
+    // copied into the staged data/ below and must not change before the swap.
+    // Taken only when this home has something of OpenCode's (`hasOpencode`).
+    // A first install that starts during the prompt is kept out by the restore
+    // lock above (`refuseDuringRestore` in src/runtime/opencode/install.ts).
+    // The lock file is outside what is swapped. Never waited for.
     let opencodeLock: { release: () => void } | null = null;
     let opencodeBusy: string | null = null;
     try {
@@ -914,10 +841,10 @@ backupCommand
           label: "data/",
           src: dataSrc,
           dest: join(TOMO_HOME, "data"),
-          // A backup leaves data/opencode out: what is installed and signed in here stays.
-          // Never staged from the backup: an older backup's runtime and sign-in database are not written to this disk at all.
-          // Only when the backup has one: without it the copy is main's own (`cpSync` with no filter, which handles links and
-          // special files differently from a filtered copy).
+          // The backup's data/opencode is never staged: its runtime and sign-in
+          // are not written to this disk at all (see keepOpencodeData). Only set
+          // when the backup has one: without it the copy is a plain `cpSync`
+          // with no filter, which handles links and special files differently.
           ...(backupHasOpencode(dataSrc) ? { leaveOut: [OPENCODE_DATA] } : {}),
           alsoStaged: [join(TOMO_HOME, "data", OPENCODE_DATA)],
           prepare: (staging) => {
@@ -930,31 +857,20 @@ backupCommand
           },
         });
       }
-      // Restored to where THIS install keeps them, which is the only place
-      // the daemon will look — if SESSIONS_DIR has changed since the backup
-      // was taken, the transcripts follow the current setting.
-      //
-      // INCLUDING WHEN THIS INSTALL HAS NO OVERRIDE AT ALL. The dest used to be
-      // `externalSessionsDir()`, which answers null on a default install, and a
-      // null dest DROPPED the leg: restoring a backup taken with SESSIONS_DIR
-      // set onto an install without it printed "Restore complete." over zero
-      // transcripts, with nothing said about the `sessions/` directory sitting
-      // unread in the backup. That is the same silent-in-both-directions shape
-      // the backup half of this bug had. `config.sessionsDir` IS where this
-      // install reads them from — `<TOMO_HOME>/data/sessions` by default — so
-      // that is where they go.
+      // Restored to where this install keeps them, the only place the daemon
+      // looks, even when this install has no SESSIONS_DIR override (then
+      // `config.sessionsDir`, `<TOMO_HOME>/data/sessions`). Dropping the leg
+      // there would silently restore zero transcripts.
       const sessionsSrc = join(backup.path, "sessions");
       const sessionsDest = externalSessionsDir() ?? config.sessionsDir;
       const sessionsLeg: RestoreLeg | null = existsSync(sessionsSrc)
         ? { label: "sessions/", src: sessionsSrc, dest: sessionsDest }
         : null;
-      // NESTED LEGS CANNOT SHARE ONE TRANSACTION. restoreLegsStaged stages every
-      // leg BESIDE its destination and only then swaps them all, so a staging
-      // directory that lives inside another leg's destination is carried away
-      // when that outer leg swaps, and its own rename fails onto a path that no
-      // longer exists. The default sessions dir is inside `data/`, which is
-      // exactly that shape — so it runs as its own transaction, after the first
-      // one has put `data/` in place.
+      // Nested legs cannot share one transaction: restoreLegsStaged stages every
+      // leg beside its destination and only then swaps them all, so a staging
+      // directory inside another leg's destination is carried away when that
+      // leg swaps. The default sessions dir is inside `data/`, so it runs as
+      // its own transaction once `data/` is in place.
       const sessionsNested = sessionsLeg !== null && isInsideDir(sessionsLeg.dest, join(TOMO_HOME, "data"));
       if (sessionsLeg && !sessionsNested) legs.push(sessionsLeg);
       const sdkSrc = join(backup.path, "sdk-sessions");
@@ -962,13 +878,11 @@ backupCommand
         legs.push({ label: "sdk-sessions/", src: sdkSrc, dest: config.sdkSessionsDir });
       }
 
-      // BEFORE THE PROMPT, because it is a repair of a PREVIOUS run rather than
-      // part of this one: a restore killed mid-swap can leave `~/.tomo/data`
-      // absent with a complete copy parked beside it, and declining here should
-      // still leave the machine mended rather than broken.
+      // Before the prompt: it repairs a previous run, not this one. A restore
+      // killed mid-swap can leave `~/.tomo/data` absent with a complete copy
+      // parked beside it, and declining should still leave the machine mended.
       const leftovers = sweepRestoreLeftovers(
-        // Sweep every leg the staged path can own, not just the ones this backup
-        // happens to contain — the interrupted run may have had more.
+        // Every leg, not just this backup's: the interrupted run may have had more.
         [
           { label: "config.json", dest: join(TOMO_HOME, "config.json") },
           { label: "data/", dest: join(TOMO_HOME, "data") },
@@ -994,48 +908,32 @@ backupCommand
         return;
       }
 
-      // RE-CHECK AFTER THE PROMPT. What survived the checks above describes the
-      // directory as it was, and `confirm()` is an unbounded wait — the prompt
-      // sits there until a human answers. That window belongs to whoever can
-      // write to the backups directory: swap the validated directory out and every
-      // `existsSync`/`cpSync` below follows the replacement, while the `rmSync`s
-      // still delete the live destinations.
+      // Re-check after the prompt, an unbounded wait during which whoever can
+      // write to the backups directory could swap the validated directory out:
+      // the copies below would follow the replacement while the live
+      // destinations are still replaced. Compared by identity (`sameBackup`),
+      // since a directory renamed away and recreated resolves to the same path.
       //
-      // COMPARED BY IDENTITY, NOT BY NAME. Re-resolving and comparing only the
-      // canonical path catches a symlink swap but not a directory one: rename
-      // the original away, `mkdir` an ordinary directory at the same pathname,
-      // and both resolutions return the identical string. `dev`+`ino` is what
-      // separates "the same directory" from "something else wearing its name".
-      //
-      // WHAT THIS DOES AND DOES NOT GUARANTEE. It establishes the identity of
-      // the backup DIRECTORY ONLY. Its contents are not validated and are not
-      // frozen: a child of the backup can be a symlink pointing anywhere
-      // (`<backup>/data -> /tmp/outside/data`), and a file inside it can be
-      // rewritten at any moment. Neither needs a race to exploit — a backup
-      // directory that was already hostile when it was written stays hostile.
-      // The `lstat` sweep below closes the top-level symlink case, which is the
-      // cheap half; deep content is out of scope, and the backups directory
-      // (`~/Backups/tomo`, or `backup.dir`) is trusted to the extent that
-      // anything the invoking user can write is.
+      // This proves the identity of the backup directory only. Its contents are
+      // neither validated nor frozen: a child can be a symlink pointing anywhere,
+      // and a file can be rewritten at any moment. The `lstat` sweep below closes
+      // the top-level symlink case; deep content is out of scope, and the
+      // backups directory is trusted as far as anything the user can write is.
       if (!sameBackup(backup, resolveBackupPath(date, backupsDir))) {
         console.error(`Backup ${date} changed while waiting for confirmation; aborting without restoring.`);
         process.exit(1);
         return;
       }
-      // And the containment check, again: where the live trees resolve to can
-      // also move while the prompt waits (a symlinked workspace re-pointed),
-      // and a backup that has come to sit inside one would be deleted by the
-      // very restore reading it.
+      // And the containment check again: the live trees can move while the
+      // prompt waits (a symlinked workspace re-pointed), and a backup now inside
+      // one would be deleted by the restore reading it.
       if (target.configured && !backupsDirOrExit("restore", { write: false })) return;
 
-      // Each restore leg is read with `existsSync`, which FOLLOWS a symlink and
-      // answers about the target. So a `data` symlink inside an otherwise
-      // genuine backup redirects that whole leg out of the tree while the
-      // matching `rmSync` still deletes the live one. And a leg of the wrong
-      // KIND is just as destructive without any redirection: a regular file
-      // named `workspace` passes `existsSync`, the live workspace is deleted,
-      // and the file is copied into its place. Both refused here rather than
-      // per leg, so the command aborts before it has overwritten anything.
+      // Each leg is read with `existsSync`, which follows a symlink: a `data`
+      // symlink in the backup would redirect that leg out of the tree while the
+      // live one is still replaced. A leg of the wrong kind (a regular file
+      // named `workspace`) would replace the live tree with the file. Both are
+      // refused here, for all legs at once, before anything is overwritten.
       for (const leg of RESTORE_LEGS) {
         const legPath = join(backup.path, leg);
         let entry;
@@ -1061,14 +959,9 @@ backupCommand
 
       console.log();
 
-      // STAGED LEGS FIRST. config.json, data/ and sdk-sessions/ used to be
-      // three independent `rmSync` + `cpSync` pairs: the live tree was deleted
-      // before anything knew the copy would succeed, and a failure on the third
-      // left the first two replaced and the third destroyed. They now go
-      // through restoreLegsStaged, which copies everything into siblings and
-      // verifies it before a single live byte moves — so the ENOSPC case that
-      // motivated this aborts with all three still intact, INCLUDING the
-      // workspace below, which is why the staged legs run first.
+      // Staged legs first: restoreLegsStaged copies everything into siblings and
+      // verifies it before any live byte moves, so a failure (ENOSPC) aborts
+      // with every leg intact, the workspace below included.
       try {
         restoreLegsStaged(legs, {
           onLegRestored: (leg) => console.log(`  [ok] ${leg.label}`),
@@ -1076,10 +969,8 @@ backupCommand
         });
       } catch (err) {
         console.error(`\nRestore failed: ${(err as Error).message}`);
-        // "Nothing was replaced" is a claim, and it has to be earned. A rollback
-        // that could not put a leg back means something WAS replaced, and the
-        // operator needs the path of their original data far more than they need
-        // reassurance.
+        // A rollback that could not put a leg back means something was replaced:
+        // then print where the original data is, not "nothing was replaced".
         if (err instanceof StagedRestoreError && !err.rollbackClean) {
           printRecoveryHints(err);
         } else {
@@ -1089,11 +980,8 @@ backupCommand
         return;
       }
 
-      // The nested sessions leg, as a second transaction — see sessionsNested.
-      // It runs here rather than with the others because `data/` has to be in
-      // place first; a failure leaves the staged legs restored and this one not,
-      // which is the same trade the workspace leg below makes and is stated
-      // rather than hidden.
+      // The nested sessions leg, as a second transaction (see sessionsNested).
+      // A failure leaves the legs above restored and this one not, and says so.
       if (sessionsLeg && sessionsNested) {
         try {
           restoreLegsStaged([sessionsLeg], {
@@ -1110,12 +998,10 @@ backupCommand
         }
       }
 
-      // workspace/ (preserve .claude/ which is populated by init/start).
-      //
-      // ITS OWN TRANSACTION, after the others: a custom workspace can contain
-      // `~/.tomo`, and nested legs cannot share one (see sessionsNested). If it
-      // fails, the live workspace is left as it was, and the legs above are
-      // already restored and are NOT rolled back with it.
+      // workspace/, keeping its .claude/ (populated by init and start). Its own
+      // transaction, after the others: a custom workspace can contain `~/.tomo`
+      // (see sessionsNested). A failure leaves the live workspace as it was and
+      // does not roll back the legs above.
       const workspaceSrc = join(backup.path, "workspace");
       if (existsSync(workspaceSrc)) {
         try {

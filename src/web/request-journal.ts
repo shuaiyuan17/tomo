@@ -12,27 +12,27 @@ const isFiledFile = (value: unknown): value is WebFiledFile => {
 /**
  * Durable custody for browser messages (append-only JSONL, 0600, fsynced).
  *
- * WRITTEN BEFORE THE BROWSER HEARS "ACCEPTED". A `recv` record is on disk
+ * Written before the browser hears "accepted": a `recv` record is on disk
  * before `WebChannel.receive` hands the message to the Agent, so a hard crash
- * after the 202 can no longer lose it without a trace; a terminal `state`
- * record follows when the request settles.
+ * after the 202 cannot lose it without a trace; a terminal `state` record
+ * follows when the request settles.
  *
- * NEVER REPLAYED. A request with no terminal record when the daemon starts
+ * Never replayed. A request with no terminal record when the daemon starts
  * may have been handed to the SDK and partly acted on, and the browser that
  * sent it is gone; running it again could repeat whatever it did. It is
  * marked `interrupted` instead (the cron policy for an interrupted run), the
  * browser shows it as such, and the owner's session is told once.
  *
- * AN INTERRUPTED REQUEST KEEPS ITS FULL TEXT until it is RESOLVED: found in
+ * An interrupted request keeps its full text until it is resolved: found in
  * the transcript (`recorded`) or dismissed by the owner in the browser
- * (`dismissed`). Neither compaction nor the receipt cap ever drops it before
- * that; WebChannel refuses new requests instead when the backlog is too big.
- * Text of settled requests is dropped at settlement.
+ * (`dismissed`). Neither compaction nor the receipt cap drops it before that;
+ * WebChannel refuses new requests instead when the backlog is too big. Text
+ * of settled requests is dropped at settlement.
  *
- * FAILS CLOSED. If the file cannot be read, or a record before the last line
- * is unreadable, `load()` throws, the journal stays unloaded, and nothing ever
+ * Fails closed. If the file cannot be read, or a record before the last line
+ * is unreadable, `load()` throws, the journal stays unloaded, and nothing
  * rewrites or appends to the file; WebChannel then refuses new requests. Only
- * a torn LAST line (a crash mid-append, so that request never got its 202) is
+ * a torn last line (a crash mid-append, so that request never got its 202) is
  * skipped.
  *
  * The journal also keeps request-id dedup across restarts: a browser that
@@ -170,7 +170,7 @@ export class WebRequestJournal {
 
   /** Durable before custody: throws when the record could not be fsynced. */
   recordReceived(requestId: string, digest: string, text: string, timestamp: number, images?: string[], files?: WebFiledFile[], reply?: WebReply): void {
-    // In the map BEFORE the append: an append can trigger compaction, which
+    // In the map before the append: an append can trigger compaction, which
     // rewrites the file from the map and would otherwise drop this record.
     const previous = this.entries.get(requestId);
     this.entries.delete(requestId);
@@ -197,7 +197,7 @@ export class WebRequestJournal {
   resolve(requestId: string, how: Resolution): void {
     const entry = this.entries.get(requestId);
     if (!entry || entry.state !== "interrupted" || entry.resolved) return;
-    // Applied BEFORE the append, which may compact from the map (see
+    // Applied before the append, which may compact from the map (see
     // recordReceived); undone if the record could not be written.
     const payload = copyPayload(entry);
     entry.resolved = how;

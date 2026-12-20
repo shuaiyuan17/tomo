@@ -45,9 +45,9 @@ const reinstallCommand = new Command("reinstall")
       return;
     }
     if (!opts.detachedWorker) {
-      // The reinstall stops Tomo. Run from Tomo's own shell tool, it was killed
-      // with the daemon (exit 137) before the new plist was written. So it runs
-      // in its own session, which outlives this process if need be.
+      // The reinstall stops Tomo. Run from Tomo's own shell tool, it would be
+      // killed with the daemon before the new plist is written, so it runs in
+      // its own session, which outlives this process if need be.
       console.log(`Reinstalling the LaunchAgent (output also in ${REINSTALL_LOG_PATH})…`);
       const code = await runDetachedAndWait(process.execPath, [...process.execArgv, process.argv[1], "autostart", "reinstall", "--detached-worker"], REINSTALL_LOG_PATH);
       try { process.stdout.write(readFileSync(REINSTALL_LOG_PATH, "utf8")); } catch { /* nothing written */ }

@@ -1,5 +1,6 @@
 import { loadNodeSqlite } from "../src/db/sqlite.js";
 import type { CommandHandler, IncomingMessage } from "../src/channels/types.js";
+import type { ServiceLookup } from "../src/channels/imsg-satellite.js";
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -419,6 +420,80 @@ describe("imsg message service", () => {
     expect(handler.mock.calls[0][0]).toMatchObject({ chatId: GROUP_GUID, senderName: "Shuai", text: "hi all" });
     expect(handler.mock.calls[0][0].senderId).toBeUndefined();
     expect(commandHandler).toHaveBeenCalledWith("summon", GROUP_GUID, "Shuai", "", undefined);
+    await channel.stop();
+  });
+
+  it("goes by the chat GUID, not the row's is_group, for a row that did not arrive over iMessage", async () => {
+    const services = { "dm-flagged-group": "SMS", "group-flagged-dm": "SMS" };
+    const { channel, children, handler } = await startChannel({ config: { serviceLookup: serviceLookupOf(services) } });
+
+    children[0].notifyMessage(inboundMessage({ id: 710, guid: "dm-flagged-group", text: "it's me", chat_guid: DM_GUID, is_group: true }));
+    children[0].notifyMessage(inboundMessage({ id: 711, guid: "group-flagged-dm", text: "hi all", chat_guid: GROUP_GUID, is_group: false }));
+    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    await settle();
+
+    expect(handler.mock.calls.map((c) => c[0].id)).toEqual(["group-flagged-dm"]);
+    expect(handler.mock.calls[0][0].senderId).toBeUndefined();
+    await channel.stop();
+  });
+
+  it("drops a tapback whose service chat.db cannot give, and moves the cursor past it", async () => {
+    await withTempDir("tomo-imsg-unknown-tapback-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
+      const { channel, children, handler } = await startChannel({ config: { cursorStorePath, serviceLookup: serviceLookupOf({ "after": "iMessage" }) } });
+
+      children[0].notifyMessage(inboundMessage({
+        id: 810, guid: "react-unknown", is_reaction: true, reaction_type: "like", is_reaction_add: true, reacted_to_guid: "x",
+      }));
+      children[0].notifyMessage(inboundMessage({ id: 811, guid: "after", text: "the next one" }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+
+      expect(handler.mock.calls[0][0].id).toBe("after");
+      await waitFor(() => expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(811));
+      await channel.stop();
+    });
+  });
+
+  it("tells the owner once per outage that chat.db cannot be opened, and admits nothing meanwhile", async () => {
+    const state = { unreadable: true, lookups: 0 };
+    const serviceLookup: ServiceLookup = {
+      serviceForGuid: () => {
+        state.lookups++;
+        return state.unreadable ? undefined : "iMessage";
+      },
+      isUnreadable: () => state.unreadable,
+      close: () => {},
+    };
+    const first = inboundMessage({ id: 400, guid: "first" });
+    const second = inboundMessage({ id: 500, guid: "second" });
+    const rows = [first];
+    const { channel, watchChildren } = makeChannel({
+      config: { serviceLookup, restartDelaysMs: [1] },
+      responder: (req, child) => {
+        defaultResponder(req, child);
+        if (req.method === "watch.subscribe") setTimeout(() => { for (const row of rows) child.notifyMessage(row); }, 1);
+      },
+    });
+    const notices: unknown[] = [];
+    channel.onOwnerNotice(async (notice) => { notices.push(notice); return true; });
+    const seen: string[] = [];
+    channel.onMessage(async (msg) => { seen.push(msg.id); return true; });
+    await channel.start();
+
+    // The row is replayed again and again while chat.db stays shut.
+    await waitFor(() => expect(state.lookups).toBeGreaterThan(3));
+    expect(seen).toEqual([]);
+    expect(notices).toEqual([{ kind: "imsgChatDbUnreadable" }]);
+
+    state.unreadable = false;
+    await waitFor(() => expect(seen).toEqual(["first"]));
+
+    state.unreadable = true;
+    rows.push(second);
+    watchChildren().at(-1)?.notifyMessage(second);
+    await waitFor(() => expect(notices).toHaveLength(2));
+    expect(notices[1]).toEqual({ kind: "imsgChatDbUnreadable" });
+    expect(seen).toEqual(["first"]);
     await channel.stop();
   });
 

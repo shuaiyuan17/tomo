@@ -267,10 +267,19 @@ export class LiveSessionManager {
     return !!live?.isAlive() && live.isBusy();
   }
 
-  /** Soft-stop the key's running turn (SDK interrupt); the session stays. False when nothing runs. */
+  /**
+   * Soft-stop the key's running turn (SDK interrupt); the session stays. False when nothing runs.
+   * A stop the CLI did not take becomes the hard stop, which closes the session: it is then
+   * closed like a timed-out one, kept as closing until its child exits, so the next turn does
+   * not resume beside a CLI that may still append. Runs before the interrupted turn's
+   * rejection can reach the queue: `stop()` interrupts synchronously just before it returns.
+   */
   async stopTurn(key: string): Promise<boolean> {
     const live = this.liveSessions.get(key);
-    return live?.isAlive() && live.isBusy() ? live.stop() : false;
+    if (!live?.isAlive() || !live.isBusy()) return false;
+    const stopped = await live.stop();
+    if (!live.isAlive()) this.closeToResume(key, live);
+    return stopped;
   }
 
   /**

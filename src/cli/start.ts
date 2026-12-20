@@ -798,7 +798,7 @@ async function tellUncleanExit(agent: Agent, log: Log): Promise<void> {
 }
 
 /**
- * On SIGINT or SIGTERM: stop every part (`stopParts`, which hands back what
+ * On SIGINT, SIGTERM or SIGHUP: stop every part (`stopParts`, which hands back what
  * is still settling), then the agent, then exit.
  *
  * The process always exits, with the code a clean stop has: a stop that
@@ -829,6 +829,10 @@ function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): v
   });
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
+  // Only a foreground run in a terminal gets one (the terminal closed): the
+  // background daemon has no controlling terminal, and launchd stops with
+  // SIGTERM. Node's default would die with no cleanup.
+  process.on("SIGHUP", onSignal);
 }
 
 /**

@@ -428,7 +428,7 @@ describe("task_compact", () => {
   it("a compact whose result could not be written runs again, and its record says so once", async () => {
     const h = harness(bigTurn(300_000));
     const t = await finishedTask(h);
-    const store = h.store as unknown as { update: (id: string, fn: (r: unknown) => void) => unknown };
+    const store = h.store as { update: (id: string, fn: (r: unknown) => void) => unknown };
     const real = store.update.bind(h.store);
     let failNext = false;
     h.onTurn = (turn, hh) => {

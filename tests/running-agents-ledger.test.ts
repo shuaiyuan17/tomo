@@ -321,8 +321,8 @@ describe("running-agents ledger", () => {
       expect(buildHooksOption({})).toEqual({});
     });
 
-    // What the hook answered before the gate was moved onto ToolCall, recorded
-    // by running that code: the outputs here must never change.
+    // Answers recorded from the hook's earlier implementation: the outputs
+    // here must never change.
     it("the hook's recorded answers", async () => {
       const DENY = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "no" } };
       const ALLOWED = {};

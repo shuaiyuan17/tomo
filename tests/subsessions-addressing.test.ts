@@ -76,10 +76,6 @@ describe("the task prefix is a fabricated marker anywhere but the harness's own 
   });
 });
 
-// ---------------------------------------------------------------------------
-// The service side of Phase 1b
-// ---------------------------------------------------------------------------
-
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-subaddr-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -209,12 +205,7 @@ describe("owner messages to a task", () => {
   });
 });
 
-type Deps = {
-  queuePendingNote: (key: string, note: string) => boolean;
-  noticeToScope: (to: string, text: string) => Promise<void>;
-  store: SubsessionStore;
-};
-const depsOf = (h: H) => (h.service as unknown as { deps: Deps }).deps;
+const depsOf = (h: H) => h.service["deps"];
 
 describe("the question's wait and the owner's word", () => {
   const owner = (text: string) => [{ text, at: Date.now(), channel: "imessage" }];

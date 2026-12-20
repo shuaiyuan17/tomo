@@ -7,7 +7,7 @@ describe("mergeHooks", () => {
     const a = { PreToolUse: [{ hooks: ["guard-a"] }] };
     const b = { PreToolUse: [{ hooks: ["guard-b"] }], PostToolBatch: [{ hooks: ["nudge"] }] };
     const merged = mergeHooks(mergeHooks({}, a), b);
-    // Before the fix, Object.assign would have left only guard-b here.
+    // A shallow merge (Object.assign) would leave only guard-b here.
     expect(merged.PreToolUse).toEqual([{ hooks: ["guard-a"] }, { hooks: ["guard-b"] }]);
     expect(merged.PostToolBatch).toEqual([{ hooks: ["nudge"] }]);
   });
@@ -31,14 +31,13 @@ describe("buildHooksOption — the two PreToolUse guards coexist", () => {
       agentProfile: () => undefined,
     }) as { hooks: Record<string, Array<{ hooks: unknown[] }>> };
 
-    // The exact regression mergeHooks was introduced for: with the old
-    // Object.assign, adding this second producer would have left ONE entry
-    // here and the private-memory bar would have vanished in silence.
+    // With a shallow merge, this second producer would leave ONE entry here
+    // and the private-memory bar would vanish in silence.
     expect(hooks.PreToolUse).toHaveLength(2);
     expect(hooks.PreToolUse.every((entry) => entry.hooks.length === 1)).toBe(true);
   });
 
-  // FAIL CLOSED. A matcher without `onFailure` defaults to "continue": a guard
+  // A matcher without `onFailure` defaults to "continue": a guard
   // callback that throws lets the tool call through, and under
   // bypassPermissions nothing else stops it. Every security guard must say
   // "block"; the bookkeeping hooks (the undelivered nudge) must not,
@@ -66,8 +65,7 @@ describe("buildHooksOption — the two PreToolUse guards coexist", () => {
     expect(hooks?.PreToolUse).toBeUndefined();
   });
 
-  // LAST-WINS ON `updatedInput`, which is why the ORDER is now load-bearing.
-  //
+  // The CLI keeps the last `updatedInput`, which makes the order load-bearing.
   // The private-memory guard returns `updatedInput` (the `sandbox-exec` rewrite).
   // When two PreToolUse hooks both return one, the CLI keeps the LAST and says
   // nothing — so a rewriting hook registered after this one would silently

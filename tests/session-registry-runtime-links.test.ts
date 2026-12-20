@@ -11,9 +11,9 @@ import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 
 // The registry with a second runtime: which reader answers for which runtime,
 // and what a switch between runtimes keeps. Two things are pinned throughout:
-// a registry whose links are all Claude reads and is written exactly as before
-// (no new field appears in it), and nothing here needs a file from before to
-// be rewritten.
+// a registry whose links are all Claude is read and written in the format an
+// older build uses (no new field appears in it), and no file an older build
+// wrote needs rewriting.
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), "tomo-test-registry-runtime-links-"));
 afterAll(() => rmSync(TEST_DIR, { recursive: true, force: true }));
@@ -74,13 +74,13 @@ describe("session registry: a registry whose links are all Claude", () => {
     editRegistry((sessions) => { sessions.find((e) => e.channelKey === "telegram:9")!.runtime = FOREIGN; });
     const reader = makeSessionStore(TEST_DIR, { cleanup: false });
 
-    // What getSdkSessionId answered on main, per key.
+    // What getSdkSessionId answered when Claude was the only runtime, per key.
     const expected: Record<string, string | undefined> = {
       "telegram:1": "sdk-one", "telegram:2": "sdk-two-b", "telegram:3": undefined, [OWNER]: "sdk-owner", "telegram:9": undefined, "telegram:404": undefined,
     };
     for (const [key, id] of Object.entries(expected)) {
       expect(reader.getSdkSessionId(key), key).toBe(id);
-      // The two new readers agree with it for every Claude link.
+      // The runtime-aware readers agree with it for every Claude link.
       expect(reader.getSessionLink(key), key).toEqual(id === undefined ? undefined : { runtime: "claude", id });
       expect(reader.hasSessionLink(key), key).toBe(id !== undefined);
     }
@@ -258,7 +258,7 @@ describe("session registry: switching a conversation between runtimes", () => {
   it("links a session that already exists in the same write, so the entry is never a stub with a parked link", () => {
     const store = ownerOnClaude();
     const saves: string[] = [];
-    const registryIo = (store as unknown as { registryIo: { save: () => void } }).registryIo;
+    const registryIo = store["registryIo"];
     const save = registryIo.save.bind(registryIo);
     vi.spyOn(registryIo, "save").mockImplementation(() => { save(); saves.push(String(entryOn(REGISTRY, OWNER)!.sdkSessionId)); });
 
@@ -348,7 +348,7 @@ describe("session registry: switching a conversation between runtimes", () => {
   });
 
   it("drops a parked baseline that was measured on another session", () => {
-    const entry = { sdkSessionId: "", parked: { claude: { id: "sdk-a", seenSeq: 1, usageBaseline: baselineFor("sdk-other", 9) } } } as unknown as SessionEntry;
+    const entry = { sdkSessionId: "", parked: { claude: { id: "sdk-a", seenSeq: 1, usageBaseline: baselineFor("sdk-other", 9) } } } as SessionEntry;
     expect(parkedLink(entry, "claude")).toEqual({ id: "sdk-a", seenSeq: 1 });
     expect(parkedLink(entry, "opencode")).toBeUndefined();
     expect(parkedLink({ sdkSessionId: "" } as SessionEntry, "claude")).toBeUndefined();
@@ -377,7 +377,7 @@ describe("session registry: what the other mutators do with a parked link", () =
   it("moves it to the new id in one write: a failed save leaves it where it was", () => {
     const store = ownerOnOpencode();
     const before = readFileSync(REGISTRY, "utf-8");
-    const internals = (store as unknown as { registryIo: { save: () => void } }).registryIo;
+    const internals = store["registryIo"];
     const save = internals.save.bind(internals);
     let saves = 0;
     const spy = vi.spyOn(internals, "save").mockImplementation(() => { saves++; throw new Error("ENOSPC"); });
@@ -396,7 +396,7 @@ describe("session registry: what the other mutators do with a parked link", () =
 
   it("does not keep a link change in memory when its save fails, also while a bookkeeping change waits to be saved", () => {
     const store = ownerOnOpencode();
-    const internals = (store as unknown as { registryIo: { save: () => void } }).registryIo;
+    const internals = store["registryIo"];
     const save = internals.save.bind(internals);
     let failing = true;
     vi.spyOn(internals, "save").mockImplementation(() => { if (failing) throw new Error("ENOSPC"); save(); });
@@ -573,7 +573,7 @@ describe("session registry: a parked Claude session's files are in use", () => {
     // Only an absent runtime means Claude (entryRuntime): cleanup keeps a null one, so the strip protects it.
     expect(protectedSessionIds([{ sdkSessionId: "x-1", runtime: null, unlinkedAt: 5, expiresAt: now - 1, parked: { claude: { id: "sdk-parked", seenSeq: 1 } } }], now)).toEqual(new Set(["x-1", "sdk-parked"]));
     expect(protectedSessionIds([{ sdkSessionId: "sdk-a", unlinkedAt: 5, expiresAt: now - 1 }], now)).toEqual(new Set());
-    // Without the field: as before.
+    // No parked field: only the entry's own active link is protected.
     expect(protectedSessionIds([{ sdkSessionId: "sdk-a", unlinkedAt: null, expiresAt: null }, { sdkSessionId: "", unlinkedAt: null, expiresAt: null }], now)).toEqual(new Set(["sdk-a"]));
   });
 });
@@ -583,10 +583,9 @@ describe("session registry: a file this build wrote, read by the build before it
   // Its reader (src/sessions/AGENTS.md, "An entry's `runtime`") treats a
   // runtime it does not know as not its own: the key reads as unlinked, the
   // entry is kept verbatim and never expired. The first two tests pin the
-  // facts of the file that behaviour rests on. The others start from what
-  // that build's own SessionStore (main at 1cae5184, run against files this
-  // build wrote) left behind, reproduced here as edits: its code is not in
-  // this tree to run.
+  // facts of the file that behaviour rests on. The others reproduce, as edits,
+  // what that build's own SessionStore leaves behind on files this build
+  // wrote: its code is not in this tree to run.
   const knownToOlderBuild = (raw: unknown): raw is RuntimeId => raw === undefined || raw === "claude";
   const sdkFile = (id: string): string => join(SDK_DIR, `${id}.jsonl`);
 
@@ -665,7 +664,7 @@ describe("session registry: a file this build wrote, read by the build before it
   });
 
   it("keeps both files of such an entry while it stands", () => {
-    const entry = { sdkSessionId: "sdk-rollback", parked: { claude: { id: "sdk-aaa", seenSeq: 7 } } } as unknown as SessionEntry;
+    const entry = { sdkSessionId: "sdk-rollback", parked: { claude: { id: "sdk-aaa", seenSeq: 7 } } } as SessionEntry;
     expect(claudeSessionIdsOf(entry)).toEqual(["sdk-rollback", "sdk-aaa"]);
   });
 });

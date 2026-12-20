@@ -59,8 +59,8 @@ describe("OwnerRouter", () => {
     // isOwnerHandle's, pinned in owner.test.ts; these rows prove the router
     // delegates to it on both channels and ignores an empty allowlist.
     it.each<[string, LegacyIdentity["channels"], Record<string, string[]>, string, string, boolean]>([
-      // The fresh-setup hole: `tomo config` → Enable iMessage wrote no
-      // allowlist, and an open channel let ANY sender in with owner-grade tools.
+      // A channel enabled with no allowlist is not open: an unknown sender
+      // admitted here would get owner-grade tools.
       ["an unknown iMessage sender, no allowlist", { telegram: "111", imessage: "+15555550123" }, {}, "imessage", "any;-;+15559999999", false],
       ["the owner's iMessage handle under iMessage;-;", { telegram: "111", imessage: "+15555550123" }, {}, "imessage", "iMessage;-;+15555550123", true],
       // An SMS or RCS sender number can be spoofed: the owner writes over iMessage only.
@@ -200,11 +200,9 @@ describe("OwnerRouter", () => {
         {},
       );
 
-      // Message from Telegram
       const r1 = router.resolve("telegram", "111", false);
       expect(r1.replyTarget).toEqual({ channelName: "telegram", chatId: "111" });
 
-      // Same user from iMessage → reply target updates
       const r2 = router.resolve("imessage", "+15551234567", false);
       expect(r2.sessionKey).toBe("dm:bob");
       expect(r2.replyTarget).toEqual({ channelName: "imessage", chatId: "+15551234567" });
@@ -250,7 +248,7 @@ describe("OwnerRouter", () => {
 
     it("routes a summoned group to the dm: session with the PRIVATE dm reply target", () => {
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
 
       const result = router.resolve("telegram", "-987", true);
       expect(result.sessionKey).toBe("dm:alice");
@@ -265,7 +263,7 @@ describe("OwnerRouter", () => {
       sessions.setReplyTarget("dm:alice", { channelName: "imessage", chatId: "+15551234567" });
 
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
 
       const result = router.resolve("telegram", "-987", true);
       expect(result.replyTarget).toEqual({ channelName: "imessage", chatId: "+15551234567" });
@@ -281,7 +279,7 @@ describe("OwnerRouter", () => {
       vi.useFakeTimers();
       try {
         vi.setSystemTime(1_000_000);
-        router.summonGroup("telegram", "-987", "Alice");
+        router.summonGroup("telegram", "-987");
 
         vi.setSystemTime(1_000_500);
         expect(router.resolve("telegram", "-987", true).sessionKey).toBe("dm:alice");
@@ -304,7 +302,7 @@ describe("OwnerRouter", () => {
       sessions.setReplyTarget("telegram:111", { channelName: "telegram", chatId: "111" });
 
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
 
       const result = router.resolve("telegram", "-987", true);
       expect(result.sessionKey).toBe("dm:alice");
@@ -323,7 +321,7 @@ describe("OwnerRouter", () => {
       vi.useFakeTimers();
       try {
         vi.setSystemTime(1_000_000);
-        router.summonGroup("telegram", "-987", "Alice");
+        router.summonGroup("telegram", "-987");
 
         // Past the inactivity window — a re-summon's "already summoned?" guard
         // (getSummonedIdentity) still fires the callback so the dm session's
@@ -334,7 +332,7 @@ describe("OwnerRouter", () => {
         expect(expired).toEqual(["telegram:-987:alice:false"]);
 
         // And the entry is gone, so a fresh summon proceeds cleanly.
-        router.summonGroup("telegram", "-987", "Alice");
+        router.summonGroup("telegram", "-987");
         expect(router.getSummonedIdentity("telegram", "-987")).toBe("alice");
         expect(expired).toEqual(["telegram:-987:alice:false"]);
       } finally {
@@ -389,7 +387,7 @@ describe("OwnerRouter", () => {
       sessions.setReplyTarget("dm:alice", { channelName: "telegram", chatId: "111" });
 
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
       router.resolve("telegram", "-987", true);
 
       // Cron/continuity must still deliver to the private DM
@@ -398,7 +396,7 @@ describe("OwnerRouter", () => {
 
     it("does not affect other groups or DMs", () => {
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
 
       expect(router.resolve("telegram", "-555", true).sessionKey).toBe("telegram:-555");
       expect(router.resolve("telegram", "111", false).sessionKey).toBe("dm:alice");
@@ -406,7 +404,7 @@ describe("OwnerRouter", () => {
 
     it("dismiss restores group routing", () => {
       const router = routerOf(identities, sessions, {});
-      router.summonGroup("telegram", "-987", "Alice");
+      router.summonGroup("telegram", "-987");
       expect(router.dismissGroup("telegram", "-987")).toBe(true);
 
       const result = router.resolve("telegram", "-987", true);
@@ -455,7 +453,6 @@ describe("OwnerRouter", () => {
 
   describe("session migration", () => {
     it("migrates old channel-scoped session to unified dm: key", () => {
-      // Simulate an existing session under the old key
       sessions.setSdkSessionId("telegram:111", "session-old");
 
       const router = routerOf(
@@ -467,7 +464,6 @@ describe("OwnerRouter", () => {
       const result = router.resolve("telegram", "111", false);
       expect(result.sessionKey).toBe("dm:frank");
 
-      // Old key should be unlinked, new key should have the session
       expect(sessions.getSdkSessionId("dm:frank")).toBe("session-old");
       expect(sessions.getSdkSessionId("telegram:111")).toBeUndefined();
     });
@@ -508,9 +504,9 @@ describe("OwnerRouter", () => {
 
     it("routes to the legacy key, without throwing, while the registry cannot be read — then migrates", () => {
       // The migration is a link change and refuses while the registry file is
-      // unreadable. That refusal used to escape resolve() on the inbound path
-      // and lose the message. Now the message goes to the session it has
-      // always had, and the migration happens on the next readable message.
+      // unreadable. If that refusal escaped resolve() on the inbound path the
+      // message would be lost: it goes to the session it has always had, and
+      // the migration happens on the next readable message.
       sessions.setSdkSessionId("telegram:111", "session-old");
       const registry = join(TEST_DIR, "_sessions.json");
       const good = readFileSync(registry, "utf-8");
@@ -544,7 +540,7 @@ describe("OwnerRouter", () => {
 
       router.resolve("telegram", "111", false);
 
-      // Both should remain — no migration occurred
+      // The old session does not replace the unified one.
       expect(sessions.getSdkSessionId("dm:grace")).toBe("session-unified");
     });
   });

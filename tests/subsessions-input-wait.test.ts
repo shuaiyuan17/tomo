@@ -8,7 +8,7 @@ import type { TaskTurnOutcome } from "../src/agent/subsessions/service-types.js"
 import { buildTaskOwnerTools, buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import { flush, said, spawnTask, subsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
 
-/** A message a finished task can't read yet (a slot, a compact) is told as it is (issue 1011). */
+/** A message a finished task can't read yet (a slot, a compact) is told as it is. */
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-subwait-")); });
@@ -169,7 +169,7 @@ describe("what else task_status says of unread messages", () => {
     await w.call("task_message", { id: "s2", text: "a hint" });
     const detail = await w.call("task_status", { id: "s2" });
     expect(detail).toContain("Messages it has not read (1, oldest first; kept for the owner's answer to its question):");
-    // Once as the question that stands; the status line and its change carry it as the reason, as before.
+    // Once as the question that stands; the status line and its change carry it as the reason.
     expect(detail.split("\n").filter((l) => l === "Merge it now?")).toHaveLength(1);
     expect(line(await w.list(), "s2 ")).toContain("· 1 unread (");
   });
@@ -313,7 +313,7 @@ describe("what else task_status says of unread messages", () => {
 describe("the log of a wait for a slot", () => {
   it("has one line when it starts and one when it is delivered, however often the scheduler asks", async () => {
     const info = vi.spyOn(log, "info");
-    const lines = () => info.mock.calls.filter((c) => /(for a free|got a) slot/.test(String(c[1]))).map((c) => c[0] as unknown as Record<string, unknown>);
+    const lines = () => info.mock.calls.filter((c) => /(for a free|got a) slot/.test(String(c[1]))).map((c) => c[0] as Record<string, unknown>);
     const w = await world({ busy: true });
     await w.compact();
     await w.send("ONE");

@@ -617,11 +617,9 @@ describe("session registry durability (fsync + backup)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The OTHER direction: the registry reads fine and cannot be WRITTEN. This one
-// runs from the constructor, where a throw is not a failed housekeeping pass —
-// it is a daemon that does not start.
-// ---------------------------------------------------------------------------
+// The registry reads fine and cannot be written. This pass runs from the
+// constructor, where a throw is not a failed housekeeping pass: it is a daemon
+// that does not start.
 
 describe("expired-session cleanup at construction", () => {
   const SDK_DIR = join(TEST_DIR, "sdk");
@@ -733,8 +731,8 @@ describe("session registry: the runtime a link belongs to", () => {
   });
 
   it("writes a non-default runtime on the entry and never the default", () => {
-    // Only "claude" exists, so no mutator can be handed another runtime yet:
-    // this is the one place every link mutator stores the field through.
+    // Called directly with a runtime no mutator is handed: every link mutator
+    // stores the field through this one function.
     const entry = { sdkSessionId: "s" } as SessionEntry;
     setEntryRuntime(entry, FOREIGN as RuntimeId);
     expect(JSON.parse(JSON.stringify(entry))).toEqual({ sdkSessionId: "s", runtime: FOREIGN });

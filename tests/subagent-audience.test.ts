@@ -3,11 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
 // Whose a subagent is once the turn that started it is over
 // (src/agent/subagent-audiences.ts): the record by itself, then through the
 // Agent, every guard at once. The real CLI: tests/e2e/subagent-audience.e2e.ts.
-// ---------------------------------------------------------------------------
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));
@@ -20,7 +18,7 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockCon
 import { agentEnv } from "./helpers/agent-mocks.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
-import { MIXED_AUDIENCE_KEY, type TurnAudienceRegistry } from "../src/agent/audience.js";
+import { MIXED_AUDIENCE_KEY } from "../src/agent/audience.js";
 import { claudeHookCall } from "../src/agent/claude-tool-call.js";
 import { SubagentAudiences } from "../src/agent/subagent-audiences.js";
 import { createTomoInternalMcpServer, TOMO_INTERNAL_MCP_NAME } from "../src/mcp/internal-server.js";
@@ -301,7 +299,7 @@ describe("through the Agent, on every guard", () => {
   });
 
   let telegram: MockChannel;
-  const registry = (agent: AgentInstance) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+  const registry = (agent: AgentInstance) => agent["turnAudiences"];
   const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as SessionOptions;
   let calls = 0;
 
@@ -458,7 +456,7 @@ describe("through the Agent, on every guard", () => {
 
   it("the live session hands on which call an agent came of, and which calls are answered", async () => {
     const agent = await boot();
-    const scope = (agent as unknown as { subagentAudiences: SubagentAudiences }).subagentAudiences;
+    const scope = agent["subagentAudiences"];
     const matched = vi.spyOn(scope, "matched");
     const answered = vi.spyOn(scope, "answered");
     await stream(agent, DM, { type: "system", subtype: "task_started", task_type: "local_agent", task_id: "a1", tool_use_id: "toolu_x" });
@@ -484,7 +482,7 @@ describe("through the Agent, on every guard", () => {
       rmSync(join(mockConfig.tomoHome, "data", "subagent-audiences.json"), { force: true });
       const fresh = new Agent();
       started.add(fresh);
-      expect((fresh as unknown as { subagentAudiences: SubagentAudiences }).subagentAudiences.audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
+      expect(fresh["subagentAudiences"].audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
     } finally { rmSync(summons); }
   });
 
@@ -497,7 +495,7 @@ describe("through the Agent, on every guard", () => {
       rmSync(join(mockConfig.tomoHome, "data", "subagent-audiences.json"), { force: true });
       const fresh = new Agent();
       started.add(fresh);
-      expect((fresh as unknown as { subagentAudiences: SubagentAudiences }).subagentAudiences.audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
+      expect(fresh["subagentAudiences"].audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
     } finally { rmSync(summons); }
   });
 

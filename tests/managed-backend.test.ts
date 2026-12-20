@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearSecretValuesForTests, registerSecretValue } from "../src/credentials/redactor.js";
@@ -116,6 +116,16 @@ describe("ManagedBackend: one turn", () => {
     const params = h.api.agents[0].params as { tools: Array<{ type: string; name?: string }> };
     expect(params.tools.map((t) => t.name ?? t.type)).toEqual(["agent_toolset_20260401", "task_update", "task_ask", "task_finish"]);
     expect(h.api.environments[0].params).toMatchObject({ config: { type: "cloud", networking: { type: "unrestricted" } } });
+  });
+
+  it("a provisioning file it cannot read is kept, and nothing is provisioned over it", async () => {
+    const h = harness();
+    writeFileSync(join(dir, "managed-agents.json"), "{ not json");
+    const outcome = await h.backend.runTurn(record(), { prompt: "x", bare: false });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.failure?.detail).toContain("fix or delete it");
+    expect([h.api.agents.length, h.api.environments.length]).toEqual([0, 0]);
+    expect(readFileSync(join(dir, "managed-agents.json"), "utf8")).toBe("{ not json");
   });
 
   it("does nothing for a /compact turn (the platform compacts on its own)", async () => {

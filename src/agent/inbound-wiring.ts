@@ -91,7 +91,7 @@ export function buildRecovery(agent: Agent, w: RecoveryWiring) {
     pendingNotesQueue: w.pendingNotes,
     getChannel: w.getChannel,
     queuePendingNote: w.queuePendingNote,
-    dispatchInbound: (channel, message, resolution, inboxId) => w.inboundDispatcher().dispatchInbound(channel, message, resolution, inboxId),
+    dispatchInbound: (channel, message, resolution, inboxId, recorded) => w.inboundDispatcher().dispatchInbound(channel, message, resolution, inboxId, recorded),
     keepWaiting: (channel, message, resolution, inboxId, since) => {
       deferredTurns.add(resolution.sessionKey, {
         kind: "inbound", since, items: [{ channel, message, resolution, inboxId, userRecorded: true, deferredSince: since }],
@@ -101,6 +101,7 @@ export function buildRecovery(agent: Agent, w: RecoveryWiring) {
     groupMessagesGivenUp: (key, messages, channelName) =>
       w.inboundDispatcher().tellDeferredGivenUp(key, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []),
     recordInboundItems: (pending, marker) => w.inboundDispatcher().recordInboundItems(pending, marker),
+    notifyOwner: (text) => agent.notifyOwner(text),
   });
   const interruptedNotices = new InterruptedAgentNotices({
     runningAgents: w.runningAgents,

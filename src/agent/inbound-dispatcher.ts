@@ -183,6 +183,7 @@ export class InboundDispatcher {
     message: IncomingMessage,
     resolution: SessionResolution,
     inboxId: string | undefined,
+    recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">,
   ): boolean {
     if (isTaskSessionKey(resolution.sessionKey)) return this.deps.taskRouting.deliverToTask(channel, message, resolution, inboxId);
     const isGroup = message.isGroup ?? false;
@@ -199,11 +200,11 @@ export class InboundDispatcher {
     const canCoalesce = (!isGroup || isPassiveGroup) && channel.name !== "web";
 
     if (!canCoalesce) {
-      this.enqueueInboundForSession(resolution.sessionKey, [{ channel, message, resolution, ...(inboxId ? { inboxId } : {}) }]);
+      this.enqueueInboundForSession(resolution.sessionKey, [{ channel, message, resolution, ...(inboxId ? { inboxId } : {}), ...recorded }]);
       return true;
     }
 
-    return this.batcher.enqueue(resolution.sessionKey, channel, message, resolution, inboxId);
+    return this.batcher.enqueue(resolution.sessionKey, channel, message, resolution, inboxId, recorded);
   }
 
   async processInboundItems(items: InboundItem[], steer = false): Promise<void> {
@@ -249,7 +250,12 @@ export class InboundDispatcher {
       }
       await this.deps.inboundTurns().handleBatchedMessages(routed, steer, hooks);
     } catch (err) {
-      if (!(err instanceof SteerDeclinedError)) throw err;
+      if (!(err instanceof SteerDeclinedError)) {
+        // Thrown before the model had the prompt (a transcript append that
+        // failed, say): nothing consumed it, so it stays for replay.
+        if (!progress.handedOff) progress.unconsumed = true;
+        throw err;
+      }
       requeued = true;
       log.info({ sessionKey: routedKey, count: routed.length }, "Steer declined at injection; queued as its own turn");
       this.enqueueInboundForSession(routedKey, routed.map((item) => ({ ...item, userRecorded: true })));
@@ -419,7 +425,7 @@ export class InboundDispatcher {
     channel: Pick<Channel, "name">,
     message: IncomingMessage,
     content: string,
-    opts: { webRequestId: boolean },
+    opts: { webRequestId: boolean; inboxId?: string },
   ): number | undefined {
     const record: SessionMessage = {
       role: "user",
@@ -430,6 +436,7 @@ export class InboundDispatcher {
       timestamp: message.timestamp,
     };
     this.deps.sessions.append(key, record);
+    if (opts.inboxId) this.deps.inbox()?.markRecorded(opts.inboxId, record.seq);
     return record.seq;
   }
 

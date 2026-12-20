@@ -23,6 +23,8 @@ export const notices = {
     autoResumeFailed_other: "⚠️ {{count}} subagents in {{session}} were cut off by a restart again after {{max}} automatic resumes, so Tomo has stopped resuming them and counts them as failed:\n{{agents}}\nIf they are still needed, ask for them to be resumed or rerun.",
   },
   inbox: {
+    givenUp_one: "⚠️ Tomo stopped while answering a message, and again each time it restarted and tried, so it has given up on it. The message is kept in the conversation, marked as not processed. If it still needs an answer, send it again: it may be what stopped Tomo.",
+    givenUp_other: "⚠️ Tomo stopped while answering {{count}} messages, and again each time it restarted and tried, so it has given up on them. They are kept in the conversation, marked as not processed. If they still need an answer, send them again: they may be what stopped Tomo.",
     unsaved: "⚠️ Tomo could not save an incoming {{channel}} message to disk before answering it. It is being answered now, but would be lost if Tomo crashed first. Check the disk under ~/.tomo/data.",
     unmarked_one: "⚠️ Tomo could not record on disk that it started answering a message in {{session}}. The reply is going ahead; if Tomo crashes before it finishes, the message may be answered twice after the restart. Check the disk under ~/.tomo/data.",
     unmarked_other: "⚠️ Tomo could not record on disk that it started answering {{count}} messages in {{session}}. The reply is going ahead; if Tomo crashes before it finishes, the message may be answered twice after the restart. Check the disk under ~/.tomo/data.",

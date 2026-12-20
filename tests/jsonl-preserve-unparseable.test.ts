@@ -130,11 +130,10 @@ describe("parseJsonl", () => {
     expect(reportRawJsonlLines(parseJsonl('{"a":1}\n'), { op: "test" })).toBe(0);
   });
 
-  it("never lets a carried line stringify as an empty object", () => {
+  it("gives a carried line back only through serializeJsonlRecord: JSON.stringify makes it \"{}\"", () => {
     const [raw] = parseJsonl(TORN, { preserveUnparseable: true });
     // A symbol key is invisible to JSON.stringify: a raw line that leaks into a
-    // plain stringify silently becomes "{}", worse than dropping it. Only
-    // serializeJsonlRecord gives the line back.
+    // plain stringify silently becomes "{}", worse than dropping it.
     expect(JSON.stringify(raw)).toBe("{}");
     expect(serializeJsonlRecord(raw)).toBe(TORN);
   });

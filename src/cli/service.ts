@@ -286,6 +286,10 @@ export function buildPlist(inputs: PlistInputs = {}): string {
     <key>ExitTimeOut</key>
     <integer>${EXIT_TIMEOUT_SEC}</integer>
 
+    <!-- No AbandonProcessGroup: when Tomo exits, crashed or killed, launchd
+         kills what is left of its process group (the imsg child, Claude CLI
+         sessions, stdio MCP servers), which nothing else would reap. -->
+
     <!-- Tomo is what answers the owner's messages, so it is scheduled like
          an app in the foreground rather than as a background job: launchd
          would otherwise let it be throttled behind whatever heavy work

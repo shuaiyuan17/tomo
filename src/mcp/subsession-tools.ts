@@ -136,149 +136,186 @@ function modelDescription(providerModels: readonly string[]): string {
  * its own record, and speaks only to its owning scope (resolved from the
  * record's parentKey by the service, never chosen by the model).
  */
-export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; managed?: boolean }): RuntimeTool[] {
-  // A cloud-hosted task (backend managed): its files are in the sandbox, not
-  // here, and a MEDIA: path would name a file on this machine.
-  const managed = deps.managed === true;
-  const service = (name: string): { ok: true; s: SubsessionService } | { ok: false; error: ReturnType<typeof fail> } => {
+export function buildTaskSelfTools(deps: TaskSelfDeps): RuntimeTool[] {
+  const service: SelfService = (name) => {
     const s = deps.service();
     return s ? { ok: true, s } : { ok: false, error: fail(name, "sub-sessions are not available right now.") };
   };
   return [
-    defineTool(
-      "task_reply",
-      `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan). It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading.${managed ? " Text only." : " A MEDIA:/path line attaches a file."}`,
-      { text: z.string().min(1).max(4000).describe("The message. Lead with the point.") },
-      async ({ text }) => {
-        const r = service("task_reply");
-        if (!r.ok) return r.error;
-        const result = await r.s.reply(deps.key, text);
-        if (!result.ok) return fail("task_reply", result.error ?? "the message did not go out.");
-        return ok(result.heldUntil === undefined ? sentText(result.via) : heldText(result.heldUntil));
-      },
-      { alwaysLoad: true, searchHint: "task reply answer notify owner message result decision blocked" },
-    ),
-    defineTool(
-      "task_ask",
-      `Ask the owner something only they can decide, and pause the task until they answer: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. Ask one question, with the options. End the turn after it; the main session puts it to the owner, and their answer comes back as a subsession-relay that quotes your question.`,
-      { question: z.string().min(1).max(4000).describe("The question, with the options and what each sets off.") },
-      async ({ question }) => {
-        const r = service("task_ask");
-        if (!r.ok) return r.error;
-        const result = await r.s.ask(deps.key, question);
-        if (!result.ok) return fail("task_ask", result.error ?? "the question did not go out.");
-        if (result.withdrawn) return ok("Not asked: a message is already waiting for you. End this turn and read it; ask again if you still need to.");
-        const asked = result.via === "main" ? "Handed to the main session, which puts it to the owner." : "Asked.";
-        return ok(result.waiting === false
-          ? `${asked} A message is already waiting for you, so the task does not pause: end this turn and read it.`
-          : `${asked} The task now waits for the owner; end this turn.`);
-      },
-      { alwaysLoad: true, searchHint: "task ask owner question decision approval" },
-    ),
-    defineTool(
-      "task_plan",
-      "Set the steps still ahead, in order, replacing the plan before (an empty list clears it). Mark the one you are on in_progress (at most one). Move each step you just finished into `done`, with a short result (a step in `done` is not also kept ahead; to do it again, add it in a later call, in new words). Silent: the owner sees the plan and the finished steps when they look. Set it when you start, and keep it current. Give each step its own words (no two alike), keep them the same from call to call and add new steps at the end; to drop, reword or reorder a step still ahead, give `reason` (why), which the owner sees under Decisions and updates.",
-      {
-        steps: z.array(z.object({
-          step: z.string().min(1).max(2000).describe(`One short line: what this step gets done (cut at ${PLAN_STEP_MAX} characters).`),
-          status: z.enum(["pending", "in_progress"]).optional().describe("in_progress for the step you are on; default pending."),
-        })).max(PLAN_MAX_STEPS).describe("The steps still ahead, in order. Not the finished ones."),
-        done: z.array(z.object({
-          step: z.string().min(1).max(2000).describe("The step, in exactly the words it had in the plan."),
-          result: z.string().max(2000).optional().describe(`What came of it, briefly (several lines are joined into one; cut at ${STEP_RESULT_MAX} characters).`),
-        })).max(DONE_STEPS_KEEP).optional().describe("Steps finished since the last task_plan call."),
-        reason: z.string().max(2000).optional().describe(`Required when this drops, rewords or reorders a step still ahead: why the plan changed (several lines are joined into one; cut at ${PROGRESS_TEXT_MAX} characters).`),
-      },
-      async ({ steps, done, reason }) => {
-        const r = service("task_plan");
-        if (!r.ok) return r.error;
-        if (steps.filter((s) => s.status === "in_progress").length > 1) return fail("task_plan", "at most one step can be in_progress.");
-        if (steps.some((s) => !oneLine(s.step, PLAN_STEP_MAX)) || (done ?? []).some((d) => !oneLine(d.step, PLAN_STEP_MAX))) return fail("task_plan", "a step is blank. Nothing was saved.");
-        const outcome = r.s.setPlan(deps.key, steps, done ?? [], reason);
-        if (outcome.ok) {
-          // The one nudge toward task_update: steps are being finished and no decision is on record yet.
-          const noDecisions = (done ?? []).length > 0 && !(outcome.record.updates ?? []).some((u) => !u.kind);
-          return ok(noDecisions ? "Plan saved. No decisions are on record yet: if a step you just finished involved a choice (an approach, a tool, one option over another) or a finding that changed the plan, record it with task_update, with the reason." : "Plan saved.");
-        }
-        if (outcome.error === "duplicate_step") return fail("task_plan", "two steps read the same. Give each step its own words (for example \"Run the tests again\" for the second). Nothing was saved.");
-        if (outcome.error === "reason_required") {
-          const gone = outcome.missing.map((step) => `"${step}"`).join(", ");
-          return fail("task_plan", outcome.missing.length > 0
-            ? `${gone} ${outcome.missing.length === 1 ? "is" : "are"} no longer in the plan and not in \`done\`. If you finished ${outcome.missing.length === 1 ? "it" : "them"}, put ${outcome.missing.length === 1 ? "it" : "them"} in \`done\` in exactly these words. If you dropped or reworded ${outcome.missing.length === 1 ? "it" : "them"}, give \`reason\` (why the plan changed). Nothing was saved.`
-            : "this reorders the steps still ahead. Give `reason` (why), or keep their order and add new steps at the end. Nothing was saved.");
-        }
-        return fail("task_plan", "no task record for this session.");
-      },
-      { alwaysLoad: true, searchHint: "task plan steps checklist todo" },
-    ),
-    defineTool(
-      "task_update",
-      "Record one line each time you make a choice (an approach, a tool, an option over another), find something that changes the plan, change the scope, or get blocked or unblocked, with the reason in the same line (\"Using X, not Y: Y needs a login\"). Kept with its time and shown to the owner as \"Decisions and updates\", so they can follow why the work went the way it did. Silent (not a message). Not for finishing a step: that is task_plan.",
-      { line: z.string().min(1).max(2000).describe("What you decided or found, and why. Several lines are joined into one; cut at 300 characters.") },
-      async ({ line }) => {
-        const r = service("task_update");
-        if (!r.ok) return r.error;
-        if (!joinedLine(line, PROGRESS_TEXT_MAX)) return fail("task_update", "the line is blank. Nothing was saved.");
-        return r.s.postUpdate(deps.key, line) ? ok("Update saved.") : fail("task_update", "no task record for this session.");
-      },
-      { alwaysLoad: true, searchHint: "task update decision change blocked scope" },
-    ),
-    defineTool(
-      "task_checkpoint",
-      "Save what the plan doesn't show: every side effect so far (branch, commits, pushes, PRs, files, messages) and anything you ruled out, replacing the checkpoint before. It survives compaction and restarts, and the owner can read it in the task panel. Save it before you end a turn with work left, and before a step that is hard to undo.",
-      { summary: z.string().min(1).max(CHECKPOINT_MAX) },
-      async ({ summary }) => {
-        const r = service("task_checkpoint");
-        if (!r.ok) return r.error;
-        return r.s.checkpoint(deps.key, summary) ? ok("Checkpoint saved.") : fail("task_checkpoint", "no task record for this session.");
-      },
-      { alwaysLoad: true, searchHint: "task checkpoint save state side effects" },
-    ),
-    defineTool(
-      "task_finish",
-      "The task is done. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes in your next turn; handle it, then finish.",
-      {
-        report: z.string().min(1).max(20000),
-        owner_action: z.string().optional().describe(`One line: what the owner has to do with the result, if anything (cut at ${OWNER_ACTION_MAX} characters). Omit when nothing.`),
-      },
-      async ({ report, owner_action }) => {
-        const r = service("task_finish");
-        if (!r.ok) return r.error;
-        const outcome = r.s.finish(deps.key, report, owner_action);
-        if (outcome.ok) return ok(needsOwner(outcome.record) ? "Finished. The main session has the report; the task shows as needing the owner until they do what it asks." : "Finished. The main session has the report.");
-        if ("unread" in outcome) {
-          const n = outcome.unread;
-          return fail("task_finish", `not finished: you still have ${n} unread message${n === 1 ? "" : "s"} (from the owner, the main session, or a check-back) that arrived after this turn started. ${n === 1 ? "It is" : "They are"} delivered to you in your next turn: end this turn, handle ${n === 1 ? "it" : "them"}, then call task_finish again.`);
-        }
-        return fail("task_finish", `this task is ${outcome.from ?? "unknown"}; it cannot finish from there.`);
-      },
-      { alwaysLoad: true, searchHint: "task finish done report" },
-    ),
-    defineTool(
-      "task_reopen",
-      "Reopen this task after task_finish, when the owner asks for more work on it, or still has something to do after their message to you. That message took the task out of \"Needs you\": for something still theirs, reopen and task_finish again with owner_action; if they only say they did what your report asked, there is nothing to reopen for.",
-      {},
-      async () => {
-        const r = service("task_reopen");
-        if (!r.ok) return r.error;
-        const outcome = r.s.reopen(deps.key);
-        return outcome.ok ? ok("Reopened.") : fail("task_reopen", `this task is ${outcome.from ?? "unknown"}; only a finished task can be reopened.`);
-      },
-      { alwaysLoad: true, searchHint: "task reopen more work" },
-    ),
-    defineTool(
-      "task_status",
-      "Read this task's record: status, plan, steps done, decisions and updates, checkpoint, and the messages it sent the owner.",
-      {},
-      async () => {
-        const r = service("task_status");
-        if (!r.ok) return r.error;
-        const record = r.s.byKey(deps.key);
-        return record ? ok(formatTaskDetail(record, Date.now(), r.s.backgroundRunning(record))) : fail("task_status", "no task record for this session.");
-      },
-      { alwaysLoad: true, searchHint: "task status record" },
-    ),
+    taskReplyTool(deps, service),
+    taskAskTool(deps, service),
+    taskPlanTool(deps, service),
+    taskUpdateTool(deps, service),
+    taskCheckpointTool(deps, service),
+    taskFinishTool(deps, service),
+    taskReopenTool(deps, service),
+    taskSelfStatusTool(deps, service),
   ];
+}
+
+interface TaskSelfDeps { service: () => SubsessionService | undefined; key: string; managed?: boolean }
+
+/** The service, or the failure a tool returns while sub-sessions are unavailable. */
+type SelfService = (name: string) => { ok: true; s: SubsessionService } | { ok: false; error: ReturnType<typeof fail> };
+
+function taskReplyTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
+  // A cloud-hosted task (backend managed): its files are in the sandbox, not
+  // here, and a MEDIA: path would name a file on this machine.
+  const managed = deps.managed === true;
+  return defineTool(
+    "task_reply",
+    `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan). It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading.${managed ? " Text only." : " A MEDIA:/path line attaches a file."}`,
+    { text: z.string().min(1).max(4000).describe("The message. Lead with the point.") },
+    async ({ text }) => {
+      const r = service("task_reply");
+      if (!r.ok) return r.error;
+      const result = await r.s.reply(deps.key, text);
+      if (!result.ok) return fail("task_reply", result.error ?? "the message did not go out.");
+      return ok(result.heldUntil === undefined ? sentText(result.via) : heldText(result.heldUntil));
+    },
+    { alwaysLoad: true, searchHint: "task reply answer notify owner message result decision blocked" },
+  );
+}
+
+function taskAskTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
+  return defineTool(
+    "task_ask",
+    `Ask the owner something only they can decide, and pause the task until they answer: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. Ask one question, with the options. End the turn after it; the main session puts it to the owner, and their answer comes back as a subsession-relay that quotes your question.`,
+    { question: z.string().min(1).max(4000).describe("The question, with the options and what each sets off.") },
+    async ({ question }) => {
+      const r = service("task_ask");
+      if (!r.ok) return r.error;
+      const result = await r.s.ask(deps.key, question);
+      if (!result.ok) return fail("task_ask", result.error ?? "the question did not go out.");
+      if (result.withdrawn) return ok("Not asked: a message is already waiting for you. End this turn and read it; ask again if you still need to.");
+      const asked = result.via === "main" ? "Handed to the main session, which puts it to the owner." : "Asked.";
+      return ok(result.waiting === false
+        ? `${asked} A message is already waiting for you, so the task does not pause: end this turn and read it.`
+        : `${asked} The task now waits for the owner; end this turn.`);
+    },
+    { alwaysLoad: true, searchHint: "task ask owner question decision approval" },
+  );
+}
+
+function taskPlanTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
+  return defineTool(
+    "task_plan",
+    "Set the steps still ahead, in order, replacing the plan before (an empty list clears it). Mark the one you are on in_progress (at most one). Move each step you just finished into `done`, with a short result (a step in `done` is not also kept ahead; to do it again, add it in a later call, in new words). Silent: the owner sees the plan and the finished steps when they look. Set it when you start, and keep it current. Give each step its own words (no two alike), keep them the same from call to call and add new steps at the end; to drop, reword or reorder a step still ahead, give `reason` (why), which the owner sees under Decisions and updates.",
+    {
+      steps: z.array(z.object({
+        step: z.string().min(1).max(2000).describe(`One short line: what this step gets done (cut at ${PLAN_STEP_MAX} characters).`),
+        status: z.enum(["pending", "in_progress"]).optional().describe("in_progress for the step you are on; default pending."),
+      })).max(PLAN_MAX_STEPS).describe("The steps still ahead, in order. Not the finished ones."),
+      done: z.array(z.object({
+        step: z.string().min(1).max(2000).describe("The step, in exactly the words it had in the plan."),
+        result: z.string().max(2000).optional().describe(`What came of it, briefly (several lines are joined into one; cut at ${STEP_RESULT_MAX} characters).`),
+      })).max(DONE_STEPS_KEEP).optional().describe("Steps finished since the last task_plan call."),
+      reason: z.string().max(2000).optional().describe(`Required when this drops, rewords or reorders a step still ahead: why the plan changed (several lines are joined into one; cut at ${PROGRESS_TEXT_MAX} characters).`),
+    },
+    async ({ steps, done, reason }) => {
+      const r = service("task_plan");
+      if (!r.ok) return r.error;
+      if (steps.filter((s) => s.status === "in_progress").length > 1) return fail("task_plan", "at most one step can be in_progress.");
+      if (steps.some((s) => !oneLine(s.step, PLAN_STEP_MAX)) || (done ?? []).some((d) => !oneLine(d.step, PLAN_STEP_MAX))) return fail("task_plan", "a step is blank. Nothing was saved.");
+      const outcome = r.s.setPlan(deps.key, steps, done ?? [], reason);
+      if (outcome.ok) {
+        // The one nudge toward task_update: steps are being finished and no decision is on record yet.
+        const noDecisions = (done ?? []).length > 0 && !(outcome.record.updates ?? []).some((u) => !u.kind);
+        return ok(noDecisions ? "Plan saved. No decisions are on record yet: if a step you just finished involved a choice (an approach, a tool, one option over another) or a finding that changed the plan, record it with task_update, with the reason." : "Plan saved.");
+      }
+      if (outcome.error === "duplicate_step") return fail("task_plan", "two steps read the same. Give each step its own words (for example \"Run the tests again\" for the second). Nothing was saved.");
+      if (outcome.error === "reason_required") {
+        const gone = outcome.missing.map((step) => `"${step}"`).join(", ");
+        return fail("task_plan", outcome.missing.length > 0
+          ? `${gone} ${outcome.missing.length === 1 ? "is" : "are"} no longer in the plan and not in \`done\`. If you finished ${outcome.missing.length === 1 ? "it" : "them"}, put ${outcome.missing.length === 1 ? "it" : "them"} in \`done\` in exactly these words. If you dropped or reworded ${outcome.missing.length === 1 ? "it" : "them"}, give \`reason\` (why the plan changed). Nothing was saved.`
+          : "this reorders the steps still ahead. Give `reason` (why), or keep their order and add new steps at the end. Nothing was saved.");
+      }
+      return fail("task_plan", "no task record for this session.");
+    },
+    { alwaysLoad: true, searchHint: "task plan steps checklist todo" },
+  );
+}
+
+function taskUpdateTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
+  return defineTool(
+    "task_update",
+    "Record one line each time you make a choice (an approach, a tool, an option over another), find something that changes the plan, change the scope, or get blocked or unblocked, with the reason in the same line (\"Using X, not Y: Y needs a login\"). Kept with its time and shown to the owner as \"Decisions and updates\", so they can follow why the work went the way it did. Silent (not a message). Not for finishing a step: that is task_plan.",
+    { line: z.string().min(1).max(2000).describe("What you decided or found, and why. Several lines are joined into one; cut at 300 characters.") },
+    async ({ line }) => {
+      const r = service("task_update");
+      if (!r.ok) return r.error;
+      if (!joinedLine(line, PROGRESS_TEXT_MAX)) return fail("task_update", "the line is blank. Nothing was saved.");
+      return r.s.postUpdate(deps.key, line) ? ok("Update saved.") : fail("task_update", "no task record for this session.");
+    },
+    { alwaysLoad: true, searchHint: "task update decision change blocked scope" },
+  );
+}
+
+function taskCheckpointTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
+  return defineTool(
+    "task_checkpoint",
+    "Save what the plan doesn't show: every side effect so far (branch, commits, pushes, PRs, files, messages) and anything you ruled out, replacing the checkpoint before. It survives compaction and restarts, and the owner can read it in the task panel. Save it before you end a turn with work left, and before a step that is hard to undo.",
+    { summary: z.string().min(1).max(CHECKPOINT_MAX) },
+    async ({ summary }) => {
+      const r = service("task_checkpoint");
+      if (!r.ok) return r.error;
+      return r.s.checkpoint(deps.key, summary) ? ok("Checkpoint saved.") : fail("task_checkpoint", "no task record for this session.");
+    },
+    { alwaysLoad: true, searchHint: "task checkpoint save state side effects" },
+  );
+}
+
+function taskFinishTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
+  return defineTool(
+    "task_finish",
+    "The task is done. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes in your next turn; handle it, then finish.",
+    {
+      report: z.string().min(1).max(20000),
+      owner_action: z.string().optional().describe(`One line: what the owner has to do with the result, if anything (cut at ${OWNER_ACTION_MAX} characters). Omit when nothing.`),
+    },
+    async ({ report, owner_action }) => {
+      const r = service("task_finish");
+      if (!r.ok) return r.error;
+      const outcome = r.s.finish(deps.key, report, owner_action);
+      if (outcome.ok) return ok(needsOwner(outcome.record) ? "Finished. The main session has the report; the task shows as needing the owner until they do what it asks." : "Finished. The main session has the report.");
+      if ("unread" in outcome) {
+        const n = outcome.unread;
+        return fail("task_finish", `not finished: you still have ${n} unread message${n === 1 ? "" : "s"} (from the owner, the main session, or a check-back) that arrived after this turn started. ${n === 1 ? "It is" : "They are"} delivered to you in your next turn: end this turn, handle ${n === 1 ? "it" : "them"}, then call task_finish again.`);
+      }
+      return fail("task_finish", `this task is ${outcome.from ?? "unknown"}; it cannot finish from there.`);
+    },
+    { alwaysLoad: true, searchHint: "task finish done report" },
+  );
+}
+
+function taskReopenTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
+  return defineTool(
+    "task_reopen",
+    "Reopen this task after task_finish, when the owner asks for more work on it, or still has something to do after their message to you. That message took the task out of \"Needs you\": for something still theirs, reopen and task_finish again with owner_action; if they only say they did what your report asked, there is nothing to reopen for.",
+    {},
+    async () => {
+      const r = service("task_reopen");
+      if (!r.ok) return r.error;
+      const outcome = r.s.reopen(deps.key);
+      return outcome.ok ? ok("Reopened.") : fail("task_reopen", `this task is ${outcome.from ?? "unknown"}; only a finished task can be reopened.`);
+    },
+    { alwaysLoad: true, searchHint: "task reopen more work" },
+  );
+}
+
+function taskSelfStatusTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
+  return defineTool(
+    "task_status",
+    "Read this task's record: status, plan, steps done, decisions and updates, checkpoint, and the messages it sent the owner.",
+    {},
+    async () => {
+      const r = service("task_status");
+      if (!r.ok) return r.error;
+      const record = r.s.byKey(deps.key);
+      return record ? ok(formatTaskDetail(record, Date.now(), r.s.backgroundRunning(record))) : fail("task_status", "no task record for this session.");
+    },
+    { alwaysLoad: true, searchHint: "task status record" },
+  );
 }
 
 /**

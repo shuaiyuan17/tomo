@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 import { isPidAlive } from "./file-lock.js";
+import { isEnoent } from "./fs-utils.js";
 
 /**
  * Size-based rotation for the daemon log (`~/.tomo/logs/tomo.log`).
@@ -89,10 +90,16 @@ const ROTATED_RE = /^(.*)\.(\d+)(\.gz)?$/;
 /** A rotated sibling of `path`: its index and whether it is gzipped. */
 interface Rotated { index: number; gz: boolean; name: string }
 
+/** Throws when the folder exists and cannot be listed: a rotation must not take that as "no .1 yet". */
 export function listRotated(path: string): Rotated[] {
   const base = basename(path);
   let names: string[];
-  try { names = readdirSync(dirname(path)); } catch { return []; }
+  try {
+    names = readdirSync(dirname(path));
+  } catch (err) {
+    if (isEnoent(err)) return [];
+    throw err;
+  }
   const out: Rotated[] = [];
   for (const name of names) {
     const m = ROTATED_RE.exec(name);
@@ -361,7 +368,9 @@ export class RotatingLogFile {
     if (!limits || this.compressing) return;
     const dir = dirname(this.path);
     let unsettled = false;
-    const todo = listRotated(this.path).filter((r) => {
+    let rotated: Rotated[];
+    try { rotated = listRotated(this.path); } catch { return; } // nothing listed, nothing compressed
+    const todo = rotated.filter((r) => {
       if (r.gz) return false;
       let st: Stats;
       try { st = statSync(join(dir, r.name)); } catch { return false; }

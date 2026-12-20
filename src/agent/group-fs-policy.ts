@@ -316,8 +316,10 @@ function protectedLinkTargets(tomoHome: string | undefined): { targets: string[]
     let link: boolean;
     try {
       link = lstatSync(entry).isSymbolicLink();
-    } catch {
-      continue; // gone since readdir
+    } catch (err) {
+      // Only ENOENT is "gone since readdir": otherwise a link may be there.
+      if (isEnoent(err)) continue;
+      return { targets, unresolvable: `${entry} cannot be examined` };
     }
     if (!link) continue;
     try {
@@ -412,16 +414,24 @@ function warnInvalidExtra(groupKey: string | undefined, extra: string): void {
 /**
  * Where the links in the workspace's own `.claude/` lead (a skill kept in a
  * shared folder), and the links in there in turn: what lies at the end is
- * loaded, and run, as if it lay here.
+ * loaded, and run, as if it lay here. A folder on the way that exists and
+ * cannot be listed may hold such a link: `unresolvable`.
  */
-function linkedFromClaudeFolder(dir: string, workspaceDir: string): { ends: string[]; links: string[] } {
-  const out: { ends: string[]; links: string[] } = { ends: [], links: [] };
+function linkedFromClaudeFolder(dir: string, workspaceDir: string): { ends: string[]; links: string[]; unresolvable?: string } {
+  const out: { ends: string[]; links: string[]; unresolvable?: string } = { ends: [], links: [] };
   const seen = new Set<string>();
   const walk = (at: string, depth: number): void => {
     if (seen.size >= 500 || seen.has(at)) return;
     seen.add(at);
     let entries: Dirent[];
-    try { entries = readdirSync(at, { withFileTypes: true }); } catch { return; }
+    try {
+      entries = readdirSync(at, { withFileTypes: true });
+    } catch (err) {
+      // Nothing there, or a link that ends at a file: nothing below it.
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") out.unresolvable ??= `${at} cannot be listed`;
+      return;
+    }
     for (const e of entries) {
       const path = join(at, e.name);
       if (e.isSymbolicLink()) {
@@ -477,6 +487,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   ];
   const loadedEnds = endsOf(loadedFiles);
   const underClaude = (dir: string) => foldPath(dir).split("/").includes(CLAUDE_FOLDER);
+  const unresolvable = links.unresolvable ?? fromClaude.unresolvable;
   return {
     readDirs: [...SYSTEM_READ_DIRS, ...extraRead, ...(input.readOnly ? [input.workspaceDir, ...extraWrite] : [])],
     // Nothing from the owner's home: a login shell's start-up files can export
@@ -527,7 +538,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     writeDenyFolder: { name: CLAUDE_FOLDER, within: writeDirs.map(realOrSpelled).filter(underClaude) },
     ...(input.ownTempDir ? { tempDir: input.ownTempDir } : {}),
     ...(tempPrefix ? { otherTemps: { prefix: tempPrefix, ...(input.ownTempDir ? { own: input.ownTempDir } : {}) } } : {}),
-    ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
+    ...(unresolvable ? { unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
     ...(input.memoryView ? { hiddenMemory: hiddenMemoryDeny(input.memoryView) } : {}),
   };
@@ -553,7 +564,12 @@ export function hiddenMemoryDeny(view: NonNullable<GroupPathPolicyInput["memoryV
     if (keepDirs === "all" ? !core : core ? view.keepCore : foldPath(name).startsWith("incoming-")) continue;
     if (kept.some((dir) => dir === foldPath(entry) || foldPath(entry).startsWith(`${dir}/`))) continue;
     let link: boolean;
-    try { link = lstatSync(entry).isSymbolicLink(); } catch { continue; }
+    try {
+      link = lstatSync(entry).isSymbolicLink();
+    } catch (err) {
+      if (isEnoent(err)) continue;
+      return { ...deny, unresolvable: `${entry} cannot be examined` };
+    }
     if (!link) continue;
     let target: string;
     try { target = realpathSync.native(entry); } catch {

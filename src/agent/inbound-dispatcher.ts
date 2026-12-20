@@ -3,7 +3,7 @@ import type { Channel, IncomingMessage } from "../channels/types.js";
 import { config, CONFIG_PATH } from "../config.js";
 import { withConfigLockSync } from "../config-file.js";
 import type { CredentialBroker } from "../credentials/broker.js";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
 import { formatDateTime, joinText, ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
@@ -388,7 +388,7 @@ export class InboundDispatcher {
           channels[channel.name].allowlist = allowlist;
           cfg.channels = channels;
           backupConfigFile();
-          writeJsonAtomicSync(CONFIG_PATH, cfg, { mode: 0o600 });
+          writeJsonAtomicSync(rewriteTargetSync(CONFIG_PATH), cfg, { mode: 0o600 });
         }
       });
       this.deps.router.addToAllowlist(channel.name, chatId);

@@ -16,7 +16,7 @@
  * that production actually wires the default store up.)
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -75,6 +75,9 @@ const checkAll = (runner: InstanceType<typeof RollupRunner>) =>
   (runner as unknown as { checkAll(): Promise<void> }).checkAll();
 
 const onDisk = (): Record<string, number> => JSON.parse(readFileSync(FILE, "utf-8")).nudged;
+/** The store's own warnings (a nudge turn logs others). */
+const cooldownWarnings = (): number =>
+  vi.mocked(log.warn).mock.calls.filter((call) => String(call[1]).includes("nudge cooldowns")).length;
 
 describe("rollup nudge cooldown persistence", () => {
   beforeEach(() => {
@@ -235,22 +238,29 @@ describe("rollup nudge cooldown persistence", () => {
     expect(onDisk()[KEY]).toBe(T0715 + 60_000);
   });
 
-  it("treats a corrupt cooldown file as empty, warns once per process, and keeps nudging", async () => {
+  it("never writes over a cooldown file that will not parse, warns once, and keeps nudging from memory", async () => {
     writeFileSync(FILE, "{ this is not json");
 
-    // Two runners, one shared store: the file is parsed once, so one warning.
+    // Two runners, one shared store: the file is read once, so one warning.
     const first = bootRunner(nudgeCooldownStore(FILE));
     const second = bootRunner(nudgeCooldownStore(FILE));
     expect(vi.mocked(log.warn)).toHaveBeenCalledTimes(1);
 
-    // Empty, not stuck: the period is nudged, and the file is rewritten clean.
+    // Empty, not stuck: the period is nudged once, the cooldown held in
+    // memory, and the file left as it was (still one warning).
     await checkAll(first.runner);
     expect(first.nudges).toHaveLength(1);
-    expect(onDisk()[KEY]).toBe(T0715);
     await checkAll(second.runner);
     expect(second.nudges).toHaveLength(0);
+    expect(readFileSync(FILE, "utf-8")).toBe("{ this is not json");
+    expect(cooldownWarnings()).toBe(1);
 
-    // A missing file is the same story, without the warning.
+    // Repaired by hand: the next write merges into it.
+    writeFileSync(FILE, JSON.stringify({ version: 1, nudged: { "dm:owner:daily:2026-08-27": T0715 - 1000 } }));
+    nudgeCooldownStore(FILE).set("dm:owner:daily:2026-08-26", T0715);
+    expect(Object.keys(onDisk()).sort()).toEqual(["dm:owner:daily:2026-08-26", "dm:owner:daily:2026-08-27", KEY].sort());
+
+    // A missing file is a first run, without the warning.
     rmSync(FILE);
     resetNudgeCooldownStores();
     vi.mocked(log.warn).mockClear();
@@ -258,12 +268,28 @@ describe("rollup nudge cooldown persistence", () => {
     expect(vi.mocked(log.warn)).not.toHaveBeenCalled();
     await checkAll(fresh.runner);
     expect(fresh.nudges).toHaveLength(1);
+    expect(onDisk()[KEY]).toBe(T0715);
   });
 
-  // Another version, or a `nudged` that is not a record: reading either as
-  // empty would silently re-nudge and then overwrite the file as version 1.
+  it.skipIf(process.getuid?.() === 0)("never writes over a cooldown file it may not read", async () => {
+    writeFileSync(FILE, JSON.stringify({ version: 1, nudged: { [KEY]: T0715 - 1000 } }));
+    chmodSync(FILE, 0o000);
+    try {
+      const { runner, nudges } = bootRunner(nudgeCooldownStore(FILE));
+      expect(vi.mocked(log.warn)).toHaveBeenCalledTimes(1);
+      await checkAll(runner);
+      expect(nudges).toHaveLength(1);
+    } finally {
+      chmodSync(FILE, 0o600);
+    }
+    // Still the entry it held, not a file rebuilt from this process's view.
+    expect(onDisk()).toEqual({ [KEY]: T0715 - 1000 });
+  });
+
+  // Another version, or a `nudged` that is not a record: written over as
+  // version 1, what it holds would be lost.
   it.each(['{"version":2,"entries":{}}', '{"version":1,"nudged":[]}', "[]"])(
-    "treats valid JSON of the wrong shape (%s) as corrupt too, not as a healthy empty store",
+    "treats valid JSON of the wrong shape (%s) as unreadable too, and leaves it as it is",
     async (wrong) => {
       writeFileSync(FILE, wrong);
       resetNudgeCooldownStores();
@@ -272,7 +298,7 @@ describe("rollup nudge cooldown persistence", () => {
       expect(vi.mocked(log.warn)).toHaveBeenCalledTimes(1);
       await checkAll(runner);
       expect(nudges).toHaveLength(1);
-      expect(onDisk()[KEY]).toBe(T0715);
+      expect(readFileSync(FILE, "utf-8")).toBe(wrong);
     },
   );
 

@@ -340,13 +340,15 @@ export class PendingNotesStore {
     const ts = fileTimestamp();
     for (let n = 0; n < 100; n++) {
       const aside = n === 0 ? `${path}.corrupt-${ts}` : `${path}.corrupt-${ts}-${n}`;
-      const before = this.quarantined();
+      const before = this.readMarker();
       let outcome: MoveOutcome | undefined;
       try {
-        writeJsonAtomicSync(this.legacyMarkerPath, { asides: [...(before ?? []), aside] }, { fsync: true });
+        // A marker that will not read is left as it is: its notice names the
+        // asides by pattern, this one included.
+        if (before !== null) writeJsonAtomicSync(this.legacyMarkerPath, { asides: [...(before ?? []), aside] }, { fsync: true });
         outcome = this.opts.move(path, aside);
       } finally {
-        if (outcome !== "moved") {
+        if (outcome !== "moved" && before !== null) {
           try {
             if (before === undefined) unlinkSync(this.legacyMarkerPath);
             else writeJsonAtomicSync(this.legacyMarkerPath, { asides: before }, { fsync: true });
@@ -377,28 +379,37 @@ export class PendingNotesStore {
   /**
    * Old notes files moved aside because they would not read, that the owner
    * has not been told about yet; undefined: none. A marker that will not read
-   * counts as one naming no file.
+   * counts as one naming no file (the notice then names them by pattern).
    */
   quarantined(): string[] | undefined {
+    const marker = this.readMarker();
+    return marker === null ? [] : marker;
+  }
+
+  /** The marker's asides; undefined: no marker; null: a marker that will not read. */
+  private readMarker(): string[] | undefined | null {
     let raw: string;
     try {
       raw = readFileSync(this.legacyMarkerPath, "utf-8");
     } catch (err) {
-      return isEnoent(err) ? undefined : [];
+      return isEnoent(err) ? undefined : null;
     }
     try {
       const asides = (JSON.parse(raw) as { asides?: unknown }).asides;
-      return Array.isArray(asides) ? asides.filter((a): a is string => typeof a === "string") : [];
+      return Array.isArray(asides) ? asides.filter((a): a is string => typeof a === "string") : null;
     } catch {
-      return [];
+      return null;
     }
   }
 
   /** The owner was told about `asides`: they leave the marker, which goes once empty. */
   clearQuarantined(asides: string[]): void {
-    const before = this.quarantined();
+    const before = this.readMarker();
     if (before === undefined) return;
-    const left = before.filter((a) => !asides.includes(a));
+    // A marker that will not read goes only after the notice that named its
+    // asides by pattern (it names no file); one that named files did not cover it.
+    if (before === null && asides.length > 0) return;
+    const left = (before ?? []).filter((a) => !asides.includes(a));
     try {
       if (left.length > 0) writeJsonAtomicSync(this.legacyMarkerPath, { asides: left }, { fsync: true });
       else unlinkSync(this.legacyMarkerPath);

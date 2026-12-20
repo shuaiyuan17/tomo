@@ -424,6 +424,29 @@ describe("imsg at-least-once persist ordering", () => {
     });
   });
 
+  it("starts from now over a cursor file that will not read, and never writes over it", async () => {
+    await withTempDir("tomo-imsg-cursor-unreadable-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
+      writeFileSync(cursorStorePath, "{ not json");
+      const { channel, children, handler, requests } = await startChannel({ config: { cursorStorePath } });
+      expect(requests().find((r) => r.method === "watch.subscribe")?.params.since_rowid).toBeUndefined();
+
+      children[0].notifyMessage(inboundMessage({ id: 900, guid: "ok-1", text: "delivered" }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+      await settle();
+      await channel.stop();
+      // Its rowid (unknown now) is where the missed rows begin: kept for a repair.
+      expect(readFileSync(cursorStorePath, "utf-8")).toBe("{ not json");
+
+      // Repaired: the next start replays from it.
+      writeFileSync(cursorStorePath, JSON.stringify({ lastRowId: 700 }));
+      const second = makeChannel({ config: { cursorStorePath } });
+      await second.channel.start();
+      expect(second.requests().find((r) => r.method === "watch.subscribe")?.params.since_rowid).toBe(700);
+      await second.channel.stop();
+    });
+  });
+
   it("does NOT advance the cursor when dispatch throws, so the row replays", async () => {
     await withTempDir("tomo-imsg-replay-", async (dir) => {
       const cursorStorePath = join(dir, "cursor.json");

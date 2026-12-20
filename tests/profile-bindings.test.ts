@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -28,12 +28,16 @@ describe("ProfileBindings", () => {
     expect([after.get("dm:owner"), after.get("task:s1")]).toEqual(["backup", "primary"]);
   });
 
-  it("warns when the file is corrupt", () => {
+  it("warns when the file is corrupt, and never writes over it", () => {
     const warn = vi.spyOn(log, "warn");
     const file = join(tmp(), "b.json");
     writeFileSync(file, "{not json");
-    expect(new ProfileBindings(file).get("dm:owner")).toBeUndefined();
+    const bindings = new ProfileBindings(file);
+    expect(bindings.get("dm:owner")).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
+    bindings.set("dm:owner", "backup");
+    expect(bindings.get("dm:owner")).toBe("backup");
+    expect(readFileSync(file, "utf8")).toBe("{not json");
   });
 
   it("warns when the binding cannot be saved, and still holds it in memory", () => {

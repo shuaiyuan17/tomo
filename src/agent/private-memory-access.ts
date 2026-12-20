@@ -6,6 +6,8 @@ import { dirname, isAbsolute, join, sep } from "node:path";
 import { abs, foldPath, hasTraversalSegment, isInside, realDir, realResolve, withDataVolumeName, isAmbiguousPath } from "./permission-paths.js";
 import type { ToolCall } from "../runtime/tool-gate.js";
 import { claudeToolCall } from "./claude-tool-call.js";
+import { isEnoent } from "../fs-utils.js";
+import { log } from "../logger.js";
 
 /*
  * The private-memory predicate for one tool call, in a module free of config
@@ -368,6 +370,8 @@ function spelledInOtherGroup(p: string, ctx: { cwd: string; memoryDir: string; o
   }));
 }
 
+let warnedUnlistable = false;
+
 /**
  * The folders under `memory/groups/` that belong to some group other than
  * `ownDir` (relative to memory/, `groups/<dir>`; undefined: the turn has no
@@ -377,7 +381,17 @@ function spelledInOtherGroup(p: string, ctx: { cwd: string; memoryDir: string; o
 export function otherGroupMemoryDirs(memoryDir: string, ownDir: string | undefined): string[] {
   const groupsDir = join(memoryDir, "groups");
   let names: string[];
-  try { names = readdirSync(groupsDir); } catch { return []; }
+  try {
+    names = readdirSync(groupsDir);
+  } catch (err) {
+    if (isEnoent(err)) return [];
+    // Which folders are another group's is unknown: all of groups/ is, the
+    // turn's own folder included, rather than none.
+    if (!warnedUnlistable) log.warn({ err, dir: groupsDir }, "Could not list the group memory folders; file tools reach none of them until it can be");
+    warnedUnlistable = true;
+    return [groupsDir];
+  }
+  warnedUnlistable = false;
   const own = ownDir?.split("/")[1];
   return names.filter((name) => name !== own).map((name) => join(groupsDir, name));
 }

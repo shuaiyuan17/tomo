@@ -76,6 +76,8 @@ function assertReadable(dir: string, since: number): void {
 
 export class GroupBudget {
   private said: Map<string, Said> | undefined;
+  /** The notices file exists and would not read: kept as it is, memory only until restart. */
+  private saidUnreadable = false;
 
   constructor(private readonly deps: GroupBudgetDeps) {}
 
@@ -145,7 +147,10 @@ export class GroupBudget {
         }
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn({ err }, "Could not read which groups were told about their budget today; starting afresh");
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.saidUnreadable = true;
+        log.warn({ err }, "Could not read which groups were told about their budget today; starting afresh, and the file is not written over");
+      }
     }
     return this.said;
   }
@@ -157,6 +162,7 @@ export class GroupBudget {
     const today = said.date;
     // Days gone by say nothing any more.
     for (const [key, value] of all) if (value.date < today && key !== groupKey) all.delete(key);
+    if (this.saidUnreadable) return;
     try {
       mkdirSync(this.deps.usageDir(), { recursive: true });
       writeJsonAtomicSync(this.statePath(), Object.fromEntries(all));

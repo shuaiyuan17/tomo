@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -48,13 +48,27 @@ describe("MessageGuidDedupeStore", () => {
     expect(store.checkAndRecord("guid-3", 5)).toBe(true);
   });
 
-  it("recovers from a corrupt persistence file, and the next record persists over it", () => {
+  it("works from memory over a file that will not parse, and never writes over it", () => {
     const file = tempFile();
     writeFileSync(file, "not-json");
     const store = new MessageGuidDedupeStore(file);
     expect(store.checkAndRecord("guid-1", 1_000)).toBe(false);
-    expect(persistedGuids(file)).toEqual(["guid-1"]);
-    expect(new MessageGuidDedupeStore(file).has("guid-1", 1_001)).toBe(true);
+    expect(store.checkAndRecord("guid-1", 1_001)).toBe(true);
+    store.record("guid-2", 1_002);
+    expect(readFileSync(file, "utf-8")).toBe("not-json");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("never writes over a file it may not read", () => {
+    const file = tempFile();
+    writeFileSync(file, JSON.stringify({ version: 1, entries: [{ guid: "guid-old", seenAt: 1_000 }] }));
+    chmodSync(file, 0o000);
+    try {
+      const store = new MessageGuidDedupeStore(file);
+      store.record("guid-1", 1_001);
+    } finally {
+      chmodSync(file, 0o600);
+    }
+    expect(persistedGuids(file)).toEqual(["guid-old"]);
   });
 
   // The imsg channel's at-least-once path: `has()` before dispatch, `record()`
@@ -90,12 +104,12 @@ describe("MessageGuidDedupeStore", () => {
     });
 
     it("keeps working in memory when it cannot persist, and warns once", () => {
-      // A regular file where the parent directory should be: mkdir fails with
-      // ENOTDIR for root too, unlike a chmod.
+      // Nothing there at start; then a regular file where the parent directory
+      // should be: mkdir fails with ENOTDIR for root too, unlike a chmod.
       const blocker = tempFile();
+      const store = new MessageGuidDedupeStore(join(blocker, "seen.json"));
       writeFileSync(blocker, "");
       const warn = vi.spyOn(log, "warn");
-      const store = new MessageGuidDedupeStore(join(blocker, "seen.json"));
 
       expect(() => store.record("guid-1", 1_000)).not.toThrow();
       expect(() => store.record("guid-2", 1_001)).not.toThrow();

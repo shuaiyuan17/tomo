@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Channel } from "../channels/types.js";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH, RESTART_REASON_FILE } from "../config.js";
-import { writeFileAtomicSync } from "../fs-utils.js";
+import { rewriteTargetSync, writeFileAtomicSync } from "../fs-utils.js";
 import type { OwnerRouter } from "../router.js";
 import { ownerDisplayName, type OwnerConfig } from "../owner.js";
 import { redactChatIdForLog } from "./blocked-inbound-log.js";
@@ -819,7 +819,7 @@ export class ChatCommandHandler {
       // rename): `tomo config` or another daemon writer must never observe or
       // merge into a half-copied file, nor write over the restore.
       withConfigLockSync(CONFIG_PATH, () => {
-        writeFileAtomicSync(CONFIG_PATH, readFileSync(CONFIG_BACKUP_PATH, "utf-8"), { mode: 0o600 });
+        writeFileAtomicSync(rewriteTargetSync(CONFIG_PATH), readFileSync(CONFIG_BACKUP_PATH, "utf-8"), { mode: 0o600 });
       });
 
       const reason = "Restored ~/.tomo/config.json from ~/.tomo/config.json.bak";

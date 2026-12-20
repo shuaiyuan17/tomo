@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 
 /**
@@ -50,11 +50,14 @@ function isUsable(ts: unknown, now: number): ts is number {
  * view, the last writer erasing the other's entries. Two defences:
  *
  *  - `nudgeCooldownStore(path)` returns a process-wide singleton per path, so
- *    everything in one process shares one map (and one corrupt-file warning).
+ *    everything in one process shares one map (and one unreadable-file warning).
  *  - every write re-reads the file and merges, newest timestamp per key, so a
- *    concurrent or stale writer cannot erase entries it never knew about, and
- *    a store that loaded corruption cannot clobber a file someone just
- *    repaired.
+ *    concurrent or stale writer cannot erase entries it never knew about.
+ *
+ * Unreadable is not empty: a file that exists and cannot be read or parsed (or
+ * is another version) is never written over. Cooldowns then live in memory
+ * only, and the next write after the file reads again (repaired by hand)
+ * merges into it as usual.
  *
  * Cross-process sharing is out of scope: the daemon is the only writer, and
  * with the merge a stray second process costs a lost entry at worst, never a
@@ -64,6 +67,8 @@ function isUsable(ts: unknown, now: number): ts is number {
  */
 export class NudgeCooldownStore {
   private nudged = new Map<string, number>();
+  /** Said once per stretch of unreadable reads (load runs once per store, and stores are shared per path). */
+  private reportedUnreadable = false;
 
   constructor(private readonly filePath: string | null) {
     this.load();
@@ -106,36 +111,46 @@ export class NudgeCooldownStore {
     return this.nudged.size;
   }
 
-  /** Read the file into a map. `corrupt` distinguishes unreadable from absent. */
-  private read(now: number): { entries: Map<string, number>; corrupt: boolean } {
+  /** Read the file into a map. `unreadable`: it exists and what it holds is unknown. */
+  private read(now: number): { entries: Map<string, number>; unreadable: boolean } {
     const entries = new Map<string, number>();
-    if (!this.filePath || !existsSync(this.filePath)) return { entries, corrupt: false };
+    if (!this.filePath) return { entries, unreadable: false };
+    let text: string;
     try {
-      const raw: unknown = JSON.parse(readFileSync(this.filePath, "utf-8"));
-      // Valid JSON of the wrong shape (another version, a `nudged` that is not
-      // a record) is corruption too: read as empty, it would be overwritten as
-      // version 1 without a warning.
-      if (!isCooldownFile(raw)) throw new Error("unexpected shape");
-      for (const [key, ts] of Object.entries(raw.nudged)) {
-        if (isUsable(ts, now)) entries.set(key, ts);
-      }
-      return { entries, corrupt: false };
-    } catch {
-      return { entries: new Map(), corrupt: true };
+      text = readFileSync(this.filePath, "utf-8");
+    } catch (err) {
+      return { entries, unreadable: !isEnoent(err) };
     }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      return { entries, unreadable: true };
+    }
+    // Valid JSON of the wrong shape (another version, a `nudged` that is not
+    // a record) is unreadable too: written over as version 1, it would be lost.
+    if (!isCooldownFile(raw)) return { entries, unreadable: true };
+    for (const [key, ts] of Object.entries(raw.nudged)) {
+      if (isUsable(ts, now)) entries.set(key, ts);
+    }
+    return { entries, unreadable: false };
   }
 
-  /**
-   * A missing file is a first run. A corrupt or unreadable one: start empty and
-   * say so once (load runs once per store, and stores are shared per path);
-   * the next nudge rewrites it.
-   */
-  private load(): void {
-    const { entries, corrupt } = this.read(Date.now());
-    this.nudged = entries;
-    if (corrupt) {
-      log.warn({ file: this.filePath }, "Could not load rollup nudge cooldowns; starting empty");
+  private noteUnreadable(unreadable: boolean): void {
+    if (!unreadable) {
+      this.reportedUnreadable = false;
+      return;
     }
+    if (this.reportedUnreadable) return;
+    this.reportedUnreadable = true;
+    log.warn({ file: this.filePath }, "Could not read rollup nudge cooldowns; keeping them in memory only, and the file is not written until it reads again");
+  }
+
+  /** A missing file is a first run; an unreadable one starts empty in memory and is left as it is. */
+  private load(): void {
+    const { entries, unreadable } = this.read(Date.now());
+    this.nudged = entries;
+    this.noteUnreadable(unreadable);
   }
 
   private persist(now: number, drop?: string): void {
@@ -144,11 +159,14 @@ export class NudgeCooldownStore {
       mkdirSync(dirname(this.filePath), { recursive: true });
       // Merge this view over what is on disk now, newest timestamp per key.
       // `read` drops aged-out and future-dated entries, so this also prunes.
-      const merged = this.read(now).entries;
+      const disk = this.read(now);
+      this.noteUnreadable(disk.unreadable);
+      if (disk.unreadable) return;
+      const merged = disk.entries;
       for (const [key, ts] of this.nudged) {
         if (!isUsable(ts, now)) continue;
-        const disk = merged.get(key);
-        if (disk === undefined || ts > disk) merged.set(key, ts);
+        const onDisk = merged.get(key);
+        if (onDisk === undefined || ts > onDisk) merged.set(key, ts);
       }
       // After the merge, or the disk copy would resurrect the cleared entry:
       // the merge protects entries this store never saw, and a clear is about

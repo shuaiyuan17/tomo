@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH } from "../config.js";
 import { withConfigLockSync } from "../config-file.js";
-import { backupFileIfExistsSync, writeJsonAtomicSync } from "../fs-utils.js";
+import { backupFileIfExistsSync, readJsonObjectForRewriteSync, rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { MODEL_ALIASES, canonicalModelId, modelLabel, resolveModelName, sameModel } from "../models.js";
 import type { WebModelView } from "../web/protocol.js";
@@ -160,14 +160,12 @@ function persistModelOverride(key: string, model: string): boolean {
     mkdirSync(dirname(CONFIG_PATH), { recursive: true });
     // Shared config lock, re-read inside it (see saveConfig).
     withConfigLockSync(CONFIG_PATH, () => {
-      const cfg = existsSync(CONFIG_PATH)
-        ? JSON.parse(readFileSync(CONFIG_PATH, "utf-8")) as Record<string, unknown>
-        : {};
+      const cfg = readJsonObjectForRewriteSync(CONFIG_PATH);
       const overrides = (cfg.sessionModelOverrides ?? {}) as Record<string, string>;
       overrides[key] = model;
       cfg.sessionModelOverrides = overrides;
       backupConfigFile();
-      writeJsonAtomicSync(CONFIG_PATH, cfg, { mode: 0o600 });
+      writeJsonAtomicSync(rewriteTargetSync(CONFIG_PATH), cfg, { mode: 0o600 });
     });
     config.sessionModelOverrides[key] = model;
     return true;

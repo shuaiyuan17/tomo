@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -54,6 +54,18 @@ describe("model switch from the web (agent side)", () => {
     // The chat command reads the same override.
     await tg.simulateCommand("model", "12345", "TestUser", undefined, "12345");
     expect(tg.sent.at(-1)?.text).toContain("🧠 Current: claude-sonnet-5-5");
+    await agent.stop();
+  });
+
+  it("refuses over a config.json symlink whose target is gone, leaving the link", async () => {
+    resetConfig(OWNER);
+    const agent = new Agent();
+    rmSync(agentEnv.configFilePath, { force: true });
+    symlinkSync(join(agentEnv.configFilePath, "..", "unmounted", "config.json"), agentEnv.configFilePath);
+    const outcome = agent.switchModelFromWeb("dm:owner", "sonnet", agent.webModelView("dm:owner").model.id);
+    expect(outcome).toMatchObject({ ok: false, reason: "persist_failed" });
+    expect(lstatSync(agentEnv.configFilePath).isSymbolicLink()).toBe(true);
+    rmSync(agentEnv.configFilePath);
     await agent.stop();
   });
 

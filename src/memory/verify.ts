@@ -359,7 +359,11 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   // without this run's row.
   const unavailable = deps.recall === undefined ? VERIFY_NO_OWNER : deps.unavailable?.();
   let claim: ReturnType<typeof claimVerifyRun>;
-  try { claim = claimVerifyRun(db(), period, started, unavailable, deps.scheduled === true, due.length > 0); } catch { claim = undefined; }
+  try { claim = claimVerifyRun(db(), period, started, unavailable, deps.scheduled === true, due.length > 0); } catch (err) {
+    // claimVerifyRun logs its own failures; this is the database not opening.
+    log.warn({ err: errorText(err) }, "Memory check: the database could not be opened to record the run");
+    claim = undefined;
+  }
   if (claim === "busy") return { ...empty, ...withOutside, outcome: "skipped", reason: VERIFY_ALREADY_RUNNING };
   if (claim === "not-due") return { ...empty, ...withOutside, outcome: "skipped", reason: VERIFY_NOT_DUE };
   if (claim === undefined) return { ...empty, ...withOutside, outcome: "failed", reason: VERIFY_NOT_RECORDED };

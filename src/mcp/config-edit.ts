@@ -10,10 +10,10 @@
  * than overwritten. An entry that would not load (`inspectExternalMcpServers`)
  * is refused with that problem line.
  */
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { withConfigLockSync } from "../config-file.js";
-import { backupFileIfExistsSync, isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
+import { backupFileIfExistsSync, readJsonObjectForRewriteSync, rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { inspectExternalMcpServers, mcpEntryFingerprints } from "./external-config.js";
 import { SERVER_NAME_RE } from "./names.js";
@@ -41,13 +41,9 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
   return withConfigLockSync(configPath, () => {
     let file: Record<string, unknown>;
     try {
-      const parsed: unknown = JSON.parse(readFileSync(configPath, "utf8"));
-      if (!isRecord(parsed)) return { ok: false, error: "config_unreadable" };
-      file = parsed;
-    } catch (err) {
-      // Unreadable is not empty: only a missing file starts from nothing.
-      if (!isEnoent(err) || existsSync(configPath)) return { ok: false, error: "config_unreadable" };
-      file = {};
+      file = readJsonObjectForRewriteSync(configPath);
+    } catch {
+      return { ok: false, error: "config_unreadable" };
     }
 
     // Where the servers live: `mcpServers`, or the older `mcp.servers` when only that is used.
@@ -95,7 +91,7 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
     if (Buffer.byteLength(`${JSON.stringify(file, null, 2)}\n`) > MAX_CONFIG_BYTES) return { ok: false, error: "config_too_large" };
     mkdirSync(dirname(backupPath), { recursive: true });
     backupFileIfExistsSync(configPath, backupPath, { mode: 0o600 });
-    writeJsonAtomicSync(configPath, file, { mode: 0o600 });
+    writeJsonAtomicSync(rewriteTargetSync(configPath), file, { mode: 0o600 });
     return { ok: true, names: edit.op === "add" ? Object.keys(edit.servers) : [edit.name] };
   });
 }

@@ -155,6 +155,7 @@ describe("characters", () => {
     expect(visitorKind(visitors, "Explore")).toBe("scout");
     expect(visitorKind(visitors, "plan")).toBe("visitor");
     expect(visitorKind(visitors, undefined)).toBe("visitor");
+    expect(visitorKind(visitors, "constructor")).toBe("visitor");
   });
   it("lines the waiting up across the way they face, inside the room", () => {
     const spot = { at: [0, 0, 2] as [number, number, number], facing: 0 };

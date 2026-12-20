@@ -322,7 +322,7 @@ describe("steering and the prompt variant", () => {
       expect(ran("GROUP-MIDTURN")).toEqual([]);
     });
     // While it waits behind the owner's turn, shutdown can still find it.
-    const queued = [...(agent as unknown as { queuedInbound: Map<symbol, { items: Array<{ message: { text: string } }> }> }).queuedInbound.values()];
+    const queued = [...agent["queuedInbound"].values()];
     expect(queued.some((work) => work.items.some((item) => item.message.text === "GROUP-MIDTURN"))).toBe(true);
 
     release();

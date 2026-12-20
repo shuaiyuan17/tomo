@@ -11,7 +11,6 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockCon
 import { agentEnv, GROUP_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
-import type { TurnAudienceRegistry } from "../src/agent/audience.js";
 
 installAgentTestHooks();
 
@@ -186,7 +185,7 @@ describe("request_permission through the Agent", () => {
 
   it("a summoned group's request is posted in that group and answered there", async () => {
     const { agent, im } = setup();
-    (agent as unknown as { router: { summonGroup(channel: string, chatId: string): void } }).router.summonGroup("imessage", GROUP_CHAT);
+    agent["router"].summonGroup("imessage", GROUP_CHAT);
     // A summoned group's turn runs on the owner's dm: session, steered by the group.
     mockSdk.responseFn = () => "ok";
     await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: MEMBER, text: "need that folder" }));
@@ -310,7 +309,7 @@ function ownerReply(im: MockChannel, text: string, replyToId: string) {
 describe("groupFullAccess through the Agent", () => {
   beforeEach(() => { vi.clearAllMocks(); mockSdk.responseFn = () => "ok"; });
   const OTHER_GROUP_KEY = "imessage:any;+;group2";
-  const registry = (agent: InstanceType<typeof Agent>) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+  const registry = (agent: InstanceType<typeof Agent>) => agent["turnAudiences"];
   const topic = "---\ndescription: x\n---\n- a fact\n";
   const tool = (tools: ToolHandle[], name: string) => tools.find((t) => t.name === name);
   const mem = (...p: string[]) => join(mockConfig.workspaceDir, "memory", ...p);

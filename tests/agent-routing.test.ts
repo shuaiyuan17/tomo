@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
-import type { SessionStore } from "../src/sessions/store.js";
 import { buildTomoInternalTools } from "../src/mcp/internal-server.js";
 import { toolOutcome } from "../src/web/activity.js";
 import { join } from "node:path";
@@ -64,10 +63,7 @@ describe("DM message routing", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const internals = agent as unknown as {
-      router: { summonGroup(channel: string, chatId: string, identity: string): void };
-    };
-    internals.router.summonGroup("telegram", "-100270", "shuai");
+    agent["router"].summonGroup("telegram", "-100270");
 
     mockSdk.responseFn = () => "private side-note for the owner";
 
@@ -188,7 +184,7 @@ describe("DM message routing", () => {
     expect(matched).toMatchObject({ ok: true, reacted: { channel: "telegram", at: 1_700_000_000_123, text: "Ship it now" } });
     // The session and timestamp are the transcript record's own.
     const session = (matched as { reacted: { session: string } }).reacted.session;
-    const sessions = (agent as unknown as { sessions: InstanceType<typeof SessionStore> }).sessions;
+    const sessions = agent["sessions"];
     expect(sessions.get(session).messages.filter((m) => m.role === "user" && m.timestamp === 1_700_000_000_123).map((m) => m.content)).toEqual(["Ship   it\nnow"]);
 
     type Tool = { name: string; handler: (args: never, extra: never) => Promise<{ content: Array<{ text: string }> }> };

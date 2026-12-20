@@ -13,7 +13,7 @@ import { log } from "../src/logger.js";
 
 installAgentTestHooks();
 
-const info = log.info as unknown as ReturnType<typeof vi.fn>;
+const info = vi.mocked(log.info);
 
 /** The payloads of the info lines whose message contains `needle`. */
 function logged(needle: string): Record<string, unknown>[] {

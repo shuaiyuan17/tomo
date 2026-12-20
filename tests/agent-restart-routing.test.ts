@@ -115,10 +115,7 @@ describe("restart reason routing", () => {
     const firstTg = new MockChannel("telegram");
     beforeRestart.addChannel(firstTg);
     await seedDmAndGroupSessions(beforeRestart, firstTg);
-    const internals = beforeRestart as unknown as {
-      router: { summonGroup(channel: string, chatId: string, identity: string): void };
-    };
-    internals.router.summonGroup("telegram", GROUP_CHAT, "shuai");
+    beforeRestart["router"].summonGroup("telegram", GROUP_CHAT);
     await beforeRestart.stop();
 
     const afterRestart = new Agent();
@@ -136,11 +133,8 @@ describe("restart reason routing", () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('type="summon-reminder"');
     expect(prompts[0]).toContain(GROUP_KEY);
-    const liveSessions = afterRestart as unknown as {
-      liveSessionManager: { isAlive(key: string): boolean };
-    };
-    expect(liveSessions.liveSessionManager.isAlive("dm:shuai")).toBe(true);
-    expect(liveSessions.liveSessionManager.isAlive(GROUP_KEY)).toBe(false);
+    expect(afterRestart["liveSessionManager"].isAlive("dm:shuai")).toBe(true);
+    expect(afterRestart["liveSessionManager"].isAlive(GROUP_KEY)).toBe(false);
     expect(secondTg.delivered).toHaveLength(0);
 
     await afterRestart.stop();

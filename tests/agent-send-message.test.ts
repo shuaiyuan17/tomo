@@ -7,6 +7,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
+import { raw } from "../src/i18n/index.js";
 import {
   Agent,
   MockChannel,
@@ -249,16 +250,12 @@ describe("send_message direct mode", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const internals = agent as unknown as {
-      router: { summonGroup(ch: string, chatId: string, identity: string): void };
-      sessions: { get(key: string): { messages: Array<{ content: string }> } };
-    };
-    internals.router.summonGroup("telegram", "-987", "Alice");
+    agent["router"].summonGroup("telegram", "-987");
 
     const result = await agent.sendToSession("telegram:-987", "hello group", "dm:alice");
 
     expect(result).toEqual({ ok: true });
-    expect(internals.sessions.get("telegram:-987").messages.at(-1)?.content)
+    expect(agent["sessions"].get("telegram:-987").messages.at(-1)?.content)
       .toBe("[via dm:alice (summoned)] hello group");
     const summonNotes = peekPendingNotes(agent, "telegram:-987");
     expect(summonNotes).toHaveLength(1);
@@ -279,23 +276,16 @@ describe("send_message direct mode", () => {
     await firstAgent.stop();
 
     const secondAgent = new Agent();
-    const internals = secondAgent as unknown as {
-      drainPendingNotes(key: string): string;
-      pendingNotesQueue: { settle(key: string, drained: string): void };
-    };
-    const drained = internals.drainPendingNotes("telegram:12345");
+    const drained = secondAgent["drainPendingNotes"]("telegram:12345");
     expect(drained).toContain(
       'Tomo from another session sent the following message to this conversation earlier: "survive restart"',
     );
     // The turn that carried it ended (until then a crash re-delivers it).
-    internals.pendingNotesQueue.settle("telegram:12345", drained);
+    secondAgent["pendingNotesQueue"].settle("telegram:12345", drained);
     await secondAgent.stop();
 
     const thirdAgent = new Agent();
-    const thirdInternals = thirdAgent as unknown as {
-      drainPendingNotes(key: string): string;
-    };
-    expect(thirdInternals.drainPendingNotes("telegram:12345")).toBe("");
+    expect(thirdAgent["drainPendingNotes"]("telegram:12345")).toBe("");
     await thirdAgent.stop();
   });
 
@@ -315,7 +305,7 @@ describe("sendNotification", () => {
     await drainQueue(agent);
     tg.clearDelivered();
 
-    await agent.sendNotification("Tomo v0.4.0 is available!");
+    await agent.sendNotification(raw("Tomo v0.4.0 is available!"));
 
     expect(tg.sent).toHaveLength(1);
     expect(tg.sent[0].text).toBe("Tomo v0.4.0 is available!");
@@ -333,7 +323,7 @@ describe("sendNotification", () => {
     await drainQueue(agent);
     tg.clearDelivered();
 
-    await agent.sendNotification("Update available");
+    await agent.sendNotification(raw("Update available"));
 
     expect(tg.sent).toHaveLength(1);
     expect(tg.sent[0].chatId).toBe("12345");
@@ -357,7 +347,7 @@ describe("sendNotification", () => {
     await drainQueue(agent);
     tg.clearDelivered();
 
-    await agent.sendNotification("Update available");
+    await agent.sendNotification(raw("Update available"));
 
     expect(tg.sent).toHaveLength(0);
 
@@ -369,7 +359,7 @@ describe("sendNotification", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    await agent.sendNotification("Update available");
+    await agent.sendNotification(raw("Update available"));
 
     expect(tg.sent).toHaveLength(0);
 

@@ -13,6 +13,7 @@ import type { AcpAgentConfig } from "../src/config.js";
 import { buildAcpSubsessionPrompt, formatStartEvent } from "../src/agent/subsessions/prompt.js";
 import type { BackendTurn } from "../src/agent/subsessions/backend.js";
 import type { AcpTaskState, SubsessionRecord } from "../src/agent/subsessions/types.js";
+import { taskRecord } from "./helpers/subsession-record.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-acp-agent.mjs", import.meta.url));
 let dir = "";
@@ -33,10 +34,10 @@ function harness(fence: string, { agent = "antigravity", acp = {}, fenceCheckMs 
     command: process.execPath, args: [FAKE], label: "Antigravity", sessionOptions: { mode: agent === "codex" ? "workspace-write" : "default" },
     env: { FAKE_ACP_LOG: logFile, FAKE_ACP_STATE: join(dir, "state"), ...(fence ? { FAKE_ACP_AGY: fence } : {}) },
   };
-  const record = {
+  const record = taskRecord({
     id: "s7", sessionKey: "task:s7", title: "t", brief: "the brief", status: "active", backend: "acp",
     acp: { agent, cwd: join(dir, "repo"), readOnly: true, ...acp }, sent: [], updates: [],
-  } as unknown as SubsessionRecord;
+  });
   const updates: string[] = [];
   const tools: string[] = [];
   const make = () => {
@@ -235,7 +236,7 @@ describe("read-only on Codex", () => {
     const names = { agentName: "Tomo", ownerName: "O" };
     expect(buildAcpSubsessionPrompt({ ...names, readOnly: true })).toContain("read-only sandbox");
     expect(buildAcpSubsessionPrompt(names)).toContain("write only inside your working directory");
-    const record = { id: "s1", title: "t", brief: "b", backend: "acp", acp: { agent: "antigravity", cwd: "/r", readOnly: true } } as unknown as SubsessionRecord;
+    const record = taskRecord({ id: "s1", title: "t", brief: "b", backend: "acp", acp: { agent: "antigravity", cwd: "/r", readOnly: true } });
     expect(formatStartEvent(record)).toContain("Directory to read: /r (read-only");
   });
 });

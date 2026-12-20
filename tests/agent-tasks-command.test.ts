@@ -30,7 +30,7 @@ function setup() {
   board.apply(`telegram:${GROUP}`, [task("g1", "group trip planning")]);
   board.apply(`telegram:${OTHER_GROUP}`, [task("o1", "other group secret")]);
   agent.setTaskSource(board);
-  const queryCalls = () => (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+  const queryCalls = () => vi.mocked(sdkMock.query).mock.calls.length;
   return { agent, tg, board, queryCalls };
 }
 

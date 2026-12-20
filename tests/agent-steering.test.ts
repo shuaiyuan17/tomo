@@ -197,10 +197,7 @@ describe("silent-turn steering names the audience, not the session", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const internals = agent as unknown as {
-      router: { summonGroup(channel: string, chatId: string, identity: string): void };
-    };
-    internals.router.summonGroup("telegram", "-100270", "shuai");
+    agent["router"].summonGroup("telegram", "-100270");
 
     // Seed the dm: session (and its reply target) with a real DM turn.
     mockSdk.responseFn = () => "seeded";
@@ -312,14 +309,7 @@ describe("a mixed-audience batch steered into a silent turn", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const internals = agent as unknown as {
-      router: {
-        summonGroup(channel: string, chatId: string, identity: string): void;
-        resolve(channel: string, chatId: string, isGroup: boolean): unknown;
-      };
-      inboundDispatcher: { processInboundItems(items: unknown[], steer: boolean): Promise<void> };
-    };
-    internals.router.summonGroup("telegram", "-100270", "shuai");
+    agent["router"].summonGroup("telegram", "-100270");
 
     mockSdk.responseFn = () => "seeded";
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
@@ -338,16 +328,16 @@ describe("a mixed-audience batch steered into a silent turn", () => {
     );
     await waitFor(() => expect(getLiveSession(agent, "dm:shuai").isBusy()).toBe(true));
 
-    void internals.inboundDispatcher.processInboundItems([
+    void agent["inboundDispatcher"].processInboundItems([
       {
         channel: tg,
         message: makeMsg({ chatId: "12345", text: dmText }),
-        resolution: internals.router.resolve("telegram", "12345", false),
+        resolution: agent["router"].resolve("telegram", "12345", false),
       },
       {
         channel: tg,
         message: makeMsg({ chatId: "-100270", text: groupText, isGroup: true, senderName: "Alice" }),
-        resolution: internals.router.resolve("telegram", "-100270", true),
+        resolution: agent["router"].resolve("telegram", "-100270", true),
       },
     ], true);
     await waitFor(() => expect(getLiveSession(agent, "dm:shuai").pendingSteers).toHaveLength(1));

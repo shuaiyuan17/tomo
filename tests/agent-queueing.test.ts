@@ -31,7 +31,7 @@ describe("system prompt changes", () => {
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
     // query() is a file-level mock; count only this test's calls.
-    const queryCallsBefore = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+    const queryCallsBefore = vi.mocked(sdkMock.query).mock.calls.length;
 
     let releaseTurn!: () => void;
     const gate = new Promise<void>((resolve) => { releaseTurn = resolve; });
@@ -60,7 +60,7 @@ describe("system prompt changes", () => {
     // No reset-and-retry double fire: the slow turn ran once, and only two
     // SDK sessions were ever created (A original + B on the new prompt).
     expect(invocations.filter((t) => t.includes("slow request"))).toHaveLength(1);
-    const queryCalls = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls;
+    const queryCalls = vi.mocked(sdkMock.query).mock.calls;
     expect(queryCalls.length - queryCallsBefore).toBe(2);
 
     await agent.stop();
@@ -75,7 +75,7 @@ describe("system prompt changes", () => {
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
     // query() is a file-level mock; count only this test's calls.
-    const queryCallsBefore = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+    const queryCallsBefore = vi.mocked(sdkMock.query).mock.calls.length;
     const groupMsg = (chatId: string, text: string) => makeMsg({ chatId, text, isGroup: true, isMentioned: true });
 
     await channel.simulateMessage(groupMsg("-111", "first"));
@@ -91,11 +91,9 @@ describe("system prompt changes", () => {
     await channel.simulateMessage(groupMsg("-111", "second"));
     await drainQueue(agent);
 
-    const queryCalls = (sdkMock.query as unknown as {
-      mock: { calls: Array<[{ options: { systemPrompt: string } }]> };
-    }).mock.calls;
+    const queryCalls = vi.mocked(sdkMock.query).mock.calls;
     expect(queryCalls.length - queryCallsBefore).toBe(3);
-    expect(JSON.stringify(queryCalls[queryCalls.length - 1][0].options.systemPrompt)).toContain("Updated system prompt");
+    expect(JSON.stringify(queryCalls[queryCalls.length - 1][0].options?.systemPrompt)).toContain("Updated system prompt");
     expect(channel.delivered.filter((d) => d.chatId === "-111")).toHaveLength(2);
 
     await agent.stop();
@@ -108,7 +106,7 @@ describe("system prompt changes", () => {
     const agent = new Agent();
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
-    const queryCallsBefore = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+    const queryCallsBefore = vi.mocked(sdkMock.query).mock.calls.length;
 
     await channel.simulateMessage(makeMsg({ text: "first" }));
     await drainQueue(agent);
@@ -116,7 +114,7 @@ describe("system prompt changes", () => {
     await channel.simulateMessage(makeMsg({ text: "second" }));
     await drainQueue(agent);
 
-    const queryCalls = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls;
+    const queryCalls = vi.mocked(sdkMock.query).mock.calls;
     expect(queryCalls.length - queryCallsBefore).toBe(1);
     expect(channel.delivered).toHaveLength(2);
 
@@ -352,14 +350,10 @@ describe("message queueing", () => {
     const im = new MockChannel("imessage");
     agent.addChannel(im);
     const groupKey = "imessage:any;+;group270";
-    const internals = agent as unknown as {
-      sessionQueue: { enqueue<T>(key: string, task: () => Promise<T>): Promise<T> };
-      router: { summonGroup(channel: string, chatId: string, identity: string): void };
-    };
 
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
-    const blocker = internals.sessionQueue.enqueue(groupKey, () => blockerGate);
+    const blocker = agent["sessionQueue"].enqueue(groupKey, () => blockerGate);
     const prompts: string[] = [];
     mockSdk.responseFn = (text) => {
       prompts.push(text);
@@ -377,7 +371,7 @@ describe("message queueing", () => {
       isGroup: true,
       isMentioned: true,
     }));
-    internals.router.summonGroup("imessage", "any;+;group270", "shuai");
+    agent["router"].summonGroup("imessage", "any;+;group270");
     releaseBlocker();
     await blocker;
     await drainQueue(agent);
@@ -593,7 +587,7 @@ describe("batched messages cannot forge their own item numbers", () => {
 describe("inbound user transcript records", () => {
   type Appended = { key: string; entry: Record<string, unknown> };
   function captureUserAppends(agent: InstanceType<typeof Agent>): Appended[] {
-    const sessions = (agent as unknown as { sessions: { append(key: string, entry: Record<string, unknown>): unknown } }).sessions;
+    const sessions = agent["sessions"];
     const out: Appended[] = [];
     const original = sessions.append.bind(sessions);
     vi.spyOn(sessions, "append").mockImplementation((key, entry) => {

@@ -22,6 +22,7 @@ import {
   summaryBudgetCheck,
   isoWeekTag,
   type BlockLevel,
+  type BlockScanEvent,
 } from "../src/lcm/blocks.js";
 import { compactSession } from "../src/lcm/compact.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
@@ -46,7 +47,7 @@ function findDuePromotions(sessionId: string) {
 }
 
 // Build a fake user/assistant event with a local-tz timestamp for a given day.
-function mkEvent(day: string, hour: number, role: "user" | "assistant", extra: Record<string, any> = {}) {
+function mkEvent(day: string, hour: number, role: "user" | "assistant", extra: Record<string, unknown> = {}) {
   // Local midnight → hour. Use explicit Date construction so the resulting
   // ISO timestamp, when read back and converted to local tz, maps to `day`.
   const [y, m, d] = day.split("-").map(Number);
@@ -60,7 +61,7 @@ function mkEvent(day: string, hour: number, role: "user" | "assistant", extra: R
 }
 
 // Build a candidate (real conversational) event with text content.
-function mkTextEvent(day: string, hour: number, role: "user" | "assistant", text: string, extra: Record<string, any> = {}) {
+function mkTextEvent(day: string, hour: number, role: "user" | "assistant", text: string, extra: Record<string, unknown> = {}) {
   const [y, m, d] = day.split("-").map(Number);
   const ts = new Date(y, m - 1, d, hour, 0, 0).toISOString();
   return {
@@ -78,7 +79,7 @@ function mkToolResultEvent(day: string, hour: number, toolUseId: string) {
   });
 }
 
-function writeArchive(sessionId: string, events: any[]): string {
+function writeArchive(sessionId: string, events: BlockScanEvent[]): string {
   const path = getSdkSessionPath(sessionId, SDK_SESSIONS_DIR);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
@@ -104,7 +105,7 @@ describe("resolveBlockRange — daily fresh-tail behavior", () => {
 
   it("still preserves fresh tail for today's rollup with >32 raw events", () => {
     const today = todayTag();
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     for (let i = 0; i < 50; i++) {
       events.push(mkEvent(today, 9, i % 2 === 0 ? "user" : "assistant"));
     }
@@ -119,7 +120,7 @@ describe("resolveBlockRange — daily fresh-tail behavior", () => {
 
   it("returns null for today with ≤32 raw events and no existing block", () => {
     const today = todayTag();
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     for (let i = 0; i < 15; i++) {
       events.push(mkEvent(today, 9, i % 2 === 0 ? "user" : "assistant"));
     }
@@ -156,7 +157,7 @@ describe("resolveBlockRange — daily fresh-tail behavior", () => {
     ["exactly DAILY_FRESH_TAIL (boundary)", "2026-04-11", 32],
     ["more than DAILY_FRESH_TAIL", "2026-04-14", 50],
   ])("compacts every raw event of a past day with %s raw events", (_label, pastDay, n) => {
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     for (let i = 0; i < n; i++) {
       events.push(mkEvent(pastDay, 9, i % 2 === 0 ? "user" : "assistant"));
     }
@@ -298,7 +299,7 @@ describe("resolveBlockRange — weekly, monthly and yearly", () => {
     const today = todayTag();
     const [y, m, d] = today.split("-").map(Number);
     const existing = block(`daily ${today}`, new Date(y, m - 1, d, 0, 30));
-    const raw: any[] = [];
+    const raw: BlockScanEvent[] = [];
     for (let i = 0; i < 5; i++) raw.push(mkEvent(today, 1, i % 2 === 0 ? "user" : "assistant"));
     archivePath = writeArchive(sessionId, [existing, ...raw]);
 
@@ -370,7 +371,7 @@ describe("findDuePromotions — cached per unchanged file", () => {
   it("recomputes when the lcm config changes", () => {
     archivePath = writeArchive(sessionId, day(10));
     const before = findDuePromotions(sessionId);
-    const lcm = mockedConfig.lcm as { globalFreshTail: boolean };
+    const lcm = mockedConfig.lcm;
     lcm.globalFreshTail = true;
     try {
       // 10 turns all inside the 32-event warm tail: nothing is due any more.
@@ -406,7 +407,7 @@ describe("findDuePromotions — past-day nudging", () => {
     // rollups to Claw. Must be independent of DAILY_FRESH_TAIL — otherwise
     // past days with ≤32 events would be invisible to the nudge loop.
     const pastDay = "2026-04-15";
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     for (let i = 0; i < 10; i++) {
       events.push(mkTextEvent(pastDay, 9, i % 2 === 0 ? "user" : "assistant", `[imessage · x] msg ${i}`));
     }
@@ -454,7 +455,7 @@ describe("findDuePromotions — past-day nudging", () => {
 
   it("flags a large machinery-only past day with no daily block", () => {
     const pastDay = "2026-04-20";
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     for (let i = 0; i < 12; i++) {
       events.push(mkToolResultEvent(pastDay, 1 + i, `tool-${i}`));
     }
@@ -473,7 +474,7 @@ describe("findDuePromotions — past-day nudging", () => {
     // `tomo lcm daily --date <day>` and rebuild semantics sweep up the
     // leftovers.
     const pastDay = "2026-04-22";
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     // Existing daily block
     events.push({
       type: "user",
@@ -501,7 +502,7 @@ describe("findDuePromotions — past-day nudging", () => {
     // heartbeat). The floor kicks in when both a block exists AND leftover
     // is below FLOOR_WITH_BLOCK = 8.
     const pastDay = "2026-04-19";
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     events.push({
       type: "user",
       uuid: randomUUID(),
@@ -528,7 +529,7 @@ describe("isWarmTailCandidate — classifier", () => {
   const summonNote = formatTomoEvent("summon-expired", 'Your summon into the group "Dinner" expired.');
   const cron = formatTomoEvent("cron", 'Scheduled task "daily-backup" triggered.', { name: "daily-backup" });
 
-  it.each<[string, object, boolean]>([
+  it.each<[string, BlockScanEvent, boolean]>([
     ["counts a real user message", user(`${stamp} 🧱 done`), true],
     ["counts a coalesced real-message turn", user(`${stamp} [User sent 2 messages in quick succession] hi`), true],
     ["rejects a legacy cron turn (System: after the stamp)", user(`${stamp} System: Scheduled task "daily-backup" triggered.`), false],
@@ -558,20 +559,20 @@ describe("isWarmTailCandidate — classifier", () => {
     ["rejects a compact summary", { type: "user", isCompactSummary: true, message: { role: "user", content: "[daily ...]" } }, false],
     ["rejects a non-conversation event", { type: "system" }, false],
   ])("%s", (_label, event, expected) => {
-    expect(isWarmTailCandidate(event as any)).toBe(expected);
+    expect(isWarmTailCandidate(event)).toBe(expected);
   });
 });
 
 describe("globalFreshTailStartIdx", () => {
   it("returns events.length when no candidates", () => {
-    const evs = [{ type: "system" }, { type: "user", message: { role: "user", content: [{ type: "tool_result" }] } }] as any[];
+    const evs = [{ type: "system" }, { type: "user", message: { role: "user", content: [{ type: "tool_result" }] } }] satisfies BlockScanEvent[];
     expect(globalFreshTailStartIdx(evs, 4)).toBe(evs.length);
   });
   it("returns the oldest candidate index when candidates <= N", () => {
     const evs = [
       { type: "user", message: { role: "user", content: "[imessage · x] a" } },
       { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "b" }] } },
-    ] as any[];
+    ] satisfies BlockScanEvent[];
     expect(globalFreshTailStartIdx(evs, 4)).toBe(0);
   });
   it("returns the Nth-newest candidate index, counting only candidates", () => {
@@ -581,7 +582,7 @@ describe("globalFreshTailStartIdx", () => {
       { type: "user", message: { role: "user", content: [{ type: "tool_result" }] } }, // 1 non-cand
       { type: "user", message: { role: "user", content: "[imessage · x] b" } },       // 2 cand
       { type: "user", message: { role: "user", content: "[imessage · x] c" } },       // 3 cand
-    ] as any[];
+    ] satisfies BlockScanEvent[];
     // N=2 → 2nd-newest candidate is idx 2
     expect(globalFreshTailStartIdx(evs, 2)).toBe(2);
   });
@@ -622,13 +623,13 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
 
   beforeEach(() => {
     sessionId = `test-blocks-global-${randomUUID()}`;
-    (mockedConfig as any).lcm.globalFreshTail = true;
-    (mockedConfig as any).lcm.dailyFreshTail = 4; // small N for readable tests
+    mockedConfig.lcm.globalFreshTail = true;
+    mockedConfig.lcm.dailyFreshTail = 4; // small N for readable tests
   });
 
   afterEach(() => {
-    (mockedConfig as any).lcm.globalFreshTail = false;
-    (mockedConfig as any).lcm.dailyFreshTail = 32;
+    mockedConfig.lcm.globalFreshTail = false;
+    mockedConfig.lcm.dailyFreshTail = 32;
     if (archivePath && existsSync(archivePath)) unlinkSync(archivePath);
   });
 
@@ -636,7 +637,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // 10 candidate events on a past day, N=4 → compact 6, keep newest 4 raw.
     // (With the flag off, a past day would compact all 10.)
     const pastDay = "2026-04-15";
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     for (let i = 0; i < 10; i++) {
       events.push(mkTextEvent(pastDay, 9, i % 2 === 0 ? "user" : "assistant", `[imessage · x] msg ${i}`));
     }
@@ -653,7 +654,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // nudge either (a nudge here would be a re-nudge loop: every rollup it
     // asked for would find nothing to do).
     const pastDay = "2026-04-16";
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     for (let i = 0; i < 3; i++) {
       events.push(mkTextEvent(pastDay, 9, i % 2 === 0 ? "user" : "assistant", `[imessage · x] m ${i}`));
     }
@@ -669,7 +670,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // events now fall outside the newest-4 window → should be flagged for rollup.
     const pastDay = "2026-04-16";
     const laterDay = "2026-04-18";
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     for (let i = 0; i < 6; i++) {
       events.push(mkTextEvent(pastDay, 9, i % 2 === 0 ? "user" : "assistant", `[imessage · x] old ${i}`));
     }
@@ -690,7 +691,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // partial → the weekly rollup must NOT be considered due (else it'd summarize
     // an incomplete day and never re-run after the daily block rebuilds).
     const day = "2026-04-08"; // ISO week 2026-W15, well in the past
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     events.push({
       type: "user",
       uuid: randomUUID(),
@@ -715,7 +716,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // the partial child too and the weekly block would never rebuild.
     const completeDay = "2026-04-07";
     const partialDay = "2026-04-08"; // both ISO week 2026-W15
-    const events: any[] = [
+    const events: BlockScanEvent[] = [
       {
         type: "user",
         uuid: randomUUID(),
@@ -746,7 +747,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
   it("DOES promote a complete daily block to its week (no remaining raw)", () => {
     // Same week, but the day is fully promoted (block only, no raw) → weekly due.
     const day = "2026-04-08";
-    const events: any[] = [{
+    const events: BlockScanEvent[] = [{
       type: "user",
       uuid: randomUUID(),
       timestamp: new Date(2026, 3, 8, 1, 0, 0).toISOString(),
@@ -768,7 +769,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // little further along, would find a fresh slice and nudge again, making the
     // model rewrite the whole day each time. Wait for the day to age out fully.
     const day = "2026-04-08";
-    const events: any[] = [{
+    const events: BlockScanEvent[] = [{
       type: "user",
       uuid: randomUUID(),
       timestamp: new Date(2026, 3, 8, 1, 0, 0).toISOString(),
@@ -793,7 +794,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // whole, so it is due — exactly once.
     const day = "2026-04-08";
     const laterDay = "2026-04-18";
-    const events: any[] = [{
+    const events: BlockScanEvent[] = [{
       type: "user",
       uuid: randomUUID(),
       timestamp: new Date(2026, 3, 8, 1, 0, 0).toISOString(),
@@ -823,9 +824,9 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // findDuePromotions can never flag the day again.
     const day = "2026-04-08";
     const laterDay = "2026-04-18";
-    const events: any[] = [];
+    const events: BlockScanEvent[] = [];
     let parent: string | null = null;
-    const chain = (e: any) => { e.parentUuid = parent; parent = e.uuid; events.push(e); return e; };
+    const chain = (e: BlockScanEvent) => { e.parentUuid = parent; parent = e.uuid ?? null; events.push(e); return e; };
 
     chain({
       type: "user",
@@ -892,7 +893,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // rewriting a daily block that goes nowhere.
     const day = "2026-04-08";
     const laterDay = "2026-04-18";
-    const events: any[] = [{
+    const events: BlockScanEvent[] = [{
       type: "user",
       uuid: randomUUID(),
       timestamp: new Date(2026, 3, 8, 1, 0, 0).toISOString(),
@@ -933,7 +934,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // weekly blocks and lands `monthly 2026-04` in haveTags; W15 is then
     // written and can never reach April.
     const day = "2026-04-08";                       // ISO week 2026-W15
-    const events: any[] = [mkBlock(`daily ${day}`, new Date(2026, 3, 8, 1, 0, 0))];
+    const events: BlockScanEvent[] = [mkBlock(`daily ${day}`, new Date(2026, 3, 8, 1, 0, 0))];
     for (let i = 0; i < 8; i++) {
       events.push(mkTextEvent(day, 14, i % 2 === 0 ? "user" : "assistant", `[imessage · x] leftover ${i}`));
     }
@@ -961,7 +962,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     const siblingWeek = isoWeekTag(new Date(2025, 3, 16, 12, 0, 0));
     expect(siblingWeek).not.toBe(dayWeek);
 
-    const events: any[] = [mkBlock(`daily ${day}`, new Date(2025, 3, 8, 1, 0, 0))];
+    const events: BlockScanEvent[] = [mkBlock(`daily ${day}`, new Date(2025, 3, 8, 1, 0, 0))];
     for (let i = 0; i < 8; i++) {
       events.push(mkTextEvent(day, 14, i % 2 === 0 ? "user" : "assistant", `[imessage · x] leftover ${i}`));
     }
@@ -983,7 +984,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
     // but weekly must NOT be blocked (their raw is no longer in the warm suffix).
     const day = "2026-04-08";
     const laterDay = "2026-04-18";
-    const events: any[] = [{
+    const events: BlockScanEvent[] = [{
       type: "user",
       uuid: randomUUID(),
       timestamp: new Date(2026, 3, 8, 1, 0, 0).toISOString(),
@@ -1011,7 +1012,7 @@ describe("findDuePromotions — default-off weekly behavior unchanged", () => {
 
   beforeEach(() => {
     sessionId = `test-blocks-defoff-${randomUUID()}`;
-    (mockedConfig as any).lcm.globalFreshTail = false;
+    mockedConfig.lcm.globalFreshTail = false;
   });
   afterEach(() => {
     if (archivePath && existsSync(archivePath)) unlinkSync(archivePath);
@@ -1021,7 +1022,7 @@ describe("findDuePromotions — default-off weekly behavior unchanged", () => {
     // With the flag off, the partial-block weekly gate is inert: a past day
     // with a block + a few leftover raw events still promotes to its week.
     const day = "2026-04-08";
-    const events: any[] = [{
+    const events: BlockScanEvent[] = [{
       type: "user",
       uuid: randomUUID(),
       timestamp: new Date(2026, 3, 8, 1, 0, 0).toISOString(),

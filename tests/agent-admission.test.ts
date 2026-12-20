@@ -8,6 +8,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { log } from "../src/logger.js";
+import { raw } from "../src/i18n/index.js";
 import {
   Agent,
   MockChannel,
@@ -31,7 +32,7 @@ const OWNER_HANDLE = "+15555550123";
 const STRANGER_GUID = "any;-;+15559999999";
 
 function sessionsOf(agent: Agent): { getEntry(key: string): unknown; listSdkSessionIds(): [string, string][] } {
-  return (agent as unknown as { sessions: { getEntry(key: string): unknown; listSdkSessionIds(): [string, string][] } }).sessions;
+  return agent["sessions"];
 }
 
 describe("DM admission (fails closed)", () => {
@@ -226,7 +227,7 @@ describe("owner-only private delivery", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    await agent.sendNotification("version update");
+    await agent.sendNotification(raw("version update"));
     expect(tg.sent).toEqual([]);
 
     await agent.stop();
@@ -239,7 +240,7 @@ describe("owner-only private delivery", () => {
     store.setSdkSessionId("dm:sam", "sdk-former-identity");
     store.setReplyTarget("dm:sam", { channelName: "telegram", chatId: "222" });
     const agent = new Agent();
-    const resolve = (key: string) => (agent as unknown as { deliveryRouting: { resolvePrivateReplyTarget(k: string): unknown } }).deliveryRouting.resolvePrivateReplyTarget(key);
+    const resolve = (key: string) => agent["deliveryRouting"].resolvePrivateReplyTarget(key);
     const owner = { channelName: "telegram", chatId: "12345" };
     expect(resolve("telegram:99999")).toEqual(owner);
     expect(resolve("dm:sam")).toEqual(owner);

@@ -82,4 +82,14 @@ describe("unreadable entries are said, not dropped in silence", () => {
     expect(describeUnreadable({ view: "session", count: 0, problems: [] })).toBeUndefined();
     expect(describeUnreadable({ view: "session", count: 1, problems: ["/etc/passwd"] })).toBeUndefined();
   });
+
+  it("past its bound, forgets only the file reported longest ago", () => {
+    const file = (i: number) => `/bound/${i}.jsonl`;
+    for (let i = 0; i <= 1_024; i++) reportUnreadable(file(i), "session", 1, ["not_json"]);
+    reports.length = 0;
+    for (let i = 1; i <= 1_024; i++) reportUnreadable(file(i), "session", 1, ["not_json"]);
+    expect(reports).toEqual([]);
+    reportUnreadable(file(0), "session", 1, ["not_json"]);
+    expect(reports).toHaveLength(1);
+  });
 });

@@ -37,19 +37,19 @@ export function describeCondition(condition: string): string {
     walking: ["while the character it is on walks", "while the character it is on stands still"],
   };
   if (words[bare]) return words[bare][negated ? 1 : 0];
-  const by = /^by:(.+)$/.exec(bare);
-  if (by) {
-    const who = { owner: "for the owner", cron: "on a scheduled job", heartbeat: "on a heartbeat", group: "in a group chat" }[by[1]] ?? by[1];
+  const by = /^by:(.+)$/.exec(bare)?.[1];
+  if (by !== undefined) {
+    const who = { owner: "for the owner", cron: "on a scheduled job", heartbeat: "on a heartbeat", group: "in a group chat" }[by] ?? by;
     return negated ? `except while working ${who}` : `while working ${who}`;
   }
-  const tool = /^tool:(.+)$/.exec(bare);
-  if (tool) {
-    const what = { shell: "the shell", files: "files", web: "the web", search: "search", subagent: "a subagent", other: "another tool" }[tool[1]] ?? tool[1];
+  const tool = /^tool:(.+)$/.exec(bare)?.[1];
+  if (tool !== undefined) {
+    const what = { shell: "the shell", files: "files", web: "the web", search: "search", subagent: "a subagent", other: "another tool" }[tool] ?? tool;
     return negated ? `while not using ${what}` : `while using ${what}`;
   }
-  const weather = /^weather:(.+)$/.exec(bare);
-  if (weather) {
-    const words = { clear: "clear", clouds: "cloudy", overcast: "overcast", fog: "foggy", rain: "raining", snow: "snowing", storm: "stormy" }[weather[1]] ?? weather[1];
+  const weather = /^weather:(.+)$/.exec(bare)?.[1];
+  if (weather !== undefined) {
+    const words = { clear: "clear", clouds: "cloudy", overcast: "overcast", fog: "foggy", rain: "raining", snow: "snowing", storm: "stormy" }[weather] ?? weather;
     return negated ? `unless it is ${words} outside` : `while it is ${words} outside`;
   }
   const pet = /^pet:(.+)$/.exec(bare);
@@ -93,7 +93,7 @@ function describePart(part: HomePart): string {
 }
 
 /** "towards the back wall", "left of centre", …: where a point is in the room. */
-function region(point: readonly number[], scene: HomeScene): string {
+function region(point: Readonly<Vec3>, scene: HomeScene): string {
   const [w, , d] = scene.room.size;
   const x = point[0] / (w / 2);
   const z = point[2] / (d / 2);
@@ -111,8 +111,8 @@ export function renderFloorPlan(scene: HomeScene): string {
   const placement = placeScene(scene);
   const label = (index: number): string => {
     const object = scene.objects[index];
-    const fallback = object.kind ? `(${object.kind})` : `objects[${index}]`;
-    return object.id ?? fallback;
+    const fallback = object?.kind ? `(${object.kind})` : `objects[${index}]`;
+    return object?.id ?? fallback;
   };
 
   const title = scene.name ? `"${scene.name}": ` : "";
@@ -146,14 +146,17 @@ export function renderFloorPlan(scene: HomeScene): string {
     // Every cell the footprint covers; at least one.
     const c0 = clampC(col(box.min[0])); const c1 = clampC(Math.max(c0, Math.ceil(((box.max[0] + w / 2) / w) * cols) - 1));
     const r0 = clampR(row(box.min[2])); const r1 = clampR(Math.max(r0, Math.ceil(((box.max[2] + d / 2) / d) * rows) - 1));
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) grid[r][c] = mark;
+    for (const line of grid.slice(r0, r1 + 1)) line.fill(mark, c0, c1 + 1);
   }
-  const spotNames = Object.keys(scene.spots ?? {});
-  spotNames.forEach((name, i) => {
-    const at = scene.spots![name].at;
+  const spotEntries = Object.entries(scene.spots ?? {});
+  const spotNames = spotEntries.map(([name]) => name);
+  /** Each spot inside the room as its digit on a map of the room. */
+  const markSpots = (map: string[][]) => spotEntries.forEach(([, { at }], i) => {
     if (Math.abs(at[0]) > w / 2 || Math.abs(at[2]) > d / 2) return;
-    grid[clampR(row(at[2]))][clampC(col(at[0]))] = i < 9 ? String(i + 1) : "*";
+    const line = map[clampR(row(at[2]))];
+    if (line) line[clampC(col(at[0]))] = i < 9 ? String(i + 1) : "*";
   });
+  markSpots(grid);
   lines.push("Floor plan from above (back wall at the top, the viewer at the bottom; letters are objects, digits are spots):");
   lines.push(`+${"-".repeat(cols)}+  back wall`);
   for (const r of grid) lines.push(`|${r.join("")}|`);
@@ -178,16 +181,14 @@ export function renderFloorPlan(scene: HomeScene): string {
     // Every place of every character this size, grouped by the floor it walks on.
     const areas = new Map<string, CharacterPlace[]>();
     for (const r of sharing) for (const area of r.areas) {
-      const key = reach.regions(area[0].at, walker).join();
+      const [first] = area;
+      if (!first) continue;
+      const key = reach.regions(first.at, walker).join();
       areas.set(key, [...(areas.get(key) ?? []), ...area]);
     }
     const regions = new Set([...areas.keys()].flatMap((k) => k.split(",").map(Number)));
     const map = walkableMap(grid, regions, cols, rows, w, d);
-    spotNames.forEach((name, i) => {
-      const at = scene.spots![name].at;
-      if (Math.abs(at[0]) > w / 2 || Math.abs(at[2]) > d / 2) return;
-      map[clampR(row(at[2]))][clampC(col(at[0]))] = i < 9 ? String(i + 1) : "*";
-    });
+    markSpots(map);
     const one = sharing.length === 1;
     const split = areas.size > 1
       ? ` ${one ? "Its" : "Their"} spots are in ${areas.size} areas that cannot reach each other: ${[...areas.values()].map(areaWords).join("; ")}.` : "";
@@ -253,14 +254,13 @@ export function renderFloorPlan(scene: HomeScene): string {
       const stuck = r.stuck.some((x) => x.at === at);
       const from = r.cut.find((x) => x.to === at)?.from ?? [];
       const words = stuck ? "cannot be walked to or from (it fades out and back in)"
-        : `${standing(reach.grid(walkerOf(r.who, scene)), at.at)}${from.length ? `, but cannot be walked to from ${orList(from.map(placeName))}` : ""}`;
+        : `${standing(reach.grid(walkerOf(r.who, scene)), at.at)}${from.length ? `, but cannot be walked to from ${joinWords(from.map(placeName), "or")}` : ""}`;
       const map = standings.get(at.spot) ?? new Map<Mover, string>();
       if (!map.has(r.who)) map.set(r.who, words);
       standings.set(at.spot, map);
     }
   }
-  spotNames.forEach((name, i) => {
-    const spot = scene.spots![name];
+  spotEntries.forEach(([name, spot], i) => {
     const facing = spot.facing ?? 0;
     const towards = facingWords(facing);
     const how = [...(standings.get(name) ?? new Map<Mover, string>())].map(([who, words]) => `${moverName(who)}: ${words}`);
@@ -286,7 +286,7 @@ export function renderFloorPlan(scene: HomeScene): string {
     if (!wander) { if (walk) lines.push(`    It ${pace}.`); return; }
     const [low, high] = wander.every ?? WANDER_EVERY_LIMITS.default;
     const spots = [...new Set(wander.spots)];
-    const between = spots.length > 1 ? `${spots.slice(0, -1).join(", ")} and ${spots.at(-1)}` : spots[0];
+    const between = joinWords(spots, "and");
     const when = [tomo ? "while idle" : "", wander.when !== undefined ? describeWhen(wander.when) : ""].filter(Boolean).join(" and ");
     lines.push(`    When no rule holds, it wanders between ${between}${when ? ` ${when}` : ""}, staying ${num(low)}–${num(high)} s at each; it ${pace}. Not under the viewer's reduced-motion setting: then it stays at its spot.`);
   };
@@ -336,8 +336,8 @@ function walkableMap(grid: NavGrid, reached: ReadonlySet<number>, cols: number, 
     const r0 = Math.floor((z0 - grid.origin[1]) / grid.cell + 1e-9), r1 = Math.max(r0, Math.ceil((z1 - grid.origin[1]) / grid.cell - 1e-9) - 1);
     let mark = "#";
     for (let gr = Math.max(0, r0); gr <= Math.min(grid.rows - 1, r1); gr++) {
-      for (let gc = Math.max(0, c0); gc <= Math.min(grid.cols - 1, c1); gc++) {
-        const region = grid.region[gr * grid.cols + gc];
+      const first = gr * grid.cols;
+      for (const region of grid.region.subarray(first + Math.max(0, c0), first + Math.min(grid.cols - 1, c1) + 1)) {
         if (region < 0) continue;
         if (reached.has(region)) return ".";
         mark = "~";
@@ -363,18 +363,19 @@ function placeName(at: CharacterPlace): string {
   return at.queue ? `the ${at.queue + 1 === 2 ? "2nd" : at.queue + 1 === 3 ? "3rd" : `${at.queue + 1}th`} place in the queue at ${at.spot}` : at.spot;
 }
 function areaWords(places: CharacterPlace[]): string {
-  const names = [...new Set(places.map((p) => (p.queue !== undefined ? `the queue at ${p.spot}` : p.spot)))];
-  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return joinWords([...new Set(places.map((p) => (p.queue !== undefined ? `the queue at ${p.spot}` : p.spot)))], "and");
 }
-function orList(items: string[]): string {
-  return items.length > 1 ? `${items.slice(0, -1).join(", ")} or ${items.at(-1)}` : items[0];
+/** "a, b and c"; "a" alone. */
+function joinWords(items: readonly string[], conjunction: "and" | "or"): string {
+  const last = items.at(-1) ?? "";
+  return items.length > 1 ? `${items.slice(0, -1).join(", ")} ${conjunction} ${last}` : last;
 }
 /** One trip in words: "1.7 m on foot and a 1.16 m hop up". */
 function trip(found: RouteResult, wandering = false): string {
   if (!found.ok) return wandering ? "it cannot walk there (so it does not wander there from here)" : "it cannot walk (it fades out and back in)";
   const { length, hopOff, hopOn } = found.route;
   const bits = [hopOff > 0 ? `a ${num(hopOff)} m hop down` : "", `${num(length)} m on foot`, hopOn > 0 ? `a ${num(hopOn)} m hop up` : ""].filter(Boolean);
-  return bits.length > 1 ? `${bits.slice(0, -1).join(", ")} and ${bits.at(-1)}` : bits[0];
+  return joinWords(bits, "and");
 }
 
 function facingWords(degrees: number): string {

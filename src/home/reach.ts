@@ -74,9 +74,10 @@ export interface CharacterPlace { who: Mover; spot: string; at: Vec3; place: str
 
 /** Every place each character can be, in the scene's order, each once (defined spots only). */
 function characterPlaces(scene: HomeScene): Map<Mover, CharacterPlace[]> {
-  const c = scene.characters, spots = scene.spots ?? {};
+  // Own entries only: a spot named like an Object.prototype key ("constructor") is not defined by that.
+  const c = scene.characters, spots = new Map(Object.entries(scene.spots ?? {}));
   const out = new Map<Mover, CharacterPlace[]>();
-  const add = (who: Mover, spot: string, place: string, at: Vec3 | undefined = spots[spot]?.at, queue?: number) => {
+  const add = (who: Mover, spot: string, place: string, at: Vec3 | undefined = spots.get(spot)?.at, queue?: number) => {
     if (!at) return;
     const list = out.get(who) ?? [];
     if (list.some((p) => Math.hypot(p.at[0] - at[0], p.at[1] - at[1], p.at[2] - at[2]) < 1e-6)) return;
@@ -92,8 +93,9 @@ function characterPlaces(scene: HomeScene): Map<Mover, CharacterPlace[]> {
   if (c?.visitors) {
     c.visitors.spots.forEach((spot, i) => add("visitors", spot, `characters.visitors.spots[${i}]`));
     const overflow = c.visitors.overflow;
-    if (overflow !== undefined && spots[overflow]) {
-      for (let queue = 0; queue < MAX_WAITING_DRAWN; queue++) add("visitors", overflow, "characters.visitors.overflow", waitingPosition(spots[overflow], queue, scene.room.size), queue);
+    const overflowSpot = overflow !== undefined ? spots.get(overflow) : undefined;
+    if (overflow !== undefined && overflowSpot) {
+      for (let queue = 0; queue < MAX_WAITING_DRAWN; queue++) add("visitors", overflow, "characters.visitors.overflow", waitingPosition(overflowSpot, queue, scene.room.size), queue);
     }
   }
   for (const [who, m] of moversOf(scene)) if (who !== "tomo") addMover(who, m);
@@ -175,7 +177,6 @@ export class SceneReach {
     if (!grid) { grid = buildNavGrid(this.scene, { walker, placement: this.placement }); this.grids.set(walker, grid); }
     return grid;
   }
-  spotAt(spot: string): Vec3 { return this.scene.spots![spot].at; }
 
   /** The regions a walker standing at `at` can walk in (none: it cannot get to the floor). */
   regions(at: Vec3, walker: WalkerSize): number[] {
@@ -183,7 +184,7 @@ export class SceneReach {
     let regions = this.regionsOf.get(key);
     if (!regions) {
       const grid = this.grid(walker);
-      regions = [...new Set(landings(grid, at).map((l) => grid.region[l.cell]))].sort((a, b) => a - b);
+      regions = [...new Set(landings(grid, at).map((l) => l.region))].sort((a, b) => a - b);
       this.regionsOf.set(key, regions);
     }
     return regions;
@@ -210,10 +211,10 @@ export class SceneReach {
 }
 
 function explain(grid: NavGrid, at: Vec3, regions: readonly number[] | undefined, reason: Unreachable["reason"]): Unreachable {
-  const allowed = (k: number) => grid.region[k] >= 0 && (!regions || regions.includes(grid.region[k]));
+  const allowed = (region: number) => region >= 0 && (!regions || regions.includes(region));
   let nearest: { point: FloorPoint; d: number } | undefined;
-  for (let k = 0; k < grid.blocked.length; k++) {
-    if (!allowed(k)) continue;
+  for (const [k, region] of grid.region.entries()) {
+    if (!allowed(region)) continue;
     const point = cellCentre(grid, k);
     const d = Math.hypot(point[0] - at[0], point[1] - at[2]);
     if (!nearest || d < nearest.d) nearest = { point, d };
@@ -233,8 +234,8 @@ function explain(grid: NavGrid, at: Vec3, regions: readonly number[] | undefined
   // A perch: floor within a hop, but every such hop is blocked (by what, all told); else too far.
   if (nearest && nearest.d <= NAV_MAX_HOP) {
     const blockers = new Map<string, Hurdle>();
-    for (let k = 0; k < grid.blocked.length; k++) {
-      if (!allowed(k)) continue;
+    for (const [k, region] of grid.region.entries()) {
+      if (!allowed(region)) continue;
       const point = cellCentre(grid, k);
       if (Math.hypot(point[0] - at[0], point[1] - at[2]) > NAV_MAX_HOP) continue;
       for (const h of hopBlockers(grid, at, point)) blockers.set(`${h.object}:${h.leaf}`, h);

@@ -58,17 +58,22 @@ interface HopPhase {
   apexAt: number;
   yaw0: number; yaw1: number;
 }
+/** One straight stretch of a walk. */
+interface Stretch {
+  from: Vec3; to: Vec3;
+  /** Distance along the walk at its start and at its end. */
+  start: number; end: number;
+  /** Facing at its start (what it turns from), and the way it runs. */
+  yaw: number; heading: number;
+}
 interface WalkPhase {
   kind: "walk"; start: number; duration: number;
-  points: Vec3[];
-  /** Distance along the walk at each point. */
-  along: number[];
+  stretches: [Stretch, ...Stretch[]];
+  /** Floor height at the start and at the end. */
+  heights: [number, number];
   length: number;
   /** Fraction of the walk's time spent easing in (and again out). */
   ramp: number;
-  /** Facing at the start of each stretch (what it turns from). */
-  yaws: number[];
-  headings: number[];
   bounce: boolean;
 }
 type Phase = HopPhase | WalkPhase;
@@ -180,39 +185,45 @@ export function planRoute(route: NavRoute, from: Vec3, to: Vec3, fromYaw: number
   const speed = options.speed ?? WALK_SPEED;
   const hopOff = !isFloor(from), hopOn = !isFloor(to);
   const ground = route.points.map(([x, z]): Vec3 => [x, 0, z]);
-  if (!ground.length) ground.push([from[0], 0, from[2]]);
+  // No points: the walk is one point, under `from`.
+  const first: Vec3 = ground[0] ?? [from[0], 0, from[2]];
+  if (!ground.length) ground.push(first);
+  const last = ground.at(-1) ?? first;
   // On the floor the walk runs from the floor place's own height to the other's (a rug, a pet bed); after a hop, from the floor.
-  ground[0][1] = hopOff ? 0 : from[1];
-  ground[ground.length - 1][1] = hopOn ? 0 : to[1];
+  first[1] = hopOff ? 0 : from[1];
+  last[1] = hopOn ? 0 : to[1];
 
   const phases: Phase[] = [];
   let t = 0, yaw = fromYaw;
   if (hopOff) {
-    const toward = heading(from, ground[0], fromYaw);
-    const hop = hopPhase("off", from, ground[0], t, yaw, toward, options.perchOff);
+    const toward = heading(from, first, fromYaw);
+    const hop = hopPhase("off", from, first, t, yaw, toward, options.perchOff);
     phases.push(hop); t += hop.duration; yaw = toward;
   }
-  const along = [0];
-  for (let i = 1; i < ground.length; i++) along.push(along[i - 1] + flat(ground[i - 1], ground[i]));
-  const length = along[along.length - 1];
+  const stretches: Stretch[] = [];
+  let length = 0;
+  for (const [i, b] of ground.entries()) {
+    const a = ground[i - 1];
+    if (!a) continue;
+    const previous = stretches.at(-1);
+    const end = length + flat(a, b);
+    // Where the previous stretch's turn had got to by its end.
+    const turned = previous ? angleLerp(previous.yaw, previous.heading, smooth((previous.end - previous.start) / TURN_DISTANCE)) : yaw;
+    stretches.push({ from: a, to: b, start: length, end, yaw: turned, heading: heading(a, b, previous?.heading ?? yaw) });
+    length = end;
+  }
   let hopOnPhase: HopPhase | undefined;
-  if (hopOn) hopOnPhase = hopPhase("on", ground[ground.length - 1], to, 0, 0, toYaw, options.perchOn);
+  if (hopOn) hopOnPhase = hopPhase("on", last, to, 0, 0, toYaw, options.perchOn);
   const hopTime = (phases[0]?.duration ?? 0) + (hopOnPhase?.duration ?? 0);
-  if (length > 0) {
+  const [firstStretch, ...moreStretches] = stretches;
+  if (firstStretch && length > 0) {
     let duration = length / speed;
     duration = Math.max(duration, WALK_MIN_DURATION - hopTime);
     duration = Math.min(duration, Math.max(0.1, (options.maxDuration ?? WALK_MAX_DURATION) - hopTime));
-    const headings: number[] = [], yaws: number[] = [];
-    for (let i = 0; i + 1 < ground.length; i++) {
-      headings.push(heading(ground[i], ground[i + 1], i ? headings[i - 1] : yaw));
-      if (i === 0) yaws.push(yaw);
-      else {
-        // Where the previous stretch's turn had got to by its end.
-        const stretch = along[i] - along[i - 1];
-        yaws.push(angleLerp(yaws[i - 1], headings[i - 1], smooth(stretch / TURN_DISTANCE)));
-      }
-    }
-    const walk: WalkPhase = { kind: "walk", start: t, duration, points: ground, along, length, ramp: Math.min(0.5, RAMP / duration), yaws, headings, bounce: options.bounce ?? true };
+    const walk: WalkPhase = {
+      kind: "walk", start: t, duration, stretches: [firstStretch, ...moreStretches], heights: [first[1], last[1]], length,
+      ramp: Math.min(0.5, RAMP / duration), bounce: options.bounce ?? true,
+    };
     phases.push(walk); t += duration;
     yaw = walkYaw(walk, length);
   }
@@ -224,10 +235,18 @@ export function planRoute(route: NavRoute, from: Vec3, to: Vec3, fromYaw: number
   return { kind: "walk", duration: t, from, to, fromYaw, toYaw, phases, hopsOn: hopOn };
 }
 
+/** The stretch `d` along the walk is on: the first that ends at or past it, else the last. */
+function stretchAt(walk: WalkPhase, d: number): Stretch {
+  let found = walk.stretches[0];
+  for (const next of walk.stretches) {
+    if (d <= found.end) break;
+    found = next;
+  }
+  return found;
+}
 function walkYaw(walk: WalkPhase, d: number): number {
-  let i = 0;
-  while (i < walk.headings.length - 1 && d > walk.along[i + 1]) i++;
-  return angleLerp(walk.yaws[i], walk.headings[i], smooth((d - walk.along[i]) / TURN_DISTANCE));
+  const stretch = stretchAt(walk, d);
+  return angleLerp(stretch.yaw, stretch.heading, smooth((d - stretch.start) / TURN_DISTANCE));
 }
 
 /**
@@ -267,8 +286,9 @@ function perchedOn(grid: NavGrid, at: Vec3): Footprint[] {
 function lowOverhead(grid: NavGrid, points: readonly FloorPoint[], feet: number): boolean {
   const low = grid.hurdles.filter((h) => h.bottom >= grid.headroom && h.bottom < grid.headroom + feet + STEP_HEIGHT);
   if (!low.length) return false;
-  for (let i = 1; i < points.length; i++) {
-    const [a, b] = [points[i - 1], points[i]];
+  for (const [i, b] of points.entries()) {
+    const a = points[i - 1];
+    if (!a) continue;
     const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.02));
     for (let s = 0; s <= n; s++) {
       const x = a[0] + ((b[0] - a[0]) * s) / n, z = a[1] + ((b[1] - a[1]) * s) / n;
@@ -320,7 +340,8 @@ function basePose(plan: WalkPlan, t: number): WalkPose {
   }
   if (plan.kind !== "walk") return { position: [...plan.to], bob: 0, yaw: angleLerp(plan.fromYaw, plan.toYaw, smooth(t / plan.duration)), fade: 1 };
 
-  const phase = plan.phases.find((p) => t < p.start + p.duration) ?? plan.phases[plan.phases.length - 1];
+  const phase = plan.phases.find((p) => t < p.start + p.duration) ?? plan.phases.at(-1);
+  if (!phase) return { position: [...plan.to], bob: 0, yaw: plan.toYaw, fade: 1 };
   const u = Math.min(1, Math.max(0, (t - phase.start) / phase.duration));
   let position: Vec3, yaw: number, bob = 0;
   if (phase.kind === "hop") {
@@ -330,13 +351,12 @@ function basePose(plan: WalkPlan, t: number): WalkPose {
     yaw = angleLerp(phase.yaw0, phase.yaw1, smooth(phase.role === "off" ? u * 2 : u));
   } else {
     const d = walked(u, phase.ramp) * phase.length;
-    let i = 0;
-    while (i < phase.points.length - 2 && d > phase.along[i + 1]) i++;
-    const stretch = phase.along[i + 1] - phase.along[i];
-    position = lerp3(phase.points[i], phase.points[i + 1], stretch > 0 ? (d - phase.along[i]) / stretch : 1);
+    const on = stretchAt(phase, d);
+    const stretch = on.end - on.start;
+    position = lerp3(on.from, on.to, stretch > 0 ? (d - on.start) / stretch : 1);
     // Height runs evenly from one end's floor height to the other's.
     const f = phase.length > 0 ? d / phase.length : 1;
-    position[1] = phase.points[0][1] + (phase.points[phase.points.length - 1][1] - phase.points[0][1]) * f;
+    position[1] = phase.heights[0] + (phase.heights[1] - phase.heights[0]) * f;
     yaw = walkYaw(phase, d);
     if (phase.bounce && phase.length > 0.05) bob = Math.abs(Math.sin(Math.PI * Math.max(1, Math.round(phase.length / STEP_LENGTH)) * f)) * STEP_HEIGHT;
   }

@@ -3,7 +3,7 @@ import {
   ASSET_NAME, CONDITIONS, homeSceneSchema, MAX_DEPTH, MAX_KINDS, MAX_OBJECTS, MAX_OTHERS, MAX_REACTIONS, MAX_SCENE_BYTES, MAX_SIGN_CHARS,
   MAX_SPOTS, REACTION_DEFAULTS, REACTIONS, SHAPES, SIGN_VALUES, SMOOTHABLE, type HomePart, type HomeScene,
 } from "./scene.js";
-import { centre, num, placeScene, roomBox, vec, whatOf, type Box, type Placement } from "./geometry.js";
+import { centre, num, perAxis, placeScene, roomBox, vec, whatOf, type Box, type Placement, type Vec3 } from "./geometry.js";
 import { describeReaction } from "./floor-plan.js";
 import { NAV_MAX_HOP, type Hurdle } from "./nav.js";
 import { characterReach, moverName, moversOf, SceneReach, walkerOf, wanderOnly, type CharacterPlace, type Unreachable } from "./reach.js";
@@ -146,17 +146,23 @@ function didYouMean(word: string, options: readonly string[]): string {
   }
   return best && bestScore <= Math.max(1, Math.floor(word.length / 3)) ? ` (did you mean ${JSON.stringify(best)}?)` : "";
 }
+/** Edit distance, one row of the table at a time: `left`, `up` and `diagonal` are the cell's three neighbours. */
 function distance(a: string, b: string): number {
-  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  let last = b.length;
   for (let i = 1; i <= a.length; i++) {
-    let prev = row[0]; row[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const old = row[j];
-      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = old;
+    let diagonal = i - 1;
+    let left = i;
+    const next = [left];
+    for (const [j, up] of row.slice(1).entries()) {
+      left = Math.min(up + 1, left + 1, diagonal + (a[i - 1] === b[j] ? 0 : 1));
+      diagonal = up;
+      next.push(left);
     }
+    row = next;
+    last = left;
   }
-  return row[b.length];
+  return last;
 }
 
 function describeIssue(issue: core.$ZodIssue, root: unknown): string {
@@ -225,8 +231,8 @@ function describeIssue(issue: core.$ZodIssue, root: unknown): string {
 interface Visit { part: HomePart; place: string; top: boolean; kind?: string }
 
 function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report): void {
-  const kinds = scene.kinds ?? {};
-  const kindNames = Object.keys(kinds);
+  const kinds = new Map(Object.entries(scene.kinds ?? {}));
+  const kindNames = [...kinds.keys()];
   const spots = scene.spots ?? {};
   const visitorKinds = bodyKindSet(scene, "visitors");
   const bodyKinds = bodyKindSet(scene, "all");
@@ -251,7 +257,7 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
     (part.parts ?? []).forEach((sub, i) => collect(sub, `${place}.parts[${i}]${sub.id ? ` ${JSON.stringify(sub.id)}` : ""}`, false, kind));
   };
   scene.objects.forEach((object, i) => collect(object, `objects[${i}]${object.id ? ` ${JSON.stringify(object.id)}` : ""}`, true));
-  for (const name of kindNames) kinds[name].parts.forEach((part, i) => collect(part, `kinds.${name}.parts[${i}]${part.id ? ` ${JSON.stringify(part.id)}` : ""}`, false, name));
+  for (const [name, kind] of kinds) kind.parts.forEach((part, i) => collect(part, `kinds.${name}.parts[${i}]${part.id ? ` ${JSON.stringify(part.id)}` : ""}`, false, name));
 
   const usedKinds = new Set<string>();
   const usedPictures = new Set<string>();
@@ -261,7 +267,7 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
     if (what.length === 0 && !(part.parts?.length)) report.problem(`${place}: it is nothing: give it a shape, kind, picture, sign or window, or parts to group.`);
     if (part.kind !== undefined) {
       usedKinds.add(part.kind);
-      if (!kinds[part.kind]) report.problem(`${place}: kind ${JSON.stringify(part.kind)} is not defined${didYouMean(part.kind, kindNames)}; add it under kinds or use one of ${kindNames.length ? kindNames.join(", ") : "(none defined)"}.`);
+      if (!kinds.has(part.kind)) report.problem(`${place}: kind ${JSON.stringify(part.kind)} is not defined${didYouMean(part.kind, kindNames)}; add it under kinds or use one of ${kindNames.length ? kindNames.join(", ") : "(none defined)"}.`);
     }
     if (part.on !== undefined) {
       if (!top) report.problem(`${place}: on is only for top-level objects; place a part with at, relative to its parent, instead.`);
@@ -302,9 +308,9 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
   scene.objects.forEach((object, index) => {
     const chain: number[] = [index];
     let at = object.on !== undefined ? firstId.get(object.on) : undefined;
-    while (at !== undefined && at !== index && !chain.includes(at)) { chain.push(at); const on = scene.objects[at].on; at = on !== undefined ? firstId.get(on) : undefined; }
+    while (at !== undefined && at !== index && !chain.includes(at)) { chain.push(at); const on = scene.objects[at]?.on; at = on !== undefined ? firstId.get(on) : undefined; }
     if (at === index && chain.length > 1 && Math.min(...chain) === index) {
-      report.problem(`objects[${index}]: ${chain.map((i) => JSON.stringify(scene.objects[i].id ?? `objects[${i}]`)).join(" sits on ")} sits on ${JSON.stringify(object.id)} again; something must stand on the floor. Remove one of these on.`);
+      report.problem(`objects[${index}]: ${chain.map((i) => JSON.stringify(scene.objects[i]?.id ?? `objects[${i}]`)).join(" sits on ")} sits on ${JSON.stringify(object.id)} again; something must stand on the floor. Remove one of these on.`);
     }
   });
 
@@ -344,13 +350,14 @@ function checkSign(part: HomePart, place: string, onVisitor: boolean, report: Re
   let width = 0;
   let rest = text;
   for (const match of text.matchAll(/\{([^{}]*)\}/g)) {
-    const name = match[1];
+    const [whole, name] = match;
+    if (name === undefined) continue;
     if (!(SIGN_VALUES as readonly string[]).includes(name)) report.problem(`${place}: the sign shows {${name}}, which is not a value; use ${SIGN_VALUES.map((v) => `{${v}}`).join(", ")}, or remove the braces.`);
     else {
       if (name === "task" && !onVisitor) report.warn(`${place}: {task} is only filled in on a visitor's own sign (a part of the visitors kind); here it stays empty.`);
       width += VALUE_WIDTH[name] ?? 8;
     }
-    rest = rest.replace(match[0], "");
+    rest = rest.replace(whole, "");
   }
   width += [...rest].length;
   // The page draws one line as large as fits, from 60% of the panel's height
@@ -362,10 +369,10 @@ function checkSign(part: HomePart, place: string, onVisitor: boolean, report: Re
   if (needed > w * 1.05) report.warn(`${place}: the sign ${JSON.stringify(text)} needs about ${num(needed)} m even at its smallest text, but the panel is ${num(w)} m wide, so it will be cut short; make it wider, lower, or shorten the text.`);
 }
 
-function checkKindCycles(kinds: NonNullable<HomeScene["kinds"]>, report: Report): void {
+function checkKindCycles(kinds: ReadonlyMap<string, { parts: HomePart[] }>, report: Report): void {
   const uses = new Map<string, Set<string>>();
   const gather = (part: HomePart, into: Set<string>) => { if (part.kind !== undefined) into.add(part.kind); for (const sub of part.parts ?? []) gather(sub, into); };
-  for (const [name, kind] of Object.entries(kinds)) { const set = new Set<string>(); for (const part of kind.parts) gather(part, set); uses.set(name, set); }
+  for (const [name, kind] of kinds) { const set = new Set<string>(); for (const part of kind.parts) gather(part, set); uses.set(name, set); }
   const reported = new Set<string>();
   const state = new Map<string, "open" | "done">();
   const visit = (name: string, stack: string[]) => {
@@ -390,14 +397,15 @@ function checkKindCycles(kinds: NonNullable<HomeScene["kinds"]>, report: Report)
 
 /** Expanded part count and depth, kinds included; cycles count as nothing more. */
 function checkCounts(scene: HomeScene, report: Report): void {
-  const kinds = scene.kinds ?? {};
+  const kinds = new Map(Object.entries(scene.kinds ?? {}));
   const memo = new Map<string, { count: number; depth: number }>();
   const ofKind = (name: string, stack: string[]): { count: number; depth: number } => {
     const known = memo.get(name);
     if (known) return known;
-    if (!kinds[name] || stack.includes(name)) return { count: 0, depth: 0 };
+    const kind = kinds.get(name);
+    if (!kind || stack.includes(name)) return { count: 0, depth: 0 };
     let count = 0; let depth = 0;
-    for (const part of kinds[name].parts) { const r = ofPart(part, [...stack, name]); count += r.count; depth = Math.max(depth, r.depth); }
+    for (const part of kind.parts) { const r = ofPart(part, [...stack, name]); count += r.count; depth = Math.max(depth, r.depth); }
     const result = { count: Math.min(count, 1e9), depth };
     memo.set(name, result);
     return result;
@@ -415,24 +423,22 @@ function checkCounts(scene: HomeScene, report: Report): void {
     if (r.depth > MAX_DEPTH) report.problem(`objects[${index}]${object.id ? ` ${JSON.stringify(object.id)}` : ""}: it nests ${r.depth} levels deep once kinds are expanded; the most is ${MAX_DEPTH} (object → part → part → part). Flatten it, or make the inner parts direct parts.`);
   });
   if (total > MAX_OBJECTS) {
-    const heavy = Object.keys(kinds).map((name) => ({ name, count: ofKind(name, []).count })).filter((k) => k.count > 1).sort((a, b) => b.count - a.count).slice(0, 3);
+    const heavy = [...kinds.keys()].map((name) => ({ name, count: ofKind(name, []).count })).filter((k) => k.count > 1).sort((a, b) => b.count - a.count).slice(0, 3);
     report.problem(`The scene has ${total} parts once kinds are expanded; the most is ${MAX_OBJECTS}. Use fewer copies or simpler kinds${heavy.length ? ` (${heavy.map((k) => `${k.name}: ${k.count} parts each`).join(", ")})` : ""}.`);
   }
 }
 
 function checkCharacters(scene: HomeScene, usedKinds: Set<string>, report: Report): void {
-  const kinds = scene.kinds ?? {};
-  const spots = scene.spots ?? {};
-  const kindNames = Object.keys(kinds);
-  const spotNames = Object.keys(spots);
+  const kindNames = Object.keys(scene.kinds ?? {});
+  const spotNames = Object.keys(scene.spots ?? {});
   const characters = scene.characters;
   if (!characters) return;
   const needKind = (place: string, name: string) => {
     usedKinds.add(name);
-    if (!kinds[name]) report.problem(`${place}: kind ${JSON.stringify(name)} is not defined${didYouMean(name, kindNames)}; add it under kinds, or use one of ${kindNames.length ? kindNames.join(", ") : "(none defined)"}.`);
+    if (!kindNames.includes(name)) report.problem(`${place}: kind ${JSON.stringify(name)} is not defined${didYouMean(name, kindNames)}; add it under kinds, or use one of ${kindNames.length ? kindNames.join(", ") : "(none defined)"}.`);
   };
   const needSpot = (place: string, name: string) => {
-    if (!spots[name]) report.problem(`${place}: spot ${JSON.stringify(name)} is not defined${didYouMean(name, spotNames)}; add it under spots, or use one of ${spotNames.length ? spotNames.join(", ") : "(none defined)"}.`);
+    if (!spotNames.includes(name)) report.problem(`${place}: spot ${JSON.stringify(name)} is not defined${didYouMean(name, spotNames)}; add it under spots, or use one of ${spotNames.length ? spotNames.join(", ") : "(none defined)"}.`);
   };
   /** A `pet:` mood a condition names must be one the pet can have. */
   const checkMoods = (place: string, when: string | string[]) => {
@@ -486,9 +492,11 @@ function checkCharacters(scene: HomeScene, usedKinds: Set<string>, report: Repor
   for (const [who, mover] of moversOf(scene)) if (who !== "tomo") checkMover(who, mover);
 }
 
-function outsideBy(point: readonly number[], room: Box): { axis: number; side: "min" | "max"; by: number } | undefined {
-  let worst: { axis: number; side: "min" | "max"; by: number } | undefined;
-  for (let axis = 0; axis < 3; axis++) {
+type Axis = 0 | 1 | 2;
+const AXES: readonly Axis[] = [0, 1, 2];
+function outsideBy(point: Readonly<Vec3>, room: Box): { axis: Axis; side: "min" | "max"; by: number } | undefined {
+  let worst: { axis: Axis; side: "min" | "max"; by: number } | undefined;
+  for (const axis of AXES) {
     const below = room.min[axis] - point[axis];
     const above = point[axis] - room.max[axis];
     if (below > (worst?.by ?? 0)) worst = { axis, side: "min", by: below };
@@ -503,13 +511,13 @@ function checkPlacement(scene: HomeScene, report: Report): void {
   const [w, h, d] = scene.room.size;
   const extent = `the room is ${num(w)} m wide (x from ${num(-w / 2)} to ${num(w / 2)}), ${num(h)} m high and ${num(d)} m deep (z from ${num(-d / 2)} to ${num(d / 2)})`;
   const placement = placeScene(scene);
-  const name = (index: number) => `objects[${index}]${scene.objects[index].id ? ` ${JSON.stringify(scene.objects[index].id)}` : ""}`;
+  const name = ({ index, part }: { index: number; part: HomePart }) => `objects[${index}]${part.id ? ` ${JSON.stringify(part.id)}` : ""}`;
   for (const object of placement.objects) {
     for (const leaf of object.leaves) {
       const at = centre(leaf.box);
       const out = outsideBy(at, room);
       if (out && out.by > FAR_OUTSIDE_M) {
-        report.problem(`${name(object.index)}: a part of it is centred at ${vec(at)}, ${num(out.by)} m beyond the ${WALL[out.axis][out.side === "min" ? 0 : 1]}; ${extent}. Move it inside.`);
+        report.problem(`${name(object)}: a part of it is centred at ${vec(at)}, ${num(out.by)} m beyond the ${WALL[out.axis][out.side === "min" ? 0 : 1]}; ${extent}. Move it inside.`);
         break;
       }
     }
@@ -520,21 +528,23 @@ function checkPlacement(scene: HomeScene, report: Report): void {
   }
   // Two solid objects in the same space (a desk through a bed). Parts of one
   // object, and an object with what it sits on, are meant to touch.
-  const onChain = (index: number): Set<number> => {
+  const onChain = (object: { on?: number }): Set<number> => {
     const chain = new Set<number>();
-    let at = placement.objects[index].on;
-    while (at !== undefined && !chain.has(at)) { chain.add(at); at = placement.objects[at].on; }
+    let at = object.on;
+    while (at !== undefined && !chain.has(at)) { chain.add(at); at = placement.objects[at]?.on; }
     return chain;
   };
-  const chains = placement.objects.map((o) => onChain(o.index));
+  const chained = placement.objects.map((object) => ({ object, chain: onChain(object) }));
   let warned = 0;
-  for (let a = 0; a < placement.objects.length && warned < MAX_LISTED; a++) {
-    for (let b = a + 1; b < placement.objects.length && warned < MAX_LISTED; b++) {
-      if (chains[a].has(b) || chains[b].has(a)) continue;
-      const hit = overlap(placement.objects[a].leaves, placement.objects[b].leaves);
+  for (const [i, a] of chained.entries()) {
+    if (warned >= MAX_LISTED) break;
+    for (const b of chained.slice(i + 1)) {
+      if (warned >= MAX_LISTED) break;
+      if (a.chain.has(b.object.index) || b.chain.has(a.object.index)) continue;
+      const hit = overlap(a.object.leaves, b.object.leaves);
       if (hit) {
         warned++;
-        report.warn(`${name(a)} and ${name(b)} occupy the same space around ${vec(hit)}; move one of them, or put one on the other with on.`);
+        report.warn(`${name(a.object)} and ${name(b.object)} occupy the same space around ${vec(hit)}; move one of them, or put one on the other with on.`);
       }
     }
   }
@@ -609,7 +619,7 @@ function blockerWords(blockers: readonly Hurdle[], scene: HomeScene, placement: 
   }
   const named = [...byObject].slice(0, 3).map(([index, toggles]) => {
     const object = scene.objects[index];
-    const name = `objects[${index}]${object.id ? ` ${JSON.stringify(object.id)}` : object.kind ? ` (a ${object.kind})` : ""}`;
+    const name = `objects[${index}]${object?.id ? ` ${JSON.stringify(object.id)}` : object?.kind ? ` (a ${object.kind})` : ""}`;
     const list = [...toggles];
     return list.length ? `${name}, including a part ${list.length > 1 ? `${list.slice(0, -1).join(", ")} and another ${list.at(-1)}` : list[0]}` : name;
   });
@@ -617,17 +627,18 @@ function blockerWords(blockers: readonly Hurdle[], scene: HomeScene, placement: 
   return named.length ? `${named.join("; ")}${more}` : "";
 }
 
-function overlap(left: { box: Box; solid: boolean }[], right: { box: Box; solid: boolean }[]): number[] | undefined {
+function overlap(left: { box: Box; solid: boolean }[], right: { box: Box; solid: boolean }[]): Vec3 | undefined {
+  const sidesOf = (lo: Vec3, hi: Vec3) => perAxis(hi, lo, (h, l) => h - l);
+  const volume = (box: Box) => sidesOf(box.min, box.max).reduce((v, side) => v * side, 1);
   for (const a of left) {
     if (!a.solid) continue;
     for (const b of right) {
       if (!b.solid) continue;
-      const lo = [0, 1, 2].map((k) => Math.max(a.box.min[k], b.box.min[k]));
-      const hi = [0, 1, 2].map((k) => Math.min(a.box.max[k], b.box.max[k]));
-      const sides = [0, 1, 2].map((k) => hi[k] - lo[k]);
+      const lo = perAxis(a.box.min, b.box.min, Math.max);
+      const hi = perAxis(a.box.max, b.box.max, Math.min);
+      const sides = sidesOf(lo, hi);
       if (sides.some((s) => s < 0.05)) continue;
-      const volume = (box: Box) => [0, 1, 2].reduce((v, k) => v * (box.max[k] - box.min[k]), 1);
-      if (sides[0] * sides[1] * sides[2] >= 0.25 * Math.min(volume(a.box), volume(b.box))) return lo.map((v, k) => (v + hi[k]) / 2);
+      if (sides[0] * sides[1] * sides[2] >= 0.25 * Math.min(volume(a.box), volume(b.box))) return perAxis(lo, hi, (l, h) => (l + h) / 2);
     }
   }
   return undefined;

@@ -7,7 +7,7 @@ import type { Sky } from "../sky.js";
  * bands, a storm's flash). `t` is seconds; a still frame for any fixed `t`.
  */
 
-const BANDS: Record<Sky["phase"], string[]> = {
+const BANDS: Record<Sky["phase"], [string, string, string, string]> = {
   night: ["#151b33", "#1b2340", "#232c4f", "#2f3b63"],
   dawn: ["#5f7fae", "#9a9fc0", "#e0aa96", "#f4c08e"],
   day: ["#5f9fd2", "#79b2dc", "#97c6e5", "#bfe0ef"],

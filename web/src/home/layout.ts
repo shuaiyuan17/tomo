@@ -1,4 +1,5 @@
 import type { HomePart, HomeReaction, HomeScene, HomeShape } from "../../../src/home/scene.js";
+import { perAxis } from "../../../src/home/geometry.js";
 import type { Vec3 } from "./evaluate.js";
 
 /**
@@ -51,28 +52,28 @@ const EMPTY_BOX: Box = { min: [0, 0, 0], max: [0, 0, 0] };
 
 /** Rotation matrix rows for three.js's default Euler order (XYZ), degrees. */
 export function rotationRows(turn: Vec3): [Vec3, Vec3, Vec3] {
-  const [x, y, z] = turn.map((deg) => deg * Math.PI / 180);
+  const radians = (deg: number): number => deg * Math.PI / 180;
+  const [x, y, z] = [radians(turn[0]), radians(turn[1]), radians(turn[2])];
   const a = Math.cos(x), b = Math.sin(x), c = Math.cos(y), d = Math.sin(y), e = Math.cos(z), f = Math.sin(z);
   const ae = a * e, af = a * f, be = b * e, bf = b * f;
   return [[c * e, -c * f, d], [af + be * d, ae - bf * d, -b * c], [bf - ae * d, be + af * d, a * c]];
 }
 /** `box` scaled, turned and moved into the parent's frame (an axis-aligned box around the result). */
 export function transformBox(box: Box, at: Vec3, turn: Vec3, scale: Vec3 = ONE): Box {
-  const rows = rotationRows(turn);
-  const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  const [row0, row1, row2] = rotationRows(turn);
+  const dot = ([rx, ry, rz]: Vec3, [px, py, pz]: Vec3) => rx * px + ry * py + rz * pz;
+  let min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < 8; i++) {
     const p: Vec3 = [(i & 1 ? box.max[0] : box.min[0]) * scale[0], (i & 2 ? box.max[1] : box.min[1]) * scale[1], (i & 4 ? box.max[2] : box.min[2]) * scale[2]];
-    for (let axis = 0; axis < 3; axis++) {
-      const value = rows[axis][0] * p[0] + rows[axis][1] * p[1] + rows[axis][2] * p[2] + at[axis];
-      min[axis] = Math.min(min[axis], value); max[axis] = Math.max(max[axis], value);
-    }
+    const value: Vec3 = [dot(row0, p) + at[0], dot(row1, p) + at[1], dot(row2, p) + at[2]];
+    min = perAxis(min, value, Math.min); max = perAxis(max, value, Math.max);
   }
   return { min, max };
 }
 function union(boxes: Box[]): Box {
-  if (!boxes.length) return EMPTY_BOX;
-  return { min: [0, 1, 2].map((i) => Math.min(...boxes.map((b) => b.min[i]))) as Vec3,
-    max: [0, 1, 2].map((i) => Math.max(...boxes.map((b) => b.max[i]))) as Vec3 };
+  const [first, ...rest] = boxes;
+  if (!first) return EMPTY_BOX;
+  return rest.reduce((all, b) => ({ min: perAxis(all.min, b.min, Math.min), max: perAxis(all.max, b.max, Math.max) }), { min: [...first.min], max: [...first.max] });
 }
 /**
  * Where something resting on a node goes, in its (turned) motion frame: the

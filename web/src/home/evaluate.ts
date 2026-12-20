@@ -150,6 +150,9 @@ export function girth(fill: number | undefined, who: "visitor" | "tomo"): number
 
 /** The body a visitor gets: its subagent type's own kind, else the default. */
 export function visitorKind(visitors: NonNullable<HomeCharacters["visitors"]>, type: string | undefined): string {
-  return (type && visitors.kinds?.[type.toLowerCase()]) || visitors.kind;
+  const key = type?.toLowerCase();
+  // Own entries only: a type named like an Object.prototype key ("constructor") has no kind of its own.
+  const own = key !== undefined && visitors.kinds && Object.hasOwn(visitors.kinds, key) ? visitors.kinds[key] : undefined;
+  return own || visitors.kind;
 }
 

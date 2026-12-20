@@ -14,21 +14,28 @@ import type { Vec3 } from "../evaluate.js";
  * RoundedBoxGeometry makes the same surface with unshared vertices (about
  * five times as many) and empty triangles in place of the missing middle.
  */
+type Axis = 0 | 1 | 2;
+/** Each face's axis, then the two across it. */
+const FACE_AXES: [Axis, Axis, Axis][] = [[0, 1, 2], [1, 2, 0], [2, 0, 1]];
+interface GridLine { lean: number; side: number }
+
 export function softBox(size: Vec3, radius: number, steps: number): BufferGeometry {
-  /** Half the flat part along each axis. */
-  const flat = size.map((side) => { const half = side / 2 - radius; return half > 1e-6 ? half : 0; });
+  /** Half the flat part along an axis. */
+  const halfFlat = (side: number) => { const half = side / 2 - radius; return half > 1e-6 ? half : 0; };
+  const flat: Vec3 = [halfFlat(size[0]), halfFlat(size[1]), halfFlat(size[2])];
   const rise = Array.from({ length: steps + 1 }, (_, i) => i === steps ? 1 : Math.tan(i / steps * Math.PI / 4));
   /** The grid lines across an axis: the way the normal leans, and which side of the flat part it is on. */
-  const lines = flat.map((half) => [
+  const linesOf = (half: number): GridLine[] => [
     ...[...rise].reverse().map((lean) => ({ lean: -lean, side: -1 })),
     ...rise.slice(half ? 0 : 1).map((lean) => ({ lean, side: 1 })),
-  ]);
+  ];
+  const lines: [GridLine[], GridLine[], GridLine[]] = [linesOf(flat[0]), linesOf(flat[1]), linesOf(flat[2])];
   const position: number[] = [], normal: number[] = [], index: number[] = [];
-  for (let axis = 0; axis < 3; axis++) for (const sign of [1, -1]) {
-    const u = (axis + 1) % 3, v = (axis + 2) % 3, first = position.length / 3;
+  for (const [axis, u, v] of FACE_AXES) for (const sign of [1, -1]) {
+    const first = position.length / 3;
     for (const a of lines[u]) for (const b of lines[v]) {
       const length = Math.hypot(1, a.lean, b.lean);
-      const n = [0, 0, 0], middle = [0, 0, 0];
+      const n: Vec3 = [0, 0, 0], middle: Vec3 = [0, 0, 0];
       n[axis] = sign / length; n[u] = a.lean / length; n[v] = b.lean / length;
       middle[axis] = sign * flat[axis]; middle[u] = a.side * flat[u]; middle[v] = b.side * flat[v];
       normal.push(...n);

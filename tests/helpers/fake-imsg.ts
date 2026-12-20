@@ -18,7 +18,7 @@ import { NULL_ATTACHMENT_LOOKUP } from "../../src/channels/imsg-attachment-looku
 
 export type RpcRequest = { jsonrpc: string; id: number; method: string; params: Record<string, unknown> };
 
-export class FakeStdin extends EventEmitter {
+class FakeStdin extends EventEmitter {
   writable = true;
   lines: string[] = [];
   onLine: ((req: RpcRequest) => void) | null = null;
@@ -41,7 +41,7 @@ export class FakeStdin extends EventEmitter {
   }
 }
 
-export class FakeStream extends EventEmitter {
+class FakeStream extends EventEmitter {
   setEncoding(_enc: string): this { return this; }
 }
 
@@ -190,7 +190,7 @@ export async function startChannel(options: Parameters<typeof makeChannel>[0] = 
   return { ...made, handler };
 }
 
-export const isWatchChild = (child: FakeChild): boolean => child.stdin.lines.some((l) => (JSON.parse(l) as RpcRequest).method === "watch.subscribe");
+const isWatchChild = (child: FakeChild): boolean => child.stdin.lines.some((l) => (JSON.parse(l) as RpcRequest).method === "watch.subscribe");
 
 /** The channel's mutation child (spawned now if there is none), as its fake. */
 export function mutationChildOf(channel: ImsgChannel): FakeChild {

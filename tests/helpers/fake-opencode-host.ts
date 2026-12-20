@@ -232,7 +232,7 @@ export function callPaths(host: object, prefix = ""): string[] {
   });
 }
 
-export interface RegisteredTool {
+interface RegisteredTool {
   name: string;
   description: string;
   input: unknown;

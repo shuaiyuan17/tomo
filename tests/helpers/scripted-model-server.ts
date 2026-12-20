@@ -31,7 +31,7 @@ export interface ScriptedServerOptions {
 }
 
 /** A request's size as the server measures it: chars/4 of its messages and tools. */
-export const requestTokens = (request: { messages: unknown; tools?: unknown }): number => Math.ceil((JSON.stringify(request.messages) + JSON.stringify(request.tools ?? [])).length / 4);
+const requestTokens = (request: { messages: unknown; tools?: unknown }): number => Math.ceil((JSON.stringify(request.messages) + JSON.stringify(request.tools ?? [])).length / 4);
 
 export class ScriptedModelServer {
   /** Every chat request received, in order (the refused ones too). */

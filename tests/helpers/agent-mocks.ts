@@ -24,12 +24,12 @@ import { resolveOwner, type OwnerConfig } from "../../src/owner.js";
 // ---------------------------------------------------------------------------
 
 type MockTextBlock = { type: "text"; text: string };
-export type MockThinkingBlock = {
+type MockThinkingBlock = {
   type: "thinking";
   thinking: string;
   signature?: string;
 };
-export type MockToolUseBlock = {
+type MockToolUseBlock = {
   type: "tool_use";
   id?: string;
   name: string;

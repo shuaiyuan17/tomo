@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -51,9 +51,3 @@ export function holdFileLockAsLiveOwner(lockPath: string): string {
   return plantFileLock(lockPath, { pid: process.pid }, "owner.other");
 }
 
-/** Write `content` at `path` and backdate its mtime by `ageMs` (negative: the future). */
-export function writeAged(path: string, content: string, ageMs: number): void {
-  writeFileSync(path, content);
-  const when = new Date(Date.now() - ageMs);
-  utimesSync(path, when, when);
-}

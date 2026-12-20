@@ -872,7 +872,7 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
       expect(model.requests.length).toBe(after);
       expect(after - before).toBe(1);
       // The reply after the tool was never asked for: take it back.
-      (model as unknown as { script: unknown[] }).script.length = 0;
+      model.clearScript();
       o.session.close();
     }, 60_000);
   });

@@ -348,7 +348,7 @@ describe("a task's own group folder", () => {
 describe("everything else stays on Claude", () => {
   it("hands the selector a task's parent and scope: the owner's task on a listed model is chosen for OpenCode, a group's is not", async () => {
     const { agent } = setup({ runtimes: ON });
-    let parent = OWNER;
+    let parent: string | undefined = OWNER;
     Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "modelFor" ? () => GPT : name === "parentKeyOf" ? () => parent : () => undefined) }) });
     oc.choices.length = 0;
     const deps = (agent as unknown as { liveSessionManager: { deps: { opencode: { chooseRuntime(key: string): unknown }; getModelOverride(key: string): string | undefined } } }).liveSessionManager.deps;
@@ -357,7 +357,7 @@ describe("everything else stays on Claude", () => {
     parent = GROUP;
     expect(deps.opencode.chooseRuntime("task:s1")).toEqual({ runtime: "claude", model: undefined, refused: "the task was not started from the owner's conversation" });
     // No record (a task that is gone, an unreadable table): no task to judge, so Claude.
-    parent = undefined as unknown as string;
+    parent = undefined;
     expect(deps.opencode.chooseRuntime("task:s1")).toEqual({ runtime: "claude", model: undefined, refused: "only the owner's conversation can run on this model" });
     expect(oc.choices.map((input) => [input.key, input.task])).toEqual([
       ["task:s1", { parentKey: OWNER, groupScope: false }],

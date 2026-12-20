@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import type { RuntimeToolResult } from "../src/runtime/types.js";
 
 // memory_write's content_file (where it may read from), and a sub-session's
 // writes (projects/ only, write and append only, marked with its id).
@@ -13,8 +14,12 @@ const { MemoryStore, SUBSESSION_OP_REFUSAL } = await import("../src/memory/store
 const { contentFileRules, CONTENT_FILE_MAX_BYTES } = await import("../src/memory/content-file.js");
 const { memoryVersion } = await import("../src/workspace/memory-index.js");
 
-type ToolResult = { content: Array<{ type: string; text: string }>; isError?: boolean };
-interface ToolHandle { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<ToolResult> }
+/** The text of a tool result's first block. */
+const textOf = (r: RuntimeToolResult): string => {
+  const block = r.content[0];
+  if (block?.type !== "text") throw new Error("the result has no text block first");
+  return block.text;
+};
 type Access = Parameters<InstanceType<typeof MemoryStore>["writeFile"]>[0];
 
 const OWNER: Access = { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true };
@@ -53,12 +58,12 @@ function store() {
 
 function tools(access: Access, opts: { subsession?: boolean } = {}) {
   const s = store();
-  const list = buildMemoryTools({ store: () => s, access: () => access, ...opts }) as unknown as ToolHandle[];
+  const list = buildMemoryTools({ store: () => s, access: () => access, ...opts });
   const call = async (name: string, args: Record<string, unknown>) => {
     const t = list.find((x) => x.name === name);
     if (!t) throw new Error(`no tool ${name}`);
     const r = await t.handler(args, {});
-    return { text: r.content[0].text, error: r.isError === true };
+    return { text: textOf(r), error: r.isError === true };
   };
   return { names: list.map((t) => t.name), call };
 }
@@ -138,10 +143,10 @@ describe("memory_write content_file", () => {
       historyDir: hist,
       contentFileRules: () => contentFileRules({ workspaceDir: ws, tomoHome, extraRoots: [home, tomoHome], userHome: home }),
     });
-    const t = buildMemoryTools({ store: () => s, access: () => OWNER }) as unknown as ToolHandle[];
+    const t = buildMemoryTools({ store: () => s, access: () => OWNER });
     const write = async (file: string, path = "x.md") => {
       const r = await t.find((x) => x.name === "memory_write")!.handler({ path, content_file: file, if_version: "new" }, {});
-      return { text: r.content[0].text, error: r.isError === true };
+      return { text: textOf(r), error: r.isError === true };
     };
     writeFileSync(join(home, ".ssh", "id_ed25519"), "KEY");
     writeFileSync(join(ws, "secrets", "token.md"), topic("T."));

@@ -1172,8 +1172,8 @@ describe("buildOpencodeRequest", () => {
     const withContext = buildOpencodeRequest(OWNER, { providerID: "openai", modelID: "gpt-test" }, hooks(), { tools: [note, claudeRollup], barred: () => false, context: () => undefined });
     expect(withContext.prepare.tools.map((tool) => tool.name)).toEqual(["note_add", "lcm_rollup"]);
     expect(withContext.prepare.tools[0]).toBe(note);
-    const rollup = withContext.prepare.tools[1] as unknown as { handler: (args: unknown, extra: unknown) => Promise<{ content: Array<{ text: string }> }> };
-    expect((await rollup.handler({ level: "daily", summary: "x" }, {})).content[0]!.text).toContain("no open conversation on OpenCode");
+    const rollup = withContext.prepare.tools[1]!;
+    expect((await rollup.handler({ level: "daily", summary: "x" }, {})).content[0]).toMatchObject({ type: "text", text: expect.stringContaining("no open conversation on OpenCode") });
   });
 
   it("withholds tool output only with the credential broker on", () => {

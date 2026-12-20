@@ -658,7 +658,7 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
     expect(model.requests.length).toBe(at);
     // The reply stays queued for nobody: take it back.
     model.reply();
-    (model as unknown as { script: unknown[] }).script.length = 0;
+    model.clearScript();
   }, 60_000);
 
   it("a shell with no session environment registered is refused by the shell hook", async () => {
@@ -737,7 +737,7 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
     });
     expect(result.end).toBe("interrupted");
     // The reply after the tool was never asked for: take it back.
-    (model as unknown as { script: unknown[] }).script.length = 0;
+    model.clearScript();
     const later = pump.open(session);
     const seen: string[] = [];
     void (async () => { for await (const item of later) if (item.kind === "event") seen.push(item.event.type); })();

@@ -161,7 +161,7 @@ describe.skipIf(!installed)("a location where Tomo's plugin is not in place", ()
         if (item.event.type.startsWith("session.execution.") && item.event.type !== "session.execution.started") { end = item.event.type; break; }
       }
       clearTimeout(quiet);
-      (model as unknown as { script: unknown[] }).script.length = 0;
+      model.clearScript();
       return { seen, end, sent: JSON.stringify(model.requests.slice(at + 1)) };
     }
     return { host, raw: () => raw, plugin, workspace, judged, logged, state, session: session.id, turn, model };

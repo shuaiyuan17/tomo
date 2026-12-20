@@ -322,7 +322,7 @@ function globCouldExpandToMemory(token: string): boolean {
 function segmentGlobRegExp(segment: string): RegExp | undefined {
   let out = "";
   for (let i = 0; i < segment.length; i++) {
-    const c = segment[i];
+    const c = segment.charAt(i);
     if (c === "*") out += "[^/]*";
     else if (c === "?") out += "[^/]";
     else if (c === "[") {

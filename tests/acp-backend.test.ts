@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSharedTomoDbs } from "../src/db/index.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { flush, subsessionHarness } from "./helpers/subsession-harness.js";
+import { taskRecord } from "./helpers/subsession-record.js";
 import { AcpConnection, AcpClosedError } from "../src/agent/acp/client.js";
 import { AcpBackend, decidePermission } from "../src/agent/acp/backend.js";
 import type { AcpAgentConfig } from "../src/config.js";
@@ -56,10 +57,10 @@ function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentCo
     sessionOptions: { mode: "workspace-write" },
     ...agentOver,
   };
-  const record = {
+  const record = taskRecord({
     id: "s7", sessionKey: "task:s7", title: "t", brief: "the brief", status: "active", backend: "acp",
     acp: { agent: "fake", cwd, scratch: true }, sent: [], updates: [], ...recordOver,
-  } as unknown as SubsessionRecord;
+  });
   const h = { record, updates: [] as string[], tools: 0, bridgeClosed: 0, bridgeOpened: 0 } as H;
   const make = () => {
     const b = new AcpBackend({
@@ -168,7 +169,6 @@ describe("pinned session options", () => {
     expect(created.mcpServers.map((s) => s.name)).toEqual(["tomo_000000000001"]);
     expect(created.cwd).toBe(join(dir, "work"));
     expect(existsSync(join(dir, "work"))).toBe(true);
-    // The session id is on the record.
     expect(h.record.acp?.sessionId).toMatch(/^sess-/);
   });
 
@@ -582,7 +582,7 @@ describe("stopping", () => {
 
   it("a refusal it cannot file is still a refusal", async () => {
     const h = harness();
-    (h.backend as unknown as { deps: { noteUpdate: () => void } }).deps.noteUpdate = () => { throw new Error("table unwritable"); };
+    h.backend["deps"].noteUpdate = () => { throw new Error("table unwritable"); };
     const out = await h.backend.runTurn(h.record, turn("do:escalate"));
     expect(out).toEqual({ ok: true });
     expect(h.log().find((e) => e.decision === "escalate")?.outcome).toEqual({ outcome: "selected", optionId: "cancel" });

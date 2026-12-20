@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { formatReplyContextMarker, isSatelliteService, splitText } from "../src/channels/text-utils.js";
 
-// These helpers are shared channel plumbing, not transport-specific: they were
-// first exercised through the BlueBubbles backend (tests/imessage.test.ts,
-// removed 2026-08-27) but are on the live imsg path in
-// src/channels/imessage-imsg.ts. The cases below are ported verbatim from
-// origin/main:tests/imessage.test.ts so deleting a transport never again takes
-// the only direct coverage of live code with it.
+// Shared channel plumbing, not transport-specific: these helpers are on the
+// live imsg path (src/channels/imessage-imsg.ts), and are tested here
+// directly so that removing a transport never takes their only direct
+// coverage with it.
 
 describe("isSatelliteService", () => {
   it.each<[string, unknown, boolean]>([
@@ -77,11 +75,11 @@ describe("splitText", () => {
   });
 
   it("emits no lone surrogate even when the limit cannot hold one character", () => {
-    // limit 1 cannot hold an astral character at all. The previous round
-    // terminated and round-tripped, but still emitted exactly the two lone
-    // surrogates this function exists to eliminate. Keeping the pair whole —
-    // a 2-unit chunk overrunning a limit of 1 — is the lesser evil; no real
-    // channel limit is near 1 (iMessage 4000, Telegram 4096).
+    // limit 1 cannot hold an astral character at all. Splitting the pair would
+    // emit exactly the two lone surrogates this function exists to eliminate.
+    // Keeping the pair whole (a 2-unit chunk overrunning a limit of 1) is
+    // the lesser evil; no real channel limit is near 1 (iMessage 4000,
+    // Telegram 4096).
     const chunks = splitText("😀😀😀", 1);
     for (const chunk of chunks) {
       expect(hasLoneSurrogate(chunk)).toBe(false);

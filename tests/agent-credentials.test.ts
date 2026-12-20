@@ -46,8 +46,6 @@ class DeletingChannel extends MockChannel {
   }
 }
 
-type Registry = { begin(k: string, a: string[], o?: Array<{ channelName: string; chatId: string }>): number; end(k: string, id: number): void };
-
 // Every Agent a test builds is stopped after it (which also shuts its broker
 // down), like the rest of the area.
 const started: Array<InstanceType<typeof Agent>> = [];
@@ -68,7 +66,7 @@ function setup(enabled = true) {
   const tg = new DeletingChannel("telegram");
   agent.addChannel(im);
   agent.addChannel(tg);
-  const registry = (agent as unknown as { turnAudiences: Registry }).turnAudiences;
+  const registry = agent["turnAudiences"];
   const tools = (sessionKey: string) =>
     (createTomoInternalMcpServer(agent, sessionKey) as unknown as { tools: ToolHandle[] }).tools;
   const call = (sessionKey: string, name: string, args: Record<string, unknown>) =>
@@ -130,7 +128,7 @@ describe("credential broker through the Agent", () => {
     expect(custody).toBe(true);
     await drainQueue(agent);
 
-    const backend = (agent.credentialBroker as unknown as { deps: { backend: MemoryBackend } }).deps.backend;
+    const backend = agent.credentialBroker!["deps"].backend as MemoryBackend;
     expect(backend.items.get("github")).toBe(FAKE);
 
     const prompts = mockSdk.promptsBySession.map((p) => p.text).join("\n");
@@ -181,7 +179,7 @@ describe("credential broker through the Agent", () => {
     await call(OWNER_KEY, "request_credential", { name: "x", purpose: "p" });
     await im.simulateMessage(makeMsg({ chatId: "any;+;group1", isGroup: true, senderId: OWNER, text: "group chatter", rawText: "group chatter", attachmentCount: 0 }));
     await drainQueue(agent);
-    const backend = (agent.credentialBroker as unknown as { deps: { backend: MemoryBackend } }).deps.backend;
+    const backend = agent.credentialBroker!["deps"].backend as MemoryBackend;
     expect(backend.items.size).toBe(0);
   });
 
@@ -218,7 +216,7 @@ describe("credential broker through the Agent", () => {
     expect(custody).toBe(true);
     await drainQueue(agent);
     expect(tg.deleted).toEqual(["4242"]);
-    const backend = (agent.credentialBroker as unknown as { deps: { backend: MemoryBackend } }).deps.backend;
+    const backend = agent.credentialBroker!["deps"].backend as MemoryBackend;
     expect(backend.items.get("github")).toBe(FAKE);
     const prompts = mockSdk.promptsBySession.map((p) => p.text).join("\n");
     expect(prompts).toContain("secret://github");
@@ -242,7 +240,7 @@ describe("credential broker through the Agent", () => {
 
     await tg.simulateMessage(makeMsg({ id: "4243", chatId: TG_OWNER, senderId: TG_OWNER, text: FAKE, rawText: FAKE, attachmentCount: 0 }));
     await drainQueue(agent);
-    await (agent as unknown as { doorbell: { flush(): Promise<void> } }).doorbell.flush();
+    await agent["doorbell"].flush();
 
     expect(tg.sent.map((m) => m.text)).toContain("github is set up");
     expect(tg.sent.map((m) => m.text)).not.toContain("Something new for you. Open the app to read it.");
@@ -298,7 +296,7 @@ describe("credential broker through the Agent", () => {
 
     expect(await web.submitCredential(card.request!.id, { value: FAKE })).toEqual({ status: "stored" });
     await drainQueue(agent);
-    const backend = (agent.credentialBroker as unknown as { deps: { backend: MemoryBackend } }).deps.backend;
+    const backend = agent.credentialBroker!["deps"].backend as MemoryBackend;
     expect(backend.items.get("github")).toBe(FAKE);
     expect(events.at(-1)).toEqual({ type: "credential-request", request: null });
     expect(web.snapshot().credentialRequest).toBeUndefined();
@@ -311,7 +309,7 @@ describe("credential broker through the Agent", () => {
     await web.stop();
   });
 
-  // Codex finding 1, through the Agent: this is the path the review found open.
+  // Through the real Agent: with the broker's state unreadable, a message that could be the awaited reply is held back from the turn, and no new request is asked.
   it("an unreadable state file keeps the owner's reply out of the prompt, transcript and log", async () => {
     const dir = join(mockConfig.tomoHome, "data", "credentials");
     mkdirSync(dir, { recursive: true });

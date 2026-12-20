@@ -24,7 +24,6 @@ import {
   writeVerbIn,
 } from "../src/agent/bash-write-targets.js";
 
-// ---------------------------------------------------------------------------
 // Direct tests for the pure functions that decide where a Bash command writes.
 // The guards built on them (tests/permissions.test.ts and the store guards)
 // cover the decisions end to end; these pin each function's own contract, so a
@@ -32,11 +31,10 @@ import {
 // pass through the changed branch.
 //
 // Two kinds of input, kept apart:
-//  - the PARSING functions take a command and a cwd and never touch the disk,
+//  - the parsing functions take a command and a cwd and never touch the disk,
 //    so they run against a made-up cwd (`/ws`);
-//  - the CONTAINMENT functions (`landsIn`, `landsInWriteRoot`) follow symlinks,
+//  - the containment functions (`landsIn`, `landsInWriteRoot`) follow symlinks,
 //    so they run against a real tree built in a temp directory.
-// ---------------------------------------------------------------------------
 
 /** A cwd that exists nowhere: the parsing functions only resolve against it. */
 const CWD = "/ws";
@@ -670,12 +668,10 @@ describe("writeTargets", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // Four shapes the parsing reads the way the shell does: a `>&` redirection to
 // a file, a path with a quoted or escaped space, `..` as a whole-directory
 // target, and a command named with a path. Each block holds the shape and the
 // neighbours it must not disturb.
-// ---------------------------------------------------------------------------
 
 describe("redirectTargets — `>&` to a file", () => {
   it.each([
@@ -1154,7 +1150,6 @@ describe("isCutOf", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // Containment, against a real tree:
 //
 //   <root>/protected/inner/           the protected directory
@@ -1164,7 +1159,6 @@ describe("isCutOf", () => {
 //   <root>/open/link       -> <root>/protected   (a link leading INTO it)
 //   <root>/open/uplink     -> <root>             (a link to its PARENT)
 //   <root>/alias           -> <root>/protected   (another spelling of the root)
-// ---------------------------------------------------------------------------
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-bash-write-targets-")));
 const protectedDir = join(root, "protected");

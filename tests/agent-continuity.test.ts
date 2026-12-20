@@ -22,28 +22,20 @@ import {
 
 installAgentTestHooks();
 
-// ===== Continuity delivery =====
-
 /**
- * CONTINUITY TURNS ARE SILENT (owner decision 2026-08-28, option A).
+ * Continuity turns are silent. A heartbeat is free time the harness hands the
+ * agent; nobody asked it a question, so nothing it writes as the turn's own
+ * output reaches a chat. To message the owner it calls `send_message`.
  *
- * A heartbeat is unstructured free time the harness hands the agent; nobody
- * asked it a question, so nothing it writes as the turn's own output reaches a
- * chat. To message the user from a heartbeat it calls `send_message`, which is
- * an explicit, deliberate act rather than a side effect of thinking out loud.
+ * Silence is enforced in code (`processContinuity` sets `suppressDelivery`),
+ * not asked of the model: per-block delivery ships each block as it
+ * completes, so a heartbeat that narrates, calls a tool and only then answers
+ * `NO_REPLY` would already have put the narration on the owner's phone, and a
+ * sent message cannot be recalled.
  *
- * WHY THIS IS NOW ENFORCED IN CODE. The old contract was a prompt instruction:
- * CONTINUITY.md asked for a closing `NO_REPLY`, and under end-of-turn delivery
- * that trailing token retroactively suppressed the whole turn, narration
- * included. Per-block delivery ships each block the moment it completes, so a
- * heartbeat that narrates, calls a tool, and only then answers `NO_REPLY` has
- * already put the narration on the owner's phone — and a sent message cannot be
- * recalled. Silence for a turn nobody asked for must not depend on the model's
- * cooperation, so `processContinuity` sets `suppressDelivery`.
- *
- * These tests therefore assert WHICH SESSION the heartbeat ran on (the property
- * the routing rules are actually about) plus silence, rather than reading
- * routing off a delivered message.
+ * These tests assert which session the heartbeat ran on (what the routing
+ * rules are about) plus silence, rather than reading routing off a delivered
+ * message.
  */
 describe("continuity delivery", () => {
   /** Session keys the mock SDK saw the continuity prompt on. */
@@ -51,10 +43,10 @@ describe("continuity delivery", () => {
     .filter((p) => p.text.includes("Free time."))
     .map((p) => p.sessionKey);
 
-  // "Good morning!" is an unbidden greeting, the exact shape option A exists
-  // to stop. Formatting and attachments are not a loophole: suppression is
+  // "Good morning!" is an unbidden greeting, the shape silence exists to
+  // stop. Formatting and attachments are not a loophole: suppression is
   // decided by the turn's delivery policy, before anything inspects the
-  // content. And a NO_REPLY heartbeat stays silent, as it always has.
+  // content. A NO_REPLY heartbeat stays silent too.
   it.each([
     ["plain text", () => "Good morning!"],
     ["multi-line text with a MEDIA attachment", (imagePath: string) => `first thought\nsecond detail MEDIA:"${imagePath}"`],
@@ -133,10 +125,9 @@ describe("continuity delivery", () => {
   });
 
   /**
-   * #203 — every delivered message must reach the transcript, or it is
-   * invisible to recall_conversation. Under option A a heartbeat's own text is
-   * never delivered, so the guarantee moves with the delivery path: what a
-   * heartbeat sends through `send_message` is what must be recorded.
+   * Every delivered message must reach the transcript, or it is invisible
+   * to recall_conversation. A heartbeat's own text is never delivered, so
+   * what a heartbeat sends through `send_message` is what must be recorded.
    */
   it("records what a heartbeat sends via send_message, and nothing it merely wrote (#203)", async () => {
     resetConfig({

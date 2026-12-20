@@ -23,7 +23,6 @@ vi.mock("../src/config-file.js", async (importOriginal) => {
 import {
   Agent,
   MockChannel,
-  SessionStore,
   agentEnv,
   drainQueue,
   installAgentTestHooks,
@@ -54,8 +53,6 @@ function withFakeLogin<T extends Record<string, ReturnType<typeof vi.fn>>>(agent
   (agent as unknown as { commands: { claudeLogin: typeof fakeLogin } }).commands.claudeLogin = fakeLogin;
   return fakeLogin;
 }
-
-// ===== Commands =====
 
 describe("chat commands", () => {
   it("/login runs a two-step owner-DM flow and schedules restart after verification", async () => {
@@ -118,11 +115,11 @@ describe("chat commands", () => {
     let finish!: (v: { verified: boolean }) => void;
     withFakeLogin(agent, { complete: vi.fn(() => new Promise((resolve) => { finish = resolve; })) });
     const { log } = await import("../src/logger.js");
-    const commands = (agent as unknown as { commands: { handle: (...a: unknown[]) => Promise<void> } }).commands;
+    const commands = agent["commands"];
     const handled = commands.handle(tg, "login", "12345", "Shuai", "secret-code#test", "12345");
     // Agent.stop() marks itself stopping before its first await, long before
     // it reaches commands.stop(): that alone must already rule a restart out.
-    (agent as unknown as { stopping: boolean }).stopping = true;
+    agent["stopping"] = true;
     finish({ verified: true });
     await handled;
     expect(vi.mocked(log.info)).toHaveBeenCalledWith("Not restarting after a command: Tomo is stopping");
@@ -169,13 +166,12 @@ describe("chat commands", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
     const fakeLogin = withFakeLogin(agent);
-    const internals = agent as unknown as { sessions: InstanceType<typeof SessionStore> };
 
     await tg.simulateCommand("login", "-100123", "Shuai", undefined, "12345");
 
     expect(fakeLogin.start).not.toHaveBeenCalled();
     expect(tg.sent[0].text).toContain("private DM");
-    expect(internals.sessions.listActiveEntries()).toHaveLength(0);
+    expect(agent["sessions"].listActiveEntries()).toHaveLength(0);
 
     await agent.stop();
   });
@@ -244,14 +240,8 @@ describe("chat commands", () => {
       reused: false,
       startedAt: Date.now(),
     }));
-    const internals = agent as unknown as {
-      mcpOAuthManager: {
-        getServerStatuses: typeof getServerStatuses;
-        startLogin: typeof startLogin;
-      };
-    };
-    internals.mcpOAuthManager.getServerStatuses = getServerStatuses;
-    internals.mcpOAuthManager.startLogin = startLogin;
+    agent["mcpOAuthManager"].getServerStatuses = getServerStatuses;
+    agent["mcpOAuthManager"].startLogin = startLogin;
 
     await tg.simulateCommand("mcp", "12345", "Shuai", undefined, "12345");
 
@@ -279,17 +269,13 @@ describe("chat commands", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
     const startLogin = vi.fn();
-    const internals = agent as unknown as {
-      mcpOAuthManager: { startLogin: typeof startLogin };
-      sessions: InstanceType<typeof SessionStore>;
-    };
-    internals.mcpOAuthManager.startLogin = startLogin;
+    agent["mcpOAuthManager"].startLogin = startLogin;
 
     await tg.simulateCommand("mcp", "-100123", "Shuai", "login cloudflare-api", "12345");
 
     expect(startLogin).not.toHaveBeenCalled();
     expect(tg.sent[0].text).toContain("private DM");
-    expect(internals.sessions.listActiveEntries()).toHaveLength(0);
+    expect(agent["sessions"].listActiveEntries()).toHaveLength(0);
 
     await agent.stop();
   });
@@ -364,11 +350,7 @@ describe("chat commands", () => {
         expiresAt: 4_600_000,
       })
       .mockResolvedValueOnce({ status: "unknown-state" as const });
-    const internals = agent as unknown as {
-      mcpOAuthManager: { completeAuthorizationFromChat: typeof completeAuthorizationFromChat };
-      sessions: InstanceType<typeof SessionStore>;
-    };
-    internals.mcpOAuthManager.completeAuthorizationFromChat = completeAuthorizationFromChat;
+    agent["mcpOAuthManager"].completeAuthorizationFromChat = completeAuthorizationFromChat;
 
     const callback = "http://localhost:53682/callback?code=secret&state=pending";
     await tg.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text: callback }));
@@ -376,7 +358,7 @@ describe("chat commands", () => {
     expect(completeAuthorizationFromChat).toHaveBeenCalledWith(callback);
     expect(tg.sent[0].text).toContain('MCP login completed for "cloudflare-api"');
     expect(mockSdk.userContents).toHaveLength(0);
-    expect(internals.sessions.listActiveEntries()).toHaveLength(0);
+    expect(agent["sessions"].listActiveEntries()).toHaveLength(0);
 
     await tg.simulateMessage(makeMsg({
       chatId: "12345",
@@ -419,10 +401,7 @@ describe("chat commands", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
     const completeAuthorizationFromChat = vi.fn();
-    const internals = agent as unknown as {
-      mcpOAuthManager: { completeAuthorizationFromChat: typeof completeAuthorizationFromChat };
-    };
-    internals.mcpOAuthManager.completeAuthorizationFromChat = completeAuthorizationFromChat;
+    agent["mcpOAuthManager"].completeAuthorizationFromChat = completeAuthorizationFromChat;
     mockSdk.responseFn = () => "NO_REPLY";
 
     await tg.simulateMessage(makeMsg({
@@ -443,7 +422,7 @@ describe("chat commands", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const sessions = (agent as unknown as { sessions: InstanceType<typeof SessionStore> }).sessions;
+    const sessions = agent["sessions"];
     // The query mock's call history is not cleared between tests, so count
     // from where this test starts.
     const before = queryCallCount();
@@ -477,7 +456,7 @@ describe("chat commands", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const sessions = (agent as unknown as { sessions: InstanceType<typeof SessionStore> }).sessions;
+    const sessions = agent["sessions"];
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
     await drainQueue(agent);
     await tg.simulateCommand("new", "12345", "TestUser");
@@ -613,8 +592,8 @@ describe("chat commands", () => {
   });
 
   it("/usage stays locked (does not fall open) when no identities are configured", async () => {
-    // Channels are open by default, so with zero identities a bare DM must NOT
-    // read account usage — it points at identity setup, exactly like /login.
+    // With no owner configured, a bare DM must not read account usage: it
+    // points at identity setup, as /login does.
     resetConfig({ identities: [] });
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -720,7 +699,7 @@ describe("chat commands", () => {
 
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
     await drainQueue(agent);
-    const store = (agent as unknown as { sessions: { getSdkSessionId(key: string): string | undefined } }).sessions;
+    const store = agent["sessions"];
     expect(store.getSdkSessionId("dm:owner")).toBe("mock-sdk-session-123");
 
     await tg.simulateCommand("model", "12345", "TestUser", "opus-1m", "12345");
@@ -750,7 +729,7 @@ describe("chat commands", () => {
   });
 
   it.each([
-    // The gateway that served provider/model names was removed.
+    // With no other runtime configured, a provider/model id is refused.
     { name: "a provider/model name", arg: "chatgpt/gpt-5.5", reply: "Unknown model" },
     { name: "an invalid model name", arg: "not a model", reply: "Unknown model" },
   ])("/model rejects $name and does not write config", async ({ arg, reply }) => {
@@ -928,8 +907,6 @@ describe("chat commands", () => {
     await agent.stop();
   });
 });
-
-// ===== /pause and /resume =====
 
 describe("/pause and /resume", () => {
   const GROUP = "-100123";
@@ -1116,14 +1093,12 @@ describe("/pause and /resume", () => {
   });
 });
 
-// ===== Group commands are the owner's alone =====
-
 describe("a group command from anyone but the owner", () => {
   const GROUP = "-100555";
   const OWNER_ID = "12345";
 
-  // Two Tomos in one group (2026-12-12): another person's /summon, meant for
-  // their own bot, drew "⚠️ Only the owner can summon the main session." here.
+  // Two Tomos in one group: another person's /summon, meant for their own
+  // bot, must not draw "⚠️ Only the owner can summon the main session." here.
   it("is not run and gets no reply at all, whichever command it is", async () => {
     resetConfig({ identities: [ownerIdentity("shuai", { telegram: OWNER_ID })] });
     const agent = new Agent();

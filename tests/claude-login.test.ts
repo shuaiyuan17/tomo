@@ -118,10 +118,10 @@ describe("ClaudeLoginManager", () => {
 });
 
 describe("ClaudeLoginManager and the CLI's sign-in link (2026-12-10)", () => {
-  // What `claude auth login` printed on 2026-12-10 (SDK 0.3.337) without the
-  // full-link switch: a shortened link with no `state`. The old pattern only
-  // knew claude.com/cai/oauth/authorize, never matched, and /login waited out
-  // its whole 10 minutes, holding the iMessage inbound queue behind it.
+  // What `claude auth login` prints without the full-link switch (SDK
+  // 0.3.337): a shortened link with no `state`. A pattern that knew only
+  // claude.com/cai/oauth/authorize would never match, and /login would wait
+  // out its whole 10 minutes, holding the iMessage inbound queue behind it.
   const SHORT_LINK_OUTPUT = "Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?z-E5QIXT0TRh-cePY4EfVV13_GYPpcfNgAHV9ZGGICgaw\nPaste code here if prompted > ";
 
   it("asks the CLI for the full link, keeping the rest of the environment", () => {

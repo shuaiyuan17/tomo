@@ -91,7 +91,6 @@ describe("service.spawn backend acp", () => {
     await until(() => h.acpTurns.length > 0);
     expect(h.acpTurns).toEqual([out.record.sessionKey]);
     expect(h.localTurns).toEqual([]);
-    // The start event names where it works.
     expect(formatStartEvent(h.store.get(out.record.id)!)).toContain(`Working directory: ${out.record.acp!.cwd}`);
     // A local task still refuses a non-Claude model.
     expect(h.service.spawn("dm:owner", { title: "t", brief: "b", model: "gpt-6-luna" }).ok).toBe(false);

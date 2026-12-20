@@ -2,8 +2,7 @@
  * No child of the daemon inherits `OPENCODE_TEST_HOME`, which stays in the
  * daemon's own environment once the OpenCode runtime is loaded
  * (src/child-env.ts). And while it is not loaded (every install with
- * `runtimes.opencode` off), each child gets exactly the environment it got
- * before.
+ * `runtimes.opencode` off), nothing changes for any child.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -106,7 +105,7 @@ describe("the environments the daemon builds for a child", () => {
     const withIt = build();
     expect(OPENCODE_HOME_ENV in withIt).toBe(false);
     expect(Object.entries(withIt)).toEqual(Object.entries(without));
-    // Never loaded, and set by the owner: passed on as before.
+    // Never loaded, and set by the owner: passed on unchanged.
     resetChildEnvForTests();
     vi.stubEnv(OPENCODE_HOME_ENV, "/the/owner/set/this");
     expect(build()[OPENCODE_HOME_ENV]).toBe("/the/owner/set/this");
@@ -144,7 +143,7 @@ describe("every place the daemon starts a process", () => {
         + (file === "agent/claude-login.ts" ? (text.match(/childEnv\(env\)/g) ?? []).length : 0);
       return { file, started, given };
     });
-    // A call that had no `env` before gets `inheritedEnv()`, which is no environment at all until OpenCode is loaded; never a copy.
+    // A start that would otherwise pass no `env` gets `inheritedEnv()`, which is undefined (the child inherits) until OpenCode is loaded; never `childEnv()`, a copy.
     expect(starters.filter((file) => /\benv: childEnv\(\)/.test(readFileSync(join(SRC, file), "utf-8")))).toEqual([]);
     expect(report.filter((entry) => entry.started === 0)).toEqual([]);
     expect(report.filter((entry) => entry.given < entry.started)).toEqual([]);

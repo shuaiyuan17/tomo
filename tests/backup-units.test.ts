@@ -31,9 +31,9 @@ describe("isBackupName", () => {
   });
 });
 
-// A long-running helper listening on a Unix socket inside the workspace made
-// `tomo backup create` abort: Node's cpSync throws ERR_INTERNAL_ASSERTION on a
-// socket. The backup must skip such entries and copy everything else.
+// A long-running helper listening on a Unix socket inside the workspace must
+// not abort `tomo backup create`: Node's cpSync throws ERR_INTERNAL_ASSERTION
+// on a socket. The backup skips such entries and copies everything else.
 describe("backup skips sockets and other special files", () => {
   let root: string;
   let server: Server | undefined;

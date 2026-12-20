@@ -25,7 +25,7 @@ describe("BlockedInboundLog", () => {
     blocked.record("imessage", "any;-;+15555550123", false);
     blocked.record("imessage", "any;-;+15555550123", false);
     expect(log.info).toHaveBeenCalledTimes(1);
-    const [fields] = vi.mocked(log.info).mock.calls[0] as unknown as [Record<string, unknown>];
+    const [fields] = vi.mocked(log.info).mock.calls[0];
     expect(fields).toEqual({ channel: "imessage", chat: "…0123" });
     expect(JSON.stringify(vi.mocked(log.info).mock.calls)).not.toContain("5555550123");
 

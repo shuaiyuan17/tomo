@@ -28,8 +28,6 @@ import type { MockResponse } from "./helpers/agent-mocks.js";
 
 installAgentTestHooks();
 
-// ===== Outbound delivery, end to end (iMessage + Telegram) =====
-//
 // Delivery is non-streaming but not end-of-turn: each content block ships as
 // ONE channel message the moment the SDK closes it, newlines and all. Nothing
 // pattern-matches the model's words — block TYPE decides what ships.
@@ -78,7 +76,6 @@ const READ_B = { type: "tool_use" as const, name: "Read", input: { file_path: "/
 
 describe("what a turn ships, block by block", () => {
   it.each<{ name: string; response: MockResponse; expected: string[]; where?: Where; ingress?: Ingress }>([
-    // --- one block, one message ---
     { name: "a single block ships as one message", where: IM_DM, response: "single block reply", expected: ["single block reply"] },
     { name: "each block of a multi-block turn is its own iMessage", where: IM_DM, response: ["first block", "second block", "third block"], expected: ["first block", "second block", "third block"] },
     // Mid-turn there is nothing to merge WITH: when "alpha" completes, "beta"
@@ -88,14 +85,14 @@ describe("what a turn ships, block by block", () => {
     { name: "interior blank lines are kept, the block's outer whitespace trimmed", response: "  first burst\n\nsecond burst  ", expected: ["first burst\n\nsecond burst"] },
     { name: "a multi-line cron reply ships as one message", ingress: "cron", response: "  first brief  \nsecond detail\n\n  third brief  ", expected: ["first brief  \nsecond detail\n\n  third brief"] },
     { name: "a line-formatted list stays together in an iMessage group", where: IM_GROUP, response: "List 🦀\n· Running shoes ×3\n· Winter coat ×1\n\nPickup: Saturday, in store.", expected: ["List 🦀\n· Running shoes ×3\n· Winter coat ×1\n\nPickup: Saturday, in store."] },
-    // #291 P1: no word of the model's is treated as a control token.
+    // No word of the model's is treated as a control token.
     { name: "a one-word `count` reply ships verbatim (#291)", where: IM_DM, response: "count", expected: ["count"] },
     { name: "a text block that opens with Thinking: ships verbatim (#291)", where: IM_DM, response: "Thinking: I suggest two steps. First back up. Then migrate.", expected: ["Thinking: I suggest two steps. First back up. Then migrate."] },
     { name: "whitespace-only blocks are dropped, the others ship", where: IM_DM, response: ["   ", "real content", ""], expected: ["real content"] },
     // Filtering the JOINED response would truncate at the marker and lose B.
     { name: "a scaffold leak cuts only the leaking block", where: IM_DM, response: ["A", "<system-reminder>internal note</system-reminder>", "B"], expected: ["A", "B"] },
 
-    // --- NO_REPLY is enforced per block (owner decision 2026-07-08) ---
+    // NO_REPLY is enforced per block.
     { name: "NO_REPLY as the whole response ships nothing", where: IM_DM, response: "NO_REPLY", expected: [] },
     { name: "NO_REPLY as the whole cron response ships nothing (#222: no regression)", ingress: "cron", response: "NO_REPLY", expected: [] },
     { name: "a mid-turn bare NO_REPLY block drops, the blocks around it ship", where: IM_DM, response: ["before", "NO_REPLY", "after"], expected: ["before", "after"] },
@@ -103,15 +100,14 @@ describe("what a turn ships, block by block", () => {
     // neither the narration nor the token ships, the blocks around it do.
     { name: "a mid-turn block whose trailing line is NO_REPLY drops, narration and all", where: IM_DM, response: ["A", "housekeeping\nNO_REPLY", "B"], expected: ["A", "B"] },
     { name: "a cron turn whose narration block ends in NO_REPLY ships nothing", ingress: "cron", response: [READ_A, "housekeeping narration not meant for the channel\nNO_REPLY"], expected: [] },
-    // Under end-of-turn delivery a trailing token suppressed the earlier
-    // narration too. Mid-turn it cannot: the narration was its OWN completed
-    // block and was already sent when the model wrote the token. No
-    // end-of-turn rule can recall it; a turn that must stay silent whatever
-    // the model writes says so up front with suppressDelivery
-    // (tests/agent-cron.test.ts, "suppressDelivery silences every block").
+    // A trailing token cannot suppress the earlier narration: that was its
+    // own completed block and was already sent when the model wrote the
+    // token. A turn that must stay silent whatever the model writes says so
+    // up front with suppressDelivery (tests/agent-cron.test.ts,
+    // "suppressDelivery silences every block").
     { name: "a trailing bare NO_REPLY suppresses only itself", where: IM_DM, response: ["did the housekeeping", "NO_REPLY"], expected: ["did the housekeeping"] },
     { name: "a later NO_REPLY cannot unsend an earlier cron narration block", ingress: "cron", response: ["housekeeping narration not meant for the channel", READ_A, READ_B, "NO_REPLY"], expected: ["housekeeping narration not meant for the channel"] },
-    // #222: only the bare token on a block's trailing line silences.
+    // Only the bare token on a block's trailing line silences.
     { name: "#222: cron prose that merely mentions NO_REPLY inline is delivered", ingress: "cron", response: "The literal token is NO_REPLY.", expected: ["The literal token is NO_REPLY."] },
     { name: "#222: repeated NO_REPLY blocks with no visible text stay silent", ingress: "cron", response: ["NO_REPLY", "NO_REPLY"], expected: [] },
     { name: "#222: a cron turn whose only text is NO_REPLY after tool calls stays silent", ingress: "cron", response: [READ_A, READ_B, "NO_REPLY"], expected: [] },
@@ -133,8 +129,8 @@ describe("attachments ship where the model put them", () => {
     { name: "a cron MEDIA caption stays attached too", ingress: "cron", response: (img) => `caption line 1\ncaption line 2 MEDIA:"${img}"`, expected: [at("caption line 1\ncaption line 2", IMG)] },
     { name: "an attachment block ships in place: A, photo, B", response: (img) => ["A", `MEDIA:${img}`, "B"], expected: [at("A"), at("", IMG), at("B")] },
     { name: "a caption stays with the media of its OWN block", response: (img) => ["A", `here it is MEDIA:${img}`, "B"], expected: [at("A"), at("here it is", IMG), at("B")] },
-    // A block marked not-for-the-channel ships NOTHING — text, media and
-    // stickers alike (owner decision 2026-07-08).
+    // A block marked not-for-the-channel ships nothing: text, media and
+    // stickers alike.
     { name: "a mid-turn NO_REPLY block drops its ATTACHMENTS too, not just its text", response: (img) => ["A", `MEDIA:${img}\nNO_REPLY`, "B"], expected: [at("A"), at("B")] },
     { name: "a STICKER tag ships as a sticker send, the tag kept out of the text", response: () => "here you go STICKER:CAACAgQAAxkBAAE123", expected: [at("here you go"), at("", undefined, "CAACAgQAAxkBAAE123")] },
   ])("$name", async ({ response, expected, ingress }) => {
@@ -147,7 +143,7 @@ describe("attachments ship where the model put them", () => {
 });
 
 describe("thinking blocks", () => {
-  // NOTE on the fixture: "the user probably wants X" is a synthetic block SHAPE —
+  // The fixture: "the user probably wants X" is a synthetic block shape,
   // a thinking block that still carries text. Under real `display: "omitted"`
   // actual reasoning arrives EMPTY (signature only) and is dropped; the only
   // non-empty thinking blocks observed in practice were misplaced replies. This
@@ -256,7 +252,7 @@ describe("delivery failures and shutdown", () => {
 
     expect(queryState.maxConcurrent).toBe(1);
 
-    // P0-5: the failure is SURFACED — a note for the next turn, persisted so
+    // The failure is surfaced: a note for the next turn, persisted so
     // it survives a restart (a fresh store reads it back from disk), and the
     // transcript does not claim the reply arrived.
     const fresh = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });

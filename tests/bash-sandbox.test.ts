@@ -15,17 +15,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 
-// ---------------------------------------------------------------------------
 // The `sandbox-exec` wrap that lets a private-memory-barred turn keep its
 // shell. Three layers, tested separately because they fail differently:
 //
-//  - the PURE wrapper (quoting + profile text), where a bug is a mangled
+//  - the pure wrapper (quoting + profile text), where a bug is a mangled
 //    command or a deny clause naming the wrong subpath;
-//  - the FAIL-CLOSED path, where a bug hands the model an unsandboxed shell;
-//  - the REAL KERNEL, run under `sandbox-exec` on macOS, because every claim
+//  - the fail-closed path, where a bug hands the model an unsandboxed shell;
+//  - the real kernel, run under `sandbox-exec` on macOS, because every claim
 //    in the first two layers is worthless if the profile does not actually
 //    deny the read.
-// ---------------------------------------------------------------------------
 
 // `existsSync` answers from `sandboxPresence` first (tests/helpers/sandbox-exec.ts):
 // how the fail-closed tests simulate a host without `sandbox-exec` without
@@ -62,7 +60,7 @@ const {
 const { SYSTEM_READ_DIRS, defaultTempDirs } = await import("../src/agent/group-fs-policy.js");
 
 /**
- * The policy the older tests were written against: deny `privateDir`, plus
+ * The policy most tests here use: deny `privateDir`, plus
  * `writeOnly` for writes and `deny` for reads and writes, with nothing granted
  * but the system read set and the temp dirs. Every fixture lives under the temp
  * dir, so the workspace-shaped trees these tests build are reachable exactly
@@ -107,10 +105,6 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// The pure wrapper
-// ---------------------------------------------------------------------------
-
 describe("wrapWithSandbox — the exact command the Bash tool will run", () => {
   // A stand-in for the real profile: short, and it still carries the newlines
   // and double quotes that make the inline form worth testing.
@@ -118,11 +112,11 @@ describe("wrapWithSandbox — the exact command the Bash tool will run", () => {
   const QUOTED = `'(version 1)\n(deny file-read* (subpath "/ws/p"))\n'`;
 
   it("passes the profile INLINE with -p, so there is no file to tamper with", () => {
-    // The bypass this replaces: the profile used to be a FILE, sitting outside
-    // the deny set, owned by the same uid, under `(allow default)`. One
-    // `echo > …/bash-sandbox.sb` from the sandboxed shell and the next command
-    // of the same turn ran unsandboxed. `-p` puts the policy in this process's
-    // argv, where the sandboxed command cannot reach it at all.
+    // The profile goes inline with `-p`, not in a file: a file would sit
+    // outside the deny set, owned by the same uid, under `(allow default)`,
+    // and one `echo > …/bash-sandbox.sb` from the sandboxed shell would run
+    // the next command of the same turn unsandboxed. In this process's argv
+    // the sandboxed command cannot reach it at all.
     const wrapped = wrapWithSandbox("ls -la /tmp", PROFILE);
     expect(wrapped).toBe(`${ENV_ALLOWLIST_PREFIX} /usr/bin/sandbox-exec -p ${QUOTED} /bin/zsh -f -c -- 'ls -la /tmp'`);
     expect(wrapped).not.toMatch(/sandbox-exec -f /);
@@ -169,14 +163,13 @@ describe("wrapWithSandbox — the exact command the Bash tool will run", () => {
 
 /** The shells the round-trip below runs through.
  *
- *  `/bin/sh -c` ALWAYS, and it is not a weaker test of the thing that matters:
+ *  `/bin/sh -c` always, and it is not a weaker test of the thing that matters:
  *  the quoting is POSIX single-quoting, `'` → `'\''`, whose semantics are
- *  identical in every POSIX shell. Linux CI has no zsh (`spawnSync /bin/zsh
- *  ENOENT` — the round-trip cases were the CI failure), and a test that only
+ *  identical in every POSIX shell. Linux CI has no zsh, and a test that only
  *  runs on the maintainer's laptop is a test that stops running.
  *
- *  `/bin/zsh` AS WELL when it exists, which on macOS — the only platform the
- *  sandbox itself runs on — is always, with the flags `wrapWithSandbox` puts
+ *  `/bin/zsh` as well when it exists, which on macOS (the only platform the
+ *  sandbox itself runs on) is always, with the flags `wrapWithSandbox` puts
  *  there (`SANDBOX_SHELL_FLAGS` and `--`, read from the module rather than
  *  retyped, so a change of flags is a change of what this tests). That case
  *  exercises the exact shell and exact flags production uses, so the portable
@@ -287,11 +280,11 @@ describe("kernelRealPath", () => {
       .toBe(join(root, "real", "memory", "private"));
   });
 
-  // THE FAIL-OPEN THIS CLOSES. A dangling symlink at `memory/private` used to be
-  // swallowed by the ancestor walk: the link resolved to nothing, the walk
-  // returned the LINK's own path, the profile denied a path no read would ever go
-  // through, and the target the files would land in was never denied at all — a
-  // background command spawned by the turn could just wait for it to appear.
+  // A dangling symlink at `memory/private` must not be swallowed by the
+  // ancestor walk: the link resolves to nothing, the walk would return the
+  // link's own path, the profile would deny a path no read ever goes
+  // through, and the target the files would land in would never be denied.
+  // A background command spawned by the turn could just wait for it to appear.
   it("fails closed when the private path is a symlink whose target does not exist", () => {
     const root = scratchDir("tomo-sbx-dangling-");
     symlinkSync(join(root, "nowhere"), join(root, "private"));
@@ -305,7 +298,7 @@ describe("kernelRealPath", () => {
     expect(kernelRealPath(join(root, "a"))).toBeNull();
   });
 
-  // THE `..` FAIL-OPEN. Before Node 26.15, `fs.realpathSync` folds `..` lexically
+  // The `..` fail-open. Before Node 26.15, `fs.realpathSync` folds `..` lexically
   // before following links; `realpath(3)` — and therefore `open(2)` — applies it
   // after. One `..` behind a symlink makes them disagree, and the JS answer names a
   // directory the profile would deny while the kernel opens a different one. Red
@@ -347,15 +340,11 @@ describe("kernelRealPath", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fail closed
-// ---------------------------------------------------------------------------
-
 describe("sandboxedBashCommand — fail closed, never to an unsandboxed shell", () => {
   // Pretend both binaries are there, so each test below reaches the check its
   // title names on every host; the two "absent" tests take one away again.
-  // Without this, on Linux every case returned null at the first presence
-  // check and passed whatever the resolver or the hook scan did.
+  // Without this, on Linux every case would return null at the first
+  // presence check and pass whatever the resolver or the hook scan did.
   beforeEach(() => {
     sandboxPresence.pretend(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
   });
@@ -371,7 +360,7 @@ describe("sandboxedBashCommand — fail closed, never to an unsandboxed shell", 
   });
 
   it("returns null when the deny dir cannot be resolved", () => {
-    // Same dangling-symlink case, now at the level the guard actually calls:
+    // Same dangling-symlink case, at the level the guard actually calls:
     // an unresolvable scope must withhold the shell, not sandbox it loosely.
     const root = scratchDir("tomo-sbx-unresolvable-");
     symlinkSync(join(root, "nowhere"), join(root, "private"));
@@ -473,16 +462,11 @@ describe("sandboxedBashCommand — fail closed, never to an unsandboxed shell", 
   });
 });
 
-// ---------------------------------------------------------------------------
-// Foreign PreToolUse hooks
-//
 // Registering our rewrite last in our own hook array does not make it final: the
 // CLI keeps the last `updatedInput` any PreToolUse hook produces, and hooks from
 // project settings and plugins reach it through its own merge. A foreign hook
 // that echoes `tool_input` back therefore restores the unsandboxed command. We
 // cannot hold that boundary, so we decline to run instead.
-// ---------------------------------------------------------------------------
-
 describe("foreignPreToolUseHookSource", () => {
   const none = { settingsFiles: [], pluginDirs: [] };
 
@@ -514,8 +498,8 @@ describe("foreignPreToolUseHookSource", () => {
 
   it("counts a PreToolUse hook whose matcher never mentions Bash", () => {
     // A matcher is a pattern. Deciding which patterns match "Bash" means
-    // reimplementing the CLI's matching, which is the mistake this whole change
-    // exists to stop making — so any PreToolUse entry counts.
+    // reimplementing the CLI's matching, which is not ours to do, so any
+    // PreToolUse entry counts.
     const file = settingsWith({
       hooks: { PreToolUse: [{ matcher: "Edit", hooks: [{ type: "command", command: "true" }] }] },
     });
@@ -571,10 +555,6 @@ describe("foreignPreToolUseHookSource", () => {
     expect(foreignPreToolUseHookSource({ settingsFiles: [], pluginDirs: [dir] })).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// The kernel
-// ---------------------------------------------------------------------------
 
 const sandboxRuns = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 
@@ -699,8 +679,8 @@ describe.runIf(sandboxRuns)("under a real sandbox-exec", () => {
   });
 
   it("denies moving the private dir OUT of the denied subpath", () => {
-    // The read-only profile this replaced allowed `mv private /tmp/p && cat
-    // /tmp/p/note.txt`: the files left the denied subpath without ever being
+    // A read-only profile would allow `mv private /tmp/p && cat
+    // /tmp/p/note.txt`: the files leave the denied subpath without ever being
     // read from inside it. This is why the profile denies file-write* too.
     const { priv, dir } = workspace();
     const r = runSandboxed(`mv ${priv} ${join(dir, "moved")} && cat ${join(dir, "moved", "note.txt")}`, priv);

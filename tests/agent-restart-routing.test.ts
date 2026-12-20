@@ -51,13 +51,12 @@ function restartPrompts(): string[] {
 }
 
 /**
- * Which SESSIONS ran the restart notice.
+ * Which sessions ran the restart notice.
  *
- * Routing used to be read off the delivered message's chatId. It cannot be any
- * more: a restart notice is a continuity turn, and continuity turns suppress
- * their own output (owner decision 2026-08-28, option A) — the model speaks
- * from them only via `send_message`. The session a turn ran on is the property
- * these tests were always really about, so assert it directly.
+ * A restart notice is a continuity turn, and continuity turns suppress their
+ * own output: the model speaks from them only via `send_message`. So the
+ * session a turn ran on is asserted directly, not read off a delivered
+ * message's chatId.
  */
 function restartSessions(): string[] {
   return mockSdk.promptsBySession
@@ -98,7 +97,7 @@ describe("restart reason routing", () => {
     expect(restartSessions()).toEqual([GROUP_KEY]);
 
     // ...and none of that turn's own text reached a chat. "Back online,
-    // resuming." is exactly the unbidden narration option A suppresses; a
+    // resuming." is the unbidden narration continuity silence suppresses; a
     // restart notice that genuinely needs to speak calls send_message.
     expect(tg.sent).toHaveLength(0);
 
@@ -116,10 +115,7 @@ describe("restart reason routing", () => {
     const firstTg = new MockChannel("telegram");
     beforeRestart.addChannel(firstTg);
     await seedDmAndGroupSessions(beforeRestart, firstTg);
-    const internals = beforeRestart as unknown as {
-      router: { summonGroup(channel: string, chatId: string, identity: string): void };
-    };
-    internals.router.summonGroup("telegram", GROUP_CHAT, "shuai");
+    beforeRestart["router"].summonGroup("telegram", GROUP_CHAT);
     await beforeRestart.stop();
 
     const afterRestart = new Agent();
@@ -137,11 +133,8 @@ describe("restart reason routing", () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('type="summon-reminder"');
     expect(prompts[0]).toContain(GROUP_KEY);
-    const liveSessions = afterRestart as unknown as {
-      liveSessionManager: { isAlive(key: string): boolean };
-    };
-    expect(liveSessions.liveSessionManager.isAlive("dm:shuai")).toBe(true);
-    expect(liveSessions.liveSessionManager.isAlive(GROUP_KEY)).toBe(false);
+    expect(afterRestart["liveSessionManager"].isAlive("dm:shuai")).toBe(true);
+    expect(afterRestart["liveSessionManager"].isAlive(GROUP_KEY)).toBe(false);
     expect(secondTg.delivered).toHaveLength(0);
 
     await afterRestart.stop();
@@ -194,7 +187,7 @@ describe("restart reason routing", () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("Updated from v0.8.11 to v0.8.12");
 
-    // Legacy behavior: the first DM session gets it; the group never sees it.
+    // With no sidecar, the first DM session gets it; the group never sees it.
     expect(restartSessions()).toEqual(["dm:shuai"]);
     expect(tg.sent).toHaveLength(0);
 

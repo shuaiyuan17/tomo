@@ -8,6 +8,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { log } from "../src/logger.js";
+import { raw } from "../src/i18n/index.js";
 import {
   Agent,
   MockChannel,
@@ -31,14 +32,14 @@ const OWNER_HANDLE = "+15555550123";
 const STRANGER_GUID = "any;-;+15559999999";
 
 function sessionsOf(agent: Agent): { getEntry(key: string): unknown; listSdkSessionIds(): [string, string][] } {
-  return (agent as unknown as { sessions: { getEntry(key: string): unknown; listSdkSessionIds(): [string, string][] } }).sessions;
+  return agent["sessions"];
 }
 
 describe("DM admission (fails closed)", () => {
   it("an unknown iMessage DM on a channel with no allowlist gets no session, no reply and no registry entry, and custody is still taken", async () => {
     useRealAdmission();
     // Fresh iMessage setup: enabled, no allowlist; the identity is bound to
-    // Telegram only. Before the fix, this sender got an owner-grade session.
+    // Telegram only. Admitted, this sender would get an owner-grade session.
     resetConfig({
       channelAllowlists: {},
       identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
@@ -218,7 +219,7 @@ describe("group secret and logs", () => {
 describe("owner-only private delivery", () => {
   it("a notification never falls back to another private chat when an owner exists", async () => {
     // An owner with no reachable handle yet, and a legacy raw session from
-    // the open-channel era: before, the notification went to that stranger.
+    // the open-channel era: the notification must not go to that stranger.
     resetConfig({ owner: { name: "alex", telegram: [], imessage: [] } });
     const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
     store.setSdkSessionId("telegram:99999", "sdk-stranger");
@@ -226,7 +227,7 @@ describe("owner-only private delivery", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    await agent.sendNotification("version update");
+    await agent.sendNotification(raw("version update"));
     expect(tg.sent).toEqual([]);
 
     await agent.stop();
@@ -239,7 +240,7 @@ describe("owner-only private delivery", () => {
     store.setSdkSessionId("dm:sam", "sdk-former-identity");
     store.setReplyTarget("dm:sam", { channelName: "telegram", chatId: "222" });
     const agent = new Agent();
-    const resolve = (key: string) => (agent as unknown as { deliveryRouting: { resolvePrivateReplyTarget(k: string): unknown } }).deliveryRouting.resolvePrivateReplyTarget(key);
+    const resolve = (key: string) => agent["deliveryRouting"].resolvePrivateReplyTarget(key);
     const owner = { channelName: "telegram", chatId: "12345" };
     expect(resolve("telegram:99999")).toEqual(owner);
     expect(resolve("dm:sam")).toEqual(owner);

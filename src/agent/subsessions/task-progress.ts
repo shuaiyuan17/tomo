@@ -47,16 +47,10 @@ export class TaskProgress {
   }
 
   /**
-   * task_plan: replace the steps still ahead (empty clears the plan) and file
-   * the ones just done, each with its one-line result. A change to either
-   * counts as progress for the no-progress pause.
-   *
-   * Marking steps done, moving the status and adding steps at the end are
-   * free. Dropping, rewording or reordering a step still ahead needs a
-   * `reason`, filed as a plan-change update, so the owner sees why the
-   * checklist moved (refused with `reason_required` without one, and nothing
-   * is written). A reason given with any other change to the plan is filed
-   * the same way.
+   * task_plan: replace the steps ahead and file those done with results (any
+   * change counts as progress). Dropping, rewording or reordering a step ahead
+   * needs a `reason`, filed as a plan-change update (else `reason_required`,
+   * nothing written).
    */
   setPlan(key: string, steps: ReadonlyArray<{ step: string; status?: "pending" | "in_progress" }>, done: ReadonlyArray<{ step: string; result?: string }> = [], reason?: string): PlanOutcome {
     const record = this.store.byKey(key);

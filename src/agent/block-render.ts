@@ -115,17 +115,10 @@ export function prepareReplyBlock(
   const rendered = renderBlock(block, opts.showThinking);
   if (rendered.kind !== "ship") return null;
 
-  // Mark, don't truncate. The model wrote a line shaped like a fresh inbound
-  // message (`[imessage · …]`, `[group "X"] Sender:`, `<tomo-event …>`,
-  // `System: …`) and, left alone, tends to answer it as if a person had. The
-  // surrounding words are usually a real reply, so the block ships whole with
-  // an advisory on top. Not in renderBlock: it also builds the transcript,
-  // which must stay verbatim.
-  //
-  // Counted at detection, though the block may still reach nobody (no
-  // delivery sink, a sink that refuses it, a suppressed turn): the counter
-  // measures how often the model fabricates a marker, not how often a marked
-  // message lands.
+  // Mark, don't truncate: a line shaped like an inbound message is usually
+  // inside a real reply, so the block ships with an advisory (not in
+  // renderBlock, which also builds the verbatim transcript). Counted at
+  // detection: it measures fabrication, not delivery.
   recordFabricatedMarkers(opts.sessionKey, rendered.fabricatedMarkers);
   const outgoing = rendered.fabricatedMarkers.length > 0
     ? markFabricatedText(rendered.text)
@@ -134,16 +127,10 @@ export function prepareReplyBlock(
 }
 
 /**
- * Join a turn's collected content blocks into its response string.
- *
- * Not delivery (each block shipped as it completed), but what needs the whole
- * turn: the transcript, the response log line, the value `send()`/`steer()`
- * resolve with, and the end-of-turn silence and agent-error checks.
- *
- * Because those checks read this string, a trailing bare NO_REPLY is kept here
- * though its block shipped nothing; otherwise a housekeeping turn would render
- * as empty and get the "I'm not sure how to respond to that." fallback in the
- * transcript.
+ * Join a turn's blocks into its response string, for what needs the whole
+ * turn (transcript, log, the `send()` value, silence and error checks). A
+ * trailing bare NO_REPLY is kept, or a housekeeping turn would read as empty
+ * and get the fallback reply.
  */
 export function renderResponseBlocks(blocks: ResponseBlock[], showThinking: boolean): RenderedTurn {
   const rendered: string[] = [];

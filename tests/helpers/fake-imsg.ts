@@ -128,7 +128,7 @@ export const CAPS_ALL: ImsgCapabilities = {
 };
 
 /** Every message arrived over iMessage. */
-export const IMESSAGE_SERVICE_LOOKUP: ServiceLookup = { serviceForGuid: () => "iMessage", close: () => {} };
+const IMESSAGE_SERVICE_LOOKUP: ServiceLookup = { serviceForGuid: () => "iMessage", close: () => {} };
 
 /** A lookup answering from a guid → `message.service` map; unknown guids are unresolved. */
 export function serviceLookupOf(services: Record<string, string>): ServiceLookup {

@@ -387,7 +387,7 @@ export function formatRecallAcross(across: RecallAcross, window: RecallWindow, t
 }
 
 /** Every group session once, with its latest title. */
-export function groupRecallSourcesOf(entries: readonly { channelKey: string; chatTitle?: string }[]): RecallGroupSource[] {
+function groupRecallSourcesOf(entries: readonly { channelKey: string; chatTitle?: string }[]): RecallGroupSource[] {
   const titles = new Map<string, string | undefined>();
   for (const entry of entries) {
     const key = entry.channelKey;

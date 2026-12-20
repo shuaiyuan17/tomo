@@ -9,7 +9,7 @@ Tomo works for one person, the **owner**. Every owner DM — Telegram, iMessage 
 - iMessage handles are compared in a normal form, so `+1 (555) 555-0123` and `iMessage;-;+15555550123` match.
 - `owner.name` is the session id and never changes; set `owner.displayName` for what Tomo should call you.
 - `tomo config` → **Owner** shows your session id (read-only), display name, Telegram IDs and iMessage handles. Enabling iMessage in `tomo config` → Channels asks for your handle; going without one needs an explicit confirmation.
-- Older configs with `identities` keep working: one identity is read as the owner (same session). With several, `web.ownerIdentity` (or else the first) becomes the owner and Tomo warns at startup; the others' sessions are left untouched but their DMs are no longer answered. Their cron jobs keep firing into those sessions and deliver to that person's last chat (a job whose session has no reply target is skipped with a warning); `tomo config` → Owner → **Convert legacy identities** lists them and offers to disable them.
+- Older configs with `identities` keep working: one identity is read as the owner (same session). With several, `web.ownerIdentity` (or else the first) becomes the owner and Tomo warns at startup; the others' sessions are left untouched but their DMs are not answered. Their cron jobs keep firing into those sessions and deliver to that person's last chat (a job whose session has no reply target is skipped with a warning); `tomo config` → Owner → **Convert legacy identities** lists them and offers to disable them.
 
 Sessions resume across daemon restarts (Claude Agent SDK session resume). `/new` starts fresh; unlinked sessions are kept for 30 days before cleanup.
 

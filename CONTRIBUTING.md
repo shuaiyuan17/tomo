@@ -44,7 +44,7 @@ The authoritative reference is [AGENTS.md](AGENTS.md): the rules that hold every
 - Log through `log` from `src/logger.ts`.
 - Config is zod-validated in `src/config.ts`; a new key needs a schema entry, an entry in `docs/configuration.md` (or the topic doc it belongs to), and a test.
 - Anything that rewrites a session JSONL file must preserve unparseable lines (see [src/lcm/AGENTS.md](src/lcm/AGENTS.md)).
-- Tests live in `tests/` and mirror `src/`. Behavior changes need a test; bug fixes need one that fails before the fix.
+- Tests live in `tests/`, one file per feature. Behavior changes need a test; bug fixes need one that fails before the fix.
 
 ## License and the CLA
 
@@ -69,7 +69,3 @@ AI-assisted PRs are welcome with no disclosure label. Make sure you understand w
 ## Reporting bugs
 
 Use the bug form. The fields that matter most are the exact repro, `tomo --version`, the channel, and redacted lines from `tomo logs` (file at `~/.tomo/logs/tomo.log`). A root-cause guess with a file path is a bonus.
-
-## License
-
-By contributing you agree that your contributions are licensed under the [MIT License](LICENSE).

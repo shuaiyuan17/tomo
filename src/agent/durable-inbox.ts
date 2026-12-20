@@ -208,7 +208,8 @@ export function restoreMessage(persisted: PersistedMessage): IncomingMessage {
     if (!path) return undefined;
     try {
       return readFileSync(path).toString("base64");
-    } catch {
+    } catch (err) {
+      if (!isEnoent(err)) log.warn({ err, path }, "A saved attachment could not be read back for a replayed message");
       return undefined;
     }
   };

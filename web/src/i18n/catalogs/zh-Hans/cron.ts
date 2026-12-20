@@ -44,6 +44,7 @@ export const cron = {
     },
     error: {
       invalid_schedule: "调度器读不懂这个计划。", unschedulable: "这个计划之后不会再运行。",
+      cron_running: "正在运行，稍后再改。",
       invalid_cron_change: "表单里有内容没被接受，检查一下名称和消息。",
     },
   },

@@ -40,12 +40,9 @@ describe("scheduleOfDraft", () => {
     expect(scheduleOfDraft({ ...base, tz: "Asia/Tokyo" })).toEqual({ schedule: { kind: "cron", expr: "0 9 * * *", tz: "Asia/Tokyo" } });
   });
 
-  it("sends a one-shot with the reader's offset, so it is the instant they picked", () => {
-    const result = scheduleOfDraft({ ...base, mode: "once", at: "2026-06-11T08:30" }, NOW.getTime());
-    expect(result).toMatchObject({ schedule: { kind: "at" } });
-    const at = (result as { schedule: { at: string } }).schedule.at;
-    expect(at).toMatch(/^2026-06-11T08:30:00[+-]\d{2}:\d{2}$/);
-    expect(Date.parse(at)).toBe(new Date(2026, 5, 11, 8, 30).getTime());
+  it("sends a one-shot as the wall-clock time and the reader's zone, for the daemon to place", () => {
+    expect(scheduleOfDraft({ ...base, mode: "once", at: "2026-06-11T08:30" }, NOW.getTime(), "America/Los_Angeles"))
+      .toEqual({ schedule: { kind: "at", local: "2026-06-11T08:30", tz: "America/Los_Angeles" } });
   });
 
   it("writes an interval in milliseconds", () => {

@@ -43,6 +43,7 @@ export const cron = {
     },
     error: {
       invalid_schedule: "The scheduler cannot read this schedule.", unschedulable: "This schedule has no future run.",
+      cron_running: "It's running now. Change the schedule after it finishes.",
       invalid_cron_change: "Something in the form was not accepted. Check the name and message.",
     },
   },

@@ -1048,4 +1048,23 @@ describe("CronStore.update", () => {
     expect(store.get(job.id)).toMatchObject({ name: "a", schedule: { kind: "every", everyMs: 3_600_000 } });
     expect(store.update("missing", { name: "b" })).toBeUndefined();
   });
+
+  it("refuses a new schedule or lifecycle while a run is in flight, but takes a new name or message", () => {
+    const job = store.add({ name: "a", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:o" });
+    expect(store.markStarted(job.id)).toBeDefined();
+    expect(store.update(job.id, { schedule: { kind: "every", everyMs: 60_000 } })).toBe("running");
+    expect(store.update(job.id, { deleteAfterRun: true })).toBe("running");
+    expect(store.get(job.id)).toMatchObject({ schedule: { kind: "every", everyMs: 3_600_000 }, deleteAfterRun: false });
+    expect(store.update(job.id, { name: "b", message: "n" })).toMatchObject({ name: "b", message: "n" });
+    store.markRun(job.id, "ok");
+    expect(store.update(job.id, { schedule: { kind: "every", everyMs: 60_000 } })).toMatchObject({ schedule: { kind: "every", everyMs: 60_000 } });
+  });
+
+  it("adds a schedulable job with its next run, and adds nothing for one with no future run", () => {
+    const added = store.addSchedulable({ name: "a", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:o" });
+    expect(added).toMatchObject({ enabled: true, nextRunAt: expect.any(Number) });
+    expect(store.addSchedulable({ name: "b", schedule: { kind: "at", at: "2020-01-01T00:00:00Z" }, message: "m", sessionKey: "dm:o" })).toBe("unschedulable");
+    expect(store.addSchedulable({ name: "c", schedule: { kind: "cron", expr: "0 0 30 2 *" }, message: "m", sessionKey: "dm:o" })).toBe("unschedulable");
+    expect(store.list().map((job) => job.name)).toEqual(["a"]);
+  });
 });

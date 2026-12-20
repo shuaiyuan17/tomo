@@ -4,15 +4,15 @@ import type { WebCronJob, WebCronScheduleInput } from "../../src/web/protocol.js
  * The Cron page's schedule form, apart from its view: a job's schedule as the
  * fields a person fills in, and those fields back as what the server takes.
  *
- * - once: a date and time in the reader's own zone, sent with its offset, so
- *   it is the instant they picked wherever the daemon runs;
+ * - once: a date and time in the reader's own zone, sent as that wall-clock
+ *   time and the zone's name; the daemon finds the instant (DST included);
  * - days: a time on chosen days of the week (every day, weekdays, some),
  *   a five-field cron expression;
  * - every: an interval in minutes, hours or days;
  * - custom: any cron expression, as typed.
  *
- * A cron job's zone (`tz`) is kept as it was; a new one has none (the
- * daemon's zone), as `schedule_create` makes them.
+ * A cron job's zone (`tz`) is kept as it was; a new one is sent without one
+ * and the daemon pins its own, as `schedule_create` does.
  */
 export const SCHEDULE_MODES = ["days", "every", "once", "custom"] as const;
 export type ScheduleMode = (typeof SCHEDULE_MODES)[number];
@@ -49,11 +49,9 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export function localDateTime(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
-/** The reader's offset at that moment, as ISO 8601 writes it (`-08:00`). */
-function offsetAt(date: Date): string {
-  const minutes = -date.getTimezoneOffset();
-  const sign = minutes < 0 ? "-" : "+";
-  return `${sign}${pad(Math.floor(Math.abs(minutes) / 60))}:${pad(Math.abs(minutes) % 60)}`;
+/** The reader's zone, by name (`America/Los_Angeles`). */
+function readerZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 /** cron's day-of-week field as day numbers, or undefined for a shape the day chips cannot show. */
@@ -107,8 +105,8 @@ export function draftOf(schedule?: WebCronJob["schedule"], now = new Date()): Sc
   return { ...base, mode: "custom" };
 }
 
-/** The fields as the server's schedule, or what is wrong with them. `now`: for tests. */
-export function scheduleOfDraft(draft: ScheduleDraft, now = Date.now()): { schedule: WebCronScheduleInput } | { problem: ScheduleProblem } {
+/** The fields as the server's schedule, or what is wrong with them. `now` and `readerTz`: for tests. */
+export function scheduleOfDraft(draft: ScheduleDraft, now = Date.now(), readerTz = readerZone()): { schedule: WebCronScheduleInput } | { problem: ScheduleProblem } {
   const zone = draft.tz ? { tz: draft.tz } : {};
   switch (draft.mode) {
     case "once": {
@@ -116,7 +114,7 @@ export function scheduleOfDraft(draft: ScheduleDraft, now = Date.now()): { sched
       const date = new Date(draft.at);
       if (Number.isNaN(date.getTime())) return { problem: "at" };
       if (date.getTime() <= now) return { problem: "past" };
-      return { schedule: { kind: "at", at: `${draft.at}:00${offsetAt(date)}` } };
+      return { schedule: { kind: "at", local: draft.at, tz: readerTz } };
     }
     case "days": {
       const time = /^(\d{2}):(\d{2})$/.exec(draft.time);

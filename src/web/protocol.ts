@@ -1235,7 +1235,8 @@ export const cronMessageSchema = z.string().max(4000).regex(NO_CONTROL_BUT_LINES
  * store's check.
  */
 export const cronScheduleSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("at"), at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?$/) }).strict(),
+  // A wall-clock time and the zone it is read in; the daemon resolves the instant (DST included).
+  z.object({ kind: z.literal("at"), local: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), tz: z.string().min(1).max(64).refine(validZone) }).strict(),
   z.object({ kind: z.literal("every"), everyMs: z.number().int().positive() }).strict(),
   z.object({ kind: z.literal("cron"), expr: z.string().trim().min(9).max(120).regex(/^[0-9A-Za-z*/,?#LW-]+(?: [0-9A-Za-z*/,?#LW-]+){4,5}$/),
     tz: z.string().min(1).max(64).refine(validZone).optional() }).strict(),

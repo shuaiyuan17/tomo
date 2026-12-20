@@ -23,7 +23,7 @@ import "./i18n/ns-cron.js";
 // i18n-dynamic: cron:error.*
 
 const SERVER_ERRORS: Record<string, `cron:${string}`> = {
-  invalid_schedule: "cron:form.error.invalid_schedule", unschedulable: "cron:form.error.unschedulable", invalid_cron_change: "cron:form.error.invalid_cron_change",
+  invalid_schedule: "cron:form.error.invalid_schedule", unschedulable: "cron:form.error.unschedulable", cron_running: "cron:form.error.cron_running", invalid_cron_change: "cron:form.error.invalid_cron_change",
   cron_changed: "cron:error.cron_changed", job_not_found: "cron:error.job_not_found", epoch_changed: "cron:error.epoch_changed",
   owner_setup_required: "cron:error.owner_setup_required", cron_unavailable: "cron:error.cron_unavailable",
 };
@@ -59,7 +59,7 @@ export function CronEditor({ job, mutator, onSaved, onCancel, onStale }: { job?:
   const set = (change: Partial<ScheduleDraft>) => { setDraft((d) => ({ ...d, ...change })); setProblem(null); setError(null); };
   const scheduleChanged = !job || JSON.stringify(draft) !== JSON.stringify(initial);
   const parsed = scheduleOfDraft(draft);
-  const preview = "schedule" in parsed ? describeSchedule(parsed.schedule) : null;
+  const preview = "schedule" in parsed ? describeSchedule(parsed.schedule.kind === "at" ? { kind: "at", at: parsed.schedule.local } : parsed.schedule) : null;
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();

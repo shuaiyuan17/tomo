@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { CronStore, InvalidScheduleError, type CronJobEdit } from "../cron/store.js";
-import { unschedulableReason } from "../cron/schedule.js";
+import { defaultCronZone, localTimeIn } from "../cron/schedule.js";
 import { formatSchedule } from "../cron/format.js";
 import type { CronJob, CronSchedule } from "../cron/types.js";
 import { computeContextStatsFromEvents } from "../lcm/stats.js";
@@ -78,6 +78,7 @@ export class WebCron {
       ...(schedule ? { schedule, ...(schedule.kind !== before.schedule.kind ? { deleteAfterRun: schedule.kind === "at" } : {}) } : {}) };
     const result = this.write((store) => store.update(id, change, (job) => cronRevision(job) === revision));
     if (result === "refused") throw new WebError(409, "cron_changed");
+    if (result === "running") throw new WebError(409, "cron_running");
     if (!result) throw new WebError(404, "job_not_found");
     return { ok: true, job: webCronJob(result) };
   }
@@ -87,12 +88,7 @@ export class WebCron {
     if (!sessionKey) throw new WebError(409, "owner_setup_required");
     this.read();
     const schedule = scheduleOf(input.schedule);
-    const job = this.write((store) => {
-      let reason: string | null;
-      try { reason = unschedulableReason(schedule, Date.now()); } catch { throw new WebError(422, "invalid_schedule"); }
-      if (reason !== null) return "unschedulable" as const;
-      return store.add({ name: input.name, message: input.message, schedule, sessionKey });
-    });
+    const job = this.write((store) => store.addSchedulable({ name: input.name, message: input.message, schedule, sessionKey }));
     return { ok: true, job: webCronJob(job) };
   }
   /** One store write: a schedule the store will not take is `invalid_schedule`, one with no future run `unschedulable`, anything else unavailable. */
@@ -110,11 +106,19 @@ export class WebCron {
   }
 }
 
-/** The schedule as the store keeps it: a cron job's zone only when one is named. */
+/**
+ * The stored schedule for what the page sent. A date-time arrives as wall-clock
+ * time plus zone and becomes an instant here, with croner's zone rules; a cron
+ * expression with no zone is pinned to this machine's, as `schedule_create` does.
+ */
 function scheduleOf(input: WebCronScheduleInput): CronSchedule {
-  if (input.kind === "at") return { kind: "at", at: input.at };
+  if (input.kind === "at") {
+    const at = localTimeIn(input.local, input.tz);
+    if (!at) throw new WebError(422, "invalid_schedule");
+    return { kind: "at", at };
+  }
   if (input.kind === "every") return { kind: "every", everyMs: input.everyMs };
-  return { kind: "cron", expr: input.expr.trim(), ...(input.tz ? { tz: input.tz } : {}) };
+  return { kind: "cron", expr: input.expr.trim(), tz: input.tz ?? defaultCronZone() };
 }
 
 const MAX_CONTEXT_FILE = 16 * 1024 * 1024;

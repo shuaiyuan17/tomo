@@ -82,6 +82,10 @@ it("says why the server refused, keeps what was typed, and reads the list again 
   await submit();
   expect(host.querySelector("[role=alert]")!.textContent).toBe("This schedule has no future run.");
   expect(field("Message").value).toBe("Drink more");
+  answer = { status: 409, body: { error: "cron_running" } };
+  await submit();
+  expect(host.querySelector("[role=alert]")!.textContent).toBe("It's running now. Change the schedule after it finishes.");
+  expect(onStale).not.toHaveBeenCalled();
   answer = { status: 409, body: { error: "cron_changed" } };
   await submit();
   expect(onStale).toHaveBeenCalledOnce();

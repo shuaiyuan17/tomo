@@ -77,7 +77,7 @@ it("the Study's Cron page edits a job in its card and adds one, by keyboard, thr
   await browserExpect(form.getByRole("alert")).toHaveText("This schedule has no future run.");
   await browserExpect(form.getByLabel("Cron expression")).toHaveValue("0 0 30 2 *");
   await form.getByRole("button", { name: "Cancel" }).click();
-  expect(new CronStore(dbPath).get(job.id)!.schedule).toEqual({ kind: "cron", expr: "30 7 * * 1-5" });
+  expect(new CronStore(dbPath).get(job.id)!.schedule).toEqual({ kind: "cron", expr: "30 7 * * 1-5", tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
 
   // A new job: refused until it has a name, then added for the owner's conversation and listed.
   await study.getByRole("button", { name: "New job" }).click();

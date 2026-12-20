@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 
 const IMESSAGE_DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -25,12 +25,17 @@ interface DedupeOptions {
  * Persistent inbound GUID cache for replayed chat.db message rows, a second
  * layer behind the imsg channel's rowid cursor. It is persisted because the
  * source can re-emit an old row after either side restarts.
+ *
+ * Unreadable is not empty: a file that exists and cannot be read or parsed is
+ * never written over (it holds the GUIDs a replay must not deliver twice). The
+ * store then works from memory until the next start.
  */
 export class MessageGuidDedupeStore {
   private entries = new Map<string, number>();
   private readonly ttlMs: number;
   private readonly maxEntries: number;
   private warnedPersistenceFailure = false;
+  private unreadable = false;
 
   constructor(
     private readonly filePath: string | null,
@@ -85,21 +90,33 @@ export class MessageGuidDedupeStore {
   }
 
   private load(): void {
-    if (!this.filePath || !existsSync(this.filePath)) return;
+    if (!this.filePath) return;
+    let text: string;
     try {
-      const data = JSON.parse(readFileSync(this.filePath, "utf-8")) as Partial<DedupeFile>;
+      text = readFileSync(this.filePath, "utf-8");
+    } catch (err) {
+      if (!isEnoent(err)) this.markUnreadable(err);
+      return;
+    }
+    try {
+      const data = JSON.parse(text) as Partial<DedupeFile>;
       if (data.version !== 1 || !Array.isArray(data.entries)) throw new Error("unsupported dedupe file");
       for (const entry of data.entries) {
         if (!entry || typeof entry.guid !== "string" || !entry.guid || !Number.isFinite(entry.seenAt)) continue;
         this.entries.set(entry.guid, entry.seenAt);
       }
     } catch (err) {
-      log.warn({ err, file: this.filePath }, "Could not load iMessage dedupe file; starting empty");
+      this.markUnreadable(err);
     }
   }
 
+  private markUnreadable(err: unknown): void {
+    this.unreadable = true;
+    log.warn({ err, file: this.filePath }, "Could not read the iMessage dedupe file; using memory only until the next start, and the file is not written over");
+  }
+
   private persist(): void {
-    if (!this.filePath) return;
+    if (!this.filePath || this.unreadable) return;
     try {
       mkdirSync(dirname(this.filePath), { recursive: true });
       const data: DedupeFile = {

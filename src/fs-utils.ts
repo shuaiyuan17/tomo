@@ -87,12 +87,12 @@ export function appendFileDurableSync(path: string, content: string): void {
 }
 
 /**
- * The temp names this process family stages a rewrite under:
- * `writeFileAtomicSync`'s `<file>.<pid>.<uuid>.tmp` and transcript rotation's
- * `<file>.rotate-tmp.<pid>.<hex>`. Specific enough to never name a file
- * anyone keeps.
+ * The temp names a rewrite is staged under: `writeFileAtomicSync`'s
+ * `<file>.<pid>.<uuid>.tmp` (`<file>.<uuid>.tmp` for the web token and
+ * access log) and transcript rotation's `<file>.rotate-tmp.<pid>.<hex>`.
+ * Specific enough to never name a file anyone keeps.
  */
-const STAGED_TEMP_RE = /\.\d+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$|\.rotate-tmp\.\d+\.[0-9a-f]{8}$/;
+const STAGED_TEMP_RE = /\.(\d+\.)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$|\.rotate-tmp\.\d+\.[0-9a-f]{8}$/;
 
 /**
  * Delete staged temp files (STAGED_TEMP_RE) older than `maxAgeMs` from `dir`

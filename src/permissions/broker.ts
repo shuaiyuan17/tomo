@@ -16,31 +16,30 @@ import { isGroupSessionKey, normalizeImessageHandle } from "../sessions/keys.js"
  * `request_permission`: a sandboxed group turn asks the owner for one more
  * path, and the owner answers Allow once / Always allow / Deny.
  *
- * ASYNCHRONOUS, like the credential broker: the tool returns `pending` at
+ * Asynchronous, like the credential broker: the tool returns `pending` at
  * once, the owner answers later, and the session is told how it ended with a
  * `<tomo-event type="permission">` turn. Nothing waits on the owner.
  *
- * WHERE IT IS ASKED. In full (path, reason, the held call) only where the
- * owner alone reads it: their private chat, and the web card. The group the
- * turn belongs to gets ONE line naming the kind of thing that waits for the
- * owner and the code, never a path, title, reason or text of the request
- * ({@link permissionGroupText}; #1003): everyone there reads it. When neither
- * the private chat nor the card can show the owner the request, nothing is
- * posted and it is denied, so a group line never asks for an approval the
- * owner could not read up on.
+ * The request is shown in full (path, reason, the held call) only where the
+ * owner alone reads it: their private chat and the web card. The group the
+ * turn belongs to gets one line naming the code and the kind of thing that
+ * waits, never a path, title, reason or text of the request
+ * ({@link permissionGroupText}): everyone there reads it. When neither the
+ * private chat nor the card can show the owner the request, nothing is posted
+ * and it is denied, so a group line never asks for an approval the owner
+ * could not read up on.
  *
- * WHERE THE ANSWER CAN COME FROM. Only the owner: the web card (owner-only
- * UI), or the owner's own message that is a real reply (the app's Reply, so
- * the provider names the message it threads onto) to one of the request's
- * two messages (the private one or the group's line; the first answer counts,
- * and closes the other),
- * matched by provider id and normalized, unedited provider parent text, saying one simple word
- * ({@link parseApprovalWord}: "ok", "可", "永久", "不"…). The same word not
- * threaded onto the request, a reply by anyone else, or a reply to another
- * message counts for nothing and goes on as an ordinary message. Several
- * open requests never get mixed up: each reply names its own.
+ * Only the owner answers: on the web card (owner-only UI), or with one simple
+ * word ({@link parseApprovalWord}: "ok", "可", "永久", "不"…) sent as a real
+ * reply (the app's Reply, so the provider names the message it threads onto)
+ * to one of the request's two messages, the private one or the group's line.
+ * The reply is matched by provider id and by the normalized, unedited parent
+ * text. The first answer counts and closes the other message. The same word
+ * not threaded onto the request, a reply by anyone else, or a reply to
+ * another message goes on as an ordinary message. Several open requests never
+ * get mixed up: each reply names its own.
  *
- * WHAT A GRANT IS.
+ * Grants:
  * - Allow once: in memory only, bound to the one turn that carries the
  *   answer (see {@link OnceGrant}), and to the main agent's file tools: never
  *   a Bash profile (`mayUseOnceGrants`).
@@ -50,10 +49,11 @@ import { isGroupSessionKey, normalizeImessageHandle } from "../sessions/keys.js"
  *   with {@link PermissionBroker.revoke}.
  * - Deny, and a request nobody answered in time: nothing.
  *
- * At most {@link MAX_OPEN_PER_GROUP} open requests per group. Pending requests live in memory; on the next
- * start {@link PermissionBroker.reconcileAfterRestart} records each one the
- * ledger shows as never ended as denied (restart) and tells its session.
- * Revocation: `revoke G-XXXXXX` (the grant id) in the owner's DM, or the web route.
+ * At most {@link MAX_OPEN_PER_GROUP} open requests per group. Pending requests
+ * live in memory; on the next start {@link PermissionBroker.reconcileAfterRestart}
+ * records each one the ledger shows as never ended as denied (restart) and
+ * tells its session. Revocation: `revoke G-XXXXXX` (the grant id) in the
+ * owner's DM, or the web route.
  */
 
 export type PermissionAccess = "read" | "write";
@@ -91,7 +91,6 @@ const MAX_CLOSED = 64;
 const CHAT_CHANNELS: readonly string[] = ["imessage", "telegram"];
 /** How long a reply waits for a request still being posted to its chat. */
 const POST_WAIT_MS = 5_000;
-/** How many requests one group may have open at once. */
 export const MAX_OPEN_PER_GROUP = 3;
 /** Unambiguous letters and digits: no I/O/0/1, so a code reads back right. */
 const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -169,7 +168,7 @@ function chatKey(channelName: string, chatId: string): string {
 }
 
 /**
- * An Allow once, bound to exactly ONE turn: the one that delivers the answer
+ * An Allow once, bound to exactly one turn: the one that delivers the answer
  * to the requesting session (its id is reported when that turn begins, see
  * `notifySession`'s `onTurnBegin`). Not the turn that asked, not a turn running
  * beside it, not the turn after it. It applies only while that turn is the
@@ -410,7 +409,8 @@ export class PermissionBroker {
   private readonly lastCall = new Map<string, { text: string; at: number }>();
   /** Requests being posted, by channel and chat: a reply that overtakes its send's answer waits for them. */
   private readonly posting = new Map<string, Set<Promise<PostResult>>>();
-  // Longer-lived than the bounded late-reply buffer. No prompt bodies retained here.
+  // Ids of posted prompts, for edit and unsend protection: kept longer than the
+  // bounded late-reply buffer (`closed`). No prompt bodies.
   private readonly protectedIds = new Set<string>();
   /** Outgoing echoes can arrive before send() returns its id. Cleared after the last send in that chat. */
   private readonly observations = new Map<string, Map<string, string | null>>();
@@ -687,7 +687,7 @@ export class PermissionBroker {
     return { ...access, files: { ...access.files, read: [...access.files.read, ...paths("read")], write: [...access.files.write, ...paths("write")] } };
   }
 
-  /** Only while the answer turn is the ONE turn live on the session: concurrency fails closed. */
+  /** Only while the answer turn is the one turn live on the session (see {@link OnceGrant}). */
   private activeFor(grant: OnceGrant, live: readonly number[]): boolean {
     return grant.turn !== null && live.length === 1 && live[0] === grant.turn;
   }
@@ -793,8 +793,8 @@ export class PermissionBroker {
 
   /**
    * True when the message was an answer (or a late answer) and must go no
-   * further. Runs at the top of `Agent.enqueueMessage`, beside the credential
-   * broker. A non-owner, a tapback, a message with attachments, and anything
+   * further. Runs in `InboundDispatcher.enqueueMessage` after admission,
+   * beside the credential broker. A non-owner, a tapback, a message with attachments, and anything
    * that is not one approval word sent as a reply to a request's own message
    * return false: the message goes on as an ordinary one.
    */
@@ -881,7 +881,6 @@ export class PermissionBroker {
     return undefined;
   }
 
-  /** Posts `text` for the request in one chat. */
   private async post(chat: { channel: Channel; chatId: string }, request: PendingRequest, text: OwnerText): Promise<PostResult> {
     const key = chatKey(chat.channel.name, chat.chatId);
     const set = this.posting.get(key) ?? new Set<Promise<PostResult>>();

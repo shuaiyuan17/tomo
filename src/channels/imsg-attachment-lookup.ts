@@ -6,13 +6,11 @@ import { log } from "../logger.js";
 /**
  * Re-reads a message's attachment rows straight from chat.db.
  *
- * Why this exists: an attachment still downloading can arrive on the imsg
- * watch stream with no local path at all (chat.db's `attachment.filename` is
- * not filled in yet), and imsg has no RPC that re-fetches one message's
- * attachments. Without a fresh read, the deferred-attachment watch would poll
- * nothing for its whole timeout. Same read-only chat.db access as the
- * satellite lookup (imsg-satellite.ts); Full Disk Access is already required
- * for imsg to work at all.
+ * An attachment still downloading can arrive on the imsg watch stream with no
+ * local path (chat.db's `attachment.filename` is not filled in yet), and imsg
+ * has no RPC that re-fetches one message's attachments. Without a fresh read,
+ * the deferred-attachment watch would poll nothing for its whole timeout. Same
+ * read-only chat.db access as imsg-satellite.ts.
  */
 export interface AttachmentRow {
   /** Absolute path (chat.db's `~/…` expanded), or "" while still unset. */
@@ -24,11 +22,10 @@ export interface AttachmentRow {
 }
 
 /**
- * `attachment.transfer_state` values. Verified read-only against a live
- * macOS 27 chat.db: every row with 5 had its file on disk, every row with 0
- * had none (0 = not downloaded). 6 is the error state of IMCore's
- * IMFileTransferState enum; it was not observed locally, so it is the only
- * value treated as failed — anything else means "not finished yet".
+ * `attachment.transfer_state` values, as observed on a macOS 27 chat.db: 5 has
+ * its file on disk, 0 is not downloaded. 6 is the error state of IMCore's
+ * IMFileTransferState enum (not observed locally) and the only value treated
+ * as failed; anything else means "not finished yet".
  */
 export const TRANSFER_STATE_COMPLETE = 5;
 export const TRANSFER_STATE_FAILED = 6;
@@ -87,11 +84,11 @@ export function isTransientSqliteError(err: unknown): boolean {
 /**
  * chat.db-backed {@link AttachmentLookup}. Opens lazily and read-only; any
  * failure degrades to "no rows" for that call (the caller falls back or times
- * out) — this is a best-effort path and must never break inbound delivery.
- * A busy/locked database is retried on the next call; anything else (no file,
- * no Full Disk Access, no node:sqlite) disables the lookup, logged once. Once
- * closed it stays closed: a straggling caller must not reopen the handle
- * after channel teardown. No cache — the whole point is to see the row change.
+ * out): a best-effort path must never break inbound delivery. A busy/locked
+ * database is retried on the next call; anything else (no file, no Full Disk
+ * Access, no node:sqlite) disables the lookup, logged once. Once closed it
+ * stays closed: a straggling caller must not reopen the handle after channel
+ * teardown. No cache: the point is to see the row change.
  */
 export class ChatDbAttachmentLookup implements AttachmentLookup {
   private db: SqliteDatabase | null = null;

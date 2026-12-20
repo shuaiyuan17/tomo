@@ -21,7 +21,8 @@ import { TODO_ACTIONS, TODO_RESOLUTIONS, TODO_SOURCES, WAITING_ON, type TodoActi
  * There is no Markdown mirror. Every write goes through this class (the MCP
  * tools, `/todo`, the CLI), and the rules live here, so an item that breaks
  * them is refused when it is written rather than reported later. Direct file
- * writes by the agent are denied by a PreToolUse guard (`./guard.ts`).
+ * writes by the agent are denied by a PreToolUse guard
+ * (`src/agent/todo-store-guard.ts`).
  *
  * An unreadable or corrupt `todos.json` is an error, never an empty list:
  * every read and write refuses until the file is fixed, so a bad read can
@@ -130,7 +131,7 @@ export type TodoRule =
   | { kind: "snooze_limit"; id: string; snoozes: number }
   | { kind: "already_owner"; id: string };
 
-/** The English text of a rule (unchanged from before rules had kinds). */
+/** The English text of a rule. */
 export function todoRuleMessage(rule: TodoRule): string {
   switch (rule.kind) {
     case "not_real_date": return `"${rule.input}" is not a real date.`;
@@ -555,12 +556,7 @@ export class TodoStore {
     return { file, raw, closed };
   }
 
-  /**
-   * done.ndjson by id, read the way parseResolutions reads it: each line is
-   * checked as a whole record before ids are compared, so a torn line or a
-   * line that is not a whole record (the tail of an append cut short) is
-   * skipped and does not hold the id against a later, whole record of it.
-   */
+  /** done.ndjson by id, read as parseResolutions reads it (a torn line is skipped). */
   private readClosed(): Map<string, TodoResolution> {
     let raw: string;
     try {

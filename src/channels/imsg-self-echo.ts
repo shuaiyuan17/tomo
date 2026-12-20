@@ -9,19 +9,19 @@ import { IMESSAGE_SETUP_URL } from "../docs-links.js";
  *
  * - the owner's own messages are "from me" on this Mac and are skipped, so
  *   Tomo never answers and nothing says why;
- * - a message to oneself shows up as BOTH a "from me" row and a received row
+ * - a message to oneself shows up as both a "from me" row and a received row
  *   from the owner's address. Tomo answers the received copy, its answer comes
  *   back the same way, and it would answer itself without end.
  *
  * {@link SelfEchoGuard} stops the second for good with one rule: a received
- * DM that arrived AT one of the owner's addresses (`destination_caller_id`)
+ * DM that arrived at one of the owner's addresses (`destination_caller_id`)
  * is never a message for Tomo, whoever sent it. With a correct setup the Mac
  * is never reachable at an owner address, so nothing real is lost; with a
  * wrong one, those are messages meant for the owner, not for Tomo.
  *
  * Why no echo gets through: Tomo only writes to chats with the owner (or
  * people the owner allowed). An echo of its reply into the owner's chat is a
- * message to the owner's address, so this Mac receives it AT that address,
+ * message to the owner's address, so this Mac receives it at that address,
  * and chat.db records that address on the row. The sender does not matter:
  * the account may send from another of its addresses. When the watch row
  * does not carry the address (an older imsg), it is read from chat.db by the
@@ -93,7 +93,7 @@ export class SelfEchoGuard {
   private now(): number { return (this.opts.now ?? Date.now)(); }
 
   /**
-   * Call BEFORE handing a message to imsg (its echo can arrive before the send
+   * Call before handing a message to imsg (its echo can arrive before the send
    * returns), and call the returned function once the send is over, with
    * false when it is known that nothing went out.
    * Pass {@link ATTACHMENT_SEND} for a send without text.

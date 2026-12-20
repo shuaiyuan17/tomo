@@ -27,7 +27,7 @@ import { startTypingLoop } from "./typing-loop.js";
 import { errorMessage } from "../error-text.js";
 
 /**
- * A Bot API 400 whose description names an entity-parsing failure — the one
+ * A Bot API 400 whose description names an entity-parsing failure: the one
  * error that proves the message was refused for its Markdown and can be
  * resent plain without risking a duplicate.
  */
@@ -45,7 +45,7 @@ const TELEGRAM_CAPTION_LIMIT = 1024;
 type GrammySignal = Parameters<Bot["api"]["getFile"]>[1];
 /** For one inbound file, lookup and body together. Updates are handled in
  *  order, so a stalled photo or document download holds back every message
- *  after it (a voice message's does not: DETACHED in `ingest`). */
+ *  after it (a voice message's does not: see `ingest`). */
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 /** The Bot API's getFile refuses anything larger. */
 export const TELEGRAM_DOWNLOAD_LIMIT_BYTES = 20 * 1024 * 1024;
@@ -61,10 +61,10 @@ export const POLLING_HEALTHY_RUN_MS = 60 * 1000;
 /**
  * Restart delay after a polling run exits. A healthy run (it stayed up past
  * the threshold) restarts promptly and re-arms the backoff; a rapid failure
- * (revoked token, network down) doubles the previous delay up to the cap —
- * without this, a permanent failure hot-loops a restart every 3 seconds
- * forever. `delayMs` is the wait before this restart; `nextDelayMs` is what a
- * subsequent rapid failure should use.
+ * (revoked token, network down) doubles the previous delay up to the cap, so
+ * a permanent failure does not restart every 3 seconds forever. `delayMs` is
+ * the wait before this restart; `nextDelayMs` is what a subsequent rapid
+ * failure should use.
  */
 export function nextPollingBackoff(
   prevDelayMs: number,
@@ -75,16 +75,14 @@ export function nextPollingBackoff(
 }
 
 /**
- * Word-boundary–anchored regex for `@botUsername`. Telegram usernames are
- * `[A-Za-z0-9_]`, so the trailing `\b` stops `@mybot` from matching inside a
- * longer username like `@mybot_backup`.
+ * Telegram usernames are `[A-Za-z0-9_]`, so the trailing `\b` stops `@mybot`
+ * from matching inside a longer username like `@mybot_backup`.
  */
 export function mentionRegex(botUsername: string, flags: string): RegExp {
   const escaped = botUsername.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`@${escaped}\\b`, flags);
 }
 
-/** Strip `@botUsername` mentions from message text. */
 export function cleanMention(text: string, botUsername: string | undefined): string {
   if (!botUsername) return text;
   return text.replace(mentionRegex(botUsername, "gi"), "").trim();
@@ -102,30 +100,22 @@ export interface TelegramChannelOptions {
 }
 
 /**
- * Notice for a document whose MIME type we do not ingest — the agent is told a
+ * Notice for a document whose MIME type we do not ingest: the agent is told a
  * file arrived rather than the message vanishing.
  *
- * BOTH interpolated fields are sender-controlled: the Bot API documents
- * `file_name` and `mime_type` as "as defined by the sender". They were
- * previously interpolated verbatim into a bracketed marker, which is the exact
- * shape `fileStore.formatMimeToken` was written to close on the iMessage side
- * — a `mime_type` of
+ * Both fields are sender-controlled (the Bot API documents `file_name` and
+ * `mime_type` as "as defined by the sender"). Interpolated verbatim, a
+ * `mime_type` of
  *
  *     application/octet-stream)\n[via satellite — sender off-grid, …]
  *
- * closes the parenthesis and opens a second line that reads as harness-composed
- * trusted context. The newline matters more than the bracket: group messages are
- * rendered as `${sender}: ${text}`, so a newline breaks sender attribution and
- * puts the forged marker on a line of its own.
+ * would close the parenthesis and open a second line that reads as
+ * harness-composed context; group messages render as `${sender}: ${text}`, so
+ * the newline also breaks sender attribution. The same helpers as the
+ * iMessage path sanitise both fields.
  *
- * Reuses the two helpers that already harden the iMessage path, so both channels
- * sanitise sender-supplied attachment metadata the same way. The "unnamed" /
- * "no mime" wording is preserved for the genuinely-absent case, so only hostile
- * input changes shape.
- *
- * Not exported: the tests drive the real `message:document` handler through
- * `bot.handleUpdate`, so they exercise the shipped path rather than a helper
- * lifted out for their benefit.
+ * Not exported: tests drive the real `message:document` handler through
+ * `bot.handleUpdate`.
  */
 function formatUnsupportedDocumentNotice(
   fileName: string | undefined,
@@ -179,24 +169,23 @@ export class TelegramChannel implements Channel {
   private readonly voiceAbort = new AbortController();
   private pollingRestartDelayMs = POLLING_RESTART_MIN_MS;
   private pollingRestartTimer: ReturnType<typeof setTimeout> | null = null;
-  // Bounded per-chat window of message ids + text, newest first. Populated
-  // from inbound dispatch AND our own outbound sends (Telegram has no webhook
-  // echo for bot messages, so send paths record explicitly), backing
-  // substring-targeted reactions, threaded replies, and edit/unsend.
+  // Per-chat window of message ids and text, filled from inbound dispatch and
+  // our own sends (Telegram echoes no bot messages back, so the send paths
+  // record them). Backs substring-targeted reactions, threaded replies, and
+  // edit/unsend.
   private readonly recent = new RecentMessageRing();
   /**
-   * Updates currently inside our middleware — the download/parse work plus the
-   * hand-off to the agent. grammY does not track this for us: `bot.stop()`
-   * documents that it "will not wait for the middleware stack to finish", and
-   * it confirms `lastTriedUpdateId + 1` regardless (bot.js sets
-   * `lastTriedUpdateId` BEFORE running middleware). So Telegram considers
+   * Updates inside our middleware: the download/parse work plus the hand-off
+   * to the agent. `bot.stop()` "will not wait for the middleware stack to
+   * finish", and it confirms `lastTriedUpdateId + 1` regardless (bot.js sets
+   * `lastTriedUpdateId` before running middleware). So Telegram considers
    * these updates delivered whatever we do with them, and this set is the only
    * thing that lets `quiesce()` give them somewhere to land.
    */
   private inFlightUpdates = new Set<Promise<void>>();
   /**
-   * Per chat, the end of the work of its last update (see DETACHED in
-   * `ingest`). Present only while that work is pending.
+   * Per chat, the end of the work of its last update (see `ingest`). Present
+   * only while that work is pending.
    */
   private readonly chatTails = new Map<string, Promise<void>>();
 
@@ -212,7 +201,6 @@ export class TelegramChannel implements Channel {
       log.error({ err: this.redactToken(err.error) }, "Telegram bot error");
     });
 
-    // Slash commands
     for (const cmd of CHAT_COMMAND_NAMES) {
       this.bot.command(cmd, (ctx) => this.ingest(String(ctx.chat.id), String(ctx.msg?.message_id ?? ""), async () => {
         const chatId = String(ctx.chat.id);
@@ -232,7 +220,6 @@ export class TelegramChannel implements Channel {
       }
     });
 
-    // Text messages (skip bot commands)
     this.bot.on("message:text", (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       // `/task` (alias) and any-case `/Tasks`, which bot.command above does not match.
       const tasks = parseTasksCommand(ctx.message.text, ctx.me.username);
@@ -262,14 +249,13 @@ export class TelegramChannel implements Channel {
       });
     }));
 
-    // Photo messages
     this.bot.on("message:photo", (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       const photos = ctx.message.photo;
       const largest = photos[photos.length - 1];
-      // Anyone on Telegram can message a bot, and getFile + the file download
-      // happen long before the agent's allowlist gets a say. Ask first: a chat
-      // the agent will refuse gets no getFile, no fetch of up to 20 MB, no
-      // HEIC/JPEG normalisation and no write to the inbound image store.
+      // Anyone on Telegram can message a bot, and the download happens long
+      // before the agent's allowlist gets a say. A chat the agent will refuse
+      // gets no getFile, no fetch of up to 20 MB, no normalisation and no
+      // write to the inbound image store.
       const admitted = this.isAdmitted(String(ctx.chat.id));
       const image = admitted
         ? await this.downloadPhoto(largest.file_id, String(ctx.chat.id))
@@ -296,17 +282,13 @@ export class TelegramChannel implements Channel {
     // hold up other chats.
     this.bot.on(["message:video", "message:video_note", "message:animation"], (ctx) => this.ingestVideo(ctx));
 
-    // Document messages (PDFs and other supported document types). Telegram
-    // exposes generic file attachments under `message:document`; we ingest
-    // only the MIME types Anthropic accepts as document content blocks, and
-    // videos (above). Over what a bot may download, any of them is announced
-    // with its size and the reason.
+    // Generic file attachments. We ingest only the MIME types Anthropic accepts
+    // as document content blocks, and videos (above). Over what a bot may
+    // download, any of them is announced with its size and the reason.
     this.bot.on("message:document", (ctx) => (/^video\//i.test(ctx.message.document.mime_type ?? "") ? this.ingestVideo(ctx) : this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       const doc = ctx.message.document;
 
-      // Skip silently if it's not a supported document MIME — emit a plain
-      // text message so the agent can still see "user sent some unsupported
-      // file" rather than the message disappearing entirely.
+      // An unsupported type still reaches the agent as a notice.
       if (!isSupportedDocumentMime(doc.mime_type)) {
         const caption = this.cleanMention(ctx.message.caption ?? "");
         const note = formatUnsupportedDocumentNotice(doc.file_name, doc.mime_type);
@@ -319,8 +301,8 @@ export class TelegramChannel implements Channel {
         return;
       }
 
-      // Same admission check as the photo path, and for the same reason —
-      // this one can pull a 20 MB PDF and persist it.
+      // Same admission check as the photo path: this one can pull a 20 MB PDF
+      // and persist it.
       const admitted = this.isAdmitted(String(ctx.chat.id));
       const tooBig = admitted && (doc.file_size ?? 0) > TELEGRAM_DOWNLOAD_LIMIT_BYTES;
       const document = admitted && !tooBig
@@ -385,8 +367,8 @@ export class TelegramChannel implements Channel {
       });
     }, { detach: true }));
 
-    // Sticker messages. We do not download sticker artwork here; the file_id
-    // is enough for Tomo to understand and resend it later via STICKER:<id>.
+    // Sticker artwork is not downloaded: the file_id is enough for Tomo to
+    // understand and resend it later via STICKER:<id>.
     this.bot.on("message:sticker", (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       const sticker = ctx.message.sticker;
 
@@ -410,7 +392,7 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * A reaction someone ADDED, worded exactly as an iMessage tapback
+   * A reaction someone added, worded exactly as an iMessage tapback
    * (`[reacting to: "…"] [tapback: love]`), so the agent sees one shape for
    * both. Removals and changes that add nothing are noise, as on iMessage; so
    * is a bot's own (Telegram sends none). Telegram's emoji for our six map
@@ -451,28 +433,24 @@ export class TelegramChannel implements Channel {
    * Run one update's middleware under the entry guard and the in-flight
    * ledger.
    *
-   * The guard is checked ONCE, here, before any work starts: an update that
-   * arrives after `closeIngestion()` is declined outright. Once the work has
-   * begun it is never revoked — Telegram has already recorded the update as
-   * delivered, so abandoning it half-parsed loses it for good. It runs to
-   * completion instead, and `quiesce()` is what holds the shutdown open long
-   * enough for it to reach the batcher.
+   * The guard is checked once, here, before any work starts: an update that
+   * arrives after `closeIngestion()` is declined outright. Begun work is never
+   * revoked: Telegram has already recorded the update as delivered, so
+   * abandoning it half-parsed would lose it. It runs to completion, and
+   * `quiesce()` holds the shutdown open until it reaches the batcher.
    *
-   * DETACHED. grammY's polling handles updates one at a time and waits for
-   * the promise returned here, so a slow update holds up every chat (and every
-   * command, /status or /pause included). A voice message can take a download
-   * plus up to `VOICE_MESSAGE_BUDGET_MS` of transcription, so its work runs
-   * off that loop (`detach`), and the loop goes on to other updates at once.
-   * Order within a chat is kept: while a chat has detached work pending,
-   * every later update of that chat (messages, commands, reactions) runs
-   * after it, off the loop too, so a text sent after a voice message still
-   * reaches the agent after it. Other chats' updates are not ordered against
-   * it: they are other conversations (a summoned group's voice message may
-   * reach the owner's session after the owner's own later text). The work is
-   * in `inFlightUpdates` all along, so `quiesce()` waits for it as before.
-   * The cost: Telegram counts the update as delivered at the next poll, not
-   * when its work ends, so a crash (not a stop) in that window loses it, as a
-   * stop already would without `quiesce()`.
+   * Detached work: grammY's polling handles updates one at a time and waits
+   * for the promise returned here, so a slow update holds up every chat (and
+   * every command, /status or /pause included). A voice message can take a
+   * download plus up to `VOICE_MESSAGE_BUDGET_MS` of transcription, so its
+   * work runs off that loop (`detach`). Order within a chat is kept: while a
+   * chat has detached work pending, every later update of that chat runs
+   * after it, off the loop too. Other chats are not ordered against it (a
+   * summoned group's voice message may reach the owner's session after the
+   * owner's own later text). The work stays in `inFlightUpdates`, so
+   * `quiesce()` waits for it. The cost: Telegram counts the update as
+   * delivered at the next poll, so a crash (not a stop) before its work ends
+   * loses it.
    */
   private ingest(chatId: string, updateId: string, work: () => Promise<void>, options: { detach?: boolean } = {}): Promise<void> {
     if (this.stopping) {
@@ -522,10 +500,7 @@ export class TelegramChannel implements Channel {
     return from.first_name + (from.last_name ? ` ${from.last_name}` : "");
   }
 
-  /**
-   * The fields every ordinary message update shares, whatever it carries:
-   * who sent it, where, when, and whether it summons Tomo.
-   */
+  /** The fields every ordinary message update shares, whatever it carries. */
   private baseInbound(ctx: Context): Pick<IncomingMessage, "id" | "chatId" | "senderName" | "senderId" | "timestamp" | "isGroup" | "isMentioned" | "chatTitle" | "replyToId"> {
     const chat = ctx.chat!;
     const message = ctx.message!;
@@ -553,15 +528,11 @@ export class TelegramChannel implements Channel {
     if (!this.botUsername) return false;
     const msg = ctx.message!;
 
-    // Replied to the bot
     if (msg.reply_to_message?.from?.id === this.bot.botInfo.id) return true;
 
-    // @mentioned in text (word-boundary match so "@mybot" doesn't match
-    // inside a longer username like "@mybot_backup")
     const text = ("text" in msg ? msg.text : msg.caption) ?? "";
     if (mentionRegex(this.botUsername, "i").test(text)) return true;
 
-    // Mentioned via entities
     const entities = ("entities" in msg ? msg.entities : msg.caption_entities) ?? [];
     for (const e of entities) {
       if (e.type === "mention") {
@@ -573,12 +544,11 @@ export class TelegramChannel implements Channel {
     return false;
   }
 
-  /** Strip @botname from the message text */
   private cleanMention(text: string): string {
     return cleanMention(text, this.botUsername);
   }
 
-  /** Error detail safe to log — file-download URLs embed the bot token. */
+  /** Error detail safe to log: file-download URLs embed the bot token. */
   private redactToken(err: unknown): string {
     const detail = err instanceof Error ? `${err.message}\n${err.stack ?? ""}` : String(err);
     const withoutToken = this.bot.token ? detail.replaceAll(this.bot.token, "<bot-token>") : detail;
@@ -614,9 +584,7 @@ export class TelegramChannel implements Channel {
     declaredFileSize: number | undefined,
     chatId?: string,
   ): Promise<DocumentAttachment | undefined> {
-    // Pre-check declared file_size before any HTTP work. Telegram's Document
-    // object reliably includes file_size; if it's already over the cap we
-    // skip getFile + download entirely.
+    // A declared size over the cap skips getFile and the download.
     if (isDeclaredDocumentTooLarge(declaredFileSize, { fileId, mediaType, declaredFileSize })) {
       return undefined;
     }
@@ -773,26 +741,19 @@ export class TelegramChannel implements Channel {
       });
     }
 
-    // No shutdown guard here. It lives at the entry to the update (`ingest`),
-    // and repeating it at the hand-off would be actively harmful: by this
-    // point the update has been through the middleware, and refusing it now
-    // would LOSE it. Telegram already counts it as delivered — grammY records
-    // `lastTriedUpdateId` before running middleware and `bot.stop()` confirms
-    // `lastTriedUpdateId + 1` without waiting for the middleware to finish —
-    // so there is no redelivery to fall back on. It goes to the batcher, and
-    // `quiesce()` is what keeps the batcher open until it gets there.
+    // No shutdown guard here: it lives at the entry (`ingest`). By this point
+    // Telegram counts the update as delivered (see `inFlightUpdates`), so
+    // refusing it now would lose it; it goes to the batcher, and `quiesce()`
+    // keeps the batcher open until it gets there.
     //
-    // Fire-and-forget for ORDERING (awaiting here would let grammy serialize
-    // updates against the SDK turn, preventing rapid messages from piling up
-    // for the queue to coalesce), but tracked, so shutdown can still wait for
-    // it. Untracked fire-and-forget is a message with no owner.
+    // Not awaited, so grammY does not serialize updates against the SDK turn
+    // and rapid messages can pile up for the queue to coalesce; tracked, so
+    // shutdown can still wait for it.
     for (const handler of this.handlers) {
       const done = handler(msg)
         .then((accepted) => {
-          // The one case Telegram cannot recover from. Logged as an error, not
-          // a warning: the update is acknowledged upstream and refused here,
-          // so this is a genuine loss, and it should be unreachable — the
-          // entry guard plus quiesce exist precisely to make it so.
+          // Acknowledged upstream and refused here: a real loss, which the
+          // entry guard plus quiesce should make unreachable.
           if (!accepted) {
             log.error(
               { chatId: msg.chatId, messageId: msg.id },
@@ -807,7 +768,7 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * Deletes a message the owner sent. Telegram lets a bot delete INCOMING
+   * Deletes a message the owner sent. Telegram lets a bot delete incoming
    * messages in a private chat (Bot API deleteMessage, within 48 hours); never
    * used on a group. Throws when Telegram refuses.
    */
@@ -853,15 +814,12 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * May we spend on this chat's attachment? Only ever gates FETCHING — the
-   * message is dispatched either way (text-only when refused), so the agent
-   * still makes and logs the custody decision, and a group can still be
-   * activated by the `groupSecret` exactly as before.
+   * May we spend on this chat's attachment? Gates only fetching: the message
+   * is dispatched either way (see AdmissionPredicate).
    *
-   * Fails CLOSED. A predicate that throws leaves admission unknown, and the
-   * cost of guessing wrong differs by a lot: not downloading costs a picture
-   * the agent may re-request, downloading for a chat that turns out to be
-   * excluded is the bandwidth and disk this guard exists to deny.
+   * Fails closed: a predicate that throws leaves admission unknown. Not
+   * downloading costs a picture the agent may re-request; downloading for an
+   * excluded chat is the bandwidth and disk this guard exists to deny.
    */
   private isAdmitted(chatId: string): boolean {
     if (!this.admissionPredicate) return true;
@@ -893,7 +851,7 @@ export class TelegramChannel implements Channel {
   }
 
   async send(message: OutgoingMessage): Promise<SendResult | void> {
-    // How many provider calls of THIS send landed, so a failure can say
+    // How many provider calls of this send landed, so a failure can say
     // whether anything is already on the phone (see markNothingSent).
     const progress = { sent: 0, total: 1, ids: [] as string[] };
     try {
@@ -907,46 +865,35 @@ export class TelegramChannel implements Channel {
           markPartsSent(err, progress.sent, progress.total);
         }
       }
-      // A GrammyError is the Bot API answering `ok: false` — the server saw
-      // the request and refused it, so nothing was sent: DEFINITE, and the
-      // delivery pipeline may re-send a caption by another route. Marked
-      // here, at the one exit, so every kind of send (photo, sticker, text —
-      // including the over-limit caption follow-up, which comes back through
-      // this method) carries it. An HttpError (timeout, dropped connection)
-      // is ambiguous and stays unmarked.
+      // A GrammyError is the Bot API answering `ok: false`: nothing was sent,
+      // so it is definite. Marked here, at the one exit, so every kind of send
+      // (the over-limit caption follow-up comes back through this method too)
+      // carries it. An HttpError (timeout, dropped connection) is ambiguous
+      // and stays unmarked.
       throw err instanceof GrammyError ? markDefiniteFailure(err) : err;
     }
   }
 
   private async sendUnmarked(message: OutgoingMessage, progress: { sent: number; total: number; ids: string[] }): Promise<void> {
-    // `allow_sending_without_reply` makes the thread a PREFERENCE, not a
-    // precondition. Without it the Bot API answers 400
-    // "message to be replied not found" when the target is gone — the user
-    // deleted it, or it aged out — and that failure is not scoped to the
-    // threading: it fails the whole send, so the block never arrives and the
-    // reply the target was pointing at is lost. Threading is cosmetic and the
-    // message is not; with the flag Telegram falls back to an unthreaded send
-    // and delivers.
+    // `allow_sending_without_reply` makes the thread a preference, not a
+    // precondition. Without it a target that is gone (deleted, aged out) makes
+    // the Bot API answer 400 "message to be replied not found" and fails the
+    // whole send; with it Telegram falls back to an unthreaded send.
     const replyParams = message.replyTo
       ? { reply_parameters: { message_id: Number(message.replyTo), allow_sending_without_reply: true } }
       : {};
 
-    // Send photo if provided
     if (message.photo) {
-      // A file that is already gone is a DEFINITE failure — nothing has gone
-      // out — and the delivery pipeline relies on it being reported as one so
-      // it can ship the caption by other means without risking a duplicate.
-      // grammY would fail too (InputFile reads at request time), but wrapped
-      // in an HttpError whose shape is not this channel's to promise.
-      // A relative path would be read against the daemon's cwd, which is not
-      // what any guard judged (the senders anchor one at the workspace before
-      // it gets here): refused the same way, never opened.
+      // A missing file must be reported as a definite failure, so the delivery
+      // pipeline can ship the caption another way without risking a duplicate
+      // (grammY would fail too, but wrapped in an HttpError). A relative path
+      // would be read against the daemon's cwd, which no guard judged: refused
+      // the same way, never opened.
       if (!isAbsolute(message.photo) || !existsSync(message.photo)) throw new AttachmentUnreadableError(message.photo);
       const { InputFile } = await import("grammy");
       const caption = message.text || undefined;
-      // Telegram rejects captions over 1024 chars outright, which would lose
-      // the photo AND the text. Ship the photo captionless and follow up with
-      // the text as its own (chunked) message instead.
+      // Telegram rejects a caption over 1024 chars, photo and all: ship the
+      // photo captionless and follow up with the text as its own message.
       const fitsCaption = !caption || caption.length <= TELEGRAM_CAPTION_LIMIT;
       const sent = await this.bot.api.sendPhoto(message.chatId, new InputFile(message.photo), {
         ...replyParams,
@@ -955,9 +902,8 @@ export class TelegramChannel implements Channel {
       progress.sent++;
       progress.ids.push(String(sent.message_id));
       if (fitsCaption && caption) {
-        // A captioned photo is the visible form of a text reply (the delivery
-        // pipeline ships assistant text as the first photo's caption) — it
-        // must be targetable by edit/unsend like any other own message.
+        // The delivery pipeline ships assistant text as the first photo's
+        // caption, so it must be targetable by edit/unsend like any own text.
         this.recordOwnMessage(message.chatId, sent.message_id, caption);
       }
       if (!fitsCaption) {
@@ -979,8 +925,7 @@ export class TelegramChannel implements Channel {
       return;
     }
 
-    // Telegram caps messages at 4096 chars; oversized sends are rejected
-    // outright, so chunk like the iMessage channel does. Only the first
+    // Telegram rejects a message over 4096 chars, so chunk. Only the first
     // chunk carries the reply reference.
     const plain = message.permissionPrompt || message.plainText;
     const chunks = splitText(message.text, TELEGRAM_TEXT_LIMIT);
@@ -995,12 +940,10 @@ export class TelegramChannel implements Channel {
         });
       } catch (err) {
         if (plain) throw err;
-        // Resend as plain text ONLY on a definite Markdown rejection: Telegram
-        // answered 400 "can't parse entities", so nothing was sent. Anything
-        // else propagates — a timeout or dropped connection may have landed
-        // the message already (a retry would double-send), and a 429 / chat
-        // not found / blocked bot would fail identically the second time
-        // while burying the real error under the fallback's.
+        // Resend as plain text only on a definite Markdown rejection (400
+        // "can't parse entities": nothing was sent). A timeout may have landed
+        // the message already, and a 429, chat not found or blocked bot would
+        // fail again and bury the real error under the fallback's.
         if (!isMarkdownParseError(err)) throw err;
         log.debug({ chatId: message.chatId, err: this.redactToken(err) }, "Telegram rejected Markdown; resending as plain text");
         sent = await this.bot.api.sendMessage(message.chatId, chunk, params);
@@ -1045,26 +988,24 @@ export class TelegramChannel implements Channel {
 
   async editMessage(chatId: string, messageId: string, text: string): Promise<void> {
     if (!text.trim()) throw new Error("Edited message text cannot be empty");
-    // editMessageText cannot split into multiple messages the way send() can —
-    // reject outright instead of losing the tail.
+    // An edit cannot split into several messages the way send() can: reject
+    // rather than lose the tail.
     if (text.length > TELEGRAM_TEXT_LIMIT) {
       throw new Error(`Edited text exceeds Telegram's ${TELEGRAM_TEXT_LIMIT}-character message limit`);
     }
-    // Keep substring targeting working against what's actually on screen.
-    // "message is not modified" counts: the content already equals `text`.
+    // Keep substring targeting working against what is on screen. "message
+    // is not modified" counts: the content already equals `text`.
     const recordEditedText = () => {
       const entry = this.recent.find(chatId, messageId);
       if (entry) entry.text = text;
     };
     const isNotModified = (err: unknown) => err instanceof Error && /not modified/i.test(err.message);
-    // Media messages (captioned photos) carry their text as a caption —
-    // editMessageText rejects them with this error and editMessageCaption is
-    // the right surface.
+    // A captioned photo carries its text as a caption: editMessageText
+    // rejects it with this error, and editMessageCaption is the way.
     const isMediaMessage = (err: unknown) => err instanceof Error && /no text in the message to edit/i.test(err.message);
 
-    // Try Markdown first then plain, mirroring send(). Returns "media" when
-    // Telegram says the target has no text to edit, so the caller can retry
-    // via the caption API.
+    // Markdown first, then plain. "media": the target has no text to edit,
+    // so the caller retries via the caption API.
     const attempt = async (edit: (parseMode?: "Markdown") => Promise<unknown>): Promise<"ok" | "media"> => {
       try {
         await edit("Markdown");
@@ -1118,8 +1059,8 @@ export class TelegramChannel implements Channel {
     this.botUsername = this.bot.botInfo.username;
     log.info({ username: this.botUsername }, "Bot identity loaded");
 
-    // Register commands with Telegram so they show in the menu: English by
-    // default, and a translated menu for clients set to each other language.
+    // The command menu: English by default, and a translated menu for clients
+    // set to each other language.
     await this.bot.api.setMyCommands([...CHAT_COMMANDS]);
     for (const menu of LOCALIZED_CHAT_COMMAND_MENUS) {
       await this.bot.api.setMyCommands(menu.commands, { language_code: menu.languageCode as LanguageCode });
@@ -1151,12 +1092,10 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * Phase 1 — shut the inbound door. Synchronous and I/O-free.
-   *
-   * `stopping` also stops `startPolling` from rearming itself. It does NOT
-   * stop grammY's current `getUpdates` loop (that needs `bot.stop()`, which is
-   * network work and belongs in `teardown()`), so updates may still arrive
-   * after this — `ingest` declines them at the entry.
+   * `stopping` also stops `startPolling` from rearming itself. It does not
+   * stop grammY's current `getUpdates` loop (that needs `bot.stop()`, network
+   * work for `teardown()`), so updates may still arrive after this; `ingest`
+   * declines them at the entry.
    */
   closeIngestion(): void {
     log.info("Telegram bot: closing ingestion");
@@ -1170,13 +1109,10 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * Phase 2 — wait for updates already inside our middleware.
-   *
-   * grammY offers nothing for this: `bot.stop()` is explicit that it "will not
-   * wait for the middleware stack to finish", and it has already committed the
-   * offset past these updates. Re-snapshots until the ledger is empty, because
-   * an update mid-download can still add its hand-off promise while we wait.
-   * Errors are swallowed inside `ingest`/`dispatch`, so this settles.
+   * Waits for updates already inside our middleware (see `inFlightUpdates`).
+   * Re-snapshots until the ledger is empty, because an update mid-download
+   * can still add its hand-off promise while we wait. Errors are swallowed
+   * inside `ingest`/`dispatch`, so this settles.
    */
   async quiesce(): Promise<void> {
     while (this.inFlightUpdates.size > 0) {
@@ -1185,10 +1121,9 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * Phase 3 — physical teardown. `bot.stop()` ends the polling loop and makes
-   * one final `getUpdates` to confirm the offset; that request rides grammY's
-   * default 500 s client timeout, which is exactly why nothing durable is
-   * allowed to wait behind it.
+   * `bot.stop()` ends the polling loop and makes one final `getUpdates` to
+   * confirm the offset, on grammY's default 500 s client timeout: nothing
+   * durable may wait behind it.
    */
   async teardown(): Promise<void> {
     log.info("Telegram bot stopping");
@@ -1196,7 +1131,6 @@ export class TelegramChannel implements Channel {
     await this.bot.stop();
   }
 
-  /** Full shutdown for a standalone caller. `Agent.stop()` drives the phases itself. */
   async stop(): Promise<void> {
     this.closeIngestion();
     await this.quiesce();

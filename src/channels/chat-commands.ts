@@ -47,7 +47,7 @@ const TASKS_NAMES = new Set(["task", "tasks"]);
 
 /**
  * Recognize `/task` or `/tasks` (any case, surrounding whitespace allowed),
- * optionally addressed `/tasks@botname` — accepted only when `botUsername`
+ * optionally addressed `/tasks@botname`, accepted only when `botUsername`
  * is given and matches (case-insensitively), as Telegram does for every
  * command. Returns the trimmed arguments, or undefined when it is not one.
  */

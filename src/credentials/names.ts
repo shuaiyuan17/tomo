@@ -19,7 +19,7 @@ export function secretRefFor(name: string): string {
 }
 
 /**
- * The shell expression that yields a stored value, for use INSIDE a command
+ * The shell expression that yields a stored value, for use inside a command
  * substitution in Bash: the value then reaches the command's argv or stdin but
  * never the command text, the transcript, or (unless printed) the output.
  */

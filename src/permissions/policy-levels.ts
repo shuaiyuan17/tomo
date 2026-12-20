@@ -2,7 +2,7 @@ import { GROUP_POLICY_PRESETS, groupPolicyProblems, policySettings, type GroupPo
 
 /**
  * How the web page speaks of a group's policy: three levels, and what a save
- * gives that the owner must say yes to. PURE, like policy-config.ts: the page
+ * gives that the owner must say yes to. Pure, like policy-config.ts: the page
  * asks before it sends, and the daemon asks again before it writes.
  *
  * `work` has no level of its own: its limits are exactly `sandboxed`'s, it only
@@ -20,7 +20,7 @@ export function policyLevel(entry: GroupPolicyEntry): PolicyLevel {
  * The same policy, written as its level and what differs from it. An editor
  * takes a setting back by leaving it out; on an entry like `{ preset:
  * "unsandboxed", shell: "sandboxed", localhost: false, … }` that would fall back
- * to the preset's OPEN value. Here what is left out is always the closed one.
+ * to the preset's open value. Here what is left out is always the closed one.
  * An entry the check refuses is returned as it is: what it means is not settled.
  */
 export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {

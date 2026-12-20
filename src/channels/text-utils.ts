@@ -7,10 +7,8 @@ export const SATELLITE_MARKER = "[via satellite — sender off-grid, text-only, 
 
 /**
  * Apple reports satellite messages with the "iMessageLite" service rather than
- * "iMessage" (observed first via the BlueBubbles backend, removed 2026-08-27;
- * the imsg channel reads the same value out of chat.db). Match defensively on
- * any service containing "lite" so a future variant spelling still gets
- * flagged.
+ * "iMessage" (the imsg channel reads it out of chat.db). Any service containing
+ * "lite" matches, so a variant spelling is still flagged.
  */
 export function isSatelliteService(service: unknown): boolean {
   return typeof service === "string" && service.toLowerCase().includes("lite");
@@ -19,31 +17,22 @@ export function isSatelliteService(service: unknown): boolean {
 /** Longest excerpt (in code points) of the replied-to message quoted in the reply marker. */
 export const REPLY_CONTEXT_EXCERPT_LIMIT = 60;
 
-// Bracket/angle characters are swapped for fullwidth lookalikes inside the
-// quoted excerpt so a crafted original can't forge privileged markers
-// ("[via satellite …]", "<tomo-event …>") in the delivered prompt.
 const MARKER_DELIMITERS_RE = /[[\]<>]/g;
 const FULLWIDTH_DELIMITERS: Record<string, string> = { "[": "［", "]": "］", "<": "＜", ">": "＞" };
 
 /**
  * Neutralise the delimiters that make a marker look like a marker.
  *
- * Any sender-controlled string that ends up *inside* one of our bracketed
- * markers has to go through this: `[`, `]`, `<` and `>` become fullwidth
- * lookalikes, so the text still reads correctly to a human but can no longer
- * close our bracket and open a forged one ("[via satellite …]",
- * "<tomo-event …>"). Newlines and other control characters collapse to a
- * single space for the same reason — a marker is one line by construction,
- * and a second line is exactly what a forged marker needs.
- *
- * Shared by {@link formatReplyContextMarker} (quoted reply excerpts) and the
- * inbound file notice in `fileStore.ts` (sender-supplied MIME types).
+ * Any sender-controlled string that ends up inside one of our bracketed
+ * markers goes through this: `[`, `]`, `<` and `>` become fullwidth
+ * lookalikes, so the text still reads correctly but can no longer close our
+ * bracket and open a forged one ("[via satellite …]", "<tomo-event …>").
+ * Newlines and other control characters collapse to a single space: a marker
+ * is one line, and a second line is what a forged marker needs.
  */
 export function neutralizeMarkerDelimiters(text: string): string {
   return text
-    // C0/C1 control characters — newline included — collapse to one space.
-    // The control class is the entire point here, so the rule is disabled
-    // deliberately: a newline reaching a marker is the forgery being stopped.
+    // C0/C1 control characters, newline included.
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ")
     .replace(MARKER_DELIMITERS_RE, (c) => FULLWIDTH_DELIMITERS[c]);
@@ -51,16 +40,15 @@ export function neutralizeMarkerDelimiters(text: string): string {
 
 /**
  * Marker prepended to inbound threaded replies (long-press → Reply) so the
- * model sees which earlier message the sender is responding to. Same visual
- * family as SATELLITE_MARKER. When the original text is unavailable the
- * marker degrades to a quote-less form — reply context is best-effort and
- * must never block delivery.
+ * model sees which earlier message the sender is responding to. When the
+ * original text is unavailable it degrades to a quote-less form: reply context
+ * is best-effort and never blocks delivery.
  */
 export function formatReplyContextMarker(originalText?: string): string {
   const collapsed = originalText?.replace(/\s+/g, " ").trim();
   if (!collapsed) return "[replying to an earlier message]";
   const sanitized = neutralizeMarkerDelimiters(collapsed);
-  // Truncate by code points, not UTF-16 units — never split a surrogate pair.
+  // Truncate by code points, not UTF-16 units: never split a surrogate pair.
   const points = Array.from(sanitized);
   const excerpt = points.length > REPLY_CONTEXT_EXCERPT_LIMIT
     ? `${points.slice(0, REPLY_CONTEXT_EXCERPT_LIMIT).join("").trimEnd()}…`
@@ -89,12 +77,9 @@ function isHighSurrogate(unit: number): boolean {
 }
 
 /**
- * Grapheme segmenter for the hard-cut fallback, or null on a build without it.
- *
- * Present in every Node this project supports (>= 24; `Intl.Segmenter`
- * landed in 16), so the null branch is only reached on an ICU-less build
- * (`--with-intl=none`). Constructed once — instantiating a segmenter per chunk
- * is the expensive part, segmenting a short probe is not.
+ * Grapheme segmenter for the hard-cut fallback, or null on an ICU-less build
+ * (`--with-intl=none`). Constructed once: instantiating a segmenter per chunk
+ * is the expensive part.
  */
 const graphemeSegmenter: Intl.Segmenter | null =
   typeof Intl !== "undefined" && "Segmenter" in Intl
@@ -102,21 +87,17 @@ const graphemeSegmenter: Intl.Segmenter | null =
     : null;
 
 /**
- * How far past `limit` to segment.
- *
- * Only boundaries at or before `limit` are used, and a boundary's position is
- * fixed by the text BEFORE it, so truncating the probe cannot move one — the
- * slack only has to be enough that the cluster straddling `limit` is present
- * for the boundary that opens it to be enumerated.
+ * How far past `limit` to segment. Only boundaries at or before `limit` are
+ * used, and a boundary's position is fixed by the text before it, so
+ * truncating the probe cannot move one: the slack only has to include the
+ * cluster straddling `limit`, so the boundary that opens it is enumerated.
  */
 const GRAPHEME_PROBE_SLACK = 4;
 
 /**
  * Largest grapheme-cluster boundary at or before `limit`, or 0 if there is
  * none usable (no segmenter, or a single cluster longer than the whole window).
- *
- * Segmenting only the head rather than all of `text` keeps this O(limit) per
- * chunk instead of O(remaining), which matters because the caller loops.
+ * Segmenting only the head keeps this O(limit) per chunk; the caller loops.
  */
 function lastGraphemeBoundary(text: string, limit: number): number {
   if (!graphemeSegmenter) return 0;
@@ -137,40 +118,26 @@ export function splitText(text: string, limit: number): string[] {
       chunks.push(remaining);
       break;
     }
-    // Try to split at a newline or space
+    // Prefer a newline, then a space.
     let splitAt = remaining.lastIndexOf("\n", limit);
     if (splitAt < limit * 0.5) splitAt = remaining.lastIndexOf(" ", limit);
     if (splitAt < limit * 0.5) {
-      // HARD CUT. `limit` is an index into UTF-16 CODE UNITS, so cutting there
-      // blindly lands wherever it lands: between the two halves of an astral
-      // character (emoji, most CJK extensions, mathematical alphanumerics),
-      // leaving a lone high surrogate ending one chunk and a lone low
-      // surrogate opening the next — Telegram rejects a lone surrogate in the
-      // request body with a 400 that is NOT a Markdown-parse error, so
-      // telegram.ts rethrows and the whole reply is lost rather than
-      // degrading, and iMessage renders both halves as U+FFFD. Or between a
-      // base character and its combining mark, which detaches the accent onto
-      // the next bubble.
-      //
-      // So: cut at the last grapheme-cluster boundary that fits. That is
-      // strictly stronger than code-point safety — it keeps `é` (e + U+0301),
-      // flag pairs and ZWJ emoji sequences whole, not just surrogate pairs.
+      // Hard cut. `limit` counts UTF-16 code units, so a blind cut can split an
+      // astral character (emoji, most CJK extensions) into lone surrogates:
+      // Telegram rejects those with a 400 that is not a Markdown-parse error,
+      // losing the whole reply, and iMessage renders both halves as U+FFFD. It
+      // can also detach a combining mark onto the next bubble. So cut at the
+      // last grapheme-cluster boundary that fits, which also keeps `é`
+      // (e + U+0301), flag pairs and ZWJ emoji sequences whole.
       const boundary = lastGraphemeBoundary(remaining, limit);
       splitAt = boundary > 0 ? boundary : limit;
     }
-    // Belt and braces for the two ways the boundary search yields nothing: an
-    // ICU-less build with no segmenter, and a single cluster longer than the
-    // whole window. Both fall back to `limit`, which can still be mid-pair.
-    //
-    // Backing off keeps the pair in the NEXT chunk; at splitAt === 1 there is
-    // nothing to back off to, so take the pair instead. A 2-unit chunk that
-    // overruns a limit of 1 is the lesser evil against emitting the lone
-    // surrogates this function exists to prevent — and no real channel limit
-    // is anywhere near 1 (iMessage 4000, Telegram 4096). Never 0, which would
-    // push an empty chunk and never shorten `remaining`.
-    //
-    // The newline/space branches cannot land mid-pair (their split character
-    // is itself a single BMP unit), so this only ever bites the fallback.
+    // When the boundary search yields nothing (no segmenter, or one cluster
+    // longer than the window), the cut falls back to `limit`, which can still
+    // be mid-pair. Back off to keep the pair in the next chunk; at splitAt === 1
+    // take the pair instead (a 2-unit chunk over a limit of 1 beats a lone
+    // surrogate, and no real limit is near 1). Never 0, which would push an
+    // empty chunk and never shorten `remaining`.
     if (isHighSurrogate(remaining.charCodeAt(splitAt - 1))) {
       splitAt = splitAt > 1 ? splitAt - 1 : splitAt + 1;
     }

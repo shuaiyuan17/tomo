@@ -50,7 +50,7 @@ export const TOO_DEEP_OUTPUT = "[output withheld: nested too deeply for Tomo's c
 /**
  * `value` with every string leaf scrubbed and its shape untouched, or the same
  * reference when nothing changed. The CLI checks a PostToolUse rewrite against
- * the tool's output schema and uses the ORIGINAL output on a mismatch, so a
+ * the tool's output schema and uses the original output on a mismatch, so a
  * reshaped rewrite would fail open.
  */
 export function scrubDeep<T>(value: T, depth = 0): T {
@@ -85,7 +85,7 @@ export function scrubDeep<T>(value: T, depth = 0): T {
  */
 interface Readiness { retry: (() => Promise<boolean>) | null; nextAt: number; backoffMs: number; inFlight?: Promise<boolean> }
 const MIN_BACKOFF_MS = 5_000;
-/** NOT ready until the first load has succeeded: a restart's load runs in the
+/** Not ready until the first load has succeeded: a restart's load runs in the
  *  background, and output arriving before it returns must not pass unmasked.
  *  `retry: null` = the first load is still running; nothing to retry yet. */
 const initialReadiness = (): Readiness => ({ retry: null, nextAt: 0, backoffMs: MIN_BACKOFF_MS });
@@ -197,7 +197,7 @@ function withholdField(parent: Record<string | number, unknown>, key: string | n
 /**
  * The last resort when the output cannot be walked at all: a fixed replacement
  * that does not touch the original. The CLI checks a rewrite against the tool's
- * output schema and keeps the ORIGINAL on a mismatch; this shape is the one
+ * output schema and keeps the original on a mismatch; this shape is the one
  * Bash's schema accepts (stdout, stderr and interrupted are required), and an
  * in-process MCP tool accepts any shape. A built-in tool with another schema
  * would still fall back to its original output (pinned in the e2e tests).

@@ -22,12 +22,9 @@ interface DedupeOptions {
 }
 
 /**
- * Persistent inbound GUID cache for replayed chat.db message rows. Built for
- * the BlueBubbles backend (removed 2026-08-27), whose message poller scanned a
- * seven-day lookback window; the imsg channel keeps it as a second layer behind
- * its rowid cursor. Persistence is the point: process-local state is
- * insufficient because the source can re-emit an old row after either side
- * restarts.
+ * Persistent inbound GUID cache for replayed chat.db message rows, a second
+ * layer behind the imsg channel's rowid cursor. It is persisted because the
+ * source can re-emit an old row after either side restarts.
  */
 export class MessageGuidDedupeStore {
   private entries = new Map<string, number>();
@@ -56,17 +53,17 @@ export class MessageGuidDedupeStore {
   }
 
   /**
-   * Read-only membership check (no side effects beyond TTL pruning). Split out
-   * from `checkAndRecord` so an at-least-once consumer can CHECK before
-   * dispatch and only `record()` AFTER a successful hand-off — recording up
-   * front then crashing mid-dispatch would drop the message on replay.
+   * Membership check with no side effect beyond TTL pruning. An at-least-once
+   * consumer checks before dispatch and calls `record()` only after a
+   * successful hand-off: recording first and then crashing mid-dispatch would
+   * drop the message on replay.
    */
   has(guid: string, now = Date.now()): boolean {
     this.prune(now);
     return this.entries.has(guid);
   }
 
-  /** Record a GUID as seen. Idempotent. */
+  /** Idempotent. */
   record(guid: string, now = Date.now()): void {
     if (this.entries.has(guid)) return;
     this.entries.set(guid, now);

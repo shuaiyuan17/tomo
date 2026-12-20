@@ -13,8 +13,8 @@ import { buildFilePath, type FileSaveMeta } from "./fileStore.js";
  * How much an inbound file may take on disk, and how a large one gets there
  * without passing through memory.
  *
- * Two limits that used to be one number: what the model API takes inline
- * ({@link MAX_DOCUMENT_BYTES}, the image cap) and what may be KEPT. A stored
+ * Two separate limits: what the model API takes inline
+ * ({@link MAX_DOCUMENT_BYTES}, the image cap) and what may be kept. A stored
  * file is only ever named by its path, so the second is bounded by the disk,
  * not by the API.
  *

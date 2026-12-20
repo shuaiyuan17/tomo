@@ -9,15 +9,14 @@ import { formatTomoEvent } from "../tomo-event.js";
 import { VoiceNotWantedError, type SendVoiceOptions } from "../channels/types.js";
 
 /**
- * VOICE IN, VOICE OUT. When the message a turn answers was spoken (a voice
- * note: `IncomingMessage.voice`), the reply goes out as a spoken audio
- * message, made on this Mac with `say` and `afconvert` (no service, nothing
- * leaves the Mac).
+ * When the message a turn answers was spoken (a voice note:
+ * `IncomingMessage.voice`), the reply goes out as a spoken audio message,
+ * made on this Mac with `say` and `afconvert` (no service, nothing leaves the
+ * Mac).
  *
- * VOICE INSTEAD OF TEXT, BLOCK BY BLOCK. In a private chat on iMessage or
- * Telegram (`voice.replyTextToo` off, the default; `VoiceReplier.aloneIn`)
- * each reply block is decided as it ships (TurnRunner): one the voice can
- * say whole (`speaksWhole`: no link, code, table or attachment, within the
+ * In a private chat on iMessage or Telegram (`voice.replyTextToo` off, the
+ * default; `VoiceReplier.aloneIn`) each reply block is decided as it ships
+ * (TurnRunner): one the voice can say whole (`speaksWhole`: no link, code, table or attachment, within the
  * spoken cap) goes out as a voice message in place of its text; one it
  * cannot, or whose voice was not made in {@link VOICE_BLOCK_SYNTH_TIMEOUT_MS}
  * or not sent, goes out as text. Nothing is held: each block keeps the
@@ -26,7 +25,7 @@ import { VoiceNotWantedError, type SendVoiceOptions } from "../channels/types.js
  * `voice.replyTextToo` on) the reply goes out as text first and then, once
  * the turn is over, also as voice.
  *
- * WHAT IS READ ALOUD (`speakableText`): the reply's prose only.
+ * What is read aloud (`speakableText`) is the reply's prose only:
  * - `MEDIA:` / `STICKER:` tags are dropped; so are fenced code blocks and
  *   tables (nobody wants a diff read out), and bare URLs.
  * - Markdown is reduced to its words: `[label](url)` reads as "label", inline
@@ -36,19 +35,19 @@ import { VoiceNotWantedError, type SendVoiceOptions } from "../channels/types.js
  *   end before the limit when there is one. The full text is in the chat.
  * - Nothing left to say (a reply that was only code or links): no voice.
  *
- * WHICH VOICE: the system voice for `voice.language` (Tingting for zh-CN,
+ * The voice is the system voice for `voice.language` (Tingting for zh-CN,
  * Samantha for en-US, ...; `pickSayVoice`), except that a reply written in
  * the other script than the setting expects is read by a voice for it: a
  * mostly-Chinese reply with an English setting gets a zh-CN voice, a reply
  * with no Chinese at all under a Chinese setting an en-US one.
  *
- * WHERE: a private chat speaks when `voice.reply` is on (default), a group
+ * A private chat speaks when `voice.reply` is on (default), a group
  * only when `voice.replyInGroups` is (default off; `voiceReplyAllowed`).
  *
- * WHAT THE MODEL IS TOLD: a turn answering a voice message that will be
- * spoken carries {@link voiceReplyNote} (prompt only): talk, keep it short,
- * no markdown, and send what cannot be read aloud (links, code, tables, long
- * lists) with send_message, which is never spoken, saying so in the reply.
+ * A turn answering a voice message that will be spoken carries
+ * {@link voiceReplyNote} (prompt only): talk, keep it short, no markdown, and
+ * send what cannot be read aloud (links, code, tables, long lists) with
+ * send_message, which is never spoken, saying so in the reply.
  * The per-block fallback to text stays for a reply that has such things anyway.
  *
  * Silent turns (NO_REPLY), error replies and cut-off replies never speak:

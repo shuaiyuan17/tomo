@@ -5,35 +5,23 @@ import { log } from "../logger.js";
 /**
  * The one place inbound attachment bytes reach the disk.
  *
- * Every inbound path — images (imageStore.ts), documents (documentStore.ts)
- * and any-MIME files (fileStore.ts) — builds a *deterministic* destination
- * name out of a second-resolution timestamp, the session key and a short
- * discriminator. Deterministic means collidable: two attachments in one
- * message land in the same second, in the same chat, and can easily produce
- * the same discriminator (an 8-character prefix of a guid, or nothing at all
- * when the channel supplies no guid).
+ * Every inbound store (images, documents, any-MIME files) builds a
+ * deterministic destination name from a second-resolution timestamp, the
+ * session key and a short discriminator. Deterministic means collidable: two
+ * attachments of one message land in the same second, in the same chat, and
+ * can share a discriminator (an 8-character guid prefix, or nothing when the
+ * channel supplies no guid). A plain `writeFile` would destroy the first file
+ * and return its path twice, so the marker would name one file twice.
  *
- * A plain `writeFile` resolves that collision by destroying the first file,
- * and then returns its path — so the marker line handed to the agent reads
- * "[Sent 2 images, saved to: P, P]" while exactly one file exists. The bytes
- * the sender believes were delivered are gone, and nothing anywhere says so.
+ * `wx` puts the create-or-fail decision in the kernel: an `existsSync` check
+ * then a write leaves a window, and two attachments of the same message are
+ * downloaded concurrently.
  *
- * `wx` moves the create-or-fail decision into the kernel, which is what makes
- * this correct rather than merely likely: a `existsSync` check followed by a
- * write is two syscalls with a window between them, and two attachments of the
- * same message are downloaded concurrently.
- *
- * This started life inside fileStore.ts (2026-08-27) and is hoisted here
- * unchanged in behaviour so the two older siblings get the same guarantee.
+ * The name-building helpers below are shared by all three stores. The image
+ * store's names are reverse-parsed by isImageFiledFor (web media view), so a
+ * change to these formats changes that parser's contract too.
  */
 
-/*
- * Name-building helpers shared by all three inbound stores. The image store's
- * names are reverse-parsed by isImageFiledFor (web media view), so any change
- * to these formats is a change to that parser's contract too.
- */
-
-/** Zero-padded date/time parts in local timezone. */
 function pad(n: number, width = 2): string {
   return String(n).padStart(width, "0");
 }
@@ -63,7 +51,6 @@ export function sanitize(part: string | undefined, fallback: string): string {
 /** First 8 dash-free characters of an upstream guid, or "unknown". */
 export function shortGuid(guid: string | undefined): string {
   if (!guid) return "unknown";
-  // Strip dashes for compactness; first 8 chars is enough to disambiguate within a second.
   const compact = guid.replace(/-/g, "");
   return compact.slice(0, 8) || "unknown";
 }
@@ -79,8 +66,8 @@ export function splitExt(filename: string): [string, string] {
 }
 
 /**
- * Create `dir` and hand `take` one candidate path after another — `filename`,
- * then `stem-1.ext`, `stem-2.ext`, … up to {@link MAX_COLLISION_ATTEMPTS} —
+ * Create `dir` and hand `take` one candidate path after another (`filename`,
+ * then `stem-1.ext`, `stem-2.ext`, … up to {@link MAX_COLLISION_ATTEMPTS})
  * until one is free. `take` must create the path and fail with EEXIST when it
  * is taken (`wx`, `link`), so an existing file is never overwritten.
  *
@@ -97,9 +84,8 @@ export async function claimFreeName<T>(dir: string, filename: string, take: (pat
       return await take(candidate);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      // Ordinary, not exceptional: phones name things IMG_0001 and a message
-      // carries several at once. Debug, because the caller logs the path it
-      // actually got at info and that is the line worth reading.
+      // Ordinary (phones name things IMG_0001). Debug: the caller logs the path
+      // it got at info.
       log.debug({ candidate }, "Inbound attachment name already taken; trying the next one");
     }
   }
@@ -112,8 +98,8 @@ export async function claimFreeName<T>(dir: string, filename: string, take: (pat
  * (see {@link claimFreeName}).
  *
  * @returns the absolute path actually written, or `null` if every candidate
- *          name was taken. Other filesystem errors propagate — the callers
- *          each have a `catch` that logs and degrades to "not saved".
+ *          name was taken. Other filesystem errors propagate; the callers
+ *          each log and degrade to "not saved".
  */
 export async function writeWithoutOverwrite(
   dir: string,

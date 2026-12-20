@@ -10,7 +10,7 @@ import type { Channel, SendResult } from "./types.js";
  * Splitting is left to the channel's own `send()`, which chunks at its
  * provider limit (iMessage 4000, Telegram 4096) and never truncates.
  *
- * Returns `null` when the text was empty after normalisation and NOTHING was
+ * Returns `null` when the text was empty after normalisation and nothing was
  * sent, otherwise the channel's own SendResult. Callers that hand out a
  * one-shot `replyTo` must distinguish the two: a send that never happened
  * cannot have consumed the reply target.

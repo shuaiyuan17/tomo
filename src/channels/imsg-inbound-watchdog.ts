@@ -23,9 +23,9 @@ export interface ImsgInboundWatchdogDeps {
  * Notices an inbound stream that went quiet while messages kept arriving.
  *
  * The watch stream can stop delivering with nothing to show for it: the child
- * stays up, no error comes, `tomo status` says started (2026-12-10: a command
- * handler that never settled held the watch FIFO, and the owner's messages sat
- * in chat.db for minutes). So every interval this reads chat.db itself: a
+ * stays up, no error comes, `tomo status` says started (a command handler that
+ * never settles holds the watch FIFO, for one). So every interval this reads
+ * chat.db itself: a
  * received row that was already there one whole interval ago and is still
  * past the committed cursor has not been handled, and is not going to be by
  * waiting. The subscription is then rebuilt from the cursor, which replays
@@ -44,9 +44,9 @@ export interface ImsgInboundWatchdogDeps {
  * hangs its handler would only hang again). A newer row gets its own rebuild.
  * At most one rebuild per interval, so a fault that persists never spins.
  *
- * Why chat.db and not a heartbeat: imsg's watch stream has none, and silence
- * is the normal state of a quiet chat. Only chat.db can tell "nothing came"
- * from "something came and we did not see it".
+ * chat.db, not a heartbeat: imsg's watch stream has none, and silence is the
+ * normal state of a quiet chat. Only chat.db can tell "nothing came" from
+ * "something came and was not seen".
  */
 export class ImsgInboundWatchdog {
   private timer: ReturnType<typeof setInterval> | null = null;

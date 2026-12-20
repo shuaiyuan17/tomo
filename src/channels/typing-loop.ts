@@ -6,8 +6,8 @@
  * runs. The state machine is the same everywhere:
  *
  * - tick once immediately, then every `intervalMs`;
- * - never let two ticks overlap — a tick that is still in flight when the
- *   next interval fires makes that interval a no-op, so a slow provider call
+ * - never let two ticks overlap: a tick still in flight when the next
+ *   interval fires makes that interval a no-op, so a slow provider call
  *   cannot pile up requests or race the error counter;
  * - give up after `maxErrors` consecutive failed ticks (checked at the next
  *   interval, so the last failure is not retried);
@@ -21,7 +21,6 @@
 export interface TypingLoopOptions {
   /** One indicator refresh. A rejection counts as a failed tick. */
   tick: () => Promise<unknown>;
-  /** Delay between ticks. */
   intervalMs: number;
   /** Hard cap on how long the loop runs without being stopped. */
   ttlMs: number;
@@ -29,7 +28,7 @@ export interface TypingLoopOptions {
   maxErrors: number;
   /**
    * Runs once, after the loop has stopped and any in-flight tick settled.
-   * Errors are swallowed — stopping the indicator is best-effort.
+   * Errors are swallowed: stopping the indicator is best-effort.
    */
   onStop?: () => Promise<unknown> | void;
   /** Called (before stopping) when the loop gives up after `maxErrors`. */

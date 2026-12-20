@@ -106,7 +106,7 @@ export interface PendingRequest {
   expiresAt: number;
 }
 
-/** A request that timed out. A message SENT inside it may still be delivered. */
+/** A request that timed out. A message sent inside it may still be delivered. */
 export interface ClosedWindow extends PendingRequest {
   startsAt: number;
 }

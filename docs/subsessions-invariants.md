@@ -144,16 +144,16 @@ Rules that cross several invariants, or that only the code showed before. Same s
 - A message note is named `id:kind:<highest input seq answered>:sha256(words)`. Names are read from the outer envelope only, never from a body that quotes a tag. A note from a retried turn says it may repeat what was read: the session that tells the owner is the dedup point.
 - A failed note write is withdrawn from memory and counts as a failed send. Only a later send of the SAME text clears a failed one; the next turn is shown the lost text. A turn that carried no input keeps nothing.
 - The message wake is merged per session, runs only while such a note is unread, is not held at the quota pause, and retries with backoff (`MESSAGE_WAKE_RETRY_BASE_MS` to `MESSAGE_WAKE_RETRY_CAP_MS`) with no attempt limit. The backoff is in memory; at start `SubsessionWakes.wakeUnread` wakes every session with an unread note.
-- `task_ask` writes its note and its wait in one transaction; a refused wait leaves no note. A relay to a task holding `askViaMain` is the answer, quoting the question, and takes back an unread copy. Any other end of the wait retracts it: withdrawn if unread, else followed by a "no longer waits" note. A question an old record holds from the retired `ownerMessages: "direct"` (sent straight to the owner, so with no note) is answered the same way, through the main session; the record's old `direct` flag and `replyMap` are ignored on read.
+- `task_ask` writes its note and its wait in one transaction; a refused wait leaves no note. A relay to a task holding `askViaMain` is the answer, quoting the question, and takes back an unread copy. Any other end of the wait retracts it: withdrawn if unread, else followed by a "no longer waits" note. A question an old record holds from the retired `ownerMessages: "direct"` (sent straight to the owner, with no note) is answered the same way, through the main session; the record's `direct` flag and `replyMap` are ignored on read.
 - A reply in a turn whose owner messages ALL came from the web panel stays in the panel, unless it carries a `MEDIA:` line (the panel shows text only). Mixed with a phone message or a relay of the owner's words, it goes via main. A panel answer repeated by a retried turn is not shown twice (`sent.answers`), while the same words answering a newer message are.
 - An owner-message turn that said nothing sends its suppressed text as the answer; with no text at all it keeps the message for the next turn. A finished task gives up after two failed turns and hands the messages to the owning session (`subsession-unanswered`), keeping them for the owner's next message.
 
 **Owner addressing** (`/s`; the owner's own DM only)
 
 - Commands are exact (`stop`, `start`, `done`, `model <alias>`) and cost no model call; anything else is a message. A task that is unknown, ended or unreadable sends the message to the owner session with a note. Telegram lets `/s` past its slash-command filter (`looksLikeTaskAddress`).
-- A reply or reaction to a message in the owner's chat never reaches a task: a task's words reach the owner only through the main session, so there is no task message to reply to. (Tasks' messages sent straight to the chat by the retired `ownerMessages: "direct"` no longer route either; a reply to one goes to the owner session like any other.)
+- A reply or reaction to a message in the owner's chat never reaches a task: a task's words reach the owner only through the main session, so there is no task message to reply to. A reply to a message the retired `ownerMessages: "direct"` sent goes to the owner session like any other.
 - A message to a task is exempt from the inbox replay window: it waits in the task's own queue. Only one whose channel is gone is recorded as not processed, with a pinned note to the owner's session, and its inbox row is closed once that note is on disk. One the task already has is closed quietly.
-- A model-written `[s3 · ` line is a fabricated marker. Nothing in the harness writes that prefix any more (the retired `ownerMessages: "direct"` did).
+- A model-written `[s3 · ` line is a fabricated marker: nothing in the harness writes that prefix.
 
 **Following along**
 
@@ -186,7 +186,7 @@ Another vendor's unmodified agent CLI runs the turns, over ACP; none of the hook
 
 - A first turn cut short gets the start event AND the resume warning. A task that restarted Tomo itself waits for the owner; the mark is withdrawn if the restart was not launched.
 - `restored` (a record an earlier version's import read from `.bak`) is cleared by a live `task_finish` or a cancel and is never set on an ended record. The owner is told once, counted only when the notice went out. Only `/s trust` drops the marks; it is refused while the registry is unreadable, and unlinks the registry's unknown task entries while their ids stay reserved.
-- A table found missing while the registry holds task sessions is marked lost the same way. No `.bak` is read any more: a table that is missing from the database is judged by the registry alone.
+- A table found missing while the registry holds task sessions is marked lost the same way. No `.bak` is read: a table missing from the database is judged by the registry alone.
 - An unreadable registry holds tasks (`registryHeld`, looked at again every `REGISTRY_RECHECK_MS`, the owner told once): a fresh process's last good state is empty, so a turn would start a new conversation without its history. A key with a live session may run. An open task with no SDK session fails only if a turn of it ever completed; otherwise it starts over.
 
 ## The model test
@@ -201,7 +201,7 @@ Another vendor's unmodified agent CLI runs the turns, over ACP; none of the hook
 
 The model keeps its own small picture of the world (`World`): which inputs it sent and which turn carried them, which turns ended well, which answers were lost, how long a process was up. It does not re-implement the service. Where a fault makes the service fall back on purpose (a pause that could not be written lets the task go on; a result that could not be written makes the turn count as cut short), the model relaxes the matching check for the tasks that write could have touched.
 
-It is deterministic. The seed is fixed in the file, and fake timers drive the clock. A failure prints the seed, the path and the shrunk list of events. The counterexamples behind the four bugs below are kept in the file (`REGRESSIONS`) and run first every time, whatever the seed.
+It is deterministic. The seed is fixed in the file, and fake timers drive the clock. A failure prints the seed, the path and the shrunk list of events. The counterexamples of past failures are kept in the file (`REGRESSIONS`) and run first every time, whatever the seed.
 
 ```
 npx vitest run tests/subsessions-model.test.ts                 # 100 runs, a few seconds
@@ -214,51 +214,9 @@ FC_OPS='[[{"k":"spawn"},…],{"maxRunning":1}]' FC_TRACE=1 \
 
 When a run fails, first decide which side is wrong. The model's own bookkeeping (`World`) encodes this document; if the service is right and the model is not, fix the model and say so here.
 
-### What it found
-
-- **A report delivered twice after a restart.** The report's note was on disk and its wake sent, but the write that marks `reportDelivered` failed and was swallowed. Nothing retried it, so the next start saw an undelivered report and, the note having been read by then, queued a second one. Now the mark alone is retried (D2).
-  The same report could also be noted twice with no restart: a `task_finish` that landed while the mark was still owed took the earlier report for one never delivered. The service now remembers that mark as owed (`markOwed`) for as long as it runs.
-- **A failed start escaping the scheduler.** `schedule()` runs in the `finally` of a driver. A start whose write failed threw from there as an unhandled rejection, and the queued task waited for some later event. Now it is caught and the scheduler looks again after `REGISTRY_RECHECK_MS` (S5, S7).
-- **A slot given away mid-turn.** `task_ask` moved the task to `waiting` while its turn was still running, and the scheduler gave the slot to the next queued task at once. The same turn could then call `task_finish` and `task_reopen` and be `active` again: two tasks active with `maxRunning: 1`. Now a waiting task whose driver is still running keeps its slot until that turn ends (S1).
-- **A restart ending a wait for the owner.** A turn called `task_ask` and then failed, or the owner stopped it. The task stayed `waiting(owner)`, but what that turn carried was not marked as held, so the next restart took it for a turn cut short and ran the task again without the owner's answer. Now whatever is pending when a turn ends in `waiting(owner)` is held, whether the turn completed or not (I9). A turn whose result could not be written at all is still treated as cut short.
-
-### Mutation check
-
-Each line is a change made to `service.ts` (as it was then: one file, since split into the service and its collaborators), `store.ts` or `state-machine.ts` by hand, to see whether the model test (100 runs, the fixed seed) notices. The unit tests were not run for this: it measures the model test alone.
-
-| Invariant | The change | Model test |
-|---|---|---|
-| L2 | an owner message reopens a cancelled task | caught |
-| L3 | a question stays on the record after its wait ended | caught |
-| L4 | the main session's own note wakes a task waiting on a question | caught |
-| S1 | a waiting task whose turn still runs gives its slot away (bug 3 below, put back) | caught (fixed example) |
-| S2 | the scheduler no longer starts a queued task that holds the owner's words | **not caught** |
-| S3 | a second driver may start while one runs | caught |
-| S5 | an active task's "continue" is not owed after its turn | caught |
-| S5 | a failed result write is never retried | caught |
-| S7 | a start that cannot be written escapes `schedule()` (bug 2, put back) | caught (fixed example) |
-| I1 | a completed turn drops every pending input, not only what it carried | caught |
-| I2 | an owner message whose start failed is reported as not delivered | **not caught** |
-| I4 | inputs that may have been seen go out again with no redelivery note | caught |
-| I5 | a replayed owner message id is taken again | caught |
-| I8 | `task_ask` waits although input the turn does not carry is pending | caught |
-| I9 | a pause holds nothing, so recovery requeues a paused task | caught |
-| I9 | a turn that asked and then failed holds nothing (bug 4, put back) | caught (fixed example) |
-| G1 | failed turns never pause the task | caught |
-| G4 | downtime is banked as active time at start | caught |
-| G5 | a quota go-ahead is ignored | caught |
-| D1 | a report is marked delivered although its note could not be written | caught |
-| D2 | the delivered mark is not retried when its write fails (bug 1, put back) | caught (fixed example) |
-| D4 | a question whose wait ended is not taken back from the main session | caught |
-| D5 | a turn whose answer was not delivered still consumes its input | caught |
-| D7 | a failed task's owner input is never handed back before the record is forgotten | **not caught** |
-| D8 | cancel leaves the task's cron jobs | caught |
-| R2 | restart recovery leaves an active task active | caught |
-
-23 of 26 caught. The three it misses are all covered by unit tests, and each needs a rare combination the random runs do not reach in 100 tries: S2 and I2 need a table write to fail on exactly the start that follows an owner message to a queued task (and S2's damage is then undone by the scheduler's ordinary loop once a slot frees), and D7 needs a task to fail while holding the owner's unanswered words and then 31 days of downtime. One more change was tried and dropped as not observable: leaving `pausedBy` on the record after the pause ended changes nothing a reader sees, because `parseRecord` drops it on every read as well.
-
 ## What is not covered, and what would be worth doing
 
+- **The model test does not reach S2, I2 or D7** in 100 runs: each needs a table write to fail on exactly the start after an owner message to a queued task (S2, I2), or a task to fail holding the owner's unanswered words followed by 31 days of downtime (D7). Unit tests cover all three.
 - **A crash inside recovery, a table recovered from `.bak`, an unreadable registry, a full input queue** (R1, R3–R6, I6, L5) are unit-tested only. They could be added to the model as more faults: a store that dies after N writes during boot, a registry fake that can be unreadable, a table file truncated between processes. Each needs the model to know what "untrusted" allows, which is most of the work.
 - **One owning scope only.** Every task in the model belongs to the owner's DM. A group-owned task's words going to the wrong session would not be noticed (unit-tested: via-main "a group-owned task's words go to that group's session").
 - **The fakes are not the real collaborators.** The pending-notes queue, the cron store and the turn runner are faked to their contract. A property test over the real `PendingNotesQueue` together with this service (a note is read at most once, a pinned note is never dropped) would cover the seam the report path depends on.

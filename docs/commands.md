@@ -36,12 +36,14 @@ tomo lcm               # Context tools (stats / blocks / compact / search / prun
 tomo backup            # Back up all Tomo data (create / list / restore <date>)
 tomo db check          # integrity_check of ~/.tomo/data/tomo.db, schema version, row counts
 tomo db dump [table]   # Print a table's rows (--json); no table lists them
-tomo db export <store> # Move a store back to its pre-SQLite file for a rollback (pending-notes; Tomo stopped)
+tomo db export <store> # Write a store back to its pre-SQLite file for a rollback (pending-notes, inbox, cron; Tomo stopped)
 tomo db repair         # Copy a damaged tomo.db aside and start a fresh one (Tomo stopped)
 tomo runtime install opencode  # Download the optional OpenCode runtime (pinned versions, about 360 MB) into ~/.tomo/data/opencode/runtime, only when you run this; does nothing when it is already there (--force: install again). The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.
 tomo runtime status    # Say whether it is installed, and which version
 tomo runtime remove opencode   # Delete the installed packages
 tomo update            # Update Tomo to the latest version and restart
+tomo autostart check   # Compare the installed macOS LaunchAgent with what this version would install
+tomo autostart reinstall  # Rewrite the LaunchAgent and reload it (restarts Tomo)
 tomo uninstall         # Stop Tomo and remove the login item (keeps your data)
 ```
 

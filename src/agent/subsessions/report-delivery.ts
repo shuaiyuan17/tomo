@@ -25,11 +25,7 @@ export interface ReportDeliveryHost {
   safeGet(id: string): SubsessionRecord | undefined;
 }
 
-/**
- * What the session does with a report, in the report's own note: it holds
- * for whichever turn reads the note (the report's wake, a turn the owner is
- * in, a group's turn for a group's task), and is said once per report.
- */
+/** What to do with a report, in its own note, so it holds for whichever turn reads it; said once per report. */
 function reportCheck(id: string): string {
   return `Before you pass it on, check it: compare the report and what the task produced with what was asked (task_status ${id} shows its brief and the full report). If it falls short, send it back with task_message ${id} saying what is missing, and tell the owner only once it is done. Otherwise tell the owner (for a group's task, that group) the result in a few lines, in your own words: in your reply if you are answering them now, else with send_message. Decide what, if anything, belongs in memory.`;
 }
@@ -38,12 +34,9 @@ export class ReportDelivery {
   private readonly reportTimers = new Map<string, NodeJS.Timeout>();
   private readonly reportAttempts = new Map<string, number>();
   /**
-   * Reports whose note is on disk and whose wake is sent, but whose
-   * `reportDelivered` mark could not be written yet (task id → report seq).
-   * A task_finish that lands before the mark is written treats that report as
-   * delivered: kept beside the new one only while its note is unread, never
-   * noted again. Kept past the last retry, for as long as this process runs:
-   * giving up on the mark does not make the note unwritten.
+   * Reports noted and woken whose `reportDelivered` mark is not yet written
+   * (task id → seq): a task_finish meanwhile treats them as delivered. Kept for
+   * the process's life, past the last retry.
    */
   readonly markOwed = new Map<string, number | undefined>();
 
@@ -63,13 +56,9 @@ export class ReportDelivery {
   }
 
   /**
-   * The report goes to the owning session as a pinned pending note (never
-   * dropped by the note cap), then a silent turn there to tell the owner. A
-   * note already queued for the same report (left by an older Tomo, or by a
-   * mark that could not be written) is not added twice: only the wake and the
-   * mark follow. The wake is in memory; the note makes it durable, since every
-   * start wakes the owning session again for a delivered report whose note is
-   * still unread (see reconcile).
+   * The report goes to the owning session as a pinned note, then a silent
+   * wake. A note already queued for it is not added twice. The wake is in
+   * memory; every start rewakes for a delivered report whose note is unread.
    */
   deliverReport(record: SubsessionRecord): void {
     // An earlier report kept unread whose own note was never written gets
@@ -120,12 +109,9 @@ export class ReportDelivery {
   }
 
   /**
-   * The report's note is on disk and its wake is sent: record that. A write
-   * that fails is tried again on its own (never the whole delivery: the note
-   * may be read by then, and a second one would tell the owner twice), up to
-   * REPORT_RETRY_MAX times; past that, the next start delivers it again.
-   * Only the report that was delivered is marked (`seq`): a task_finish that
-   * landed meanwhile is a new report, not delivered yet.
+   * Record the report delivered (`seq` only: a newer task_finish is not). A
+   * failed write retries on its own, never the delivery (a second note would
+   * tell twice), up to REPORT_RETRY_MAX; past that, the next start redelivers.
    */
   private markReportDelivered(id: string, seq: number | undefined): void {
     try {
@@ -197,13 +183,7 @@ export class ReportDelivery {
     return this.deps.hasPendingNote(parentKey, (n) => n.includes(marker));
   }
 
-  /**
-   * The report note is for the message wake: one merged wake per session,
-   * retried with its backoff until a turn reads the note (SubsessionWakes).
-   * What to do with the report is in the note itself (reportCheck), so it
-   * holds whichever turn reads it. Without a message wake (tests), a plain
-   * turn on the session.
-   */
+  /** The report note's wake: the merged message wake with its backoff (SubsessionWakes); without one (tests), a plain turn. */
   wakeForReport(record: SubsessionRecord): void {
     const wake = this.deps.messageWake;
     this.outward(() => wake

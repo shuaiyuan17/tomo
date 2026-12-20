@@ -5,32 +5,33 @@ import type { UsageSource } from "../usage/ledger.js";
 import type { InboundItem } from "./inbound-batcher.js";
 
 /**
- * GROUP TURNS WAITING FOR THE OWNER'S SESSION (#1005).
+ * Group turns waiting for the owner's session.
  *
  * A turn a group is steering on the owner's `dm:` session runs only on the
  * shared prompt (src/agent/AGENTS.md, "Two variants"). While background work
- * keeps that session from being reloaded, the turn used to be dropped and the
- * group got a canned "busy" line. Now it waits here, nothing is said in the
- * group, and it runs once the session can be reloaded. Nothing here decides
- * that a turn MAY run: a turn taken off this list goes through the same
+ * keeps that session from being reloaded, the turn waits here, nothing is said
+ * in the group, and it runs once the session can be reloaded. Nothing here
+ * decides that a turn may run: a turn taken off this list goes through the same
  * dispatch, with the same checks, and comes back if it is refused again.
  *
- * ORDER. One list per session key, ordered by `since`, each turn's place in
+ * Order: one list per session key, ordered by `since`, each turn's place in
  * line. A turn another one is waiting ahead of joins the list instead of
  * running (the caller asks `mustWait`); so does a new one that the session's
  * queue reaches before a list put back behind it, and no group message steers
  * past that list (`holdsSteers`). A group's turns never overtake one another.
  * The owner's own turns never wait here.
  *
- * ONCE, AND ACROSS A RESTART. An inbound message keeps its durable-inbox row
+ * Once, and across a restart: an inbound message keeps its durable-inbox row
  * `received` while it waits, marked with its place in line, so the next start
- * puts it back there (and its row is `started` the moment the model has it). A background turn (a delegate, a
- * restart notice) has no such row: it is written to `deferred_turns` as soon as
- * it is queued for the owner's session (`reserve`), and the row goes when the model has the prompt. A scheduled job is the scheduler's:
+ * puts it back there (and its row is `started` the moment the model has it). A
+ * background turn (a delegate, a restart notice) has no such row: it is
+ * written to `deferred_turns` as soon as it is queued for the owner's session
+ * (`reserve`), and the row goes when the model has the prompt. A scheduled job
+ * is the scheduler's:
  * its claim on the run is given back while it waits here, so after a crash or
  * a restart it is simply due, and it is claimed again for each attempt.
  *
- * TOO LONG. After WAITING_NOTICE_MS the owner is told once that something is
+ * After WAITING_NOTICE_MS the owner is told once that something is
  * waiting; past `maxWaitMs` the turn is given up and the owner is told that.
  * The group is told nothing either way.
  */

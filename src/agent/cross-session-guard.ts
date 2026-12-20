@@ -1,16 +1,15 @@
 /**
  * Claude Code's cross-session messaging, kept to the session's own subagents.
  *
- * WHAT IT IS. The CLI binds an inbox socket for every session (`claude -p`
- * included) and gives the model `ListAgents` and `SendMessage`: other local
- * Claude sessions can be listed and messaged, and a message to an idle
- * session starts a turn there. By default a session that bypasses permission
- * prompts takes a message from another that does too, and every Tomo session
- * runs with `bypassPermissions`. Tomo never uses any of it, and none of its
- * own fences (who a turn is for, what a group may read) would see such a
- * message.
+ * The CLI binds an inbox socket for every session (`claude -p` included) and
+ * gives the model `ListAgents` and `SendMessage`: other local Claude sessions
+ * can be listed and messaged, and a message to an idle session starts a turn
+ * there. By default a session that bypasses permission prompts takes a message
+ * from another that does too, and every Tomo session runs with
+ * `bypassPermissions`. Tomo never uses any of it, and none of its own fences
+ * (who a turn is for, what a group may read) would see such a message.
  *
- * WHAT IS TURNED OFF, on every session (sdk-options.ts):
+ * Turned off on every session (sdk-options.ts):
  * - inbound: `crossSessionInbound: "refuse"` in the inline settings, so the
  *   CLI drops every message from another session ({@link CROSS_SESSION_SETTINGS});
  * - listing: `ListAgents` is a disallowed tool ({@link CROSS_SESSION_DISALLOWED_TOOLS});
@@ -19,18 +18,18 @@
  *   gate lets `to` be only the id of one of this session's resumable
  *   subagents, or `main` from a subagent (its parent). Nothing else.
  *
- * WHY IDS ONLY, NO NAMES. A name is the model's own words: `Agent({ name })`
- * takes any text, another session's name or a `name [ref]` included, and when
- * the CLI finds no subagent of its own by a name it looks for a session of
- * that name. An id is the CLI's own, and the interrupted-agents notice names
- * agents by id. So a name is refused, with a reason that asks for the id.
+ * Ids only, never names: `Agent({ name })` takes any text, another session's
+ * name included, and when the CLI finds no subagent of its own by a name it
+ * looks for a session of that name. An id is the CLI's own, and the
+ * interrupted-agents notice names agents by id. A name is refused with a
+ * reason that asks for the id.
  *
- * WHICH IDS. For this process: an id the `SubagentStart` hook reported, and
+ * Which ids. For this process: an id the `SubagentStart` hook reported, and
  * the id in the result of an `Agent` call. Explore and Plan agents are left
  * out: the CLI cannot resume them, and a send to an id it cannot place would
  * go looking elsewhere. From an earlier process (a restart):
  * {@link subagentTranscriptExists}, an id whose transcript is in the folder of
- * the session's CURRENT SDK conversation (nothing from before a `/new` or a
+ * the session's current SDK conversation (nothing from before a `/new` or a
  * rewind). Anything else is refused: a resume Tomo cannot place is lost, never
  * sent somewhere else.
  */

@@ -5,10 +5,10 @@
  *  (config.lcm.nudgeAtPct) to a full lcm compact. */
 export const COMPACT_NUDGE_PCT = 80;
 
-/** Prune-first only when the dry run shows enough reclaimable volume (this
- *  fraction of the window) to plausibly drop usage below the reset threshold;
- *  otherwise skip straight to the daily rollup rung. chars/4 is fine here
- *  because tool output is mostly ASCII (JSON, logs, file contents). */
+/** Prune first only when the dry run shows this fraction of the window
+ *  reclaimable, enough to plausibly drop usage below the reset threshold;
+ *  otherwise go straight to the daily rollup. chars/4 is fine here: tool
+ *  output is mostly ASCII (JSON, logs, file contents). */
 export const PRUNE_NUDGE_MIN_FRAC = 0.10;
 
 export type ContextNudgeLatch = "prune" | "daily" | "compact";

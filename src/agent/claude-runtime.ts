@@ -1,24 +1,21 @@
 /**
  * The Claude runtime: how a `RuntimeSession` (runtime/session.ts) is opened on
- * the Claude Agent SDK. The only implementation of `AgentRuntime` today.
+ * the Claude Agent SDK.
  *
- * What is Claude-specific in building a live session lives here, moved out of
- * `LiveSessionManager.createLiveSession` unchanged: the repair of the SDK's
- * own JSONL before a resume (`prepareResume`), the SDK options
- * (`sdkOptions`), and the `LiveSession` that wraps the SDK's `query()`.
- * Everything about WHEN a session is built, kept or thrown away stays in the
- * manager.
+ * What is Claude-specific in building a live session lives here: the repair of
+ * the SDK's own JSONL before a resume (`prepareResume`), the SDK options
+ * (`sdkOptions`), and the `LiveSession` that wraps the SDK's `query()`. When a
+ * session is built, kept or thrown away is the manager's.
  *
- * TWO STEPS, BECAUSE THE MANAGER AWAITS BETWEEN THEM. The repair runs before
+ * Two steps, because the manager awaits between them: the repair runs before
  * the manager's awaits (external MCP setup can take real time on OAuth), and
  * the session is built after them, synchronously, so the manager's re-checks
  * (shutdown, a rewind's hold, the key's generation) follow with no yield.
  *
- * LATE-BOUND CALLBACKS STAY THE MANAGER'S. Several callbacks in the request
- * read the session this call is about to return (`undeliveredReply`,
- * `onCompacted`, `onInit`, `onMcpStatus`). They close over the manager's own
- * variable, which it assigns from `open()`'s return value; nothing here
- * calls any of them, and the SDK can only call them from a later event.
+ * Several callbacks in the request read the session this call returns
+ * (`undeliveredReply`, `onCompacted`, `onInit`, `onMcpStatus`). They close over
+ * the manager's own variable, assigned from `open()`'s return value; nothing
+ * here calls them, and the SDK can only call them from a later event.
  */
 
 import type { McpSdkServerConfigWithInstance, McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
@@ -42,11 +39,9 @@ export interface ClaudeResumeRequest {
 }
 
 /**
- * Everything `ClaudeRuntime.open` is handed. CLAUDE-SHAPED ON PURPOSE: these
- * are the arguments of `sdkOptions` and `LiveSession` as the manager supplied
- * them inline before; a runtime-neutral request is a later step. Optional
- * members are optional the way the manager's own deps are: an absent one is
- * left out of the SDK options, not passed as undefined.
+ * Everything `ClaudeRuntime.open` is handed: the arguments of `sdkOptions` and
+ * `LiveSession`, Claude-shaped on purpose. An absent optional member is left
+ * out of the SDK options, not passed as undefined.
  */
 export interface ClaudeOpenRequest {
   key: string;

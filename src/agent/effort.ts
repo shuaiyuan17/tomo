@@ -16,8 +16,8 @@ export interface EffectiveEffort {
 }
 
 /**
- * The effort a session starts with — the one rule shared by `sdkOptions`
- * (what is sent) and the web Model page (what is shown), so they cannot drift.
+ * The effort a session starts with: the one rule shared by `sdkOptions` (what
+ * is sent) and the web Model page (what is shown), so they cannot drift.
  *
  * Claude models without effort support, or without a level (e.g. `max`), are
  * left to the CLI: it silently downgrades the level or sends none.

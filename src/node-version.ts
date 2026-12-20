@@ -1,7 +1,7 @@
 /**
  * Which Node.js versions Tomo runs on (package.json `engines`), checked before
  * anything else loads. npm only warns about `engines`, and on an older Node
- * the first sign used to be a crash loading `node:sqlite`.
+ * the first sign would be a crash loading `node:sqlite`.
  *
  * No imports, and nothing newer than the syntax every Node since 16 parses:
  * this module runs first, on whatever Node the person has.

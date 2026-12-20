@@ -1,6 +1,6 @@
 /**
  * The one message about MCP servers having become a per-group setting that is
- * off by default (#1028): a group that could use the owner's servers until
+ * off by default: a group that could use the owner's servers until
  * the update can no longer, and the owner is told which, and how to open one.
  *
  * Told once for an install. The marker file is written when the message has

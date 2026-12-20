@@ -5,9 +5,9 @@
  * not accept) is reported as down with a reason and a fix, torn down, and
  * left out until the next start: fixing it takes the person, and a restart.
  *
- * Anything else (a network error, a timeout, a bug) still fails the start as
- * it always did, so the LaunchAgent restarts a clean process; so does a start
- * where no channel comes up. There is no retry inside the process.
+ * Anything else (a network error, a timeout, a bug) fails the start, so the
+ * LaunchAgent restarts a clean process; so does a start where no channel comes
+ * up. There is no retry inside the process.
  */
 import type { Channel } from "../channels/types.js";
 import { log } from "../logger.js";
@@ -44,8 +44,8 @@ export async function startChannels(channels: readonly Channel[], opts: StartCha
   };
 
   for (const ch of channels) report(ch.name, { state: "starting" });
-  // An unexpected failure fails the start at once, as before: no waiting on a
-  // slow channel for a process that is about to exit anyway.
+  // An unexpected failure fails the start at once: no waiting on a slow
+  // channel for a process that is about to exit anyway.
   let failFast!: (err: unknown) => void;
   const fatal = new Promise<never>((_, reject) => { failFast = reject; });
   fatal.catch(() => {});

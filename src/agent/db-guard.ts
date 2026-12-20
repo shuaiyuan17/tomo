@@ -14,7 +14,7 @@ import { writesTodoStore } from "./todo-store-guard.js";
  * `~/.tomo/data/tomo.db` and its `-wal`/`-shm`/`-journal` files, on every
  * session: file tools and Bash writers (redirections, `cp`/`mv`/`rm`/...,
  * `sed -i`) aimed at them are denied, and so is `sqlite3` opening the database
- * without `-readonly` — `sqlite3 tomo.db 'delete from …'` is the habit this
+ * without `-readonly`: `sqlite3 tomo.db 'delete from …'` is the habit this
  * exists to stop. Deleting the -wal of a live database loses committed data.
  *
  * Groups and summoned turns never reach the file anyway: their Bash runs in

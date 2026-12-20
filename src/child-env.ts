@@ -5,12 +5,12 @@
  * `runtimes.opencode.enabled`, at daemon start) changes the daemon's own
  * environment in two ways:
  *
- * - WHILE THE IMPORT RUNS, the four `XDG_*_HOME` variables and `TMPDIR` point
+ * - While the import runs, the four `XDG_*_HOME` variables and `TMPDIR` point
  *   into Tomo's OpenCode folder (the loader puts them back when it is done).
  *   Parts of the daemon are already running by then (the continuity runner,
  *   the version check, recovered sub-sessions), and a child one of them
  *   starts in that window must not take those folders for its own.
- * - FOR AS LONG AS THE DAEMON LIVES, `OPENCODE_TEST_HOME` is Tomo's folder:
+ * - For as long as the daemon lives, `OPENCODE_TEST_HOME` is Tomo's folder:
  *   OpenCode reads it every time it asks for its home, so it cannot be put
  *   back. Only OpenCode reads it, but a child that inherited it and ran an
  *   `opencode` command would take Tomo's folder for its home.
@@ -20,11 +20,9 @@
  * child gets each of those variables as the daemon itself was started with
  * it, set or not.
  *
- * UNTIL THE LOADER IS ABOUT TO RUN (`opencodeLoadStarts`), NOTHING IS
- * CHANGED, which is every daemon with the switch off: `inheritedEnv()` is
- * `undefined`, so a child that was given no `env` is still given none and
- * inherits as it always did, and `childEnv()` is the plain copy the callers
- * that build an environment made before.
+ * Until the loader is about to run (`opencodeLoadStarts`), which is never with
+ * the switch off, nothing changes: `inheritedEnv()` is `undefined`, so a child
+ * given no `env` still inherits, and `childEnv()` is a plain copy.
  */
 
 /** The same name as `OPENCODE_HOME_ENV` (runtime/opencode/load.ts), which is not imported outside its folder. */
@@ -62,7 +60,7 @@ export function withoutDaemonOwnedEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
   return env;
 }
 
-/** A copy of `env` for a child: without what only the daemon's own process may hold. For a caller that builds an environment anyway. */
+/** A copy of `env` for a child, without what only the daemon's own process may hold. */
 export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return withoutDaemonOwnedEnv({ ...env });
 }

@@ -1,30 +1,22 @@
 /**
  * Ordered transcript bookkeeping for per-block delivery.
  *
- * THE PROBLEM THIS EXISTS TO SOLVE. Under per-block delivery a turn's blocks
- * are handed to a channel one at a time, and each one's transcript entry can
- * only be written once its send has settled — writing on intent made the
- * transcript claim deliveries that never happened. But "when it settles" is
- * not "in the order it was sent". A block whose send blows the delivery budget
- * is abandoned and the turn moves on; its promise keeps running and may settle
- * long after later blocks have already been recorded. Appending at settle time
- * therefore produced `B, A`, or `B, [delivery failed] A`, or — when the wedged
- * send never settled at all — no entry for A whatsoever.
+ * A block's transcript entry is written only once its send has settled
+ * (writing on intent would claim deliveries that never happened). But blocks
+ * do not settle in send order: a send that blows the delivery budget is
+ * abandoned and the turn moves on while its promise keeps running. Appending at
+ * settle time would record `B, A`, or nothing for an A that never settles.
  *
- * THE FIX: RESERVE THE SLOT AT DISPATCH, FILL IT AT SETTLE. A block takes its
- * place in the transcript the moment its send is ATTEMPTED, which is the one
- * instant that is guaranteed to be in model order (LiveSession serializes
- * delivery — it does not pull the next SDK event until the current block's
- * `onBlock` has returned or been abandoned). Entries are appended only as a
- * contiguous prefix of filled slots, so a slot that is still open holds back
- * the ones behind it rather than letting them overtake it.
+ * So a block reserves its slot when its send is attempted, the one instant
+ * guaranteed to be in model order (LiveSession does not pull the next SDK
+ * event until the current block's `onBlock` has returned or been abandoned),
+ * and fills it at settle. Entries are appended only as a contiguous prefix of
+ * filled slots, so an open slot holds back the ones behind it.
  *
  * A slot is filled exactly once, by whichever of `settle` / `abandonOldest` /
- * `flushAll` reaches it first. That is what makes a late-settling abandoned
- * send a no-op for the transcript: its slot was already closed out with the
- * failure marker, in order, at the moment it was given up on. The send itself
- * may well still complete — there is no cancellation to hand a channel — but
- * it can no longer rewrite history.
+ * `flushAll` reaches it first, so a late-settling abandoned send is a no-op for
+ * the transcript: its slot was already closed out, in order, when it was given
+ * up on. The send itself may still complete (a channel cannot be cancelled).
  */
 
 /**
@@ -35,34 +27,28 @@
 export const DELIVERY_FAILED_MARKER = "[delivery failed] ";
 
 /**
- * Prefix for a block whose send was still in flight when it was given up on —
- * abandoned for blowing its delivery budget (a timeout), or still open when
- * the turn died or shut down. Nothing came back either way: it may well be on
- * the owner's phone. Recording it as "failed" would assert a non-delivery
- * nobody observed; the honest entry is that the status is unknown.
+ * Prefix for a block whose send was still in flight when it was given up on
+ * (abandoned for blowing its delivery budget, or still open when the turn died
+ * or shut down). It may well have reached the owner; "failed" would assert a
+ * non-delivery nobody observed.
  */
 export const DELIVERY_UNKNOWN_MARKER = "[delivery status unknown] ";
 
 /**
- * Transcript entry — and `runWithRetry` resolution — for a turn SHUTDOWN
- * REFUSED: the prompt never reached the model at all.
+ * Transcript entry, and `runWithRetry` resolution, for a turn shutdown
+ * refused: the prompt never reached the model.
  *
- * Resolved, not rejected. Rejecting routes the turn through TurnRunner's
- * thrown-error path, which for a user turn queues a pending error note AND
- * sends `[error] …` to the chat — over channels `Agent.stop()` is about to
- * shut down, once per message that lands during the exit. A refusal is not a
- * malfunction and must not page the owner like one.
+ * Resolved, not rejected: rejecting routes the turn through TurnRunner's
+ * thrown-error path, which queues an error note and sends `[error] …` to the
+ * chat, over channels `Agent.stop()` is about to shut down, once per message
+ * that lands during the exit.
  *
- * Not a bare `NO_REPLY` either. That is the manager's existing conversion for
- * a turn that DID run and died mid-flight, and it reads back as "Tomo chose to
- * stay silent". A message that was never processed is a different fact, and
- * the owner re-reads this conversation after the restart: the transcript has
- * to say his message was dropped, not that it was answered with silence.
+ * Not a bare `NO_REPLY` either: that is the manager's conversion for a turn
+ * that did run and died mid-flight, and reads back as "Tomo chose to stay
+ * silent". The transcript has to say the message was dropped.
  *
- * Lives here, with the other transcript markers, rather than in
- * live-session-manager: turn-runner needs the value, the manager needs the
- * value, and the manager already depends on turn-runner for its request type.
- * This module imports nothing, so it cannot close that loop.
+ * Here rather than in live-session-manager so turn-runner and the manager can
+ * both import it without a cycle: this module imports nothing.
  */
 export const SHUTDOWN_NOT_PROCESSED = "[not processed — shutting down]";
 
@@ -70,13 +56,12 @@ export const SHUTDOWN_NOT_PROCESSED = "[not processed — shutting down]";
 export interface BlockTranscriptSlot {
   /**
    * Record this block's outcome. Ignored if the slot was already closed out
-   * (abandoned, or force-flushed when the turn died) — first writer wins.
+   * (abandoned, or force-flushed when the turn died): first writer wins.
    */
   settle(entry: string): void;
   /**
-   * Still waiting for its outcome? False once settled, abandoned (the block
-   * blew its delivery budget) or force-flushed (the turn died or shut down) —
-   * after which nothing may be sent for this block any more.
+   * Still waiting for its outcome? False once settled, abandoned or
+   * force-flushed, after which nothing may be sent for this block.
    */
   isOpen(): boolean;
   /**
@@ -89,23 +74,22 @@ export interface BlockTranscriptSlot {
 
 export interface OrderedBlockTranscript {
   /**
-   * Take this block's place in the transcript. Called BEFORE the send, so the
-   * order of entries is the order of dispatch and not the order of settlement.
+   * Take this block's place in the transcript. Called before the send, so
+   * entries are in dispatch order.
    */
   reserve(block: string): BlockTranscriptSlot;
   /**
-   * Give up on the oldest still-open slot, recording it with the failure
-   * marker. Called when LiveSession abandons a block whose delivery blew its
-   * budget; because delivery is serialized there is at most one open slot at
-   * that instant, and it is this block's.
+   * Give up on the oldest still-open slot, recording it with
+   * {@link DELIVERY_UNKNOWN_MARKER}. Called when LiveSession abandons a block
+   * whose delivery blew its budget; delivery is serialized, so that slot is
+   * this block's.
    */
   abandonOldest(): void;
   /**
-   * Close out every still-open slot as abandoned and append everything held.
-   * For the two paths on which the turn's own post-turn recording never runs —
-   * the turn died, or shutdown converted its rejection into a bare NO_REPLY.
-   * Either way the blocks reached the owner (or may have), and an unrecorded
-   * delivery is invisible to recall.
+   * Close out every still-open slot as abandoned and append everything held,
+   * for the paths on which the turn's own recording never runs (the turn died,
+   * or shutdown turned its rejection into a bare NO_REPLY): the blocks may have
+   * reached the owner, and an unrecorded delivery is invisible to recall.
    */
   flushAll(): void;
 }
@@ -113,9 +97,8 @@ export interface OrderedBlockTranscript {
 export interface OrderedBlockTranscriptOptions {
   /**
    * Hold every entry back until `flushAll()`. For `transcript: "always"` turns,
-   * which record the turn's joined response once, after it succeeds — the
-   * per-block entries are then only wanted on the path where that never
-   * happens because the turn threw.
+   * which record the joined response once on success; the per-block entries
+   * are wanted only when the turn threw.
    */
   defer?: boolean;
 }
@@ -127,7 +110,7 @@ export function createOrderedBlockTranscript(
   interface Slot {
     /** The block's text, kept so an abandoned slot can still be marked. */
     block: string;
-    /** null while the slot is still open. */
+    /** null while open. */
     entry: string | null;
     /** Superseded: skipped when the prefix is appended. */
     dropped: boolean;

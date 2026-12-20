@@ -7,18 +7,18 @@
  * fallback_3p claude-fable-5-1). A native-1M model has the same context with
  * or without the tag, so the tag is dropped everywhere tomo names a model.
  *
- * Older configs, sub-session records and cron entries may still hold a tagged
- * id (`claude-opus-5-5[1m]`). resolveModelName still accepts it and returns
- * the untagged id (see normalizeModelId); modelLabel labels it the same.
- * Nothing rewrites the config file. Any other direct model id (an older
- * `claude-sonnet-5[1m]`, `claude-opus-4-8`, …) is still accepted as is.
+ * Older configs, sub-session records and cron entries may hold a tagged id
+ * (`claude-opus-5-5[1m]`). resolveModelName accepts it and returns the
+ * untagged id (see normalizeModelId); modelLabel labels it the same. Nothing
+ * rewrites the config file. Any other direct model id (an older
+ * `claude-sonnet-5[1m]`, `claude-opus-4-8`, …) is accepted as is.
  */
 export const DEFAULT_MODEL = "claude-opus-5-5";
 
 export const MODEL_ALIASES: Record<string, string> = {
   "opus": DEFAULT_MODEL,
-  // The -1m aliases stay so `/model opus-1m` and stored aliases keep working;
-  // every model here is 1M already.
+  // The -1m aliases keep `/model opus-1m` and stored aliases working; every
+  // model here is 1M already.
   "opus-1m": DEFAULT_MODEL,
   "sonnet": "claude-sonnet-5-5",
   "sonnet-1m": "claude-sonnet-5-5",
@@ -40,7 +40,7 @@ const MODEL_LABELS: Record<string, string> = {
   "claude-sonnet-5-5": "Sonnet 5.5 (fast)",
   "claude-haiku-5-5": "Haiku 5.5 (cheapest)",
   "claude-fable-5-2": "Fable 5.2 (most capable, priciest)",
-  // Older ids: no longer offered, still labelled when a config uses them.
+  // Older ids: not offered, but labelled when a config uses them.
   "claude-fable-5-1": "Fable 5.1 (older)",
   "claude-sonnet-5": "Sonnet 5",
   "claude-sonnet-5[1m]": "Sonnet 5 1M",
@@ -97,8 +97,7 @@ export function isDirectModelName(model: string): boolean {
 /**
  * `acceptProviderModel` is asked about a name that is no Claude alias or id,
  * and says whether it is a `provider/model` id to take (returned as typed,
- * trimmed). By default none is: a caller that does not pass one answers for
- * Claude models only, as before the second runtime. A caller passes
+ * trimmed). By default none is: Claude models only. A caller passes
  * `isListedProviderModel` (src/runtime/model-ref.ts) bound to the config, and
  * to the session where only some sessions may use one.
  */

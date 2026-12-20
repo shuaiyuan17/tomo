@@ -29,8 +29,8 @@ import {
 } from "./text-utils.js";
 
 /**
- * One independently deliverable piece of a block — the caption text, one
- * `MEDIA:<path>`, one `STICKER:<id>` — and whether it is KNOWN to have shipped.
+ * One independently deliverable piece of a block (the caption text, one
+ * `MEDIA:<path>`, one `STICKER:<id>`) and whether it is known to have shipped.
  * `delivered: false` covers both a definite failure and an ambiguous one: the
  * transcript marker means "not known to have reached the owner", never "known
  * not to have".
@@ -47,8 +47,8 @@ export interface DeliverySegment {
  * A block that partly shipped: at least one piece failed, and the rest were
  * still given their chance. Carries the per-piece outcome, in model order, so
  * the transcript can record exactly what the owner is known to have received
- * (`failedDeliveryEntry`) instead of marking the whole block failed — which
- * would have recall later deny him text that was on his phone.
+ * (`failedDeliveryEntry`) instead of marking the whole block failed, which
+ * would have recall later deny text that was on the owner's phone.
  */
 export class PartialDeliveryError extends Error {
   /** Full diagnostic of `failure` (stderr, RPC data, …), for logs only. */
@@ -57,7 +57,7 @@ export class PartialDeliveryError extends Error {
     /** The first failure, verbatim. */
     readonly failure: unknown,
     readonly segments: readonly DeliverySegment[],
-    /** Some piece was ALSO withheld by policy (not merely failed). */
+    /** Some piece was also withheld by policy (not merely failed). */
     readonly withheld = false,
   ) {
     const failed = segments.filter((s) => !s.delivered).length;
@@ -70,7 +70,7 @@ export class PartialDeliveryError extends Error {
 }
 
 /**
- * What a block's send reports when it RESOLVED but did not ship every piece —
+ * What a block's send reports when it resolved but did not ship every piece:
  * an attachment withheld by policy (one a barred turn may not read).
  * Not an error: nothing failed, the harness refused on purpose, and the rest
  * of the block went out. But the transcript must not record the withheld piece
@@ -81,7 +81,7 @@ export interface DeliveryReceipt {
 }
 
 /** The transcript entry for a block whose send resolved: the block verbatim,
- *  or — when the send withheld pieces — each piece with the not-delivered
+ *  or, when the send withheld pieces, each piece with the not-delivered
  *  marker on the ones that did not ship. */
 export function deliveredEntry(block: string, receipt: DeliveryReceipt | void): string {
   if (!receipt) return block;
@@ -90,11 +90,11 @@ export function deliveredEntry(block: string, receipt: DeliveryReceipt | void): 
 
 /**
  * Per-piece outcomes of a send, recorded against the model's own block.
- * The outcomes describe the WIRE copy, which can differ from the block in its
+ * The outcomes describe the wire copy, which can differ from the block in its
  * caption text only: the outlet guard's advisory (inbound-markers.ts), or the
  * error a failed turn's cut-off reply carries (TurnRunner). The transcript
  * records the model's own words, so each piece's outcome is mapped back onto
- * the ORIGINAL block's pieces — same tags, same order. Should they ever not
+ * the original block's pieces: same tags, same order. Should they ever not
  * line up, the whole block is marked rather than guessing which piece is which.
  */
 function piecesEntry(block: string, wire: readonly DeliverySegment[]): string {
@@ -118,7 +118,7 @@ function piecesEntry(block: string, wire: readonly DeliverySegment[]): string {
 /**
  * The transcript entry for a block whose `deliver()` rejected. A partial
  * failure marks only the pieces that are not known to have shipped; anything
- * else marks the whole block, as before.
+ * else marks the whole block.
  */
 export function failedDeliveryEntry(block: string, err: unknown): string {
   if (!(err instanceof PartialDeliveryError)) return `${DELIVERY_FAILED_MARKER}${block}`;
@@ -126,7 +126,7 @@ export function failedDeliveryEntry(block: string, err: unknown): string {
 }
 
 /**
- * Local-file error codes: the send failed while READING the attachment,
+ * Local-file error codes: the send failed while reading the attachment,
  * before any request went out. Defence in depth behind the channels' own
  * pre-checks, for a wrapper (grammY's HttpError keeps the underlying error on
  * `error`, Node on `cause`) around an fs error the channel did not intercept.
@@ -134,17 +134,17 @@ export function failedDeliveryEntry(block: string, err: unknown): string {
 const PREFLIGHT_FS_CODES = new Set(["ENOENT", "EACCES", "EPERM", "EISDIR", "ENOTDIR", "ELOOP", "ENAMETOOLONG"]);
 
 /**
- * Can this failure PROVE nothing reached the owner?
+ * Can this failure prove nothing reached the owner?
  *
- * The distinction decides whether the caption may be re-sent by another
- * route. Both channels already refuse to retry an AMBIGUOUS failure (a
- * timeout, a dead child, a dropped connection) because the message may have
- * landed — see the `ImsgRpcResponseError` discrimination in imessage-imsg.ts
- * and the Markdown fallback in telegram.ts. A caption fallback is a retry of
- * the caption, so it honours the same rule: only a failure the channel can
- * vouch for (`markDefiniteFailure` — the file could not be read, or the
- * provider answered and refused) frees the caption. Anything else, and a
- * second copy is the likelier outcome of "helping".
+ * The answer decides whether the caption may be re-sent by another route.
+ * Both channels refuse to retry an ambiguous failure (a timeout, a dead child,
+ * a dropped connection) because the message may have landed: see the
+ * `ImsgRpcResponseError` discrimination in imessage-imsg.ts and the Markdown
+ * fallback in telegram.ts. A caption fallback is a retry of the caption, so
+ * the same rule holds: only a failure the channel can vouch for
+ * (`markDefiniteFailure`: the file could not be read, or the provider answered
+ * and refused) frees the caption. Anything else would likely send a second
+ * copy.
  */
 export function provablyUndelivered(err: unknown): boolean {
   let current: unknown = err;
@@ -168,12 +168,12 @@ function mediaPathOf(match: RegExpMatchArray): string {
 }
 
 /**
- * The block's independently deliverable pieces, IN THE ORDER THEY APPEAR and
+ * The block's independently deliverable pieces, in the order they appear and
  * with each tag's original text, so a failure entry reads like the block the
  * model wrote (a quoted path stays quoted, a sticker before a picture stays
  * before it). The caption sits where the first non-tag text does. The send
- * order is a separate matter — pictures, then the caption if it has no
- * picture to ride, then stickers — and unchanged. A piece's `text` is the tag
+ * order is separate: pictures, then the caption if it has no picture to ride,
+ * then stickers. A piece's `text` is the tag
  * as written; a media `path` is anchored ({@link mediaPathOf}). A sticker id
  * is kept as written: on Telegram it is a file_id, not a path.
  */
@@ -187,7 +187,7 @@ function planSegments(block: string, caption: string): {
   const placed: Placed[] = [];
   const media: Array<{ path: string; segment: DeliverySegment }> = [];
   const stickers: Array<{ id: string; segment: DeliverySegment }> = [];
-  // Media first, then stickers over the text with the media spans blanked —
+  // Media first, then stickers over the text with the media spans blanked:
   // the same precedence extractAttachments applies, so the two agree on
   // which tags exist.
   let blanked = block;
@@ -214,7 +214,7 @@ function planSegments(block: string, caption: string): {
 }
 
 /**
- * Text and pictures as ONE grouped message: the text runs and the usable
+ * Text and pictures as one grouped message: the text runs and the usable
  * `MEDIA:` pictures of `text`, in its order. Null when grouping has nothing to
  * add (no text, or no picture that can go) or there are more parts than a
  * group takes. Text runs are cleaned as a caption is (sticker tags and
@@ -296,18 +296,18 @@ export interface DeliverOptions {
   /** Thread the reply to this provider message id, if the channel supports it. */
   replyTo?: string;
   /**
-   * Is `memory/private/` closed to the turn being delivered? A GETTER, and for
-   * the same reason the PreToolUse guard's is (private-memory-guard.ts): a dm:
+   * Is `memory/private/` closed to the turn being delivered? A getter, for the
+   * same reason the PreToolUse guard's is (private-memory-guard.ts): a dm:
    * session's entitlement changes turn to turn while a group is summoned into
    * it, and a sender outlives the moment it was opened.
    *
    * When it answers true, a `MEDIA:` path (or an iMessage `STICKER:` path)
    * the turn may not read (under private/, or, for a sandboxed group, outside
-   * its read policy: `attachmentBarred`) is DROPPED before the send. THE
-   * ATTACHMENT IS THE READ: the channel opens the file and puts its contents
-   * in the chat, so a turn that the hook stopped from
-   * `Read`ing `memory/private/x` could still write `MEDIA:"memory/private/x"`
-   * and have the harness carry it into the group. The tool guard and this one
+   * its read policy: `attachmentBarred`) is dropped before the send. The
+   * attachment is the read: the channel opens the file and puts its contents
+   * in the chat, so a turn that the hook stopped from `Read`ing
+   * `memory/private/x` could still write `MEDIA:"memory/private/x"` and have
+   * the harness carry it into the group. The tool guard and this one
    * ask {@link isPrivateAttachmentPath} the same question, symlinks resolved.
    *
    * Left undefined (tests, callers with no audience notion) nothing is dropped.
@@ -321,7 +321,7 @@ export interface DeliverOptions {
   attachmentBarred?: (path: string) => boolean;
   /**
    * Called for each `MEDIA:` path (and path `STICKER:`) once its send has
-   * RESOLVED — the reader has it. The web view files it from here, so a
+   * resolved: the reader has it. The web view files it from here, so a
    * picture the owner's conversation sent on iMessage also shows on the web
    * (Channel.mirrorMedia). Must not throw; a throw is logged and ignored.
    */
@@ -336,7 +336,7 @@ export interface DeliverOptions {
  * cannot be expressed by independent per-block calls.
  */
 export interface BlockSender {
-  /** Ship one completed block. Resolves when it has reached the channel —
+  /** Ship one completed block. Resolves when it has reached the channel,
    *  with a receipt when some piece was withheld rather than sent (see
    *  {@link DeliveryReceipt}). */
   deliver(block: string): Promise<DeliveryReceipt | void>;
@@ -355,26 +355,26 @@ export function isAgentErrorResponse(response: string): boolean {
  * Outbound delivery, one completed content block at a time.
  *
  * Delivery is non-streaming but not end-of-turn: there are no token deltas to
- * split on (that was the rejected "几十条消息" design), and there is no waiting
- * for the turn either (#292's regression — a reply written before a
- * twenty-minute tool call sat in a buffer until the tool returned). A block
- * ships the moment the SDK closes it. Newlines inside a block are formatting
+ * split on (that floods the chat with dozens of messages), and no waiting for
+ * the turn either (a reply written before a twenty-minute tool call would sit
+ * in a buffer until the tool returned). A block ships the moment the SDK
+ * closes it. Newlines inside a block are formatting
  * and stay inside one message.
  *
  * Nothing in this file inspects the model's words to decide whether they are
- * "really" a reply; block TYPE decided that already (live-session.ts
+ * "really" a reply; the block's type decided that already (live-session.ts
  * renderBlock).
  */
 export class DeliveryPipeline {
   constructor(private deps: DeliveryPipelineDeps) {}
 
   /**
-   * Deliver a WHOLE response string as one block.
+   * Deliver a whole response string as one block.
    *
-   * The model's own turns do not come through here any more — their blocks
-   * ship individually via `createBlockSender`. What is left are responses that
-   * never had blocks to begin with: the fabricated fallbacks in
-   * LiveSessionManager and agent-error text.
+   * The model's own turns do not come through here: their blocks ship
+   * individually via `createBlockSender`. This is for responses that never had
+   * blocks: the fabricated fallbacks in LiveSessionManager and agent-error
+   * text.
    *
    * Order matters: silence and agent errors are classified on the response as
    * the model produced it, then trailing bare-NO_REPLY suppression runs, then
@@ -396,11 +396,11 @@ export class DeliveryPipeline {
       return;
     }
 
-    // A response whose trailing line(s) are bare NO_REPLY ships NOTHING — no
-    // text, no media, no stickers (owner decision 2026-07-08). The agent
-    // narrates housekeeping turns and ends with NO_REPLY, and that narration
-    // is not for the channel. Only TRAILING lines are inspected, so prose that
-    // merely mentions NO_REPLY mid-line still delivers (#222).
+    // A response whose trailing line(s) are bare NO_REPLY ships nothing: no
+    // text, no media, no stickers. The agent narrates housekeeping turns and
+    // ends with NO_REPLY, and that narration is not for the channel. Only
+    // trailing lines are inspected, so prose that merely mentions NO_REPLY
+    // mid-line still delivers.
     const { visible, hadTrailingNoReply } = stripTrailingNoReply(response);
     if (hadTrailingNoReply || isSilent(response) || !visible.trim()) {
       log.info("Silent reply (no message sent)");
@@ -411,22 +411,19 @@ export class DeliveryPipeline {
   }
 
   /**
-   * Open a sender for ONE turn. Every completed block of that turn goes
+   * Open a sender for one turn. Every completed block of that turn goes
    * through it, in order, as it completes.
    *
-   * Attachments are extracted PER BLOCK, never from a joined turn, so a
+   * Attachments are extracted per block, never from a joined turn, so a
    * block's MEDIA:/STICKER: lands where the model put it: blocks `A`,
    * `MEDIA:x`, `B` ship A → photo → B, and a caption rides the media of its
    * own block only.
    *
-   * There is deliberately no merging of adjacent text blocks. Under
-   * end-of-turn delivery the whole turn was in hand at once and merging kept
-   * an all-text turn to a single bubble; mid-turn there is no second block to
-   * merge with — it has not been written yet — so a merge step here would be
-   * code for a case that cannot occur. One completed block is one message.
+   * Adjacent text blocks are not merged: when a block completes, the next one
+   * has not been written yet. One completed block is one message.
    */
   createBlockSender(channel: Channel, chatId: string, options: DeliverOptions = {}): BlockSender {
-    // Thread only the FIRST shipped message of the turn — one reply, not one
+    // Thread only the first shipped message of the turn: one reply, not one
     // per send. This is why the sender is per turn and not per block.
     //
     // "Shipped" is the whole difficulty. A step can decline to send (a block
@@ -450,8 +447,8 @@ export class DeliveryPipeline {
 
     return {
       deliver: async (block: string): Promise<DeliveryReceipt | void> => {
-        // Defence in depth: the bare-NO_REPLY drop already happened per block
-        // in renderBlock, but callers that hand us raw text get it here too.
+        // Defence in depth: renderBlock already drops a bare-NO_REPLY block,
+        // but callers that hand over raw text get the drop here too.
         if (endsWithTrailingNoReply(block)) return;
 
         // Only the caption and "is there a tag at all" come from here. The
@@ -467,10 +464,9 @@ export class DeliveryPipeline {
         const caption = cleanText.trim();
         // Outcome per independently deliverable piece, for the transcript
         // should anything fail. A path that no longer exists at this instant
-        // is never attempted (that silence is finding #35, out of scope here)
-        // and so stays not-known-delivered.
+        // is never attempted, silently, and so stays not-known-delivered.
         const { segments, captionSegment, media, stickers } = planSegments(block, caption);
-        // The FIRST failure, boxed so a rejection with `null` or `undefined`
+        // The first failure, boxed so a rejection with `null` or `undefined`
         // still counts as one; surfaced once the rest of the block has had
         // its chance. Losing the picture must not also lose the text.
         let failure: { err: unknown } | undefined;
@@ -480,17 +476,16 @@ export class DeliveryPipeline {
           if (!definite) pendingReplyTo = undefined;
         };
         // "pending": the caption has not been given to any send that resolved
-        // and is known undelivered, so it may still go out — on the next
-        // readable picture, or as text.
-        // "unknown": it rode a send that failed AMBIGUOUSLY — it may be on the
+        // and is known undelivered, so it may still go out, on the next
+        // readable picture or as text.
+        // "unknown": it rode a send that failed ambiguously and may be on the
         // owner's phone, so re-sending it risks a duplicate (see
         // provablyUndelivered); it is left alone and recorded as not known.
         let captionState: "pending" | "sent" | "unknown" = captionSegment ? "pending" : "sent";
         let captionOffered = false;
         // Resolved once per block, not once per path: the bar cannot change
-        // part-way through one block's delivery, and this keeps the getter off
-        // the hot path for the overwhelming majority of blocks that carry no
-        // media at all.
+        // part-way through one block's delivery, and blocks with no media never
+        // call the getter.
         const barred = (media.length > 0 || stickers.length > 0) && (options.blockPrivateMedia?.() ?? false);
         const shipped = (path: string) => {
           try { options.onMediaShipped?.(path); } catch (err) { log.warn({ err, chatId }, "Could not file a delivered attachment for the web view"); }
@@ -499,7 +494,7 @@ export class DeliveryPipeline {
         let withheld = false;
         const isBarred = (path: string) => barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(path);
 
-        // Text and pictures as ONE grouped message, in the order the block
+        // Text and pictures as one grouped message, in the order the block
         // has them, where the channel can (imsg send.multipart). Only with no
         // reply target pending: a grouped send cannot thread, and the separate
         // path threads its first piece. A refusal that proves nothing went out
@@ -540,7 +535,7 @@ export class DeliveryPipeline {
         for (const { path, segment } of grouped ? [] : media) {
           // Handled exactly like a file that is not there: never attempted, so
           // the segment stays not-known-delivered and the transcript records
-          // the picture as unsent — while the caption falls through to
+          // the picture as unsent, while the caption falls through to
           // `deliverText` below and the reader still gets the words.
           if (isBarred(path)) {
             log.warn({ chatId, path }, "Dropped an attachment the turn may not read (under memory/private/, or outside what this group may read)");
@@ -553,10 +548,10 @@ export class DeliveryPipeline {
           if (carriesCaption) captionOffered = true;
           try {
             await send({ chatId, photo: path, text: carriesCaption ? caption : "", ...offerReplyTo() });
-            // Set only on a send that RESOLVED. Setting it on having called
-            // send is what lost the caption: the existsSync above and the
-            // channel's own open are different instants, and a file that
-            // vanishes in between takes the whole send down.
+            // Set only on a send that resolved, never on having called send:
+            // the existsSync above and the channel's own open are different
+            // instants, and a file that vanishes in between fails the whole
+            // send, caption included.
             segment.delivered = true;
             shipped(path);
             if (carriesCaption) {
@@ -573,15 +568,15 @@ export class DeliveryPipeline {
             if (partial?.shipped.photo) { segment.delivered = true; shipped(path); }
             // Definite is not enough to free the caption: a captioned picture
             // whose caption went out as several text parts may have had a
-            // LATER part refused (definite) after earlier parts landed.
+            // later part refused (definite) after earlier parts landed.
             // Re-sending the caption would repeat those, so a caption with any
             // part already sent is "unknown", never re-sent.
             const definite = provablyNoPartSent(err);
             // A picture that shipped may have taken the reply target, whatever
-            // became of its caption — so a partial send always retires it.
+            // became of its caption, so a partial send always retires it.
             noteFailure(raw, definite && partial === null);
             if (carriesCaption && definite) {
-              // Nothing of the caption went out: it is still free — it rides
+              // Nothing of the caption went out: it is still free. It rides
               // the next readable picture, or falls through to deliverText
               // below like any other captionless media.
               captionOffered = false;
@@ -608,7 +603,7 @@ export class DeliveryPipeline {
           }
         }
         for (const { id, segment } of stickers) {
-          // A sticker value is a local FILE PATH on iMessage (sendSticker falls
+          // A sticker value is a local file path on iMessage (sendSticker falls
           // back to a plain attachment send), so it is the same read a MEDIA:
           // path is and gets the same check. Dropped like a private picture:
           // never attempted, recorded as not delivered.
@@ -626,7 +621,7 @@ export class DeliveryPipeline {
             log.warn({ err, sticker: id, chatId }, "Sticker send failed; delivering the rest of the block");
           }
         }
-        // Surfaced, not swallowed — but only when something is still not known
+        // Surfaced, not swallowed, but only when something is still not known
         // to have shipped. The caller records the block through
         // failedDeliveryEntry, which marks exactly those pieces, so the
         // transcript never claims a delivery that did not happen and never
@@ -637,7 +632,7 @@ export class DeliveryPipeline {
           throw new PartialDeliveryError(failure.err, segments, withheld);
         }
         // A policy refusal is not a failure (nothing to retry, no error to
-        // surface) but it IS a piece the reader did not get.
+        // surface), but it is a piece the reader did not get.
         if (withheld) return { segments };
       },
     };

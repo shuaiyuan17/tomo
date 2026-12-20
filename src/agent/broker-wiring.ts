@@ -41,7 +41,7 @@ export function createCredentialBroker(deps: CredentialBrokerWiringDeps): Creden
       // The answer turn replies in the chat the request was asked in, never
       // routed to the app (agent/doorbell.ts): the owner is there, mid-request.
       // A request asked on the web card has no chat to pin: it is the app already.
-      // With the doorbell off nothing is pinned, as before.
+      // With the doorbell off nothing is pinned.
       const pinned = config.proactiveDelivery !== "chat" && origin.channel !== "web" ? { deliveryTarget: { channelName: origin.channel, chatId: origin.chatId } } : {};
       deps.handleCronMessage(formatTomoEvent("credential", body, { name: "result" }), sessionKey, { showTyping: false, ...pinned })
         .catch((err) => log.error({ err, sessionKey }, "Credential result turn failed to queue"));

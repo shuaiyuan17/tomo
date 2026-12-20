@@ -16,10 +16,10 @@
  */
 
 /**
- * DETAIL IS FOR LOGS, NOT CHATS. `describeError` appends stderr, RPC payloads
- * and the like — exactly what must never land in a chat, least of all a
- * group's. Anything a person reads (`[error] …`, an owner DM, a tool result
- * the model may quote) uses `shortErrorMessage` instead.
+ * Detail is for logs, not chats: `describeError` appends stderr, RPC payloads
+ * and the like, which must never land in a chat, least of all a group's.
+ * Anything a person reads (`[error] …`, an owner DM, a tool result the model
+ * may quote) uses `shortErrorMessage` instead.
  */
 const SHORT_MAX = 500;
 
@@ -39,8 +39,8 @@ export function shortErrorMessage(value: unknown): string {
       const pub = read(() => record.publicMessage);
       if (typeof pub === "string" && pub) return clip(pub, SHORT_MAX);
       const message = read(() => record.message);
-      // An Error's own message is passed through unclipped: it is what was
-      // always shown, and isSafeguardError matches on it.
+      // An Error's own message is passed through unclipped: isSafeguardError
+      // matches on it.
       if (typeof message === "string" && message) return value instanceof Error ? message : clip(message, SHORT_MAX);
       if (value instanceof Error) return read(() => value.name) || "Error";
       return "unknown error (details are in the log)";
@@ -53,7 +53,7 @@ export function shortErrorMessage(value: unknown): string {
 
 /** Diagnostic fields worth showing next to an Error's message, in order. */
 const ERROR_FIELDS = ["code", "errno", "syscall", "signal", "exitCode", "status", "stderr", "data"] as const;
-/** Per-field budget. `stderr` keeps its TAIL: the cause is usually last. */
+/** Per-field budget. `stderr` keeps its tail: the cause is usually last. */
 const FIELD_MAX = 500;
 /** Budget for the message itself, so the fields after it always survive. */
 const HEAD_MAX = 1000;
@@ -135,8 +135,8 @@ function clipStart(text: string, max: number): string {
 
 /**
  * The bare message of a thrown value: `err.message` for an Error, `String()`
- * for anything else. For logs and plain-text reasons that want ONLY the
- * message; `describeError` is the one that adds the structured fields.
+ * for anything else. For logs and plain-text reasons that want only the
+ * message; `describeError` adds the structured fields.
  */
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

@@ -11,8 +11,8 @@ export type VisibleErrorKind = "reply" | "cron" | "continuity" | "bare";
 /**
  * The error line a chat is shown when a turn fails: a fixed prefix, the
  * error detail as it came (the CLI's or the API's own words), and for a
- * safeguard refusal the /rewind hint, for a missing login how to sign in. `locale` "en" is also the pending
- * error note the model reads next turn.
+ * safeguard refusal the /rewind hint, for a missing login how to sign in.
+ * `locale` "en" is also the pending error note the model reads next turn.
  */
 export function formatVisibleError(kind: VisibleErrorKind, detail: string, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("notices", locale);

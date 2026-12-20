@@ -5,28 +5,26 @@ import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
 import { isBackgroundSubagentLaunch } from "./spawn-gate.js";
 
 /**
- * Per-session "a compact is pending" reservations — the daemon half of the
+ * Per-session "a compact is pending" reservations: the daemon half of the
  * rollup gate (see lcm/background-gate.ts).
  *
  * A session-file rewrite is followed by a reload that closes the live session
- * and kills its background tasks. Checking "no background tasks" once, before
- * the rewrite, leaves a window: a task launched after the check (later in the
- * same turn, or while the rewrite runs) is still killed by the reload. So the
- * check and a mark are ONE synchronous step here (`reserve`), and while the
- * mark stands every new background launch on that session is denied by a
- * PreToolUse hook (`launchDenial`).
+ * and kills its background tasks. A task launched after a one-off "no
+ * background tasks" check (later in the turn, or while the rewrite runs) would
+ * still be killed. So the check and a mark are one synchronous step
+ * (`reserve`), and while the mark stands every new background launch on that
+ * session is denied by a PreToolUse hook (`launchDenial`).
  *
- * The mark's lifetime is tied to the thing it protects, the pending reload,
- * not to a clock or a connection:
+ * The mark's lifetime is tied to the pending reload, not to a clock or a
+ * connection:
  *
- * 1. `rewriting` — approved, the rewrite may be running. Left only by an
- *    explicit `finish` from the rewriter, or by a long safety timeout for a
- *    rewriter that died without saying so. Neither releases while a compact
- *    trigger is on disk: then the phase becomes `awaiting-reload` instead.
- *    A dropped connection means nothing here — the CLI may still be writing.
- * 2. `awaiting-reload` — the trigger is on disk. Held, with no timeout, for as
- *    long as the trigger exists for the session's current SDK session id.
- * 3. `reloading` — the turn-end path consumed the trigger and is about to
+ * 1. `rewriting`: approved, the rewrite may be running. Left only by the
+ *    rewriter's `finish`, or by a long safety timeout for a rewriter that died
+ *    silently; either moves to `awaiting-reload` while a compact trigger is on
+ *    disk. A dropped connection means nothing: the CLI may still be writing.
+ * 2. `awaiting-reload`: the trigger is on disk. Held, with no timeout, as long
+ *    as the trigger exists for the session's current SDK session id.
+ * 3. `reloading`: the turn-end path consumed the trigger and is about to
  *    close the session (possibly after a steered turn). Held until `clear`.
  *
  * The opposite race is covered too: a launch the hook allowed (or a task the
@@ -115,13 +113,12 @@ export class CompactReservations {
 
   /**
    * A forced compaction (agent/force-compactor.ts) marks the session the same
-   * way, but skips every background check: it stops the background work
-   * itself before rewriting, which is its whole point. The one rule it keeps
-   * is the one about rewrites: never two at once on a session — refused while
-   * any other compact (a `tomo lcm` run, an `lcm_rollup`, a reload still
-   * pending) holds a reservation, and while it holds its own, every other
-   * `reserve` is refused `already-pending`. No safety timer: the compactor
-   * releases it with `finish` in a finally.
+   * way but skips every background check: it stops the background work itself
+   * before rewriting. It keeps the rule of one rewrite at a time: refused while
+   * any other compact (a `tomo lcm` run, an `lcm_rollup`, a pending reload)
+   * holds a reservation, and while it holds its own every other `reserve` is
+   * refused `already-pending`. No safety timer: the compactor releases it with
+   * `finish` in a finally.
    */
   reserveForced(key: string): ReserveResult {
     if (this.current(key)) {
@@ -145,8 +142,8 @@ export class CompactReservations {
 
   /**
    * The turn-end path consumed this key's trigger and will close the session
-   * (now, or after a steered turn). Hold the mark — creating one if the
-   * rewrite bypassed the gate — until `clear`.
+   * (now, or after a steered turn). Hold the mark (creating one if the rewrite
+   * bypassed the gate) until `clear`.
    */
   holdForReload(key: string): void {
     const r = this.byKey.get(key);
@@ -173,7 +170,7 @@ export class CompactReservations {
 
   /**
    * The hook's question for a tool call that would start a background task:
-   * a denial reason while a compact is pending, otherwise null — and the
+   * a denial reason while a compact is pending, otherwise null, and the
    * allowed launch starts the settle window `reserve` honours.
    */
   launchDenial(key: string): string | null {
@@ -219,11 +216,8 @@ export class CompactReservations {
 }
 
 /**
- * Would this Claude tool call start a background task? Any tool asked to run
- * in the background (Bash, …), a subagent launch unless it asks for the
- * foreground (the SDK's Agent tool runs in the background by default — see
- * spawn-gate.ts), plus tools that only ever run that way (Monitor). That is
- * the call's `background`, which the adapter works out (`claudeToolCall`).
+ * Would this Claude tool call start a background task? The call's
+ * `background`, as `claudeToolCall` works it out.
  */
 export function startsBackgroundTask(toolName: string, toolInput: unknown): boolean {
   return claudeToolCall(toolName, toolInput).background;
@@ -235,10 +229,10 @@ export function startsBackgroundTask(toolName: string, toolInput: unknown): bool
  * tool). `denial` is read per call.
  *
  * `spawnDenial` (the high-context spawn gate, spawn-gate.ts) is asked first,
- * for new background subagents only. It lives in this same gate on purpose: a
- * launch it refuses must not reach `denial`, whose "allowed" answer starts the
- * launch settle window — that would make the very compact the refusal asks
- * for bounce off `reserve` ("recent-launch") for the next half minute.
+ * for new background subagents only. It is in this same gate so a launch it
+ * refuses never reaches `denial`, whose "allowed" answer starts the settle
+ * window: the compact the refusal asks for would then bounce off `reserve`
+ * ("recent-launch") for the next half minute.
  */
 export function backgroundLaunchGate(
   sessionKey: string | undefined,

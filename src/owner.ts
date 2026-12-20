@@ -11,12 +11,11 @@ import {
  * The one person Tomo works for. Every owner DM, on every channel, routes to
  * one session: `dm:<name lowercased>` (see `ownerSessionKey`).
  *
- * `name` IS THE SESSION ID. It is the same derivation the old per-identity
- * key used (`dmSessionKeyForIdentity`), which is what lets an install that
- * had one identity keep its exact session, transcripts, cron jobs, model
- * override and web conversation id with no file renamed. So it is immutable
- * in practice: `tomo config` never rewrites it. What the owner wants to be
- * called goes in `displayName`.
+ * `name` is the session id. It is the derivation a legacy identity key uses
+ * (`dmSessionKeyForIdentity`), so an install that had one identity keeps its
+ * session, transcripts, cron jobs, model override and web conversation id
+ * with no file renamed. It is immutable in practice: `tomo config` never
+ * rewrites it. What the owner wants to be called goes in `displayName`.
  */
 export interface OwnerConfig {
   name: string;
@@ -51,7 +50,6 @@ export const ownerSchema = z.object({
   replyPolicy: z.unknown().optional(),
 }).loose();
 
-/** The session key every owner DM routes to. */
 export function ownerSessionKey(owner: Pick<OwnerConfig, "name">): string {
   return dmSessionKeyForIdentity(owner.name);
 }
@@ -61,7 +59,7 @@ export function ownerDisplayName(owner: Pick<OwnerConfig, "name" | "displayName"
   return owner.displayName ?? owner.name;
 }
 
-/** The owner's handles on a channel (empty for an unknown channel). */
+/** Empty for an unknown channel. */
 export function ownerBindings(owner: OwnerConfig | undefined, channelName: string): string[] {
   if (!owner) return [];
   if (channelName === "telegram") return owner.telegram;
@@ -83,7 +81,7 @@ export function isOwnerHandle(owner: OwnerConfig | undefined, channelName: strin
 /**
  * Does an allowlist entry name a person (a DM) rather than a group? Telegram:
  * a positive numeric user id. iMessage: a phone number, an email, or a DM
- * chat GUID. A bare group identifier ("chat123…") is NOT a DM entry — old
+ * chat GUID. A bare group identifier ("chat123…") is not a DM entry: old
  * allowlists use that form for groups.
  */
 export function isDmAllowlistEntry(channelName: string, id: string): boolean {
@@ -150,17 +148,16 @@ export type RawAllowlists = Record<string, string[] | undefined>;
  *
  * 1. `owner` present (and valid): use it. `identities`, if also present, is
  *    ignored with an info notice.
- * 2. Exactly one identity: it IS the owner — same name, so the same
- *    `dm:<name>` key, with its Telegram id and iMessage handle as bindings.
+ * 2. Exactly one identity: it is the owner (same name, so the same
+ *    `dm:<name>` key), with its Telegram id and iMessage handle as bindings.
  * 3. Several identities: the one `web.ownerIdentity` names, else the first,
- *    with a loud warning. The others' DMs are no longer answered; their
- *    sessions, transcripts and cron jobs are left exactly where they are.
- * 4. No owner and no identities, and the channel allowlists hold exactly ONE
+ *    with a loud warning. The others' DMs are not answered; their sessions,
+ *    transcripts and cron jobs are left where they are.
+ * 4. No owner and no identities, and the channel allowlists hold exactly one
  *    DM entry in total: that entry is adopted as the owner, named "owner".
- *    This is the shape `tomo init` wrote before it seeded an identity ("your
- *    Telegram user ID … so only you can message the bot"); without the rule
- *    that owner would be locked out on upgrade. With more than one DM entry
- *    nothing is guessed.
+ *    Older `tomo init` wrote this shape ("your Telegram user ID … so only you
+ *    can message the bot"); without the rule that owner would be locked out.
+ *    With more than one DM entry nothing is guessed.
  * 5. Otherwise there is no owner: every DM is ignored, with a warning.
  */
 export function resolveOwner(input: {

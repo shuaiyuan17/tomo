@@ -24,9 +24,8 @@ export function compactOutcome(usedBefore: number, usedAfter: number): "done" | 
  * the housekeeping turn through the Agent's cron path.
  */
 export class ContextNudger {
-  // Context-usage hysteresis: the highest nudge level already fired for the
-  // current over-threshold episode. Cleared when usage drops back below
-  // config.lcm.nudgeResetPct.
+  // The highest nudge level already fired in the current over-threshold
+  // episode; cleared when usage drops below config.lcm.nudgeResetPct.
   private contextNudged = new Map<string, ContextNudgeLatch>();
   /** Sessions with an owner-requested compact still queued or running. */
   private manualCompacts = new Map<string, { compacted: boolean }>();
@@ -49,22 +48,21 @@ export class ContextNudger {
    * latch re-arms when usage drops back below nudgeResetPct.
    *
    * The nudge goes through handleCronMessage so it runs in the per-session
-   * queue. Calling runWithRetry directly here would overlap with the next
-   * user message's send() and stomp LiveSession's single currentRequest slot,
+   * queue: calling runWithRetry directly would overlap the next user
+   * message's send() and overwrite LiveSession's single currentRequest slot,
    * silently swallowing one of the two responses.
    *
-   * Callers that hold the turn's session pass its lastResult explicitly —
-   * the compact-trigger reload may have already dropped the session from
-   * liveSessions, and the latch must still see the result to stay accurate.
+   * Callers that hold the turn's session pass its lastResult explicitly: the
+   * compact-trigger reload may already have dropped the session from
+   * liveSessions, and the latch must still see the result.
    */
   maybeNudgeCompact(key: string, ctx: QueryResult | null): void {
     if (!usesLcmCompact(key)) return;
     if (!ctx || ctx.contextMax <= 0) return;
-    // A turn whose context reading failed carries an approximation of its OWN
-    // tokens over the last known window — a small fraction of a full session.
-    // Acting on it would read as "the session just emptied", clear the latch,
-    // and re-issue housekeeping that has already run. An unknown reading is
-    // not a low one: skip the turn and leave the latch where it is.
+    // A failed context reading carries an approximation of the turn's own
+    // tokens, a small fraction of a full session. Acting on it would clear the
+    // latch and re-issue housekeeping that already ran. Unknown is not low:
+    // skip, and leave the latch where it is.
     if (ctx.contextEstimated) {
       log.debug({ key }, "Context nudge skipped (usage reading unavailable this turn)");
       return;
@@ -114,16 +112,15 @@ export class ContextNudger {
       return;
     }
 
-    // Latched BEFORE dispatch (the nudge turn must not re-trigger itself) and
-    // rolled back below if the turn never happened — see the .then()/.catch().
+    // Latched before dispatch (the nudge turn must not re-trigger itself), and
+    // rolled back if the turn never happened.
     const latch = decision.newLatch;
     if (latch) {
       this.contextNudged.set(key, latch);
     }
-    // Undo that arming — but only if the latch is still OURS: a later turn may
-    // have escalated it (prune → daily → compact) while this nudge was in
-    // flight, and clearing that one would re-issue a rung the session has
-    // already moved past.
+    // Only if the latch is still ours: a later turn may have escalated it while
+    // this nudge was in flight, and clearing that would re-issue a rung the
+    // session has already moved past.
     const rollBackLatch = (why: string): void => {
       if (!latch || this.contextNudged.get(key) !== latch) return;
       this.contextNudged.delete(key);
@@ -166,34 +163,24 @@ export class ContextNudger {
       return;
     }
 
-    // ALWAYS suppressed, in every session type. A context nudge (compact /
-    // daily / prune-tools) is internal housekeeping: it runs an `lcm` command
-    // and has nothing to say to anyone. It used to rely on the prompt's
-    // closing "reply NO_REPLY", which only worked while delivery happened at
-    // END of turn and that trailing token suppressed the whole turn. Per-block
-    // delivery ships an early narration block ("Compacting context…") as soon
-    // as it completes, before the NO_REPLY that was meant to silence it — and
-    // a sent message cannot be recalled. Silence here must not depend on the
-    // model's cooperation.
+    // Always suppressed, in every session type: a context nudge is internal
+    // housekeeping with nothing to say to anyone. The prompt's closing "reply
+    // NO_REPLY" is not enough: per-block delivery ships an early narration
+    // block ("Compacting context…") before the NO_REPLY, and a sent message
+    // cannot be recalled.
     this.handleCronMessage(nudge, key, {
       showTyping: false,
       suppressDelivery: true,
     }).then((ok) => {
       if (ok) return;
-      // handleCronMessage does not REJECT on failure — it resolves false (no
-      // deliverable target, the turn ended on an error result, the queue threw
-      // and was swallowed). Leaving the latch set on that answer means the
-      // housekeeping never ran AND nothing will ask for it again until usage
-      // falls back below nudgeResetPct, which is precisely what it cannot do
-      // with the rollup unwritten. Roll the latch back so the next completed
-      // turn re-evaluates the ladder from where it actually stands.
+      // handleCronMessage resolves false on failure (no deliverable target, an
+      // error result, a swallowed queue error). A latch left set would mean the
+      // housekeeping never ran and is not asked for again until usage falls
+      // below nudgeResetPct, which it cannot do with the rollup unwritten.
       rollBackLatch("Context nudge turn failed; latch cleared for a retry");
     }).catch((err) => {
-      // And a REJECTION is the same outcome with a louder failure mode. That
-      // handleCronMessage cannot currently reject is a property of ITS
-      // implementation (a terminal `.catch(() => false)`), not of this call
-      // site, and a latch stuck on for the rest of the session's life is too
-      // quiet a thing to leave resting on that.
+      // handleCronMessage does not reject today (a terminal `.catch`), but a
+      // latch stuck for the session's life should not rest on that.
       log.warn({ err, key }, "Compact nudge failed");
       rollBackLatch("Context nudge turn threw; latch cleared for a retry");
     });
@@ -207,11 +194,10 @@ export class ContextNudger {
 
   /**
    * The owner asked for a compact from the web UI. Queues the same
-   * housekeeping turn as the automatic compact nudge (a "context-nudge"
-   * event named "compact", delivery suppressed) — the web never compacts
-   * anything itself; the agent runs the lcm compact skill. At most one
-   * request per session is outstanding: a second one while the first is
-   * queued or running answers "already_requested".
+   * housekeeping turn as the automatic compact nudge (a "context-nudge" event
+   * named "compact", delivery suppressed): the web never compacts anything
+   * itself. At most one request per session is outstanding; a second one
+   * answers "already_requested".
    */
   requestCompact(key: string, onSettled?: (outcome: CompactOutcome) => void): "queued" | "already_requested" {
     if (this.manualCompacts.has(key)) return "already_requested";

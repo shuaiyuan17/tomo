@@ -10,11 +10,11 @@ export const COMMAND_HANDOFF_WAIT_MS = 15_000;
 /**
  * The commands whose hold on the inbound queue is bounded: the ones that wait
  * on something outside Tomo (`/login` on the Claude CLI and its verification
- * probe). Every other command keeps the channel's order and replay guarantees
- * as they were: a command detached from the queue is not replayed if Tomo
- * stops before it is done, and a later command no longer waits for it (a `/new`
- * must not overtake a `/rewind`). For `/login` both are fine: a lost one is
- * simply sent again, and replaying one would start a second login.
+ * probe). Every other command keeps the channel's order and replay guarantees:
+ * a command detached from the queue is not replayed if Tomo stops before it is
+ * done, and a later command does not wait for it (a `/new` must not overtake a
+ * `/rewind`). For `/login` both are fine: a lost one is simply sent again, and
+ * replaying one would start a second login.
  */
 const DETACHABLE_COMMANDS = new Set(["login"]);
 
@@ -26,10 +26,9 @@ export function isDetachableCommand(command: string): boolean {
  * Bound how long a chat command holds its channel's inbound queue.
  *
  * A channel awaits its command handler before the next message: the iMessage
- * watch FIFO does, row by row. A command that never settles therefore stalls
- * every message after it, silently (2026-12-10: a `/login` waiting for a sign-in
- * link that never came held the owner's next iMessage for minutes, with the
- * channel still reported as started).
+ * watch FIFO does, row by row. A command that never settles (a `/login`
+ * waiting for a sign-in link that never comes) would silently stall every
+ * message after it.
  *
  * Settles with the command when it finishes in time, rejecting as it does (a
  * channel that replays a failed row still sees the failure). Past `waitMs` it

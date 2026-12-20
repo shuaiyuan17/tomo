@@ -45,11 +45,10 @@ export function sdkSessionsDirForWorkspace(workspaceDir: string, homeDir = homed
  * An env override that is set but blank is not an override.
  *
  * Same rule as `envVar()` in config.ts, duplicated because config.ts imports
- * this module and the dependency cannot go the other way. It matters more
- * here than anywhere else: `resolve("")` is the *current working directory*,
- * so `TOMO_WORKSPACE=` (or `TOMO_WORKSPACE=$TYPO`) would silently make
- * whatever directory the daemon happened to be launched from the workspace —
- * and with it `sdkSessionsDir`, which is derived from the workspace path.
+ * this module. It matters most here: `resolve("")` is the current working
+ * directory, so `TOMO_WORKSPACE=` (or `TOMO_WORKSPACE=$TYPO`) would silently
+ * make the daemon's launch directory the workspace, and with it
+ * `sdkSessionsDir`.
  */
 function envOverride(env: NodeJS.ProcessEnv, name: string, ignored: string[]): string | undefined {
   const value = env[name];

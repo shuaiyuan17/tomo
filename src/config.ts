@@ -73,22 +73,21 @@ export interface LcmConfig {
    *  rollup so mid-day compacts don't wipe warm short-term texture. Counts SDK
    *  events (one tool round = multiple events), not user-typed messages. */
   dailyFreshTail: number;
-  /** When true, the fresh tail is kept GLOBALLY (newest N conversational turns
-   *  across all days) instead of only for today's rollup — so a new day doesn't
-   *  cold-start with summaries only. N reuses `dailyFreshTail`. Default false
-   *  (preserves the today-only behavior). */
+  /** When true, the fresh tail is the newest N conversational turns across all
+   *  days instead of only today's, so a new day does not start from summaries
+   *  only. N is `dailyFreshTail`. Default false. */
   globalFreshTail: boolean;
-  /** Context-usage % at or above which a NEW background subagent (Agent tool)
+  /** Context-usage % at or above which a new background subagent (Agent tool)
    *  is refused, so running ones can drain and a deferred compact can run.
    *  0 or 100 turns it off. When set, must be >= nudgeAtPct. Default 80. */
   blockSpawnAtPct: number;
-  /** Context-usage % at or above which the HARNESS compacts the session itself
+  /** Context-usage % at or above which the harness compacts the session itself
    *  after a turn (stops its background work, prunes, summarizes the oldest
    *  stretch with a separate model call): `lcm/force-compact.ts`. A turn that
    *  ends on "Prompt is too long" triggers it at any usage. 0 or 100 turns
    *  both off. When set, must be >= blockSpawnAtPct. Default 95. */
   forceCompactAtPct: number;
-  /** Model for the forced compaction's summary call. Default "sonnet". */
+  /** Default "sonnet". */
   forceCompactModel: string;
   /** Days after its last write at which a compaction archive
    *  (`sessions/_archive_<sdkSessionId>.jsonl`) has its base64 image bytes
@@ -102,11 +101,10 @@ export interface BackupConfig {
    *  `backup.dir` key, `~` expanded. Null = not set, the default
    *  `~/Backups/tomo`. */
   dir: string | null;
-  /** Why a `backup.dir` that WAS set could not be used, or null. Kept apart
-   *  from the usual fall-back-to-default: a backup that quietly fell back to
-   *  the default directory would write a multi-gigabyte archive onto exactly
-   *  the disk the setting was meant to keep it off, so `tomo backup` refuses
-   *  instead (src/cli/backup.ts). */
+  /** Why a `backup.dir` that was set could not be used, or null. There is no
+   *  fall-back to the default: that would write a multi-gigabyte archive onto
+   *  the disk the setting keeps it off, so `tomo backup` refuses
+   *  (src/cli/backup.ts). */
   error: string | null;
 }
 
@@ -153,85 +151,75 @@ export interface MetricsConfig {
 /**
  * How much of the Bash tool an agent type keeps.
  *
- *  - `none`     — no Bash at all.
- *  - `readonly` — a write has to NAME ITS DESTINATION, and that destination has
- *                 to be inside `writeRoots`. `touch /tmp/marker` is fine when
- *                 `/tmp` is a writeRoot; `rm -rf x` and `rm -rf *` are not,
- *                 because nothing in this process can say where they land. So
- *                 is `>`/`>>` onto an absolute target outside `writeRoots`.
- *                 Command substitution, backticks and pipes stay: a reviewer
- *                 lives on `git log $(git merge-base main HEAD)`, and v1 is
- *                 aimed at accidents, not at an agent deliberately assembling
- *                 `rm` out of `$(…)`. That is a sandbox's job, not a policy
- *                 layer's — see "This is policy, not a sandbox" in docs/permissions-and-privacy.md.
- *  - `worktree` — `readonly` minus the must-name-it clause. An ABSOLUTE path
- *                 token on a write command still has to land inside
- *                 `writeRoots`; a RELATIVE one is not judged for the allow side
- *                 at all, because the daemon is not told where a subagent's cwd
- *                 is, so `rm -rf build/Old` works. See AgentProfile for what
- *                 that does and does not fence.
- *  - `full`     — only `denyPaths` / `denyReadPaths` apply, to Bash AND to the
- *                 file-writing tools: `writeRoots` stop constraining the agent
- *                 entirely.
+ *  - `none`: no Bash at all.
+ *  - `readonly`: a write has to name its destination, and that destination has
+ *    to be inside `writeRoots`. `touch /tmp/marker` is fine when `/tmp` is a
+ *    writeRoot; `rm -rf x` and `rm -rf *` are not, because nothing in this
+ *    process can say where they land. Neither is `>`/`>>` onto an absolute
+ *    target outside `writeRoots`. Command substitution, backticks and pipes
+ *    stay: a reviewer lives on `git log $(git merge-base main HEAD)`, and this
+ *    guards against accidents, not an agent deliberately assembling `rm` out
+ *    of `$(…)` (see "This is policy, not a sandbox" in
+ *    docs/permissions-and-privacy.md).
+ *  - `worktree`: `readonly` minus the must-name-it clause. An absolute path
+ *    token on a write command still has to land inside `writeRoots`; a
+ *    relative one is not judged for the allow side, because the daemon is not
+ *    told where a subagent's cwd is, so `rm -rf build/Old` works. See
+ *    AgentProfile for what that does and does not fence.
+ *  - `full`: only `denyPaths` / `denyReadPaths` apply, to Bash and to the
+ *    file-writing tools; `writeRoots` stop constraining the agent.
  */
 export type AgentBashMode = "none" | "readonly" | "worktree" | "full";
 
 /**
  * The permission envelope for one subagent type.
  *
- * ABSENCE IS NOT DENIAL. An agent type with no profile runs exactly as it does
- * today (fail-open, one `log.warn` per session per type). This is the
- * deliberate v1 posture: nobody knows the real tool surface of
- * `general-purpose`/`Explore`/ad-hoc delegations yet, and a fail-closed default
- * would break every one of them on the first turn. The warning is how that
- * surface gets measured before the default is flipped.
+ * Absence is not denial: an agent type with no profile is unconstrained
+ * (fail-open, one `log.warn` per session per type). The tool surface of
+ * `general-purpose`, `Explore` and ad-hoc delegations is unknown, and a
+ * fail-closed default would break each of them on the first turn; the warning
+ * measures that surface.
  *
- * THE TWO DENY LISTS ARE NOT THE SAME KIND OF THING.
+ * The two deny lists differ in kind. `denyPaths` is a write fence: a reviewer
+ * reads the checkouts it must never modify, so `git -C ~/Developer/app log`
+ * and `cat ~/Developer/app/App.swift` are fine while `git -C
+ * ~/Developer/app commit` and `rm -rf ~/Developer/app` are not.
+ * `denyReadPaths` is the secrets list: any mention by any tool is refused, for
+ * the paths where reading is the harm (`~/.ssh`, the config file with the
+ * tokens, the owner's private memory).
  *
- * `denyPaths` is a WRITE fence. A reviewer's whole job is to read the checkouts
- * it must never modify, so `git -C ~/Developer/bloom log` and
- * `cat ~/Developer/bloom/App.swift` are fine while `git -C ~/Developer/bloom
- * commit` and `rm -rf ~/Developer/bloom` are not. `denyReadPaths` is the
- * secrets list: any MENTION by any tool is refused, which is the older and
- * blunter rule, kept for the handful of paths where reading is the harm
- * (`~/.ssh`, the config file with the tokens in it, the owner's private
- * memory).
- *
- * WHAT `worktree` MODE DOES NOT FENCE. A relative token is resolved against the
- * WORKSPACE for the deny check and not judged at all for the allow check, so an
- * agent working inside its own worktree keeps a normal shell there
- * (`mkdir -p Sources/New`, `rm -rf build/Old`, `git commit -m msg`), and the
- * accidents that hit the workspace it inherited its cwd from (`rm -rf memory`,
- * `rm -rf *`, `git clean -fdx`, `rm -rf .`) are refused. It does NOT stop an
- * agent from destroying its own worktree, and it cannot: the daemon is never
- * told where that worktree is.
+ * What `worktree` mode does not fence: a relative token is resolved against the
+ * workspace for the deny check and not judged for the allow check, so an agent
+ * inside its own worktree keeps a normal shell there (`mkdir -p Sources/New`,
+ * `rm -rf build/Old`, `git commit -m msg`), while the accidents that hit the
+ * workspace it inherited its cwd from (`rm -rf memory`, `rm -rf *`,
+ * `git clean -fdx`, `rm -rf .`) are refused. It cannot stop an agent from
+ * destroying its own worktree: the daemon is never told where that is.
  *
  * Paths are expanded at config load (`~`, `$VAR`, `${VAR}`) and must come out
- * absolute. What happens to one that does not depends on WHICH list it is in —
- * see `expandProfilePaths`.
+ * absolute; what happens to one that does not depends on the list it is in
+ * (see `expandProfilePaths`).
  */
 export interface AgentProfile {
-  /** Absolute roots this agent may write into. Empty ⇒ it may write nowhere
-   *  (unless `bash` is `full`, which switches writeRoots off entirely). */
+  /** Absolute roots this agent may write into. Empty: it may write nowhere
+   *  (unless `bash` is `full`, which switches writeRoots off). */
   writeRoots: string[];
-  /** Absolute paths this agent may not WRITE to. Reads are unaffected. Beats
+  /** Absolute paths this agent may not write to; reads are unaffected. Beats
    *  `writeRoots`: a denyPath nested inside a writeRoot still denies, and a
-   *  destructive verb aimed at an ANCESTOR of one is denied too, because
+   *  destructive verb aimed at an ancestor of one is denied too, because
    *  `rm -rf <parent>` takes the protected path with it. */
   denyPaths: string[];
-  /** Absolute paths this agent may not NAME AT ALL, by any tool — the secrets
-   *  list. Strictly stronger than `denyPaths`; a path in here needs no entry
-   *  there. */
+  /** Absolute paths this agent may not name at all, by any tool: the secrets
+   *  list. Strictly stronger than `denyPaths`. */
   denyReadPaths: string[];
-  /** How much of Bash survives. Defaults to `none` — registering a profile is
-   *  an act of narrowing, so the omitted field is the narrow one. */
+  /** Defaults to `none`: registering a profile narrows, so the omitted field
+   *  is the narrow one. */
   bash: AgentBashMode;
 }
 
 /** `agent_type` stand-in the guard uses for a subagent that reported an
- *  `agent_id` and no type. Rejected as a profile KEY at parse time: a profile
- *  under this name would silently apply to every untyped subagent, which is
- *  not something anyone means to configure. */
+ *  `agent_id` and no type. Rejected as a profile key at parse time: a profile
+ *  under this name would silently apply to every untyped subagent. */
 export const RESERVED_AGENT_TYPE = "(unknown)";
 
 export interface TomoConfig {
@@ -312,13 +300,11 @@ export interface TomoConfig {
   saveInboundImages: boolean;
   /** If true, inbound attachments whose MIME is neither an image nor a
    *  supported document are persisted to workspace/memory/incoming-files/.
-   *  This path is path-only: the bytes are not attached to the message and are
-   *  not sent to the API automatically — the agent is told the file arrived,
-   *  its type and size, and where it is, and can open it deliberately. When
-   *  unspecified this follows `saveInboundImages`, so an install that already
-   *  opted out of inbound storage stays opted out. Turning it off does NOT
-   *  silence the notice; the agent is still told a file arrived, just without
-   *  a path to open (silence is what caused the 2026-08-27 incident). */
+   *  The bytes are not attached to the message or sent to the API: the agent
+   *  is told the file arrived, its type, size and path, and can open it. When
+   *  unspecified this follows `saveInboundImages`, so an install that opted
+   *  out of inbound storage stays opted out. Turning it off does not silence
+   *  the notice: the agent is still told a file arrived, without a path. */
   saveInboundFiles: boolean;
   /** Steer messages that arrive while a turn is in flight into that turn at the
    *  next tool-call boundary, instead of queueing them behind it. Default true. */
@@ -350,13 +336,11 @@ export interface TomoConfig {
    *  Default true. */
   interruptedAgentsAutoResume: boolean;
   /** Deliver the model's `thinking` content blocks to the chat alongside its
-   *  `text` blocks. Default false.
+   *  `text` blocks, each prefixed with a marker. Default false.
    *
-   *  Purely a content-block-type decision: when on, each thinking block is
-   *  prefixed with a marker so the reader can tell it from the reply; when
-   *  off, thinking blocks are dropped before the response string is built.
-   *  Outbound text is never pattern-matched to guess what is "thinking" — a
-   *  `text` block is always the model's chosen words and always ships. */
+   *  Decided by content-block type only: outbound text is never
+   *  pattern-matched to guess what is "thinking", and a `text` block always
+   *  ships. */
   showThinking: boolean;
   /** Tell the owner when an error is kept out of a chat (passive group
    *  turns, group cron/background turns, silent housekeeping and heartbeat
@@ -372,7 +356,6 @@ export interface TomoConfig {
    * Default 60 minutes.
    */
   liveSessionIdleTimeoutMs: number;
-  /** External MCP servers from ~/.tomo/config.json. */
   mcpServers: Record<string, ExternalMcpServerConfig>;
   /** MCP tool allowlist entries for external servers. Defaults to mcp__<server>__* for each server. */
   mcpAllowedTools: string[];
@@ -382,9 +365,9 @@ export interface TomoConfig {
   plugins: PluginSpec[];
   /** Per-subagent-type permission scoping, keyed by the SDK `agent_type` name
    *  (`.claude/agents/<name>.md`). An agent type with no entry here is
-   *  UNCONSTRAINED — see {@link AgentProfile}. */
+   *  unconstrained (see {@link AgentProfile}). */
   agentProfiles: Record<string, AgentProfile>;
-  /** DEPRECATED — read as `groupSandbox.groups[key] = { unsandboxed: true }`
+  /** Deprecated: read as `groupSandbox.groups[key] = { unsandboxed: true }`
    *  for every key not already in `groupSandbox` (permissions/group-policy.ts).
    *  Group session keys whose Bash calls skip the `sandbox-exec` wrapper. */
   groupShellAllowlist: string[];
@@ -622,12 +605,11 @@ export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
 // ---------------------------------------------------------------------------
 // Validation plumbing
 //
-// Every config value is checked by a zod schema. Invalid values still fall
-// back to their defaults — CLI repair commands (`tomo init`, `tomo config`)
-// must keep working on a broken file — but each fallback is recorded in
-// `configIssues` and `assertConfigValid()` (called at daemon startup, next to
-// assertAuthConfigured) refuses to start with the full list. Nothing falls
-// back silently anymore.
+// Every config value is checked by a zod schema. Invalid values fall back to
+// their defaults, so CLI repair commands (`tomo init`, `tomo config`) keep
+// working on a broken file, but each fallback is recorded in `configIssues`
+// and `assertConfigValid()` (called at daemon startup, next to
+// assertAuthConfigured) refuses to start with the full list.
 // ---------------------------------------------------------------------------
 
 const issues: string[] = [];
@@ -645,15 +627,13 @@ interface Validator<T> {
  * `configIssues` is printed by `tomo status`, the `tomo config` banner, and
  * `assertConfigValid()`'s throw (which lands in `~/.tomo/logs/launchd.err.log`
  * under launchd), so anything it stringifies is effectively published. The
- * validators run against whole objects — `parseChannels` checks a channel
- * entry in one go — so a mistyped `allowlist` used to print its sibling
- * `token` alongside it.
+ * validators run against whole objects (`parseChannels` checks a channel entry
+ * in one go), so a mistyped `allowlist` would print its sibling `token`.
  *
- * Secret-named fields are therefore reduced to `***` + their last four
- * characters before stringifying. That is still an actionable message: the
- * failing field is named by `label` and by the zod path, and the operator can
- * tell which token is on disk without the message handing it out. `label` also
- * covers the case where the whole value is the secret (`groupSecret: 42`).
+ * Secret-named fields are therefore reduced to `***` plus their last four
+ * characters. The message stays actionable: `label` and the zod path name the
+ * failing field, and the operator can tell which token is on disk. `label` also
+ * covers a value that is itself the secret (`groupSecret: 42`).
  */
 function describeValue(value: unknown, label?: string): string {
   const safe = redactSecrets(value, label === undefined ? undefined : fieldNameOf(label));
@@ -678,22 +658,20 @@ function validated<T>(label: string, schema: Validator<T>, raw: unknown, fallbac
   const detail = zodIssueDetail(result.error);
   const fallbackNote = typeof fallback === "object" && fallback !== null
     ? "using defaults"
-    // No label: the fallback is OURS, not the operator's secret, so describing
-    // it under a secret-named label would print `using "***"` for a plain
-    // `null` default and hide which default was applied.
+    // No label: the fallback is a default, not the operator's secret, and a
+    // secret-named label would print `using "***"` for a plain `null` default.
     : `using ${describeValue(fallback)}`;
   issues.push(`${label}: ${detail} (got ${describeValue(raw, label)}; ${fallbackNote})`);
   return fallback;
 }
 
 /**
- * Environment overrides that were SET but blank, and so were ignored.
+ * Environment overrides that were set but blank, and so were ignored.
  *
- * Unlike `configIssues` this is not a startup blocker — falling back to the
- * config file is the right outcome. It is recorded because the fallback is
- * otherwise completely silent: nothing (`tomo status`, `tomo config`) prints
- * the *effective* model or token, so `CLAUDE_MODEL=$TYPO` looks
- * exactly like a working override. The daemon logs it once at startup.
+ * Not a startup blocker: falling back to the config file is right. It is
+ * recorded because nothing (`tomo status`, `tomo config`) prints the effective
+ * model or token, so `CLAUDE_MODEL=$TYPO` would look like a working override.
+ * The daemon logs it once at startup.
  */
 const ignoredEnvOverrides: string[] = [...defaultRuntimePaths.ignoredEnvOverrides];
 export const ignoredEnvOverrideNames: readonly string[] = ignoredEnvOverrides;
@@ -701,9 +679,8 @@ export const ignoredEnvOverrideNames: readonly string[] = ignoredEnvOverrides;
 /**
  * One line naming the blank overrides that were ignored, or undefined when
  * there were none. `tomo start` prints it whichever way startup goes: as a log
- * line on success, and after the error when a config assertion fails —
- * "set TELEGRAM_BOT_TOKEN" is a baffling instruction to someone whose shell
- * already has `TELEGRAM_BOT_TOKEN=` in it.
+ * line on success, and after the error when a config assertion fails ("set
+ * TELEGRAM_BOT_TOKEN" baffles someone whose shell has `TELEGRAM_BOT_TOKEN=`).
  */
 export function ignoredEnvOverridesNotice(): string | undefined {
   if (ignoredEnvOverrides.length === 0) return undefined;
@@ -711,31 +688,28 @@ export function ignoredEnvOverridesNotice(): string | undefined {
 }
 
 /**
- * Settings that are still accepted but no longer do anything, found in the
- * config file or the environment. Not a startup blocker (an old config must
- * keep starting); the daemon logs one warning at startup.
+ * Settings that are accepted but do nothing, found in the config file or the
+ * environment. Not a startup blocker (an old config must keep starting); the
+ * daemon logs one warning at startup.
  *
- * `maxTurns` / `subsessions.maxTurns` / `TOMO_MAX_TURNS` used to set the SDK's
- * per-turn tool-round cap. No session passes one any more: a cap cut long
- * turns short, and the 75%/90% reminders it came with read to the model as
- * "this whole task is out of turns". Runaway work is bounded by the query
- * timeout and, for a task, by the active-hours cap, the quota gate and the
- * no-progress / failed-turn pauses.
+ * `maxTurns` / `subsessions.maxTurns` / `TOMO_MAX_TURNS`: no session passes a
+ * per-turn tool-round cap. A cap cuts long turns short, and its 75%/90%
+ * reminders read to the model as "this whole task is out of turns". Runaway
+ * work is bounded by the query timeout and, for a task, by the active-hours
+ * cap, the quota gate and the no-progress / failed-turn pauses.
  *
- * `subsessions.ownerMessages: "direct"` sent a task's messages straight to the
- * owner's chat. Every task's words now go through the session that started
- * it (what "via-main", the default, always did): a config that still says
- * "direct" runs that way. "via-main" stays accepted, and says nothing.
+ * `subsessions.ownerMessages: "direct"`: every task's words go through the
+ * session that started it ("via-main"), whatever the setting says. "via-main"
+ * is accepted silently.
  *
  * `litellm` / `TOMO_LITELLM_BASE_URL` / `TOMO_LITELLM_API_KEY` /
- * `TOMO_LITELLM_MODE` pointed the SDK at a LiteLLM proxy. That gateway was
- * removed: whatever the block holds is not read (so it cannot be invalid),
- * and every model call goes to Anthropic. A `provider/model` id that only
- * the proxy could serve (`chatgpt/gpt-5.5`) is not used either: as the
- * default `model` it is replaced by DEFAULT_MODEL, and as a
- * `sessionModelOverrides` entry or as `subsessions.defaultModel` it is
- * dropped, so that session or task runs on the default; as
- * `lcm.forceCompactModel` it is replaced by that setting's default. The file itself is left as it is.
+ * `TOMO_LITELLM_MODE`: there is no LiteLLM gateway. The block is not read (so
+ * it cannot be invalid), and every model call goes to Anthropic. A
+ * `provider/model` id only the proxy could serve (`chatgpt/gpt-5.5`) is not
+ * used either: as the default `model` it is replaced by DEFAULT_MODEL; as a
+ * `sessionModelOverrides` entry or `subsessions.defaultModel` it is dropped,
+ * so that session or task runs on the default; as `lcm.forceCompactModel` it
+ * is replaced by that setting's default. The file itself is left as it is.
  */
 const retiredKeys: string[] = [];
 export const retiredConfigKeys: readonly string[] = retiredKeys;
@@ -790,16 +764,13 @@ export function mcpMissingEnvNotice(missing: Readonly<Record<string, readonly st
 /**
  * Env var for a setting; empty string counts as unset.
  *
- * `FOO=` (and `export FOO=""`) is the ordinary way to blank a variable out in
- * a shell or a launchd plist, it is what a `.env` line with nothing after the
- * `=` produces, and it is what `FOO=$UNSET` expands to. Reading
- * `process.env.FOO ?? file.foo` would let that empty string win over the
- * config file, because `??` only falls through on null/undefined — so every
- * env override parsed in this file goes through here. Exported for any CLI
- * module that reads its own override.
+ * `FOO=` is how a shell, a launchd plist or a `.env` line blanks a variable,
+ * and what `FOO=$UNSET` expands to. `process.env.FOO ?? file.foo` would let
+ * that empty string win over the config file, so every env override parsed in
+ * this file goes through here.
  *
- * (`src/runtime-paths.ts` cannot import this — config.ts imports IT — and
- * keeps its own copy of the same rule.)
+ * `src/runtime-paths.ts` cannot import this (config.ts imports it) and keeps
+ * its own copy of the rule.
  */
 export function envVar(name: string): string | undefined {
   const value = process.env[name];
@@ -811,9 +782,8 @@ export function envVar(name: string): string | undefined {
   return value;
 }
 
-// Coercing schemas: config.json values arrive typed, env overrides arrive as
-// strings — z.coerce keeps the Number()-compatible semantics of the old
-// hand-rolled parsers.
+// Coercing schemas: config.json values arrive typed, env overrides as strings;
+// z.coerce gives Number()-compatible semantics.
 const positiveInt = z.coerce.number().positive("expected a positive number").transform(Math.floor);
 const nonNegativeInt = z.coerce.number().min(0, "expected a non-negative number").transform(Math.floor);
 const positiveNumber = z.coerce.number().positive("expected a positive number");
@@ -828,11 +798,10 @@ const chatId = z.union([z.string(), z.number()]).transform(String);
 
 const channelEntrySchema = z.looseObject({
   token: z.string().optional(),
-  // Deliberately a bare string, not an enum: an unrecognized provider must not
-  // fail the WHOLE channel entry (which would fall the allowlist back to {} as
-  // well). The value is checked on its own at the `imessageProvider` build
-  // site, so a stale `"bluebubbles"` yields one targeted issue, not a wiped
-  // iMessage config.
+  // A bare string, not an enum: an unrecognized provider must not fail the
+  // whole channel entry (which would fall the allowlist back to {} too). It is
+  // checked on its own where `imessageProvider` is built, so a stale
+  // `"bluebubbles"` yields one targeted issue.
   provider: z.string().optional(),
   cliPath: z.string().optional(),
   dbPath: z.string().optional(),
@@ -846,13 +815,11 @@ const channelEntrySchema = z.looseObject({
 type ChannelEntry = z.output<typeof channelEntrySchema>;
 
 /**
- * `channels.imessage.provider`. Only `"imsg"` remains — the BlueBubbles
- * backend was removed on 2026-08-27.
+ * `channels.imessage.provider`: `"imsg"` is the only backend.
  *
- * An absent key means iMessage is off (see `validated()`: undefined/null takes
- * the fallback without an issue), so installs that never opted in keep working
- * and never spawn an `imsg` child they didn't ask for. A config still pinned to
- * `"bluebubbles"` deliberately raises a startup issue instead of being quietly
+ * An absent key means iMessage is off (`validated()` takes the fallback
+ * without an issue), so an install that never opted in never spawns an `imsg`
+ * child. `"bluebubbles"` raises a startup issue rather than being quietly
  * switched to a backend the owner never chose, or quietly losing its iMessage
  * channel.
  */
@@ -900,7 +867,7 @@ const lcmSchema = z.object({
 }).transform((lcm, ctx) => {
   // An omitted reset derives from the (possibly custom) nudge threshold: the
   // stock 60 when that sits below it, else 10 points under the threshold.
-  // Only an EXPLICIT reset can conflict, and that is a real error.
+  // Only an explicit reset can conflict.
   const nudgeResetPct = lcm.nudgeResetPct
     ?? (DEFAULT_LCM.nudgeResetPct < lcm.nudgeAtPct ? DEFAULT_LCM.nudgeResetPct : Math.max(0, lcm.nudgeAtPct - 10));
   if (nudgeResetPct >= lcm.nudgeAtPct) {
@@ -1079,12 +1046,12 @@ function parseRuntimesConfig(raw: unknown): TomoConfig["runtimes"] {
 function parseSubsessionConfig(raw: unknown, opencode: OpencodeRuntimeConfig): SubsessionConfig {
   const entry = validated("subsessions", z.looseObject({}), raw, {}) as Record<string, unknown>;
   if (entry.maxTurns !== undefined && entry.maxTurns !== null) retiredKeys.push("subsessions.maxTurns");
-  // Still checked, so a typo is reported as before; the value itself is not used.
+  // Still checked, so a typo is reported; the value itself is not used.
   if (validated(RETIRED_DIRECT, z.enum(["via-main", "direct"]), entry.ownerMessages, "via-main") === "direct") retiredKeys.push(RETIRED_DIRECT);
   const configuredDefaultModel = validated("subsessions.defaultModel", z.string().trim().min(1, "expected a model name").nullable(),
     entry.defaultModel ?? null, DEFAULT_SUBSESSIONS.defaultModel);
-  // A model only the removed LiteLLM gateway could serve: tasks follow `model` instead (see `retiredConfigKeys`).
-  // One the OpenCode runtime is set up to serve is kept.
+  // A LiteLLM-only model is dropped, so tasks follow `model` (see `retiredConfigKeys`),
+  // unless the OpenCode runtime is set up to serve it.
   const defaultModel = configuredDefaultModel !== null && isRetiredGatewayModel(configuredDefaultModel)
     && !isListedProviderModel(configuredDefaultModel, opencode) ? null : configuredDefaultModel;
   if (defaultModel !== configuredDefaultModel) retireGateway(`subsessions.defaultModel "${configuredDefaultModel}"`);
@@ -1178,13 +1145,11 @@ function parseTodoConfig(raw: unknown): TodoConfig {
 /**
  * Validate the metrics block field by field.
  *
- * Falling the whole object back to DEFAULT_METRICS on one bad field is not a
- * safe default here: the defaults turn `activityLog` and `includeMessageText`
- * back ON, so a typo in `port` would start writing transcript text into
- * activity.ndjson for a user who had deliberately turned it off (the field is
- * documented as "disable if the log is shipped off this machine"). Drop only
- * the offending field, as parseIdentities and parsePlugins already do — each
- * bad field still raises its own configIssue.
+ * Falling the whole object back to DEFAULT_METRICS on one bad field would be
+ * unsafe: the defaults turn `activityLog` and `includeMessageText` on, so a
+ * typo in `port` would start writing transcript text into activity.ndjson for
+ * an owner who turned it off. Only the offending field falls back, with its
+ * own configIssue.
  */
 function parseMetricsConfig(raw: unknown): MetricsConfig {
   const entry = validated("metrics", z.looseObject({}), raw, {}) as Record<string, unknown>;
@@ -1287,16 +1252,14 @@ function parseDiskGuardConfig(raw: unknown): DiskGuardConfig {
 }
 
 function parseBackupConfig(raw: unknown, fileProblems: readonly string[]): BackupConfig {
-  // A config.json that could not be read says nothing about `backup.dir`,
-  // including whether it was set. Using the default then could put the
-  // archive on the disk the setting exists to keep it off, so refuse instead.
+  // An unreadable config.json says nothing about whether `backup.dir` was set,
+  // and the default could be the disk the setting keeps the archive off.
   if (fileProblems.length > 0) return { dir: null, error: fileProblems.join("; ") };
   const before = issues.length;
   const entry = validated("backup", z.looseObject({}), raw, {}) as Record<string, unknown>;
   const dirRaw = validated("backup.dir", backupDirSchema, entry.dir, null);
-  // `validated` records the problem and falls back; for this key the fallback
-  // (the default directory) is the one outcome to avoid, so the problem is
-  // also carried on the value for `tomo backup` to refuse on.
+  // `validated` falls back to the default directory, the one outcome to avoid
+  // here, so the problem is also carried on the value for `tomo backup`.
   const error = issues.length > before ? issues.slice(before).join("; ") : null;
   if (error) return { dir: null, error };
   if (dirRaw === null) return { dir: null, error: null };
@@ -1311,9 +1274,8 @@ const continuityScriptEntrySchema = z.union([
   z.looseObject({ path: z.string().optional(), timeoutMs: z.unknown().optional(), maxOutputChars: z.unknown().optional() }),
 ]);
 
-/** `$VAR` / `${VAR}` / leading `~` expansion, with no opinion about what a
- *  path that is still relative afterwards should mean — callers decide that.
- *  An unset variable expands to the empty string, as a shell does. */
+/** `$VAR` / `${VAR}` / leading `~` expansion; callers decide what a path still
+ *  relative afterwards means. An unset variable expands to "", as in a shell. */
 function expandUserPath(rawPath: string): string {
   const withEnv = rawPath.replace(/\$(\w+)|\$\{([^}]+)\}/g, (_match, bare: string | undefined, braced: string | undefined) => {
     const name = bare ?? braced ?? "";
@@ -1448,9 +1410,7 @@ const pluginEntrySchema = z.union([
     }),
 ]);
 
-/** Parse the `plugins` config array into normalized PluginSpec entries.
- *  Invalid entries are dropped with a configIssues record (same policy as
- *  identities): one bad plugin must not take the daemon down. */
+/** Invalid entries are dropped with a configIssues record, as for identities. */
 function parsePlugins(raw: unknown): PluginSpec[] {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) {
@@ -1489,19 +1449,12 @@ const agentProfileSchema = z.object({
  * Expand one profile's path list, dropping anything that does not come out
  * absolute.
  *
- * THE SEVERITY IS ASYMMETRIC, because the two directions of failure are not
- * comparable. A dropped `writeRoot` only NARROWS the agent — it loses a
- * directory it was allowed to write to, and the worst case is a denial the
- * operator has to go and fix. A dropped `denyPath`/`denyReadPath` WIDENS it:
- * the operator wrote down a path this agent must never touch and the daemon
- * would run without it.
- *
+ * The severity is asymmetric. A dropped `writeRoot` only narrows the agent
+ * (worst case, a denial the operator fixes); a dropped `denyPath` /
+ * `denyReadPath` widens it past a path the operator said it must never touch.
  * So a bad writeRoot is a `log.warn` and a bad deny entry is a `configIssues`
- * entry, which refuses daemon startup. That asymmetry is also what keeps an
- * unset `$TMPDIR` from bricking the daemon: `$TMPDIR` is a writeRoot, it is
- * absent under a bare `launchctl load`, and the right answer to "this machine
- * has no TMPDIR" is a warning and a slightly narrower agent — not a daemon
- * that will not start.
+ * entry, which refuses daemon startup. This also keeps an unset `$TMPDIR` (a
+ * writeRoot, absent under a bare `launchctl load`) from stopping the daemon.
  */
 function expandProfilePaths(label: string, raw: string[], onInvalid: "warn" | "issue"): string[] {
   const out: string[] = [];
@@ -1523,14 +1476,10 @@ function expandProfilePaths(label: string, raw: string[], onInvalid: "warn" | "i
 }
 
 /**
- * Parse `agentProfiles` — per-subagent-type permission scoping, keyed by the
- * SDK's `agent_type`.
- *
- * One bad entry drops only that agent type (the policy of `parseIdentities` and
- * `parsePlugins`), because the alternative — falling the whole map back to `{}`
- * — would silently unscope every OTHER agent that was configured correctly.
- * Every drop still raises a `configIssues` entry, so the daemon refuses to
- * start rather than running an agent the operator believes is fenced in.
+ * One bad entry drops only that agent type: falling the whole map back to `{}`
+ * would silently unscope every other agent. Every drop raises a
+ * `configIssues` entry, so the daemon refuses to start rather than run an
+ * agent the operator believes is fenced in.
  */
 function parseAgentProfiles(raw: unknown): Record<string, AgentProfile> {
   if (raw === undefined || raw === null) return {};
@@ -1538,9 +1487,7 @@ function parseAgentProfiles(raw: unknown): Record<string, AgentProfile> {
   const profiles: Record<string, AgentProfile> = {};
   for (const [name, entry] of Object.entries(record)) {
     if (name === RESERVED_AGENT_TYPE) {
-      // The guard substitutes this for a subagent that reports an `agent_id`
-      // and no `agent_type`, so a profile under this key would quietly govern
-      // every untyped subagent — never what someone means to write down.
+      // See RESERVED_AGENT_TYPE.
       issues.push(`agentProfiles.${name}: "${RESERVED_AGENT_TYPE}" is reserved for subagents that report no agent type (dropping the entry)`);
       continue;
     }
@@ -1556,10 +1503,9 @@ function parseAgentProfiles(raw: unknown): Record<string, AgentProfile> {
       denyReadPaths: expandProfilePaths(`agentProfiles.${name}.denyReadPaths`, parsed.data.denyReadPaths, "issue"),
       bash: parsed.data.bash,
     };
-    // `"foo": {}` is almost always a half-written entry, and it is the one
-    // shape whose meaning is the OPPOSITE of the missing entry beside it: no
-    // profile means unconstrained, an empty profile means no writes and no
-    // shell. Too big a difference to infer from an empty object.
+    // `"foo": {}` is almost always half-written, and means the opposite of a
+    // missing entry: no profile is unconstrained, an empty one means no writes
+    // and no shell.
     if (profile.writeRoots.length === 0 && profile.denyPaths.length === 0
       && profile.denyReadPaths.length === 0 && profile.bash === "none") {
       issues.push(`agentProfiles.${name}: profile has no writeRoots and bash defaults to none, so this agent can neither write nor run commands — add fields or remove it`);
@@ -1573,25 +1519,18 @@ function parseAgentProfiles(raw: unknown): Record<string, AgentProfile> {
  * Reject a workspace path that could not be interpolated into a one-line
  * attachment marker safely.
  *
- * `formatFileMarker` in channels/fileStore.ts claims its output is a single
- * `[…]` line "by construction". Every sender-controlled part earns that:
- * filenames are reduced to `[A-Za-z0-9._-]`, MIMEs to an RFC 2045 token. The
- * saved path is the one field that is ours rather than the sender's — but
- * "ours" means "derived from `workspaceDir`", and `TOMO_WORKSPACE` is a string
- * an operator can put anything in, including a newline or a `]`.
+ * `formatFileMarker` in channels/fileStore.ts writes a single `[…]` line:
+ * sender-controlled parts are reduced (filenames to `[A-Za-z0-9._-]`, MIMEs to
+ * an RFC 2045 token), but the saved path derives from `workspaceDir`, and
+ * `TOMO_WORKSPACE` can hold a newline or a `]`.
  *
- * Validating here rather than neutralising in the notice is deliberate. The
- * notice's whole purpose is to hand the assistant a path it can open; running
- * it through `neutralizeMarkerDelimiters` would print a full-width `］` in a
- * path that then does not exist on disk, trading a cosmetic problem for a
- * broken one. There is no correct rendering of an unusable base dir, so the
- * right moment to complain is config load, once, with the offending value
- * named.
+ * Validated here, not neutralised in the notice: the notice hands the
+ * assistant a path to open, and `neutralizeMarkerDelimiters` would print a
+ * full-width `］` in a path that does not exist on disk.
  *
- * Recorded as an issue rather than defaulted: every other path in the process
- * derives from this one, so there is no sane fallback to swap in. The daemon
- * refuses to start via `assertConfigValid()`, while `tomo init` / `tomo config`
- * keep working so the value can be repaired.
+ * Recorded as an issue rather than defaulted: every other path derives from
+ * this one, so there is no sane fallback. The daemon refuses to start via
+ * `assertConfigValid()`, while `tomo init` / `tomo config` keep working.
  */
 function checkWorkspaceDirRenderable(workspaceDir: string): void {
   // eslint-disable-next-line no-control-regex
@@ -1642,8 +1581,8 @@ function buildConfig(): TomoConfig {
     Object.keys(mcpServers).map((serverName) => `mcp__${serverName}__*`),
   );
 
-  // The removed LiteLLM gateway (see `retiredConfigKeys`): never parsed, so a
-  // stale block cannot keep the daemon from starting.
+  // LiteLLM settings (see `retiredConfigKeys`) are never parsed, so a stale
+  // block cannot keep the daemon from starting.
   if (file.litellm !== undefined && file.litellm !== null) retireGateway("litellm");
   for (const name of RETIRED_GATEWAY_ENV) if (process.env[name]?.trim()) retireGateway(name);
 
@@ -1782,9 +1721,8 @@ function buildConfig(): TomoConfig {
       "saveInboundFiles (TOMO_SAVE_INBOUND_FILES)",
       boolLike,
       envVar("TOMO_SAVE_INBOUND_FILES") ?? file.saveInboundFiles,
-      // Defaults to the image setting, not to `true`: an existing config with
-      // saveInboundImages=false has already said "do not keep inbound
-      // attachments", and a new key must not quietly re-enable that.
+      // Defaults to the image setting, not `true`: saveInboundImages=false
+      // already says "do not keep inbound attachments".
       saveInboundImages,
     ),
     steering: validated("steering (TOMO_STEERING)", boolLike, envVar("TOMO_STEERING") ?? file.steering, true),
@@ -1870,9 +1808,8 @@ export function assertAuthConfigured(cfg: Pick<TomoConfig, "auth"> = config): vo
 
 /**
  * Refuse daemon startup while the config has validation problems. Called at
- * startup — NOT during config build, so `tomo init`, `tomo config`, and other
- * repair commands still work against a broken file (they see the defaults
- * plus `configIssues`).
+ * startup, not during config build, so repair commands (`tomo init`,
+ * `tomo config`) still work against a broken file.
  */
 export function assertConfigValid(issueList: readonly string[] = configIssues): void {
   if (issueList.length === 0) return;
@@ -1885,10 +1822,9 @@ export function assertConfigValid(issueList: readonly string[] = configIssues): 
 
 /**
  * Refuse daemon startup on a machine where `tomo init` never ran: no config
- * file and no owner. Without this the daemon came up owner-less, printed a web
- * link, and the page could only say "Choose an owner in web.ownerIdentity".
- * A config file without an owner still starts (groups can work); `tomo start`
- * prints `ownerMissingWarning` for it instead.
+ * file and no owner (an owner-less daemon's web page could only say "Choose an
+ * owner in web.ownerIdentity"). A config file without an owner still starts
+ * (groups can work); `tomo start` prints `ownerMissingWarning` instead.
  */
 export function assertSetUp(
   cfg: Pick<TomoConfig, "owner"> = config,
@@ -1907,9 +1843,8 @@ export function ownerMissingWarning(cfg: Pick<TomoConfig, "owner"> = config): st
 
 /**
  * Validate that there is a way to talk to Tomo: a chat channel, or the web UI
- * on its own. Called at daemon startup — NOT during config build, so that
- * `tomo init`, `tomo --help`, and other CLI commands work on a fresh install
- * with no config at all.
+ * on its own. Called at daemon startup, not during config build, so CLI
+ * commands work on a fresh install with no config.
  */
 export function assertChannelsConfigured(cfg: Pick<TomoConfig, "telegramToken" | "imessageProvider" | "web"> = config): void {
   if (!cfg.telegramToken && !imessageConfigured(cfg) && !cfg.web?.enabled) {
@@ -1919,11 +1854,7 @@ export function assertChannelsConfigured(cfg: Pick<TomoConfig, "telegramToken" |
   }
 }
 
-/**
- * Whether the iMessage channel is enabled. Selecting the provider is the whole
- * of it — the imsg CLI path defaults to "imsg" on PATH, so there is nothing
- * else to configure.
- */
+/** Selecting the provider is enough: the imsg CLI path defaults to "imsg" on PATH. */
 export function imessageConfigured(cfg: Pick<TomoConfig, "imessageProvider"> = config): boolean {
   return cfg.imessageProvider === "imsg";
 }

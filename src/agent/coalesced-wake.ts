@@ -2,8 +2,8 @@
  * One queued wake turn per session key: a wake asked for while one is
  * already queued merges into it. The key is freed when the queued turn
  * starts (so a wake asked for during the turn queues the next one) or when
- * the queue rejects it before it starts. Only a dedup guard: the turn itself checks whether
- * there is still anything to do.
+ * the queue rejects it before it starts. Only a dedup guard: the turn itself
+ * checks whether there is still anything to do.
  */
 export class CoalescedWake {
   private readonly queued = new Set<string>();

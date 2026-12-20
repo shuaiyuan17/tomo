@@ -23,7 +23,6 @@ import { localParts } from "../usage/local-time.js";
  */
 
 export interface GroupBudgetDeps {
-  /** The usage ledger's directory. */
   usageDir: () => string;
   /** The owner's time zone, whose day the cap is for. */
   timeZone: () => string;

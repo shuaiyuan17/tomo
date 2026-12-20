@@ -10,21 +10,21 @@ import type { SessionResolution } from "../router.js";
 import { fileTimestamp } from "../sessions/transcript-names.js";
 
 /**
- * DURABLE INBOUND INBOX.
+ * Durable inbound inbox.
  *
- * Between "the channel handed us a message" and "a turn has consumed it" a
- * message used to live only in memory (the InboundBatcher's Map, the
+ * Between "the channel handed over a message" and "a turn has consumed it" a
+ * message is otherwise only in memory (the InboundBatcher's Map, the
  * `queuedInbound` records, the SessionQueue's promise chain). The channels
- * acknowledge it at that same moment — imsg commits its rowid cursor when the
- * hand-off resolves, and grammY confirms a Telegram update before our
- * middleware even runs — so a daemon that dies before the turn starts loses
+ * acknowledge it at that same moment (imsg commits its rowid cursor when the
+ * hand-off resolves, and grammY confirms a Telegram update before Tomo's
+ * middleware runs), so a daemon that dies before the turn starts would lose
  * the message in both directions at once: never answered, never redelivered.
- * The graceful paths (stop(), uncaughtException) already record such messages
- * in the transcript as "not processed"; a SIGKILL, an OOM, a power cut or a
- * native crash records nothing.
+ * The graceful paths (stop(), uncaughtException) record such messages in the
+ * transcript as "not processed"; a SIGKILL, an OOM, a power cut or a native
+ * crash records nothing.
  *
  * The inbox closes that gap with one row per message in the `inbox` table of
- * Tomo's database (`tomo.db`), committed BEFORE custody is returned to the
+ * Tomo's database (`tomo.db`), committed before custody is returned to the
  * channel. Its status moves one way:
  *
  *   received — accepted; the row carries everything needed to re-dispatch it
@@ -34,24 +34,24 @@ import { fileTimestamp } from "../sessions/transcript-names.js";
  *              message) only so a redelivery is deduped, then pruned
  *
  * `received` rows are re-dispatched on the next daemon start; `started` rows
- * are NOT (the turn may already have run tools, sent replies — re-running it
- * risks doing it twice) — the agent tells the session instead. Dedup is on
+ * are not (the turn may already have run tools or sent replies, and re-running
+ * it risks doing that twice): the agent tells the session instead. Dedup is on
  * (channel, chatId, provider message id), which is what makes
- * persist-before-ack safe: a channel that redelivers a message whose ack we
- * never got to commit finds it already known.
+ * persist-before-ack safe: a channel that redelivers a message whose ack never
+ * got committed finds it already known.
  *
- * ONE DATABASE. The table shares this process's connection with the pending
+ * The table shares this process's connection with the pending
  * notes and the sub-session table (see sharedTomoDb), so a write here called
  * inside another store's transaction joins it: "this message is done" and
  * "the note that now carries it" commit together, or neither does.
  *
- * THE OLD FILE. `data/inbox.jsonl` (an append-only log, before the database)
- * is imported on first use: replayed, merged into the table in one
+ * The pre-database log, `data/inbox.jsonl` (append-only), is imported on
+ * first use: replayed, merged into the table in one
  * transaction (forward only: received < started < done), then renamed to
  * `inbox.jsonl.migrated-<ts>`. After a rollback (`tomo db export inbox`) the
  * file the older Tomo left replaces the table instead (see importLegacy).
  *
- * KNOWN LIMIT (accepted): a `start` that cannot be written twice in a row
+ * Accepted limit: a `start` that cannot be written twice in a row
  * leaves the row `received` on disk (it is `unreplayable` in memory, and
  * written as started at the next write that lands). A crash in that window
  * replays a message whose turn may already have replied: the at-least-once
@@ -80,7 +80,7 @@ export type PersistedMessage = Omit<IncomingMessage, "images" | "documents"> & {
 };
 
 export interface InboxRecord {
-  /** Dedup key — see {@link DurableInbox.idFor}. */
+  /** Dedup key: see {@link DurableInbox.idFor}. */
   id: string;
   channel: string;
   /** Receipt-time resolution, so a replay routes exactly where the original would have. */
@@ -102,7 +102,7 @@ export interface InboxRecord {
    * In memory only: the `start` mark could not be written, so the row may
    * still say `received`. The record is treated as started everywhere in
    * this process (never handed to a replay, written as started by the next
-   * write that lands) — see {@link DurableInbox.markStarted}.
+   * write that lands): see {@link DurableInbox.markStarted}.
    */
   unreplayable?: boolean;
 }
@@ -115,9 +115,9 @@ export type AcceptResult =
   /** Already known (pending or consumed): the caller must not dispatch it again. */
   | { status: "duplicate"; id: string }
   /**
-   * Not on disk. `closed`: the inbox was closed (shutdown) — the ordinary
+   * Not on disk. `closed`: the inbox was closed (shutdown); the ordinary
    * refusal path applies. `failed`: the write itself failed, which is an
-   * ingress fault the caller must surface (see Agent.enqueueMessage).
+   * ingress fault the caller must surface (see InboundDispatcher.enqueueMessage).
    */
   | { status: "unpersisted"; reason: "closed" | "failed" };
 
@@ -410,7 +410,7 @@ export function exportInboxToFile(db: TomoDb, out: string, opts: { mark?: boolea
     writeFileAtomicSync(out, body, { fsync: true });
     return live;
   }
-  // STAGED, MARKED, THEN PUBLISHED, so the file an older Tomo reads never
+  // Staged, marked, then published, so the file an older Tomo reads never
   // exists without the mark: a crash before the mark leaves only the staged
   // file (nobody reads it; the next start removes it); one after it leaves
   // the mark without the file, which the next start of this version drops
@@ -487,7 +487,7 @@ export class DurableInbox {
     return JSON.stringify(inboxKey ? [channel, chatId, messageId, inboxKey] : [channel, chatId, messageId]);
   }
 
-  /** Is this message already known — pending or consumed? Throws when the table cannot be read. */
+  /** Is this message already known, pending or consumed? Throws when the table cannot be read. */
   has(id: string): boolean {
     return this.db.get("SELECT 1 AS one FROM inbox WHERE id = ?", id) !== undefined;
   }
@@ -572,17 +572,17 @@ export class DurableInbox {
   }
 
   /**
-   * A turn began consuming these. From here a crash is NOT replayed.
+   * A turn began consuming these. From here a crash is not replayed.
    *
    * A `start` that cannot be written is the dangerous direction: the row
    * still says `received`, so a crash before `done` would re-run a turn that
    * may already have replied. The write is retried once; if it still fails,
-   * the records are `unreplayable` in memory — started for every purpose in
+   * the records are `unreplayable` in memory (started for every purpose in
    * this process, so nothing here ever hands them to a replay, and the next
-   * write that lands records them as started — and their ids are returned so
+   * write that lands records them as started) and their ids are returned so
    * the caller can raise it.
    *
-   * @returns ids whose `start` is NOT on disk (empty when all were written).
+   * @returns ids whose `start` is not on disk (empty when all were written).
    */
   markStarted(ids: readonly string[]): string[] {
     this.flushUnwrittenStarts();
@@ -636,7 +636,7 @@ export class DurableInbox {
   /**
    * These started records' turn was cut short by the `tomo restart` it ran
    * itself. Best effort: a mark that cannot be written leaves an ordinary
-   * interrupted record, which is the old behaviour.
+   * interrupted record.
    */
   markSelfRestart(ids: readonly string[], reason?: string): void {
     if (this.closed || ids.length === 0) return;
@@ -653,7 +653,7 @@ export class DurableInbox {
 
   /**
    * Consumed (answered, dropped, or recorded). Kept only as a dedup
-   * tombstone. Best effort: a failed write leaves the records live — the
+   * tombstone. Best effort: a failed write leaves the records live; the
    * worst case is a replay of something already handled, which is the safer
    * of the two errors.
    */
@@ -750,14 +750,13 @@ export class DurableInbox {
    * gone), so the next start only renames it.
    *
    * - After a rollback export (its mark in `meta`): the file is what the
-   *   older Tomo left, and it is the truth — it REPLACES the table. If it
+   *   older Tomo left, and it is the truth: it replaces the table. If it
    *   cannot be read or imported this throws: working from the table would
    *   replay what the older Tomo already started or answered. Without the
    *   file the export was not used: the mark is dropped.
-   * - Otherwise (the first start after the upgrade): MERGED, forward only
+   * - Otherwise (the first start after the upgrade): merged, forward only
    *   (see mergeRow). A file that cannot be read or imported is left where it
-   *   is and tried again at the next start, as the old log did when it could
-   *   not be read; until then no dedup id is pruned (see legacyPending).
+   *   is and tried again at the next start; until then no dedup id is pruned (see legacyPending).
    */
   private importLegacy(): void {
     const path = this.legacyPath;

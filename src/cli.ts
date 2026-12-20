@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The entry point. It checks the Node version BEFORE loading the rest: a
+// The entry point. It checks the Node version before loading the rest: a
 // static import of the CLI would load `node:sqlite` (and other modules an old
 // Node lacks) before any line here runs. Keep this file's own imports to
 // node-version.js, and its syntax plain.

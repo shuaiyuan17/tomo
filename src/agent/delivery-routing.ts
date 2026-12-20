@@ -26,9 +26,9 @@ export interface DeliveryRoutingDeps {
 }
 
 /**
- * Decides WHERE replies and proactive messages go, owns the in-flight
- * doorbell-routed turn count, handles doorbell assistant-record fallback, and
- * owns channel typing / passive-listen helpers.
+ * Decides where replies and proactive messages go. Owns the count of in-flight
+ * doorbell-routed turns, the doorbell's fallback when an assistant record
+ * cannot be written, and the typing and passive-listen helpers.
  */
 export class DeliveryRouting {
   /** Turns in flight whose delivery the doorbell routed to the app (agent/doorbell.ts), per session. */
@@ -84,10 +84,10 @@ export class DeliveryRouting {
 
   /**
    * Append an assistant record to `sessionKey`'s transcript. A record routed
-   * to the app (agent/doorbell.ts) IS the delivery of its text, so when it
+   * to the app (agent/doorbell.ts) is the delivery of its text, so when it
    * cannot be written the text goes to the owner's chat in full instead, the
    * waiting ping is taken back, and nothing is thrown (it was delivered).
-   * Every other record throws as before.
+   * Any other record's write error is thrown.
    */
   appendAssistantRecord(
     sessionKey: string,
@@ -157,8 +157,8 @@ export class DeliveryRouting {
   /**
    * Where a turn's reply goes: the router's reply target when its channel is
    * registered. When it is not:
-   * - Inbound PRIVATE chat: reply on the inbound chat (channel + chatId move together).
-   * - Inbound GROUP: fail closed (`undefined`) so a summoned group turn never leaks into the group.
+   * - Inbound private chat: reply on the inbound chat (channel and chatId move together).
+   * - Inbound group: fail closed (`undefined`) so a summoned group turn never leaks into the group.
    */
   resolveReplyDestination(
     resolution: { replyTarget: { channelName: string; chatId: string } },
@@ -185,7 +185,7 @@ export class DeliveryRouting {
 
   /**
    * Where something private for the session `key` goes (an MCP login link,
-   * an elicitation, an auth failure). With an owner configured that is ALWAYS
+   * an elicitation, an auth failure). With an owner configured that is always
    * the owner's DM; only an install with no owner falls back to the session's
    * own private chat.
    */

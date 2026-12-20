@@ -1,4 +1,4 @@
-import { lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ListChecks, X } from "lucide-react";
 import type { WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
@@ -83,8 +83,11 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const listed = (subsessions?.tasks.length ?? 0) > 0;
   const arrived = useAppeared(askingIds, "asking", listed, { anywhere: true });
   const settled = useAppeared(useMemo(() => rest.map((task) => task.id), [rest]), "subsessions", listed, { anywhere: true });
-  const leaving = useExiting(rest, subsessionKey);
-  const answered = useExiting(asking, subsessionKey);
+  // A row that only changed group is not also left behind to close up where it was: it is one row, listed once.
+  const restIds = useMemo(() => new Set(rest.map((task) => task.id)), [rest]);
+  const leaving = useExiting(rest, subsessionKey).filter(({ item, exiting }) => !(exiting && askingIds.includes(item.id)));
+  const answered = useExiting(asking, subsessionKey).filter(({ item, exiting }) => !(exiting && restIds.has(item.id)));
+  useRowFocusKept(askingIds.join(" "));
   const subMotion = (id: string, exiting: boolean, fresh: Set<string>) => exiting ? "motion-exit pointer-events-none" : fresh.has(id) ? "motion-drop" : undefined;
   const overNow = useRef<string | undefined>(undefined);
   const handleBackFromTask = useCallback(() => { setCameBack(true); setBackToSub(overNow.current); setOpened(undefined); }, []);
@@ -287,7 +290,30 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
 });
 
 /** A separator of a sub-session's small line: a fixed-width "·", as between a command's parts. */
-const DOT = <span aria-hidden="true" className="inline-block w-[1em] text-center">·</span>;
+/** Between the parts of a row's small line. The dot is decoration; the spaces around it are what a screen reader has between the parts. */
+const DOT = <> <span aria-hidden="true">·</span> </>;
+
+/**
+ * A sub-session's row is drawn in another list once it asks the owner something (and back once
+ * answered), so the row the keyboard was on is taken away and focus would fall to the page. This
+ * puts it on the row's new place. `groups`: changes whenever a row changes group.
+ */
+function useRowFocusKept(groups: string) {
+  const focused = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const note = (event: FocusEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : undefined;
+      focused.current = target?.matches("[data-subsession-row] > button") ? target.parentElement!.dataset.subsessionRow : undefined;
+    };
+    document.addEventListener("focusin", note);
+    return () => document.removeEventListener("focusin", note);
+  }, []);
+  useLayoutEffect(() => {
+    const id = focused.current;
+    if (id === undefined || (document.activeElement && document.activeElement !== document.body)) return;
+    document.querySelector<HTMLElement>(`[data-subsession-row="${CSS.escape(id)}"] > button`)?.focus();
+  }, [groups]);
+}
 
 /**
  * A sub-session's row, two lines: its title (two lines at most, then cut), and under it one small
@@ -328,7 +354,8 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
         <span className="flex min-h-[19.5px] items-center gap-2 text-[11px] leading-normal text-muted-foreground">
           <span data-row-title className="min-w-0 flex-1 truncate">{id}{DOT}{task.title}</span>{time}</span>
         <span data-row-detail className="mt-px line-clamp-3 text-[13px] leading-normal text-foreground [overflow-wrap:anywhere]">
-          <span data-row-state className="sr-only">{label}: </span>{ask ?? label}</span>
+          {ask === undefined ? <span data-row-state>{label}</span>
+            : <><span data-row-state className="sr-only">{t("subsession.asks", { state: label, ask })}</span><span aria-hidden="true">{ask}</span></>}</span>
       </span> : <span className="block min-w-0 flex-1">
         <span data-row-title className={cn("line-clamp-2 min-w-0 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", !open && "text-muted-foreground")}>{task.title}</span>
         <span className="mt-px flex min-w-0 items-baseline gap-2 text-[11px] leading-normal text-muted-foreground tabular-nums">

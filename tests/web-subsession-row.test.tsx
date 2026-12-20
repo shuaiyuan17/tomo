@@ -28,6 +28,8 @@ const row = (over: Partial<WebSubsession> = {}) => {
 };
 /** The text a sighted reader sees: without what is only for a screen reader. */
 const drawn = (el: HTMLElement) => { const copy = el.cloneNode(true) as HTMLElement; for (const hidden of copy.querySelectorAll(".sr-only")) hidden.remove(); return copy.textContent ?? ""; };
+/** What a screen reader has of it: without what is hidden from it, the white space as one space. */
+const heard = (el: HTMLElement) => { const copy = el.cloneNode(true) as HTMLElement; for (const hidden of copy.querySelectorAll("[aria-hidden=true]")) hidden.remove(); return (copy.textContent ?? "").replace(/\s+/g, " ").trim(); };
 
 describe("a sub-session's row", () => {
   it("is its title on a line of its own, then one small line: its id and the step it is on, the time at the end", () => {
@@ -40,7 +42,8 @@ describe("a sub-session's row", () => {
     expect(time.parentElement).not.toBe(title.parentElement);
     expect(time.parentElement).toBe(meta.parentElement);
     expect(time.previousElementSibling).toBe(meta);
-    expect(drawn(meta)).toBe("s7·Run the whole suite, wait for CI");
+    expect(drawn(meta)).toBe("s7 · Run the whole suite, wait for CI");
+    expect(heard(meta)).toBe("s7 Working Run the whole suite, wait for CI");
     // One line, cut where it does not fit; the time beside it is never cut.
     expect(meta.className).toContain("truncate");
     expect(time.className).toContain("shrink-0");
@@ -51,11 +54,11 @@ describe("a sub-session's row", () => {
     expect(working.one("[data-row-state]")!.className).toContain("sr-only");
     expect(working.one("[data-row-state]")!.textContent).toContain("Working");
     // No step to show: the state is what the line says.
-    expect(drawn(row().one("[data-row-meta]")!)).toBe("s7·Working");
-    expect(drawn(row({ status: "queued", working: false }).one("[data-row-meta]")!)).toBe("s7·Queued");
-    expect(drawn(row({ status: "waiting", waitingOn: "external", working: false, step: "Check back when the run ends" }).one("[data-row-meta]")!)).toBe("s7·Waiting·Check back when the run ends");
+    expect(drawn(row().one("[data-row-meta]")!)).toBe("s7 · Working");
+    expect(drawn(row({ status: "queued", working: false }).one("[data-row-meta]")!)).toBe("s7 · Queued");
+    expect(drawn(row({ status: "waiting", waitingOn: "external", working: false, step: "Check back when the run ends" }).one("[data-row-meta]")!)).toBe("s7 · Waiting · Check back when the run ends");
     // An ended task shows no step.
-    expect(drawn(row({ status: "finished", working: false, step: "Left over" }).one("[data-row-meta]")!)).toBe("s7·Done");
+    expect(drawn(row({ status: "finished", working: false, step: "Left over" }).one("[data-row-meta]")!)).toBe("s7 · Done");
   });
 
   it("leaves the model out of the list: it is in the row's hover text", () => {
@@ -80,9 +83,13 @@ describe("a sub-session's row", () => {
     expect(body.className).toContain("text-[13px]");
     expect(body.className).toContain("line-clamp-3");
     expect(body.className).toContain("text-foreground");
-    expect(body.textContent).toBe(`Needs you: ${ask}`);
+    expect(drawn(body)).toBe(ask);
+    // To a screen reader: the state, then what it asks, said once, as one sentence of the catalog.
+    expect(heard(body)).toBe(`Needs you: ${ask}`);
     const small = one("[data-row-title]")!;
-    expect(small.textContent).toBe("s7·Retry offline pack downloads");
+    expect(small.textContent).toBe("s7 · Retry offline pack downloads");
+    // The dot between the parts is decoration; a screen reader has a space there, not the two run together.
+    expect(heard(small)).toBe("s7 Retry offline pack downloads");
     expect(small.className).toContain("truncate");
     expect(small.parentElement!.className).toContain("text-[11px]");
     expect(small.nextElementSibling).toBe(one("[data-row-last-active]"));
@@ -94,7 +101,8 @@ describe("a sub-session's row", () => {
     const waiting = { status: "waiting", waitingOn: "owner", working: false, step: "Compare the two decoders" } as const;
     expect(drawn(row({ ...waiting, ask: "Decode in the background, or prefetch only?" }).one("[data-row-detail]")!)).toBe("Decode in the background, or prefetch only?");
     // An older daemon sends no question: the row says its state.
-    expect(drawn(row(waiting).one("[data-row-detail]")!)).toBe("Waiting for you");
+    expect(row(waiting).one("[data-row-detail]")!.textContent).toBe("Waiting for you");
+    expect(heard(row({ ...waiting, ask: "Which one?" }).one("[data-row-detail]")!)).toBe("Waiting for you: Which one?");
     expect(subsessionAsk(task({ ...waiting, ask: "Which one?" }))).toBe("Which one?");
     // Why a task waits on something else is not a question to the owner.
     expect(subsessionAsk(task({ status: "waiting", waitingOn: "external", working: false, ask: "stale" }))).toBeUndefined();
@@ -103,8 +111,8 @@ describe("a sub-session's row", () => {
 
   it("reads in Chinese too", async () => {
     await i18n.changeLanguage("zh-Hans");
-    expect(drawn(row({ status: "queued", working: false }).one("[data-row-meta]")!)).toBe("s7·排队中");
-    expect(row({ status: "finished", working: false, ownerAction: "合并 #3", reportSeq: 1 }).one("[data-row-detail]")!.textContent).toBe("等你处理: 合并 #3");
+    expect(drawn(row({ status: "queued", working: false }).one("[data-row-meta]")!)).toBe("s7 · 排队中");
+    expect(row({ status: "finished", working: false, ownerAction: "合并 #3", reportSeq: 1 }).one("[data-row-detail]")!).toSatisfy((el: HTMLElement) => heard(el) === "等你处理：合并 #3" && drawn(el) === "合并 #3");
   });
 });
 
@@ -141,6 +149,16 @@ describe("the rail's groups", () => {
     act(() => root.render(<TasksPanel key="all" tasks={[]} sessions={[]} subsessions={{ tasks: [asks], revision: 1 }} />));
     expect(host.querySelector('[data-testid="subsessions"]')).toBeNull();
     expect([...host.querySelectorAll<HTMLElement>("[data-rail-group]")].map((el) => el.textContent)).toEqual(["Needs you"]);
+  });
+
+  it("a task that starts to ask, or is answered, is one row at once: nothing of it is left where it was", () => {
+    const rows = (id: string) => [...host.querySelectorAll<HTMLElement>(`[data-subsession-row="${id}"]`)].map((el) => el.closest("[data-testid]")!.getAttribute("data-testid"));
+    act(() => root.render(<TasksPanel tasks={[]} sessions={[]} subsessions={{ tasks: [works, done], revision: 1 }} />));
+    expect(rows("s1")).toEqual(["subsessions"]);
+    act(() => root.render(<TasksPanel tasks={[]} sessions={[]} subsessions={{ tasks: [{ ...works, status: "waiting", waitingOn: "owner", working: false }, done], revision: 2 }} />));
+    expect(rows("s1")).toEqual(["subsessions-asking"]);
+    act(() => root.render(<TasksPanel tasks={[]} sessions={[]} subsessions={{ tasks: [works, done], revision: 3 }} />));
+    expect(rows("s1")).toEqual(["subsessions"]);
   });
 
   it("the Tasks button counts those that ask first, else what is running", () => {

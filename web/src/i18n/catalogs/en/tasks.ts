@@ -26,7 +26,7 @@ export const tasks = {
   note: { loading: "Opening…", missing: "Nothing recorded for this task yet.", gone: "This task has left the panel, so nothing more can be loaded.", error: "This task can't be shown right now." },
   command: { heading: "Command", truncated: "\n… (truncated)" },
   subsession: {
-    group: "Sub-sessions", asking: "Needs you", openTitle: "Open {{id}} to talk to it", activeNow: "now", activeNowTitle: "Active now", lastActive: "Last active {{when}}",
+    group: "Sub-sessions", asking: "Needs you", asks: "{{state}}: {{ask}}", openTitle: "Open {{id}} to talk to it", activeNow: "now", activeNowTitle: "Active now", lastActive: "Last active {{when}}",
     cloud: "Runs in the cloud (Claude Managed Agents)", agentCli: "Runs in {{agent}} on this machine", agentQuota: "quota unknown (counts against your {{agent}} subscription)", cloudSpend: "{{spent}} of {{budget}} spent", cloudSpent: "{{spent}} spent",
     earlier_one: "{{n}} earlier", earlier_other: "{{n}} earlier",
     state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },

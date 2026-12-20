@@ -55,16 +55,17 @@ export function isWorkingState(state: ReturnType<typeof subsessionState>): boole
 export function asksOwner(state: ReturnType<typeof subsessionState>): boolean {
   return state === "waitingOwner" || state === "needsYou";
 }
-/** What a task that asks the owner something says it needs: its question, or what its report asks them to do. */
+/** What a task that asks the owner something says it needs: what its report asks them to do, or the question it waits on (why it waits, from a daemon that does not send the question or for a pause). */
 export function ownerAsk(task: Pick<WebSubsession, "status" | "ownerAction" | "ask"> & { waitingReason?: string }): string | undefined {
   return task.status === "finished" ? task.ownerAction : task.status === "waiting" ? task.ask ?? task.waitingReason : undefined;
 }
 /** A question as two texts are compared: on one line, without the mark of a cut. */
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().replace(/…$/, "");
 /**
- * The question a waiting task asks is already the last thing it said in its
- * conversation (task_ask writes it there, whole): the opened view then leaves
- * it out of its header, where it would stand a second time, cut.
+ * The question a waiting task asks is the last thing the task said in its
+ * conversation (task_ask writes it there, whole; what the owner wrote after
+ * does not count): the opened view then leaves it out of its header, where
+ * it would stand a second time, cut.
  */
 export function askEndsConversation(ask: string | undefined, conversation: readonly Pick<WebSubsessionDetail["conversation"][number], "from" | "kind" | "text">[] | undefined): boolean {
   const last = conversation?.filter((entry) => entry.from === "task").at(-1);

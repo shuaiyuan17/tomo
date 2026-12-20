@@ -337,6 +337,8 @@ it("a task that asks the owner something leads the rail with what it asks, and t
   await button.click();
   await browserExpect(rail().getByTestId("subsessions-asking")).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsessions").locator("[data-subsession-row]")).toHaveCount(2);
+  // The keyboard is on s2's row when it moves to the group above.
+  await rail().locator('[data-subsession-row="s2"]').getByRole("button").focus();
 
   // s1's report asks the owner to merge; s2 asks a question and waits.
   expect(store.transition("s1", "finish", { expectFrom: ["active"] }).ok).toBe(true);
@@ -348,7 +350,10 @@ it("a task that asks the owner something leads the rail with what it asks, and t
   const asking = rail().getByTestId("subsessions-asking");
   await browserExpect(asking).toContainText("Needs you");
   await browserExpect(asking.locator('[data-subsession-row="s1"] [data-row-detail]')).toContainText("Merge PR #3 once you have looked at the screenshots");
-  await browserExpect(asking.locator('[data-subsession-row="s2"] [data-row-detail]')).toHaveText(`Waiting for you: ${question}`);
+  await browserExpect(asking.locator('[data-subsession-row="s2"] [data-row-detail] [aria-hidden=true]')).toHaveText(question);
+  await browserExpect(asking.locator('[data-subsession-row="s2"] [data-row-state]')).toHaveText(`Waiting for you: ${question}`);
+  // Its row was drawn anew in this group: the keyboard is still on it, not dropped to the page.
+  await browserExpect(asking.locator('[data-subsession-row="s2"]').getByRole("button")).toBeFocused();
   // Each is listed once (its old row closes up and goes), and "Sub-sessions" has nobody left to show.
   await browserExpect(rail().locator('[data-subsession-row="s1"]')).toHaveCount(1);
   await browserExpect(rail().getByTestId("subsessions")).toHaveCount(0);
@@ -363,8 +368,8 @@ it("a task that asks the owner something leads the rail with what it asks, and t
   await browserExpect(badge).toHaveAttribute("data-badge", "asking");
   await browserExpect(badge).toHaveText("2");
   await browserExpect(button).toHaveAccessibleName("Tasks, 2 need you");
-  const colours = await badge.evaluate((el) => { const probe = document.createElement("i"); probe.className = "bg-warn"; document.body.append(probe); const warn = getComputedStyle(probe).backgroundColor; probe.remove(); return { badge: getComputedStyle(el).backgroundColor, warn }; });
-  expect(colours.badge).toBe(colours.warn);
+  // (Once its colour has settled: it fades from the running count's.)
+  await browserExpect.poll(() => badge.evaluate((el) => { const probe = document.createElement("i"); probe.className = "bg-warn"; document.body.append(probe); const warn = getComputedStyle(probe).backgroundColor; probe.remove(); return getComputedStyle(el).backgroundColor === warn; })).toBe(true);
   // Keyboard: the rows are still buttons, in the order drawn, and Enter opens one.
   await asking.locator('[data-subsession-row="s1"]').getByRole("button").focus();
   await page.keyboard.press("Tab");

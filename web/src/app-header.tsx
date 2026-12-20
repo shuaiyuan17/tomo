@@ -21,7 +21,6 @@ export function Mark({ className }: { className?: string }) {
   return <svg className={cn("size-10 shrink-0 fill-none stroke-primary stroke-2 [stroke-linecap:round]", className)} viewBox="0 0 40 40" aria-hidden="true"><path d="M 32 14 C 36 20, 32 32, 20 32 C 8 32, 5 22, 10 14 C 14 7, 26 6, 30 12" /></svg>;
 }
 
-/** A layer toggle in the top bar (pressed while its layer is open). */
 /**
  * What the Tasks button's badge counts: the sub-sessions that ask the owner something while there
  * are any (drawn in the warn colour: the rail may be closed, and those wait on them), else what is
@@ -31,6 +30,7 @@ export function tasksBadge({ asking, running }: { asking: number; running: numbe
   return asking > 0 ? { count: asking, kind: "asking" } : running > 0 ? { count: running, kind: "running" } : undefined;
 }
 
+/** A layer toggle in the top bar (pressed while its layer is open). */
 interface Toggle { ref: Ref<HTMLButtonElement>; pressed: boolean; onToggle: () => void }
 
 /**

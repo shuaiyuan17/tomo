@@ -25,7 +25,7 @@ export interface ClaudeHookCallInput {
 
 /**
  * `mcp__<server>__<tool>`: the server ends at the first `__`, the tool is the
- * rest. The same split as `toolSummary` (tool-summary.ts) and
+ * rest. The same split as `mcpTitle` (tool-summary.ts) and
  * `mcpServerFromToolName` (mcp-auth-refresh.ts).
  */
 const MCP_TOOL_NAME = /^mcp__(.+?)__(.+)$/;

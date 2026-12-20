@@ -81,7 +81,7 @@ const retentionDaysSchema = z.coerce.number().finite().min(1, "expected at least
  * unsafe: the defaults turn `activityLog` and `includeMessageText` on, so a
  * typo in `port` would start writing transcript text into activity.ndjson for
  * an owner who turned it off. Only the offending field falls back, with its
- * own configIssue.
+ * own entry in `configIssues`.
  */
 export function parseMetricsConfig(raw: unknown): MetricsConfig {
   const entry = block("metrics", raw);

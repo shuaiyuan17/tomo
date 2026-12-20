@@ -718,7 +718,7 @@ export class LiveSessionManager {
     // Only a conversation with no known account (first run after upgrade) may be moved by the CLI without failover.
     const allowAccountSwitch = !!profile && !!resumeId && (subscriptionFailoverEnabled() || boundProfile === undefined);
     // What the CLI about to start will find in the skills folder; a later
-    // change is reloaded between turns (preTurnSkills).
+    // change is reloaded between turns (`SessionSkills.preTurn`).
     const skillsAtStart = this.skills.signatureAtStart();
     const mcp = await this.mcp.prepare(key);
     // Read where the tools are: the internal server below decides from the same config.

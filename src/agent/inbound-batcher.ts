@@ -36,9 +36,9 @@ export interface InboundBatcherHost {
   canSteerIntoSession(sessionKey: string, items: readonly InboundItem[]): boolean;
   /**
    * Queue a drained batch as its own turn, in a way shutdown can still find
-   * it (Agent.enqueueInboundForSession). It can wait a long time behind the
-   * turn it was not allowed to join, and a batch that is only a closure on
-   * the session queue is lost if the daemon stops meanwhile.
+   * it (InboundDispatcher.enqueueInboundForSession). It can wait a long time
+   * behind the turn it was not allowed to join, and a batch that is only a
+   * closure on the session queue is lost if the daemon stops meanwhile.
    */
   enqueueInbound(sessionKey: string, items: InboundItem[]): void;
 }

@@ -46,7 +46,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 
 - `src/cli.ts`, `src/cli/`: commands; `cli/start.ts` wires the daemon.
 - `src/config.ts`: the config, built at import from `config.json` and the environment; `src/config/`: one module per section.
-- `src/agent.ts`: ingress, turn dispatch, notifications. `src/agent/`: turn execution and the agent's collaborators.
+- `src/agent.ts`: the `Agent`: builds and holds its collaborators, takes channels (`addChannel`), starts and stops, notifies the owner. `src/agent/`: the collaborators: ingress (`inbound-dispatcher.ts`), turn execution, delivery.
 - `src/owner.ts`, `router.ts`, `people.ts`: who is who, admission, session keys, summons.
 - `src/channels/`: Telegram, iMessage (`imsg`), local web. `src/web/`: the supervised HTTP/SSE process. `web/`: the browser UI.
 - `src/sessions/`: registry, transcripts, pending notes, summons. `src/lcm/`: context management. `src/memory/`: the memory tools' store.
@@ -68,7 +68,7 @@ Never parse a key or build a transcript path by hand: use `src/sessions/keys.ts`
 
 ## Message flow
 
-1. A channel hands a message to `agent.enqueueMessage()`: admission, then the durable inbox, then custody goes back to the channel. Work is serialized per session key.
+1. A channel hands a message to its `onMessage` handler, which `Agent.addChannel` points at `InboundDispatcher.enqueueMessage()`: admission, then the durable inbox, then custody goes back to the channel. Work is serialized per session key.
 2. `TurnRunner` → `LiveSession.send()` → the SDK. Each completed assistant block ships to the channel as it closes (no partial-token streaming).
 3. After the `result` event the joined response drives only the transcript, logging, and the silence and error policy.
 

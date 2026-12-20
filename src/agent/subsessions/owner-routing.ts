@@ -18,7 +18,7 @@ export interface TaskOwnerRoutingDeps {
   subsessions(): SubsessionService | undefined;
   router(): Pick<OwnerRouter, "ownerSessionKey" | "resolve">;
   inbox(): DurableInbox | undefined;
-  /** Hand a message on to the session it resolves to (Agent.dispatchInbound). */
+  /** Hand a message on to the session it resolves to (InboundDispatcher.dispatchInbound). */
   dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean;
 }
 

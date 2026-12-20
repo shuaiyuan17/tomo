@@ -296,7 +296,7 @@ export interface LiveSessionManagerDeps {
   handleTurnComplete?(key: string): void;
   /** A compact ran on the session during the turn that just ended. */
   onCompacted?(key: string): void;
-  /** Post-turn context-pressure check (Agent.maybeNudgeCompact). */
+  /** Post-turn context-pressure check (ContextNudger.maybeNudgeCompact). */
   maybeNudgeCompact(key: string, ctx: QueryResult | null): void;
   /**
    * After a turn: is the context full enough (or did the turn end on "Prompt

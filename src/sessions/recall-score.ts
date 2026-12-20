@@ -1,28 +1,12 @@
 /**
- * Scoring for transcript recall (`recall_conversation`).
- *
- * A query is cut into tokens, every message is scored by which tokens it
- * holds, and rare tokens count more than common ones, so the query's words
- * need not appear together or in order.
- *
- * No dependency and no dictionary. Text in scripts written without spaces
- * (Han, kana) is cut into overlapping two-character pieces; everything else is
- * cut into words.
- *
- * - Words are lowercased runs of letters and digits, kept at two characters or
- *   more, and matched as whole words: `id` does not match `idea`.
- * - A run of Han / kana characters gives its adjacent two-character pieces; a
- *   run of one character gives that character. They match as substrings.
- * - A piece that holds one of ten very common function characters is dropped,
- *   and so is such a character standing alone: "搬家的时间" is 搬家 + 时间,
- *   not also 家的 and 的时, which match half the transcript.
- * - A query that cuts to nothing ("的", "a") is matched as a whole substring.
- *
- * Token weights come from the scan itself: the scorer counts, for each token,
- * how many of the scanned messages hold it. A message's score for a query is
- * the weight of the tokens it holds over the weight of all the query's tokens,
- * plus `PHRASE_BONUS` when the whole query appears verbatim. Several queries
- * (phrasings) may be given; a message's score is its best over them.
+ * Scoring for `recall_conversation`: rare tokens count more, and a query's
+ * words need not appear together or in order. No dictionary: words are
+ * lowercased letter/digit runs of two or more, matched whole (`id` misses
+ * `idea`); Han/kana runs give overlapping two-character pieces matched as
+ * substrings, dropping pieces with a very common function character (so
+ * "搬家的时间" is 搬家 + 时间). A query that cuts to nothing matches as a whole
+ * substring. Weights come from the scan itself; a message scores its best over
+ * the phrasings, plus `PHRASE_BONUS` for a verbatim match.
  */
 
 /** Function characters that make a two-character piece worthless. */
@@ -38,18 +22,10 @@ const MIN_HITS_LONG_QUERY = 2;
 /** Tokens kept per query: a pasted paragraph must not turn every message into
  *  dozens of substring tests. */
 const MAX_TOKENS_PER_QUERY = 32;
-/**
- * Rarity stops counting below one message in this many. Document counts of
- * one or two are noise, and without a ceiling a piece that happens to appear
- * once in the whole transcript outweighs the two real words next to it.
- */
+/** Counts of one or two are noise: without a ceiling, a piece seen once outweighs the real words beside it. */
 const RARITY_CEILING = 1000;
 
-/**
- * How many leading characters of one message are scored. The scan's clock is
- * read only between messages, so one message's cost must be bounded on its
- * own; a message this long is a pasted log or file, not conversation.
- */
+/** The clock is read only between messages, so one message's cost is bounded here; longer is a pasted log, not conversation. */
 export const RECALL_MAX_SCORED_CHARS = 100_000;
 
 const SPACELESS_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
@@ -68,12 +44,7 @@ type RecallTokenKind =
 export interface RecallToken {
   text: string;
   kind: RecallTokenKind;
-  /**
-   * A piece cut from a run of three or more characters. Such a piece may
-   * straddle two words ("搬家时间" gives 家时), so when it appears nowhere in
-   * the scanned messages it is treated as an artefact of the cutting and left
-   * out of the query, instead of counting as a rare word nothing matched.
-   */
+  /** May straddle two words ("搬家时间" gives 家时): when nothing holds it, it is dropped from the query, not counted as a rare miss. */
   maybeArtefact: boolean;
 }
 
@@ -104,11 +75,7 @@ function isWordChar(char: string): boolean {
   return WORD_CHAR.test(char) && !SPACELESS_CHAR.test(char);
 }
 
-/**
- * The part of an over-long message that is scored: its first
- * `RECALL_MAX_SCORED_CHARS` characters, less a word the cut would split.
- * Left in, the first half of "ramenshop" would read as the whole word "ramen".
- */
+/** Less a word the cut would split: half of "ramenshop" would read as "ramen". */
 function scoredPart(content: string): string {
   let end = RECALL_MAX_SCORED_CHARS;
   if (isWordChar(charAt(content, end)) || (content.charCodeAt(end) >= 0xdc00 && content.charCodeAt(end) <= 0xdfff)) {
@@ -120,12 +87,7 @@ function scoredPart(content: string): string {
   return content.slice(0, end);
 }
 
-/**
- * Rewrites each hit's `at` (a position in `text.toLowerCase()`) in place into
- * the position in `text` it came from. They differ when lowercasing
- * lengthens the string ("İ" becomes two code units), and the excerpt is cut
- * from the original. One walk over the text for all positions.
- */
+/** In place: lowercasing can lengthen the string ("İ"), and the excerpt is cut from the original. */
 function mapToOriginal(text: string, hits: readonly TokenHit[]): void {
   const order = [...hits].sort((a, b) => a.at - b.at);
   let next = 0;
@@ -141,10 +103,7 @@ function mapToOriginal(text: string, hits: readonly TokenHit[]): void {
   for (const hit of order.slice(next)) hit.at = original;
 }
 
-/**
- * Cut one query into tokens. Exported for tests. Empty for a query with
- * nothing to cut ("的", "a", "!!").
- */
+/** Empty for a query with nothing to cut ("的", "a", "!!"). */
 export function tokenizeRecallQuery(query: string): RecallToken[] {
   const tokens: RecallToken[] = [];
   const seen = new Set<string>();
@@ -175,14 +134,7 @@ export function tokenizeRecallQuery(query: string): RecallToken[] {
   return tokens.slice(0, MAX_TOKENS_PER_QUERY);
 }
 
-/**
- * Where `needle` first appears in `haystack` (both lowercase), or -1.
- *
- * With `wholeWords`, an occurrence only counts when it is not glued to more
- * word characters: an edge of the needle that is a word character must not
- * have another word character next to it. Spaceless-script characters are not
- * word characters, so "offer" is found in "那个offer".
- */
+/** Both lowercase. `wholeWords`: not glued to more word characters; spaceless-script characters are not word characters ("那个offer"). */
 export function findIn(haystack: string, needle: string, wholeWords: boolean): number {
   let at = haystack.indexOf(needle);
   if (!wholeWords) return at;
@@ -249,11 +201,7 @@ export interface RecallScoredResult<T> {
   matched: number;
 }
 
-/**
- * Scores the messages of one scan. `observe` every message in the search
- * window (matching or not: the token weights are counted over all of them),
- * then call `results` once.
- */
+/** `observe` every message in the window, matching or not (weights count all), then `results` once. */
 export class RecallScorer<T> {
   private readonly table: TableToken[] = [];
   private readonly queries: ScoredQuery[] = [];
@@ -326,12 +274,7 @@ export class RecallScorer<T> {
     this.candidates.push({ item, hits, phraseMask });
   }
 
-  /**
-   * The best `limit` messages. `newestFirst` orders two items the way the
-   * caller's history runs (negative when `a` is the newer); it breaks ties
-   * between equal scores toward the newer message and gives the final order,
-   * which is oldest first.
-   */
+  /** `newestFirst` breaks ties toward the newer message; the result is oldest first. */
   results(limit: number, newestFirst: (a: T, b: T) => number): RecallScoredResult<T> {
     const scored: RecallScoredHit<T>[] = [];
 
@@ -375,11 +318,7 @@ export class RecallScorer<T> {
     return { hits: kept, matched: scored.length };
   }
 
-  /**
-   * A token's weight: the usual inverse document frequency over the observed
-   * messages, flat below one message in `RARITY_CEILING`. A token no message
-   * holds weighs as much as the rarest that one does.
-   */
+  /** Inverse document frequency, flat below one in `RARITY_CEILING`; a token nothing holds weighs as the rarest that one does. */
   private weight(holders: number): number {
     const share = Math.max(holders, 1) / Math.max(this.observed, 1);
     return Math.log(1 + 1 / Math.max(share, 1 / RARITY_CEILING));

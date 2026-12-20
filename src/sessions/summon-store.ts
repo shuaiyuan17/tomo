@@ -16,22 +16,14 @@ function isSummonEntry(value: unknown): value is SummonEntry {
 
 const DEFAULT_SUMMON_EXPIRY_MS = 60 * 60 * 1000;
 
-/** A key's activity touch is persisted at most this often. Every message
- *  updates lastActivityAt in memory; expiry is hour-grained, so a disk write
- *  per message buys nothing. */
+/** Expiry is hour-grained, so a disk write per message buys nothing. */
 const TOUCH_PERSIST_INTERVAL_MS = 60_000;
 
 /**
- * /summon state: group → dm:<identity> routing overrides. Survives restarts.
- * An entry lapses after `expiryMs` of group inactivity, checked lazily on the
- * next access (there is no timer). A null filePath keeps the store in memory
- * (tests).
- *
- * A summon routes a group into the owner's private session, so an unknown one
- * routes nothing: a summons file that cannot be read summons no group and is
- * never overwritten (`KeyedJsonFile`), and a row of the wrong shape is no
- * summon. `isUnreadable` lets the daemon treat the owner's session as one a
- * group may have been summoned into.
+ * /summon state: group → `dm:` routing overrides, lapsing after `expiryMs` of
+ * group inactivity (checked lazily). An unknown summon routes nothing: an
+ * unreadable file summons no group and is never overwritten. `isUnreadable`
+ * lets the daemon treat the owner's session as one a group may be summoned into.
  */
 export class SummonStore {
   private readonly file: KeyedJsonFile<SummonEntry>;

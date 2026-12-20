@@ -30,9 +30,7 @@ const UNLINKED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** The ledger's critical section has the registry's profile, so the registry's budget. */
 const LEGACY_STEM_LEDGER_LOCK_OPTIONS: FileLockOptions = { timeoutMs: 2_000 };
 
-// Floor for the in-memory transcript tail: covers historyLimit user turns
-// with margin (a turn is typically 2-3 messages) while keeping months of
-// history out of daemon memory.
+// Covers historyLimit user turns with margin while keeping months of history out of memory.
 const TRANSCRIPT_TAIL_MIN = 200;
 // Rotate the active transcript once it outgrows this (see TranscriptRotator).
 const TRANSCRIPT_ROTATE_BYTES = 2 * 1024 * 1024;
@@ -70,12 +68,7 @@ export class SessionStore {
   private readonly files: TranscriptFiles;
   /** Monthly rotation of an active transcript that outgrew its size (transcript-rotator.ts). */
   private readonly rotator: TranscriptRotator;
-  /**
-   * Messages loaded from a read-only legacy sidecar. They are in
-   * `session.messages` so the model sees that history, but they are another
-   * seq run, so `getLastSeq` skips them. Identity-keyed rather than a flag on
-   * the record, so the record itself is never changed.
-   */
+  /** Legacy sidecar messages: shown to the model, but another seq run, so `getLastSeq` skips them. Identity-keyed so the record is never changed. */
   private sidecarMessages = new WeakSet<SessionMessage>();
   /** The legacy transcript filename migration (legacy-transcripts.ts). */
   private readonly legacyTranscripts: LegacyTranscriptMigration;
@@ -89,9 +82,7 @@ export class SessionStore {
       tailMessages?: number;
       rotateBytes?: number;
       readOnly?: boolean;
-      /** False for a command that only looks: expired sessions are left for
-       *  the daemon to delete. Unlike `readOnly`, an old or damaged registry
-       *  is still migrated or recovered, so the command sees every session. */
+      /** False for a command that only looks: expired sessions are left for the daemon. An old or damaged registry is still migrated or recovered. */
       cleanup?: boolean;
       /** Tomo's database (pending notes live there). Defaults to `RuntimePaths.dbPath`. */
       dbPath?: string;
@@ -176,13 +167,9 @@ export class SessionStore {
   get(key: string): Session {
     if (this.readOnly) throw new Error("Use readSnapshot/readHistoryFiles for read-only access");
     // Before the cache lookup: a migration that moves this key's files drops
-    // the cached session, so the reload below sees the new files. Left to
-    // `safeKey`, it would run inside `append` after the seq was taken from the
-    // stale tail. For a settled key this is a `Set.has`.
-    //
-    // A key whose own active file is known to hold another key's history, not
-    // yet quarantined, gets an empty session. Every other deferral serves what
-    // is on disk, which is almost certainly the key's own.
+    // the cached session, and inside `append` it would run after the seq was
+    // taken from the stale tail. A key whose active file is known to hold
+    // another key's history gets an empty session; other deferrals serve the disk.
     const settled = this.legacyTranscripts.ensureTranscriptMigrated(key);
     if (!settled) {
       if (this.legacyTranscripts.servesMixedTranscript(key)) return this.legacyTranscripts.withheldSession(key);
@@ -293,12 +280,9 @@ export class SessionStore {
 
   /** The highest seq in the session's own sequence (sidecars excluded). */
   private getLastSeq(session: Session): number {
-    // The max over the tail, not the newest record's: a hand-edited transcript
-    // can hold seqs out of order, and a seq handed out twice is data loss
-    // (rotation drops a record whose seq it has already archived).
-    //
-    // Sidecar records are skipped: seq is unique only within the active file
-    // and its rotations, and the rotation dedupe cannot see a sidecar.
+    // The max over the tail: a hand-edited transcript can hold seqs out of
+    // order, and a seq handed out twice is lost at rotation. Sidecar records are
+    // skipped (another seq run).
     let max: number | null = null;
     for (const msg of session.messages) {
       if (this.sidecarMessages.has(msg)) continue;
@@ -306,9 +290,7 @@ export class SessionStore {
       if (seq !== null && (max === null || seq > max)) max = seq;
     }
     if (max !== null) return max;
-    // No seq in the tail: rotation may have moved every message into archives
-    // (a session idle across a month boundary). Continue from the max of the
-    // newest archive that has one, so seq stays monotonic.
+    // Every message may have rotated into archives: continue from the newest archive's max.
     for (const file of this.listTranscriptArchives(session.key)) {
       let archiveMax: number | null = null;
       for (const record of iterateJsonlBackwardsSync<SessionMessage>(file)) {
@@ -339,11 +321,7 @@ export class SessionStore {
 
   // --- SDK Session Registry ---
 
-  /**
-   * The active Claude session id for a key. Its callers open the Claude SDK's
-   * files under this id, so a key linked on another runtime answers undefined;
-   * see `getSessionLink` and `hasSessionLink` for the runtime-neutral questions.
-   */
+  /** Claude links only: callers open the SDK's files under this id. Runtime-neutral: `getSessionLink`, `hasSessionLink`. */
   getSdkSessionId(key: string): string | undefined {
     // Re-read to pick up another process's changes (a CLI command).
     this.loadRegistry();
@@ -362,11 +340,7 @@ export class SessionStore {
     return { runtime: entryRuntime(entry)!, id: entry.sdkSessionId };
   }
 
-  /**
-   * The session of `runtime` the key holds: its active link when that is on
-   * `runtime`, else the one parked for it. What to resume when opening a
-   * session on `runtime`.
-   */
+  /** The active link when on `runtime`, else the one parked for it: what to resume on `runtime`. */
   sessionIdOn(key: string, runtime: RuntimeId): string | undefined {
     const link = this.getSessionLink(key);
     if (link?.runtime === runtime) return link.id;
@@ -388,12 +362,7 @@ export class SessionStore {
     return entry ? owedHandoffOf(entry) : undefined;
   }
 
-  /**
-   * The owed hand-off was told: remove it, if the entry still records this
-   * one (a later switch may have replaced it). Nothing is written otherwise.
-   * Bookkeeping: a save that fails keeps it in memory for the next save, and
-   * at worst the hand-off is told once more.
-   */
+  /** Only if the entry still records this hand-off. Bookkeeping: a failed save at worst tells it once more. */
   settleHandoff(key: string, told: OwedHandoff): void {
     this.mutateRegistry("settleHandoff", "bookkeeping", () => {
       const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
@@ -404,12 +373,7 @@ export class SessionStore {
     });
   }
 
-  /**
-   * The input of the turn the switch was made for reached the session
-   * switched to: the owed hand-off leaves those records out (`skip`), if the
-   * entry still records this one. Nothing is written otherwise.
-   * Bookkeeping, like `settleHandoff`.
-   */
+  /** The switching turn's input reached the new session: leave those records out, if the entry still records this hand-off. */
   skipHandoffInput(key: string, owed: OwedHandoff, skip: readonly number[]): void {
     this.mutateRegistry("skipHandoffInput", "bookkeeping", () => {
       const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
@@ -420,13 +384,7 @@ export class SessionStore {
     });
   }
 
-  /**
-   * The last transcript seq before the key's current conversation began
-   * (`SessionEntry.startSeq`), or undefined when none is on record. The latest
-   * on any of the key's entries, retired ones included: a link cleared by
-   * something other than /new leaves no active entry until the next one, which
-   * carries it on.
-   */
+  /** The latest on any of the key's entries, retired included: a link cleared other than by /new leaves no active entry until the next carries it on. */
   conversationStartSeq(key: string): number | undefined {
     this.loadRegistry();
     return this.latestStartSeq(key);
@@ -449,10 +407,8 @@ export class SessionStore {
   }
 
   /**
-   * `/new` with the OpenCode runtime on: record where the new conversation
-   * begins (`SessionEntry.startSeq`, the last seq now) on the key's active
-   * entry, or a metadata-only stub when `/new` left none. A seq, not a time,
-   * so clocks and expiry do not matter. Bookkeeping: if the save fails, a
+   * `/new` with OpenCode on: the last seq now, on the active entry or a stub.
+   * A seq, so clocks and expiry do not matter. Bookkeeping: on a failed save a
    * first switch falls back to the start recorded before.
    */
   markConversationStart(key: string): void {
@@ -465,22 +421,13 @@ export class SessionStore {
     });
   }
 
-  /**
-   * Whether the key has a conversation the next turn resumes: a link on a
-   * runtime in SESSION_RUNTIMES. Every caller asking "is there a conversation"
-   * uses this, so they agree.
-   */
+  /** A link on a runtime in SESSION_RUNTIMES. Every "is there a conversation" question uses this. */
   hasSessionLink(key: string): boolean {
     const link = this.getSessionLink(key);
     return link !== undefined && SESSION_RUNTIMES.includes(link.runtime);
   }
 
-  /**
-   * Whether this build may use the entry's session id. False for a link on a
-   * runtime it does not know (a newer build wrote it): the id is not a session
-   * of ours, so the key reads as unlinked and a turn starts fresh. The entry
-   * itself is left as it is. Warned once per key.
-   */
+  /** False for a runtime this build does not know: the key reads as unlinked, the entry is left as is, warned once per key. */
   private resumable(entry: SessionEntry): boolean {
     if (entryRuntime(entry) !== undefined) return true;
     warnOnce(this.foreignRuntimeWarned, entry.channelKey, () => log.warn(
@@ -490,11 +437,7 @@ export class SessionStore {
     return false;
   }
 
-  /**
-   * The usage baseline recorded for the SDK session `key` currently links to,
-   * or undefined when there is none (never recorded, reset, or recorded for a
-   * different SDK session id).
-   */
+  /** Undefined when never recorded, reset, or recorded for another SDK session id. */
   getUsageBaseline(key: string): UsageBaseline | undefined {
     this.loadRegistry();
     this.noteStaleRead("getUsageBaseline");
@@ -515,10 +458,8 @@ export class SessionStore {
    *  `sessionId` belongs to; it replaces the one of any link it supersedes. */
   setSdkSessionId(key: string, sessionId: string, replaces?: string, runtime: RuntimeId = DEFAULT_RUNTIME): void {
     this.mutateRegistry("setSdkSessionId", "link", () => {
-      // The entry was linked to `replaces` (an id chosen before the first turn)
-      // and the SDK ran it under another id: the same conversation, so the
-      // entry is corrected in place and keeps its title, participants and
-      // stats.
+      // Linked to `replaces` (chosen before the first turn), run by the SDK
+      // under another id: the same conversation, corrected in place.
       const early = replaces !== undefined
         ? this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null && e.sdkSessionId === replaces)
         : undefined;
@@ -530,9 +471,7 @@ export class SessionStore {
         this.saveRegistry();
         return;
       }
-      // A metadata-only stub (from setChatTitle or addParticipant before any SDK
-      // session, e.g. a freshly summoned group) is upgraded in place so its
-      // title and participants survive.
+      // A metadata-only stub is upgraded in place so its title and participants survive.
       const stub = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null && !e.sdkSessionId);
       if (stub) {
         stub.sdkSessionId = sessionId;
@@ -543,9 +482,8 @@ export class SessionStore {
         return;
       }
 
-      // A new id on the same runtime, with links parked for other runtimes:
-      // they stay with the key. Retire and relink in one write, since a crash
-      // between two saves would strand the parked links on the retired entry.
+      // Parked links stay with the key: retire and relink in one write, or a
+      // crash between saves strands them on the retired entry.
       const superseded = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null && e.sdkSessionId);
       if (superseded && hasParkedLinks(superseded) && entryRuntime(superseded) === runtime) {
         const now = Date.now();
@@ -633,36 +571,18 @@ export class SessionStore {
   }
 
   /**
-   * Move a key's conversation onto runtime `to`. The active link is parked
-   * (with `seenSeq`, the last transcript seq its session has seen, and its
-   * usage baseline) and the link parked for `to` becomes active. With none
-   * parked for `to`, the entry is left as a stub for the new runtime's first
-   * `setSdkSessionId` to fill. Title, participants, reply target and stats stay:
-   * it is the same conversation.
+   * Move a key's conversation onto runtime `to`: the active link is parked
+   * (with `seenSeq` and its usage baseline) and `to`'s parked link becomes
+   * active, or the entry is left as a stub for `setSdkSessionId` to fill.
+   * Returns the link now active (`id: undefined`: the caller links one).
+   * Nothing is written when nothing moves.
    *
-   * Returns the link now active for `to` (and the seq its session had seen when
-   * parked), or `id: undefined` when the caller's `setSdkSessionId` must link
-   * one. Nothing is written when nothing moves: no entry, already on `to`, or
-   * an entry on a runtime this build does not know.
-   *
-   * `startId`: the id of the session `to` starts on, if the caller has one.
-   * Used only when nothing is parked for `to`, and linked in the same write so
-   * no stub holds only a parked link (a build from before parked links would
-   * take it for empty and link over it). Pass it when you can.
-   *
-   * An active link beside a parked one of its own runtime is an older build's
-   * doing. The active one ran last, so it is parked; the other is retired like
-   * any replaced link (its own unlinked entry), never dropped, so its file
-   * still expires.
-   *
-   * Linking another runtime's session without calling this first gets
-   * `setSdkSessionId`'s usual replacement: the old link is retired, not parked.
-   *
-   * `handoff`: what the session of `to` is owed (`SessionEntry.handoff`),
-   * recorded in the same write when this is a switch (the active link was
-   * another runtime's, or there was none and `to`'s comes back from parking).
-   * Every move removes any earlier hand-off, so it always names the runtime now
-   * active.
+   * `startId` is linked in the same write when nothing is parked for `to`, so
+   * no stub holds only a parked link (an older build would link over it). An
+   * active link beside a parked one of its own runtime is parked (it ran last)
+   * and the other retired, never dropped, so its file still expires. `handoff`
+   * is recorded in the same write on a real switch; every move clears an
+   * earlier one.
    */
   switchRuntimeLink(key: string, to: RuntimeId, seenSeq: number, startId?: string, handoff?: { sinceSeq: number; untilSeq: number; skip?: readonly number[] }): { runtime: RuntimeId; id: string | undefined; seenSeq: number | undefined } {
     return this.mutateRegistry("switchRuntimeLink", "link", () => {
@@ -720,12 +640,7 @@ export class SessionStore {
     })!;
   }
 
-  /**
-   * Save `next` as the registry, or leave memory as it was. For a link change
-   * built as a new list: a failed save must not leave it in memory for a later
-   * save to publish. (`mutateRegistry` re-reads after a failed link change,
-   * but not while holding unsaved bookkeeping.)
-   */
+  /** A failed save must not leave a link change in memory for a later save to publish. */
   private saveRegistryAs(next: SessionEntry[]): void {
     const previous = this.registry;
     this.registry = next;
@@ -737,12 +652,7 @@ export class SessionStore {
     }
   }
 
-  /**
-   * Add usage to the session's cost and token totals: each usage-ledger row as
-   * it lands (agent.ts recordUsage, so the totals follow the ledger), and a
-   * model call made for it outside its SDK session (a forced compaction's
-   * summary). Context, query count and usage baseline are left alone.
-   */
+  /** Each usage-ledger row as it lands, and model calls outside the SDK session (a forced compaction's summary). Context, query count and baseline untouched. */
   addOutsideUsage(key: string, u: UsageDelta): void {
     this.mutateRegistry("addOutsideUsage", "bookkeeping", () => {
       const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
@@ -776,11 +686,7 @@ export class SessionStore {
     contextMax: number;
     contextEstimated?: boolean;
     contextBreakdown?: { name: string; tokens: number }[];
-    /**
-     * The SDK's cumulative counters after this turn, to resume from next time.
-     * `null` drops the stored baseline (the totals just reset, so it is not
-     * known what the SDK transcript saved); absent leaves it untouched.
-     */
+    /** The SDK's cumulative counters after the turn. `null` drops the baseline (totals just reset); absent leaves it. */
     usageBaseline?: UsageBaseline | null;
   }): void {
     this.mutateRegistry("updateStats", "bookkeeping", () => {
@@ -802,17 +708,13 @@ export class SessionStore {
       entry.stats.totalCacheReadTokens += update.cacheReadTokens + (held?.cacheReadTokens ?? 0);
       entry.stats.totalCacheCreationTokens += update.cacheCreationTokens + (held?.cacheCreationTokens ?? 0);
       entry.stats.contextUsed = update.contextUsed;
-      // An estimated reading reports the window as 0 ("never seen one"): keep
-      // the last real window, which a forced compaction right after a restart
-      // needs (agent/force-compactor.ts).
+      // An estimated reading reports the window as 0: keep the last real one, which a forced compaction after a restart needs.
       if (update.contextMax > 0 || !update.contextEstimated) entry.stats.contextMax = update.contextMax;
       entry.stats.contextEstimated = update.contextEstimated ?? false;
       if (update.contextBreakdown) {
         entry.stats.contextBreakdown = update.contextBreakdown;
       }
-      // In the same write as the stats it was measured with: if the write is
-      // skipped, the turn's cost was not recorded either, and the older
-      // baseline charges it on the next resume.
+      // Same write as its stats: if skipped, the older baseline charges the turn on the next resume.
       if (update.usageBaseline !== undefined) applyUsageBaseline(entry, update.usageBaseline);
       entry.lastActiveAt = Date.now();
       this.saveRegistryBestEffort("updateStats");
@@ -820,18 +722,14 @@ export class SessionStore {
   }
 
   /**
-   * Persist the usage baseline from a usage-ledger row that has landed: the
-   * only writer of a baseline besides the zero one a new link starts with
-   * (setSdkSessionId). The registry copy is the resume fallback when the ledger
-   * has no row, so it must never run ahead of the ledger: a turn whose row
-   * failed to land stays owed by the next row. `null` drops it.
+   * From a usage-ledger row that has landed. The registry copy is the resume
+   * fallback when the ledger has no row, so it must never run ahead of the
+   * ledger: a turn whose row failed stays owed by the next. `null` drops it.
    */
   setUsageBaseline(key: string, baseline: UsageBaseline | null): void {
     this.mutateRegistry("setUsageBaseline", "bookkeeping", () => {
       const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
-      // A new SDK session's first row can land before its id is linked
-      // (setSdkSessionId runs at turn completion): held, so the link starts
-      // from the row rather than from zero.
+      // A new session's first row can land before its id is linked: held, so the link starts from the row.
       if (baseline && (!entry || entry.sdkSessionId !== baseline.sdkSessionId)) {
         this.pendingUsageBaselines.set(key, baseline);
         return;
@@ -868,11 +766,8 @@ export class SessionStore {
   }
 
   /**
-   * The active Claude sessions, as [key, Claude session id]. Callers run
-   * rollups and compaction on these files and nudge the key's live session, so
-   * a key linked on another runtime is not listed, nor a parked Claude session
-   * (nothing runs on it; `claudeSessionIdsOf` keeps its files from cleanup).
-   * Metadata-only stubs are excluded: callers treat each pair as resumable.
+   * Active Claude sessions only: callers compact these files and nudge the
+   * live session. No other runtime's link, no parked session, no stub.
    */
   listSdkSessionIds(): [string, string][] {
     // Reload so long-lived daemon paths see another process's changes.
@@ -883,11 +778,7 @@ export class SessionStore {
       .map((e) => [e.channelKey, e.sdkSessionId]);
   }
 
-  /**
-   * Whether the registry file reads right now. While it does not, every
-   * reader answers from the last good state (or an empty one), which must not
-   * be taken for the truth by a caller that acts on absence.
-   */
+  /** While unreadable, readers answer from the last good state: a caller acting on absence must ask this first. */
   registryReadable(): boolean {
     this.loadRegistry();
     return this.registryLoadError === null;
@@ -917,9 +808,7 @@ export class SessionStore {
       let deferredStub = false;
       this.registry = this.registry.filter((entry) => {
         if (entry.channelKey === key && entry.unlinkedAt === null && !entry.sdkSessionId && !hasParkedLinks(entry)) {
-          // Record the legacy-stem ownership before the entry goes (see
-          // LegacyStemLedgerFile). If that fails the stub stays: it costs nothing,
-          // and the next `clearSdkSessionId` or start retries.
+          // Ledger before the entry goes; on failure the stub stays and the next clear or start retries.
           if (!this.ledger.remember([key, ...(entry.migratedFrom ? [entry.migratedFrom] : [])])) {
             log.warn(
               { key },
@@ -949,12 +838,7 @@ export class SessionStore {
     });
   }
 
-  /**
-   * Retire a poisoned SDK resume chain, keeping the routing and group metadata.
-   * For an SDK JSONL that likely ended mid-turn (e.g. a query timeout):
-   * resuming it can continue stale tool work, but the title, participants and
-   * reply target are still valid.
-   */
+  /** For an SDK JSONL that likely ended mid-turn: resuming could continue stale tool work. Routing and group metadata stay. */
   retireSdkSessionId(key: string): string | undefined {
     return this.mutateRegistry("retireSdkSessionId", "link", () => {
       const now = Date.now();
@@ -1000,34 +884,25 @@ export class SessionStore {
 
   /** Delete expired unlinked sessions and their SDK JSONL files. */
   private cleanupExpired(): void {
-    // Runs from the constructor, so it must not throw. As bookkeeping, an
-    // unreadable registry or a lock held elsewhere skips it, so SDK files
-    // (deleted irreversibly) are never deleted off a registry that did not read.
+    // From the constructor, so it must not throw. As bookkeeping it skips on an
+    // unreadable registry: SDK files are never deleted off one that did not read.
     this.mutateRegistry("cleanupExpired", "bookkeeping", () => this.cleanupExpiredLocked());
   }
 
   private cleanupExpiredLocked(): void {
     const now = Date.now();
     const sdkDir = this.sdkSessionsDir;
-    // Not ours to expire: an entry on a runtime this build does not know, or one
-    // holding a session (linked or parked) of a runtime this build runs nothing
-    // on. Nothing here can delete that session from its runtime's store, and
-    // forgetting the entry would leave nothing naming it; it stays, with its
-    // parked Claude file. Deleting expired OpenCode sessions belongs here once
-    // written; one parked id can be on several entries (an older build's
-    // rewind clones the entry), so it must check survivors like
-    // stillReferenced below.
+    // Not ours to expire: an unknown runtime's entry, or one holding a session
+    // of a runtime this build runs nothing on (it stays, parked Claude file
+    // too). Expiring OpenCode sessions, once written, must check survivors like
+    // stillReferenced: one parked id can sit on several entries.
     const expired = this.registry.filter((e) => e.expiresAt !== null && e.expiresAt <= now && entryRuntime(e) !== undefined && !holdsUnrunnableLink(e));
     const deletedFiles = new Set<string>();
 
-    // The Claude SDK files an expired entry leaves: its own session's and a
-    // parked Claude session's. Stubs have none (an empty id would alias every
-    // other stub in the stillReferenced check).
+    // Stubs have none: an empty id would alias every other stub below.
     const leftBehind = expired.flatMap((entry) => claudeSessionIdsOf(entry).map((sessionId) => ({ entry, sessionId })));
     for (const { entry, sessionId } of leftBehind) {
-      // Keep the file while a surviving entry references the id (shared after
-      // migrateSessionKey, unlinked but not expired, parked elsewhere, or kept
-      // as another runtime's).
+      // Kept while a surviving entry references the id, active or parked.
       const stillReferenced = this.registry.some(
         (e) => (e.sdkSessionId === sessionId || parkedLink(e, "claude")?.id === sessionId)
           && (e.expiresAt === null || e.expiresAt > now || !expired.includes(e)),
@@ -1055,16 +930,12 @@ export class SessionStore {
     }
 
     if (expired.length > 0) {
-      // Record ownership before forgetting (see LegacyStemLedgerFile). If the
-      // ledger cannot be written the entries stay: the next start redoes this
-      // pass, and the SDK files already unlinked were expired anyway.
+      // Ledger before forgetting; if it fails the entries stay and the next start redoes this.
       const forgotten = expired.flatMap((e) => [e.channelKey, ...(e.migratedFrom ? [e.migratedFrom] : [])]);
       if (!this.ledger.remember(forgotten)) return;
 
       this.registry = this.registry.filter((e) => !expired.includes(e));
-      // Best effort: a throw here would fail the constructor and stop the
-      // daemon over housekeeping. Entries left on disk then name deleted SDK
-      // files, which is harmless and swept again next start.
+      // Best effort: housekeeping must not fail the constructor. Entries naming deleted files are swept next start.
       this.saveRegistryBestEffort("cleanupExpired");
       log.info({ count: expired.length }, "Cleaned up expired sessions");
     }
@@ -1080,12 +951,7 @@ export class SessionStore {
     return entry?.replyTarget;
   }
 
-  /**
-   * Has `key` ever had a registry entry: active, unlinked, or forgotten?
-   * Forgetting a key records it in the legacy-stem ledger first, so this
-   * survives `/new`, resets, restarts and expiry. An unreadable ledger answers
-   * `true`: callers use this to refuse an automatic merge, so it fails closed.
-   */
+  /** Active, unlinked or forgotten (the ledger survives /new and expiry). An unreadable ledger answers true: callers refuse an automatic merge on it. */
   hasEverHadEntry(key: string): boolean {
     this.loadRegistry();
     if (this.registry.some((e) => e.channelKey === key)) return true;
@@ -1094,12 +960,7 @@ export class SessionStore {
     return Object.values(ledger.stems).some((keys) => keys.includes(key));
   }
 
-  /**
-   * Make sure `key` has an active registry entry (a metadata-only stub when it
-   * has never run a turn). Used to pre-create the owner's `dm:` session at
-   * init / first start, so every channel added later binds to it. Writes
-   * nothing when the entry already exists.
-   */
+  /** A metadata-only stub when it never ran a turn: the owner's `dm:` entry is pre-created so every channel binds to it. */
   ensureEntry(key: string): void {
     this.mutateRegistry("ensureEntry", "bookkeeping", () => {
       const before = this.registry.length;
@@ -1138,9 +999,7 @@ export class SessionStore {
   /** Add a participant name (and, when known, its stable sender id) to a
    *  session. No-op if nothing new was learned. */
   addParticipant(key: string, name: string, senderId?: string): void {
-    // On the inbound path, before the message is appended: a throw here would
-    // silently drop the message. Runs on every group message, and nearly
-    // always learns nothing new, hence the cached fast path.
+    // On the inbound path before the append, so a throw would drop the message; nearly always a no-op, hence the cache.
     const cached = this.cachedActiveEntry(key);
     if (cached?.participants?.includes(name)
       && (!senderId || cached.participantIds?.[senderId]?.includes(name))) return;
@@ -1168,15 +1027,10 @@ export class SessionStore {
   }
 
   /**
-   * The active entry as the registry file holds it now, for a bookkeeping
-   * mutator's "nothing to change" fast path. `loadRegistry()` re-reads unless
-   * the file is the one this process last read or wrote under the lock, so a
-   * hit describes the latest published registry. Undefined while the registry
-   * is unreadable or holds an unsaved change, so those go through
-   * `mutateRegistry`.
-   *
-   * A writer mid-cycle elsewhere has not published yet; answering before its
-   * rename is a valid ordering, and a no-op writes nothing it could undo.
+   * For a bookkeeping mutator's "nothing to change" fast path: a hit describes
+   * the latest published registry (`loadRegistry` re-reads unless the file is
+   * the one last read or written under the lock). Undefined while unreadable
+   * or holding an unsaved change.
    */
   private cachedActiveEntry(key: string): SessionEntry | undefined {
     if (this.readOnly) return undefined;
@@ -1185,9 +1039,7 @@ export class SessionStore {
     return this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
   }
 
-  /** The key's active entry, or a new metadata-only stub (empty sdkSessionId),
-   *  so a group's title and participants persist before its first turn.
-   *  setSdkSessionId upgrades the stub in place. */
+  /** The active entry, or a metadata-only stub so a group's title and participants persist before its first turn. */
   private ensureActiveEntry(key: string): SessionEntry {
     this.loadRegistry();
     const existing = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
@@ -1218,21 +1070,16 @@ export class SessionStore {
     const entry = this.registry[idx];
     if (entry === undefined) return;
 
-    // Never two active entries under one key: readers take the first match,
-    // so a second would fork the conversation. A metadata-only stub (e.g. the
-    // owner's entry pre-created at init) is folded into the adopted entry; a
-    // linked session is never overwritten.
+    // Never two active entries under one key (readers take the first match).
+    // A stub is folded into the adopted entry; a linked session is never overwritten.
     const existing = this.registry.find((e) => e.channelKey === newKey && e.unlinkedAt === null);
     if (existing && (existing.sdkSessionId || hasParkedLinks(existing))) {
       throw new Error(`cannot re-key session ${oldKey} to ${newKey}: ${newKey} already has a linked session`);
     }
 
-    // Settle the old key's filenames before the entry is re-keyed: the renames
-    // below move what `transcriptPath(oldKey)` names, and the ownership check
-    // must see `oldKey` still on its entry. Unsettled means it is not known
-    // which files are `oldKey`'s, and re-keying is irreversible, so refuse;
-    // callers of a link mutator handle the throw (`OwnerRouter.maybeMigrate`
-    // keeps routing to the old key and retries).
+    // Settle the old key's filenames first: the renames below move what
+    // `transcriptPath(oldKey)` names. Unsettled, re-keying (irreversible) is
+    // refused; `OwnerRouter.maybeMigrate` keeps the old key and retries.
     if (!this.legacyTranscripts.ensureTranscriptMigrated(oldKey)) {
       throw new Error(
         `cannot re-key session ${oldKey} to ${newKey}: its legacy transcript migration has not settled`,
@@ -1243,11 +1090,8 @@ export class SessionStore {
     // re-key while it can still be retried.
     this.pendingNotes.assertReady();
 
-    // Re-keying makes the registry forget `oldKey` (`migratedFrom` is kept only
-    // for a non-DM→DM unification), so record its legacy stem first and refuse
-    // if that fails (see LegacyStemLedgerFile). A refused unification is loud
-    // and retried; a missing row lets another key silently adopt this one's
-    // messages.
+    // The registry forgets `oldKey`, so record its legacy stem first and refuse
+    // on failure: a missing row lets another key adopt this one's messages.
     if (!this.ledger.remember([oldKey])) {
       throw new Error(
         `cannot re-key session ${oldKey} to ${newKey}: its legacy transcript stem ownership could not be recorded`,
@@ -1271,9 +1115,7 @@ export class SessionStore {
         : {}),
     };
 
-    // Move the transcript and its rotation archives so readers of newKey keep
-    // the old history. A taken destination makes the old file a read-only
-    // sidecar (`carryOntoBase`), which `transcriptReadSet` still reads.
+    // A taken destination makes the old file a read-only sidecar (`carryOntoBase`).
     if (existing) this.registry.splice(this.registry.indexOf(existing), 1);
 
     const oldStem = this.safeKey(oldKey);
@@ -1318,11 +1160,7 @@ export class SessionStore {
     }
   }
 
-  /**
-   * Old pending notes files moved aside that the owner has not been told about
-   * (undefined: none). Kept on disk until the notice is sent, so a restart in
-   * between still sends it.
-   */
+  /** Kept on disk until the owner is told, so a restart in between still tells. Undefined: none. */
   quarantinedPendingNotes(): string[] | undefined {
     return this.pendingNotes.quarantined();
   }
@@ -1350,11 +1188,7 @@ export class SessionStore {
 
   // --- Transcripts ---
 
-  /**
-   * The filename stem for `key`, after the legacy migration for it ran. Every
-   * transcript path is built here, so no call site can skip the migration; the
-   * main trigger is `get()`, and a settled key costs a `Set.has`.
-   */
+  /** Every transcript path is built here, so no call site can skip the legacy migration. */
   private safeKey(key: string): string {
     this.legacyTranscripts.ensureTranscriptMigrated(key);
     return transcriptFileStem(key);
@@ -1374,19 +1208,9 @@ export class SessionStore {
   }
 
   /**
-   * Every file a read of `key`'s history covers, in filename order: the active
-   * file, its legacy sidecars, then each rotation archive (newest month first)
-   * with its sidecars, each tagged with whether it is a sidecar.
-   *
-   * With a sidecar present, filename order is not time order: a re-key
-   * sidecars a transcript that ran in parallel with the one it lands beside,
-   * and a legacy file an unmigrated process kept appending to is newer than
-   * parts of the archive beside it. So with `hasSidecars`, `searchTranscript`
-   * has no cross-file early exit, `loadTranscript` sorts what it merged, and
-   * `transcriptCreatedAt` takes a minimum. Without one the order is
-   * chronological and the cheap paths run.
-   *
-   * The months come from `familyMonths` (archives and archive sidecars both).
+   * Every file a read of `key`'s history covers: the active file, its legacy
+   * sidecars, then each rotation archive newest month first with its sidecars.
+   * With `hasSidecars`, filename order is not time order (see src/sessions/AGENTS.md).
    * The writers' list (`transcriptPath` + `archivesForStem`) must stay strictly
    * narrower than this one.
    */
@@ -1415,9 +1239,7 @@ export class SessionStore {
     return this.legacyTranscripts.migrationStatus();
   }
 
-  /** The store as the legacy-transcript migration sees it. `registry` and
-   *  `registryLoadError` are reassigned by `loadRegistry`, so they are read
-   *  through functions rather than copied. */
+  /** `registry` and `registryLoadError` are reassigned by `loadRegistry`, so they are read through functions. */
   private legacyTranscriptHost(): LegacyTranscriptHost {
     return {
       dir: this.dir,
@@ -1439,15 +1261,7 @@ export class SessionStore {
     };
   }
 
-  /** Load the last tailLimit messages of the active transcript, plus as much
-   *  of its legacy sidecars as the remaining room allows.
-   *
-   *  Sidecars fill from the newest backwards, and the merge is ordered by the
-   *  records' timestamps: a sidecar is not necessarily older than the file
-   *  beside it (see `transcriptReadSet`), and `session.updatedAt` reads the
-   *  last record. Sidecar records go into `sidecarMessages` for `getLastSeq`.
-   *  With no sidecar this is one tail read and no sort.
-   */
+  /** The active tail plus as much of the sidecars as room allows, newest first, merged by timestamp. No sidecar: one tail read, no sort. */
   private loadTranscript(key: string): SessionMessage[] {
     const stem = this.safeKey(key);
     const messages = readJsonlTailSync<SessionMessage>(join(this.dir, `${stem}.jsonl`), this.tailLimit);
@@ -1466,12 +1280,7 @@ export class SessionStore {
     return sortByRecordTime([...older, ...messages]);
   }
 
-  /** Timestamp of the oldest surviving message across archives, sidecars and
-   *  the active file.
-   *
-   *  Without a sidecar the read set is chronological: walk oldest first and stop
-   *  at the first file with a record (an empty file is not "no history"). With
-   *  one, take the minimum over every file's first record. */
+  /** Without a sidecar the read set is chronological: stop at the first file with a record. With one, the minimum over all. */
   private transcriptCreatedAt(key: string): number | undefined {
     const { files, hasSidecars } = this.transcriptReadSet(key);
     const oldestFirst = [...files].reverse();
@@ -1499,11 +1308,7 @@ export class SessionStore {
     return oldest ?? unplaceable;
   }
 
-  /** Count user messages in the active transcript and its newest legacy
-   *  sidecar, without retaining them. An approximate recent count for
-   *  `/status`, bounded by rotation: archives are not counted, and only the
-   *  newest sidecar is (sidecars never rotate, so all of them would grow
-   *  without bound). */
+  /** Approximate, for `/status`: archives are not counted, and only the newest sidecar (sidecars never rotate). */
   countRecentUserMessages(key: string): number {
     let count = 0;
     const stem = this.safeKey(key);

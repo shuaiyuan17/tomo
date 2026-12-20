@@ -7,20 +7,14 @@ import { z } from "zod";
 import { SessionStore } from "./store.js";
 import type { SessionMessage } from "./types.js";
 
-/**
- * `v` is the meaning of `order` (2: file index × FILE_ORDER_STRIDE + line).
- * A cursor with no `v` or another one reads as `history_changed`, so paging
- * starts again from the latest page instead of using a mismatched tie-break.
- */
+/** Another `v` reads as `history_changed`, so paging restarts instead of using a mismatched tie-break. */
 const CURSOR_VERSION = 2;
 const cursorSchema = z.object({ v: z.number().int().optional(), time: z.number().finite(), order: z.number().int().nonnegative(), revision: z.string().max(64) }).strict();
 const MAX_SCAN_BYTES = 64 * 1024 * 1024;
 /**
- * A record's timestamp is set before it is written, so a file last modified
- * well before a time holds nothing later than it. That is an assumption about
- * clocks, not a proof: the margin covers timestamps from another clock (a
- * platform's server time) and a local clock stepped back by up to a day after
- * a write. Archives are months apart, so it costs nothing.
+ * A file last modified well before a time holds nothing later: an assumption
+ * about clocks, with a margin for another clock's timestamps and a clock
+ * stepped back. Archives are months apart, so it costs nothing.
  */
 const MTIME_MARGIN_MS = 24 * 60 * 60 * 1000;
 /** Per-file stride of a record's `order`: file index × stride + line number. */
@@ -62,12 +56,9 @@ export async function readHistoryPage(
   if (files.length > 1024) throw new HistoryReadError("history_too_large");
   const revision = createHash("sha256").update(files.map((file) => basename(file)).join("\n")).digest("base64url");
   if (before && (before.revision !== revision || before.v !== CURSOR_VERSION)) throw new HistoryReadError("history_changed");
-  // Only bytes actually read count against MAX_SCAN_BYTES. A record's `order`
-  // (the tie-break among equal timestamps, and part of the cursor) is its
-  // file's place in the read set and its line in that file, so it does not
-  // depend on which files a read skipped or on how far a newer file has grown
-  // since the cursor was made. Files are visited newest mtime first, so older
-  // archives are skipped once the page is provably full without them.
+    // `order` is the file's place in the read set and the line in it, so it
+    // does not depend on which files were skipped. Newest mtime first, so older
+    // archives are skipped once the page is provably full.
   const visit = files.map((file, index) => ({ file, index, mtime: lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity }))
     .sort((a, b) => b.mtime - a.mtime || a.index - b.index);
   let scanned = 0;
@@ -82,9 +73,7 @@ export async function readHistoryPage(
     try {
       const stat = await fd.stat();
       if (!stat.isFile()) throw new Error("Invalid history file");
-      // The page plus the one record that says there is more are already
-      // held, and by its mtime everything in this file is older than all of
-      // them (see MTIME_MARGIN_MS for what that assumes).
+      // The page plus one are held, and by mtime this file is older than all of them.
       const oldestHeld = tail[100];
       if (oldestHeld !== undefined && stat.mtimeMs + MTIME_MARGIN_MS < oldestHeld.timestamp) continue;
       scanned += stat.size;

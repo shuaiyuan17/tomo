@@ -16,50 +16,30 @@ interface PendingNotesFile {
 export const LEGACY_PENDING_NOTES_FILENAME = "_pending_notes.json";
 const LEGACY_MARKER_FILENAME = "_pending_notes.quarantined.json";
 /**
- * `meta` row, present only between an import's commit and the rename of the
- * file it imported: that file's digest. A crash in between leaves the file
- * and this row, and the next start renames the file without importing it
- * again. Cleared once the file is renamed, so a later file (after a rollback)
- * is always imported, whatever its bytes.
+ * Between an import's commit and the rename of its file: that file's digest,
+ * so a crash in between renames without importing again. Cleared after the
+ * rename, so a later file is always imported.
  */
 const IMPORT_PENDING_KEY = "legacy_pending_notes_import_pending";
 /**
- * `meta` row set by `tomo db export pending-notes`: from then on the exported
- * file is the truth. The next start imports it if it is there (a rollback
- * called off, or an older Tomo that left notes); if it is gone (an older Tomo
- * delivered every note and deleted it) the table is emptied, so nothing is
- * delivered twice. While the value starts with EXPORT_WRITING_PREFIX, a
- * missing file means the export never landed and the table is kept (see
- * exportPendingNotesToFile).
+ * Set by `tomo db export pending-notes`: the exported file is the truth from
+ * then on. The next start imports it if there, else (an older Tomo delivered
+ * and deleted it) empties the table. A value starting EXPORT_WRITING_PREFIX
+ * means the export never landed and the table is kept.
  */
 export const EXPORTED_KEY = "legacy_pending_notes_exported";
 
 export type MoveOutcome = "moved" | "taken" | "gone";
 
 /**
- * The durable half of the pending-notes queue (src/agent/pending-notes-queue.ts):
- * one row per note in Tomo's database, `pending_notes(session_key, position, note)`.
- * A write replaces one session's rows in one transaction, so it never touches
- * another session's notes; a re-key moves the rows in one transaction too.
- *
- * The legacy file `sessions/_pending_notes.json`, found on first use, is
- * imported in one transaction and renamed to `.migrated-<ts>`. Only a
- * pre-SQLite Tomo writes it (e.g. after a rollback), so it is the newest truth
- * and replaces the table. Its digest (IMPORT_PENDING_KEY) keeps a crash before
- * the rename from importing it twice; EXPORTED_KEY covers the rollback export.
- * A file that will not read is moved aside unchanged (`.corrupt-<ts>`, marker
- * first) and the owner told. Tomo never writes that file except through
- * `tomo db export pending-notes`.
- *
- * The database opens lazily, on the first note read or write, so a store that
- * never touches notes (`tomo status`) never opens it. Only a store built with
- * `maintenance` (the daemon's) imports the legacy file; another process that
- * finds it not yet imported throws and leaves it for the daemon.
- *
- * When the database cannot be opened, every call throws and the queue keeps
- * notes in memory. A damaged database is left as it is (see src/db);
- * `damage()` says why, so the daemon can tell the owner to run
- * `tomo db repair`.
+ * The durable half of the pending-notes queue: `pending_notes` rows in Tomo's
+ * database; a write or re-key replaces one session's rows in one transaction.
+ * The legacy `sessions/_pending_notes.json`, written only by a pre-SQLite Tomo
+ * (a rollback), is the newest truth: the daemon (`maintenance`) imports it,
+ * replacing the table, and renames it `.migrated-<ts>`; another process that
+ * finds it throws and leaves it. An unreadable one is moved aside and the
+ * owner told. The database opens lazily; when it cannot, every call throws and
+ * the queue keeps notes in memory (`damage()` says why).
  */
 export class PendingNotesStore {
   private db: TomoDb | null = null;
@@ -83,12 +63,7 @@ export class PendingNotesStore {
     return join(this.sessionsDir, LEGACY_MARKER_FILENAME);
   }
 
-  /**
-   * The open database, imported and ready. Throws when it cannot be. A
-   * writable store uses this process's shared connection (sharedTomoDb), so
-   * its writes can join another store's transaction (a sub-session report's
-   * note and its delivered mark commit together).
-   */
+  /** A writable store uses the shared connection, so its writes can join another store's transaction. */
   private ready(): TomoDb {
     let db: TomoDb;
     try {
@@ -143,17 +118,11 @@ export class PendingNotesStore {
     this.setWith(key, notes, () => {});
   }
 
-  /**
-   * {@link set}, with `also` in the same transaction: its writes to the same
-   * database (another store on this process's shared connection) commit with
-   * the notes, or neither does. Anything `also` throws rolls both back.
-   */
+  /** {@link set} with `also` in the same transaction: both commit or neither. */
   setWith(key: string, notes: string[], also: () => void): void {
     if (this.opts.readOnly) throw new Error("Read-only session store");
     const db = this.ready();
-    // Outermost only: inside another transaction a commit here would not be
-    // one, and the caller acts on it (the queue keeps the note, the delivery
-    // wakes the owning session).
+    // Outermost only: nested, the commit would not be one, and the caller acts on it.
     if (db.inWriteTransaction()) throw new Error("PendingNotesStore.setWith must not run inside another transaction");
     db.transaction(() => {
       writeNotes(db, key, notes);
@@ -245,9 +214,8 @@ export class PendingNotesStore {
       return;
     }
     if (outcome === "unreadable") {
-      // Moved aside by us, not consumed by an older Tomo: the table stays the
-      // truth. The mark goes first: a settled one beside no file would read,
-      // at the next start, as every note delivered.
+      // Moved aside by us, so the table stays the truth. Mark first: a settled
+      // mark beside no file would read as every note delivered.
       deleteMeta(db, EXPORTED_KEY);
       this.quarantineLegacy(this.unreadable);
       this.removeStaged();
@@ -279,14 +247,10 @@ export class PendingNotesStore {
   }
 
   /**
-   * A rollback export stopped between its steps (see exportPendingNotesToFile).
-   * A staged file whose mark settled is the export: with nothing at the legacy
-   * path it is renamed into place and imported like one. With a file there
-   * too, an older Tomo started without seeing the export and wrote its own:
-   * that file is MERGED into the table (returns true) instead of replacing
-   * it, since the table's notes, the export's, were never delivered. Any
-   * other staged file never reached the legacy path and goes (its notes are
-   * the table's).
+   * A rollback export stopped between steps. A staged file with a settled mark
+   * is the export: renamed into place and imported. If an older Tomo wrote its
+   * own file meanwhile, that is MERGED (true), since the table's notes were never
+   * delivered. Any other staged file goes.
    */
   private finishStagedExport(db: TomoDb): boolean {
     const staged = stagedExportPath(this.legacyPath);
@@ -329,12 +293,7 @@ export class PendingNotesStore {
     this.stagedToRemove = null;
   }
 
-  /**
-   * Move the unreadable legacy file aside, byte for byte, as
-   * `_pending_notes.json.corrupt-<ts>`, the marker naming it on disk first.
-   * Throws when it cannot be moved: it must not be lost behind a database
-   * that reads as empty.
-   */
+  /** Marker first, then the file byte for byte. Throws when it cannot move: it must not hide behind an empty-reading table. */
   private quarantineLegacy(cause: unknown): void {
     const path = this.legacyPath;
     const ts = fileTimestamp();
@@ -376,11 +335,7 @@ export class PendingNotesStore {
 
   // --- Quarantine marker (the unreadable legacy file's) ---
 
-  /**
-   * Old notes files moved aside because they would not read, that the owner
-   * has not been told about yet; undefined: none. A marker that will not read
-   * counts as one naming no file (the notice then names them by pattern).
-   */
+  /** Not yet told to the owner; undefined: none. An unreadable marker counts as one naming no file. */
   quarantined(): string[] | undefined {
     const marker = this.readMarker();
     return marker === null ? [] : marker;
@@ -449,13 +404,7 @@ export function parsePendingNotesFile(raw: Buffer): Record<string, string[]> {
   return notes;
 }
 
-/**
- * Prefix of the EXPORTED_KEY value while a rollback export is between its
- * mark and its file: the mark and the snapshot are committed, the file is not
- * at the legacy path yet (at most staged beside it). The next start reads that
- * as an export that never landed: the table stays the truth. Any other value
- * (a timestamp) is a settled export.
- */
+/** The EXPORTED_KEY value while the file is not at the legacy path yet: read at the next start as never landed. */
 export const EXPORT_WRITING_PREFIX = "writing ";
 
 /** Where a rollback export stages its file before the mark settles and it is renamed into place. */
@@ -464,29 +413,13 @@ export function stagedExportPath(out: string): string {
 }
 
 /**
- * Write every note to the legacy file at `out`, fsynced. The table itself is
- * not changed, so an export can be repeated. Returns how many notes were
- * written.
- *
- * With `mark` (the rollback path, to the file the older Tomo reads) the
- * export is recorded in `meta` (EXPORTED_KEY), the mark committed BEFORE any
- * file reaches `out` (the order the cron export uses):
- *
- * 1. the snapshot and a "writing" mark commit together;
- * 2. the file is written, fsynced, to a staged path beside `out`;
- * 3. the mark settles (a timestamp);
- * 4. the staged file is renamed to `out`.
- *
- * So `out` never holds an export without its settled mark (a file without it
- * would be imported at the next start as one an older Tomo wrote, bringing
- * back notes delivered since), and a settled mark without `out` is either the
- * staged file still waiting (the next start imports it) or an older Tomo that
- * delivered every note and deleted the file (the next start empties the
- * table). A failure before step 3 takes the mark back; one it cannot take
- * back stays "writing", which the next start reads as "never landed".
- *
- * Refuses while a settled mark is there: a second export would overwrite the
- * one fact that says an older Tomo may have delivered the table's notes.
+ * Every note to the legacy file at `out`, fsynced; the table is unchanged.
+ * With `mark` (rollback): the snapshot and a "writing" mark commit, the file is
+ * staged and fsynced, the mark settles, then the file is renamed to `out`. So
+ * `out` never holds an export without its settled mark (it would be imported
+ * as an older Tomo's, bringing back delivered notes). A failure before the mark
+ * settles takes it back. Refuses while a settled mark is there: it is the one
+ * fact that says an older Tomo may have delivered the table's notes.
  */
 export function exportPendingNotesToFile(db: TomoDb, out: string, opts: { mark: boolean }): number {
   const count = (notes: Record<string, string[]>): number => Object.values(notes).reduce((n, list) => n + list.length, 0);
@@ -524,13 +457,7 @@ export function exportPendingNotesToFile(db: TomoDb, out: string, opts: { mark: 
   return count(notes);
 }
 
-/**
- * Best effort: undo the mark, then remove the staged file, but only once the
- * mark is undone or back to "writing". A staged file beside a settled mark is
- * the export (the next start imports it); removing it with the mark left
- * settled would read, at the next start, as an older Tomo that delivered every
- * note.
- */
+/** The staged file goes only once the mark is undone or "writing": beside a settled mark it is the export. */
 function takeBack(db: TomoDb, staged: string): void {
   let undone = false;
   try {

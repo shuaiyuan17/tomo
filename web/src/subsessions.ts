@@ -55,9 +55,9 @@ export function isWorkingState(state: ReturnType<typeof subsessionState>): boole
 export function asksOwner(state: ReturnType<typeof subsessionState>): boolean {
   return state === "waitingOwner" || state === "needsYou";
 }
-/** What a task that asks the owner something says it needs: what its report asks them to do, or the question it waits on (why it waits, from a daemon that does not send the question or for a pause). */
-export function ownerAsk(task: Pick<WebSubsession, "status" | "ownerAction" | "ask"> & { waitingReason?: string }): string | undefined {
-  return task.status === "finished" ? task.ownerAction : task.status === "waiting" ? task.ask ?? task.waitingReason : undefined;
+/** What a task that asks the owner something says it needs: what its report asks them to do, or the question it waits on. Nothing for a paused one, which has no question (why it waits is the harness's words, not the task's). */
+export function ownerAsk(task: Pick<WebSubsession, "status" | "ownerAction" | "ask">): string | undefined {
+  return task.status === "finished" ? task.ownerAction : task.status === "waiting" ? task.ask : undefined;
 }
 /** A question as two texts are compared: on one line, without the mark of a cut. */
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().replace(/…$/, "");

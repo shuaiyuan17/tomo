@@ -104,9 +104,17 @@ describe("what an opened task asks", () => {
     await open(waiting);
     expect(q("subsession-ask")!.textContent).toBe("Which of the two layouts?");
     expect(q("subsession-done")).toBeNull();
-    // An older daemon sends no `ask`: the detail's reason stands in.
-    await open({ ...waiting, ask: undefined } as unknown as WebSubsession, { waitingReason: "paused by the owner" });
-    expect(q("subsession-ask")!.textContent).toBe("paused by the owner");
+  });
+  it("a paused task asked nothing: why it waits is the harness's wording, small on the state line, not a paragraph of the task's", async () => {
+    const paused = task({ status: "waiting", waitingOn: "owner", working: false });
+    await open(paused, { waitingReason: "the weekly quota window is at 92%" });
+    expect(q("subsession-ask")).toBeNull();
+    expect(q("subsession-state")!.textContent).toBe("Waiting for you · the weekly quota window is at 92%");
+    expect(q("subsession-reason")!.closest("p")).toBe(q("subsession-state"));
+    // With a question, the reason (the same question in the harness's words) is not said as well.
+    await open({ ...paused, ask: "Which one?" }, { waitingReason: "asked the owner (through the main session): Which one?" });
+    expect(q("subsession-reason")).toBeNull();
+    expect(q("subsession-ask")!.textContent).toBe("Which one?");
   });
   it("is left out while the conversation ends with the same question, whole", async () => {
     const waiting = task({ status: "waiting", waitingOn: "owner", working: false, ask: "Which of the two layouts? The first keeps…" });
@@ -133,6 +141,46 @@ describe("a finished task's report", () => {
   it("comes first, then the brief and what was said", async () => {
     await open(task({ status: "finished", working: false }), { report: "All done.", conversation, earlierReports: [{ seq: 1, text: "Half done." }] });
     expect(kinds()).toEqual(["Report", "Brief", "owner", "Earlier report #1"]);
+  });
+  it("stays where it arrived when the task finishes while it is looked at, and leads the next time it is opened", async () => {
+    const summary = task({ status: "active" });
+    read.detail = detailOf(summary, { conversation });
+    const view = (shown: WebSubsession, revision: number) => <SubsessionView key="same" summary={shown} revision={revision} onBack={() => {}} />;
+    await act(async () => { root.render(view(summary, 1)); });
+    expect(kinds()).toEqual(["Brief", "owner"]);
+    const done = { ...summary, status: "finished" as const, working: false, revision: 2 };
+    read.detail = detailOf(done, { conversation, report: "All done." });
+    await act(async () => { root.render(view(done, 2)); });
+    await act(async () => {});
+    expect(kinds()).toEqual(["Brief", "owner", "Report"]);
+    await open(done, { conversation, report: "All done." });
+    expect(kinds()).toEqual(["Report", "Brief", "owner"]);
+  });
+  it("once the owner writes to the task, the answer comes at the end, and a new report arrives there too", async () => {
+    const done = task({ status: "finished", working: false });
+    read.detail = detailOf(done, { conversation, report: "All done." });
+    let sent: (task: WebSubsession) => void = () => {};
+    await act(async () => { root.render(<SubsessionView key="write" summary={done} revision={1} onBack={() => {}} send={() => new Promise<WebSubsession>((resolve) => { sent = resolve; })} />); });
+    expect(kinds()).toEqual(["Report", "Brief", "owner"]);
+    const box = host.querySelector("textarea")!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "One more thing"); box.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { box.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(kinds().slice(0, 3)).toEqual(["Report", "Brief", "owner"]);
+    expect(kinds()).toHaveLength(4);
+    // Sent, read back, and the task answers: still in order, the answer last.
+    read.detail = detailOf({ ...done, status: "active", revision: 2 }, { report: "All done.", conversation: [...conversation,
+      { seq: 2, at: 6, from: "owner", kind: "message", text: "One more thing" }, { seq: 3, at: 7, from: "task", kind: "reply", text: "On it." }] });
+    await act(async () => { sent({ ...done, status: "active", revision: 2 }); });
+    await act(async () => {});
+    expect(kinds().slice(0, 3)).toEqual(["Report", "Brief", "owner"]);
+    expect(host.querySelector("[data-testid=subsession-scroll] > ol > li:last-child")!.textContent).toContain("On it.");
+    // It finishes again while the view is open: the new report is the last thing, the one that led is an earlier one among what was said.
+    const again = { ...done, revision: 3 };
+    read.detail = detailOf(again, { report: "Done again.", earlierReports: [{ seq: 1, text: "All done." }], conversation: [...conversation,
+      { seq: 2, at: 6, from: "owner", kind: "message", text: "One more thing" }, { seq: 3, at: 7, from: "task", kind: "reply", text: "On it." }] });
+    await act(async () => { root.render(<SubsessionView key="write" summary={again} revision={3} onBack={() => {}} send={async () => again} />); });
+    await act(async () => {});
+    expect(kinds()).toEqual(["Brief", "owner", "owner", "task", "Earlier report #1", "Report"]);
   });
   it("stays at the end while the task is still open", async () => {
     await open(task({ status: "active" }), { report: "A report from before it was reopened.", conversation });

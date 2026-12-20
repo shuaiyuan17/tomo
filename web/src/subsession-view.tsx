@@ -57,8 +57,8 @@ type Status = "loading" | "ready" | "gone" | "error";
  * Until anything has been said, the view leads with what the task is doing
  * (its plan, decisions and updates) under the brief, at full size. Once there
  * is a message or a report, that folds into one line under the brief, above the chat (the step
- * it is on), which opens it again. Once it has finished, its report comes
- * first, above the brief, and the view opens there.
+ * it is on), which opens it again. A task that had finished when it was
+ * opened leads with its report, above the brief, and the view opens there.
  */
 export function SubsessionView({ summary, revision, onBack, send, done, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone;
   /** Its own subagents and background commands, as the rail draws them (TasksPanel's SubsessionWork); absent when it has none. */
@@ -112,14 +112,23 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       setPending((old) => old.map((m) => m.requestId === message.requestId ? { ...m, state: "failed", error: errorKey(error) } : m));
     });
   };
-  const finished = shown.status === "finished";
-  const rows = useMemo(() => { const all = subsessionChatRows(detail, pending); return finished ? reportLeads(all) : all; }, [detail, pending, finished]);
+  // Which report leads is settled when the view is opened, so nothing changes place under the reader: the report
+  // of a task that was already finished is read first, at the top. A report that arrives while the view is open
+  // (the task finishes, or finishes again) stays at the end of what was said, where it arrives, and leads the next time.
+  const [led, setLed] = useState<{ report: string | undefined }>();
+  if (detail && led === undefined) setLed({ report: shown.status === "finished" ? detail.report : undefined });
+  const reportFirst = led?.report !== undefined && detail?.report === led.report;
+  // Once the owner writes to it (or has something on its way from before), the view keeps to its end, for the answer that comes.
+  const [wrote, setWrote] = useState(false);
+  if (pending.length > 0 && !wrote) setWrote(true);
+  const rows = useMemo(() => { const all = subsessionChatRows(detail, pending); return reportFirst ? reportLeads(all) : all; }, [detail, pending, reportFirst]);
   const chatFirst = useMemo(() => leadsWithChat(rows), [rows]);
-  // A finished task is read from its report, at the top; what the owner writes to it after is at the end again.
-  const follow = chatFirst && !(rows[0]?.kind === "report" && rows.at(-1)?.kind !== "pending");
+  const follow = chatFirst && !(reportFirst && !wrote);
   const context = contextReading(shownContext(detail, current));
   // What it asks: left out while the conversation ends with the same question, whole (a waiting task's own ask).
   const ask = asksOwner(state) ? ownerAsk(shown) : undefined;
+  // Why a task with no question waits on the owner (it was paused), in the harness's words: small, on the state line.
+  const reason = state === "waitingOwner" && !ask ? detail?.waitingReason : undefined;
   const asks = ask && !(state === "waitingOwner" && askEndsConversation(ask, detail?.conversation)) ? ask : undefined;
   const progress = detail && hasProgress(detail) ? detail : undefined;
   const foldLine = progress && chatFirst ? progressSummary(progress, running) : undefined;
@@ -141,6 +150,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
         {...(shown.agent ? { agent: shown.agent } : {})} /></h2>
       <p className="m-0 mt-0.5 tracking-[0.02em] text-[11px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">
         {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(shown)}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(shown)}</span>}
+        {reason ? <> · <span data-testid="subsession-reason">{reason}</span></> : null}
         {/* How full its context window was when its last turn ended: the detail's once read, so one opened after it left the list is not stale. */}
         {context ? <> · <span data-testid="subsession-context" data-high={contextIsHigh(context) ? "" : undefined}
           className={cn("tabular-nums", contextIsHigh(context) && "font-medium text-warn")}>{t("subsession.context.reading", { reading: context.text })}</span></> : null}</p>

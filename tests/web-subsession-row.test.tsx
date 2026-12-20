@@ -182,7 +182,8 @@ describe("the list's question", () => {
     expect(view(asked).ask).toBe("Decode in the background? - A: yes - B: prefetch only");
     expect(view({ askViaMain: { at: 1, text: "x".repeat(400) } }).ask).toBe(`${"x".repeat(300)}…`);
     // Paused instead of asking: why.
-    expect(view({ waitingReason: "the weekly quota window is at 92%" }).ask).toBe("the weekly quota window is at 92%");
+    // Paused, it asked nothing: why it waits is the harness's wording, not something to put to the owner as the task's.
+    expect(view({ waitingReason: "the weekly quota window is at 92%" }).ask).toBeUndefined();
     expect(view({}).ask).toBeUndefined();
     expect(view({ waitingOn: "external", waitingReason: "its background work" }).ask).toBeUndefined();
     expect(view({ status: "active", waitingOn: undefined, waitingReason: "stale" }).ask).toBeUndefined();

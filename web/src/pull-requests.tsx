@@ -106,7 +106,8 @@ export function pullRequestDetail(pr: WebPullRequest): string {
  * An opened task's pull requests: one row of chips under its header, every one of them (a task
  * opens ten at most), going on to a second line where they do not fit. A chip is the request's
  * number, its state's shape and its checks; what it is called and the lines it changes are its
- * hover text and what a screen reader hears.
+ * hover text and what a screen reader hears. On a touch screen, with no hover, the chip also
+ * carries what it is called (its project when the title is not known), cut to one line.
  */
 export function PullRequestRow({ list }: { list: readonly WebPullRequest[] | undefined }) {
   const { t } = useTranslation("tasks");
@@ -117,7 +118,14 @@ export function PullRequestRow({ list }: { list: readonly WebPullRequest[] | und
       return <li key={pr.url} className="flex">
         <a href={pr.url} {...LINK_PROPS} aria-label={detail} title={detail} data-pull-request={pr.number} data-state={state ? pr.state : undefined}
           className={cn(CHIP, "transition-colors hover:border-foreground/25 hover:text-foreground")}>
-          <Icon aria-hidden="true" className={cn("size-[11.5px] shrink-0", tone)} strokeWidth={2.2} /><span>{pullRequestNumber(pr)}</span>{ci ? <CiMark ci={pr.ci} /> : null}</a></li>; })}
+          <Icon aria-hidden="true" className={cn("size-[11.5px] shrink-0", tone)} strokeWidth={2.2} /><span>{pullRequestNumber(pr)}</span>{ci ? <CiMark ci={pr.ci} /> : null}
+          {/* Where there is no hover to say what it is called (a touch screen), the chip says it. */}
+          <span data-pull-request-title className="hidden max-w-[15em] truncate text-foreground/80 pointer-coarse:inline-block">{pr.title ?? projectOf(pr.url)}</span></a></li>; })}
   </ul>;
+}
+
+/** "acme/app": what names a request whose title is not known. */
+function projectOf(url: string): string {
+  return new URL(url).pathname.slice(1).replace(/\/(?:pull|-\/merge_requests)\/\d+$/, "");
 }
 

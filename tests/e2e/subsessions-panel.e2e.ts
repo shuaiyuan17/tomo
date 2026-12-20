@@ -334,15 +334,24 @@ it("a task that asks the owner something leads the rail with what it asks, and t
   // Nothing asks yet: the button counts what is running.
   await browserExpect(badge).toHaveAttribute("data-badge", "running");
   await browserExpect(badge).toHaveText("2");
+  // How many numbers the badge holds at once, from here on: two while one rolls out and the next in.
+  await badge.evaluate((el) => { const w = window as unknown as { digits: number[] }; w.digits = []; new MutationObserver(() => w.digits.push(el.querySelectorAll("[data-slot=rolling-count] > span").length)).observe(el, { childList: true, subtree: true }); });
   await button.click();
   await browserExpect(rail().getByTestId("subsessions-asking")).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsessions").locator("[data-subsession-row]")).toHaveCount(2);
   // The keyboard is on s2's row when it moves to the group above.
   await rail().locator('[data-subsession-row="s2"]').getByRole("button").focus();
 
-  // s1's report asks the owner to merge; s2 asks a question and waits.
+  // s1's report asks the owner to merge: 2 running become 1 that asks. Another count, not that count going down:
+  // the number is put there, not rolled (the badge never holds two numbers at once).
   expect(store.transition("s1", "finish", { expectFrom: ["active"] }).ok).toBe(true);
   store.update("s1", (r) => { r.ownerAction = "Merge PR #3 once you have looked at the screenshots"; r.reportSeq = 1; });
+  channel.publishSubsessionsChanged();
+  await browserExpect(badge).toHaveAttribute("data-badge", "asking");
+  await browserExpect(badge).toHaveText("1");
+  await page.waitForTimeout(400);
+  expect(Math.max(...await page.evaluate(() => (window as unknown as { digits: number[] }).digits))).toBe(1);
+  // s2 asks a question and waits.
   // As task_ask leaves it: the wait's reason names the question in the harness's words, the question itself is kept beside it.
   const question = "Decode thumbnails in the background (2 dropped frames, first paint 80 ms later), or prefetch only?";
   expect(store.transition("s2", "ask", { reason: `asked the owner (through the main session): ${question}`, expectFrom: ["active"], patch: (r: Record<string, unknown>) => { r.askViaMain = { at: Date.now(), text: question, note: "n1" }; } }).ok).toBe(true);
@@ -386,6 +395,13 @@ it("a task that asks the owner something leads the rail with what it asks, and t
   await browserExpect(rail().getByTestId("subsessions-asking").locator("[data-subsession-row]")).toHaveCount(1);
   await browserExpect(rail().getByTestId("subsessions").locator('[data-subsession-row="s1"]')).toHaveCount(1);
   await browserExpect(badge).toHaveText("1");
+
+  // The keyboard was on a row and has left the rail since (focus is on the page): when that row then asks again, it does not call the keyboard back.
+  await rail().locator('[data-subsession-row="s1"]').getByRole("button").focus();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  expect(agent.subsessions!.putBackAsk("dm:owner", "s1", "Merge PR #3 today").ok).toBe(true);
+  await browserExpect(rail().getByTestId("subsessions-asking").locator('[data-subsession-row="s1"]')).toHaveCount(1);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 });
 
 it("Done on a task that needs the owner clears what its report asked, as `/s <id> done <report>` does", async () => {
@@ -470,7 +486,7 @@ it("shows the pull requests a task opened: a chip opens the request only, and th
   await row.getByRole("button").click();
   const card = rail().locator('[data-subsession="s1"]').getByTestId("subsession-pull-requests");
   // One row of chips, every one of them: what each is called and changes is its name, not a line of its own.
-  await browserExpect(card.getByRole("link")).toHaveText(["#1", "#2", "#3", "#4"]);
+  await browserExpect(card.getByRole("link")).toHaveText(["#1", "#2", "#3", "#4"], { useInnerText: true });
   await browserExpect(card.getByRole("link").nth(1)).toHaveAccessibleName(/^Pull request #2, open, CI running: Change number 2/);
   await browserExpect(card.getByRole("link").nth(2)).toHaveAccessibleName(/, \+12 −3$/);
   const chipBoxes = await Promise.all([0, 1, 2, 3].map((n) => settledBox(card.getByRole("link").nth(n))));
@@ -481,29 +497,47 @@ it("shows the pull requests a task opened: a chip opens the request only, and th
   status.mockRestore();
 });
 
-it("a finished task opens at its report, first and at the top; one still open follows the end of what was said", async () => {
+it("a finished task opens at its report; a report that arrives while its view is open moves nothing, and writing to it follows the answer", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Write it up", brief: "x" }).ok).toBe(true);
   const said = Array.from({ length: 30 }, (_, i) => ({ seq: i + 1, at: Date.now() - (40 - i) * 60_000, from: i % 2 ? "owner" : "task", kind: i % 2 ? "message" : "reply", text: `Line ${i + 1} of what was said, long enough to fill the rail.` }));
-  let status = "active";
-  const summary = () => ({ id: "s1", title: "Write it up", status, working: false, createdAt: 1, lastActivityAt: Date.now() - 60_000, activeMs: 0, revision: status === "active" ? 1 : 2, writable: true });
+  const report = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1} of the write-up, long enough that the whole report is taller than the rail.`).join("\n\n");
+  let status = "active", revision = 1, more: object[] = [];
+  const summary = () => ({ id: "s1", title: "Write it up", status, working: false, createdAt: 1, lastActivityAt: Date.now() - 60_000, activeMs: 0, revision, writable: true });
   await page.route("**/api/v1/subsessions", (route) => route.fulfill({ json: { available: true, tasks: [summary()] } }));
-  await page.route("**/api/v1/subsessions/s1", (route) => route.fulfill({ json: { ...summary(), brief: "Write up what changed.", conversation: said, report: "The write-up is in the notes." } }));
+  await page.route("**/api/v1/subsessions/s1", (route) => route.fulfill({ json: { ...summary(), brief: "Write up what changed.", conversation: [...said, ...more], ...(status === "finished" || more.length ? { report } : {}) } }));
+  await page.route("**/api/v1/subsessions/s1/messages", (route) => { revision += 1; return route.fulfill({ json: { status: "delivered", task: summary() } }); });
   channel.publishSubsessionsChanged();
   await page.getByRole("button", { name: /^Tasks/ }).click();
   await rail().locator('[data-subsession-row="s1"]').getByRole("button").click();
   const scroll = rail().getByTestId("subsession-scroll");
-  const seen = () => scroll.evaluate((el) => ({ top: el.scrollTop, fromEnd: Math.round(el.scrollHeight - el.scrollTop - el.clientHeight), long: el.scrollHeight > el.clientHeight * 2,
-    first: el.querySelector("ol > li > *")?.getAttribute("aria-label"), last: el.querySelector("ol > li:last-child > *")?.getAttribute("aria-label") }));
-  // Still open: the report it left before is the last thing, and the view is at the end.
-  await browserExpect.poll(seen).toEqual({ top: expect.any(Number), fromEnd: 0, long: true, first: "Brief", last: "Report" });
-  // It finishes while open: the report leads, and the view goes to it.
-  status = "finished";
+  const seen = () => scroll.evaluate((el) => ({ top: Math.round(el.scrollTop), fromEnd: Math.round(el.scrollHeight - el.scrollTop - el.clientHeight),
+    first: el.querySelector("ol > li > *")?.getAttribute("aria-label"), last: el.querySelector("ol > li:last-child > *")?.getAttribute("aria-label") ?? el.querySelector("ol > li:last-child > *")?.getAttribute("data-from") }));
+  // Still open, nothing reported yet: the view is at the end of what was said.
+  await browserExpect.poll(seen).toEqual({ top: expect.any(Number), fromEnd: 0, first: "Brief", last: "owner" });
+  // The owner reads further up when it finishes: the report arrives at the end, and what they read has not moved.
+  await scroll.evaluate((el) => { el.scrollTop = 600; });
+  const line = scroll.getByText("Line 9 of what was said");
+  const before = (await line.boundingBox())!.y;
+  status = "finished"; revision = 2;
   channel.publishSubsessionsChanged();
-  await browserExpect.poll(seen).toEqual({ top: 0, fromEnd: expect.any(Number), long: true, first: "Report", last: null });
-  // Opened again from the list: at the report.
+  await browserExpect.poll(seen).toEqual({ top: 600, fromEnd: expect.any(Number), first: "Brief", last: "Report" });
+  expect((await line.boundingBox())!.y).toBe(before);
+  // Opened again from the list: the report leads, and the view is at its top.
   await rail().getByRole("button", { name: "Back to tasks" }).click();
   await rail().locator('[data-subsession-row="s1"]').getByRole("button").click();
-  await browserExpect.poll(seen).toEqual({ top: 0, fromEnd: expect.any(Number), long: true, first: "Report", last: null });
+  await browserExpect.poll(seen).toEqual({ top: 0, fromEnd: expect.any(Number), first: "Report", last: "owner" });
+  // The owner asks one more thing: the view goes to the end and stays there, so the answer arrives in sight.
+  await rail().getByRole("textbox").fill("One more thing");
+  await rail().getByRole("textbox").press("Enter");
+  more = [{ seq: 31, at: Date.now(), from: "owner", kind: "message", text: "One more thing" }];
+  await browserExpect.poll(async () => (await seen()).fromEnd).toBe(0);
+  await browserExpect(scroll.locator("[data-from=owner]").last()).toContainText("One more thing");
+  more = [...more, { seq: 32, at: Date.now(), from: "task", kind: "reply", text: "On it: a second pass over the write-up, with the numbers checked again." }];
+  status = "active"; revision += 1;
+  channel.publishSubsessionsChanged();
+  const answer = scroll.getByText("On it: a second pass");
+  await browserExpect(answer).toBeInViewport();
+  await browserExpect.poll(seen).toEqual({ top: expect.any(Number), fromEnd: 0, first: "Report", last: "task" });
 });
 
 it("a row says how long ago the task was active, whole at the end of its small line, and the title has the row's whole width, in the narrowest rail too", async () => {

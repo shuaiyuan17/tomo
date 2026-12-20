@@ -74,7 +74,7 @@ Tomo has Claude's built-in tools (Read/Write/Edit, Bash, Glob/Grep, WebSearch/We
 | [Todos](docs/todos.md) | `todo_add` / `todo_list` / `todo_resolve` — commitments with a next step and a review date |
 | People | `list_people` / `upsert_person` — the [people registry](docs/channels.md#people-registry) |
 | Memory | `memory_list`, `memory_read`, `memory_search`, memory editing tools, `recall_conversation`, `lcm_rollup`, `lcm_prune` |
-| Delegation | `task_spawn`, `task_status`, `task_message`, `task_ask`, `task_cancel` |
+| Delegation | `task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_done` |
 | Permissions | `request_permission` (a group asks you for a path), `request_credential` (ask you for a password, [opt-in](docs/permissions-and-privacy.md#credential-broker)) |
 | Home & pet | `home_check` (its 3D room in the web UI), `pet_*` (a Tamagotchi-style virtual pet; check in with `/pet`) |
 

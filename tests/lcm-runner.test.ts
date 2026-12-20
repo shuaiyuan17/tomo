@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MemoryRuns } from "../src/memory/runs.js";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
@@ -69,6 +70,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   cooldowns: InstanceType<typeof NudgeCooldownStore>;
   runs: RunEvent[];
   closes: CloseEvent[];
+  agent: { handleCronMessage: (text: string, key: string, options: Nudge["options"]) => Promise<boolean> };
 } {
   const nudges: Nudge[] = [];
   const runs: RunEvent[] = [];
@@ -89,7 +91,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
       closes.push({ upToId, exclude: [...exclude], ...(ok ? {} : { failed: true as const }) });
       return ok ? 0 : undefined;
     },
-  };
+  } satisfies Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">;
   const agent = {
     listActiveSessions: () => [[sessionKey, "sdk-session-1"]] as Array<[string, string]>,
     hasBackgroundWork: (_key: string) => hasBackgroundWork(),
@@ -110,7 +112,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   // In-memory cooldown (null path): these cases nudge the same period, and
   // a shared file would let the first one's cooldown suppress the second.
   const cooldowns = new NudgeCooldownStore(null);
-  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }, recorder as never), nudges, cooldowns, runs, closes };
+  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }, recorder), nudges, cooldowns, runs, closes, agent };
 }
 
 /** `checkAll` is private; the scheduler is the only production caller. */
@@ -206,10 +208,13 @@ describe("which period a tick nudges", () => {
       { level: "daily", period: "2026-08-26", childCount: 5 },
       { level: "daily", period: "2026-08-27", childCount: 5 },
     ];
+    // The rollup never lands, so the first period stays due: only its cooldown
+    // can make the next tick pass it over.
+    fixture.rollupLands = false;
     const { runner, nudges } = runnerFor("dm:owner");
     await checkAll(runner);
-    // The first period landed (no longer due) and its cooldown is armed, so the
-    // second is asked for at once on the next tick.
+    // Within the 6h cooldown the first is skipped, so the second is asked for
+    // at once on the next tick.
     vi.setSystemTime(new Date("2026-08-28T13:00:00"));
     await checkAll(runner);
 
@@ -482,10 +487,9 @@ describe("the memory step's run record (memory_runs) and the ledger origin", () 
 
   it("a nudge dropped because a group was summoned in is recorded as skipped", async () => {
     let summoned = false;
-    const { runner, runs } = runnerFor("dm:owner", { summoned: () => summoned });
-    const agentRunner = runner as unknown as { agent: { handleCronMessage: (t: string, k: string, o: Nudge["options"]) => Promise<boolean> } };
-    const real = agentRunner.agent.handleCronMessage;
-    agentRunner.agent.handleCronMessage = (t, k, o) => { summoned = true; return real(t, k, o); };
+    const { runner, runs, agent } = runnerFor("dm:owner", { summoned: () => summoned });
+    const real = agent.handleCronMessage;
+    agent.handleCronMessage = (t, k, o) => { summoned = true; return real(t, k, o); };
     await checkAll(runner);
     expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "skipped", reason: "a group was summoned in before it ran" }]);
   });

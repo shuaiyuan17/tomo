@@ -6,21 +6,20 @@ import { buildHomeTools, HOME_TOOL_REFUSAL, resolveHomeFile } from "../src/mcp/h
 import { HomeService } from "../src/home/service.js";
 import { WatchBus } from "../src/watch/bus.js";
 import type { WebEvent } from "../src/web/protocol.js";
+import type { RuntimeTool, RuntimeToolResult } from "../src/runtime/types.js";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-type Result = { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
-interface ToolHandle { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<Result> }
 
 let root: string, workspace: string;
 let service: HomeService | undefined;
 let allowed = true;
 const good = { version: 1, room: { size: [5, 3, 5], floor: "#333333", walls: "#eeeeee" }, objects: [{ id: "cube", shape: "box", at: [0, 0, 0] }] };
 
-function tool(withService = true): ToolHandle {
-  const tools = buildHomeTools({ workspaceDir: workspace, allowed: () => allowed, service: () => withService ? service : undefined }) as unknown as ToolHandle[];
+function tool(withService = true): RuntimeTool {
+  const tools = buildHomeTools({ workspaceDir: workspace, allowed: () => allowed, service: () => withService ? service : undefined });
   return tools.find((t) => t.name === "home_check")!;
 }
-const text = (result: Result) => result.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+const text = (result: RuntimeToolResult) => result.content.flatMap((c) => c.type === "text" ? [c.text] : []).join("\n");
 
 beforeEach(() => {
   allowed = true;

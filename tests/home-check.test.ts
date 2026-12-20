@@ -17,13 +17,18 @@ function room(): HomeScene {
     characters: { tomo: { kind: "me", spot: "chair" }, visitors: { kind: "guest", spots: ["seat"] } },
   };
 }
-type Change = (s: any) => void;
+/**
+ * The cases break the scene on purpose (misspelt keys, wrong types, deleted
+ * fields), which no typed draft of a HomeScene can hold: a draft is plain JSON.
+ */
+type Draft = any;
+type Change = (s: Draft) => void;
 const check = (change: Change, assets?: string[]) => {
-  const s: any = structuredClone(room());
+  const s: Draft = structuredClone(room());
   change(s);
   return checkHomeScene(s, assets ? { assets: new Set(assets) } : {});
 };
-const one = (change: (s: any) => void, assets?: string[]) => {
+const one = (change: Change, assets?: string[]) => {
   const result = check(change, assets);
   expect(result.ok).toBe(false);
   expect(result.scene).toBeUndefined();
@@ -235,7 +240,7 @@ describe("home scene check", () => {
 
   describe("reachability", () => {
     /** room() split by a wall across z = 1 with a 0.4 m gap in the middle: wide enough for the pet, not for Tomo or a visitor. */
-    const walled = (change: (s: any) => void = () => {}) => check((s) => {
+    const walled = (change: Change = () => {}) => check((s) => {
       s.objects.push({ id: "wall-left", shape: "box", size: [2.8, 1, 0.2], at: [-1.6, 0, 1] }, { id: "wall-right", shape: "box", size: [2.8, 1, 0.2], at: [1.6, 0, 1] });
       s.spots.den = { at: [0, 0, 2.2] };
       s.kinds.cat = { parts: [{ shape: "sphere", size: [0.2, 0.2, 0.2] }] };
@@ -318,7 +323,7 @@ describe("home scene check", () => {
 });
 
 describe("walk and wander", () => {
-  const wander = (change: (s: any) => void) => (s: any) => {
+  const wander = (change: Change) => (s: Draft) => {
     s.spots.window = { at: [2, 0, -2] }; s.spots["pool-side"] = { at: [-2, 0, 1.5] };
     s.characters.tomo.walk = { speed: 0.8, radius: 0.3 };
     s.characters.tomo.wander = { spots: ["chair", "window", "pool-side"], every: [30, 90], when: "day" };
@@ -391,7 +396,7 @@ describe("walk and wander", () => {
 
 describe("characters.others and walking", () => {
   /** room() with a dog under characters.others that strolls between the chair, the seat and the window. */
-  const others = (change: (s: any) => void = () => {}) => check((s) => {
+  const others = (change: Change = () => {}) => check((s) => {
     s.spots.window = { at: [0, 0, -2.3] };
     s.kinds.dog = { parts: [{ shape: "sphere", size: [0.5, 0.35, 0.9] }] };
     s.characters.others = { momo: { kind: "dog", spot: "seat", rules: [{ when: "night", spot: "window" }], walk: { speed: 1.1, radius: 0.35 }, wander: { spots: ["seat", "window", "chair"], every: [20, 60] } } };

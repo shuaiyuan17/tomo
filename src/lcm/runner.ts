@@ -288,7 +288,10 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
       log.warn({ err, sessionKey }, "Rollup memory step: the health line could not be built");
     }
     let nightly: boolean;
-    try { nightly = deps.loop!.checkEnabled(); } catch { nightly = false; }
+    try { nightly = deps.loop!.checkEnabled(); } catch (err) {
+      log.warn({ err, sessionKey }, "Rollup memory step: could not tell whether the nightly check runs; asking for the said check");
+      nightly = false;
+    }
     if (nightly) return { today, coreStatus, ...health, saidByNightlyCheck: true };
   }
   if (room !== undefined && room < SAID_CHECK_MIN_ROOM_TOKENS) {

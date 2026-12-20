@@ -1051,8 +1051,8 @@ export class SessionStore {
         try {
           unlinkSync(sdkFile);
           log.info({ sessionId }, "Deleted expired SDK session file");
-        } catch {
-          log.warn({ sessionId }, "Failed to delete expired SDK session file");
+        } catch (err) {
+          log.warn({ err, sessionId }, "Failed to delete expired SDK session file");
         }
       }
     }

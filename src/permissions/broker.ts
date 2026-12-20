@@ -3,6 +3,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Channel, IncomingMessage } from "../channels/types.js";
+import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { expandTilde } from "../agent/bash-write-targets.js";
 import { kernelRealPath } from "../agent/bash-sandbox.js";
@@ -277,7 +278,12 @@ export class PermissionLedger {
    */
   read(): Record<string, unknown>[] {
     let text: string;
-    try { text = readFileSync(this.path, "utf8"); } catch { return []; }
+    try {
+      text = readFileSync(this.path, "utf8");
+    } catch (err) {
+      if (!isEnoent(err)) log.warn({ err, file: this.path }, "Could not read the permission request ledger; requests the last run left open are not reported");
+      return [];
+    }
     const out: Record<string, unknown>[] = [];
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;

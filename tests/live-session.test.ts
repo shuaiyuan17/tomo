@@ -1,4 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import type { LiveSessionSettings } from "../src/agent/live-session.js";
+import type { McpAuthRefreshOutcome } from "../src/agent/mcp-auth-refresh.js";
+import type { ReplyContext } from "../src/agent/turn-request.js";
+import type { WatchTask } from "../src/watch/protocol.js";
 
 // Controllable mock SDK — the test pushes events by hand and inspects the
 // user messages LiveSession feeds through its input generator. Mirrors the
@@ -117,26 +121,9 @@ const { log } = await import("../src/logger.js");
 type UsageLedgerRow = import("../src/usage/ledger.js").UsageLedgerRow;
 type ModelCounters = import("../src/sessions/types.js").ModelCounters;
 const TIMEOUT_MS = 10 * 60 * 1000;
+type AuthRefresh = (serverName: string) => Promise<McpAuthRefreshOutcome>;
 
-function makeSession(settings?: {
-  onSubscriptionLimit?: (window: "five_hour" | "seven_day", resetsAt?: number) => void;
-  timeoutMs?: number;
-  showThinking?: boolean;
-  onMcpAuthError?: (serverName: string) => Promise<string> | string;
-  now?: () => number;
-  onToolResult?: (toolName: string, content: unknown, isError: boolean) => void;
-  resumeFrom?: {
-    sdkSessionId: string;
-    baseline?: {
-      sdkSessionId: string;
-      totalCostUsd: number;
-      tokens: { input: number; output: number; cacheRead: number; cacheCreated: number };
-      models?: Record<string, ModelCounters>;
-    };
-  };
-  recordUsage?: (build: () => UsageLedgerRow | undefined, onWritten: () => void) => void;
-  onInformational?: (message: import("@anthropic-ai/claude-agent-sdk").SDKInformationalMessage) => void;
-}) {
+function makeSession(settings?: LiveSessionSettings) {
   const session = new LiveSession({} as never, "test:session", undefined, settings);
   const harness = harnessRef.current!;
   return { session, harness };
@@ -364,7 +351,7 @@ describe("LiveSession background-task tracking", () => {
 
   it("publishes full task records to the watch bus, REPLACE per change, and an empty set on close", async () => {
     const { watchBus } = await import("../src/watch/bus.js");
-    const seen: Array<{ tasks: Array<Record<string, unknown>>; ended?: unknown }> = [];
+    const seen: Array<{ tasks: WatchTask[]; ended?: unknown }> = [];
     const unsubscribe = watchBus.subscribe((e) => { if (e.type === "tasks" && e.sessionKey === "test:session") seen.push(e); });
     const { session, harness } = makeSession({});
     harness.pushEvent({
@@ -494,7 +481,7 @@ describe("LiveSession MCP authorization errors", () => {
   });
 
   it("reports an expired-token tool failure to the host and re-mounts", async () => {
-    const onMcpAuthError = vi.fn(async () => "refreshed");
+    const onMcpAuthError = vi.fn<AuthRefresh>(async () => "refreshed");
     const { session, harness } = makeSession({ onMcpAuthError });
 
     harness.pushEvent(assistantToolEvent("mcp__cloudflare-api__docs", "t1"));
@@ -508,7 +495,7 @@ describe("LiveSession MCP authorization errors", () => {
   // refresh) leaves the budget untouched: 401s arriving during /mcp login must
   // not use up the session's attempts.
   it("does not charge the retry budget when the host skips the refresh", async () => {
-    const onMcpAuthError = vi.fn(async () => "skipped");
+    const onMcpAuthError = vi.fn<AuthRefresh>(async () => "skipped");
     const { session, harness } = makeSession({ onMcpAuthError });
 
     for (const id of ["t1", "t2", "t3", "t4", "t5"]) {
@@ -523,8 +510,8 @@ describe("LiveSession MCP authorization errors", () => {
   });
 
   it("recovers after a transient refresh failure instead of latching forever", async () => {
-    const outcomes = ["failed", "refreshed"];
-    const onMcpAuthError = vi.fn(async () => outcomes.shift() ?? "refreshed");
+    const outcomes: McpAuthRefreshOutcome[] = ["failed", "refreshed"];
+    const onMcpAuthError = vi.fn<AuthRefresh>(async () => outcomes.shift() ?? "refreshed");
     const { session, harness } = makeSession({ onMcpAuthError });
 
     harness.pushEvent(assistantToolEvent("mcp__cloudflare-api__docs", "t1"));
@@ -540,7 +527,7 @@ describe("LiveSession MCP authorization errors", () => {
   });
 
   it("bounds refreshes per server inside the rate window", async () => {
-    const onMcpAuthError = vi.fn(async () => "refreshed");
+    const onMcpAuthError = vi.fn<AuthRefresh>(async () => "refreshed");
     const { session, harness } = makeSession({ onMcpAuthError, now: () => 1_000_000 });
 
     for (let i = 0; i < MAX_MCP_AUTH_REFRESHES_PER_WINDOW + 3; i++) {
@@ -563,7 +550,7 @@ describe("LiveSession MCP authorization errors", () => {
   // is the only thing that can renew it.
   it("allows refreshes again once the rate window has rolled over", async () => {
     let clock = 1_000_000;
-    const onMcpAuthError = vi.fn(async () => "refreshed");
+    const onMcpAuthError = vi.fn<AuthRefresh>(async () => "refreshed");
     const { session, harness } = makeSession({ onMcpAuthError, now: () => clock });
 
     for (let i = 0; i < MAX_MCP_AUTH_REFRESHES_PER_WINDOW + 2; i++) {
@@ -587,7 +574,7 @@ describe("LiveSession MCP authorization errors", () => {
   it("does not ask twice while a refresh is still in flight", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const onMcpAuthError = vi.fn(async () => { await gate; return "refreshed"; });
+    const onMcpAuthError = vi.fn<AuthRefresh>(async () => { await gate; return "refreshed"; });
     const { session, harness } = makeSession({ onMcpAuthError });
 
     harness.pushEvent(assistantToolEvent("mcp__cloudflare-api__docs", "t1"));

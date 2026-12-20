@@ -186,11 +186,12 @@ export class HomeStatusReducer {
         const key = event.sessionKey ?? "";
         const list = this.tools.get(key);
         if (!list?.length) return;
+        // The latest open one of that name.
         let index = -1;
-        for (let i = list.length - 1; i >= 0; i--) if (event.tool === "?" || list[i].name === event.tool) { index = i; break; }
+        for (const [i, tool] of list.entries()) if (event.tool === "?" || tool.name === event.tool) index = i;
         if (index < 0) return;
         const [closed] = list.splice(index, 1);
-        if (closed.compact && !list.some((t) => t.compact)) this.compacting.delete(key);
+        if (closed?.compact && !list.some((t) => t.compact)) this.compacting.delete(key);
         if (!list.length) this.tools.delete(key);
         return;
       }

@@ -39,6 +39,14 @@ describe("home floor plan", () => {
   it("is stable for a fixed scene", () => {
     expect(renderFloorPlan(SCENE)).toMatchSnapshot();
   });
+  it("draws a kind or an overflow spot named like an Object.prototype key as not defined", () => {
+    const scene = structuredClone(SCENE);
+    scene.objects.push({ id: "odd", kind: "constructor", at: [0, 0, 0] });
+    scene.characters = { ...scene.characters, visitors: { kind: "guest", spots: ["seat-1"], overflow: "constructor" } };
+    const plan = renderFloorPlan(scene);
+    expect(plan).toContain("- odd: a constructor; base at (0, 0, 0), draws nothing.");
+    expect(plan).not.toContain("the queue at constructor");
+  });
   it("is deterministic and bounded", () => {
     expect(renderFloorPlan(SCENE)).toBe(renderFloorPlan(structuredClone(SCENE)));
     const huge: HomeScene = { ...SCENE, objects: Array.from({ length: 400 }, (_, i) => ({ id: `box-${i}`, shape: "box" as const, size: [0.1, 0.1, 0.1] as [number, number, number], at: [0, 0, 0] as [number, number, number],

@@ -100,8 +100,8 @@ export interface NavGrid {
   room: FloorPoint;
 }
 
-/** A free cell to hop to or from, and how far the hop is. */
-export interface Landing { cell: number; point: FloorPoint; hop: number }
+/** A free cell to hop to or from, its region, and how far the hop is. */
+export interface Landing { cell: number; region: number; point: FloorPoint; hop: number }
 
 export interface NavRoute {
   /** The walk, straightened: from the floor point it starts at to the one it ends at. */
@@ -189,7 +189,7 @@ export function buildNavGrid(scene: HomeScene, options: NavOptions = {}): NavGri
   const region = new Int32Array(cols * rows).fill(-1);
   const regionSizes: number[] = [];
   for (let start = 0; start < blocked.length; start++) {
-    if (blocked[start] || region[start] >= 0) continue;
+    if (blocked[start] || region[start] !== -1) continue;
     const id = regionSizes.length;
     let size = 0;
     const stack = [start];
@@ -198,10 +198,11 @@ export function buildNavGrid(scene: HomeScene, options: NavOptions = {}): NavGri
       const k = stack.pop()!;
       size++;
       const r = Math.floor(k / cols), c = k % cols;
-      for (const [nr, nc] of [[r + 1, c], [r - 1, c], [r, c + 1], [r, c - 1]]) {
+      const neighbours: [number, number][] = [[r + 1, c], [r - 1, c], [r, c + 1], [r, c - 1]];
+      for (const [nr, nc] of neighbours) {
         if (nr < 0 || nc < 0 || nr >= rows || nc >= cols) continue;
         const j = nr * cols + nc;
-        if (!blocked[j] && region[j] < 0) { region[j] = id; stack.push(j); }
+        if (!blocked[j] && region[j] === -1) { region[j] = id; stack.push(j); }
       }
     }
     regionSizes.push(size);
@@ -264,14 +265,16 @@ function hopBlocks(grid: NavGrid, at: Vec3, point: FloorPoint): (h: Hurdle) => b
 function segmentMeetsBox(a: FloorPoint, b: FloorPoint, box: Footprint): boolean {
   const EPS = 1e-9;
   let t0 = 0, t1 = 1;
+  // x, then z. A counted loop with literal indices: this runs for every hurdle of every hop tried.
   for (let k = 0; k < 2; k++) {
-    const d = b[k] - a[k];
-    const lo = box.min[k] + EPS, hi = box.max[k] - EPS;
+    const from = k ? a[1] : a[0];
+    const d = (k ? b[1] : b[0]) - from;
+    const lo = (k ? box.min[1] : box.min[0]) + EPS, hi = (k ? box.max[1] : box.max[0]) - EPS;
     if (Math.abs(d) < 1e-15) {
-      if (a[k] <= lo || a[k] >= hi) return false;
+      if (from <= lo || from >= hi) return false;
       continue;
     }
-    let ta = (lo - a[k]) / d, tb = (hi - a[k]) / d;
+    let ta = (lo - from) / d, tb = (hi - from) / d;
     if (ta > tb) [ta, tb] = [tb, ta];
     t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
     if (t0 >= t1) return false;
@@ -291,31 +294,33 @@ export function landings(grid: NavGrid, at: Vec3, options: { regions?: readonly 
   const maxHop = options.maxHop ?? NAV_MAX_HOP;
   const allowed = (region: number) => region >= 0 && (!options.regions || options.regions.includes(region));
   const own = cellAt(grid, at[0], at[2]);
-  if (isFloor(at)) return own >= 0 && allowed(grid.region[own]) ? [{ cell: own, point: [at[0], at[2]], hop: 0 }] : [];
+  if (isFloor(at)) {
+    const region = grid.region[own];
+    return region !== undefined && allowed(region) ? [{ cell: own, region, point: [at[0], at[2]], hop: 0 }] : [];
+  }
   if (!inRoom(grid, at[0], at[2])) return [];
   const near = new Map<number, number>();
   const all: Landing[] = [];
-  for (let k = 0; k < grid.blocked.length; k++) {
-    const region = grid.region[k];
-    if (!allowed(region)) continue;
+  grid.region.forEach((region, k) => {
+    if (!allowed(region)) return;
     const point = cellCentre(grid, k);
     const hop = Math.hypot(point[0] - at[0], point[1] - at[2]);
-    if (hop > maxHop + slack || !clearHop(grid, at, point)) continue;
-    all.push({ cell: k, point, hop });
+    if (hop > maxHop + slack || !clearHop(grid, at, point)) return;
+    all.push({ cell: k, point, hop, region });
     near.set(region, Math.min(near.get(region) ?? Infinity, hop));
-  }
-  return all.filter((l) => l.hop <= maxHop && l.hop <= near.get(grid.region[l.cell])! + slack);
+  });
+  return all.filter((l) => l.hop <= maxHop && l.hop <= near.get(l.region)! + slack);
 }
 
 /** The nearest free cell to `at` (in `regions`, when given), at any distance. */
 function nearestFloor(grid: NavGrid, at: Vec3, regions?: readonly number[]): Landing | undefined {
   let best: Landing | undefined;
-  for (let k = 0; k < grid.blocked.length; k++) {
-    if (grid.region[k] < 0 || (regions && !regions.includes(grid.region[k]))) continue;
+  grid.region.forEach((region, k) => {
+    if (region < 0 || (regions && !regions.includes(region))) return;
     const point = cellCentre(grid, k);
     const hop = Math.hypot(point[0] - at[0], point[1] - at[2]);
-    if (!best || hop < best.hop) best = { cell: k, point, hop };
-  }
+    if (!best || hop < best.hop) best = { cell: k, region, point, hop };
+  });
   return best;
 }
 
@@ -359,13 +364,19 @@ function traverse(grid: NavGrid, a: FloorPoint, b: FloorPoint): boolean {
 
 /** Drops every point a straight line can skip: from each kept point, the furthest one in clear sight. */
 function straighten(grid: NavGrid, points: readonly FloorPoint[]): FloorPoint[] {
-  if (points.length <= 2) return [...points];
-  const out: FloorPoint[] = [points[0]];
+  const [first] = points;
+  if (points.length <= 2 || !first) return [...points];
+  const out: FloorPoint[] = [first];
+  let from = first;
   let i = 0;
   while (i < points.length - 1) {
+    // The furthest point in clear sight of `from`, else the next one.
     let j = points.length - 1;
-    while (j > i + 1 && !clearLine(grid, points[i], points[j])) j--;
-    out.push(points[j]);
+    let to = points[j];
+    while (to && j > i + 1 && !clearLine(grid, from, to)) { j--; to = points[j]; }
+    if (!to) break;
+    out.push(to);
+    from = to;
     i = j;
   }
   return out;
@@ -376,32 +387,39 @@ class Heap {
   private items: [number, number][] = [];
   get size(): number { return this.items.length; }
   peek(): number { return this.items[0]?.[0] ?? Infinity; }
+  /** Sifts the new item up through a hole, moving each larger parent down into it. */
   push(priority: number, cell: number): void {
     const a = this.items;
-    a.push([priority, cell]);
-    for (let i = a.length - 1; i > 0;) {
+    const item: [number, number] = [priority, cell];
+    let i = a.length;
+    a.push(item);
+    while (i > 0) {
       const p = (i - 1) >> 1;
-      if (a[p][0] <= a[i][0]) break;
-      [a[p], a[i]] = [a[i], a[p]];
+      const parent = a[p];
+      if (!parent || parent[0] <= priority) break;
+      a[i] = parent;
       i = p;
     }
+    a[i] = item;
   }
-  pop(): [number, number] {
+  /** The smallest item; the last one sifts down from the root through a hole. */
+  pop(): [number, number] | undefined {
     const a = this.items;
     const top = a[0];
-    const last = a.pop()!;
-    if (a.length) {
-      a[0] = last;
-      for (let i = 0; ;) {
-        const l = 2 * i + 1, r = l + 1;
-        let m = i;
-        if (l < a.length && a[l][0] < a[m][0]) m = l;
-        if (r < a.length && a[r][0] < a[m][0]) m = r;
-        if (m === i) break;
-        [a[m], a[i]] = [a[i], a[m]];
-        i = m;
-      }
+    const last = a.pop();
+    if (!last || !a.length) return top;
+    let i = 0;
+    for (;;) {
+      const l = 2 * i + 1, r = l + 1;
+      const left = a[l], right = a[r];
+      let m = i, smallest = last;
+      if (left && left[0] < smallest[0]) { m = l; smallest = left; }
+      if (right && right[0] < smallest[0]) { m = r; smallest = right; }
+      if (m === i) break;
+      a[i] = smallest;
+      i = m;
     }
+    a[i] = last;
     return top;
   }
 }
@@ -416,7 +434,7 @@ export function findRoute(grid: NavGrid, from: Vec3, to: Vec3, options: { maxHop
   const maxHop = options.maxHop ?? NAV_MAX_HOP;
   const starts = landings(grid, from, { maxHop });
   if (!starts.length) return { ok: false, reason: "stuck", nearest: nearestFloor(grid, from)?.hop ?? Infinity };
-  const regions = [...new Set(starts.map((s) => grid.region[s.cell]))];
+  const regions = [...new Set(starts.map((s) => s.region))];
   const ends = landings(grid, to, { regions, maxHop });
   if (!ends.length) return { ok: false, reason: "unreachable", nearest: nearestFloor(grid, to, regions)?.hop ?? Infinity };
 
@@ -439,34 +457,39 @@ export function findRoute(grid: NavGrid, from: Vec3, to: Vec3, options: { maxHop
   const open = new Heap();
   for (const s of starts) {
     const g = s.hop * NAV_HOP_COST;
-    if (g < cost[s.cell]) { cost[s.cell] = g; startOf.set(s.cell, s); open.push(g + h(s.cell), s.cell); }
+    if (g < (cost[s.cell] ?? Infinity)) { cost[s.cell] = g; startOf.set(s.cell, s); open.push(g + h(s.cell), s.cell); }
   }
   let bestTotal = Infinity, bestEnd = -1;
   while (open.size && open.peek() < bestTotal) {
-    const [f, k] = open.pop();
-    if (f > cost[k] + h(k) + 1e-9) continue; // stale
+    const popped = open.pop();
+    if (!popped) break;
+    const [f, k] = popped;
+    const g = cost[k];
+    if (g === undefined || f > g + h(k) + 1e-9) continue; // stale
     const goal = endHop.get(k);
-    if (goal && cost[k] + goal.hop * NAV_HOP_COST < bestTotal) { bestTotal = cost[k] + goal.hop * NAV_HOP_COST; bestEnd = k; }
+    if (goal && g + goal.hop * NAV_HOP_COST < bestTotal) { bestTotal = g + goal.hop * NAV_HOP_COST; bestEnd = k; }
     const r = Math.floor(k / cols), c = k % cols;
     for (let dr = -1; dr <= 1; dr++) {
       for (let dc = -1; dc <= 1; dc++) {
         if ((!dr && !dc) || !isFree(grid, c + dc, r + dr)) continue;
         if (dr && dc && (!isFree(grid, c + dc, r) || !isFree(grid, c, r + dr))) continue;
         const j = (r + dr) * cols + c + dc;
-        const next = cost[k] + (dr && dc ? Math.SQRT2 : 1) * cell;
-        if (next < cost[j] - 1e-12) { cost[j] = next; came[j] = k; startOf.delete(j); open.push(next + h(j), j); }
+        const next = g + (dr && dc ? Math.SQRT2 : 1) * cell;
+        if (next < (cost[j] ?? Infinity) - 1e-12) { cost[j] = next; came[j] = k; startOf.delete(j); open.push(next + h(j), j); }
       }
     }
   }
   // Every goal is in a region a start is in, so one is always found.
   const cells: number[] = [];
-  for (let k = bestEnd; k >= 0; k = came[k]) cells.push(k);
+  let first = bestEnd;
+  for (let k = bestEnd; k >= 0; k = came[k] ?? -1) { cells.push(k); first = k; }
   cells.reverse();
-  const start = startOf.get(cells[0])!;
+  const start = startOf.get(first)!;
   const end = endHop.get(bestEnd)!;
   const raw: FloorPoint[] = [start.point, ...cells.map((k) => cellCentre(grid, k)), end.point];
-  const points = straighten(grid, raw.filter((p, i) => i === 0 || p[0] !== raw[i - 1][0] || p[1] !== raw[i - 1][1]));
+  const points = straighten(grid, raw.filter((p, i) => { const prev = raw[i - 1]; return !prev || p[0] !== prev[0] || p[1] !== prev[1]; }));
   let length = 0;
-  for (let i = 1; i < points.length; i++) length += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  let prev: FloorPoint | undefined;
+  for (const p of points) { if (prev) length += Math.hypot(p[0] - prev[0], p[1] - prev[1]); prev = p; }
   return { ok: true, route: { points, length, hopOff: start.hop, hopOn: end.hop } };
 }

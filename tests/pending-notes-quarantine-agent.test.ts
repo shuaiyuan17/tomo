@@ -7,14 +7,12 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, mockConfig, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, mockConfig, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
 
-// ---------------------------------------------------------------------------
 // A pending notes file that will not read is moved aside; the owner is told
 // where it is, and the marker naming it stays until that notice is sent.
-// ---------------------------------------------------------------------------
 
 function writeFileSync(path: string, text: string): void {
   mkdirSync(mockConfig.sessionsDir, { recursive: true });
@@ -75,7 +73,7 @@ describe("a pending notes file that will not read", () => {
     const internals = agent as unknown as Internals;
     await waitFor(() => expect(internals.pendingNotesNotice.timer).toBeDefined());
     expect(existsSync(marker())).toBe(true);
-    // The retry timer fires.
+    // Fire the retry timer by hand rather than wait out its delay.
     clearTimeout(internals.pendingNotesNotice.timer);
     internals.pendingNotesNotice.timer = undefined;
     internals.pendingNotesNotice.tell();
@@ -125,7 +123,7 @@ describe("Tomo's database at start", () => {
     const agent = await boot();
     expect(existsSync(notesFile())).toBe(false);
     expect(readdirSync(mockConfig.sessionsDir).some((f) => f.startsWith("_pending_notes.json.migrated-"))).toBe(true);
-    expect((agent as unknown as { pendingNotesQueue: { peekNotes(k: string): string[] } }).pendingNotesQueue.peekNotes("imessage:700")).toEqual(["carried over from the file"]);
+    expect(peekPendingNotes(agent, "imessage:700")).toEqual(["carried over from the file"]);
     await agent.stop();
   });
 });

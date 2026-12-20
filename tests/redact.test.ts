@@ -27,8 +27,8 @@ describe("redactSecrets", () => {
     });
   });
 
-  // Substring matching redacted `tokens` out of every "Run completed" line —
-  // the daemon's most useful record. A count is not a credential.
+  // Substring matching would redact `tokens` out of every "Run completed"
+  // line, the daemon's most useful record. A count is not a credential.
   it("does not mistake a token COUNT for a token", () => {
     for (const name of ["tokens", "inputTokens", "outputTokens", "maxTokens", "tokenCount", "cacheReadTokens"]) {
       expect(isSecretFieldName(name), name).toBe(false);
@@ -37,7 +37,7 @@ describe("redactSecrets", () => {
 
   it("leaves the real Run completed record intact", () => {
     // The exact shape from live-session.ts. `tokens` is a STRING here, which
-    // is why a value-type check would not have saved it either.
+    // is why a value-type check would not save it either.
     const record = {
       session: "dm:alice",
       turns: 3,
@@ -80,7 +80,7 @@ describe("redactSecrets", () => {
 
   // A `seen` set that is never unwound reports the second sighting of a
   // shared-but-acyclic node as a cycle. Config and log objects are full of
-  // shared references, so this turned real values into "[Circular]".
+  // shared references, so that would turn real values into "[Circular]".
   it("distinguishes a shared reference from a cycle", () => {
     const shared = { name: "alice" };
     expect(redactSecrets({ a: shared, b: shared })).toEqual({
@@ -93,8 +93,8 @@ describe("redactSecrets", () => {
     expect(redactSecrets(cyclic)).toEqual({ name: "loop", self: "[Circular]" });
   });
 
-  // Only walking Object.prototype objects meant a class instance nested at
-  // depth 2 was handed back whole — and JSON.stringify would then emit its own
+  // Walking only Object.prototype objects would hand back a class instance
+  // nested at depth 2 whole — and JSON.stringify would then emit its own
   // enumerable `token`.
   it("walks class instances, not just plain objects", () => {
     class Client {
@@ -119,8 +119,8 @@ describe("redactSecrets", () => {
 // The field-name rule protects structured data. It cannot reach the pino
 // MESSAGE, and that is where the daemon's largest exposure is:
 // `summarizeToolResult` puts the first 500 characters of every tool result
-// into the message at info, so `Read ~/.tomo/config.json` wrote live
-// credentials into ~/.tomo/logs/tomo.log.
+// into the message at info, so without a scrub `Read ~/.tomo/config.json`
+// would write live credentials into ~/.tomo/logs/tomo.log.
 describe("redactLogRecord", () => {
   it("censors secret-named fields at any depth and returns the record when there is nothing to censor", () => {
     const clean = { sessionKey: "dm:alice", nested: { count: 2 } };
@@ -135,9 +135,9 @@ describe("redactLogRecord", () => {
 });
 
 // The deep pass runs in pino's `formatters.log` hook, which is OUTSIDE its
-// guarded serialization: anything thrown here kills the log call, and the
-// daemon has no uncaughtException handler. Main survived all three of these
-// because it never walked the record at all.
+// guarded serialization: anything thrown here escapes the log call into the
+// code that was logging, and an uncaught throw exits the daemon
+// (process-handlers.ts).
 describe("redactLogRecord survives hostile records", () => {
   it("does not let a throwing getter take the log call with it", () => {
     const record = {
@@ -223,7 +223,7 @@ describe("redactLogRecord scrubs string values", () => {
 
 describe("redactSerializedError", () => {
   it("keeps Date and Buffer intact while still scrubbing strings", () => {
-    // The error walker predated the opaque guard and flattened both to {}.
+    // A walker without the opaque guard flattens both to {}.
     const when = new Date("2020-01-01T00:00:00.000Z");
     const buf = Buffer.from("hi");
     const out = redactSerializedError({
@@ -304,9 +304,9 @@ describe("scrubSecretValues", () => {
       .toBe("Read /Users/x/notes.md (240 lines)");
   });
 
-  // Verified against real lines in tomo.log that an earlier, looser version of
-  // the Bearer/Basic/Token rule destroyed. A log scrubber that mangles prose
-  // gets turned off, so these matter as much as the leaks.
+  // Real lines from tomo.log that a looser Bearer/Basic/Token rule destroys.
+  // A log scrubber that mangles prose gets turned off, so these matter as
+  // much as the leaks.
   it("leaves ordinary prose alone", () => {
     const untouched = [
       "assuming basic features are supported",
@@ -320,7 +320,7 @@ describe("scrubSecretValues", () => {
       // Header names in front of prose, not credentials.
       "Authorization: required for this endpoint",
       "Cookie: required",
-      // The key/value rule used to eat the first word of the sentence.
+      // A looser key/value rule eats the first word of the sentence.
       "secret: the meeting is at 3",
       "authentication token: expired",
       "password: unset",
@@ -330,8 +330,8 @@ describe("scrubSecretValues", () => {
     }
   });
 
-  // The unquoted Authorization rule used to consume to end of line, which
-  // destroyed the rest of a curl command in tomo.log and the watch feed.
+  // An unquoted Authorization rule that consumes to end of line destroys the
+  // rest of a curl command in tomo.log and the watch feed.
   it("takes the credential out of a header without eating the rest of the line", () => {
     expect(scrubSecretValues("curl -H 'Authorization: Bearer abc123def456ghi789' https://example.com/api"))
       .toBe("curl -H 'Authorization: Bearer ***' https://example.com/api");
@@ -354,8 +354,8 @@ describe("scrubSecretValues", () => {
       .toBe("sent Bearer ***.");
   });
 
-  // The bot-token rule used to be `\d{6,}:`, which backtracks quadratically:
-  // 32k digits took ~910ms, and tool output is attacker-influenced.
+  // A bot-token rule of `\d{6,}:` backtracks quadratically: 32k digits take
+  // ~910ms, and tool output is attacker-influenced.
   it("does not backtrack quadratically on a long digit run", () => {
     const digits = "9".repeat(32_000);
     const started = Date.now();
@@ -416,7 +416,7 @@ describe("configIssues secret redaction", () => {
   });
 
   // `parseChannels` validates a channel entry as one object, so a single
-  // mistyped field used to stringify its siblings with it — and configIssues
+  // mistyped field could stringify its siblings with it — and configIssues
   // is printed by `tomo status`, the `tomo config` banner, and
   // `assertConfigValid()`'s throw (which launchd appends to
   // ~/.tomo/logs/launchd.err.log).
@@ -478,7 +478,7 @@ describe("logger redaction", () => {
   // Through the real logger.ts, not a copy of its setup: the path ladder,
   // the deep pass and the error serializer as the daemon wires them.
   // A ladder of literal redact.paths can always be out-nested. These are the
-  // shapes that actually occur and that the ladder alone did not reach.
+  // shapes that actually occur and that the ladder alone does not reach.
   it("censors credentials deeper than the path ladder, including inside errors", async () => {
     const dir = join(tmpdir(), `tomo-logger-deep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
     const file = join(dir, "tomo.log");

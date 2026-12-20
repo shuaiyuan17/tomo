@@ -7,6 +7,7 @@ import {
   localIsoTime,
   type SuppressedErrorReport,
 } from "../src/agent/owner-error-notice.js";
+import { raw } from "../src/i18n/index.js";
 
 vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -65,8 +66,8 @@ describe("OwnerErrorNotifier", () => {
   }
   const report = (overrides: Partial<SuppressedErrorReport> = {}): SuppressedErrorReport => ({
     noticeKey: "imessage:group-a",
-    label: "group imessage:group-a",
-    turnKind: "A message turn",
+    label: raw("group imessage:group-a"),
+    turnKind: raw("A message turn"),
     detail: SAFEGUARD,
     sdkSessionId: "sid-1",
     ...overrides,

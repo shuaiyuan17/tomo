@@ -1,13 +1,9 @@
 /**
- * Counterexamples for the block-typed outbound delivery design (now per block,
- * shipped as each block completes).
- *
- * The rejected predecessor (#291) tried to keep thinking text and tool-call
- * debris out of chats by pattern-matching the outbound STRING. That filtered
- * legitimate replies (a one-word `count`, ordinary Chinese prose after a CJK
- * full stop). The replacement never inspects text to decide what ships:
- * `text` content blocks ship, `thinking` content blocks are dropped unless
- * `showThinking` is on. These tests pin that contract.
+ * Outbound delivery decides what ships by block type, never by reading the
+ * outbound string: `text` content blocks ship, `thinking` content blocks are
+ * dropped unless `showThinking` is on. Pattern-matching the text instead
+ * filters real replies (a one-word `count`, ordinary Chinese prose after a CJK
+ * full stop).
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,13 +17,13 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-/** Hard per-message cap used by the iMessage channels (TEXT_CHUNK_LIMIT). */
+/** The iMessage channel's per-message cap (TEXT_CHUNK_LIMIT in channels/imessage-imsg.ts). */
 const IMESSAGE_TEXT_LIMIT = 4000;
 
 /**
- * Stands in for a real channel. `send()` applies the same `splitText` cap the
- * iMessage/Telegram channels apply, so cap-splitting is exercised through the
- * production path rather than asserted on a helper in isolation.
+ * Stands in for a real channel. `send()` splits with `splitText` at
+ * iMessage's cap, as the channels do, so cap-splitting is exercised through
+ * the production path rather than asserted on a helper in isolation.
  */
 class FakeChannel implements Channel {
   readonly name = "imessage";
@@ -35,7 +31,7 @@ class FakeChannel implements Channel {
 
   onMessage(): void {}
   onCommand(): void {}
-  async send(message: OutgoingMessage): Promise<void> {
+  async send(message: OutgoingMessage): Promise<SendResult | void> {
     if (!message.text || message.photo || message.sticker) {
       this.sent.push(message);
       return;
@@ -58,7 +54,7 @@ class FakeChannel implements Channel {
  * It reports the refusal instead of swallowing it.
  */
 class NoStickerThreadChannel extends FakeChannel {
-  async send(message: OutgoingMessage): Promise<SendResult | void> {
+  override async send(message: OutgoingMessage): Promise<SendResult | void> {
     await super.send(message);
     return message.sticker && message.replyTo ? { threaded: false } : undefined;
   }
@@ -171,13 +167,10 @@ describe("NO_REPLY suppression survives", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Attachment placement is per BLOCK.
-//
-// Extracting MEDIA:/STICKER: from the joined turn hoists every attachment to
-// the front and collapses the text around it into one caption. The model put
-// the tag between two blocks on purpose; delivery has to keep it there.
-// ---------------------------------------------------------------------------
+// Attachment placement is per block. Extracting MEDIA:/STICKER: from the
+// joined turn would hoist every attachment to the front and collapse the text
+// around it into one caption; the model put the tag between two blocks on
+// purpose, and delivery keeps it there.
 
 describe("block-ordered attachment delivery", () => {
   let dir: string;
@@ -216,10 +209,9 @@ describe("block-ordered attachment delivery", () => {
 
   /**
    * The reply target is one-shot: it belongs to the first message of the turn
-   * that actually SHIPS THREADED. Two ways the rewrite lost it (#292 review):
-   * a step that sends nothing still consumed it, and a channel that cannot
-   * thread that kind of message consumed it too. Both leave the whole turn
-   * unthreaded, which is worse than not offering the target at all.
+   * that actually ships threaded. Neither a step that sends nothing nor a
+   * message the channel cannot thread may consume it: either leaves the whole
+   * turn unthreaded, which is worse than not offering the target at all.
    */
   describe("the reply target survives steps that ship nothing", () => {
     it("threads the sticker of a tag-only STICKER: block, not nothing at all", async () => {
@@ -264,9 +256,9 @@ describe("block-ordered attachment delivery", () => {
     });
   });
 
-  // The only test of the block sender's OWN NO_REPLY drop: TurnRunner drops
-  // such blocks before they reach the sender, but the background/unowned-turn
-  // path hands them to the sender as they are.
+  // The only test of the block sender's own NO_REPLY drop: renderBlock drops
+  // such a block before a turn hands it over, but a caller that hands the
+  // sender raw text relies on this one.
   it("drops a mid-turn NO_REPLY block whole, attachments included", async () => {
     const { channel, deliverBlocks } = makePipeline();
 

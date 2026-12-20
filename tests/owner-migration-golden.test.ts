@@ -32,9 +32,7 @@ import type { SessionEntry } from "../src/sessions/types.js";
 
 installAgentTestHooks();
 
-// ---------------------------------------------------------------------------
-// GOLDEN: an upgraded single-identity install keeps its exact session.
-//
+// Golden test: an upgraded single-identity install keeps its exact session.
 // The fixture mirrors the shape of a long-running install (names and handles
 // are placeholders): ONE identity, capitalised, bound to Telegram and
 // iMessage, both channels allowlisted (owner + groups), a model override on
@@ -42,7 +40,6 @@ installAgentTestHooks();
 // that key, and a stale raw per-channel iMessage session left over from
 // before the identity existed. Nothing under the data dir may be renamed or
 // moved, and no second owner session may appear.
-// ---------------------------------------------------------------------------
 
 const TG_ID = "123456789";
 const HANDLE = "+15555550123";
@@ -80,7 +77,7 @@ function seedDataDir(): void {
   writeFileSync(agentEnv.configFilePath, JSON.stringify(LIVE_SHAPE_CONFIG, null, 2) + "\n");
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   // The stale raw owner-iMessage session first, so it sits ahead of dm:alex
-  // in registry order (the order findFirstDmSession-style lookups walked).
+  // in registry order: a lookup that takes the first DM entry would pick it.
   store.setSdkSessionId(STALE_RAW, "sdk-stale-raw");
   store.append(STALE_RAW, { role: "user", content: "old raw imessage history", timestamp: 1, channel: "imessage" });
   store.setSdkSessionId(OWNER_KEY, SDK_ID);
@@ -221,9 +218,9 @@ describe("golden: upgrading a single-identity install to `owner`", () => {
     // The registry only changed in lastActiveAt / replyTarget / stats: same
     // entries, same keys, same SDK session ids, nothing migrated or added.
     expect(stableRegistryView(registry())).toEqual(stableRegistryView(registryBefore));
-    // New files are only advisory lock files, whose the subagents are (there is
-    // a summon), the append-only usage ledger
-    // and Tomo's database (created on first use, beside the files it replaces).
+    // New files are only advisory lock files, the record of which session each
+    // subagent belongs to (there is a summon), the append-only usage ledger and Tomo's database
+    // (created on first use, beside the files it replaces).
     const added = [...after.keys()].filter((path) => !before.has(path));
     expect(added.filter((path) => !path.endsWith(".lock") && path !== "data/subagent-audiences.json" && !/^data\/usage\/\d{4}-\d{2}\.ndjson$/.test(path) && !/^data\/tomo\.db(-wal|-shm)?$/.test(path))).toEqual([]);
     // The cron store, summons, LCM latch and config are byte-identical.
@@ -351,9 +348,10 @@ describe("adoption is one-time and carries the session's cron jobs and model ove
   const RAW = `telegram:${TG_ID}`;
   const jobsPath = () => mockConfig.dbPath;
   function seedPreIdentityInstall(): void {
-    // A pre-July install adopted by rule 4: owner "owner" bound to the single
-    // Telegram DM allowlist entry; its history, a cron job and a model
-    // override all live on the raw key.
+    // An install with no owner and no identities, adopted by rule 4 of
+    // resolveOwner: owner "owner" bound to the single Telegram DM allowlist
+    // entry; its history, a cron job and a model override all live on the raw
+    // key.
     resetConfig({
       owner: { name: "owner", telegram: [TG_ID], imessage: [] },
       channelAllowlists: { telegram: [TG_ID] },
@@ -512,7 +510,7 @@ describe("adoption is one-time and carries the session's cron jobs and model ove
   it("tomo init on a pre-identity install does not strand the history: the first start still adopts it", async () => {
     useRealAdmission();
     seedPreIdentityInstall();
-    // What `tomo init --force` now does for the owner session…
+    // What `tomo init --force` does for the owner session…
     expect(precreateOwnerSessionUnlessAdoptable({ name: "owner", telegram: [TG_ID], imessage: [] }, mockConfig.sessionsDir, mockConfig.sdkSessionsDir))
       .toBe("deferred-to-adoption");
     // …so the daemon's first start adopts the raw session with its cron job and model.

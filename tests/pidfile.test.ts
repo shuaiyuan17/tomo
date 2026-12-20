@@ -36,8 +36,8 @@ describe("acquirePidFile", () => {
   it("creates the pid file and records our pid on the first line", () => {
     const result = acquirePidFile(pidFile, NO_PROCESS);
     expect(result).toEqual({ ok: true, tookOverStale: null });
-    // Line 1 is the bare pid, deliberately: any reader still doing
-    // `Number(firstLine)` keeps working across the format change.
+    // Line 1 is the bare pid on purpose: a reader doing `Number(firstLine)`
+    // (an earlier version of the CLI) still parses it.
     expect(readFileSync(pidFile, "utf-8").split("\n")[0]).toBe(String(NO_PROCESS));
     expect(readPidFileRecord(pidFile)).toEqual({ pid: NO_PROCESS, identity: null });
   });
@@ -74,7 +74,6 @@ describe("acquirePidFile", () => {
     writeFileSync(pidFile, String(process.pid));
     const result = acquirePidFile(pidFile, NO_PROCESS);
     expect(result).toEqual({ ok: false, holder: process.pid });
-    // …and the incumbent's claim is left intact.
     expect(readFileSync(pidFile, "utf-8")).toBe(String(process.pid));
   });
 
@@ -96,8 +95,8 @@ describe("acquirePidFile", () => {
   });
 
   it("takes over a file that already names us WITHOUT calling it a stale takeover", () => {
-    // Reporting `tookOverStale: <our own pid>` made startup print "Removed a
-    // stale PID file left by PID <ourselves>", which is nonsense.
+    // Reporting `tookOverStale: <our own pid>` would make startup print
+    // "Removed a stale PID file left by PID <ourselves>".
     writeFileSync(pidFile, String(process.pid));
     expect(acquirePidFile(pidFile, process.pid)).toEqual({ ok: true, tookOverStale: null });
   });
@@ -105,7 +104,7 @@ describe("acquirePidFile", () => {
   it("reads a legacy single-line pid file written before the identity format", () => {
     writeFileSync(pidFile, String(process.pid));
     expect(readPidFileRecord(pidFile)).toEqual({ pid: process.pid, identity: null });
-    // No identity recorded -> fall back to plain liveness, i.e. old behaviour.
+    // No identity recorded: plain liveness decides.
     expect(isRecordedProcessLive({ pid: process.pid, identity: null })).toBe(true);
     expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: false, holder: process.pid });
   });
@@ -120,7 +119,7 @@ describe("acquirePidFile", () => {
     acquirePidFile(pidFile, NO_PROCESS);
 
     // A daemon SIGKILLed inside the microseconds its staging file exists
-    // leaves one behind forever; ~/.tomo accumulated them across crashes.
+    // leaves one behind, and without the sweep they pile up in ~/.tomo.
     expect(existsSync(abandoned)).toBe(false);
     expect(existsSync(live)).toBe(true);
     rmSync(live, { force: true });
@@ -207,9 +206,9 @@ describe("readLivePidFileRecord", () => {
 });
 
 describe("liveness: EPERM is alive, not dead", () => {
-  // Three copies of this predicate used to disagree about EPERM, so a daemon
-  // owned by another uid read as dead: `tomo stop` sent no signal and reported
-  // success, and getRunningPid deleted a LIVE daemon's pid file.
+  // A daemon owned by another uid answers the signal-0 probe with EPERM. Read
+  // as dead, `tomo stop` would send no signal and report success, and
+  // getRunningPid would delete a LIVE daemon's pid file.
   //
   // pid 1 stands for a process owned by another user. For a normal user
   // kill(1, 0) raises EPERM; for root (the CI container) it succeeds, which
@@ -232,7 +231,7 @@ describe("liveness: EPERM is alive, not dead", () => {
     let code: string | undefined;
     try { process.kill(1, 0); } catch (err) { code = (err as NodeJS.ErrnoException).code; }
     expect(code).toBe("EPERM");         // the precondition this test needs
-    expect(isPidAlive(1)).toBe(true);   // ...and we call it alive
+    expect(isPidAlive(1)).toBe(true);
   });
 
   it("does not reap the pid file of a daemon owned by another user", () => {
@@ -263,9 +262,9 @@ describe("liveness: EPERM is alive, not dead", () => {
 });
 
 describe("pid reuse", () => {
-  // A SIGKILLed daemon whose pid is inherited by some other long-lived process
-  // used to pin `acquirePidFile` into refusing forever — and under launchd
-  // KeepAlive that is a relaunch loop, not a one-off.
+  // Without the identity check, a SIGKILLed daemon whose pid is inherited by
+  // some other long-lived process pins `acquirePidFile` into refusing forever,
+  // and under launchd KeepAlive that is a relaunch loop.
   const foreignIdentity = "Thu Jan  1 00:00:00 1970 /some/other/process --that-is-not-tomo";
 
   it("recognises that the pid is alive but is no longer the recorded process", () => {
@@ -336,11 +335,10 @@ describe("processIdentity", () => {
 
 describe("the stop budget", () => {
   it("is long enough for a graceful shutdown", () => {
-    // agent.stop() waits for the in-flight assistant response; the documented
-    // budget is 23-33s. A 10s deadline reported failure on a HEALTHY stop and
-    // advised `kill -9`, destroying the in-flight turn's inbound record.
+    // agent.stop() waits for the in-flight assistant response, which takes
+    // tens of seconds. A shorter deadline reports failure on a HEALTHY stop
+    // and advises `kill -9`, destroying the in-flight turn's inbound record.
     expect(DAEMON_STOP_TIMEOUT_MS).toBeGreaterThanOrEqual(33_000);
-    // The budget itself is 60 s: `tomo stop` waits this long before it reports.
     expect(DAEMON_STOP_TIMEOUT_MS).toBe(60_000);
   });
 });

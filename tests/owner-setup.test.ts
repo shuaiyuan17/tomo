@@ -28,7 +28,7 @@ describe("checkImessageOwnerHandle (validation table)", () => {
   });
 
   it.each([
-    // [input, expected]  — CN, UK and US, with and without "+"
+    // CN, UK and US numbers, with and without "+".
     ["+86 150 1234 5678", { kind: "ok", handle: "+8615012345678" }],
     ["150 1234 5678", { kind: "confirm", handle: "+15012345678" }],
     ["15012345678", { kind: "confirm", handle: "+15012345678" }],

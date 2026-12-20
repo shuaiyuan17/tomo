@@ -3,11 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Every path under test derives from $HOME (PetStore's default pet.json lives
-// at ~/.tomo/data/pet.json), so point HOME at a scratch dir BEFORE the modules
-// that compute those paths are imported. Nothing here ever touches the real
-// home directory, and no test writes to disk: PetStore is stubbed at the
-// prototype.
+// PetStore's default pet.json is ~/.tomo/data/pet.json, computed at import, so
+// HOME points at a scratch dir BEFORE the modules are imported. Nothing here
+// touches the real home directory.
 let home = "";
 
 async function loadModules() {
@@ -45,7 +43,6 @@ function petState(): PetState {
   } as PetState;
 }
 
-/** Minimal stand-in for the Agent the scheduler notifies. */
 function fakeAgent() {
   return { sendNotification: vi.fn(async () => {}) };
 }
@@ -91,13 +88,11 @@ describe("PetScheduler resilience", () => {
     save.mockClear();
     load.mockClear();
 
-    // A throw out of a setInterval callback has no handler above it in the
-    // daemon (there is no process-level unhandledException net), so it ends
-    // the process. It must not escape the scheduler.
+    // A throw out of a setInterval callback reaches the process-level
+    // uncaughtException handler, which logs and exits: the daemon dies.
     expect(() => vi.advanceTimersByTime(60 * 60 * 1000)).not.toThrow();
     expect(save).toHaveBeenCalledTimes(1);
 
-    // ...and the scheduler keeps ticking afterwards rather than wedging.
     expect(() => vi.advanceTimersByTime(60 * 60 * 1000)).not.toThrow();
     expect(save).toHaveBeenCalledTimes(2);
 

@@ -2,23 +2,20 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BlockSender } from "../src/agent/delivery-pipeline.js";
 import type { Channel, OutgoingMessage } from "../src/channels/types.js";
 import { replyTargetFromRawSessionKey } from "../src/sessions/keys.js";
 
-// ---------------------------------------------------------------------------
-// THE ATTACHMENT IS THE READ.
-//
-// On a barred turn (a group session, or a summoned group steering the owner's
-// dm: session) the PreToolUse guard refuses `Read memory/private/x`. It has
-// nothing to say about `MEDIA:"memory/private/x"` in a reply block: no tool
-// call happens: the harness itself opens the file and hands it to the channel.
-// So the same fence has to stand on the outbound side, and it has to answer
-// the question the same way — `landsInPrivate`, symlinks resolved.
+// The attachment is the read. On a barred turn (a group session, or a
+// summoned group steering the owner's dm: session) the PreToolUse guard
+// refuses `Read memory/private/x`, but `MEDIA:"memory/private/x"` in a reply
+// block makes no tool call: the harness itself opens the file and hands it to
+// the channel. So the same fence stands on the outbound side and answers the
+// same way (`landsInPrivate`, symlinks resolved).
 //
 // The scratch root is created before the modules load because
 // `isPrivateAttachmentPath` reads `config.workspaceDir` and the workspace
 // module's MEMORY_DIR/PRIVATE_MEMORY_DIR; both are stubbed to it.
-// ---------------------------------------------------------------------------
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-private-media-"));
 const MEMORY = join(ROOT, "memory");
@@ -57,7 +54,6 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-/** Records what actually reached the wire, in order. */
 class RecordingChannel implements Channel {
   readonly name = "telegram";
   readonly sent: OutgoingMessage[] = [];
@@ -75,7 +71,7 @@ class RecordingChannel implements Channel {
   async stop(): Promise<void> {}
 }
 
-function senderFor(barred: boolean): { channel: RecordingChannel; deliver: (block: string) => Promise<unknown> } {
+function senderFor(barred: boolean): { channel: RecordingChannel; deliver: BlockSender["deliver"] } {
   const channel = new RecordingChannel();
   const pipeline = new DeliveryPipeline({ queuePendingErrorNote: () => {} });
   const sender = pipeline.createBlockSender(channel, "-100270", { blockPrivateMedia: () => barred });
@@ -96,9 +92,9 @@ describe("reply delivery on a barred turn", () => {
     await deliver('Sure, here it is.\nMEDIA:"memory/private/diary.png"');
 
     expect(photos(channel)).toEqual([]);
-    // The caption is treated exactly as it is when the file is missing: it has
-    // no picture to ride, so it goes out as text. Losing the picture must not
-    // also lose the reply.
+    // The caption is treated as it is when the file is missing: with no
+    // picture to ride, it goes out as text. Losing the picture must not also
+    // lose the reply.
     expect(texts(channel)).toEqual(["Sure, here it is."]);
     expect(vi.mocked(log.warn)).toHaveBeenCalled();
   });
@@ -138,9 +134,8 @@ describe("reply delivery on a barred turn", () => {
     // would abort the rest of the turn's blocks over a refusal the harness
     // made on purpose.
     const { deliver } = senderFor(true);
-    // It RESOLVES (no throw), with a receipt naming the withheld piece.
-    const receipt = await deliver('MEDIA:"memory/private/diary.png"') as { segments: Array<{ delivered: boolean }> };
-    expect(receipt.segments.some((seg) => !seg.delivered)).toBe(true);
+    const receipt = await deliver('MEDIA:"memory/private/diary.png"');
+    expect(receipt?.segments.some((seg) => !seg.delivered)).toBe(true);
   });
 });
 
@@ -251,17 +246,14 @@ describe("what the transcript records for a dropped attachment", () => {
     const entry = failedDeliveryEntry(block, err);
     expect(entry).toContain(`${DELIVERY_FAILED_MARKER}MEDIA:"${PRIVATE_PIC}"`);
     expect(entry).toContain(`${DELIVERY_FAILED_MARKER}STICKER:abc`);
-    // The words did reach the group, and the transcript has to say so.
     expect(entry.startsWith("words\n")).toBe(true);
     expect(entry).not.toContain(`${DELIVERY_FAILED_MARKER}words`);
   });
 });
 
-// ---------------------------------------------------------------------------
-// send_message direct into a GROUP: the outlet refuses private attachments
-// whoever asks, before anything goes out (audit P0-2). The PreToolUse guard is
-// the first line; this is the one that holds when the caller is not barred.
-// ---------------------------------------------------------------------------
+// send_message direct into a group: the outlet refuses a private attachment
+// when the CALLER is barred, before anything goes out; the owner's own DM may
+// share one.
 
 describe("direct send into a group", () => {
   async function directSend(target: string, text: string, caller = "dm:shuai") {

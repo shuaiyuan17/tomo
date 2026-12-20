@@ -33,7 +33,7 @@ function makeTool(store: SessionStore, sessionKey = SESSION_KEY, extra: Partial<
     recall: (opts) => store.recallTranscript(sessionKey, opts),
     now: () => NOW,
     ...extra,
-  }) as unknown as ToolHandle[];
+  }) as ToolHandle[];
   const found = tools.find((t) => t.name === "recall_conversation");
   if (!found) throw new Error("recall_conversation tool not found");
   return found;
@@ -161,9 +161,8 @@ describe("recall_conversation MCP tool", () => {
     ["browsing without a query", { limit: 20 }],
   ])("skips transcript records without string content instead of throwing, when %s", async (_label, args) => {
     seedMessage(store, { content: "good record", timestamp: T0 + 1000 });
-    // Simulate a corrupt/legacy line written directly to the transcript file.
-    // The file name comes from the store's own mapping: a hand-built
-    // "dm_alice.jsonl" only matched because dm:alice keeps its legacy stem.
+    // A corrupt or legacy line written directly to the transcript file. The
+    // file name comes from the store's own mapping, never a hand-built stem.
     appendFileSync(
       join(TEST_DIR, `${transcriptFileStem(SESSION_KEY)}.jsonl`),
       JSON.stringify({ role: "user", channel: "telegram", timestamp: T0 + 2000 }) + "\n",
@@ -367,7 +366,7 @@ describe("recall_conversation audience gate", () => {
       recall: (opts) => { searched++; return store.recallTranscript(SESSION_KEY, opts); },
       now: () => NOW,
       canSearch,
-    }) as unknown as ToolHandle[];
+    }) as ToolHandle[];
     const found = tools.find((t) => t.name === "recall_conversation");
     if (!found) throw new Error("recall_conversation tool not found");
     return Object.assign(found, { searchCount: () => searched }) as ToolHandle & { searchCount(): number };

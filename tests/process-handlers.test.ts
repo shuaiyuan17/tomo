@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { EventEmitter } from "node:events";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -10,13 +10,17 @@ import {
   REJECTION_LOG_BURST,
   REJECTION_LOG_WINDOW_MS,
   raiseFatal,
+  type ProcessErrorHandlerOptions,
 } from "../src/process-handlers.js";
+
+type Options = Required<ProcessErrorHandlerOptions>;
+type FakeLogger = { error: Mock<Options["logger"]["error"]>; fatal: Mock<Options["logger"]["fatal"]> };
 
 describe("installProcessErrorHandlers", () => {
   let target: EventEmitter;
-  let logger: { error: ReturnType<typeof vi.fn>; fatal: ReturnType<typeof vi.fn> };
-  let exit: ReturnType<typeof vi.fn>;
-  let stderr: ReturnType<typeof vi.fn>;
+  let logger: FakeLogger;
+  let exit: Mock<Options["exit"]>;
+  let stderr: Mock<Options["writeStderr"]>;
   let uninstall: () => void;
 
   beforeEach(() => {
@@ -137,7 +141,7 @@ describe("rejection log rate limiting", () => {
   // client plus a metric increment. Surviving the rejection must not mean
   // replacing it with a log-and-socket storm.
   let target: EventEmitter;
-  let logger: { error: ReturnType<typeof vi.fn>; fatal: ReturnType<typeof vi.fn> };
+  let logger: FakeLogger;
   let clock: number;
   let uninstall: () => void;
 
@@ -265,8 +269,8 @@ describe("rejection log rate limiting", () => {
 
 describe("crash-path inbound salvage", () => {
   let target: EventEmitter;
-  let exit: ReturnType<typeof vi.fn>;
-  let stderr: ReturnType<typeof vi.fn>;
+  let exit: Mock<Options["exit"]>;
+  let stderr: Mock<Options["writeStderr"]>;
   let uninstall: (() => void) | null = null;
 
   beforeEach(() => {
@@ -290,7 +294,7 @@ describe("crash-path inbound salvage", () => {
     exit.mockImplementation(() => order.push("exit"));
 
     target.emit("uncaughtException", new Error("boom"), "uncaughtException");
-    // #294: a crash must not turn an already-received message into a silent
+    // A crash must not turn an already-received message into a silent
     // non-answer, so the transcript append happens before we go.
     expect(order).toEqual(["salvage", "exit"]);
   });
@@ -376,9 +380,7 @@ const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
 function runChild(mode: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     execFile(TSX, [FIXTURE, mode], (err, stdout, stderr) => {
-      const code = err && typeof (err as { code?: unknown }).code === "number"
-        ? (err as unknown as { code: number }).code
-        : (err ? 1 : 0);
+      const code = typeof err?.code === "number" ? err.code : (err ? 1 : 0);
       if (err && !stdout && !stderr) return reject(err);
       resolve({ code, stdout, stderr });
     });
@@ -389,14 +391,14 @@ function runChild(mode: string): Promise<{ code: number; stdout: string; stderr:
  * The behaviour under test is "does the process die?", which no in-process
  * test can answer — Node's default action for an unhandled rejection is to
  * terminate the very process running the assertions. So: real children with
- * the handlers installed. Without them (main), the same rejection kills the
+ * the handlers installed. Without the handlers the same rejection kills the
  * child; that is Node's default, not src, so it is not run here. A non-Error
  * reason goes down the same survival path; its rendering (not "[object
  * Object]") is checked in-process ("keeps a non-Error reason inspectable"). A
- * startup rejection nobody awaits (cli.ts's sync parse() with an uncaught async
- * start action) is just a later floating rejection, so the handlers survive it
- * as they survive the row below: the half-started daemon that raiseFatal exists
- * to prevent.
+ * startup rejection nobody awaits (cli.ts's sync parse() with an async start
+ * action) is just another floating rejection, which the handlers survive as
+ * in the first test here, leaving a half-started daemon: that is why the start
+ * command fails through raiseFatal instead.
  */
 describe("synthetic rejection and exception in a real process", () => {
   it("survives a synthetic unhandled rejection WITH the handlers", { timeout: 60_000 }, async () => {

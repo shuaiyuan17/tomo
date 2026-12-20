@@ -3,11 +3,11 @@ import { RECALL_MAX_SCORED_CHARS, RecallScorer, tokenizeRecallQuery } from "../s
 
 // The scoring behind `recall_conversation` (src/sessions/recall-score.ts).
 //
-// What it replaced was one test per message: does the lowercased text contain
-// the lowercased query as a single substring. `wholeSubstringSearch` below IS
-// that test. The cases marked "the substring search misses this" assert both
-// halves: the scorer finds the message, and the old test does not. Put the old
-// test back behind `search` and those cases fail.
+// The baseline it must beat is one test per message: does the lowercased text
+// contain the lowercased query as a single substring. `wholeSubstringSearch`
+// below IS that test. The cases marked "the substring search misses this"
+// assert both halves: the scorer finds the message, and the substring test
+// does not. Put the substring test behind `search` and those cases fail.
 
 /** Messages are given oldest first; the scorer is fed newest first, as a scan does. */
 function search(messages: string[], queries: string | string[], limit = 20) {
@@ -22,7 +22,7 @@ function search(messages: string[], queries: string | string[], limit = 20) {
   };
 }
 
-/** The search this module replaced. */
+/** The plain substring search, the baseline the scorer is compared with. */
 function wholeSubstringSearch(messages: string[], query: string): string[] {
   return messages.filter((text) => text.toLowerCase().includes(query.toLowerCase()));
 }

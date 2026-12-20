@@ -114,7 +114,7 @@ async function runTurn(n: number, during: (sessionID: string) => Promise<void> =
   host().emit("session.execution.started", { sessionID });
   const offered = Object.fromEntries(["tomo-internal_task_finish", "tomo-internal_send_message", "tomo-internal_memory_write", "shell", "write"]
     .map((name) => [name, { description: "", input: {} }]));
-  const context = await harness().fire("session context", { sessionID, system: [], tools: offered }) as unknown as { system: Array<{ text: string }>; tools: Record<string, unknown> };
+  const context = await harness().fire("session context", { sessionID, system: [], tools: offered }) as { system: Array<{ text: string }>; tools: Record<string, unknown> };
   host().emit("session.step.started", { sessionID, model: { providerID: "openai", id: "gpt-6.1-sol", variant: "default" } });
   await during(sessionID);
   host().emit("session.step.ended", { sessionID, tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 });

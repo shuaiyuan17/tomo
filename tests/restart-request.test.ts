@@ -207,8 +207,8 @@ describe("end-of-turn restart fallback", () => {
   });
 
   it("still restarts after a turn that ran far longer than the TTL", () => {
-    // The regression this exists to prevent: a 12-minute tool loop between the
-    // `tomo restart` call and the end of the turn. The CLI already printed
+    // What this guards: a 12-minute tool loop between the `tomo restart` call
+    // and the end of the turn. The CLI already printed
     // "restart scheduled"; wall-clock age is not evidence the owner stopped
     // waiting, and the turn ending IS evidence the request is current.
     const request = createRestartRequest({ sessionKey: "dm:shuai", daemonPid: DAEMON, reason: "after a long turn" }, requestDir);
@@ -255,7 +255,7 @@ describe("end-of-turn restart fallback", () => {
     const request = createRestartRequest({ sessionKey: "dm:shuai", daemonPid: DAEMON, reason: "x" }, requestDir);
     const result = formatRestartRequestResult(request);
     // Someone else sharing the directory takes it first (a test run against the
-    // live home did exactly this to the daemon's own request).
+    // live home does exactly this to the daemon's own request).
     expect(takePendingRestartRequest("dm:shuai", requestDir)).toEqual(request);
 
     expect(
@@ -318,9 +318,9 @@ describe("end-of-turn restart fallback", () => {
 
 describe("a request belongs to the daemon that filed it", () => {
   it("sweeps a still-fresh request from a previous daemon", () => {
-    // The spurious-restart bug: the daemon dies with a request well inside the
-    // TTL. Age cannot tell it apart from a live one, so the next daemon's
-    // first unrelated turn end would claim it and restart out of nowhere.
+    // A spurious restart: the daemon dies with a request well inside the TTL.
+    // Age cannot tell it apart from a live one, so without the sweep the next
+    // daemon's first unrelated turn end would claim it and restart out of nowhere.
     const discards: string[] = [];
     const orphan = createRestartRequest({ sessionKey: "dm:shuai", daemonPid: 111, reason: "before the outage" }, requestDir);
 
@@ -330,7 +330,7 @@ describe("a request belongs to the daemon that filed it", () => {
   });
 
   it("sweeps a previous daemon's request for a session that is not even ours to restart", () => {
-    // The cross-session half of the same bug: surviving the outage, this would
+    // The cross-session half of the same hazard: surviving the outage, this would
     // be claimed at some later turn end and restart with another session's
     // older reason.
     createRestartRequest({ sessionKey: "telegram:123", daemonPid: 111, reason: "theirs" }, requestDir);
@@ -386,8 +386,8 @@ describe("draining reports every request it drops", () => {
 
     takePendingRestartRequest("dm:shuai", requestDir, (d) => discards.push(d.path));
 
-    // The superseded extra is reported at the path it was scanned from — the
-    // reported path used to be rebuilt from the id, which need not exist.
+    // The superseded extra is reported at the path it was scanned from, not a
+    // path rebuilt from the id, which need not exist.
     expect(discards).toHaveLength(1);
     expect(existsSync(dirname(discards[0]))).toBe(true);
     expect(discards[0].startsWith(requestDir)).toBe(true);

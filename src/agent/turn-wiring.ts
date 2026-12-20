@@ -39,7 +39,7 @@ import type { RestartCoordinator } from "./restart-coordinator.js";
 import type { RunningAgentsLedger } from "./running-agents-ledger.js";
 import type { SessionAccess } from "./session-access.js";
 import { groupMemoryView, promptIsOwners } from "./session-prompt.js";
-import type { createSessionRuntime } from "./session-runtime.js";
+import { createSessionRuntime, type SessionRuntimeDeps } from "./session-runtime.js";
 import { sessionUsage } from "./session-usage.js";
 import type { SubsessionWakes } from "./subsessions/wakes.js";
 import { TurnRunner, type RunWithRetryRequest, type TurnRunnerDeps } from "./turn-runner.js";
@@ -338,4 +338,27 @@ export function buildSubsessionWiring(agent: Agent, w: SubsessionsWiring): Subse
     hasBackgroundWork: (key) => agent.hasBackgroundWork(key),
     isStopping: w.isStopping,
   } satisfies AllDeps<SubsessionWiringDeps>);
+}
+
+export interface SessionRuntimeWiring {
+  sessions: SessionStore;
+  router: OwnerRouter;
+  host: OpencodeHostService;
+  overrides: ReadonlyMap<string, string>;
+  subsessionWiring: () => SubsessionWiring;
+}
+
+/** The runtime selection policy model pickers, task admission and live sessions share (agent/session-runtime.ts). */
+export function buildSessionRuntime(agent: Agent, w: SessionRuntimeWiring): ReturnType<typeof createSessionRuntime> {
+  return createSessionRuntime({
+    sessions: w.sessions,
+    router: w.router,
+    host: w.host,
+    overrides: w.overrides,
+    subsessions: () => agent.subsessions,
+    subsessionContext: (key) => w.subsessionWiring().subsessionContext(key),
+    tools: (key) => buildTomoInternalTools(agent, key),
+    barred: (key) => agent.isPrivateMemoryBarred(key),
+    handleCronMessage: (message, key, options) => agent.handleCronMessage(message, key, options),
+  } satisfies AllDeps<SessionRuntimeDeps>);
 }

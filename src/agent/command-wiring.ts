@@ -25,7 +25,7 @@ import type { McpAuthPrompts } from "./mcp-auth-prompts.js";
 import { McpWebAdmin, type McpWebAdminDeps } from "./mcp-web-admin.js";
 import type { RestartCoordinator } from "./restart-coordinator.js";
 import type { createSessionRuntime } from "./session-runtime.js";
-import type { RewindCoordinator } from "./settled-rewind.js";
+import { RewindCoordinator, type RewindCoordinatorDeps } from "./settled-rewind.js";
 import { openTaskLines } from "./subsessions/commands.js";
 
 export interface ChatCommandsWiring {
@@ -114,4 +114,16 @@ export function buildMcpAdmin(w: McpAdminWiring): { mcpOAuthManager: McpOAuthMan
     requestRestart: (key, reason) => w.restarts.requestRestart(key, reason),
   } satisfies AllDeps<McpWebAdminDeps>);
   return { mcpOAuthManager, mcpWeb };
+}
+
+/** `/rewind`, off the session queue (agent/settled-rewind.ts). */
+export function buildRewinds(sessions: SessionStore, liveSessions: LiveSessionManager, isStopping: () => boolean): RewindCoordinator {
+  return new RewindCoordinator({
+    getSdkSessionId: (key) => sessions.getSdkSessionId(key),
+    replaceSdkSessionId: (key, expectedId, nextId) => sessions.replaceSdkSessionId(key, expectedId, nextId),
+    suspendForRewind: (key) => liveSessions.suspendForRewind(key),
+    isStopping,
+    workspaceDir: () => config.workspaceDir,
+    sdkSessionsDir: () => config.sdkSessionsDir,
+  } satisfies AllDeps<RewindCoordinatorDeps>);
 }

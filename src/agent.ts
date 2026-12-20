@@ -2,29 +2,25 @@ import { ownerT, type OwnerText } from "./i18n/index.js";
 import type { Channel, IncomingMessage, MessageReaction } from "./channels/types.js";
 import type { AllDeps } from "./all-deps.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
-import { ForceCompactor } from "./agent/force-compactor.js";
+import type { ForceCompactor } from "./agent/force-compactor.js";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH, RESTART_REASON_FILE } from "./config.js";
-import { SessionStore } from "./sessions/index.js";
+import type { SessionStore } from "./sessions/index.js";
 import type { TranscriptRecall } from "./sessions/store.js";
 import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
 import type { SessionMessage } from "./sessions/types.js";
-import {
-  isGroupSessionKey,
-  isDmSessionKey,
-  isTaskSessionKey,
-} from "./sessions/keys.js";
+import { isGroupSessionKey, isDmSessionKey, isTaskSessionKey } from "./sessions/keys.js";
 import type { SubsessionService } from "./agent/subsessions/service.js";
-import { SubsessionWiring } from "./agent/subsessions/wiring.js";
-import { SubsessionWakes } from "./agent/subsessions/wakes.js";
-import { TaskOwnerRouting } from "./agent/subsessions/owner-routing.js";
-import { InboxReplay } from "./agent/inbound-replay.js";
+import type { SubsessionWiring } from "./agent/subsessions/wiring.js";
+import type { SubsessionWakes } from "./agent/subsessions/wakes.js";
+import type { TaskOwnerRouting } from "./agent/subsessions/owner-routing.js";
+import type { InboxReplay } from "./agent/inbound-replay.js";
 import { openedPullRequests } from "./agent/subsessions/pull-request-refs.js";
-import { createSessionRuntime, type SessionRuntimeDeps } from "./agent/session-runtime.js";
+import type { createSessionRuntime } from "./agent/session-runtime.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
 import { managedReady, managedRepo } from "./agent/managed/wiring.js";
 import type { RepoSpawn } from "./agent/managed/repos.js";
-import { type BarredGroupAccess } from "./permissions/group-policy.js";
+import type { BarredGroupAccess } from "./permissions/group-policy.js";
 import type { PermissionBroker } from "./permissions/broker.js";
 import { GroupPolicyWeb } from "./agent/group-policy-web.js";
 import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
@@ -35,37 +31,35 @@ import { BlockedInboundLog } from "./agent/blocked-inbound-log.js";
 import { IgnoredDmRecorder, ignoredDmsPath } from "./ignored-dms.js";
 import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
-import { buildTomoInternalTools } from "./mcp/internal-server.js";
-import { McpOAuthManager } from "./mcp/oauth.js";
+import type { McpOAuthManager } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-status-file.js";
 import type { McpConfigEdit } from "./mcp/config-edit.js";
-import { McpWebAdmin } from "./agent/mcp-web-admin.js";
+import type { McpWebAdmin } from "./agent/mcp-web-admin.js";
 import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
 import type { ReplyContext } from "./agent/live-session.js";
-import { isSilentReply } from "./agent/text-utils.js";
 import { MIXED_AUDIENCE_KEY, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
 import type { InboundItem } from "./agent/inbound-batcher.js";
-import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
-import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
-import { DeferredGroupTurns } from "./agent/deferred-group-turns.js";
-import { DurableInbox } from "./agent/durable-inbox.js";
-import { ChatCommandHandler } from "./agent/commands.js";
+import type { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
+import type { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
+import type { DeferredGroupTurns } from "./agent/deferred-group-turns.js";
+import type { DurableInbox } from "./agent/durable-inbox.js";
+import type { ChatCommandHandler } from "./agent/commands.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
 import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
-import { RewindCoordinator, type RewindCoordinatorDeps } from "./agent/settled-rewind.js";
+import type { RewindCoordinator } from "./agent/settled-rewind.js";
 import { SessionQueue } from "./agent/session-queue.js";
-import { PendingNotesQueue } from "./agent/pending-notes-queue.js";
+import type { PendingNotesQueue } from "./agent/pending-notes-queue.js";
 import { DeliveryPipeline } from "./agent/delivery-pipeline.js";
 import type { RunWithRetryRequest, TurnRunner } from "./agent/turn-runner.js";
-import { buildLiveSessions, buildOpencodeHost, buildSubsessionWiring, buildTurnRunner } from "./agent/turn-wiring.js";
+import { buildLiveSessions, buildOpencodeHost, buildSessionRuntime, buildSubsessionWiring, buildTurnRunner } from "./agent/turn-wiring.js";
 import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
 import type { CredentialBroker } from "./credentials/broker.js";
-import { LiveSessionManager, type PromptVariantNeed } from "./agent/live-session-manager.js";
-import { ProactiveSendService, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
+import type { LiveSessionManager, PromptVariantNeed } from "./agent/live-session-manager.js";
+import type { ProactiveSendService, SendResult, SessionCatalog } from "./agent/proactive-send.js";
 import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
 import { UsageLedger } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
@@ -75,29 +69,30 @@ import { QuotaGateReader } from "./usage/limits-log.js";
 import { consumeRestartReasonFile } from "./restart-reason.js";
 import type { WatchSessionInfo } from "./watch/protocol.js";
 import { join } from "node:path";
-import { PendingNotesNotice } from "./agent/pending-notes-notice.js";
+import type { PendingNotesNotice } from "./agent/pending-notes-notice.js";
 import { CONTINUITY_DELIVERY_NOTE } from "./continuity-defaults.js";
 import type { CronTurnOptions, InboxTurnHooks } from "./agent/agent-turn-types.js";
-import { OwnerAdoption } from "./agent/owner-adoption.js";
-import { ContextNudger } from "./agent/context-nudger.js";
+import type { OwnerAdoption } from "./agent/owner-adoption.js";
+import type { ContextNudger } from "./agent/context-nudger.js";
 import { RestartCoordinator, type RestartCoordinatorDeps } from "./agent/restart-coordinator.js";
-import { OwnerNotices } from "./agent/owner-notices.js";
+import type { OwnerNotices } from "./agent/owner-notices.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { AgentMaintenance } from "./agent/maintenance.js";
 import { clearUrgentMemoryChecksNotified } from "./memory/checks.js";
 import { sharedTomoDb } from "./db/index.js";
-import { TurnScope } from "./agent/turn-scope.js";
-import { SessionAccess } from "./agent/session-access.js";
-import { DeliveryRouting } from "./agent/delivery-routing.js";
-import { InboundTurns } from "./agent/inbound-turns.js";
-import { BackgroundTurns } from "./agent/background-turns.js";
+import type { TurnScope } from "./agent/turn-scope.js";
+import type { SessionAccess } from "./agent/session-access.js";
+import type { DeliveryRouting } from "./agent/delivery-routing.js";
+import type { InboundTurns } from "./agent/inbound-turns.js";
+import type { BackgroundTurns } from "./agent/background-turns.js";
 import { InboxPersistError, type InboundDispatcher } from "./agent/inbound-dispatcher.js";
 import { buildBrokers, buildProactiveSend, buildRouting } from "./agent/routing-wiring.js";
-import { buildChatCommands, buildMcpAdmin } from "./agent/command-wiring.js";
+import { buildChatCommands, buildMcpAdmin, buildRewinds } from "./agent/command-wiring.js";
 import { buildSessionState, openDurableRecords } from "./agent/state-wiring.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
 import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
 import { boundedShutdownStep } from "./agent/shutdown-step.js";
+import { queueWatchChat, watchOverview } from "./agent/watch-chat.js";
 import { buildInboundTurns, buildRecovery } from "./agent/inbound-wiring.js";
 export { InboxPersistError };
 
@@ -255,22 +250,16 @@ export class Agent {
       sessionQueue: this.sessionQueue,
       isStopping: () => this.stopping,
       getChannel: (name) => this.getChannel(name),
-      sessions: () => this.sessions,
-      router: () => this.router,
-      inbox: () => this.inbox,
-      runningAgents: () => this.runningAgents,
-      pendingNotes: () => this.pendingNotesQueue,
       queuePendingNote: (key, note) => this.queuePendingNote(key, note),
-      liveSessions: () => this.liveSessionManager,
-      deliveryRouting: () => this.deliveryRouting,
-      inboundDispatcher: () => this.inboundDispatcher,
-      backgroundTurns: () => this.backgroundTurns,
+      sessions: () => this.sessions, router: () => this.router, inbox: () => this.inbox,
+      runningAgents: () => this.runningAgents, pendingNotes: () => this.pendingNotesQueue, liveSessions: () => this.liveSessionManager,
+      deliveryRouting: () => this.deliveryRouting, inboundDispatcher: () => this.inboundDispatcher, backgroundTurns: () => this.backgroundTurns,
     }));
     ({ sessions: this.sessions, turnScope: this.turnScope, ownerAdoption: this.ownerAdoption, contextNudger: this.contextNudger } =
       buildSessionState(this, this.modelOverrides));
     this.restarts = new RestartCoordinator({
       isStopping: () => this.stopping,
-      queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
+      queuePendingErrorNote: (sessionKey, visibleError) => this.pendingNotesQueue.queueError(sessionKey, visibleError),
       onRestartClaimed: (sessionKey) => { if (isTaskSessionKey(sessionKey)) this.subsessions?.onRestartClaimed(sessionKey); },
       onRestartClaimFailed: (sessionKey) => { if (isTaskSessionKey(sessionKey)) this.subsessions?.onRestartClaimFailed(sessionKey); },
     } satisfies AllDeps<RestartCoordinatorDeps>);
@@ -284,7 +273,7 @@ export class Agent {
       runningAgents: this.runningAgents, detachRunningAgents: this.detachRunningAgents,
     } = openDurableRecords(this, { sessions: this.sessions, isStopping: () => this.stopping, router: () => this.router }));
     this.delivery = new DeliveryPipeline({
-      queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
+      queuePendingErrorNote: (sessionKey, visibleError) => this.pendingNotesQueue.queueError(sessionKey, visibleError),
     });
     this.turnRunner = buildTurnRunner(this, {
       pendingNotes: this.pendingNotesQueue, turnScope: this.turnScope, wakes: this.wakes, delivery: this.delivery, lastGoodTurnAt: this.lastGoodTurnAt,
@@ -322,17 +311,10 @@ export class Agent {
     });
     // The refresh (a real usage read) is wired by the daemon's start (setQuotaRefresh), never in tests.
     this.quotaGate = new QuotaGateReader({ path: join(usageDataDir(config.tomoHome), "limits.ndjson") });
-    this.runtime = createSessionRuntime({
-      sessions: this.sessions,
-      router: this.router,
-      host: this.opencodeHost,
-      overrides: this.modelOverrides,
-      subsessions: () => this.subsessions,
-      subsessionContext: (key) => this.subsessionWiring.subsessionContext(key),
-      tools: (key) => buildTomoInternalTools(this, key),
-      barred: (key) => this.isPrivateMemoryBarred(key),
-      handleCronMessage: (message, key, options) => this.handleCronMessage(message, key, options),
-    } satisfies AllDeps<SessionRuntimeDeps>);
+    this.runtime = buildSessionRuntime(this, {
+      sessions: this.sessions, router: this.router, host: this.opencodeHost, overrides: this.modelOverrides,
+      subsessionWiring: () => this.subsessionWiring,
+    });
     this.commands = buildChatCommands(this, {
       sessions: this.sessions, router: this.router, pauses: this.pauses, modelOverrides: this.modelOverrides,
       runtime: this.runtime, sandboxReload: this.sandboxReload,
@@ -364,14 +346,7 @@ export class Agent {
       queuePendingNote: (key, note) => this.queuePendingNote(key, note),
     });
 
-    this.rewinds = new RewindCoordinator({
-      getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
-      replaceSdkSessionId: (key, expectedId, nextId) => this.sessions.replaceSdkSessionId(key, expectedId, nextId),
-      suspendForRewind: (key) => this.liveSessionManager.suspendForRewind(key),
-      isStopping: () => this.stopping,
-      workspaceDir: () => config.workspaceDir,
-      sdkSessionsDir: () => config.sdkSessionsDir,
-    } satisfies AllDeps<RewindCoordinatorDeps>);
+    this.rewinds = buildRewinds(this.sessions, this.liveSessionManager, () => this.stopping);
     ({ inboundDispatcher: this.inboundDispatcher, inboundTurns: this.inboundTurns, backgroundTurns: this.backgroundTurns } = buildInboundTurns(this, {
       sessionQueue: this.sessionQueue, sessions: this.sessions, router: this.router, pauses: this.pauses, blockedInbound: this.blockedInbound,
       deferredTurns: this.deferredTurns, taskRouting: this.taskRouting, turnScope: this.turnScope, sessionAccess: this.sessionAccess,
@@ -795,10 +770,6 @@ export class Agent {
     return this.pendingNotesQueue.queueNote(sessionKey, note);
   }
 
-  private queuePendingErrorNote(sessionKey: string, visibleError: string): void {
-    this.pendingNotesQueue.queueError(sessionKey, visibleError);
-  }
-
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   private handleToolResult(
     sessionKey: string,
@@ -951,67 +922,13 @@ export class Agent {
 
   /** Channel + per-session vitals snapshot for the watch server. */
   watchOverview(): { channels: string[]; sessions: WatchSessionInfo[] } {
-    return {
-      channels: this.channels.map((ch) => ch.name),
-      sessions: this.sessions.listActiveEntries().map((e) => ({
-        key: e.channelKey,
-        ...(e.chatTitle ? { chatTitle: e.chatTitle } : {}),
-        lastActiveAt: e.lastActiveAt,
-        contextUsed: e.stats?.contextUsed ?? 0,
-        contextMax: e.stats?.contextMax ?? 0,
-        totalCostUsd: e.stats?.totalCostUsd ?? 0,
-        totalQueries: e.stats?.totalQueries ?? 0,
-      })),
-    };
+    return watchOverview(this.channels, this.sessions);
   }
 
-  /**
-   * Route a chat message typed in the `tomo watch` TUI into the owner's dm
-   * session. Resolves once the turn is queued: the reply reaches the TUI as a
-   * transcript event (and the dm channel like any other reply), so callers
-   * don't wait out a multi-minute turn for an ack.
-   */
+  /** A chat message typed in the `tomo watch` TUI, queued as an owner turn (agent/watch-chat.ts). */
   async handleWatchChat(text: string): Promise<void> {
-    const key = this.router.ownerSessionKey();
-    if (!key) throw new Error("No dm session yet — message Tomo from a connected channel first");
-    const delivery = this.deliveryRouting.resolveDeliveryTargetForSession(key, "Watch chat");
-    if (!delivery) throw new Error("No delivery target for the dm session");
-    const { channel, chatId } = delivery;
-
-    const record: SessionMessage = {
-      role: "user",
-      content: text,
-      channel: "terminal",
-      timestamp: Date.now(),
-    };
-    this.sessions.append(key, record);
-
-    // Typed in the terminal, with no channel sender to name: no sole sender while it runs (passSender).
-    this.enqueueForSession(key, () => this.withUnsentTurn(key, () => this.turnRunner.runTurn({
-      key,
-      source: "user",
-      prompt: text,
-      ...(record.seq !== undefined ? { transcriptSeqs: [record.seq] } : {}),
-      stampChannelName: "terminal",
-      delivery: { kind: "send", channel, chatId },
-      silentMatcher: isSilentReply,
-      silentLog: "Watch chat completed silently (no reply sent)",
-      transcript: "on-delivery",
-      errors: {
-        visibleError: "reply",
-        response: "deliver",
-        thrown: "deliver",
-        thrownLogMessage: "Watch chat turn failed",
-      },
-    }))).catch((err) => {
-      log.error({ err, sessionKey: key }, "Watch chat failed in queue");
-    });
-  }
-
-  /** `run`, registered as a turn nobody sent (TurnAudienceRegistry.beginUnsent) until it ends. */
-  private async withUnsentTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
-    const id = this.turnAudiences.beginUnsent(key);
-    try { return await run(); } finally { this.turnAudiences.endUnsent(key, id); }
+    const { router, deliveryRouting, sessions, sessionQueue, turnScope, turnRunner } = this;
+    queueWatchChat({ router, deliveryRouting, sessions, sessionQueue, turnScope, turnRunner }, text);
   }
 
   /**

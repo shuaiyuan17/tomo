@@ -616,12 +616,7 @@ async function createMemoryVerify(agent: Agent, config: TomoConfig) {
       // Recall bound to the owner's DM key, read through the daemon's own
       // session store; scope "all" adds the group chats, as on the owner's
       // own turn. No live session is involved.
-      const { deps, ledger } = configuredVerifyDeps(ownerKey ? {
-        search: (opts) => agent.searchSessionTranscript(ownerKey, opts),
-        recall: (opts) => agent.recallSessionTranscript(ownerKey, opts),
-        groups: () => agent.groupRecallSources(),
-        recallGroup: (key, opts) => agent.recallGroupTranscript(key, opts),
-      } : undefined);
+      const { deps, ledger } = configuredVerifyDeps(ownerKey ? agent.recallSource(ownerKey) : undefined);
       try {
         return await runMemoryVerify({ ...deps, scheduled: true }, signal);
       } finally {

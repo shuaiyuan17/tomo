@@ -190,7 +190,7 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
     const modelID = o.patchModel ? SCRIPTED_PATCH_MODEL : SCRIPTED_MODEL;
     const built = buildOpencodeRequest(key, { providerID: "ollama", modelID }, hooks, {
       tools,
-      // `Agent.isPrivateMemoryBarred`: every turn of a group, any turn of another session that is not its own audience.
+      // `SessionAccess.isPrivateMemoryBarred`: every turn of a group, any turn of another session that is not its own audience.
       barred: () => key === GROUP || !own(),
     });
     const own_ = built.prepare.gates();

@@ -95,6 +95,8 @@ function makeHarness(overrides: Partial<Deps> = {}, channel = new FakeChannel())
     setChatTitle: (sessionKey, title) => { titles.push({ sessionKey, title }); },
     listActiveEntries: () => [],
     queuePendingNote: (sessionKey, note) => { notes.push({ sessionKey, note }); },
+    // As originAudienceFor for a caller with no summon: the owner's DM is "dm", a chat is itself.
+    originAudience: (key) => [key.startsWith("dm:") ? "dm" : key],
     runDelegateTurn: async (systemMsg, sessionKey, deliveryTarget, audiences) => {
       delegated.push({ systemMsg, sessionKey, deliveryTarget, audiences });
       return true;
@@ -425,10 +427,10 @@ describe("ProactiveSendService.delegateToSession", () => {
   it("hands the caller's audience to the delegated turn", async () => {
     const h = makeHarness();
 
-    // Resolved by the Agent from the live turn registry — the delegated turn
-    // is registered under the TARGET key with the CALLER's audience, so a
-    // summoned group cannot spend the owner's scope on another session.
-    await h.service.delegateToSession("telegram:-12345", "follow up with Alice", ["telegram:-987"]);
+    // Resolved from the live turn registry: the delegated turn is registered
+    // under the TARGET key with the CALLER's audience, so a summoned group
+    // cannot spend the owner's scope on another session.
+    await h.service.delegateToSession("telegram:-12345", "follow up with Alice", "telegram:-987");
     expect(h.delegated[0].audiences).toEqual(["telegram:-987"]);
 
     // No caller session (CLI, tests): no audience to hand over.
@@ -436,15 +438,27 @@ describe("ProactiveSendService.delegateToSession", () => {
     expect(h.delegated[1].audiences).toBeUndefined();
   });
 
+  it("refuses a caller whose turn spans more than one audience, dispatching nothing", async () => {
+    const h = makeHarness({ originAudience: () => undefined });
+
+    const result = await h.service.delegateToSession("telegram:12345", "follow up with Alice", "dm:alice");
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/more than one audience/);
+    expect(h.delegated).toHaveLength(0);
+  });
+
   it("a group's turn starts one nowhere but in the owner's session or a group's: no other key is held by anything", async () => {
     const h = makeHarness();
+    const mixed = makeHarness({ originAudience: () => ["dm", "telegram:-987"] });
     for (const target of ["telegram:@garden", "telegram: -100271", "telegram:987654", "telegram:", "telegram:x-1"]) {
-      expect((await h.service.delegateToSession(target, "do it", ["telegram:-987"])).ok, target).toBe(false);
-      expect((await h.service.delegateToSession(target, "do it", ["dm", "telegram:-987"])).ok, target).toBe(false);
+      expect((await h.service.delegateToSession(target, "do it", "telegram:-987")).ok, target).toBe(false);
+      expect((await mixed.service.delegateToSession(target, "do it", "dm:alice")).ok, target).toBe(false);
     }
     expect(h.delegated).toHaveLength(0);
+    expect(mixed.delegated).toHaveLength(0);
     // The owner's own hand-over to a DM target still goes through.
-    expect((await h.service.delegateToSession("telegram:987654", "do it", ["dm"])).ok).toBe(true);
+    expect((await h.service.delegateToSession("telegram:987654", "do it", "dm:alice")).ok).toBe(true);
   });
 
   it("rejects delegation to a disconnected channel without dispatching", async () => {

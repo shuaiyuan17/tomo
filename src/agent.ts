@@ -1,28 +1,20 @@
 import { ownerT, type OwnerText } from "./i18n/index.js";
-import type { Channel, MessageReaction } from "./channels/types.js";
+import type { Channel } from "./channels/types.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
 import { config, RESTART_REASON_FILE } from "./config.js";
-import type { TranscriptRecall } from "./sessions/transcript-search.js";
-import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
-import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "./mcp/internal-server.js";
+import { storeRecallSource } from "./mcp/recall-tools.js";
 import type { SessionMessage } from "./sessions/types.js";
-import { isGroupSessionKey } from "./sessions/keys.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
-import type { BarredGroupAccess } from "./permissions/group-policy.js";
-import { ownerSessionKey } from "./owner.js";
 import { DOORBELL_SHUTDOWN_TIMEOUT_MS } from "./agent/doorbell.js";
 import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-status-file.js";
 import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
-import type { RuntimeTool } from "./runtime/types.js";
-import type { OwnerTurnMessage, TurnOrigin } from "./agent/audience.js";
 import type { InboxRecord } from "./agent/durable-inbox.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
 import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
-import type { SendResult, SessionCatalog } from "./agent/proactive-send.js";
 import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate, neutralizeTomoEventTags } from "./tomo-event.js";
 import { consumeRestartReasonFile } from "./restart-reason.js";
 import type { WatchSessionInfo } from "./watch/protocol.js";
@@ -38,30 +30,6 @@ import {
 import { isSilentReply } from "./agent/text-utils.js";
 
 export class Agent extends AgentParts {
-  protected override tomoTools(key: string): RuntimeTool[] { return buildTomoInternalTools(this, key); }
-  protected override tomoMcpServer(key: string): ReturnType<typeof createTomoInternalMcpServer> { return createTomoInternalMcpServer(this, key); }
-  protected override ownerTaskTools(): RuntimeTool[] { return ownerTaskToolCatalog(this); }
-
-  barredGroupAccess(sessionKey: string, groupKey: string, opts: { once: boolean; agentId?: string } = { once: true }): BarredGroupAccess {
-    return this.sessionAccess.barredGroupAccess(sessionKey, groupKey, opts);
-  }
-
-  taskToolsDenied(taskKey: string): readonly string[] {
-    return this.sessionAccess.taskToolsDenied(taskKey);
-  }
-
-  mayAskOwner(sessionKey: string, groupKey: string): boolean {
-    return this.sessionAccess.mayAskOwner(sessionKey, groupKey);
-  }
-
-  groupTaskScope(sessionKey: string): string | undefined {
-    return this.sessionAccess.groupTaskScope(sessionKey);
-  }
-
-  fullAccessGroup(sessionKey: string, agentId?: string): string | undefined {
-    return this.sessionAccess.fullAccessGroup(sessionKey, agentId);
-  }
-
   /** Give /tasks the web Tasks panel's board, so the chat list and the panel share one state. */
   setTaskSource(source: Pick<TaskBoard, "listFor">): void {
     this.taskSource = source;
@@ -135,11 +103,6 @@ export class Agent extends AgentParts {
     if (key) log.info({ sessionKey: key }, "Owner session ready");
   }
 
-  /** The SDK session id behind a session key, or undefined before its first turn. */
-  sdkSessionIdFor(key: string): string | undefined {
-    return this.sessions.getSdkSessionId(key);
-  }
-
   /** Active sessions as [sessionKey, sdkSessionId] pairs (RollupRunner etc). */
   listActiveSessions(): [string, string][] {
     return this.sessions.listSdkSessionIds();
@@ -208,34 +171,6 @@ export class Agent extends AgentParts {
     return outcome;
   }
 
-  turnOwnerMessages(sessionKey: string): OwnerTurnMessage[] {
-    return this.turnScope.turnOwnerMessages(sessionKey);
-  }
-
-  scopedCallerKey(sessionKey: string, agentId?: string): string {
-    return this.turnScope.scopedCallerKey(sessionKey, agentId);
-  }
-
-  isOwnAudienceTurn(sessionKey: string, agentId?: string): boolean {
-    return this.turnScope.isOwnAudienceTurn(sessionKey, agentId);
-  }
-
-  ownToolRefusal(sessionKey: string, callId: string | undefined): string | null {
-    return this.turnScope.ownToolRefusal(sessionKey, callId);
-  }
-
-  memoryOriginFor(sessionKey: string): string | undefined {
-    return this.turnScope.memoryOriginFor(sessionKey, this.hasBackgroundWork(sessionKey));
-  }
-
-  turnOrigin(sessionKey: string): TurnOrigin | null {
-    return this.turnScope.turnOrigin(sessionKey);
-  }
-
-  isPrivateMemoryBarred(sessionKey: string): boolean {
-    return this.sessionAccess.isPrivateMemoryBarred(sessionKey);
-  }
-
   async handleCronMessage(message: string, sessionKey: string, options: CronTurnOptions = {}): Promise<boolean> {
     return this.backgroundTurns.handleCronMessage(message, sessionKey, options);
   }
@@ -244,99 +179,9 @@ export class Agent extends AgentParts {
     return this.backgroundTurns.handleContinuity(prompt);
   }
 
-  // Proactive messaging (send_message, list_sessions, rename_group_chat,
-  // react_to_message, edit_message, unsend_message): thin delegates to
-  // agent/proactive-send.ts on Agent's public surface, which the MCP server calls.
-
-  async sendToSession(target: string, text: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string }): Promise<SendResult> {
-    return this.proactive.sendToSession(target, text, callerSessionKey, options);
-  }
-
-  /**
-   * `send_message(mode: "delegate")`: the caller's audience is resolved now,
-   * while its turn is still registered, and handed down. Refused for an
-   * unattributable (mixed) caller, which would launder into full scope.
-   */
-  async delegateToSession(target: string, request: string, callerSessionKey?: string): Promise<SendResult> {
-    let callerAudiences: string[] | undefined;
-    if (callerSessionKey !== undefined) {
-      callerAudiences = this.turnScope.turnAudiences.originAudience(callerSessionKey);
-      if (!callerAudiences) {
-        return {
-          ok: false,
-          error: "delegate mode is unavailable on this turn: its messages span more than one audience (a private DM and a summoned group, or two groups), so the delegated turn cannot be attributed to one of them. Reply in this conversation instead, or use mode \"direct\" to send verbatim text.",
-        };
-      }
-    }
-    return this.proactive.delegateToSession(target, request, callerAudiences);
-  }
-
-  async renameGroupChat(target: string, title: string): Promise<SendResult> {
-    return this.proactive.renameGroupChat(target, title);
-  }
-
-  async reactToMessage(target: string, reaction: MessageReaction, remove = false, match?: string): Promise<SendResult> {
-    return this.proactive.reactToMessage(target, reaction, remove, match);
-  }
-
-  async editSentMessage(target: string, newText: string, match?: string): Promise<SendResult> {
-    return this.proactive.editSentMessage(target, newText, match);
-  }
-
-  async unsendMessage(target: string, match?: string): Promise<SendResult> {
-    return this.proactive.unsendMessage(target, match);
-  }
-
-  listSessionCatalog(): SessionCatalog {
-    return this.proactive.listSessionCatalog();
-  }
-
-  /** Transcript recall for the internal MCP server (recall_conversation).
-   *  Callers pass the session key the server instance was bound to: the
-   *  tool can only read its own session's history. */
-  searchSessionTranscript(
-    sessionKey: string,
-    opts: { query?: string; fromTime?: number; toTime?: number; limit?: number },
-  ): SessionMessage[] {
-    return this.sessions.searchTranscript(sessionKey, opts);
-  }
-
-  /** Scored transcript recall (recall_conversation with a query), bound to
-   *  the caller's session key like `searchSessionTranscript`. */
-  recallSessionTranscript(
-    sessionKey: string,
-    opts: { queries: string[]; fromTime?: number; toTime?: number; limit?: number; budget?: { maxMs: number; maxBytes: number } },
-  ): TranscriptRecall {
-    return this.sessions.recallTranscript(sessionKey, opts);
-  }
-
-  /**
-   * May the turn search group chats too (recall_conversation `scope: "all"`)?
-   * Only the owner's own private turn on their DM, by the same reading as
-   * `promptVariantFor`, on a live session known to have the full prompt.
-   */
-  canRecallGroupChats(sessionKey: string): boolean {
-    if (!config.owner || sessionKey !== ownerSessionKey(config.owner)) return false;
-    if (this.promptVariantFor(sessionKey).shared) return false;
-    return this.liveSessionManager.hasSharedPrompt(sessionKey) === false;
-  }
-
-  /** The group chats a `scope: "all"` recall reads: every group session the
-   *  registry knows, once each, with its latest chat title. From the session
-   *  registry (re-read only when its file changed), not the transcripts: no
-   *  transcript is listed or sized to find the groups. */
-  groupRecallSources(): RecallGroupSource[] {
-    return groupRecallSourcesOf(this.sessions.listAllSessions());
-  }
-
-  /** Scored recall of one group's transcript, for a `scope: "all"` search.
-   *  Anything that is not a group session key reads nothing. */
-  recallGroupTranscript(
-    groupKey: string,
-    opts: { queries: string[]; fromTime?: number; toTime?: number; limit?: number; budget?: { maxMs: number; maxBytes: number } },
-  ): TranscriptRecall {
-    if (!isGroupSessionKey(groupKey)) return { hits: [], matched: 0, scanned: 0 };
-    return this.sessions.recallTranscript(groupKey, opts);
+  /** Recall over a session's transcript and the group chats, from the daemon's session store (the memory check). */
+  recallSource(sessionKey: string): ReturnType<typeof storeRecallSource> {
+    return storeRecallSource(this.sessions, sessionKey);
   }
 
   /**
@@ -355,16 +200,6 @@ export class Agent extends AgentParts {
     const owner = this.router.ownerSessionKey();
     if (!owner) return false;
     return this.pendingNotesQueue.hasQueuedDurableNote(owner, isMemoryCheckNote);
-  }
-
-  /**
-   * May the turn in flight on this session read or close memory check
-   * findings (memory_check_list, memory_check_resolve)? The owner's own turn
-   * on their DM session on the full prompt: the same reading as a
-   * `scope: "all"` recall.
-   */
-  canResolveMemoryChecks(sessionKey: string): boolean {
-    return this.canRecallGroupChats(sessionKey);
   }
 
   /** Read-only: a background shell's full command, by its tool_use id (web task view). */
@@ -407,20 +242,12 @@ export class Agent extends AgentParts {
     const key = this.liveSessionManager.keyForSdkSession(sdkSessionId)
       ?? this.listActiveSessions().find(([, sid]) => sid === sdkSessionId)?.[0];
     if (!key) return { ok: true, key: null, reservationId: null };
-    return this.reserveCompact(key, sdkSessionId);
-  }
-
-  /** Approve-and-mark a compact of the key's session (lcm_rollup). */
-  reserveCompact(sessionKey: string, sdkSessionId: string): CompactReservation {
-    const result = this.liveSessionManager.reserveCompact(sessionKey, sdkSessionId);
-    return result.ok ? { ok: true, key: sessionKey, reservationId: result.reservationId } : { ...result, key: sessionKey };
+    return this.liveSessionManager.reserveCompact(key, sdkSessionId);
   }
 
   /** The approved rewrite is over (succeeded, failed, or its client went away). */
   finishCompact(reservation: CompactReservation): void {
-    if (reservation.ok && reservation.key && reservation.reservationId) {
-      this.liveSessionManager.finishCompact(reservation.key, reservation.reservationId);
-    }
+    this.liveSessionManager.finishCompact(reservation);
   }
 
   /** Channel + per-session vitals snapshot for the watch server. */

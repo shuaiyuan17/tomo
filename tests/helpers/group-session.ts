@@ -38,7 +38,7 @@ export async function boot(policies: Record<string, GroupPolicyEntry>, extra: Re
 }
 
 export const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
-const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
+const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent.toolPorts, key) as unknown as { tools: SdkTool[] }).tools;
 export const toolNames = (agent: AgentInstance, key: string) => toolsOf(agent, key).map((t) => t.name);
 export const text = (r: ToolResult) => r.content.map((c) => c.text).join("\n");
 

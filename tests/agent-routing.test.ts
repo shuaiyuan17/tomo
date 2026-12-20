@@ -131,7 +131,7 @@ describe("DM message routing", () => {
     await tg.simulateMessage(makeMsg({ id: "42", chatId: "12345", text: "Second" }));
     await drainQueue(agent);
 
-    const result = await agent.reactToMessage("telegram:12345", "like");
+    const result = await agent.toolPorts.send.reactToMessage("telegram:12345", "like");
 
     expect(result.ok).toBe(true);
     expect(tg.reacted).toEqual([{ chatId: "12345", messageId: "42", reaction: "like", remove: false }]);
@@ -158,7 +158,7 @@ describe("DM message routing", () => {
     await im.simulateMessage(makeMsg({ id: "im-22", chatId: "+15551234567", text: "From iMessage" }));
     await drainQueue(agent);
 
-    const result = await agent.reactToMessage("shuai", "love", true);
+    const result = await agent.toolPorts.send.reactToMessage("shuai", "love", true);
 
     expect(result.ok).toBe(true);
     expect(tg.reacted).toHaveLength(0);
@@ -178,9 +178,9 @@ describe("DM message routing", () => {
     await tg.simulateMessage(makeMsg({ id: "42", chatId: "12345", text: "ok", timestamp: 1_700_000_000_456 }));
     await drainQueue(agent);
 
-    const latest = await agent.reactToMessage("telegram:12345", "like");
+    const latest = await agent.toolPorts.send.reactToMessage("telegram:12345", "like");
     expect(latest).toMatchObject({ ok: true, reacted: { channel: "telegram", at: 1_700_000_000_456, text: "ok" } });
-    const matched = await agent.reactToMessage("telegram:12345", "love", false, "ship");
+    const matched = await agent.toolPorts.send.reactToMessage("telegram:12345", "love", false, "ship");
     expect(matched).toMatchObject({ ok: true, reacted: { channel: "telegram", at: 1_700_000_000_123, text: "Ship it now" } });
     // The session and timestamp are the transcript record's own.
     const session = (matched as { reacted: { session: string } }).reacted.session;
@@ -189,7 +189,7 @@ describe("DM message routing", () => {
 
     type Tool = { name: string; handler: (args: never, extra: never) => Promise<{ content: Array<{ text: string }> }> };
     const react = async (caller: string) => {
-      const tool = (buildTomoInternalTools(agent, caller) as unknown as Tool[]).find((t) => t.name === "react_to_message")!;
+      const tool = (buildTomoInternalTools(agent.toolPorts, caller) as unknown as Tool[]).find((t) => t.name === "react_to_message")!;
       return (await tool.handler({ target: "telegram:12345", reaction: "like", remove: false } as never, undefined as never)).content[0].text;
     };
     const here = await react(session);
@@ -204,18 +204,18 @@ describe("DM message routing", () => {
   it("a group summoned into the owner's chat gets a Target only for its own messages, never the owner's private ones", async () => {
     const agent = new Agent();
     const reacted = (chatId: string) => ({ ok: true as const, reacted: { session: "dm:owner", channel: "telegram", chatId, at: 5, text: "secret plans" } });
-    const spy = vi.spyOn(agent, "reactToMessage");
-    vi.spyOn(agent, "isOwnAudienceTurn").mockReturnValue(false);
-    vi.spyOn(agent, "scopedCallerKey").mockReturnValue("telegram:-100grp");
+    const spy = vi.spyOn(agent.toolPorts.send, "reactToMessage");
+    vi.spyOn(agent.toolPorts.turns, "isOwnAudienceTurn").mockReturnValue(false);
+    vi.spyOn(agent.toolPorts.turns, "scopedCallerKey").mockReturnValue("telegram:-100grp");
     type Tool = { name: string; handler: (args: never, extra: never) => Promise<{ content: Array<{ text: string }> }> };
-    const tool = (buildTomoInternalTools(agent, "dm:owner") as unknown as Tool[]).find((t) => t.name === "react_to_message")!;
+    const tool = (buildTomoInternalTools(agent.toolPorts, "dm:owner") as unknown as Tool[]).find((t) => t.name === "react_to_message")!;
     const call = async () => (await tool.handler({ target: "dm:owner", reaction: "like", remove: false, match: "plans" } as never, undefined as never)).content[0].text;
     spy.mockResolvedValueOnce(reacted("12345"));
     expect(await call()).toBe("OK. Reaction sent.");
     spy.mockResolvedValueOnce(reacted("-100grp"));
     expect(toolOutcome("mcp__tomo-internal__react_to_message", await call())).toEqual({ reacted: { channel: "telegram", at: 5, text: "secret plans" } });
     // The owner's own turn there: its own messages.
-    vi.spyOn(agent, "isOwnAudienceTurn").mockReturnValue(true);
+    vi.spyOn(agent.toolPorts.turns, "isOwnAudienceTurn").mockReturnValue(true);
     spy.mockResolvedValueOnce(reacted("12345"));
     expect(await call()).toContain("Target: ");
     await agent.stop();
@@ -229,7 +229,7 @@ describe("DM message routing", () => {
     mockSdk.responseFn = () => "NO_REPLY";
     await tg.simulateMessage(makeMsg({ id: "42", chatId: "12345", text: "ok" }));
     await drainQueue(agent);
-    const result = await agent.reactToMessage("telegram:12345", "like", false, "from before");
+    const result = await agent.toolPorts.send.reactToMessage("telegram:12345", "like", false, "from before");
     expect(result.ok).toBe(true);
     expect(result).not.toHaveProperty("reacted");
     await agent.stop();
@@ -240,7 +240,7 @@ describe("DM message routing", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    const result = await agent.reactToMessage("telegram:12345", "like");
+    const result = await agent.toolPorts.send.reactToMessage("telegram:12345", "like");
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/unknown target|no latest inbound message/i);
@@ -470,13 +470,13 @@ describe("group chat handling", () => {
     }));
     await drainQueue(agent);
 
-    const result = await agent.renameGroupChat("telegram:-100123", "New Title");
+    const result = await agent.toolPorts.send.renameGroupChat("telegram:-100123", "New Title");
 
     expect(result.ok).toBe(true);
     expect(tg.renamed).toEqual([{ chatId: "-100123", title: "New Title" }]);
     // Participants persist via the metadata stub even before an SDK session id
     // is captured for the group.
-    expect(agent.listSessionCatalog().groups).toContainEqual({
+    expect(agent.toolPorts.send.listSessionCatalog().groups).toContainEqual({
       key: "telegram:-100123",
       title: "New Title",
       participants: ["Alice"],
@@ -493,7 +493,7 @@ describe("group chat handling", () => {
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hello" }));
     await drainQueue(agent);
 
-    const result = await agent.renameGroupChat("telegram:12345", "Nope");
+    const result = await agent.toolPorts.send.renameGroupChat("telegram:12345", "Nope");
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/not a group/i);

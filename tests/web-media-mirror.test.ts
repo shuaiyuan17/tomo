@@ -195,6 +195,7 @@ describe("send_message (proactive) mirrors what it delivered", () => {
       setChatTitle: () => {},
       listActiveEntries: () => [],
       queuePendingNote: () => {},
+      originAudience: () => undefined,
       runDelegateTurn: async () => true,
     });
     const result = await service.sendToSession("telegram:12345", `Here:\nMEDIA:${picture}\nMEDIA:${join(root, "tmp", "missing.png")}`, "telegram:12345");

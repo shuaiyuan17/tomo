@@ -16,9 +16,6 @@ import { localDateTag } from "../lcm/blocks.js";
 import { log } from "../logger.js";
 import { buildRecheckTools, buildVerifyTools, type VerifyRecallSource } from "../mcp/verify-tools.js";
 import type { RuntimeTool } from "../runtime/types.js";
-import { isGroupSessionKey } from "../sessions/keys.js";
-import { groupRecallSourcesOf } from "../mcp/recall-tools.js";
-import type { SessionStore } from "../sessions/store.js";
 import { attributeCorrection, insertMemoryChecks } from "./checks.js";
 import { hasOutsideSchema, OUTSIDE_SCAN_MAX_FILE_BYTES, outsideScanBasis, recordOutsideEdits, scanMemoryFilesAsync, type MemoryScan, type OutsideResult } from "./outside.js";
 import { dueRecheckFiles, pickRecheckFiles, markRecheckOffered, readRecheckItems, RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES, RECHECK_SYSTEM_PROMPT, RecheckReport, recheckPrompt, recordRechecks, type RecheckCandidate, type RecheckItem } from "./recheck.js";
@@ -591,16 +588,6 @@ function finishRun(db: () => TomoDb, runId: number, endedAt: number, outcome: Me
     }
   };
   return finish() ? {} : { retryFinish: finish };
-}
-
-/** Recall over the owner's DM from a session store (the CLI's read-only one). */
-export function storeRecallSource(store: SessionStore, ownerKey: string): VerifyRecallSource {
-  return {
-    search: (opts) => store.searchTranscript(ownerKey, opts),
-    recall: (opts) => store.recallTranscript(ownerKey, opts),
-    groups: () => groupRecallSourcesOf(store.listAllSessions()),
-    recallGroup: (key, opts) => (isGroupSessionKey(key) ? store.recallTranscript(key, opts) : { hits: [], matched: 0, scanned: 0 }),
-  };
 }
 
 export interface MemoryVerifySchedulerDeps {

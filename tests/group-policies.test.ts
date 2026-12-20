@@ -63,7 +63,7 @@ afterEach(async () => {
 });
 
 const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
-const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
+const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent.toolPorts, key) as unknown as { tools: SdkTool[] }).tools;
 const call = async (agent: AgentInstance, key: string, name: string, args: Record<string, unknown>) => toolsOf(agent, key).find((t) => t.name === name)!.handler(args, {});
 
 /** The file, as the owner saves it. */
@@ -199,7 +199,7 @@ describe("an edit of the file", () => {
     const { agent, tg } = await boot({ [GROUP]: { files: { read: [A] } } });
     save({ groupPolicies: { [GROUP]: { preset: "owner" } } });
     // Until then: a group with no setting, not the old directories and not the owner's reach.
-    expect([await shell(), await reads(join(A, "f.txt")), agent.isPrivateMemoryBarred(GROUP)]).toEqual(["sandboxed", false, true]);
+    expect([await shell(), await reads(join(A, "f.txt")), agent.toolPorts.access.isPrivateMemoryBarred(GROUP)]).toEqual(["sandboxed", false, true]);
     await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
     expect(toOwner(tg)[0]).toMatch(/restart/);
   });
@@ -236,7 +236,7 @@ describe("an edit of the file", () => {
   it("the same the other way: a group in force as the owner's equal stays so, but not on a turn another group steers", async () => {
     const { agent, tg } = await boot({ [GROUP]: { preset: "owner" } });
     mockConfig.groupFullAccess = [GROUP]; // config.ts adds it at a start
-    expect([await shell(), agent.isPrivateMemoryBarred(GROUP)]).toEqual(["unsandboxed", false]);
+    expect([await shell(), agent.toolPorts.access.isPrivateMemoryBarred(GROUP)]).toEqual(["unsandboxed", false]);
     // Over to the older list: the same access, nothing to tell.
     save({ groupFullAccess: [GROUP] });
     const before = [registry(agent).begin(GROUP, [GROUP]), registry(agent).begin(GROUP, [OTHER])];
@@ -250,7 +250,7 @@ describe("an edit of the file", () => {
     const turns = [registry(agent).begin(GROUP, [GROUP]), registry(agent).begin(GROUP, [OTHER])];
     expect(await shell()).toBe("none");
     for (const id of turns) registry(agent).end(GROUP, id);
-    expect(agent.isPrivateMemoryBarred(GROUP)).toBe(false);
+    expect(agent.toolPorts.access.isPrivateMemoryBarred(GROUP)).toBe(false);
     await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
     expect(toOwner(tg)[0]).toMatch(/restart/);
   });
@@ -279,8 +279,8 @@ describe("a start on a disk that changed", () => {
       expect(agent["sessionAccess"].isAttachmentBarred(GROUP, path), path).toBe(true);
     }
     for (const tool of ["Grep", "Glob", "LS"]) expect(await judge(GROUP, tool, { path: A, pattern: "x" }), tool).toBe("deny");
-    expect(agent.mayAskOwner(GROUP, GROUP)).toBe(false);
-    expect(agent.barredGroupAccess("task:s99", "task:s99")).toMatchObject({ shell: "off", files: { deny: ["/"] } });
+    expect(agent.toolPorts.access.mayAskOwner(GROUP, GROUP)).toBe(false);
+    expect(agent.toolPorts.access.barredGroupAccess("task:s99", "task:s99")).toMatchObject({ shell: "off", files: { deny: ["/"] } });
     // A turn it shares is as closed.
     const ids = [GROUP, OTHER].map((a) => registry(agent).begin(DM, [a]));
     expect([await shell(DM), await reads(join(B, "f.txt"), DM)]).toEqual(["none", false]);
@@ -521,7 +521,7 @@ describe("a turn or a task that is not the group's alone", () => {
     const { agent } = await boot({ [GROUP]: { preset: "unsandboxed" }, [OTHER]: { shell: "off", outside: "refuse", files: { deny: [join(mockConfig.workspaceDir, "drafts")] } } });
     const during = async (...audiences: string[]) => {
       const ids = audiences.map((a) => registry(agent).begin(GROUP, [a]));
-      const seen = [await shell(), await reads(join(A, "f.txt")), await reads(join(mockConfig.workspaceDir, "drafts", "d.md")), agent.mayAskOwner(GROUP, GROUP)];
+      const seen = [await shell(), await reads(join(A, "f.txt")), await reads(join(mockConfig.workspaceDir, "drafts", "d.md")), agent.toolPorts.access.mayAskOwner(GROUP, GROUP)];
       for (const id of ids) registry(agent).end(GROUP, id);
       return seen;
     };
@@ -554,11 +554,11 @@ describe("a turn or a task that is not the group's alone", () => {
   it("shared limits leave localhost off and the sign-ins closed, and a task whose group cannot be told has every group's", async () => {
     const { agent } = await boot({ [GROUP]: { localhost: true, privateMemory: "not-loaded" }, [OTHER]: { shell: "off" } });
     const ids = [registry(agent).begin(DM, [GROUP]), registry(agent).begin(DM, ["telegram:-100273"])];
-    expect(agent.barredGroupAccess(DM, MIXED_AUDIENCE_KEY)).toMatchObject({ localhost: false, shell: "sandboxed", files: { checked: true } });
+    expect(agent.toolPorts.access.barredGroupAccess(DM, MIXED_AUDIENCE_KEY)).toMatchObject({ localhost: false, shell: "sandboxed", files: { checked: true } });
     expect(await judge(DM, "WebFetch", { url: "http://127.0.0.1:1/", prompt: "x" })).toBe("deny");
     for (const id of ids) registry(agent).end(DM, id);
-    expect(agent.barredGroupAccess(GROUP, GROUP).localhost).toBe(true);
-    expect(agent.barredGroupAccess("task:s99", "task:s99")).toMatchObject({ shell: "off", files: { read: [], write: [] } });
+    expect(agent.toolPorts.access.barredGroupAccess(GROUP, GROUP).localhost).toBe(true);
+    expect(agent.toolPorts.access.barredGroupAccess("task:s99", "task:s99")).toMatchObject({ shell: "off", files: { read: [], write: [] } });
   });
 
   it("a group's task gets none of what the group was given, and all it was denied", async () => {

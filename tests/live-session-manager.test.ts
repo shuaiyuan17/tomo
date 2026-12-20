@@ -656,7 +656,7 @@ describe("LiveSessionManager session lifecycle", () => {
 
     // No trigger on disk (the suite's sdkSessionsDir): the rewrite did not happen, so
     // finishing releases the mark at once.
-    if (r.ok) manager.finishCompact("telegram:1", r.reservationId);
+    if (r.ok) manager.finishCompact(r);
     expect(manager.isCompactPending("telegram:1")).toBe(false);
     expect(ctx.backgroundLaunchDenial!()).toBeNull();
   });
@@ -720,7 +720,7 @@ describe("LiveSessionManager session lifecycle", () => {
       if (!r.ok) throw new Error("expected approval");
       mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
       writeFileSync(trigger, "x"); // the rewrite succeeded
-      manager.finishCompact("telegram:1", r.reservationId);
+      manager.finishCompact(r);
       vi.advanceTimersByTime(48 * 60 * 60 * 1000);
       expect(manager.isCompactPending("telegram:1")).toBe(true);
 
@@ -2707,7 +2707,7 @@ describe("LiveSessionManager forced compaction", () => {
     const normal = manager.reserveCompact("dm:owner", "sdk-1");
     expect(normal.ok).toBe(true);
     expect(manager.holdForForceCompact("dm:owner")).toBeNull();
-    if (normal.ok) manager.finishCompact("dm:owner", normal.reservationId);
+    if (normal.ok) manager.finishCompact(normal);
 
     // …and a forced one blocks every other rewrite (and a second forced one) until released.
     const hold = manager.holdForForceCompact("dm:owner")!;

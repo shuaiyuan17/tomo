@@ -273,6 +273,7 @@ describe("direct send into a group", () => {
       setChatTitle: () => {},
       listActiveEntries: () => [],
       queuePendingNote: () => {},
+      originAudience: () => undefined,
       runDelegateTurn: async () => true,
     });
     const result = await service.sendToSession(target, text, caller);

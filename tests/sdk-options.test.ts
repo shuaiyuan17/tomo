@@ -302,7 +302,8 @@ describe("sdkOptions allowedTools", () => {
     resetConfig();
     const { createTomoInternalMcpServer } = await import("../src/mcp/internal-server.js");
     // Handlers are never called here — only the registered names are read.
-    const server = createTomoInternalMcpServer({} as never, "dm:shuai");
+    const { fakeToolPorts } = await import("./helpers/tool-ports.js");
+    const server = createTomoInternalMcpServer(fakeToolPorts(), "dm:shuai");
     const registered = (server as { tools: Array<{ name: string }> }).tools
       .map((t) => t.name);
     expect(registered.length).toBeGreaterThan(0);

@@ -11,7 +11,8 @@ import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.j
 import { existsSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ProfileBindings } from "./profile-bindings.js";
-import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
+import { CompactReservations, type BackgroundState } from "./compact-reservations.js";
+import type { CompactReservation } from "../lcm/background-gate.js";
 import { getSdkSessionPath } from "../sessions/store.js";
 import { isDmSessionKey } from "../sessions/keys.js";
 import type { SkillList } from "../workspace/skills-dir.js";
@@ -279,16 +280,16 @@ export class LiveSessionManager {
    * synchronous step (compact-reservations.ts): refused while background work
    * runs; once approved, new launches are denied until the reload or the TTL.
    */
-  reserveCompact(key: string, sdkSessionId: string): ReserveResult {
+  reserveCompact(key: string, sdkSessionId: string): CompactReservation {
     // A reaped session's CLI may still be writing the file a rewrite would
     // rename: refused like any other "not now", and the next nudge retries.
-    if (this.closingWait(key)) return { ok: false, reason: "session-closing", state: this.backgroundState(key) };
-    return this.compactReservations.reserve(key, sdkSessionId, this.backgroundState(key));
+    if (this.closingWait(key)) return { ok: false, key, reason: "session-closing", state: this.backgroundState(key) };
+    return { ...this.compactReservations.reserve(key, sdkSessionId, this.backgroundState(key)), key };
   }
 
-  /** The approved rewrite is over; see CompactReservations.finish. */
-  finishCompact(key: string, reservationId: string): void {
-    this.compactReservations.finish(key, reservationId);
+  /** The approved rewrite is over; see CompactReservations.finish. One approved with no live session holds no mark. */
+  finishCompact(reservation: CompactReservation): void {
+    if (reservation.ok && reservation.key && reservation.reservationId) this.compactReservations.finish(reservation.key, reservation.reservationId);
   }
 
   isCompactPending(key: string): boolean {

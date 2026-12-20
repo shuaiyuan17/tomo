@@ -201,7 +201,7 @@ describe("a group's message while the owner's session is busy", () => {
     const { agent, tg, state, poll } = await busyWithSummon({ steering: true, passiveGroups: { telegram: [GROUP_CHAT] } });
     await tg.simulateMessage(groupMsg("CHAT-FIRST"));
     await drainQueue(agent);
-    await agent.delegateToSession("shuai", "DELEGATED-SECOND", GROUP);
+    await agent.toolPorts.send.delegateToSession("shuai", "DELEGATED-SECOND", GROUP);
     await drainQueue(agent);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
@@ -313,7 +313,7 @@ describe("a group's message while the owner's session is busy", () => {
     const first = await busyWithSummon();
     await first.tg.simulateMessage(groupMsg("@tomo MSG-A"));
     await drainQueue(first.agent);
-    await first.agent.delegateToSession("shuai", "DELEGATE-B", GROUP);
+    await first.agent.toolPorts.send.delegateToSession("shuai", "DELEGATE-B", GROUP);
     await drainQueue(first.agent);
     await first.tg.simulateMessage(groupMsg("@tomo MSG-C"));
     await drainQueue(first.agent);
@@ -388,7 +388,7 @@ describe("waiting too long", () => {
 describe("a group's background turn while the owner's session is busy", () => {
   it("a delegate: nothing in the group, it waits in order with the group's messages, and runs once", async () => {
     const { agent, tg, state, poll } = await busyWithSummon();
-    await agent.delegateToSession("shuai", "DELEGATED-ASK", GROUP);
+    await agent.toolPorts.send.delegateToSession("shuai", "DELEGATED-ASK", GROUP);
     await drainQueue(agent);
     await tg.simulateMessage(groupMsg("@tomo AFTER-IT"));
     await drainQueue(agent);
@@ -404,7 +404,7 @@ describe("a group's background turn while the owner's session is busy", () => {
 
   it("a delegate survives a restart, with the group still its audience, and is not run by a second one", async () => {
     const first = await busyWithSummon();
-    await first.agent.delegateToSession("shuai", "DELEGATED-LATE", GROUP);
+    await first.agent.toolPorts.send.delegateToSession("shuai", "DELEGATED-LATE", GROUP);
     await drainQueue(first.agent);
     await first.agent.stop();
     expect(ran("DELEGATED-LATE")).toEqual([]);
@@ -412,7 +412,7 @@ describe("a group's background turn while the owner's session is busy", () => {
     const second = await boot();
     let scope: string | undefined;
     let rowsDuring: number | undefined;
-    mockSdk.responseFn = async (text) => { if (text.includes("DELEGATED-LATE")) { scope = second.agent.scopedCallerKey(OWNER); rowsDuring = rows().length; } return "NO_REPLY"; };
+    mockSdk.responseFn = async (text) => { if (text.includes("DELEGATED-LATE")) { scope = second.agent.toolPorts.turns.scopedCallerKey(OWNER); rowsDuring = rows().length; } return "NO_REPLY"; };
     internals(second.agent).deferredTurns.poll();
     await drainQueue(second.agent);
     expect(ran("DELEGATED-LATE")).toEqual([{ session: OWNER, shared: true }]);
@@ -426,8 +426,8 @@ describe("a group's background turn while the owner's session is busy", () => {
   it("is on disk from the moment it is queued: a restart during its first attempt does not lose it", async () => {
     const first = await busyWithSummon();
     internals(first.agent).liveSessionManager.runWithRetry = () => new Promise(() => {});
-    await first.agent.delegateToSession("shuai", "FIRST-ATTEMPT", GROUP);
-    await first.agent.delegateToSession("shuai", "QUEUED-BEHIND", GROUP);
+    await first.agent.toolPorts.send.delegateToSession("shuai", "FIRST-ATTEMPT", GROUP);
+    await first.agent.toolPorts.send.delegateToSession("shuai", "QUEUED-BEHIND", GROUP);
     await waitFor(() => expect(rows().map((r) => JSON.parse(r.turn).prompt).join()).toMatch(/FIRST-ATTEMPT.*QUEUED-BEHIND/s));
     // The process is gone without a word.
     const second = await boot();
@@ -438,7 +438,7 @@ describe("a group's background turn while the owner's session is busy", () => {
 
   it("a row that could not be deleted when the turn ran is deleted later, not run again", async () => {
     const { agent, state, poll } = await busyWithSummon();
-    await agent.delegateToSession("shuai", "DELETE-FAILS", GROUP);
+    await agent.toolPorts.send.delegateToSession("shuai", "DELETE-FAILS", GROUP);
     await drainQueue(agent);
     const db = sharedTomoDb(mockConfig.dbPath);
     db.exec("CREATE TRIGGER stuck BEFORE DELETE ON deferred_turns BEGIN SELECT RAISE(ABORT, 'disk'); END");

@@ -54,6 +54,8 @@ const close = await import("../src/memory/close.js");
 const { RollupRunner, nudgeText } = await import("../src/lcm/runner.js");
 const { NudgeCooldownStore } = await import("../src/lcm/nudge-cooldown-store.js");
 const { createTomoInternalMcpServer } = await import("../src/mcp/internal-server.js");
+const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
+const { fakeToolPorts } = await import("./helpers/tool-ports.js");
 const { MEMORY_CHECK_TOOL_REFUSAL } = await import("../src/mcp/memory-check-tools.js");
 const { MemoryVerifyScheduler } = await import("../src/memory/verify.js");
 const { memoryStatusReport } = await import("../src/memory/status.js");
@@ -525,23 +527,26 @@ describe("the weekly nudge", () => {
 type ToolHandler = (a: Record<string, unknown>) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>;
 /** The tomo-internal tools of `key`, with the turn's reach as given. */
 function server(key: string, turn: { ownFullPrompt: boolean }) {
-  const agent = {
-    isPrivateMemoryBarred: () => !turn.ownFullPrompt,
-    isOwnAudienceTurn: () => turn.ownFullPrompt,
-    ownToolRefusal: () => null,
-    scopedCallerKey: (k: string) => k,
-    turnOwnerMessages: () => [],
+  const ports = fakeToolPorts({
+    access: {
+      isPrivateMemoryBarred: () => !turn.ownFullPrompt,
+      // A group with no policy of its own: all of the shared memory.
+      barredGroupAccess: () => resolveGroupPolicy("telegram:-100555", {}).barred,
+      taskToolsDenied: () => [],
+    },
+    turns: {
+      isOwnAudienceTurn: () => turn.ownFullPrompt,
+      ownToolRefusal: () => null,
+      scopedCallerKey: (k: string) => k,
+      turnOwnerMessages: () => [],
+    },
     memoryOriginFor: () => undefined,
-    sdkSessionIdFor: () => undefined,
-    canRecallGroupChats: () => turn.ownFullPrompt,
-    canResolveMemoryChecks: () => turn.ownFullPrompt,
-    barredGroupAccess: () => ({ memory: { visible: "all", core: true }, tomoToolsDeny: [] }),
-    taskToolsDenied: () => [],
-    subsessions: key.startsWith("task:") ? { parentKeyOf: () => "dm:alex" } : undefined,
-    credentialBroker: undefined,
+    sessions: { getSdkSessionId: () => undefined },
+    ownerFullPromptTurn: () => turn.ownFullPrompt,
+    ...(key.startsWith("task:") ? { subsessions: { parentKeyOf: () => "dm:alex" } } : {}),
     permissionBroker: { requestAction: async () => ({ status: "denied", reason: "no" }) },
-  };
-  const tools = (createTomoInternalMcpServer(agent as never, key) as unknown as { tools: Array<{ name: string; description: string; handler: ToolHandler }> }).tools;
+  });
+  const tools = (createTomoInternalMcpServer(ports, key) as unknown as { tools: Array<{ name: string; description: string; handler: ToolHandler }> }).tools;
   return {
     names: tools.map((t) => t.name),
     list: tools.find((t) => t.name === "memory_check_list"),

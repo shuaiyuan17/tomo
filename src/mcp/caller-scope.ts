@@ -1,11 +1,37 @@
 import { config } from "../config.js";
-import type { Agent } from "../agent.js";
 import { groupKeyFor, privateMemoryBarFor, type PrivateMemoryBar } from "../agent/private-memory-guard.js";
+import type { LiveSessionManager } from "../agent/live-session-manager.js";
+import type { ProactiveSendService } from "../agent/proactive-send.js";
+import type { SessionAccess } from "../agent/session-access.js";
+import type { SubsessionService } from "../agent/subsessions/service.js";
+import type { TurnScope } from "../agent/turn-scope.js";
+import type { CredentialBroker } from "../credentials/broker.js";
+import type { PermissionBroker } from "../permissions/broker.js";
+import type { SessionStore } from "../sessions/store.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
 import { ownerSessionKey } from "../owner.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { textResult } from "./define-tool.js";
 import type { AskOwner } from "./subsession-tools.js";
+
+/** What Tomo's own tools are built from: the daemon's collaborators, each narrowed to what the tools call (`AgentParts.toolPorts`). */
+export interface TomoToolPorts {
+  /** What a session's turn may reach. */
+  access: Pick<SessionAccess, "barredGroupAccess" | "fullAccessGroup" | "groupTaskScope" | "isPrivateMemoryBarred" | "mayAskOwner" | "taskToolsDenied">;
+  /** Who the turns in flight on a session are for. */
+  turns: Pick<TurnScope, "isOwnAudienceTurn" | "ownToolRefusal" | "scopedCallerKey" | "turnOrigin" | "turnOwnerMessages">;
+  /** The owner's own turn on their DM on the full prompt: the one that searches group chats and reads memory check findings. */
+  ownerFullPromptTurn: (key: string) => boolean;
+  /** The memory job a turn on this session writes for (`TurnScope.memoryOriginFor`, judged with the session's background work). */
+  memoryOriginFor: (key: string) => string | undefined;
+  send: Pick<ProactiveSendService, "delegateToSession" | "editSentMessage" | "listSessionCatalog" | "reactToMessage" | "renameGroupChat" | "sendToSession" | "unsendMessage">;
+  sessions: Pick<SessionStore, "getSdkSessionId" | "listAllSessions" | "recallTranscript" | "searchTranscript">;
+  /** The rollup gate's reservations (lcm_rollup). */
+  compact: Pick<LiveSessionManager, "finishCompact" | "reserveCompact">;
+  subsessions: SubsessionService | undefined;
+  permissionBroker: PermissionBroker;
+  credentialBroker: CredentialBroker | null;
+}
 
 /**
  * Who a session's tomo-internal tools act for. The key alone is not the
@@ -13,17 +39,16 @@ import type { AskOwner } from "./subsession-tools.js";
  * resolve per call through the turn audience registry; the plain fields are
  * fixed when the tool list is built.
  */
-export interface CallerScope {
-  agent: Agent;
+export interface CallerScope extends TomoToolPorts {
   /** The session the tools are built for. */
   key: string;
   /** The owner's own DM session: the only one that gets Tomo's home. */
   ownerSession: boolean;
   /** A `groupFullAccess` group's own session: it gets the owner's tools, used while `fullAccessTurn` holds. */
   fullAccessSession: boolean;
-  /** A group's own session with `subsessions` on: listed from the start, each call checked (`Agent.groupTaskScope`). */
+  /** A group's own session with `subsessions` on: listed from the start, each call checked (`SessionAccess.groupTaskScope`). */
   taskGroupSession: boolean;
-  /** The turn in flight belongs to a `groupFullAccess` group (Agent.fullAccessGroup): nothing is barred, and it counts as the owner's own below. */
+  /** The turn in flight belongs to a `groupFullAccess` group (SessionAccess.fullAccessGroup): nothing is barred, and it counts as the owner's own below. */
   fullAccessTurn: () => boolean;
   /** Per call. False for a summoned group's turn (unless `groupFullAccess`) and a mixed batch. */
   isOwnAudience: () => boolean;
@@ -37,12 +62,13 @@ export interface CallerScope {
   askOwner: AskOwner;
 }
 
-export function callerScope(agent: Agent, key: string): CallerScope {
-  const fullAccessTurn = (): boolean => agent.fullAccessGroup(key) !== undefined;
-  const isOwnAudience = (): boolean => agent.isOwnAudienceTurn(key) || fullAccessTurn();
+export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
+  const { access, turns, permissionBroker } = ports;
+  const fullAccessTurn = (): boolean => access.fullAccessGroup(key) !== undefined;
+  const isOwnAudience = (): boolean => turns.isOwnAudienceTurn(key) || fullAccessTurn();
   const fullAccessSession = resolveGroupPolicy(key, config).own.ownerEquivalent;
   const barFor = () => privateMemoryBarFor(isGroupSessionKey(key), isOwnAudience, fullAccessTurn);
-  const groupOf = (bar: PrivateMemoryBar) => groupKeyFor(bar, key, () => agent.scopedCallerKey(key));
+  const groupOf = (bar: PrivateMemoryBar) => groupKeyFor(bar, key, () => turns.scopedCallerKey(key));
   /** Undefined for the owner's own turn, or a batch spanning several chats. */
   const askingGroup = (): string | undefined => {
     const bar = barFor();
@@ -50,8 +76,8 @@ export function callerScope(agent: Agent, key: string): CallerScope {
   };
   const askOwner: AskOwner = async (request, run) => {
     const groupKey = askingGroup();
-    if (!groupKey || !agent.mayAskOwner(key, groupKey)) return undefined;
-    const result = await agent.permissionBroker.requestAction({ sessionKey: key, groupKey, ...request, run });
+    if (!groupKey || !access.mayAskOwner(key, groupKey)) return undefined;
+    const result = await permissionBroker.requestAction({ sessionKey: key, groupKey, ...request, run });
     if (result.status === "denied") return textResult(`${request.tool} was not run: ${result.reason}`, true);
     const pending = result.status === "pending" ? result : undefined;
     return textResult(JSON.stringify({
@@ -60,14 +86,14 @@ export function callerScope(agent: Agent, key: string): CallerScope {
     }));
   };
   return {
-    agent,
+    ...ports,
     key,
     ownerSession: !!config.owner && key === ownerSessionKey(config.owner),
     fullAccessSession,
     taskGroupSession: !fullAccessSession && resolveGroupPolicy(key, config).tasks,
     fullAccessTurn,
     isOwnAudience,
-    scheduleScope: () => (fullAccessTurn() ? key : agent.scopedCallerKey(key)),
+    scheduleScope: () => (fullAccessTurn() ? key : turns.scopedCallerKey(key)),
     barFor,
     groupOf,
     askOwner,

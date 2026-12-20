@@ -65,7 +65,7 @@ type ToolHandle = { name: string; handler: (args: Record<string, unknown>, extra
 
 /** The real tomo-internal tools a LiveSession on `callerSessionKey` would get. */
 function internalTools(agent: Agent, callerSessionKey: string): Map<string, ToolHandle> {
-  const server = createTomoInternalMcpServer(agent, callerSessionKey) as unknown as { tools: ToolHandle[] };
+  const server = createTomoInternalMcpServer(agent.toolPorts, callerSessionKey) as unknown as { tools: ToolHandle[] };
   return new Map(server.tools.map((t) => [t.name, t]));
 }
 
@@ -130,8 +130,8 @@ describe("send_message(delegate) carries the caller's audience", () => {
     mockSdk.responseFn = async (text: string) => {
       if (text.includes("From your other conversation")) {
         // The delegated turn, running on dm:shuai.
-        scopedDuringDelegatedTurn = agent.scopedCallerKey(OWNER);
-        barredDuringDelegatedTurn = agent.isPrivateMemoryBarred(OWNER);
+        scopedDuringDelegatedTurn = agent.toolPorts.turns.scopedCallerKey(OWNER);
+        barredDuringDelegatedTurn = agent.toolPorts.access.isPrivateMemoryBarred(OWNER);
         listedDuringDelegatedTurn = await tools.get("schedule_list")!.handler({}, {});
         return "NO_REPLY";
       }
@@ -182,8 +182,8 @@ describe("send_message(delegate) carries the caller's audience", () => {
     let barred: boolean | undefined;
     let ownerBarredOnOwnTurn: boolean | undefined;
     mockSdk.responseFn = async (text: string) => {
-      if (text.includes("From your other conversation")) barred = agent.isPrivateMemoryBarred(OWNER);
-      if (text.includes("owner says hello")) ownerBarredOnOwnTurn = agent.isPrivateMemoryBarred(OWNER);
+      if (text.includes("From your other conversation")) barred = agent.toolPorts.access.isPrivateMemoryBarred(OWNER);
+      if (text.includes("owner says hello")) ownerBarredOnOwnTurn = agent.toolPorts.access.isPrivateMemoryBarred(OWNER);
       return "NO_REPLY";
     };
 
@@ -221,7 +221,7 @@ describe("send_message(delegate) carries the caller's audience", () => {
 
     mockSdk.responseFn = async (text: string) => {
       if (text.includes("From your other conversation")) {
-        scopedDuringDelegatedTurn = agent.scopedCallerKey(GROUP);
+        scopedDuringDelegatedTurn = agent.toolPorts.turns.scopedCallerKey(GROUP);
         listedDuringDelegatedTurn = await groupTools.get("schedule_list")!.handler({}, {});
         return "on it, everyone";
       }
@@ -259,7 +259,7 @@ describe("send_message(delegate) carries the caller's audience", () => {
     // either, so a delegate cannot know whose scope to hand on.
     registry(agent).begin(OWNER, ["dm"]);
     registry(agent).begin(OWNER, [GROUP]);
-    expect(agent.scopedCallerKey(OWNER)).toBe(MIXED_AUDIENCE_KEY);
+    expect(agent.toolPorts.turns.scopedCallerKey(OWNER)).toBe(MIXED_AUDIENCE_KEY);
 
     const result = await tools.get("send_message")!.handler({
       target: "shuai", mode: "delegate", message: "clear my reminders",
@@ -364,7 +364,7 @@ describe("a group's background turn handed to the summoning session", () => {
     let listedDuringCronTurn: ToolResult | undefined;
     mockSdk.responseFn = async (text: string) => {
       if (text.includes("book club reminder")) {
-        scopedDuringCronTurn = agent.scopedCallerKey(OWNER);
+        scopedDuringCronTurn = agent.toolPorts.turns.scopedCallerKey(OWNER);
         listedDuringCronTurn = await tools.get("schedule_list")!.handler({}, {});
       }
       return "NO_REPLY";
@@ -399,7 +399,7 @@ describe("a harness-owned background turn overlapping a summoned turn", () => {
 
     let scopedDuringCronTurn: string | undefined;
     mockSdk.responseFn = async (text: string) => {
-      if (text.includes("scheduled ping")) scopedDuringCronTurn = agent.scopedCallerKey(OWNER);
+      if (text.includes("scheduled ping")) scopedDuringCronTurn = agent.toolPorts.turns.scopedCallerKey(OWNER);
       return "NO_REPLY";
     };
 
@@ -473,18 +473,18 @@ describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
     const seen: Array<string | undefined> = [];
     mockSdk.responseFn = async (text: string) => {
       if (text.includes("rollup with the pass")) {
-        seen.push(agent.memoryOriginFor(OWNER));
+        seen.push(agent.toolPorts.memoryOriginFor(OWNER));
         // An inbound turn live beside it (a steered message): no longer attributable to the job.
         const inbound = registry(agent).begin(OWNER, ["dm"]);
-        seen.push(agent.memoryOriginFor(OWNER));
+        seen.push(agent.toolPorts.memoryOriginFor(OWNER));
         registry(agent).end(OWNER, inbound);
         // Background work running in the session (a subagent writes through the same tools): the owner's turn.
         const real = agent.hasBackgroundWork.bind(agent);
         agent.hasBackgroundWork = () => true;
-        seen.push(agent.memoryOriginFor(OWNER));
+        seen.push(agent.toolPorts.memoryOriginFor(OWNER));
         agent.hasBackgroundWork = real;
       }
-      if (text.includes("plain job")) seen.push(agent.memoryOriginFor(OWNER));
+      if (text.includes("plain job")) seen.push(agent.toolPorts.memoryOriginFor(OWNER));
       return "NO_REPLY";
     };
     await agent.handleCronMessage("rollup with the pass", OWNER, { suppressDelivery: true, memoryOrigin: "pass:2026-12-13" });
@@ -492,7 +492,7 @@ describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
     await drainQueue(agent);
 
     expect(seen).toEqual(["pass:2026-12-13", undefined, undefined, undefined]);
-    expect(agent.memoryOriginFor(OWNER)).toBeUndefined();
+    expect(agent.toolPorts.memoryOriginFor(OWNER)).toBeUndefined();
     await agent.stop();
   });
 });

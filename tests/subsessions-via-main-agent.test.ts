@@ -53,7 +53,7 @@ function interceptRetryTimers(agent: Agent): Array<{ fn: () => void; ms: number;
 describe("via-main through the Agent", () => {
   it("task_ask: the main session gets the question in a silent turn, nothing reaches the owner's chat, and task_message with the answer resumes the task", async () => {
     const { agent, channel } = await boot();
-    let attached: ReturnType<Agent["turnOwnerMessages"]> = [];
+    let attached: ReturnType<Agent["toolPorts"]["turns"]["turnOwnerMessages"]> = [];
     let passed = false;
     mockSdk.responseFn = async (text) => {
       if (text.includes('type="subsession-start"')) {
@@ -64,7 +64,7 @@ describe("via-main through the Agent", () => {
       // task_message and attach_owner_message, as the tool does.
       if (!passed && text.includes("A, go") && !text.includes("subsession-relay")) {
         passed = true;
-        attached = agent.turnOwnerMessages("dm:alex");
+        attached = agent.toolPorts.turns.turnOwnerMessages("dm:alex");
         agent.subsessions!.relay("s1", "They picked A.", attached);
         return "Passing that on.";
       }
@@ -82,7 +82,7 @@ describe("via-main through the Agent", () => {
     // The harness copied the owner's message from that turn; the model did not retell it.
     expect(attached).toEqual([expect.objectContaining({ text: "A, go", channel: "telegram" })]);
     // Once that turn is over there is nothing of the owner's to attach.
-    expect(agent.turnOwnerMessages("dm:alex")).toEqual([]);
+    expect(agent.toolPorts.turns.turnOwnerMessages("dm:alex")).toEqual([]);
     expect(agent.subsessions!.get("s1")!.askViaMain).toBeUndefined();
     await agent.stop();
   });

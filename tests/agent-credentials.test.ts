@@ -68,7 +68,7 @@ function setup(enabled = true) {
   agent.addChannel(tg);
   const registry = agent["turnScope"].turnAudiences;
   const tools = (sessionKey: string) =>
-    (createTomoInternalMcpServer(agent, sessionKey) as unknown as { tools: ToolHandle[] }).tools;
+    (createTomoInternalMcpServer(agent.toolPorts, sessionKey) as unknown as { tools: ToolHandle[] }).tools;
   const call = (sessionKey: string, name: string, args: Record<string, unknown>) =>
     tools(sessionKey).find((t) => t.name === name)!.handler(args);
   /** As if the owner's turn on `channelName` were in flight (runUserTurn registers it so). */

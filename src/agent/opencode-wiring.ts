@@ -99,7 +99,7 @@ export function opencodeErrorFor(key: string, err: unknown, task: { turnComplete
 }
 
 export interface OpencodeRequestParts {
-  /** Tomo's own tools for the key (`buildTomoInternalTools(agent, key)`). */
+  /** Tomo's own tools for the key (`buildTomoInternalTools`). */
   tools: readonly RuntimeTool[];
   /**
    * `memory/private/` is closed to the turn in flight

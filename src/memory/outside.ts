@@ -1,44 +1,16 @@
-// Edits made outside the memory tools: a file under memory/ changed by hand
-// or by a script, which the ledger never sees. Once a night, before the check
-// builds its input (memory/verify.ts), every memory file's version on disk is
-// compared with the version the last scan saw, carried forward through the
-// ledger's writes since (a write, an append, a move, a delete made by the
-// memory tools explains its change). A file whose version is not accounted
-// for gets one ledger row with origin `outside`: created, changed or deleted,
-// its versions before and after, and no text (the content before an outside
-// edit is kept nowhere). Such a row is `not-checked`: the nightly check does
-// not judge it; status counts it.
+// Edits made outside the memory tools, which the ledger never sees. Once a
+// night, before the check, every memory file's version is compared with the
+// last scan's, carried forward through the ledger's writes since; an
+// unexplained change gets one `outside` row (versions, no text, not-checked,
+// stamped when found). A tool write whose before-version is not the known
+// one shows an edit too.
 //
-// Not a file watcher: one scan a night, its own walk of the folder (no
-// links followed, no people registry, no attachments, no hidden names),
-// cores and journal/ included; the daemon's walk yields to the event loop
-// (scanMemoryFilesAsync) so chat handling is not held up. Unreadable is not
-// deleted: a folder that cannot be listed or looked at, or a walk that ran
-// out of time, makes the scan incomplete, and an incomplete scan records
-// nothing; a file that cannot be read safely (a link, a hard link, one moved
-// while read, an I/O error) and everything under a linked folder keeps its
-// last known version. So does a file larger than OUTSIDE_SCAN_MAX_FILE_BYTES:
-// it is not read at all (one synchronous read and hash of a huge file would
-// hold the event loop however the walk yields), so its edits go unreported
-// until it is back under the cap, and one that was never seen under it is
-// taken without a record once it is.
-//
-// The ledger itself shows edits too: a tool write whose before-version is not
-// the version the file was known to have means something else changed it in
-// between, even when the tool's write has hidden it from the disk since.
-//
-// Paths the scan does not cover (attachments, the people registry, hidden
-// names, deeper than a memory path can be) are left out of the comparison,
-// ledger rows included. An `outside` row carries the time the scan found the
-// edit, not the time of the edit (which is not known).
-//
-// With no baseline yet (memory_outside_scan without a complete scan) the scan
-// only records what it sees, so an existing install's files are never
-// reported as outside edits all at once.
-//
-// Known limit: a file present but unreadable (version unknown), deleted by
-// hand and then made again by a memory tool before the next scan, is not
-// reported: nothing is known to compare the tool's before-state with.
+// Unreadable is not deleted: an incomplete scan records nothing, and a file
+// that cannot be read safely, sits under a linked folder, or is over
+// OUTSIDE_SCAN_MAX_FILE_BYTES keeps its last known version. With no baseline
+// yet the scan only records, so an install's files are never all reported at
+// once. Known limit: a file unreadable, deleted by hand, then remade by a
+// tool before the next scan is not reported.
 //
 // Private: paths and versions only, in tomo.db; the log gets counts.
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
@@ -56,13 +28,7 @@ const OUTSIDE_SCAN_WALL_MS = 2 * 60 * 1000;
 /** The daemon's walk hands the event loop back at least this often. */
 const OUTSIDE_SCAN_YIELD_MS = 10;
 
-/**
- * A file larger than this is not read by the scan: it keeps its last known
- * version, like a file that cannot be read safely (never recorded as changed
- * or deleted for it). 16 times what the memory tools let a file grow to
- * (MEMORY_FILE_HARD_KB), so only something dropped in by hand meets it; one
- * read and hash of this much stays within about one yield interval.
- */
+/** 16 times what the tools let a file grow to, so only a hand-dropped file meets it; one read and hash stays within a yield interval. */
 export const OUTSIDE_SCAN_MAX_FILE_BYTES = 1024 * 1024;
 
 /** One memory file as the scan saw it. `version` undefined: it exists but could not be read safely. */
@@ -84,20 +50,14 @@ export interface MemoryScan {
   startedAt: number;
 }
 
-/**
- * Is this path one the scan covers? `.md`, no hidden part, not the people
- * registry or attachments, no deeper than a memory path may be.
- */
+/** `.md`, nothing hidden, not the people registry or attachments, no deeper than a memory path may be. */
 function scanCovers(path: string): boolean {
   const parts = path.split("/");
   return /\.md$/i.test(path) && parts.length <= MEMORY_PATH_MAX_DEPTH && !parts.some((p) => !p || p.startsWith("."))
     && !isPeopleMemoryPath(path) && !isIncomingMemoryPath(path);
 }
 
-/**
- * The walk, as steps: it yields between files (the async driver gives the
- * event loop a turn there, the sync one goes straight on).
- */
+/** Yields between files: the async driver gives the event loop a turn there. */
 function* walkSteps(root: string, overBudget: () => boolean, out: MemoryScan): Generator<void, void, void> {
   const walk = function* (relDir: string, depth: number): Generator<void, void, void> {
     let names: string[];
@@ -174,12 +134,8 @@ export function scanMemoryFiles(memoryDir: string, now: number, budgetMs = OUTSI
 }
 
 /**
- * The daemon's walk: the same, handing the event loop back (setImmediate)
- * whenever it has run `yieldMs` since the last pause. The budget counts the
- * walk's own time only, not the time others had the event loop (a busy
- * daemon does not make the scan partial); a wall-clock ceiling
- * (OUTSIDE_SCAN_WALL_MS) still ends it, and so does `signal` (a shutdown):
- * either leaves the scan incomplete. Rejects when the folder cannot be resolved.
+ * Yields every `yieldMs` of its own time (a busy daemon does not make the
+ * scan partial); OUTSIDE_SCAN_WALL_MS or `signal` ends it incomplete.
  */
 export async function scanMemoryFilesAsync(memoryDir: string, now: number, opts: { budgetMs?: number; wallMs?: number; yieldMs?: number; clock?: () => number; signal?: AbortSignal } = {}): Promise<MemoryScan> {
   const clock = opts.clock ?? Date.now;
@@ -260,11 +216,7 @@ export function readOutsideScanState(db: TomoDb): OutsideScanState | undefined {
 
 type LedgerRow = { id: number; at: number; origin: string; tool: string; path: string; to_path: string | null; before_version: string | null; after_version: string | null };
 
-/**
- * What the scan shows, against the last snapshot carried forward through the
- * ledger's writes since. Reads only. Undefined when the scan was incomplete
- * (nothing is decided on a partial view).
- */
+/** Reads only. Undefined for an incomplete scan: nothing is decided on a partial view. */
 export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | undefined {
   if (!scan.complete) return undefined;
   const state = readOutsideScanState(db)?.complete;
@@ -311,10 +263,8 @@ export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | un
       const known = expected.get(key);
       // Before the baseline, only what a tool wrote during this scan matters (below).
       if (!state && !late) continue;
-      // The snapshot of a complete scan holds every covered file: a key it
-      // lacks (and no write since) was absent. A move's destination is
-      // checked too: the move never overwrites, so a file known there was
-      // removed by something else first.
+      // A complete scan's snapshot holds every covered file. A move never
+      // overwrites, so a file known at its destination was removed first.
       if (state && tool && !underOpaque(key)) between(side.path, known?.version ?? null, side.before);
       expected.set(key, { path: side.path, version: side.after });
       if (late) inFlight.add(key);
@@ -377,14 +327,7 @@ export interface OutsideResult {
   superseded?: true;
 }
 
-/**
- * Plan and record, in one write transaction: one `outside` row per edit (no
- * text, `not-checked`, at `now`: when it was found), then the new snapshot and
- * the ledger id it accounts for (the rows just recorded included). An
- * incomplete scan only notes the attempt. `basis` (outsideScanBasis, read
- * before the walk): when another scan has committed since, nothing is
- * recorded (superseded). Throws on a database error.
- */
+/** One write transaction. `basis` read before the walk: another scan committed since, nothing is recorded. */
 export function recordOutsideEdits(db: TomoDb, scan: MemoryScan, now: number, basis?: number): OutsideResult {
   return db.transaction(() => {
     // Two scans that overlap (the daemon's and a manual run's): only the one

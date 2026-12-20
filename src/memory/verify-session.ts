@@ -11,15 +11,11 @@ import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
 import { errorMessage } from "../error-text.js";
 
 /**
- * One session of the nightly memory check (memory/verify.ts), the way
- * `lcm/force-summarizer.ts` makes its call: a fresh CLI child through the
- * same SDK path and auth env the live sessions use, with nothing of any
- * session's context. Its system prompt is the check's own; its tools are
- * exactly the ones handed in (an in-process MCP server: no built-in tools,
- * no other MCP server, no settings files, no CLAUDE.md, no plugins, no
- * skills, no subagents); its cwd is outside the workspace; nothing is
- * persisted; it sends nothing. Its one output is what its `report_checks`
- * tool collects in memory.
+ * A fresh CLI child as in `lcm/force-summarizer.ts`, with the check's own
+ * system prompt and exactly the tools handed in: no built-ins, other MCP,
+ * settings, CLAUDE.md, plugins, skills or subagents; cwd outside the
+ * workspace; nothing persisted or sent. Its one output is what `report_checks`
+ * collects.
  */
 export type VerifySession = (input: { systemPrompt: string; prompt: string; tools: readonly RuntimeTool[]; signal: AbortSignal }) => Promise<void>;
 
@@ -30,20 +26,10 @@ export const VERIFY_SESSION_TIMEOUT_MS = 20 * 60 * 1000;
 /** Each search is a turn; enough for about 50 changes with a few searches each. */
 const VERIFY_SESSION_MAX_TURNS = 150;
 
-/**
- * How a check session ended without completing. `unavailable` (Claude
- * cannot be used: not signed in, the CLI missing), `provider` (a rate or
- * usage limit, an overload, the network) and `stopped` (the run was
- * aborted: shutdown, Ctrl-C) would end every later session the same way, so
- * the night stops; the others are this session's own and the next chunk
- * still runs.
- */
+/** `unavailable`, `provider` and `stopped` would end every later session too, so the night stops; the rest are this session's own. */
 export type VerifySessionFailure = "unavailable" | "provider" | "stopped" | "timeout" | "max-turns" | "ended-early" | "error";
 
-/**
- * The reason recorded for each (memory_runs.reason, the log, status): fixed
- * text written here, never the SDK's or the model's words.
- */
+/** Fixed text, never the SDK's or the model's words. */
 export const VERIFY_SESSION_REASONS: Readonly<Record<VerifySessionFailure, string>> = {
   unavailable: "Claude is not available (not signed in, or the Claude CLI could not start)",
   provider: "Claude could not take the work (a rate or usage limit, an overload, or the network)",
@@ -103,15 +89,11 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
     const onAbort = () => abortController.abort();
     if (signal.aborted) abortController.abort();
     else signal.addEventListener("abort", onAbort, { once: true });
-    // With `tools: []` and strictMcpConfig these are the only tools there
-    // are; `dontAsk` denies anything not pre-approved here, never prompting.
-    // (No canUseTool: the SDK warns that allowedTools shadow it for these
-    // names, and `dontAsk` already refuses every other one.)
+    // These are the only tools; `dontAsk` refuses everything else, never
+    // prompting (no canUseTool: allowedTools would shadow it).
     const allowed = verifyAllowedToolNames(tools);
-    // In-process (SDK) MCP tools are served over the control channel on the
-    // CLI's stdin, so the prompt goes in streaming input mode: one user
-    // message, and the stream held open until the result arrives (as the live
-    // sessions keep theirs open), so stdin is not closed under a tool call.
+    // SDK MCP tools are served over stdin, so the input stream stays open
+    // until the result, or it closes under a tool call.
     let finished!: () => void;
     const done = new Promise<void>((resolve) => { finished = resolve; });
     abortController.signal.addEventListener("abort", () => finished(), { once: true });

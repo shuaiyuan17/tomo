@@ -1,16 +1,7 @@
-// `tomo memory status`: the memory jobs' last MEMORY_STATUS_DAYS days from
-// `memory_runs` and `memory_writes`, what the nightly check made of each
-// day's writes (`memory_checks`), whether the loop is in shadow or acts, its
-// findings by status, backlog and the writes it gave up on, edits made
-// outside the memory tools, the rotating re-check and the owner's corrections
-// by what the check had made of the corrected lines; how many writes the
-// ledger is missing, both cores' sizes against their budget, and how many
-// listed topic files have no description. Read-only: the database is opened
-// read-only (works while the daemon runs), memory files are read the way the
-// memory tools read them. Counts and sizes only: no memory text is printed.
-//
-// Unreadable is not empty: a part that cannot be read says so instead of
-// showing zero.
+// `tomo memory status`: the memory jobs, the nightly check and the loop over
+// the last MEMORY_STATUS_DAYS days, and the cores' sizes. Read-only (works
+// while the daemon runs); counts and sizes only, no memory text. A part that
+// cannot be read says so instead of showing zero.
 import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { openTomoDb, type TomoDb } from "../db/index.js";

@@ -1,41 +1,17 @@
-// Closing the memory loop: the nightly check's findings put in front of the
-// one session that can fix them, the owner's DM. Only with `memory.verify.act`
-// on; with it off (shadow, the default) nothing here is called and every
-// prompt, nudge, note and tool list stays as it is without the loop
-// (tests/memory-close-shadow.test.ts).
+// Closing the memory loop: the nightly check's findings before the owner's DM,
+// only with `memory.verify.act` on (off, nothing here is called:
+// tests/memory-close-shadow.test.ts). How findings reach the session is in
+// src/lcm/AGENTS.md (Nudges). With `act` turned off, a waiting urgent note is
+// dropped and its findings lose notified_at in the same write, so turning it
+// back on notes them again. Accepted limit: a showing counts when the tool
+// returns, even if a later hook replaces the result.
 //
-// - The daily memory pass carries one fixed sentence with the number of open
-//   findings (dailyFindingsSentence). The findings themselves come only from
-//   `memory_check_list` (mcp/memory-check-tools.ts, memoryCheckListAnswer),
-//   and each is closed with `memory_check_resolve`. A finding the list
-//   rendered on MEMORY_CHECK_PARK_AFTER days and still open is parked; parked
-//   findings stay resolvable, and status and the weekly health line count
-//   them. Accepted limit: a showing counts when the tool returns its answer,
-//   so a later hook that replaces the result before the model reads it (the
-//   credential redactor being unavailable) still counts it.
-// - With `act` turned off, a waiting urgent note is dropped on the owner's
-//   next turn and the open urgent findings lose notified_at in the same write
-//   (Agent drain, clearUrgentMemoryChecksNotified), so turning it back on
-//   notes them again.
-// - Urgent findings (placement fails) are not left for the next pass: see
-//   notifyUrgentFindings.
-// - A re-check finding (kind `recheck`: a file's existing content, no change
-//   behind it) is listed and closed like the others, with one more fixed line
-//   (RECHECK_FINDING_NOTE).
-// - The weekly upkeep gets one health line of counts (weeklyHealthLine) and,
-//   with the check on, not its `said` list: the nightly evidence lens covers it.
-//
-// Private: finding text (lines, reason, evidence, paths) quotes private
-// memory and the owner's conversation. It appears only in memory_check_list's
-// result, a tool the harness gives the owner's DM and answers only on the
-// owner's own turn on the full prompt. Nudges, notes, the weekly line and the
-// log carry counts and fixed text only (processCronMessage logs every nudge
-// verbatim, and notes persist in pending_notes). The two tools' own calls are
-// withheld wherever tool calls are observed (agent/tool-summary.ts
-// isMemoryCheckTool: the daemon log, the watch bus and activity log, the web
-// UI's views). Accepted limit: in the owner's own web chat an unpaired
-// resolve result (its call outside the page read) can show its "Finding #N …"
-// line: an id and an outcome, not private text, in the owner's own view.
+// Private: finding text appears only in memory_check_list's result on the
+// owner's own full-prompt turn. Nudges, notes, the weekly line and the log
+// carry counts and fixed text only; the two tools' calls are withheld
+// wherever tool calls are observed (agent/tool-summary.ts isMemoryCheckTool).
+// Accepted limit: the owner's web chat may show an unpaired resolve result's
+// "Finding #N" line (an id and an outcome).
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.js";
@@ -65,11 +41,7 @@ const MEMORY_CHECK_LIST_MAX = 10;
 /** A finding's quoted lines, reason and evidence are each cut to this many characters in the list. */
 const LINES_SHOWN_MAX = 1500;
 const TEXT_SHOWN_MAX = 2000;
-/**
- * memory_check_list's answer stays under this many characters, well under
- * the SDK's limit on a tool's output (about 25,000 tokens): findings are
- * rendered until the next would pass it, and only those count as shown.
- */
+/** Well under the SDK's tool-output limit; only the findings rendered count as shown. */
 export const MEMORY_CHECK_LIST_BUDGET_CHARS = 20_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -80,19 +52,13 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/**
- * The daily pass's findings sentence, or "" when none are open. Fixed text
- * and a count: no id, path or finding text (the nudge is logged).
- */
+/** Fixed text and a count only (the nudge is logged). */
 export function dailyFindingsSentence(open: number): string {
   if (open <= 0) return "";
   return `Also in this pass: the nightly memory check has ${plural(open, "open finding")}: call ${MEMORY_CHECK_LIST_TOOL} and settle each before the rollup.`;
 }
 
-/**
- * The urgent note's body: fixed text and a count, no finding text (notes
- * persist in pending_notes and are dumpable).
- */
+/** Fixed text and a count only (notes persist and are dumpable). */
 export function urgentNoteText(count: number): string {
   return `The memory check found ${plural(count, "finding")} that should not wait: call ${MEMORY_CHECK_LIST_TOOL} now and settle ${count === 1 ? "it" : "them"}.`;
 }
@@ -115,13 +81,9 @@ function keptCopies(db: TomoDb, row: MemoryCheckRow, historyDir: string): string
 }
 
 /**
- * memory_check_list's answer. Reads the candidates (placement fails first,
- * then oldest; parks stale ones), renders as many as fit
- * MEMORY_CHECK_LIST_BUDGET_CHARS, and only then counts the rendered ones as
- * shown today (countMemoryCheckShowings). Counting is the last step: nothing
- * after it can fail, and a failure before it leaves nothing counted. A failed
- * count is logged and the answer still returned (a showing not counted only
- * delays parking). Throws on a database error before the count.
+ * Counting what was rendered is the last step: nothing after it can fail. A
+ * failed count is logged and the answer still returned. Throws on a database
+ * error before the count.
  */
 export function memoryCheckListAnswer(db: TomoDb, historyDir: string, now: number, limit = MEMORY_CHECK_LIST_MAX, budget = MEMORY_CHECK_LIST_BUDGET_CHARS): { text: string; shown: number[] } {
   const today = localDateTag(new Date(now));
@@ -180,11 +142,7 @@ function oneLine(s: string): string {
   return JSON.stringify(s).slice(1, -1);
 }
 
-/**
- * The line a re-check finding (kind `recheck`) carries in the list: it is
- * about the file's existing content, so it says what settling it means for
- * wording gone stale.
- */
+/** About the file's existing content, so it says what settling stale wording means. */
 export const RECHECK_FINDING_NOTE = "From the re-check of the file's existing content (not a recent change): wording that says upcoming or current about something now past or changed is updated to what is known, or retired with its date. The date passing does not show it happened: do not write an outcome without a source.";
 
 /** One finding as memory_check_list shows it: harness lines, quoted text fenced. */
@@ -221,11 +179,7 @@ function listHeader(open: number, shown: number, today: string): string[] {
   ];
 }
 
-/**
- * Render findings in order until the next would take the answer past
- * `budget` characters (at least one is always rendered: each is capped well
- * under it). Returns the text and the findings actually in it.
- */
+/** At least one is always rendered (each is capped well under the budget). */
 function renderFindingsWithin(findings: readonly ListedFinding[], open: number, today: string, budget = MEMORY_CHECK_LIST_BUDGET_CHARS): { text: string; rendered: ListedFinding[] } {
   if (findings.length === 0 || open === 0) return { text: "The nightly memory check has no open findings.", rendered: [] };
   const blocks = findings.map(renderFinding);
@@ -328,31 +282,18 @@ export function configuredMemoryLoop(now: () => number = Date.now): MemoryLoop {
 export interface UrgentNoteDeps {
   acts(): boolean;
   db(): TomoDb;
-  /**
-   * Is a memory-check note queued for the owner, persisted, and not yet
-   * taken by a turn? (One in flight does not cover findings recorded after
-   * its turn took it; one held only in memory after a failed write may never
-   * arrive.)
-   */
+  /** Persisted and not yet taken: one in flight does not cover later findings; one only in memory may never arrive. */
   queuedDurably(): boolean;
-  /**
-   * Queue the note and run `also` in the same database write: both commit
-   * or neither does (PendingNotesQueue.queueNoteWith). False when nothing
-   * was committed.
-   */
+  /** One write: both commit or neither. False when nothing committed. */
   queueWith(body: string, also: () => void): boolean;
   now?: () => number;
 }
 
 /**
- * On the check scheduler's tick, with the loop closed: open urgent findings
- * no note covers yet (notified_at NULL) are covered by the note already
- * queued and persisted (marked now), or get one fixed-text note, written
- * together with their marks and held for the owner's own turn on the full
- * prompt. Nothing is marked unless a note for them is on disk and not yet
- * taken, so whatever a stop or a failed write interrupted is picked up by the
- * next tick, and at most one such note is ever pending. Never throws; returns
- * whether a note was queued. In shadow, nothing is read or queued.
+ * Open urgent findings no note covers are covered by the queued note or get
+ * a new one, written with their marks. Nothing is marked unless its note is on
+ * disk and untaken, so an interrupted tick is redone and at most one note is
+ * pending. Never throws. In shadow, reads and queues nothing.
  */
 export function notifyUrgentFindings(deps: UrgentNoteDeps): boolean {
   if (!deps.acts()) return false;

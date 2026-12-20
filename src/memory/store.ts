@@ -44,10 +44,7 @@ export class MemoryToolError extends Error {
   constructor(message: string, readonly code?: "outside_group") { super(message); }
 }
 
-/**
- * What the turn in flight may do. Resolved per call by the caller (see
- * mcp/internal-server.ts): a dm: session's audience changes turn to turn.
- */
+/** Resolved per call by the caller: a dm: session's audience changes turn to turn. */
 export interface MemoryAccess {
   /** memory/private/ is closed: a group session, a summoned or mixed turn, a group-scoped task. */
   privateBarred: boolean;
@@ -56,43 +53,20 @@ export interface MemoryAccess {
   /** MEMORY.md and private/MEMORY.md: the owner's own turns only. */
   canWriteCore: boolean;
   /**
-   * With `privateBarred`: the one group folder the turn belongs to
-   * (`groups/<dir>`, see groupMemoryDir). A barred turn writes only inside it
-   * and, among groups/, reads only it. Undefined on a barred turn no single
-   * group can be held to (a batch spanning several chats): no group's folder
-   * is its own, and it writes nowhere. Ignored when not barred.
+   * With `privateBarred`: the turn's one group folder; it writes only there
+   * and, among groups/, reads only it. Undefined when no single group holds
+   * (a batch over several chats): it writes nowhere.
    */
   groupDir?: string;
-  /**
-   * With `privateBarred` and `groupDir`: the owner allowed this one write
-   * outside the group's folder (a permission request). Still never
-   * private/, another group's folder, or MEMORY.md (`canWriteCore`).
-   */
+  /** One owner-allowed write outside the group's folder; still never private/, another group's folder or MEMORY.md. */
   outsideGroupAllowed?: boolean;
-  /**
-   * memory_write may read its content from a file (`content_file`). Only the
-   * owner's own turns and the owner's sub-sessions: never a turn a group is
-   * part of (refused whatever this says when `privateBarred`), or a group's
-   * members could copy files off the machine into shared memory.
-   */
+  /** `content_file`: owner turns and their sub-sessions only, never with `privateBarred`, or a group could copy files into shared memory. */
   contentFiles?: boolean;
-  /**
-   * A sub-session's id (`s12`): it writes only with memory_write and
-   * memory_append, only under {@link SUBSESSION_WRITE_FOLDER}/, and what it
-   * writes is marked with its id. No str_replace, move or delete.
-   */
+  /** A sub-session writes only with memory_write and memory_append, under {@link SUBSESSION_WRITE_FOLDER}/, marked with its id. */
   subsession?: string;
-  /**
-   * With `privateBarred`: the shared memory the turn's group sees (its
-   * `memory` policy). A path outside it is refused like private memory, and
-   * memory_list and memory_search leave it out. Absent: all of it.
-   */
+  /** With `privateBarred`: the group's `memory` policy; outside it is refused like private memory and left out of list and search. */
   view?: MemoryViewLike;
-  /**
-   * Who is writing, for the write ledger (`turn`, `pass:<day>`,
-   * `upkeep:<week>`, `group:<key>`, `task:<id>`; see memory/origin.ts).
-   * Resolved per call with the rest of the access. Absent: `unknown`.
-   */
+  /** Who writes, for the ledger (memory/origin.ts). Absent: `unknown`. */
   origin?: string;
 }
 
@@ -166,11 +140,7 @@ function addsLines(before: string, after: string): boolean {
 /** A core's fact line with its source: `- YYYY-MM-DD [said|inferred|from:<source>] …`. */
 const PROVENANCE_LINE_RE = /^[-*]\s+\d{4}-\d{2}-\d{2}\s+\[(?:said|inferred|from:[^\]\s][^\]]*)\]\s+\S/;
 
-/**
- * A core's index line: a link to a file with what it holds, `- [Title](path.md) — what's in it`
- * (or `- [Title](path.md)` alone). It points at facts; it isn't one, so no source is asked of it.
- * Only a link at the very start, to a Markdown file by a relative path (no URL), then nothing or a separator.
- */
+/** `- [Title](path.md) — what's in it`: points at facts, is not one, so no source is asked. Relative Markdown links only. */
 const INDEX_LINE_RE = /^[-*]\s+\[[^\]\n]+\]\(\s*(?!\/\/)[^()\s:]+\.md(?:#[^()\s]*)?\s*\)\s*(?:$|[—–:-]\s*\S)/i;
 
 /** The reminder after a write that added fact lines to a core without the source prefix. Reminds, never refuses. */
@@ -193,12 +163,7 @@ function subsessionMark(id: string, date: string): string {
 const READ_ONLY_REFUSAL =
   "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.";
 
-/**
- * A core line seen through HTML comments (`<!-- … -->`, anywhere on the line,
- * possibly over several lines): the text outside them, and whether a comment
- * is still open after it. A note to the reader is not a fact; text before an
- * opening `<!--` or after a closing `-->` still is.
- */
+/** Text outside HTML comments, which may span lines; a note to the reader is not a fact. */
 function outsideComment(t: string, open: boolean): { rest: string; open: boolean } {
   // Markers inside inline code (`` `<!--` ``) are text, not comments: found on a copy with code spans blanked.
   const scan = t.replace(/(`+)[^`]*?\1/g, (m) => " ".repeat(m.length));
@@ -250,21 +215,12 @@ interface Current {
 
 /**
  * Memory files, read and written only through here by the memory tools.
- *
- * Every operation is one synchronous stretch, with no `await` between the
- * read, the version check, keeping the old version and the write, so two
- * calls in this process cannot interleave. Writers outside the process (the
- * owner's editor) change the version and are caught by `if_version`, and
- * again right before the rename or unlink. There is no file lock (by design):
- * an outside write that lands in the instant between that last check and the
- * rename can still be lost, as can a folder swapped for a link in that
- * instant redirect the write. Closing that needs `openat`-style calls Node
- * does not have.
- *
- * Every write that landed (write, str_replace, append, move, delete) is then
- * recorded in the write ledger (`opts.ledger`, memory/ledger.ts) with the
- * access's `origin`. Recording comes after the write and never undoes or
- * fails it.
+ * Every operation is one synchronous stretch (read, version check, keep,
+ * write), so calls in this process cannot interleave; outside writers are
+ * caught by `if_version` and again right before the rename. No file lock: an
+ * outside write, or a folder swapped for a link, in that last instant can
+ * still win (closing it needs `openat`, which Node lacks). Every write that
+ * landed is then recorded in the ledger, which never undoes or fails it.
  */
 export class MemoryStore {
   private readonly now: () => number;
@@ -278,11 +234,7 @@ export class MemoryStore {
     return realpathSync(this.opts.memoryDir);
   }
 
-  /**
-   * Check a model-supplied path: relative to memory/, `.md`, no `..`, no
-   * symlink anywhere along it, not the people registry, and allowed for this
-   * turn. Throws {@link MemoryToolError} with the reason.
-   */
+  /** Relative to memory/, `.md`, no `..`, no symlink along it, not the people registry, allowed for this turn. */
   private resolve(path: unknown, access: MemoryAccess, mode: "read" | "write"): Resolved {
     if (typeof path !== "string" || !path.trim()) throw new MemoryToolError("A path is required, relative to memory/, e.g. \"travel.md\".");
     let rel = path.trim().replace(/^(\.\/)+/, "");
@@ -336,12 +288,7 @@ export class MemoryStore {
     return { rel, abs };
   }
 
-  /**
-   * The file's bytes, or null when it doesn't exist. Refuses a link, a
-   * non-file, a hard-linked file, and one whose real location is outside
-   * memory/ (or under private/ on a barred turn) — checked after opening, so
-   * swapping a path for a link while a call runs reads nothing it shouldn't.
-   */
+  /** Null when absent. Real location checked after opening, so a path swapped for a link mid-call reads nothing it shouldn't. */
   private current(r: Resolved, access: MemoryAccess): Current | null {
     const read = readMemoryFile(r.abs, this.root(), access.privateBarred, access.groupDir);
     if (read === null) return null;
@@ -356,12 +303,7 @@ export class MemoryStore {
     return { bytes: read.bytes, text, version: memoryVersion(read.bytes), lossless: Buffer.from(text, "utf8").equals(read.bytes) };
   }
 
-  /**
-   * Throws unless the file is still what this call read (`cur`, or absent
-   * when null). Run at the last moment before the write lands, so an outside
-   * writer (the owner's editor) that changed the file during the call is
-   * caught rather than overwritten.
-   */
+  /** At the last moment before the write, so an outside edit during the call is caught, not overwritten. */
   private unchanged(r: Resolved, cur: Current | null): void {
     let now: Buffer | null;
     try { now = readFileSync(r.abs); } catch (err) {
@@ -379,10 +321,7 @@ export class MemoryStore {
     return new MemoryToolError(`${rel} changed since you read it (now version ${cur.version}). Read it again with memory_read and retry.`);
   }
 
-  /**
-   * Keep the current content before a write that loses some; a failure
-   * refuses the write. Returns where the copy is, relative to the history dir.
-   */
+  /** A failure refuses the write. Returns the copy's path, relative to the history dir. */
   private keep(r: Resolved, cur: Current): string {
     try {
       const path = keepOldVersion(this.opts.historyDir, r.rel, cur.bytes, cur.version, this.now());
@@ -393,11 +332,7 @@ export class MemoryStore {
     }
   }
 
-  /**
-   * The size rules. A write that does not make the file bigger on a dimension
-   * is never refused for it, so an over-limit file can always be shortened.
-   * Returns the soft-budget reminder for a core, if any.
-   */
+  /** A write that does not grow a dimension is never refused for it, so an over-limit file can always shrink. */
   private checkSize(rel: string, before: string | null, after: string): string | undefined {
     if (isCoreMemoryPath(rel)) {
       const a = coreSize(after);
@@ -434,12 +369,7 @@ export class MemoryStore {
     return memoryVersion(Buffer.from(text, "utf8"));
   }
 
-  /**
-   * The folder a write lands in, by its real path: inside memory/, and not
-   * under private/ on a barred turn. Checked again right before the write
-   * lands, so a folder swapped for a link after resolve() does not carry a
-   * group's write into private/ or out of memory/.
-   */
+  /** By real path, checked again right before the write, so a folder swapped for a link cannot carry a group's write into private/. */
   private placeOk(r: Resolved, access: MemoryAccess): void {
     const root = this.root();
     // The nearest folder that exists, so this can run before mkdir creates the rest.
@@ -470,11 +400,7 @@ export class MemoryStore {
     }
   }
 
-  /**
-   * Put a write that landed in the ledger. Never throws: a write the owner
-   * asked for is not failed by its bookkeeping (the ledger counts what it
-   * could not record; this catch is the last guard).
-   */
+  /** Never throws: bookkeeping does not fail the owner's write. */
   private ledgered(access: MemoryAccess, w: Omit<MemoryWriteRecord, "at" | "origin">): void {
     const ledger = this.opts.ledger;
     if (!ledger) return;
@@ -490,18 +416,11 @@ export class MemoryStore {
     return `Saved ${rel} (version ${version}).${said}`;
   }
 
-  /**
-   * The provenance reminder: a write to a core that added lines without the
-   * `- YYYY-MM-DD [source]` prefix. Not asked of headings, index lines
-   * (`- [Title](path.md) — …`) or HTML comments: none of them is a fact. Topic files are not
-   * held to it: SOPs and tables don't fit one line per fact.
-   */
+  /** Cores only (topic files hold SOPs and tables); headings, index lines and HTML comments are not facts. */
   private provenanceNote(rel: string, before: string | null, after: string): string | undefined {
     if (!isCoreMemoryPath(rel)) return undefined;
-    // Each added occurrence by where it is: a subject under `## Don't keep` is
-    // a few neutral words, not a fact, so no source is asked of it; the same
-    // words under another heading are a fact. Compared as the check reads
-    // them, so a fact uncovered by removing the comment around it is added.
+    // By heading: a subject under `## Don't keep` is not a fact. Compared as the
+    // check reads them, so a fact uncovered by removing a comment is added.
     const had = new Map<string, number>();
     for (const t of factView(before ?? "")) if (t) had.set(t, (had.get(t) ?? 0) + 1);
     let inDontKeep = false;
@@ -518,12 +437,7 @@ export class MemoryStore {
     return missing > 0 ? provenanceReminder(rel, missing) : undefined;
   }
 
-  /**
-   * The share reminder, on the two writes that decide where something lives:
-   * a new file outside private/, and new lines in MEMORY.md. Only on an
-   * owner's turn: a group's turn writes in its own folder, where that is
-   * the point. Not on every write, or it would be read past.
-   */
+  /** Only on the two writes that decide where something lives, on an owner turn: more often and it is read past. */
   private shareNote(access: MemoryAccess, rel: string, before: string | null, after: string): string | undefined {
     if (access.privateBarred || isPrivateMemoryPath(rel)) return undefined;
     if (before === null) return access.subsession !== undefined ? subsessionSharedReminder(rel) : sharedReminder(rel);
@@ -531,11 +445,7 @@ export class MemoryStore {
     return undefined;
   }
 
-  /**
-   * A sub-session's text with its mark (see {@link subsessionMark}): on top of
-   * what it appends; under the frontmatter of a file it writes whole, unless
-   * the file already carries the same mark. Other text unchanged.
-   */
+  /** On top of an append; under the frontmatter of a whole-file write, unless already marked. */
   private marked(access: MemoryAccess, text: string, whole: boolean): string {
     if (access.subsession === undefined) return text;
     const mark = subsessionMark(access.subsession, localDateTag(new Date(this.now())));
@@ -550,11 +460,7 @@ export class MemoryStore {
     return bom + lines.join("\n");
   }
 
-  /**
-   * Throws the store's refusal for the first of `paths` that `access` may not
-   * write, without writing anything: so a held write is put to the owner only
-   * when, allowed, it could run.
-   */
+  /** Writes nothing: a held write is put to the owner only if, allowed, it could run. */
   checkWritable(access: MemoryAccess, paths: unknown[]): void {
     for (const path of paths) this.placeOk(this.resolve(path, access, "write"), access);
   }
@@ -636,16 +542,11 @@ export class MemoryStore {
   }
 
   /**
-   * Lines matching `query`, scored the way recall_conversation scores messages
-   * (`RecallScorer`: words in any order, rarer words weigh more, two-character
-   * pieces for Han and kana). A line that holds the query as typed, inside a
-   * longer word too, always matches and comes first: this is how every copy of
-   * a value is found ("AA00" in "AA00123"). A query without a space is one such
-   * value: when lines hold it, only they are returned. Among the lines that
-   * hold it, those where it stands as a word of its own come first ("Forma"
-   * before "format"), so a short name is not crowded out by longer words. At
-   * most `SEARCH_MAX_RESULTS`, each group in file order, cores first.
-   * `journal/` folders are left out unless `opts.journal`.
+   * Scored as recall_conversation scores messages. A line holding the query
+   * as typed (inside a longer word too) always matches and comes first, so
+   * every copy of a value is found; a query without a space returns only such
+   * lines when there are any, whole-word ones first. Cores first; `journal/`
+   * only with `opts.journal`.
    */
   search(access: MemoryAccess, query: string, opts: { journal?: boolean } = {}): { hits: Array<{ path: string; line: number; text: string }>; truncated: boolean } {
     const phrase = query.trim();
@@ -721,10 +622,7 @@ export class MemoryStore {
 
   // --------------------------------------------------------------- writes
 
-  /**
-   * `content` is the new text, or `{ file }` to read it from a content file
-   * (checked only once the path itself is allowed, so a refused write reads nothing).
-   */
+  /** `{ file }` is read only once the path is allowed, so a refused write reads nothing. */
   writeFile(access: MemoryAccess, path: unknown, given: string | { file: unknown }, ifVersion: string): string {
     const r = this.resolve(path, access, "write");
     const content = this.marked(access, typeof given === "string" ? given : this.contentFrom(access, given.file), true);

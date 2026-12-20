@@ -1,20 +1,12 @@
-// The memory write ledger: one row in tomo.db (`memory_writes`) per write the
-// memory tools made: the record the nightly check and `tomo memory status`
-// read. The Markdown files stay the
-// only truth: deleting the ledger loses no memory.
+// The memory write ledger (`memory_writes`): one row per write the memory
+// tools made. The Markdown files stay the only truth.
 //
-// Private: a row holds the lines a write removed and added, private memory
-// included. It lives in tomo.db under data/, which no group turn can reach
-// (file tools, the Bash sandbox), nothing under src/web reads it (the web's
-// Memory page gets only line numbers, times and kinds of turn for public
-// files, through memory/public-marks.ts), and it enters no prompt
-// (tests/memory-ledger-privacy.test.ts holds that).
-//
-// A ledger failure never fails the write: the memory write has landed by the
-// time the row is recorded; a row that cannot be written is logged and
-// counted in a small append-only file beside the database (the database may
-// be what failed), so `tomo memory status` can say how many writes the
-// ledger is missing.
+// Private: a row holds the lines removed and added, private memory included.
+// No group turn can reach it, nothing under src/web reads it (only
+// memory/public-marks.ts), and it enters no prompt
+// (tests/memory-ledger-privacy.test.ts). A ledger failure never fails the
+// write: a row that cannot be written is counted in a small file beside the
+// database, so status can say how many are missing.
 import { appendLinesSync, isEnoent } from "../fs-utils.js";
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -31,11 +23,7 @@ export type MemoryWriteVerified = "unverified" | "verified" | "not-checked";
 
 /** Each of `removed` and `added` is kept up to this many bytes (UTF-8). */
 export const MEMORY_LEDGER_TEXT_MAX_BYTES = 16 * 1024;
-/**
- * After this many days a row's `removed` / `added` text is dropped; its
- * metadata stays. The same as the old versions' (MEMORY_HISTORY_DAYS): the
- * owner is told replaced and deleted content is kept that long, not longer.
- */
+/** As the old versions': the owner is told replaced content is kept that long, not longer. */
 export const MEMORY_LEDGER_TEXT_DAYS = MEMORY_HISTORY_DAYS;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -67,11 +55,7 @@ function contentLines(text: string | null): string[] {
   return text.split("\n").map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim() !== "");
 }
 
-/**
- * The lines a write removed and added, each in file order: a counted
- * (multiset) comparison of the non-blank lines, so a line moved within the
- * file is no change and a line copied a second time is one added.
- */
+/** A counted comparison: a line moved within the file is no change, a second copy is one added. */
 export function lineDiff(before: string | null, after: string | null): { removed: string[]; added: string[] } {
   const a = contentLines(before);
   const b = contentLines(after);
@@ -175,12 +159,7 @@ export class MemoryLedger {
   }
 }
 
-/**
- * How many writes the ledger is missing, from the missed file: every line
- * counts, a line that does not parse too. `since` (unix ms): only the lines
- * at or after it (a line without a readable time counts). 0 when the file
- * does not exist; throws when it exists and cannot be read.
- */
+/** Every line counts, unparseable too. 0 when absent; throws when it exists and cannot be read. */
 export function countMissedWrites(missedPath: string, since?: number): number {
   let text: string;
   try { text = readFileSync(missedPath, "utf8"); } catch (err) {
@@ -200,11 +179,7 @@ export function countMissedWrites(missedPath: string, since?: number): number {
   return n;
 }
 
-/**
- * Drop the `removed` / `added` text of rows older than
- * {@link MEMORY_LEDGER_TEXT_DAYS} days (metadata stays). Returns how many
- * rows it emptied. Throws on a database error (the caller logs it).
- */
+/** Metadata stays. Throws on a database error. */
 export function pruneMemoryLedgerText(db: TomoDb, now: number, days = MEMORY_LEDGER_TEXT_DAYS): number {
   const cutoff = now - days * DAY_MS;
   return db.transaction(() => db.run(

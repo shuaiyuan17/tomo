@@ -234,12 +234,12 @@ describe("buildSdkEnv: API-key routing", () => {
       quick: { server: { type: "http", url: "https://example.invalid/mcp", timeout: 60_000 }, passSender: true },
       // The CLI applies this one's own timeout; it does not raise everyone's bound.
       direct: { server: { type: "stdio", command: "direct", timeout: 60 * 60_000 } },
-    } });
+    } as unknown as typeof mockConfig.mcpServers });
     expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model }).MCP_TOOL_TIMEOUT).toBe(String(30 * 60_000));
     expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "dm:shuai" }).MCP_TOOL_TIMEOUT).toBe(String(30 * 60_000));
     resetConfig({ mcpServers: {
       quick: { server: { type: "http", url: "https://example.invalid/mcp", timeout: 60_000 }, passSender: true },
-    } });
+    } as unknown as typeof mockConfig.mcpServers });
     expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model }).MCP_TOOL_TIMEOUT).toBe("600000");
   });
 });

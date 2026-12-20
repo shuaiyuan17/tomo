@@ -8,7 +8,7 @@ For what sub-sessions are and how to configure them, see [configuration.md](conf
 
 Three places, with one source of truth:
 
-- **The task table** (tables `subsessions` and `subsessions_state` in `~/.tomo/data/tomo.db`, `store.ts`): one `SubsessionRecord` per task, one row each. Every read-modify-write is one database transaction (`BEGIN IMMEDIATE`). It is the only source of truth for a task's lifecycle. A `subsessions.json` (or `.bak`) beside it, from a pre-0.16 development build or an earlier version's rollback export, is never read for tasks: the store logs a warning and leaves it as it is, and clears that export's mark. A table recovered from `.bak` by the one-time import that earlier versions ran keeps its marks until `/s trust`.
+- **The task table** (tables `subsessions` and `subsessions_state` in `~/.tomo/data/tomo.db`, `store.ts`): one `SubsessionRecord` per task, one row each. Every read-modify-write is one database transaction (`BEGIN IMMEDIATE`). It is the only source of truth for a task's lifecycle. A `subsessions.json` (or `.bak`) beside it (a pre-0.16 development build's file or a rollback export) is never read for tasks: the store logs a warning, leaves it, and clears that export's mark. A table an earlier version's one-time import recovered from `.bak` keeps its marks until `/s trust`.
 - **What follows the table**: the session registry entry and SDK session of `task:<id>`, the task's cron jobs, and the pending notes of the owning session. The table is written first; the startup reconcile brings the others back in line.
 - **Memory of the running process** (private fields of `SubsessionService` and of its collaborators): which task has a driver, what the turn in flight carries, retry timers. None of it is persisted. After a restart, the table plus `resumeNeeded` is all that is needed.
 
@@ -113,7 +113,7 @@ That is 44 invariants. 43 have at least one unit test. 28 are checked by the mod
 
 ## Behaviour the tables do not carry
 
-Rules that cross several invariants, or that only the code showed before. Same standing as the tables.
+Rules that cross several invariants. Same standing as the tables.
 
 **Scheduling and waits**
 
@@ -130,14 +130,14 @@ Rules that cross several invariants, or that only the code showed before. Same s
 - It holds only tasks whose backend spends the Claude subscription (`traits.claudeQuota`: a local task on Claude; not a cloud task, an agent CLI task, or a local task on OpenCode).
 - It reads the fuller of the 5-hour and weekly (all models) windows. An account with no 5-hour window is gated on the week; a window with no percentage leaves the older reading standing.
 - A reading over 30 minutes old is refreshed first, waiting at most `QUOTA_REFRESH_WAIT_MS`, at most once per 30 minutes whether it worked or not; one unsettled after `QUOTA_REFRESH_TIMEOUT_MS` has failed. Samples older than `QUOTA_GATE_SAMPLE_MAX_AGE_MS` do not count. With nothing readable the turn runs, logged. The refresh is wired by `cli/start.ts`, never in tests.
-- `quotaPass` lasts until the window that paused the task resets (`QUOTA_PASS_FALLBACK_MS` when that time is unknown). Without it the first "continue" after a go-ahead paused again at once.
+- `quotaPass` lasts until the window that paused the task resets (`QUOTA_PASS_FALLBACK_MS` when unknown), so the first "continue" after a go-ahead does not pause again at once.
 - With the reset time known, a timer releases the pause a minute after it, through the scheduler and with no `quotaPass`. It acts only on that same pause.
 - A pause that cannot be written runs no turn and waits for the settle retry.
 
 **Origin of input**
 
 - In a relay the owner's lines start with `> ` and the main session's note with `| `, so a note cannot pass for the owner's words. The owner's messages are copied by the harness from their own live turn: none on a group or summoned turn.
-- An input read without an origin is `harness`. One stored `from: "owner"` without `checked` predates origins, when every relay was stored as the owner's, and is read as `main`, unless it is in the owner-message envelope only the harness writes.
+- An input read without an origin is `harness`. One stored `from: "owner"` without `checked` (from before origins, when every relay was stored as the owner's) is read as `main`, unless it is in the owner-message envelope only the harness writes.
 
 **Words to the owner**
 
@@ -199,9 +199,8 @@ Another vendor's unmodified agent CLI runs the turns, over ACP; none of the hook
 - **After every step** the invariants marked M above are checked against the table as a fresh reader sees it.
 - **At the end** faults are switched off, every turn is answered well, timers run, and the liveness invariants are checked (S5, I8, D2, S8).
 
-The model keeps its own small picture of the world (`World`): which inputs it sent and which turn carried them, which turns ended well, which answers were lost, how long a process was up. It does not re-implement the service. Where a fault makes the service fall back on purpose (a pause that could not be written lets the task go on; a result that could not be written makes the turn count as cut short), the model relaxes the matching check for the tasks that write could have touched.
-
-It is deterministic. The seed is fixed in the file, and fake timers drive the clock. A failure prints the seed, the path and the shrunk list of events. The counterexamples of past failures are kept in the file (`REGRESSIONS`) and run first every time, whatever the seed.
+- **`World`**: the model's own picture (inputs sent and the turn that carried them, turns that ended well, lost answers, process uptime); it does not re-implement the service. Where a fault makes the service fall back on purpose (an unwritten pause lets the task go on; an unwritten result makes the turn count as cut short), the matching check is relaxed for the tasks that write could have touched.
+- **Deterministic**: fixed seed in the file, fake timers. A failure prints the seed, the path and the shrunk events. Past counterexamples (`REGRESSIONS`) run first every time.
 
 ```
 npx vitest run tests/subsessions-model.test.ts                 # 100 runs, a few seconds
@@ -210,16 +209,16 @@ FC_OPS='[[{"k":"spawn"},…],{"maxRunning":1}]' FC_TRACE=1 \
   npx vitest run tests/subsessions-model.test.ts               # replay one counterexample
 ```
 
-`FC_TIME_LIMIT_MS` (default 20000, real time) skips the runs that are left once it has passed, without failing, so a slow CI runner cannot time the test out; a run that has started always finishes, and the regressions are never skipped. On such a runner fewer random runs are made, and the test says how many it skipped. `FC_STATS=<file>` writes how often each transition was reached. `fsync` is a no-op in this file: a crash is modelled by the store going dead, not by the disk losing a write, and the four fsyncs per table write were most of its run time.
-
-When a run fails, first decide which side is wrong. The model's own bookkeeping (`World`) encodes this document; if the service is right and the model is not, fix the model and say so here.
+- `FC_TIME_LIMIT_MS` (default 20000, real time) skips the remaining runs once passed, without failing (a started run finishes; regressions are never skipped; the test says how many it skipped). `FC_STATS=<file>` writes how often each transition was reached.
+- `fsync` is a no-op in this file: a crash is the store going dead, not the disk losing a write (the four fsyncs per table write were most of its run time).
+- When a run fails, decide which side is wrong: `World` encodes this document; if the service is right, fix the model and say so here.
 
 ## What is not covered, and what would be worth doing
 
 - **The model test does not reach S2, I2 or D7** in 100 runs: each needs a table write to fail on exactly the start after an owner message to a queued task (S2, I2), or a task to fail holding the owner's unanswered words followed by 31 days of downtime (D7). Unit tests cover all three.
-- **A crash inside recovery, a table recovered from `.bak`, an unreadable registry, a full input queue** (R1, R3–R6, I6, L5) are unit-tested only. They could be added to the model as more faults: a store that dies after N writes during boot, a registry fake that can be unreadable, a table file truncated between processes. Each needs the model to know what "untrusted" allows, which is most of the work.
+- **A crash inside recovery, a table recovered from `.bak`, an unreadable registry, a full input queue** (R1, R3–R6, I6, L5) are unit-tested only. Possible model faults: a store dying after N boot writes, an unreadable registry fake, a table truncated between processes; each needs the model to know what "untrusted" allows.
 - **One owning scope only.** Every task in the model belongs to the owner's DM. A group-owned task's words going to the wrong session would not be noticed (unit-tested: via-main "a group-owned task's words go to that group's session").
-- **The fakes are not the real collaborators.** The pending-notes queue, the cron store and the turn runner are faked to their contract. A property test over the real `PendingNotesQueue` together with this service (a note is read at most once, a pinned note is never dropped) would cover the seam the report path depends on.
-- **Report delivery is at-least-once across a crash, for a note already queued only.** A new report's note and its mark commit in one transaction, so no crash falls between them. A note already queued for the report without its mark (left by an older Tomo, or a record that lost its mark) is marked on its own: if the mark fails more than `REPORT_RETRY_MAX` times, or the process dies before it is written, and the note is read before the next start, the report is delivered again. Closing it needs the reader's side to remember which report notes it has shown (by their name, `s3#2`), not another retry here.
+- **The fakes are not the real collaborators** (pending-notes queue, cron store, turn runner, faked to their contract). Worth adding: a property test over the real `PendingNotesQueue` with this service (a note read at most once, a pinned note never dropped).
+- **Report delivery is at-least-once across a crash, for a note already queued only.** A new report's note and mark commit in one transaction. A note queued without its mark (from an older Tomo, or a record that lost its mark) is marked on its own: if that fails more than `REPORT_RETRY_MAX` times, or the process dies first, and the note is read before the next start, the report is delivered again. Closing it needs the reader to remember which report notes it showed (by name, `s3#2`).
 - **The wake side lives in `Agent`** (`SubsessionWakes`: `CoalescedWake`, the message-wake backoff, which covers report notes too), not here. The model treats a wake as a call that happened. That a wake is retried until a turn reads the note is checked on the wake side by `subsession-wakes` and through the real Agent by `subsessions-via-main-agent` (messages and reports), not in the model.
 - **Counts are reached, not asserted** for G2 and G3 in the model; the unit tests assert them.

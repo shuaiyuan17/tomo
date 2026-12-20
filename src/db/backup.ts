@@ -1,23 +1,12 @@
 import { lstatSync, rmSync } from "node:fs";
 import { dbFamily, openTomoDb } from "./index.js";
 
-/**
- * Is `path` the live database or one of its sidecars? A file copy of those
- * can catch `tomo.db` and `tomo.db-wal` at different moments, so the backup
- * skips them and writes {@link snapshotDb} instead.
- */
+/** A file copy can catch `tomo.db` and its WAL at different moments, so backups use {@link snapshotDb}. */
 export function isLiveDbFile(path: string, dbPath: string): boolean {
   return dbFamily(dbPath).includes(path);
 }
 
-/**
- * Write a consistent copy of the database at `dbPath` to `dest` with
- * `VACUUM INTO` (safe while the daemon is writing), and check the copy.
- * Returns false when there is no database to copy (nothing at all at the
- * path: a link whose target is gone is a database that cannot be read, and
- * throws). Throws when the copy
- * cannot be made or does not pass `integrity_check`; a failed copy is removed.
- */
+/** `VACUUM INTO`, then `integrity_check`; a failed copy is removed. False only when nothing is at the path (a dangling link throws). */
 export function snapshotDb(dbPath: string, dest: string): boolean {
   if (!lstatSync(dbPath, { throwIfNoEntry: false })) return false;
   const db = openTomoDb(dbPath, { readOnly: true, allowNewerSchema: true });
@@ -35,12 +24,7 @@ export function snapshotDb(dbPath: string, dest: string): boolean {
   return true;
 }
 
-/**
- * Throws unless the database file at `path` passes `PRAGMA integrity_check`,
- * and, unless `allowNewerSchema`, with DbSchemaTooNewError when a newer Tomo
- * wrote it (a backup copies what is there; a restore must not leave what this
- * Tomo refuses to start on).
- */
+/** Also DbSchemaTooNewError unless `allowNewerSchema`: a restore must not leave what this Tomo refuses. */
 export function verifyDbFile(path: string, opts: { allowNewerSchema?: boolean } = {}): void {
   const db = openTomoDb(path, { readOnly: true, allowNewerSchema: opts.allowNewerSchema === true });
   try {

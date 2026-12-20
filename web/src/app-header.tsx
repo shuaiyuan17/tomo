@@ -107,7 +107,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
         <AnimatePresence initial={false}>{badge && <m.span key="badge" aria-hidden="true" data-testid="tasks-badge" data-badge={badge.kind}
           {...badgeMotion()} {...(settled ? undefined : { initial: false, exit: INSTANT_EXIT })}
           className={cn("absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-semibold ring-2 ring-background transition-colors duration-200",
-            badge.kind === "asking" ? "bg-warn text-background" : "bg-primary text-primary-foreground")}><RollingCount value={badge.count} quiet={!settled} /></m.span>}</AnimatePresence>
+            badge.kind === "asking" ? "bg-warn text-background" : "bg-primary text-primary-foreground")}><RollingCount key={badge.kind} value={badge.count} quiet={!settled} /></m.span>}</AnimatePresence>
       </ToggleButton>
       {screen && <ToggleButton toggle={screen} controls="screen-window" title={t("header.screen")} label={t("header.screenLabel")}><Monitor strokeWidth={1.75} /></ToggleButton>}
       <span role="status" data-connection={connection} className="ml-1.5 flex items-center gap-2 tracking-[0.02em] text-xs text-muted-foreground max-phone:ml-0.5">

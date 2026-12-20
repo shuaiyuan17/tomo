@@ -44,6 +44,10 @@ describe("emphasis next to CJK text", () => {
     ["**注意。**下一句", "<strong>注意。</strong>下一句"],
     ["**重要**的事", "<strong>重要</strong>的事"],
     ["**ご注意：**これは", "<strong>ご注意：</strong>これは"],
+    ["**이 문장(강조)**은 중요합니다", "<strong>이 문장(강조)</strong>은 중요합니다"],
+    ["~~旧的做法。~~新的做法", "<del>旧的做法。</del>新的做法"],
+    ["价格~~（原价 100）~~现在 80", "价格<del>（原价 100）</del>现在 80"],
+    ["~~이전(구버전)~~을 지웠다", "<del>이전(구버전)</del>을 지웠다"],
   ])("%s", (text, html) => {
     for (const breaks of [true, false]) expect(render(text, breaks)).toBe(`<p>${html}</p>`);
   });
@@ -54,5 +58,6 @@ describe("emphasis next to CJK text", () => {
     expect(render("\\*\\*不加粗：\\*\\*文字")).toBe("<p>**不加粗：**文字</p>");
     expect(render("`**代码：**里`")).toBe("<p><code>**代码：**里</code></p>");
     expect(render("**(note):**word")).toBe("<p>**(note):**word</p>");
+    expect(render("~~gone~~ and ~one~ too, but not ~~(old):~~word")).toBe("<p><del>gone</del> and <del>one</del> too, but not ~~(old):~~word</p>");
   });
 });

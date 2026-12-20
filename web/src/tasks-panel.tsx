@@ -299,15 +299,11 @@ const DOT = <> <span aria-hidden="true">·</span> </>;
  * puts it on the row's new place. `groups`: changes whenever a row changes group.
  */
 function useRowFocusKept(groups: string) {
+  // The row the keyboard is on as this render begins, before its element is taken away: read anew each
+  // time, so a row that had focus once and lost it since (to the page, or anywhere else) is never called back.
   const focused = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    const note = (event: FocusEvent) => {
-      const target = event.target instanceof HTMLElement ? event.target : undefined;
-      focused.current = target?.matches("[data-subsession-row] > button") ? target.parentElement!.dataset.subsessionRow : undefined;
-    };
-    document.addEventListener("focusin", note);
-    return () => document.removeEventListener("focusin", note);
-  }, []);
+  const active = typeof document === "undefined" ? undefined : document.activeElement as HTMLElement | null;
+  focused.current = active?.matches?.("[data-subsession-row] > button") ? active.parentElement?.dataset.subsessionRow : undefined;
   useLayoutEffect(() => {
     const id = focused.current;
     if (id === undefined || (document.activeElement && document.activeElement !== document.body)) return;

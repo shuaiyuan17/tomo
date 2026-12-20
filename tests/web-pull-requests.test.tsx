@@ -98,12 +98,18 @@ describe("an opened task's row of them", () => {
     render(<PullRequestRow list={[pr(1, { state: "open", ci: "failed", title: "<b>Add</b> **it**", additions: 1234, deletions: 5 }), pr(2, { state: "draft", ci: "passed", title: "Two" }), mr(3), pr(4, { state: "merged" })]} />);
     expect(host.querySelectorAll("ul")).toHaveLength(1);
     expect(host.querySelector("ul")!.className).toContain("flex-wrap");
-    expect(links().map((a) => a.textContent)).toEqual(["#1", "#2", "!3", "#4"]);
+    expect(links().map((a) => a.querySelector("span")!.textContent)).toEqual(["#1", "#2", "!3", "#4"]);
     expect(links().map((a) => a.getAttribute("aria-label"))).toEqual(["Pull request #1, open, CI failed: <b>Add</b> **it**, +1,234 −5", "Pull request #2, draft: Two", "Merge request !3", "Pull request #4, merged"]);
     expect(links().map((a) => a.title)).toEqual(links().map((a) => a.getAttribute("aria-label")));
     expect(host.querySelector("b, strong")).toBeNull();
     expect(links().map((a) => a.target)).toEqual(["_blank", "_blank", "_blank", "_blank"]);
     expect(host.querySelector("[data-testid=pull-requests-more]")).toBeNull();
+  });
+  it("on a touch screen, where nothing hovers, a chip carries what it is called (its project when the title is not known)", () => {
+    render(<PullRequestRow list={[pr(1, { title: "Add it" }), mr(3)]} />);
+    const titles = [...host.querySelectorAll<HTMLElement>("[data-pull-request-title]")];
+    expect(titles.map((el) => el.textContent)).toEqual(["Add it", "acme/app"]);
+    for (const el of titles) { expect(el.className).toContain("hidden"); expect(el.className).toContain("pointer-coarse:inline-block"); expect(el.className).toContain("truncate"); }
   });
   it("is not there without any", () => {
     render(<PullRequestRow list={undefined} />);

@@ -73,7 +73,8 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
   const status = record.status as WebSubsessionStatus;
   const step = currentStep(record);
   const action = needsOwner(record);
-  const asked = status === "waiting" && record.waitingOn === "owner" ? record.askViaMain?.text.trim() || record.waitingReason?.trim() : undefined;
+  // The question it asked. A paused task asked none: why it waits is the harness's own wording, for the detail's state line.
+  const asked = status === "waiting" && record.waitingOn === "owner" ? record.askViaMain?.text.trim() : undefined;
   const progress = OPEN.has(status) ? progressOf(record) : undefined;
   const context = WRITABLE.has(status) ? contextOf(record) : undefined;
   return {

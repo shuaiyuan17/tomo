@@ -156,6 +156,26 @@ it("the group permissions go to the daemon by the group's browser id, and its an
   expect(asked).toEqual([[id, { rev, move: rev }], [id, { rev, entry: { files: { read: ["~/x"] } }, accepted: [] }]]);
 }, 12_000);
 
+it("the Settings go to the daemon one key at a time, and a malformed save or unknown key never reaches it", async () => {
+  const asked: unknown[] = [];
+  const setting = { key: "steering", value: false, running: true, apply: "restart", pending: true } as const;
+  const child = await startWebProcess(channel, { ...options(), settings: {
+    view: () => ({ ok: true, settings: [setting] }),
+    save: (key, value, from) => { asked.push([key, value, from]); return { ok: true, setting }; } } });
+  supervisor = child.supervisor;
+  await child.bootstrap();
+  const read = await fetch(`${child.base}/api/v1/settings`, { headers: { ...child.headers(), origin: child.base } });
+  expect(await read.json()).toEqual({ ok: true, settings: [setting] });
+  const patch = (path: string, body: unknown) => fetch(`${child.base}/api/v1/settings/${path}`, { method: "PATCH", headers: { ...child.headers(), origin: child.base, "content-type": "application/json" },
+    body: JSON.stringify(body) });
+  expect(await (await patch("steering", { value: false, from: true, confirm: true })).json()).toEqual({ ok: true, setting });
+  expect((await patch("steering", { value: false, from: true })).status).toBe(400);
+  expect((await patch("steering", { value: { nested: 1 }, from: true, confirm: true })).status).toBe(400);
+  expect((await patch("telegramToken", { value: "x", from: null, confirm: true })).status).toBe(404);
+  expect((await patch("owner", { value: "x", from: null, confirm: true })).status).toBe(404);
+  expect(asked).toEqual([["steering", false, true]]);
+}, 12_000);
+
 it("a restart while the owner's turn runs is a 409; otherwise the daemon restarts", async () => {
   let outcome: "busy" | "restarting" = "busy";
   let asked = 0;

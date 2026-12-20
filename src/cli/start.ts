@@ -323,6 +323,7 @@ async function startForeground(): Promise<void> {
   const { AppleSpeechEngine } = await import("../voice/speech.js");
   const { createVoiceTranscriber } = await import("../voice/inbound.js");
   const { createVoiceSettings } = await import("../voice/settings.js");
+  const { createWebSettings } = await import("../settings/web-settings.js");
   const speechEngine = new AppleSpeechEngine({ tomoHome: config.tomoHome });
   const transcribeVoice = createVoiceTranscriber(speechEngine, () => config.voice.language);
   if (process.platform === "darwin") void speechEngine.binary();
@@ -461,7 +462,7 @@ async function startForeground(): Promise<void> {
       const supervisor = new WebSupervisor(web, {
         ...config.web, owner: config.owner,
         sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir, tomoHome: config.tomoHome,
-        workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, backupDir: config.backup.dir ?? undefined, todoLimits: config.todos, linkPreviewGroups: config.groupFullAccess, mcpStatus: () => agent.readMcpStatuses(), mcpLoaded: () => ({ fingerprints: { ...mcpConfigFingerprints }, missingEnv: Object.fromEntries(Object.entries(mcpMissingEnvVars).map(([k, v]) => [k, [...v]])) }), mcpOAuth: () => agent.mcpOAuthStates(), restart: () => agent.restartFromWeb(), mcpEdit: (edit) => agent.editMcpConfig(edit), groupPolicyPage: agent.groupPolicyPage, mcpLogin: { start: (server) => agent.startMcpLoginFromWeb(server), complete: (redirect) => agent.completeMcpLoginFromWeb(redirect) }, mcpReconnect: (server) => agent.reconnectOwnerMcpServer(server),
+        workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, backupDir: config.backup.dir ?? undefined, todoLimits: config.todos, linkPreviewGroups: config.groupFullAccess, mcpStatus: () => agent.readMcpStatuses(), mcpLoaded: () => ({ fingerprints: { ...mcpConfigFingerprints }, missingEnv: Object.fromEntries(Object.entries(mcpMissingEnvVars).map(([k, v]) => [k, [...v]])) }), mcpOAuth: () => agent.mcpOAuthStates(), restart: () => agent.restartFromWeb(), settings: createWebSettings(), mcpEdit: (edit) => agent.editMcpConfig(edit), groupPolicyPage: agent.groupPolicyPage, mcpLogin: { start: (server) => agent.startMcpLoginFromWeb(server), complete: (redirect) => agent.completeMcpLoginFromWeb(redirect) }, mcpReconnect: (server) => agent.reconnectOwnerMcpServer(server),
         skills: () => agent.readOwnerSkills(),
         subsessionsViewed: () => agent.subsessionsViewed(),
         diagnostic: (message, level = "info") => log[level](message),

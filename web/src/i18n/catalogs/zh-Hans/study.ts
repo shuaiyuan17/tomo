@@ -193,4 +193,24 @@ export const study = {
     note: "只读 · 保存于 {{when}} · 守护进程实际使用的值在重启前可能不同。",
     truncated: "只列出了前 500 项设置。",
   },
+  settings: {
+    heading: "设置",
+    key: {
+      proactiveDelivery: "Tomo 主动发的消息", model: "默认模型", effort: "推理强度", locale: "Tomo 的语言", city: "城市",
+      showThinking: "显示思考过程", steering: "新消息并入正在进行的回复", notifyOwnerOnSuppressedErrors: "告诉我被隐藏的错误", continuity: "空闲时间",
+    },
+    option: {
+      chat: "你的聊天", app: "应用里，聊天里提醒一下", appOnly: "只在应用里", unset: "默认",
+      en: "English", zhHans: "简体中文", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高",
+    },
+    afterRestart: "重启后生效", setBy: "由 {{env}} 设定",
+    cityPlaceholder: "未设置", save: "保存",
+    confirm: { title: "修改“{{name}}”？", body: "现在保存，Tomo 重启后生效。", action: "保存" },
+    restartNotice: "有设置要重启后才生效。",
+    error: {
+      changed: "别处改过了，这里显示的是现在保存的值。", invalid: "这个值没被接受。", env_override: "这项由环境变量设定。",
+      persist_failed: "写不进 config.json，没有改动。", config_unreadable: "读不了 config.json。", epoch_changed: "Tomo 重启过了，再试一次。",
+      other: "没保存，再试一次。",
+    },
+  },
 } satisfies Translation<typeof en>;

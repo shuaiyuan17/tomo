@@ -53,6 +53,7 @@ const ROUTES: Record<string, Route> = {
   "save a group's permissions": { method: "PATCH", path: `/group-policies/${GROUP}`, body: { rev: REV, entry: {}, accepted: [], confirm }, checks: FULL },
   "move a group's permissions": { method: "POST", path: `/group-policies/${GROUP}/move`, body: { rev: REV, move: REV, confirm }, checks: FULL },
   "restart": { method: "POST", path: "/restart", body: { confirm }, checks: FULL },
+  "save a setting": { method: "PATCH", path: "/settings/steering", body: { value: false, from: true, confirm }, checks: FULL },
   "answer a credential card": { method: "POST", path: `/credentials/${ID}`, body: { cancel: true }, checks: FULL },
   "take back a permission": { method: "POST", path: "/permissions/revoke", body: { grantId: "G-ABCDEF" }, checks: FULL },
   "answer a permission card": { method: "POST", path: `/permissions/${ID}`, body: { decision: "deny" }, checks: FULL },

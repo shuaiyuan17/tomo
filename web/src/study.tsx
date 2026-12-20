@@ -19,6 +19,7 @@ import { ModelPage } from "./study-model.js";
 import { Mcp } from "./study-mcp.js";
 import { Skills } from "./study-skills.js";
 import { Groups } from "./groups/groups-page.js";
+import { SettingsCard } from "./study-settings.js";
 import { Machine } from "./study-machine.js";
 import { formatWhen, studyLabel, STUDY_PAGES, useResource, type StudyPage } from "./study-data.js";
 import { i18n, useTranslation } from "./i18n/index.js";
@@ -183,6 +184,7 @@ function Config({ reload, mutator }: { reload: number; mutator: Mutator }) {
   return <>
     <LanguageSetting />
     <VoiceSetting reload={reload} mutator={mutator} />
+    <SettingsCard reload={reload} mutator={mutator} />
     <Status resource={resource} empty={value?.missing ? <Empty icon={<SlidersHorizontal strokeWidth={1.75} />}>{t("config.missing")}</Empty> : undefined}>
     {value && <>
       <p className={cn(meta, "mt-0 mb-4")}>{t("config.note", { when: formatWhen(value.modifiedAt) })}</p>

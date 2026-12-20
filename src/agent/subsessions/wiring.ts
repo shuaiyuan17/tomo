@@ -40,6 +40,7 @@ import type { SubsessionServiceDeps } from "./service-types.js";
 import { SubsessionStore } from "./store.js";
 import type { SubsessionRecord } from "./types.js";
 import type { SubsessionWakes } from "./wakes.js";
+import { sleep } from "../../sleep.js";
 
 export interface SubsessionWiringDeps {
   sessions: Pick<SessionStore, "registryReadable" | "hasSessionLink" | "ensureEntry" | "clearSdkSessionId" | "listActiveEntries">;
@@ -353,7 +354,7 @@ export class SubsessionWiring {
     await this.deps.liveSessionManager.stopTurn(key).catch(() => false);
     const deadline = Date.now() + timeoutMs;
     while (this.deps.liveSessionManager.hasTurnInFlight(key) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await sleep(250);
     }
     if (this.deps.liveSessionManager.hasTurnInFlight(key)) log.warn({ key }, "Sub-session did not stop in time; closing its session");
     this.deps.liveSessionManager.closeLiveSession(key);

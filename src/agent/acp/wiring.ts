@@ -14,6 +14,7 @@ import type { SubsessionStore } from "../subsessions/store.js";
 import { getCurrentVersion } from "../../version.js";
 import { AcpBackend } from "./backend.js";
 import type { TaskBridgeHost } from "./task-bridge-server.js";
+import { isEnoent } from "../../fs-utils.js";
 
 export function createAcpBackend(store: SubsessionStore, subsessions: () => SubsessionService | undefined, bridges: TaskBridgeHost): AcpBackend {
   const getRecord = (id: string) => { try { return store.get(id); } catch { return undefined; } };
@@ -90,7 +91,6 @@ export function acpPlaceNow(agent: string, cwd?: string, readOnly?: boolean): Re
 /** How removing a scratch directory went: `skipped`, not one Tomo made for this task (never touched). */
 export type ScratchRemoval = "removed" | "absent" | "skipped";
 
-const isMissing = (err: unknown) => (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 
 /**
  * Delete an ended acp task's own scratch directory (SubsessionServiceDeps.acpRemoveScratch).
@@ -113,7 +113,7 @@ export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRe
     if (!stat.isDirectory() || scratchIdentity(stat) !== record.acp.scratchMade) return "skipped";
     real = realpathSync(expected);
   } catch (err) {
-    if (isMissing(err)) return "absent";
+    if (isEnoent(err)) return "absent";
     throw err;
   }
   if (real !== join(realpathSync(workspaceDir), "tmp", "tasks", record.id)) return "skipped";

@@ -30,6 +30,7 @@ import { loadNodeSqlite, type SqliteModule } from "../../db/sqlite.js";
 import { isEnoent } from "../../fs-utils.js";
 import { hostCreateOptions, missingCalls } from "./host.js";
 import { loadOpencode } from "./load.js";
+import { errorMessage } from "../../error-text.js";
 
 export const OPENAI_INTEGRATION = "openai";
 /** "Sign in with ChatGPT": a browser on this machine, answered on a loopback port. */
@@ -167,7 +168,7 @@ async function openaiIntegration(host: LoginHost, directory: string, need: reado
     }
     const ready = found !== undefined && need.every((id) => found.methods.some((m) => m?.type === "oauth" && m.id === id));
     if (found && (ready || io.now() >= deadline)) return { ...found, ready };
-    if (io.now() >= deadline) throw new Error(`OpenCode has no OpenAI sign-in (${withoutSecrets(messageOf(failure))})`, { cause: failure });
+    if (io.now() >= deadline) throw new Error(`OpenCode has no OpenAI sign-in (${withoutSecrets(errorMessage(failure))})`, { cause: failure });
     await io.sleep(INTEGRATION_POLL_MS);
   }
 }
@@ -237,14 +238,14 @@ export function readStoredOpenaiSignIns(stateDir: string, sqlite: SqliteModule =
   } catch (err) {
     if (isEnoent(err)) return [];
     if (err instanceof SignInStoreError) throw err;
-    throw new SignInStoreError(path, messageOf(err));
+    throw new SignInStoreError(path, errorMessage(err));
   }
   let db;
   try {
     // A short wait for a writer that holds the database (outside WAL mode); a reader is never in a WAL writer's way.
     db = new sqlite.DatabaseSync(path, { readOnly: true, timeout: 2_000 });
   } catch (err) {
-    throw new SignInStoreError(path, messageOf(err));
+    throw new SignInStoreError(path, errorMessage(err));
   }
   try {
     const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'credential'").get();
@@ -263,7 +264,7 @@ export function readStoredOpenaiSignIns(stateDir: string, sqlite: SqliteModule =
     return signIns;
   } catch (err) {
     if (err instanceof SignInStoreError) throw err;
-    throw new SignInStoreError(path, withoutSecrets(messageOf(err)));
+    throw new SignInStoreError(path, withoutSecrets(errorMessage(err)));
   } finally {
     db.close();
   }
@@ -335,7 +336,7 @@ export async function runOpenaiLogin(host: LoginHost, directory: string, options
     } catch (err) {
       // The host forgets an attempt once it is over: without an answer it did not complete.
       await cancel();
-      return { outcome: "failed", message: withoutSecrets(messageOf(err)) };
+      return { outcome: "failed", message: withoutSecrets(errorMessage(err)) };
     }
     if (status?.status === "complete") return { outcome: "complete", signIns: await openaiSignIns(host, directory, io) };
     if (status?.status === "failed") return { outcome: "failed", message: withoutSecrets(typeof status.message === "string" ? status.message : "the sign-in failed") };
@@ -416,10 +417,6 @@ export function signInLink(raw: unknown, flow: "browser" | "device"): string | n
   if (names.some((name) => !SIGN_IN_FIELDS.has(name)) || new Set(names).size !== names.length) return null;
   if (flow === "device" ? names.length > 0 : !isLoopback(url.searchParams.get("redirect_uri"))) return null;
   return url.href;
-}
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /**

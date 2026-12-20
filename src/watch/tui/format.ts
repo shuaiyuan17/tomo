@@ -1,3 +1,5 @@
+import { clip } from "../protocol.js";
+
 /** Small display formatters shared by the watch TUI panes. */
 
 export function fmtClock(ts: number): string {
@@ -45,8 +47,7 @@ export function gauge(used: number, max: number, width = 10): string {
 
 /** Flatten whitespace and clip to one displayable line. */
 export function oneLine(text: string, limit = 500): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length <= limit ? flat : `${flat.slice(0, limit)}…`;
+  return clip(text.replace(/\s+/g, " ").trim(), limit);
 }
 
 export function elapsedSeconds(startedAt: number, now = Date.now()): string {

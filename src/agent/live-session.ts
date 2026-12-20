@@ -435,7 +435,11 @@ export class LiveSession implements RuntimeSession {
     this.pendingSteers = [];
     this.promotedSteerText = null;
     this.clearActivityTimeout();
-    for (const r of requests) r.reject(err);
+    // Not awaited: failing a turn must not wait on its owners. An async
+    // handler that rejects is logged, never left unhandled.
+    for (const r of requests) {
+      Promise.resolve(r.reject(err)).catch((handlerErr: unknown) => log.warn({ err: handlerErr, session: this.sessionKey }, "A turn's failure handler threw"));
+    }
     this.notifyIdle();
   }
 

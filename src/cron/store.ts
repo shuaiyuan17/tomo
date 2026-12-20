@@ -1036,7 +1036,7 @@ function nextRunOrTurnOff(job: CronJob, now: number, lastRunDue = false): number
     return next;
   } catch (err) {
     job.enabled = false;
-    job.scheduleErrorNotice = err instanceof Error ? err.message : String(err);
+    job.scheduleErrorNotice = errorMessage(err);
     log.error({ err, jobId: job.id, name: job.name }, "Cron job's schedule can't be evaluated; turned off, owner will be told");
     return null;
   }

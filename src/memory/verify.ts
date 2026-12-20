@@ -51,6 +51,7 @@ import { ageOutUnverified, chunkVerifyRows, countVerifyAttempt, giveUpUnverified
 import { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt } from "./verify-prompt.js";
 import { VerifyReport } from "./verify-report.js";
 import { VERIFY_SESSION_REASONS, VERIFY_SESSION_TIMEOUT_MS, VerifySessionError, type VerifySession, type VerifySessionFailure } from "./verify-session.js";
+import { errorMessage } from "../error-text.js";
 
 /** The check is due from this local hour. */
 const VERIFY_HOUR = 3;
@@ -269,13 +270,9 @@ export function claimVerifyRun(db: TomoDb, period: string, now: number, unavaila
       return { ...retired, runId };
     });
   } catch (err) {
-    log.warn({ err: errorText(err) }, "Memory check: the run could not be recorded");
+    log.warn({ err: errorMessage(err) }, "Memory check: the run could not be recorded");
     return undefined;
   }
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /** A failure that would end every later session the same way: the night stops, and the offer is not counted against the rows. */
@@ -305,7 +302,7 @@ async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started
     // next night).
     scan = await scanMemoryFilesAsync(deps.memoryDir, started, { signal, ...(deps.scanYieldMs !== undefined ? { yieldMs: deps.scanYieldMs } : {}) });
   } catch (err) {
-    log.warn({ err: errorText(err) }, "Memory check: the memory folder could not be scanned (no outside-edit scan, no re-check tonight)");
+    log.warn({ err: errorMessage(err) }, "Memory check: the memory folder could not be scanned (no outside-edit scan, no re-check tonight)");
     return { due: [] };
   }
   let outside: OutsideResult | undefined;
@@ -319,11 +316,11 @@ async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started
     const tooLarge = scan.files.filter((f) => f.tooLarge).length;
     if (tooLarge > 0) log.info({ files: tooLarge, maxBytes: OUTSIDE_SCAN_MAX_FILE_BYTES }, "Memory check: memory files too large to scan keep their last known version");
   } catch (err) {
-    log.warn({ err: errorText(err) }, "Memory check: edits made outside the memory tools could not be recorded");
+    log.warn({ err: errorMessage(err) }, "Memory check: edits made outside the memory tools could not be recorded");
   }
   let due: RecheckCandidate[] = [];
   try { due = dueRecheckFiles(db(), scan, started); } catch (err) {
-    log.warn({ err: errorText(err) }, "Memory check: the files due for a re-check could not be read");
+    log.warn({ err: errorMessage(err) }, "Memory check: the files due for a re-check could not be read");
   }
   return { scan, ...(outside ? { outside } : {}), due };
 }
@@ -361,7 +358,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   let claim: ReturnType<typeof claimVerifyRun>;
   try { claim = claimVerifyRun(db(), period, started, unavailable, deps.scheduled === true, due.length > 0); } catch (err) {
     // claimVerifyRun logs its own failures; this is the database not opening.
-    log.warn({ err: errorText(err) }, "Memory check: the database could not be opened to record the run");
+    log.warn({ err: errorMessage(err) }, "Memory check: the database could not be opened to record the run");
     claim = undefined;
   }
   if (claim === "busy") return { ...empty, ...withOutside, outcome: "skipped", reason: VERIFY_ALREADY_RUNNING };
@@ -389,7 +386,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     changedFiles = new Set(selection.rows.flatMap((r) => [r.path, verifyRowFile(r)]));
     chunks = chunkVerifyRows(selection.rows, deps.chunkMaxBytes ?? VERIFY_CHUNK_MAX_BYTES, deps.chunkMaxRows ?? VERIFY_CHUNK_MAX_ROWS);
   } catch (err) {
-    log.warn({ err: errorText(err) }, "Memory check: the ledger could not be read");
+    log.warn({ err: errorMessage(err) }, "Memory check: the ledger could not be read");
     const result = finishRun(db, runId, now(), "failed", "the ledger could not be read", { checked: 0, found: 0, rechecked: 0 });
     return { ...empty, ...withOutside, agedOut, gaveUp, outcome: "failed", reason: "the ledger could not be read", ...result };
   }
@@ -430,7 +427,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
         conn.transaction(() => holdClaim(conn, runId, now()));
       } catch (err) {
         if (err instanceof LostClaim) ctl.abort();
-        else log.warn({ err: errorText(err) }, "Memory check: the heartbeat could not be written");
+        else log.warn({ err: errorMessage(err) }, "Memory check: the heartbeat could not be written");
       }
     }, deps.heartbeatMs ?? VERIFY_HEARTBEAT_MS);
     try {
@@ -470,7 +467,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     } catch (err) {
       ended = true;
       if (lose(err)) break;
-      log.warn({ err: errorText(err) }, "Memory check: the ledger could not be written");
+      log.warn({ err: errorMessage(err) }, "Memory check: the ledger could not be written");
       stop("failed", `${part}the ledger could not be written`);
       break;
     }
@@ -513,7 +510,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     } catch (err) {
       ended = true;
       if (lose(err)) break;
-      log.warn({ err: errorText(err) }, "Memory check: results could not be saved");
+      log.warn({ err: errorMessage(err) }, "Memory check: results could not be saved");
       stop("failed", `${part}its results could not be saved`);
       break;
     }
@@ -562,7 +559,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
       }
     } catch (err) {
       if (!lose(err)) {
-        log.warn({ err: errorText(err) }, "Memory check: the re-check could not read the memory folder");
+        log.warn({ err: errorMessage(err) }, "Memory check: the re-check could not read the memory folder");
         stop("failed", "the re-check: the memory folder could not be read");
       }
       items = [];
@@ -592,7 +589,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
         found += saved.found;
       } catch (err) {
         if (!lose(err)) {
-          log.warn({ err: errorText(err) }, "Memory check: the re-check's results could not be saved");
+          log.warn({ err: errorMessage(err) }, "Memory check: the re-check's results could not be saved");
           stop("failed", `${part}its results could not be saved`);
         }
       }
@@ -626,7 +623,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
       return giveUpUnverified(conn);
     });
   } catch (err) {
-    if (!(err instanceof LostClaim)) log.warn({ err: errorText(err) }, "Memory check: rows could not be given up on (the next claim will)");
+    if (!(err instanceof LostClaim)) log.warn({ err: errorMessage(err) }, "Memory check: rows could not be given up on (the next claim will)");
   }
   const recorded = finishRun(db, runId, now(), outcome, reason, { checked, found, rechecked });
   const result: MemoryVerifyResult = { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, gaveUp, toolCalls, ...recheck, ...withOutside, ...recorded };
@@ -657,7 +654,7 @@ function finishRun(db: () => TomoDb, runId: number, endedAt: number, outcome: Me
       ));
       return true;
     } catch (err) {
-      log.warn({ err: errorText(err) }, "Memory check: the run's outcome could not be recorded");
+      log.warn({ err: errorMessage(err) }, "Memory check: the run's outcome could not be recorded");
       return false;
     }
   };
@@ -712,8 +709,10 @@ export class MemoryVerifyScheduler {
   constructor(private readonly deps: MemoryVerifySchedulerDeps) {}
 
   start(): void {
-    this.initial = setTimeout(() => this.tick(), this.deps.initialDelayMs ?? 5 * 60 * 1000);
-    this.timer = setInterval(() => this.tick(), this.deps.intervalMs ?? 60 * 60 * 1000);
+    // The run tick() returns already logs its own failure, so a timer drops it.
+    const tick = () => { void this.tick(); };
+    this.initial = setTimeout(tick, this.deps.initialDelayMs ?? 5 * 60 * 1000);
+    this.timer = setInterval(tick, this.deps.intervalMs ?? 60 * 60 * 1000);
   }
 
   /**
@@ -746,20 +745,20 @@ export class MemoryVerifyScheduler {
     try {
       this.deps.tidy?.();
     } catch (err) {
-      log.warn({ err: errorText(err) }, "Memory check: stale runs and ineligible rows could not be tidied");
+      log.warn({ err: errorMessage(err) }, "Memory check: stale runs and ineligible rows could not be tidied");
     }
     this.notify();
     let due: boolean;
     try {
       due = this.deps.enabled() && this.deps.due();
     } catch (err) {
-      log.warn({ err: errorText(err) }, "Memory check: could not tell whether it is due");
+      log.warn({ err: errorMessage(err) }, "Memory check: could not tell whether it is due");
       return undefined;
     }
     if (!due) return undefined;
     const run = this.deps.run(this.abort.signal)
       .then((r) => { if (r?.retryFinish) this.unfinished = r.retryFinish; })
-      .catch((err) => log.warn({ err: errorText(err) }, "Memory check failed"))
+      .catch((err) => log.warn({ err: errorMessage(err) }, "Memory check failed"))
       .finally(() => {
         this.running = null;
         if (!this.abort.signal.aborted) this.notify();
@@ -772,7 +771,7 @@ export class MemoryVerifyScheduler {
     try {
       this.deps.notify?.();
     } catch (err) {
-      log.warn({ err: errorText(err) }, "Memory check: the urgent findings note could not be queued");
+      log.warn({ err: errorMessage(err) }, "Memory check: the urgent findings note could not be queued");
     }
   }
 }

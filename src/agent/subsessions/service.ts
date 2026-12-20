@@ -15,7 +15,8 @@ import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STAT
 export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 export type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
-import { hasNewOwnerInput, hasPendingInput, isOwnerInput, mainMayRelease, sameQuestion, truncate } from "./record-helpers.js";
+import { hasNewOwnerInput, hasPendingInput, isOwnerInput, mainMayRelease, sameQuestion } from "./record-helpers.js";
+import { truncate } from "../../truncate.js";
 import { ReportDelivery } from "./report-delivery.js";
 export { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "./report-delivery.js";
 import { IdleReminder } from "./idle-reminder.js";
@@ -42,6 +43,7 @@ export { ENDED_KEEP_MS, FINISHED_KEEP_MS, MAX_INTERRUPT_STREAK } from "./table-u
 import { OwnTurnGate } from "./own-turn-gate.js";
 import { TaskMirror } from "./task-mirror.js";
 import { TaskCompaction } from "./task-compaction.js";
+import { errorMessage } from "../../error-text.js";
 
 const STOP_TIMEOUT_MS = 30_000;
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -1165,7 +1167,7 @@ export class SubsessionService {
     try {
       sent = this.speech.speak(key, "fallback", truncate(text, FALLBACK_MAX));
     } catch (err) {
-      sent = { ok: false, error: err instanceof Error ? err.message : String(err) };
+      sent = { ok: false, error: errorMessage(err) };
     }
     if (sent.ok) return outcome;
     log.warn({ id, error: sent.error }, "Sub-session fallback answer failed; the owner's message stays for the next turn");

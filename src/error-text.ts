@@ -1,3 +1,5 @@
+import { truncate } from "./truncate.js";
+
 /**
  * One-line, human-readable text for any thrown or reported value.
  *
@@ -37,15 +39,15 @@ export function shortErrorMessage(value: unknown): string {
     if (value !== null && typeof value === "object") {
       const record = value as Record<string, unknown>;
       const pub = read(() => record.publicMessage);
-      if (typeof pub === "string" && pub) return clip(pub, SHORT_MAX);
+      if (typeof pub === "string" && pub) return truncate(pub, SHORT_MAX);
       const message = read(() => record.message);
       // An Error's own message is passed through unclipped: isSafeguardError
       // matches on it.
-      if (typeof message === "string" && message) return value instanceof Error ? message : clip(message, SHORT_MAX);
+      if (typeof message === "string" && message) return value instanceof Error ? message : truncate(message, SHORT_MAX);
       if (value instanceof Error) return read(() => value.name) || "Error";
       return "unknown error (details are in the log)";
     }
-    return value === undefined || value === null ? "unknown error" : clip(String(value), SHORT_MAX);
+    return value === undefined || value === null ? "unknown error" : truncate(String(value), SHORT_MAX);
   } catch {
     return "unknown error";
   }
@@ -61,7 +63,7 @@ const TOTAL_MAX = 2000;
 
 export function describeError(value: unknown): string {
   try {
-    return clip(describe(value), TOTAL_MAX);
+    return truncate(describe(value), TOTAL_MAX);
   } catch {
     return "(unprintable error)";
   }
@@ -71,13 +73,13 @@ function describe(value: unknown): string {
   if (typeof value === "string") return value;
   if (Buffer.isBuffer(value)) return value.toString("utf8");
   if (value instanceof Error) {
-    const head = clip(read(() => value.message) || read(() => value.name) || "Error", HEAD_MAX);
+    const head = truncate(read(() => value.message) || read(() => value.name) || "Error", HEAD_MAX);
     const record = value as unknown as Record<string, unknown>;
     const extras: string[] = [];
     for (const field of ERROR_FIELDS) {
       const shown = fieldText(read(() => record[field]));
       if (shown === null) continue;
-      extras.push(`${field}=${field === "stderr" ? clipStart(shown, FIELD_MAX) : clip(shown, FIELD_MAX)}`);
+      extras.push(`${field}=${field === "stderr" ? clipStart(shown, FIELD_MAX) : truncate(shown, FIELD_MAX)}`);
     }
     return extras.length ? `${head} (${extras.join(", ")})` : head;
   }
@@ -123,10 +125,6 @@ export function safeJson(value: unknown): string {
   } catch {
     return "(unserializable object)";
   }
-}
-
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 function clipStart(text: string, max: number): string {

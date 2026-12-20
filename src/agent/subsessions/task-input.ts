@@ -15,7 +15,8 @@ import { formatRelayEvent, formatReleaseEvent, formatOwnerMessageEvent } from ".
 import type { OwnerTurnMessage } from "../audience.js";
 import { PENDING_INPUT_OWNER_RESERVE, TERMINAL_STATUSES, activeTotalMs, appendInput, type InputOrigin, type SubsessionRecord } from "./types.js";
 import type { MainRelease, OwnerMessageResult } from "./service-types.js";
-import { CONVERSATION_TEXT_MAX, NOT_RELEASABLE, grantQuotaPass, holdInput, inputQueueFull, mainMayRelease, ownerWords, pushConversation, truncate, takeAnsweredAsk } from "./record-helpers.js";
+import { CONVERSATION_TEXT_MAX, NOT_RELEASABLE, grantQuotaPass, holdInput, inputQueueFull, mainMayRelease, ownerWords, pushConversation, takeAnsweredAsk } from "./record-helpers.js";
+import { truncate } from "../../truncate.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
 import { type TurnInFlight } from "./turn-plan.js";
 import { SECRETS_UNKNOWN } from "./spawn-admission.js";

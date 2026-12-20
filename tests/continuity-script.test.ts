@@ -6,6 +6,7 @@ import { ContinuityRunner } from "../src/continuity.js";
 import { runContinuityScript, type ContinuityScriptConfig } from "../src/continuity-script.js";
 import { CONTINUITY_DELIVERY_NOTE } from "../src/continuity-defaults.js";
 import { log } from "../src/logger.js";
+import { watchBus } from "../src/watch/bus.js";
 
 let tmpDir: string;
 
@@ -300,6 +301,27 @@ describe("ContinuityRunner", () => {
       );
     } finally {
       errorSpy.mockRestore();
+    }
+  });
+
+  it("logs a heartbeat the timer fired that throws before its turn", async () => {
+    vi.useFakeTimers();
+    const errorSpy = vi.spyOn(log, "error").mockImplementation(() => undefined);
+    const publish = vi.spyOn(watchBus, "publish").mockImplementation(() => { throw new Error("bus down"); });
+    const runner = new ContinuityRunner(agentStub(vi.fn().mockResolvedValue(undefined)), null, null, { triggerDir: tmpDir, intervalMs: 1_000 });
+
+    try {
+      runner.start();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ err: expect.objectContaining({ message: "bus down" }) }),
+        "Continuity heartbeat failed",
+      );
+    } finally {
+      runner.stop();
+      publish.mockRestore();
+      errorSpy.mockRestore();
+      vi.useRealTimers();
     }
   });
 

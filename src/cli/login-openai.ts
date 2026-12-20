@@ -1,6 +1,8 @@
 import { Command } from "commander";
 import type { LoginHost, LoginIo, OpenaiLoginResult, SignInStoreError, StoredOpenaiSignIn } from "../runtime/opencode/index.js";
 import type { OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
+import { errorMessage } from "../error-text.js";
+import { sleep } from "../sleep.js";
 
 /**
  * `tomo login openai`: sign the OpenCode runtime in to ChatGPT, from a
@@ -59,7 +61,7 @@ function showStatus(deps: LoginOpenaiDeps): number {
     // Told apart by name, not `instanceof`: the class is in the runtime module, which this file loads only when it runs.
     deps.err(isSignInStoreError(err)
       ? `Cannot read the ChatGPT sign-in from ${err.path}: ${deps.scrub(err.detail)}`
-      : `Cannot read the ChatGPT sign-in: ${deps.scrub(err instanceof Error ? err.message : String(err))}`);
+      : `Cannot read the ChatGPT sign-in: ${deps.scrub(errorMessage(err))}`);
     return 1;
   }
   if (signIns.length === 0) {
@@ -102,7 +104,7 @@ export async function runLoginOpenai(deps: LoginOpenaiDeps): Promise<number> {
       refusal = SIGN_IN_OPEN;
     }
   } catch (err) {
-    refusal = `ChatGPT sign-in could not run: ${deps.scrub(err instanceof Error ? err.message : String(err))}`;
+    refusal = `ChatGPT sign-in could not run: ${deps.scrub(errorMessage(err))}`;
   }
   if (refusal !== null || !maintenance || !lock) {
     lock?.release();
@@ -163,7 +165,7 @@ export async function runLoginOpenai(deps: LoginOpenaiDeps): Promise<number> {
       deps.err("Cancelled.");
       return 130;
     }
-    deps.err(`ChatGPT sign-in could not run: ${deps.scrub(err instanceof Error ? err.message : String(err))}`);
+    deps.err(`ChatGPT sign-in could not run: ${deps.scrub(errorMessage(err))}`);
     return 1;
   } finally {
     await host?.close().catch(() => {});
@@ -206,7 +208,7 @@ export const loginOpenaiCommand = new Command("openai")
       scrub: opencode.withoutSecrets,
       io: {
         out: (line) => console.log(line),
-        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        sleep,
         now: () => Date.now(),
         signal: abort.signal,
         openUrl: (url) => {

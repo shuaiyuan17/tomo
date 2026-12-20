@@ -11,7 +11,7 @@ import { type BackendTraits } from "./backend.js";
 import { defuseAttachmentTags } from "../text-utils.js";
 import { OWNER_ACTION_MAX, oneLine, type SubsessionInput } from "./types.js";
 import type { FinishOutcome } from "./service-types.js";
-import { truncate } from "./record-helpers.js";
+import { truncate } from "../../truncate.js";
 import { type ReportDelivery } from "./report-delivery.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
 import { type TurnInFlight, type TurnTally } from "./turn-plan.js";

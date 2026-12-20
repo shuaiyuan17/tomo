@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { HistoryPage } from "../../src/web/protocol.js";
-import { stillMotion } from "./chat-glide.js";
 import { blockKey, messageKey } from "./inline-tools.js";
-import { ENTER_MS } from "./motion.js";
+import { ENTER_MS, reducedMotion } from "./motion.js";
 
 /**
  * How long (ms) a newly read history waits because it records a reply whose
@@ -27,7 +26,7 @@ export function useSettledHistory(history: HistoryPage, blocks: ReadonlyArray<{ 
   const shown = useRef(history);
   const came = useRef({ ids: new Set<string>(), at: new Map<string, number>() });
   const [tick, again] = useState(0);
-  const wait = shown.current === history || document.hidden || stillMotion() ? 0 : holdFor(shown.current, history, came.current.at, performance.now());
+  const wait = shown.current === history || document.hidden || reducedMotion() ? 0 : holdFor(shown.current, history, came.current.at, performance.now());
   if (wait <= 0) shown.current = history;
   const held = wait > 0;
   useEffect(() => {

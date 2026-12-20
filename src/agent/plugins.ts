@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { log } from "../logger.js";
-import { isEnoent } from "../fs-utils.js";
+import { isDirectory, isEnoent } from "../fs-utils.js";
 
 /** Normalized plugin entry from ~/.tomo/config.json `plugins`.
  *
@@ -52,15 +52,6 @@ function expandHome(p: string): string {
  *  names are [a-zA-Z0-9_-]; marketplace ids likewise, joined by "@"). */
 function looksLikePath(ref: string): boolean {
   return ref.includes("/") || ref.startsWith("~") || ref.startsWith(".");
-}
-
-/** statSync follows symlinks, so a symlink to a directory passes. */
-function isDirectory(p: string): boolean {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /** Signals that a directory actually contains plugin components. Some

@@ -12,6 +12,7 @@ import { scrubKnownSecrets } from "../credentials/redactor.js";
 import { isRecord } from "../is-record.js";
 import { scrubSecretValues } from "../redact.js";
 import { isGroupSessionKey, normalizeImessageHandle } from "../sessions/keys.js";
+import { errorMessage } from "../error-text.js";
 
 /**
  * `request_permission`: a sandboxed group turn asks the owner for one more
@@ -647,7 +648,7 @@ export class PermissionBroker {
       let result: string;
       try { result = await run(); } catch (err) {
         log.warn({ err, code: request.code }, "An allowed action failed");
-        result = `It failed: ${err instanceof Error ? err.message : String(err)}`;
+        result = `It failed: ${errorMessage(err)}`;
       }
       // Outside the tool-output redaction hook: mask known secrets here.
       this.deps.notifySession(request.sessionKey, request.groupKey, outcome, `${outcomeText(outcome, request)}\n\n${scrubKnownSecrets(result)}`);

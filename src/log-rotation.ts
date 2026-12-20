@@ -4,6 +4,8 @@ import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 import { isPidAlive } from "./file-lock.js";
 import { isEnoent } from "./fs-utils.js";
+import { errorMessage } from "./error-text.js";
+import { sleep } from "./sleep.js";
 
 /**
  * Size-based rotation for the daemon log (`~/.tomo/logs/tomo.log`).
@@ -211,7 +213,7 @@ export class RotatingLogFile {
   async idle(): Promise<void> {
     while (this.compressing || this.waitingForReopen > 0) {
       if (this.compressing) await this.compressing;
-      else await new Promise((resolve) => setTimeout(resolve, 5));
+      else await sleep(5);
     }
   }
 
@@ -462,7 +464,7 @@ export class RotatingLogFile {
   private fail(step: string, err: unknown): void {
     if (this.failing) return;
     this.failing = true;
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = errorMessage(err);
     this.report(`[tomo] log rotation (${step}) failed for ${this.path}: ${msg}; further failures are not reported until a rotation succeeds`);
   }
 }

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { log } from "../logger.js";
 import { inheritedEnv } from "../child-env.js";
 import { findFfmpeg } from "../ffmpeg.js";
+import { isExecutableFile } from "../fs-utils.js";
 
 /**
  * On-device speech recognition (Apple SpeechAnalyzer + SpeechTranscriber).
@@ -132,16 +133,6 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | ty
     promise.then((value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
       (err: unknown) => { signal.removeEventListener("abort", onAbort); reject(err); });
   });
-}
-
-function isExecutableFile(path: string): boolean {
-  try {
-    if (!statSync(path).isFile()) return false;
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**

@@ -9,6 +9,7 @@ import { decisionLines, reportNoteName } from "./record-helpers.js";
 import type { SubsessionServiceDeps } from "./service-types.js";
 import type { SubsessionStore } from "./store.js";
 import { needsOwner, reportNumber, type SubsessionRecord } from "./types.js";
+import { truncate } from "../../truncate.js";
 
 export const REPORT_NOTE_EXCERPT = 600;
 /** A report note that could not be written is retried in-process, this often, this many times. */
@@ -87,7 +88,7 @@ export class ReportDelivery {
       return;
     }
     const report = record.report ?? "";
-    const excerpt = report.length > REPORT_NOTE_EXCERPT ? `${report.slice(0, REPORT_NOTE_EXCERPT - 1)}…` : report;
+    const excerpt = truncate(report, REPORT_NOTE_EXCERPT);
     const earlier = (record.earlierReports ?? []).map((e) => `#${e.seq}`);
     const note = formatTomoEvent("subsession-report", [
       `Sub-session ${record.id} ("${record.title}") finished. Its report #${record.reportSeq ?? 1}${report.length > REPORT_NOTE_EXCERPT ? " (start; read the whole report with task_status)" : ""}:`,

@@ -342,6 +342,23 @@ describe("LiveSession background-task tracking", () => {
     session.close();
   });
 
+  it("logs a turn's async failure handler that rejects instead of leaving the rejection unhandled", async () => {
+    const factory = vi.fn(() => ({ resolve: () => {}, reject: async () => { throw new Error("handler blew up"); }, onBlock: () => {} }));
+    const session = new LiveSession({} as never, "dm:owner", factory);
+    const harness = harnessRef.current!;
+    harness.pushEvent(assistantEvent("unprompted"));
+    await waitFor(() => factory.mock.calls.length === 1);
+    vi.mocked(log.warn).mockClear();
+
+    session.close();
+    await flushMicrotasks();
+
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.objectContaining({ message: "handler blew up" }) }),
+      "A turn's failure handler threw",
+    );
+  });
+
   it("publishes full task records to the watch bus, REPLACE per change, and an empty set on close", async () => {
     const { watchBus } = await import("../src/watch/bus.js");
     const seen: Array<{ tasks: Array<Record<string, unknown>>; ended?: unknown }> = [];

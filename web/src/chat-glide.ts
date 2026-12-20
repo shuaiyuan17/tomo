@@ -1,5 +1,5 @@
 import { useLayoutEffect, type RefObject } from "react";
-import { MOTION_MS } from "./motion.js";
+import { MOTION_MS, reducedMotion } from "./motion.js";
 import { endOf, pastEnd } from "./rubber-band.js";
 
 /**
@@ -50,8 +50,6 @@ export const glideMs = (steps: readonly number[]) => (steps.length - 1) * STEP_S
 export function glideFrom(x: number, v: number): GlideState {
   return { x, v: x > 0 ? Math.max(v, -OMEGA * x) : x < 0 ? Math.min(v, -OMEGA * x) : 0 };
 }
-
-export const stillMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** How long after a conversation opens its rows still take their size (its tool calls, its pictures): that shows in place. A new row glides even then. */
 const OPENING_MS = 600;
@@ -179,7 +177,7 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       seen = { main: main?.clientHeight ?? 0, width: viewport.clientWidth, height: viewport.clientHeight, pos, last: shown[0], rows: new Map(shown.map((row) => [row, at(row)])) };
       // Filled: the conversation is taller than its view, so what is new comes up from the end; until then it rises in place (styles.css).
       box.toggleAttribute("data-filled", end > 0);
-      if (!before || !following || stillMotion()) return;
+      if (!before || !following || reducedMotion()) return;
       // The window, the on-screen keyboard or a panel beside the chat: everything is moving already.
       if (before.width !== seen.width || before.main !== seen.main) return;
       if (performance.now() - opened < OPENING_MS && seen.last === before.last) return;

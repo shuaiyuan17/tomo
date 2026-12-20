@@ -7,6 +7,7 @@ import { formatTomoEvent } from "../tomo-event.js";
 import { watchBus } from "../watch/bus.js";
 import { formatDuration } from "./format.js";
 import { formatDateTime, joinText, ownerT, type OwnerText } from "../i18n/index.js";
+import { truncateLine } from "../truncate.js";
 
 /**
  * Due-scan cadence, and so the floor on how often a job can fire:
@@ -21,6 +22,8 @@ export const POLL_INTERVAL_MS = 30_000;
 const ACK_MAX_ATTEMPTS = 3;
 /** Retry cadence for an owner report that could not be delivered. */
 export const OWNER_REPORT_RETRY_MS = 10 * 60_000;
+/** How much of a job's message a skipped or parked notice quotes. */
+const JOB_EXCERPT_MAX = 120;
 
 interface PendingAck {
   outcome: CronOutcome;
@@ -218,7 +221,7 @@ export class CronScheduler {
         ...skippedOnce.map((job) => {
           const { lateByMs, dueAt } = job.skipNotice!;
           return t("cron.skippedOnceItem", {
-            name: job.name, id: job.id, due: at(dueAt ?? (job.lastSkippedAt ?? Date.now()) - lateByMs), excerpt: excerpt(job.message),
+            name: job.name, id: job.id, due: at(dueAt ?? (job.lastSkippedAt ?? Date.now()) - lateByMs), excerpt: truncateLine(job.message, JOB_EXCERPT_MAX),
           });
         }),
         t("cron.skippedOnceFooter"),
@@ -246,7 +249,7 @@ export class CronScheduler {
           const when = !started ? ""
             : interrupted ? t("cron.parkedStartedInterrupted", { started: at(started), interrupted: at(interrupted) })
             : t("cron.parkedStarted", { started: at(started) });
-          return t("cron.parkedItem", { name: job.name, id: job.id, when, excerpt: excerpt(job.message) });
+          return t("cron.parkedItem", { name: job.name, id: job.id, when, excerpt: truncateLine(job.message, JOB_EXCERPT_MAX) });
         }),
         t("cron.parkedFooter"),
       ]));
@@ -527,9 +530,4 @@ function logStaleSkip({ job, lateByMs, windowMs }: StaleSkip): void {
     { jobId: job.id, name: job.name, lateByMs, windowMs, nextRunAt: job.nextRunAt },
     `Cron run skipped: missed its slot by ${formatDuration(lateByMs)}, more than its ${formatDuration(windowMs)} staleness window; next run ${job.nextRunAt ? new Date(job.nextRunAt).toISOString() : "none"}`,
   );
-}
-
-function excerpt(text: string, max = 120): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }

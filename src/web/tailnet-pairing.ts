@@ -58,7 +58,7 @@ export type PairDecision = { ok: true; login: string } | { ok: false; reason: Pa
 
 /** How `tailscale status --json` failed: none of the places had it, or it ran and failed. */
 export class OwnerLookupError extends Error {
-  constructor(readonly cause: "cli_unavailable" | "cli_failed") { super(cause); }
+  constructor(override readonly cause: "cli_unavailable" | "cli_failed") { super(cause); }
 }
 
 type Owner = { login: string; cause?: undefined } | { login: null; cause: OwnerCause };

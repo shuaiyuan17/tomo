@@ -135,6 +135,16 @@ export function commandWordIndex(tokens: string[]): number {
   return -1;
 }
 
+/**
+ * The writer the command word at `at` is, if `writers` holds it, else null.
+ * `sed` and `perl` count only with `-i`, as "sed -i" / "perl -i".
+ */
+export function writerAt(tokens: string[], at: number, writers: ReadonlySet<string>): string | null {
+  const word = tokens[at].split("/").pop() ?? "";
+  if (word === "sed" || word === "perl") return tokens.slice(at + 1).some((t) => /^-[a-zA-Z]*i/.test(t)) ? `${word} -i` : null;
+  return writers.has(word) ? word : null;
+}
+
 /** Shell words that open a command list, so the command is the word after. */
 const LIST_KEYWORDS: ReadonlySet<string> = new Set(["{", "!", "if", "then", "else", "elif", "do", "while", "until"]);
 

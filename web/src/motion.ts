@@ -38,7 +38,8 @@ export const FADE = {
   in: { type: "tween", duration: s(MOTION_MS.enter), ease: EASE_SOFT },
   out: { type: "tween", duration: s(MOTION_MS.quick), ease: EASE_SOFT },
 } as const satisfies Record<string, Transition>;
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** The person asked for reduced motion (false where there is no `matchMedia`, as in tests). */
+export const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 let canAnimate = false;
 /** Motion's features have loaded (motion-provider.tsx): from now on an `m` element can leave where it starts. */
 export function motionLoaded(): void { canAnimate = true; }

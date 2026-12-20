@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { EASE_SOFT, MOTION_MS } from "../motion.js";
+import { EASE_SOFT, MOTION_MS, reducedMotion } from "../motion.js";
 
 /**
  * Home's room and the conversation trading places (the conversation in the
@@ -18,7 +18,6 @@ import { EASE_SOFT, MOTION_MS } from "../motion.js";
 type Animate = typeof import("../motion-animate.js").animate;
 let animateFn: Animate | undefined;
 const loadAnimate = () => import("../motion-animate.js").then((m) => { animateFn = m.animate; }, () => { /* No glide: the swap still happens. */ });
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 /**
  * The room's width as a side column: `w-[clamp(280px,28vw,420px)]` in home-page.tsx, the same numbers.
  * The Tasks rail leaves this much room for it, so the conversation in the middle is never crushed.

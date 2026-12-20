@@ -37,6 +37,8 @@ function mkAssistantEvent(parentUuid: string | null, ts: string, text: string) {
   };
 }
 
+type TestEvent = ReturnType<typeof mkUserEvent>;
+
 function mkSummaryEvent(parentUuid: string | null, ts: string, text: string, blockTag?: string) {
   return {
     ...mkUserEvent(parentUuid, ts, text),
@@ -118,7 +120,7 @@ describe("readWholeFile", () => {
 
     const late = readSinceOffset(path, size);
     expect(late.events).toHaveLength(1);
-    expect(late.events[0].uuid).toBe(e2.uuid);
+    expect(late.events[0]).toMatchObject({ uuid: e2.uuid });
   });
 
   it("stops at last-newline boundary and flags partial tail", () => {
@@ -171,8 +173,8 @@ describe("readSinceOffset", () => {
 
     const r = readSinceOffset(path, offset);
     expect(r.events).toHaveLength(2);
-    expect(r.events[0].uuid).toBe(e2.uuid);
-    expect(r.events[1].uuid).toBe(e3.uuid);
+    expect(r.events[0]).toMatchObject({ uuid: e2.uuid });
+    expect(r.events[1]).toMatchObject({ uuid: e3.uuid });
     expect(r.readUpTo).toBe(statSync(path).size);
     expect(r.hasPartialTail).toBe(false);
   });
@@ -194,7 +196,7 @@ describe("readSinceOffset", () => {
 
     const r = readSinceOffset(path, offset);
     expect(r.events).toHaveLength(1);
-    expect(r.events[0].uuid).toBe(e2.uuid);
+    expect(r.events[0]).toMatchObject({ uuid: e2.uuid });
     expect(r.readUpTo).toBe(offsetAfterE2);
     // Specifically: readUpTo must NOT equal the current file size (which
     // includes the partial bytes). Otherwise the partial gets clobbered.
@@ -243,12 +245,12 @@ describe("compactSession", () => {
       .filter((f) => f.endsWith(".tmp"));
 
   /** Five linked events written to `path`; events 1..3 are the compact range. */
-  const seedFiveEvents = (): any[] => {
-    const events: any[] = [];
+  const seedFiveEvents = (): TestEvent[] => {
+    const events: TestEvent[] = [];
     let parent: string | null = null;
     for (let i = 0; i < 5; i++) {
       const ts = `2026-04-30T0${i}:00:00.000Z`;
-      const e = i % 2 === 0
+      const e: TestEvent = i % 2 === 0
         ? mkUserEvent(parent, ts, `msg ${i}`)
         : mkAssistantEvent(parent, ts, `reply ${i}`);
       events.push(e);
@@ -346,9 +348,8 @@ describe("compactSession", () => {
   });
 
   it.each(["", "   \n\t "])("refuses a blank summary and leaves the session untouched (%j)", (blank) => {
-    // Regression: `--summary "$(cat /tmp/x)"` after a reboot cleared /tmp
-    // passed "" through, and the period was replaced by an empty block with
-    // status ok.
+    // `--summary "$(cat /tmp/x)"` after a reboot cleared /tmp passes "": the
+    // period must not be replaced by an empty block with status ok.
     const events = seedFiveEvents();
     const original = readFileSync(path, "utf-8");
 
@@ -481,8 +482,11 @@ describe("compactSession", () => {
       ? readFileSync(archivePath, "utf-8").trim().split("\n").map((l) => JSON.parse(l))
       : [];
     function seedRerun() {
-      const oldDaily = { ...mkSummaryEvent(null, "2026-05-04T08:00:00.000Z", "[daily 2026-05-04 — 2 events summarized]\n\nold take"), blockTag: "daily 2026-05-04" };
-      (oldDaily as any).message = { role: "user", content: "[daily 2026-05-04 — 2 events summarized]\n\nold take" };
+      const oldDaily = {
+        ...mkSummaryEvent(null, "2026-05-04T08:00:00.000Z", "[daily 2026-05-04 — 2 events summarized]\n\nold take"),
+        blockTag: "daily 2026-05-04",
+        message: { role: "user", content: "[daily 2026-05-04 — 2 events summarized]\n\nold take" },
+      };
       const late = mkUserEvent(oldDaily.uuid, "2026-05-04T20:00:00.000Z", "late on the 4th");
       const next = mkUserEvent(late.uuid, "2026-05-05T09:00:00.000Z", "the 5th");
       mkdirSync(dirname(path), { recursive: true });

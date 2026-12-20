@@ -145,12 +145,12 @@ describe("tomo doctor", () => {
 });
 
 describe("checkTelegramToken", () => {
-  const respond = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  const respond = (status: number, body: unknown): typeof fetch => vi.fn(async () => new Response(JSON.stringify(body), { status }));
   it("reads the bot's name, and tells a bad token from a network problem", async () => {
     expect(await checkTelegramToken("t", respond(200, { ok: true, result: { id: 5, username: "tomo_bot" } }))).toEqual({ kind: "ok", username: "tomo_bot", id: 5 });
     expect(await checkTelegramToken("t", respond(401, { ok: false }))).toEqual({ kind: "rejected" });
     expect(await checkTelegramToken("t", respond(404, { ok: false }))).toEqual({ kind: "rejected" });
-    expect((await checkTelegramToken("t", (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch)).kind).toBe("unreachable");
+    expect((await checkTelegramToken("t", async () => { throw new TypeError("fetch failed"); })).kind).toBe("unreachable");
   });
 });
 
@@ -251,8 +251,8 @@ describe("telegramPrivateSenders", () => {
   it("lists who wrote to the bot privately, without confirming any update", async () => {
     const { telegramPrivateSenders } = await import("../src/cli/setup-probes.js");
     const urls: string[] = [];
-    const fetchFn = (async (url: string) => {
-      urls.push(url);
+    const fetchFn: typeof fetch = async (url) => {
+      urls.push(String(url));
       return new Response(JSON.stringify({ ok: true, result: [
         { message: { text: " 482913 ", chat: { type: "private" }, from: { id: 1, first_name: "Sam", username: "sam" } } },
         { message: { text: "482913", chat: { type: "private" }, from: { id: 1, first_name: "Sam", username: "sam" } } },
@@ -261,14 +261,14 @@ describe("telegramPrivateSenders", () => {
         { message: { text: "482913", chat: { type: "group" }, from: { id: 2, first_name: "Other" } } },
         { message: { text: "482913", chat: { type: "private" }, from: { id: 3, is_bot: true, first_name: "Bot" } } },
       ] }), { status: 200 });
-    }) as unknown as typeof fetch;
+    };
     expect(await telegramPrivateSenders("t", "482913", fetchFn)).toEqual({ kind: "ok", senders: [{ id: "1", name: "Sam (@sam)" }] });
     // No offset: Telegram keeps every update for the running Tomo.
     expect(urls[0]).not.toContain("offset");
     // And the bot's update subscription is left alone.
     expect(urls[0]).not.toContain("allowed_updates");
     const full = { ok: true, result: Array.from({ length: 100 }, () => ({ message: { text: "old", chat: { type: "private" }, from: { id: 9, first_name: "X" } } })) };
-    expect(await telegramPrivateSenders("t", "482913", (async () => new Response(JSON.stringify(full), { status: 200 })) as unknown as typeof fetch)).toEqual({ kind: "backlog" });
-    expect(await telegramPrivateSenders("t", "1", (async () => new Response("{}", { status: 409 })) as unknown as typeof fetch)).toEqual({ kind: "busy" });
+    expect(await telegramPrivateSenders("t", "482913", async () => new Response(JSON.stringify(full), { status: 200 }))).toEqual({ kind: "backlog" });
+    expect(await telegramPrivateSenders("t", "1", async () => new Response("{}", { status: 409 }))).toEqual({ kind: "busy" });
   });
 });

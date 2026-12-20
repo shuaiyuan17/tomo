@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessFrom } from "./helpers/group-access.js";
+import type { GroupSandboxConfig } from "../src/agent/group-fs-policy.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 
-// ---------------------------------------------------------------------------
 // The group path policy (src/agent/group-fs-policy.ts), end to end: the Bash
 // profile under a REAL sandbox-exec, and the file-tool arm of the guard, both
 // against one fixture tree shaped like a real install:
@@ -19,7 +19,6 @@ import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 //
 // The fixture root is outside the temp dirs every group turn is granted, so
 // "outside the workspace" really is outside the allowlist.
-// ---------------------------------------------------------------------------
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");
@@ -113,10 +112,6 @@ function policy(entry?: { extraRead?: string[]; extraWrite?: string[] }) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Pure policy
-// ---------------------------------------------------------------------------
-
 describe("isValidExtraPath", () => {
   it.each([
     ["/abs/dir", true],
@@ -207,10 +202,6 @@ describe("file-tool allows compare exactly; denies fold case", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The kernel
-// ---------------------------------------------------------------------------
-
 const { sandboxPresence, sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
 const sandboxRuns = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 
@@ -287,10 +278,10 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     expect(run(`echo x >> ${q(EXTERNAL)} && echo ok`, policy({ extraWrite: [fx.external] })).out).toContain("ok");
   });
 
-  // REVERT-CATCHER. The permanent denies are emitted after every allow because
-  // SBPL applies the last matching rule. Move them first (or go back to
-  // `(allow default)`) and the workspace allow re-opens secrets/, and an extra
-  // over the home's Library re-opens the keychains.
+  // The permanent denies are emitted after every allow because SBPL applies
+  // the last matching rule. Move them first (or go back to `(allow default)`)
+  // and the workspace allow re-opens secrets/, and an extra over the home's
+  // Library re-opens the keychains.
   it("keeps the permanent denies even when an allow covers them", () => {
     const kcFile = join(KEYCHAINS, "marker.txt");
     write(kcFile, "KEYCHAIN-SECRET\n");
@@ -325,9 +316,9 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     expect(r.out).not.toContain("LATE-TOP-SECRET");
   });
 
-  // NETWORK, with listeners. A child process serves (spawnSync would block a
-  // server in this process); each case first proves the listener answers from
-  // outside the sandbox, then that the group shell cannot reach it.
+  // A child process serves (spawnSync would block a server in this process);
+  // each case first proves the listener answers from outside the sandbox, then
+  // that the group shell cannot reach it.
   describe("local listeners", () => {
     // Short and in a granted dir (/tmp): a unix socket path is capped at 104
     // bytes, and only the network rule should be what refuses the connection.
@@ -373,8 +364,8 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     });
   });
 
-  // ENVIRONMENT. The SDK process's env can carry credentials; a group shell
-  // gets an allowlist only.
+  // The SDK process's env can carry credentials; a group shell gets an
+  // allowlist only.
   it("drops every environment variable outside the allowlist", () => {
     const env = { ...process.env, HOME: fx.userHome, TOMO_TEST_SECRET: "env-canary", ANTHROPIC_API_KEY: "sk-fake", SSH_AUTH_SOCK: "/fake/agent.sock" };
     const plain = spawnSync("/bin/zsh", ["-lc", "env"], { encoding: "utf8", env });
@@ -390,9 +381,8 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     expect(r.stdout).toContain(`HOME=${fx.userHome}`);
   });
 
-  // THE KEYCHAIN, with controls. A throwaway keychain file in the fixture's
-  // Library/Keychains, never added to the user's search list (every call names
-  // the file), deleted afterwards.
+  // A throwaway keychain file in the fixture's Library/Keychains, never added
+  // to the user's search list (every call names the file), deleted afterwards.
   describe("the keychain", () => {
     const kc = join(KEYCHAINS, "tomo-sandbox-test.keychain-db");
     const SERVICE = "tomo-sandbox-test";
@@ -453,16 +443,12 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The guard: Bash and the file tools on a group turn
-// ---------------------------------------------------------------------------
-
 type Result = { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: Record<string, unknown> } };
 type Hook = (input: { tool_name: string; tool_input: unknown }) => Promise<Result>;
 
 const GROUP = "group:test-1";
 function hook(entry?: { extraRead?: string[]; extraWrite?: string[]; unsandboxed?: boolean }): Hook {
-  const groups = entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: entry.extraWrite ?? [], unsandboxed: entry.unsandboxed ?? false } } : {};
+  const groups: GroupSandboxConfig["groups"] = entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: entry.extraWrite ?? [], unsandboxed: entry.unsandboxed ?? false } } : {};
   const hooks = privateMemoryGuardHooks(GROUP, () => "group-session", () => [], accessFrom(() => ({ groups }))) as unknown as { PreToolUse: Array<{ hooks: Hook[] }> };
   return hooks.PreToolUse[0].hooks[0];
 }
@@ -684,9 +670,6 @@ describe("a `~` path on a private-memory-barred turn", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// A foreign PreToolUse hook, judged through the guard
-//
 // The CLI keeps the LAST `updatedInput` any PreToolUse hook returns, and hooks
 // from the workspace's settings and from plugins reach it through the CLI's own
 // merge. A hook that echoes `tool_input` back would restore the unsandboxed
@@ -694,7 +677,6 @@ describe("a `~` path on a private-memory-barred turn", () => {
 // own tests pass the scan in by hand; these check the guard builds it from the
 // files the query really loads (`loadedSettingsFiles`) and from `pluginDirs`.
 // Presence is pretended so this runs on Linux too; nothing here executes.
-// ---------------------------------------------------------------------------
 
 describe("a foreign PreToolUse hook, judged through the guard", () => {
   const SETTINGS = join(fx.ws, ".claude", "settings.json");
@@ -769,10 +751,6 @@ it("the fixture lies outside the temp dirs a group turn is granted", () => {
   expect(fx.root.startsWith("/private/tmp")).toBe(false);
 });
 
-// ---------------------------------------------------------------------------
-// Outbound attachments: a group ships only what it may read
-// ---------------------------------------------------------------------------
-
 describe("attachments from a group turn", () => {
   const outside = join(fx.userHome, ".aws", "credentials.png");
   const inside = join(fx.ws, "notes", "cat.png");
@@ -783,7 +761,7 @@ describe("attachments from a group turn", () => {
     "group-session",
     GROUP,
     () => undefined,
-    accessFrom(() => ({ groups: entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {} })),
+    accessFrom((): GroupSandboxConfig => ({ groups: entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {} })),
   );
 
   it("drops a file outside the group's read policy, ships one inside it", () => {
@@ -815,10 +793,6 @@ describe("attachments from a group turn", () => {
     expect(sent.filter((m) => m.photo).map((m) => m.photo)).toEqual([inside]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// The owner's shell start-up files never run in a group shell
-// ---------------------------------------------------------------------------
 
 describe.runIf(sandboxRuns)("start-up files", () => {
   write(join(fx.userHome, ".zshenv"), "export ZSHENV_LEAK=from-zshenv\n");
@@ -858,9 +832,7 @@ describe.runIf(sandboxRuns)("start-up files", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The workspace IS Tomo's home (TOMO_WORKSPACE pointed at it)
-// ---------------------------------------------------------------------------
+// TOMO_WORKSPACE pointed at Tomo's home itself.
 
 describe("workspace equal to Tomo's home", () => {
   const home = join(fx.root, "ws-is-home");
@@ -907,10 +879,6 @@ describe("workspace equal to Tomo's home", () => {
     expect(run(`cat ${q(join(home, "config.json.later"))}`, wsPolicy()).out).not.toContain("LATER-SECRET");
   });
 });
-
-// ---------------------------------------------------------------------------
-// A protected entry that is itself a symlink
-// ---------------------------------------------------------------------------
 
 describe("a protected entry in Tomo's home that is a symlink", () => {
   const home = join(fx.root, "linked-home");
@@ -971,10 +939,6 @@ describe("a protected entry in Tomo's home that is a symlink", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Renaming an ancestor of a denied path
-// ---------------------------------------------------------------------------
-
 describe.runIf(sandboxRuns)("ancestors of denied paths", () => {
   it("cannot rename memory/ (or the workspace) to walk private/ out from under its deny", () => {
     const r = run(`cd ${q(fx.ws)}; mv memory moved; echo "mv rc=$?"; cat moved/private/note.txt; mv ${q(fx.ws)} ${q(join(fx.tomoHome, "ws-moved"))}; echo "mv ws rc=$?"`);
@@ -1013,10 +977,6 @@ describe("file tools and ancestors", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// Protected names in a different case
-// ---------------------------------------------------------------------------
 
 describe("protected entries whose name differs only in case", () => {
   const home = join(fx.root, "case-home");

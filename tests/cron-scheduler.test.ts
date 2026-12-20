@@ -5,6 +5,7 @@ import { log } from "../src/logger.js";
 import { parseTomoEvent } from "../src/tomo-event.js";
 import { watchBus } from "../src/watch/bus.js";
 import type { Agent } from "../src/agent.js";
+import type { OwnerText } from "../src/i18n/index.js";
 import { addAt, addEvery, cronBodies as bodies, editJobs, hangingAgent, makeJobsDue as makeDue, tick, tickSettles, waitFor } from "./helpers/cron.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +19,11 @@ vi.mock("../src/logger.js", () => ({
     debug: vi.fn(),
   },
 }));
+
+/** The scheduler calls only these two methods of the Agent. */
+function cronAgent(part: Partial<Pick<Agent, "handleCronMessage" | "notifyOwner">>): Agent {
+  return part as Agent;
+}
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), "tomo-test-cron-scheduler-"));
 // The root is unique to this run, so nothing else will clean it up.
@@ -57,18 +63,18 @@ describe("CronScheduler", () => {
     // Fake agent whose cron turns only finish when the test releases them —
     // simulates a slow agent turn (these can take minutes for real).
     const inFlight: Array<{ key: string; resolve: (ok: boolean) => void }> = [];
-    const fakeAgent = {
+    const fakeAgent = cronAgent({
       handleCronMessage: vi.fn(
         (_msg: string, key: string) =>
           new Promise<boolean>((resolve) => inFlight.push({ key, resolve })),
       ),
-    } as unknown as Agent;
+    });
 
     const scheduler = new CronScheduler(fakeAgent, store);
     const tickDone = tick(scheduler);
 
-    // Both jobs must be dispatched while NEITHER has completed. The old
-    // serial loop would hold job-b hostage until job-a's turn resolved.
+    // Both jobs must be dispatched while NEITHER has completed. A serial loop
+    // would hold job-b hostage until job-a's turn resolved.
     await waitFor(() => expect(inFlight).toHaveLength(2));
     expect(inFlight.map((c) => c.key).sort()).toEqual(["dm:alice", "dm:bob"]);
 
@@ -90,9 +96,9 @@ describe("CronScheduler", () => {
       addEvery(store, { name: "broken", message: "broken", sessionKey: "dm:bob" });
       makeDue(TEST_PATH);
       editJobs(TEST_PATH, (jobs) => Object.assign(jobs.find((j) => j.name === "broken")!, { schedule: bad }, edit));
-      const notifyOwner = vi.fn(async () => true);
+      const notifyOwner = vi.fn(async (_text: OwnerText) => true);
       const ran: string[] = [];
-      const agent = { handleCronMessage: vi.fn(async (_msg: string, key: string) => { ran.push(key); return true; }), notifyOwner } as unknown as Agent;
+      const agent = cronAgent({ handleCronMessage: vi.fn(async (_msg: string, key: string) => { ran.push(key); return true; }), notifyOwner });
       return { store, notifyOwner, ran, agent, broken: () => store.list().find((j) => j.name === "broken")! };
     }
 
@@ -102,7 +108,7 @@ describe("CronScheduler", () => {
       expect(h.ran).toEqual(["dm:alice"]);
       expect(h.broken()).toMatchObject({ enabled: false, nextRunAt: null, lastStatus: "interrupted", lastCompletedRunId: "r1" });
       await waitFor(() => expect(h.broken().scheduleErrorNotice).toBeNull());
-      expect((h.notifyOwner.mock.calls[0] as unknown as [string])[0]).toMatch(/can't be read[^]*"broken"/);
+      expect(h.notifyOwner.mock.calls[0][0]).toMatch(/can't be read[^]*"broken"/);
       await tick(new CronScheduler(h.agent, new CronStore(TEST_PATH)));
       expect(h.notifyOwner).toHaveBeenCalledTimes(1);
     });
@@ -143,20 +149,20 @@ describe("CronScheduler", () => {
     makeDue(TEST_PATH, "slow");
 
     const inFlight: Array<{ key: string; resolve: (ok: boolean) => void }> = [];
-    const fakeAgent = {
+    const fakeAgent = cronAgent({
       handleCronMessage: vi.fn(
         (_msg: string, key: string) =>
           new Promise<boolean>((resolve) => inFlight.push({ key, resolve })),
       ),
-    } as unknown as Agent;
+    });
 
     const scheduler = new CronScheduler(fakeAgent, store);
     const tick1 = tick(scheduler);
     await waitFor(() => expect(inFlight).toHaveLength(1));
 
     // "later" comes due while "slow" is still running. The next poll must
-    // dispatch it (the old whole-tick guard skipped every poll until the
-    // slow job finished) — and must NOT re-fire the in-flight "slow" job,
+    // dispatch it (a whole-tick guard would skip every poll until the slow
+    // job finished) — and must NOT re-fire the in-flight "slow" job,
     // which is still due on disk because markRun hasn't advanced it yet.
     makeDue(TEST_PATH, "later");
     const tick2 = tick(scheduler);
@@ -189,9 +195,9 @@ describe("CronScheduler", () => {
     // Matches the real contract: handleCronMessage never rejects — it
     // resolves false when the turn errored (the agent handles delivery of
     // the error itself).
-    const fakeAgent = {
+    const fakeAgent = cronAgent({
       handleCronMessage: vi.fn((msg: string) => Promise.resolve(!msg.includes("fail"))),
-    } as unknown as Agent;
+    });
 
     const scheduler = new CronScheduler(fakeAgent, store);
     await tick(scheduler);
@@ -211,12 +217,12 @@ describe("CronScheduler", () => {
     makeDue(TEST_PATH);
     // handleCronMessage reports an empty turn through onEmpty and still
     // resolves true (the turn ran); a deliberate NO_REPLY just resolves true.
-    const fakeAgent = {
+    const fakeAgent = cronAgent({
       handleCronMessage: vi.fn((msg: string, _key: string, options: { onEmpty?: () => void }) => {
         if (msg.includes("empty")) options.onEmpty?.();
         return Promise.resolve(true);
       }),
-    } as unknown as Agent;
+    });
 
     await tick(new CronScheduler(fakeAgent, store));
 
@@ -227,14 +233,12 @@ describe("CronScheduler", () => {
     expect(jobs.find((j) => j.name === "job-silent")?.lastStatus).toBe("ok");
   });
 
-  // --- restart / interrupted-run recovery -------------------------------
-  //
   // A cron run can outlive the daemon: `tomo restart` during a run, a crash,
   // a kill. nextRunAt only advances on completion and the in-flight guard is
   // memory-only, so the fresh process finds a job that is still "due".
 
-  // POLICY (2026-11-14): an interrupted run is never re-run automatically —
-  // after a crash or kill exactly as after a graceful restart.
+  // An interrupted run is never re-run automatically: after a crash or kill
+  // exactly as after a graceful restart.
   it("never re-fires a recurring job a crash interrupted; tells the owner once and waits for the next slot", async () => {
     const storeA = new CronStore(TEST_PATH);
     addEvery(storeA, { name: "quiet-hours", message: "Do the upgrade." });
@@ -415,8 +419,8 @@ describe("CronScheduler", () => {
     // Parked by an older version: disabled and interrupted, never reported.
     editJobs(TEST_PATH, ([j]) => { Object.assign(j, { enabled: false, nextRunAt: null, lastStatus: "interrupted" }); });
 
-    const notifyOwner = vi.fn(async () => false);
-    const agent = { handleCronMessage: vi.fn(), notifyOwner } as unknown as Agent;
+    const notifyOwner = vi.fn(async (_text: OwnerText) => false);
+    const agent = cronAgent({ handleCronMessage: vi.fn(), notifyOwner });
     const scheduler = new CronScheduler(agent, new CronStore(TEST_PATH));
     scheduler.start();
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(1));
@@ -461,8 +465,8 @@ describe("CronScheduler", () => {
     lateBy.monthly = now - lastMonthFirst.getTime();
     editJobs(TEST_PATH, (jobs) => { for (const job of jobs) job.nextRunAt = now - lateBy[job.name]; });
 
-    const notifyOwner = vi.fn(async () => true);
-    const agent = { handleCronMessage: vi.fn(() => Promise.resolve(true)), notifyOwner } as unknown as Agent;
+    const notifyOwner = vi.fn(async (_text: OwnerText) => true);
+    const agent = cronAgent({ handleCronMessage: vi.fn(() => Promise.resolve(true)), notifyOwner });
     const scheduler = new CronScheduler(agent, store);
     await tick(scheduler);
 
@@ -477,7 +481,7 @@ describe("CronScheduler", () => {
 
     // The owner hears about the skips — once, in one message, not per job.
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(1));
-    const text = (notifyOwner.mock.calls[0] as unknown as [string])[0];
+    const text = notifyOwner.mock.calls[0][0];
     expect(text).toContain("2 scheduled runs were missed");
     expect(text).toContain('"brief"');
     expect(text).toContain('"hourly"');
@@ -493,16 +497,16 @@ describe("CronScheduler", () => {
     editJobs(TEST_PATH, ([j]) => { j.nextRunAt = Date.now() - 5 * 3_600_000; });
 
     // Daemon 1 skips the run but has nowhere to send the DM, then goes away.
-    const unreachable = vi.fn(async () => false);
-    await tick(new CronScheduler({ handleCronMessage: vi.fn(), notifyOwner: unreachable } as unknown as Agent, store));
+    const unreachable = vi.fn(async (_text: OwnerText) => false);
+    await tick(new CronScheduler(cronAgent({ handleCronMessage: vi.fn(), notifyOwner: unreachable }), store));
     await waitFor(() => expect(unreachable).toHaveBeenCalledTimes(1));
     await new Promise((r) => setTimeout(r, 10));
 
     // Daemon 2 has nothing new to skip, but still owes the owner the notice.
-    const notifyOwner = vi.fn(async () => true);
-    await tick(new CronScheduler({ handleCronMessage: vi.fn(() => Promise.resolve(true)), notifyOwner } as unknown as Agent, new CronStore(TEST_PATH)));
+    const notifyOwner = vi.fn(async (_text: OwnerText) => true);
+    await tick(new CronScheduler(cronAgent({ handleCronMessage: vi.fn(() => Promise.resolve(true)), notifyOwner }), new CronStore(TEST_PATH)));
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(1));
-    expect((notifyOwner.mock.calls[0] as unknown as [string])[0]).toContain('"hourly"');
+    expect(notifyOwner.mock.calls[0][0]).toContain('"hourly"');
     await waitFor(() => expect(new CronStore(TEST_PATH).list()[0].skipNotice ?? null).toBeNull());
   });
 
@@ -515,11 +519,11 @@ describe("CronScheduler", () => {
       Object.assign(legacy, { enabled: false, nextRunAt: null, lastStatus: "interrupted" });
     });
 
-    const notifyOwner = vi.fn(async () => true);
-    const agent = { handleCronMessage: vi.fn(() => Promise.resolve(true)), notifyOwner } as unknown as Agent;
+    const notifyOwner = vi.fn(async (_text: OwnerText) => true);
+    const agent = cronAgent({ handleCronMessage: vi.fn(() => Promise.resolve(true)), notifyOwner });
     await tick(new CronScheduler(agent, store));
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(1));
-    const text = (notifyOwner.mock.calls[0] as unknown as [string])[0];
+    const text = notifyOwner.mock.calls[0][0];
     expect(text).toContain('"hourly"');
     expect(text).toContain('"legacy"');
   });
@@ -529,8 +533,8 @@ describe("CronScheduler", () => {
     addEvery(store, { name: "hourly", message: "x", everyMs: 3_600_000 });
     editJobs(TEST_PATH, ([j]) => { j.nextRunAt = Date.now() - 5 * 3_600_000; });
 
-    const notifyOwner = vi.fn(async () => false);
-    const agent = { handleCronMessage: vi.fn(() => Promise.resolve(true)), notifyOwner } as unknown as Agent;
+    const notifyOwner = vi.fn(async (_text: OwnerText) => false);
+    const agent = cronAgent({ handleCronMessage: vi.fn(() => Promise.resolve(true)), notifyOwner });
     const scheduler = new CronScheduler(agent, store);
     await tick(scheduler);
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(1));
@@ -540,7 +544,7 @@ describe("CronScheduler", () => {
     retryDelayPasses();
     await tick(scheduler);
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(2));
-    expect((notifyOwner.mock.calls[1] as unknown as [string])[0]).toContain('"hourly"');
+    expect(notifyOwner.mock.calls[1][0]).toContain('"hourly"');
   });
 
   it("leaves the normal cadence alone across a restart with no interrupted run", async () => {
@@ -549,12 +553,12 @@ describe("CronScheduler", () => {
     makeDue(TEST_PATH);
 
     const calls: string[] = [];
-    const agent = {
+    const agent = cronAgent({
       handleCronMessage: vi.fn((msg: string) => {
         calls.push(msg);
         return Promise.resolve(true);
       }),
-    } as unknown as Agent;
+    });
 
     // A complete run, then a restart before the next slot is due.
     await tick(new CronScheduler(agent, store));
@@ -579,8 +583,6 @@ describe("CronScheduler", () => {
     expect(calls).toHaveLength(2);
     expect(bodies(calls)[1]).toBe('Scheduled task "hourly" triggered. tick');
   });
-
-  // --- failure handling around the store -------------------------------
 
   it("skips the due-scan while recovery cannot persist, and never re-fires the interrupted run", async () => {
     // Recovery is a precondition for the due-scan. An unreadable store would
@@ -621,9 +623,9 @@ describe("CronScheduler", () => {
     addAt(store, 60_000, { name: "send-the-order", message: "Place the order." });
     makeDue(TEST_PATH);
 
-    const agent = {
+    const agent = cronAgent({
       handleCronMessage: vi.fn(() => Promise.resolve(true)),
-    } as unknown as Agent;
+    });
 
     const markRun = vi.spyOn(store, "markRun");
     markRun.mockImplementationOnce(() => { throw new Error("ENOSPC"); });
@@ -648,9 +650,9 @@ describe("CronScheduler", () => {
     addAt(store, 60_000, { name: "send-the-order", message: "Place the order." });
     makeDue(TEST_PATH);
 
-    const agent = {
+    const agent = cronAgent({
       handleCronMessage: vi.fn(() => Promise.resolve(true)),
-    } as unknown as Agent;
+    });
 
     vi.spyOn(store, "markRun").mockImplementation(() => { throw new Error("ENOSPC"); });
     const scheduler = new CronScheduler(agent, store);
@@ -671,9 +673,9 @@ describe("CronScheduler", () => {
     addEvery(store, { name: "hourly" });
     makeDue(TEST_PATH);
 
-    const agent = {
+    const agent = cronAgent({
       handleCronMessage: vi.fn(() => Promise.resolve(true)),
-    } as unknown as Agent;
+    });
 
     const markStarted = vi.spyOn(store, "markStarted");
     markStarted.mockImplementationOnce(() => { throw new Error("EIO"); });
@@ -755,8 +757,6 @@ describe("CronScheduler", () => {
     expect(new CronStore(TEST_PATH).get(job.id)!.lastStatus).not.toBe("interrupted");
   });
 
-  // --- what the scheduler tells the rest of the daemon ---------------------
-
   it("publishes cron.fired and cron.done on the watch bus, ok only for a clean run", async () => {
     // The metrics exporter, the web UI's scheduled view and the watch TUI all
     // count runs from these two events; nothing else reports them.
@@ -770,14 +770,14 @@ describe("CronScheduler", () => {
         addEvery(store, { name, message: name, sessionKey: `dm:${name}` });
       }
       makeDue(TEST_PATH);
-      const agent = {
+      const agent = cronAgent({
         handleCronMessage: vi.fn(async (msg: string, _key: string, options: { onEmpty?: () => void; onStopped?: () => void }) => {
           if (msg.includes("empty")) options.onEmpty?.();
           if (msg.includes("stopped")) options.onStopped?.();
           return !msg.includes("failed");
         }),
-        notifyOwner: vi.fn(async () => true),
-      } as unknown as Agent;
+        notifyOwner: vi.fn(async (_text: OwnerText) => true),
+      });
       await tick(new CronScheduler(agent, store));
 
       const fired = events.filter((e) => e.type === "cron.fired").map((e) => e.name).sort();
@@ -800,7 +800,7 @@ describe("CronScheduler", () => {
       new CronStore(TEST_PATH).remove(id);
       return realMarkStarted(id);
     });
-    const agent = { handleCronMessage: vi.fn(async () => true) } as unknown as Agent;
+    const agent = cronAgent({ handleCronMessage: vi.fn(async () => true) });
 
     await tick(new CronScheduler(agent, store));
 
@@ -821,7 +821,7 @@ describe("CronScheduler", () => {
       new CronStore(TEST_PATH).setEnabled(id, false);
       return realMarkStarted(id, dueBy);
     });
-    const agent = { handleCronMessage: vi.fn(async () => true) } as unknown as Agent;
+    const agent = cronAgent({ handleCronMessage: vi.fn(async () => true) });
 
     await tick(new CronScheduler(agent, store));
 
@@ -842,7 +842,7 @@ describe("CronScheduler", () => {
       editJobs(TEST_PATH, (jobs) => { for (const j of jobs) if (j.id === id) j.nextRunAt = later; });
       return realMarkStarted(id, dueBy);
     });
-    const agent = { handleCronMessage: vi.fn(async () => true) } as unknown as Agent;
+    const agent = cronAgent({ handleCronMessage: vi.fn(async () => true) });
 
     await tick(new CronScheduler(agent, store));
 
@@ -856,7 +856,7 @@ describe("CronScheduler", () => {
     const store = new CronStore(TEST_PATH);
     addEvery(store, { name: "broken", message: "x" });
     makeDue(TEST_PATH);
-    const agent = { handleCronMessage: vi.fn(async () => { throw new Error("contract broken"); }) } as unknown as Agent;
+    const agent = cronAgent({ handleCronMessage: vi.fn(async () => { throw new Error("contract broken"); }) });
 
     await tick(new CronScheduler(agent, store));
 
@@ -875,9 +875,9 @@ describe("CronScheduler", () => {
     addEvery(store, { name: "daily-backup", message: "Run the backup." });
     makeDue(TEST_PATH);
 
-    const fakeAgent = {
+    const fakeAgent = cronAgent({
       handleCronMessage: vi.fn(() => Promise.resolve(true)),
-    } as unknown as Agent;
+    });
 
     const scheduler = new CronScheduler(fakeAgent, store);
     await tick(scheduler);

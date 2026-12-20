@@ -4,23 +4,21 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
 // No new symlinks from a group shell.
 //
-// THE RACE THIS CLOSES. Creating a symlink does not read its target, so a
+// The race this closes: creating a symlink does not read its target, so a
 // group shell could `ln -s` a link into memory/private/ although it cannot
 // read there. A process it starts in the background outlives the Bash call
 // and swaps a harmless path between a plain file and that link. The file
 // tools' gates resolve the path when they judge the call; the CLI opens the
 // file afterwards. A swap that lands in between hands the model the private
-// file (measured on main with the gates called directly: 27 reads in 300).
+// file (with the gates called directly and no such rule, 27 reads in 300).
 //
-// The profile now refuses to create a symlink anywhere, so there is nothing
-// to swap in. Two halves, as in the other sandbox tests: the profile TEXT
-// (any host; `sandbox-exec` is pretended present) and the rewrite EXECUTED
-// under the real `sandbox-exec` (macOS only), for a group's own turn and for
-// its turn summoned into the owner's dm: session.
-// ---------------------------------------------------------------------------
+// The profile refuses to create a symlink anywhere, so there is nothing to
+// swap in. Two halves, as in the other sandbox tests: the profile TEXT (any
+// host; `sandbox-exec` is pretended present) and the rewrite EXECUTED under
+// the real `sandbox-exec` (macOS only), for a group's own turn and for its
+// turn summoned into the owner's dm: session.
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");
@@ -104,7 +102,7 @@ function profileOf(wrapped: string): string[] {
 const SYMLINK_DENY = "(deny file-write-create (vnode-type SYMLINK))";
 
 describe("the profile: no new symlinks", () => {
-  // REVERT-CATCHER: without the rule the line is not there.
+  // After every allow: in a sandbox profile the last matching rule wins.
   it.each(["group", "summoned"] as const)("%s turn: symlink creation is denied, after every allow", async (turn) => {
     const profile = profileOf(await rewrite(turn, "ls"));
     const at = profile.indexOf(SYMLINK_DENY);
@@ -120,10 +118,6 @@ describe("the profile: no new symlinks", () => {
     expect(out.hookSpecificOutput?.permissionDecision).toBeUndefined();
   });
 });
-
-// ---------------------------------------------------------------------------
-// The kernel
-// ---------------------------------------------------------------------------
 
 const sandboxRuns = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 const q = shellSingleQuote;

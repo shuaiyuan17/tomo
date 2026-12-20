@@ -3,11 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-// ---------------------------------------------------------------------------
-// The prompt of a group whose policy opens part of memory (#1075): MEMORY.md,
-// the memory files list and the people roster hold only that part. Hermetic,
-// as tests/workspace.test.ts: the workspace module resolves its paths at load.
-// ---------------------------------------------------------------------------
+// The prompt of a group whose policy opens part of memory: MEMORY.md, the
+// memory files list and the people roster hold only that part. Hermetic, as
+// tests/workspace.test.ts: the workspace module resolves its paths at load.
 
 const TEST_HOME = mkdtempSync(join(tmpdir(), "tomo-memory-view-prompt-"));
 const WS = join(TEST_HOME, ".tomo", "workspace");

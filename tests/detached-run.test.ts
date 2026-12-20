@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 
-// `tomo autostart reinstall` run from Tomo's own shell tool was killed with
-// the daemon (its process group), half done. The reinstall now runs in its
-// own session: killing the caller's whole group must not stop it.
+// `tomo autostart reinstall` can run from Tomo's own shell tool, whose process
+// group dies with the daemon. Run in its own session, it is not left half done
+// when the caller's whole group is killed.
 describe("runDetachedAndWait", () => {
   let dir: string | undefined;
   afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });

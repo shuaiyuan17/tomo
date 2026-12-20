@@ -4,14 +4,13 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
 // Other groups' memory folders and the group shell.
 //
 // The file tools refuse `memory/groups/<other>/` in the guard; the shell has
-// only its sandbox profile, which used to deny private/ and Tomo's state but
-// not another group's folder, so `cat` or `grep -r .` from a group's shell
-// read what another group chat had saved. The profile now denies all of
-// memory/groups/ but the turn's own folder, as one rule.
+// only its sandbox profile. Unless that profile denies another group's folder
+// as well as private/ and Tomo's state, `cat` or `grep -r .` from a group's
+// shell reads what another group chat saved. It denies all of memory/groups/
+// but the turn's own folder, as one rule.
 //
 // Two halves: the profile TEXT the guard produces (any host: `sandbox-exec` is
 // pretended present), and the same rewrite EXECUTED under the real
@@ -23,7 +22,6 @@ import { join } from "node:path";
 //   <root>/home/.tomo/workspace/       the workspace, the turn's cwd
 //       memory/groups/<own>/g.md       this group's folder
 //       memory/groups/<other>/o.md     another group's
-// ---------------------------------------------------------------------------
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");
@@ -118,13 +116,8 @@ function profileOf(wrapped: string): string[] {
 const lit = (p: string) => JSON.stringify(p);
 const carved = (own: string) => `(require-all (subpath ${lit(GROUPS)}) (require-not (subpath ${lit(own)})))`;
 
-// ---------------------------------------------------------------------------
-// The profile the guard writes
-// ---------------------------------------------------------------------------
-
 describe("the profile: every group's folder but the turn's own", () => {
-  // REVERT-CATCHER for the whole change: without the rule these lines are
-  // not in the profile.
+  // After every allow: in a sandbox profile the last matching rule wins.
   it.each(["group", "summoned", "task"] as const)("%s turn: read and write denied under memory/groups/ except the own folder, after every allow", async (turn) => {
     const profile = profileOf(await rewrite(turn, "ls"));
     const read = profile.indexOf(`(deny file-read* ${carved(OWN_DIR)})`);
@@ -267,10 +260,6 @@ describe("the profile: links in memory/groups/", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The kernel
-// ---------------------------------------------------------------------------
-
 const sandboxRuns = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 const q = shellSingleQuote;
 
@@ -300,7 +289,7 @@ describe.runIf(sandboxRuns)("another group's folder from a group shell, executed
       expect(r.out).toContain("OWN-NOTE");
     });
 
-    // REVERT-CATCHER, run: each of these printed OTHER-SECRET before.
+    // Run: without the rule, each of these prints OTHER-SECRET.
     it.each([
       ["cat, relative", () => `cat memory/groups/${otherName}/o.md`],
       ["cat, absolute", () => `cat ${q(OTHER_FILE)}`],

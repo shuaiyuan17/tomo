@@ -2,12 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
-// `tomoTools.deny` and `fileWrite` in a group's policy, and preset `qa`
-// (#1074): a tool turned off is not in the group session's list AND is refused
-// when called (summoned into the owner's chat, by a subagent, after a change).
-// Unset, a group has every tool and its writes as before.
-// ---------------------------------------------------------------------------
+// `tomoTools.deny` and `fileWrite` in a group's policy, and preset `qa`: a
+// tool turned off is not in the group session's list AND is refused when
+// called (summoned into the owner's chat, by a subagent, after a change).
+// Unset, a group has every tool and can write.
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));

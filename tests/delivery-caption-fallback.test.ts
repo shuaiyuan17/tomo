@@ -6,12 +6,10 @@ import { GrammyError } from "grammy";
 import type { DeliveryPipeline as DeliveryPipelineType } from "../src/agent/delivery-pipeline.js";
 import type { TelegramChannel as TelegramChannelType } from "../src/channels/telegram.js";
 
-// ---------------------------------------------------------------------------
 // A `MEDIA:` path is checked with existsSync in the pipeline and opened again,
 // later, by the channel. A file that disappears in that window takes the whole
-// send down — grammY's InputFile ENOENTs at request time — and `captionSent`
-// used to be set on having CALLED send, so the text went with the picture and
-// the sticker run after it never happened.
+// send down (grammY's InputFile ENOENTs at request time). If `captionSent` were
+// set on having CALLED send, the text would be lost with the picture.
 //
 // Two rules are pinned here. A DEFINITE pre-flight failure (the file is gone)
 // frees the caption to go out as text and is recorded as exactly that: caption
@@ -23,7 +21,6 @@ import type { TelegramChannel as TelegramChannelType } from "../src/channels/tel
 // HOME/TOMO_WORKSPACE are stubbed to a scratch dir before the modules are
 // imported; the Telegram bot's API surface is replaced wholesale, so nothing
 // reaches the network.
-// ---------------------------------------------------------------------------
 
 let home = "";
 let mediaPath = "";
@@ -133,7 +130,7 @@ function pipeline(): DeliveryPipelineType {
 }
 
 /** Run a deliver that is expected to fail and hand back the error. */
-async function failing(promise: Promise<void>): Promise<unknown> {
+async function failing(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;
   } catch (err) {

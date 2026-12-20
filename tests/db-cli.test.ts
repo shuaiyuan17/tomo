@@ -1,11 +1,9 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
 // `tomo db check / dump / export` against a database in a temp home, and the
 // rollback path: export writes the file an older Tomo reads, and this version
 // imports it again.
-// ---------------------------------------------------------------------------
 
 const paths = vi.hoisted(() => {
   const { mkdtempSync } = process.getBuiltinModule("node:fs");

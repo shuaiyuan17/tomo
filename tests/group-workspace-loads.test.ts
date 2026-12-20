@@ -4,11 +4,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { dirname, join } from "node:path";
 import type { GateDecision } from "../src/runtime/tool-gate.js";
 
-// ---------------------------------------------------------------------------
 // What is loaded from the workspace outside every tool call, where a group may
 // write: the `.mcp.json` the CLI starts servers from, and the links that lead
 // to the places a group is kept out of. Run under the real sandbox-exec (macOS).
-// ---------------------------------------------------------------------------
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");

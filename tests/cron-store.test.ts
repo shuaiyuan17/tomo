@@ -9,6 +9,7 @@ import {
   ONE_SHOT_MAX_RETRIES,
   ONE_SHOT_RETRY_DELAY_MS,
 } from "../src/cron/store.js";
+import type { CronJob } from "../src/cron/types.js";
 import { MAX_EVERY_MS, MIN_EVERY_MS, parseScheduleString, unschedulableReason } from "../src/cron/schedule.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readCronJobsSafely } from "../src/cli/cron-errors.js";
@@ -17,6 +18,12 @@ import { openTomoDb } from "../src/db/index.js";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
+
+/** The job `setEnabled` hands back; anything else fails the test. */
+function enabledJob(result: ReturnType<CronStore["setEnabled"]>): CronJob {
+  if (result === undefined || typeof result === "string") throw new Error(`setEnabled returned ${String(result)}`);
+  return result;
+}
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), "tomo-test-cron-"));
 // The root is unique to this run, so nothing else will clean it up.
@@ -277,7 +284,7 @@ describe("CronStore", () => {
     const store = new CronStore(TEST_PATH);
     const job = addEvery(store);
 
-    const disabled = store.setEnabled(job.id, false)!;
+    const disabled = enabledJob(store.setEnabled(job.id, false));
     expect(disabled.enabled).toBe(false);
     // No stale "next run" on a job that will not fire
     expect(disabled.nextRunAt).toBeNull();
@@ -285,7 +292,7 @@ describe("CronStore", () => {
     expect(new CronStore(TEST_PATH).get(job.id)!.enabled).toBe(false);
 
     const before = Date.now();
-    const enabled = store.setEnabled(job.id, true)!;
+    const enabled = enabledJob(store.setEnabled(job.id, true));
     expect(enabled.enabled).toBe(true);
     expect(enabled.nextRunAt).toBeGreaterThanOrEqual(before + 60_000);
   });
@@ -299,7 +306,7 @@ describe("CronStore", () => {
     expect(store.get(job.id)!.enabled).toBe(false);
 
     const before = Date.now();
-    const enabled = store.setEnabled(job.id, true)!;
+    const enabled = enabledJob(store.setEnabled(job.id, true));
     expect(enabled.enabled).toBe(true);
     expect(enabled.retryCount).toBeUndefined();
     expect(enabled.nextRunAt).toBeGreaterThanOrEqual(before);
@@ -309,7 +316,7 @@ describe("CronStore", () => {
   it("setEnabled refuses to re-arm a recurring job with no occurrence left", () => {
     // The other half of the dead-job shape `schedule_create` refuses. `add` is
     // deliberately permissive, and a recurring schedule can also run OUT of
-    // occurrences after the job was created — enabling it then wrote
+    // occurrences after the job was created. Enabling it then could write
     // `enabled: true, nextRunAt: null`: a job every surface reports as
     // scheduled that the 30s scan can never pick up.
     const store = new CronStore(TEST_PATH);
@@ -349,7 +356,7 @@ describe("CronStore", () => {
 
     const job = addEvery(store);
     const next = job.nextRunAt;
-    const same = store.setEnabled(job.id, true)!;
+    const same = enabledJob(store.setEnabled(job.id, true));
     expect(same.enabled).toBe(true);
     expect(same.nextRunAt).toBe(next);
   });
@@ -451,9 +458,8 @@ describe("CronStore interrupted-run recovery", () => {
     expect(new CronStore(TEST_PATH).list()).toHaveLength(0);
   });
 
-  // POLICY (2026-11-14): an interrupted run — crash, kill, or a graceful
-  // shutdown that could not write its status — is NEVER re-run
-  // automatically. One-shots are parked and the owner asked; recurring jobs
+  // An interrupted run (crash, kill, or a graceful shutdown that could not
+  // write its status) is NEVER re-run automatically. One-shots are parked and the owner asked; recurring jobs
   // record "interrupted", move to their next normal slot and the owner is
   // told once.
   it("settles an interrupted recurring job: interrupted, next normal slot, one owner notice, no resume", () => {
@@ -834,9 +840,9 @@ describe("CronStore clock independence and unacked outcomes", () => {
     new CronStore(TEST_PATH).recoverInterrupted();
     expect(new CronStore(TEST_PATH).list()[0].enabled).toBe(false);
 
-    const reenabled = new CronStore(TEST_PATH).setEnabled(job.id, true);
-    expect(reenabled?.enabled).toBe(true);
-    expect(reenabled?.lastStatus).toBeNull();
+    const reenabled = enabledJob(new CronStore(TEST_PATH).setEnabled(job.id, true));
+    expect(reenabled.enabled).toBe(true);
+    expect(reenabled.lastStatus).toBeNull();
 
     // Without clearing the token, the next daemon start would settle this as
     // interrupted all over again and disable the job the operator just fixed.
@@ -869,9 +875,9 @@ describe("CronStore unreadable file", () => {
   });
 
   it("rejects a file with no jobs array, or one whose entries are not job records", () => {
-    // `{"jobs":[null]}` used to pass the array check and then blow up as a
-    // TypeError on the first `job.id` — in the scheduler's due-scan, not at
-    // load — so nothing recognised it as the unreadable store it is.
+    // `{"jobs":[null]}` passes an array check alone, then blows up as a
+    // TypeError on the first `job.id` in the scheduler's due-scan rather than
+    // at load, where nothing recognises it as the unreadable store it is.
     // Any un-imported jobs file at the legacy path refuses, a well-formed one
     // too ("has not been imported"), so each row checks the error is the
     // shape check's own, and the control row (a valid record) is the one that
@@ -961,7 +967,7 @@ describe("readCronJobsSafely", () => {
     const result = readCronJobsSafely(new CronStore(TEST_PATH));
     // Both halves matter: the caller keeps working (watch snapshot, metrics
     // scrape, status report) and can still say "unreadable" rather than
-    // "none" — an empty list on its own would restore the original lie.
+    // "none": an empty list on its own would claim there are no jobs.
     expect(result.jobs).toEqual([]);
     expect(result.unreadablePath).toBe(LEGACY);
   });

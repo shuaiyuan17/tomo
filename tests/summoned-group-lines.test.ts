@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { readHistoryPage } from "../src/sessions/history-reader.js";
-import { summonedGroupLine } from "../src/sessions/summoned-group-line.js";
+import { LEGACY_LINES_BEFORE, summonedGroupLine } from "../src/sessions/summoned-group-line.js";
 import { transcriptFileStem } from "../src/sessions/transcript-names.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 
@@ -81,14 +81,14 @@ describe("recording a summoned group's message in the owner's transcript", () =>
 
     const alice = recorded(agent, "FROM-ALICE")!;
     expect(alice.content).toBe('[group "Book club"] Alice: FROM-ALICE');
-    expect(alice.groupOrigin).toEqual({ title: "Book club" });
-    expect(summonedGroupLine(alice)).toEqual({ title: "Book club", sender: "Alice", text: "FROM-ALICE" });
+    expect(alice.groupOrigin).toEqual({ title: "Book club", chat: "telegram:-100270" });
+    expect(summonedGroupLine(alice)).toEqual({ line: { title: "Book club", sender: "Alice", text: "FROM-ALICE" }, chat: "telegram:-100270" });
 
     const owner = recorded(agent, "FROM-OWNER")!;
-    expect(owner.groupOrigin).toEqual({ title: "Book club", owner: true });
-    expect(summonedGroupLine(owner)).toEqual({ title: "Book club", sender: "Owner", owner: true, text: "FROM-OWNER" });
+    expect(owner.groupOrigin).toEqual({ title: "Book club", owner: true, chat: "telegram:-100270" });
+    expect(summonedGroupLine(owner)?.line).toEqual({ title: "Book club", sender: "Owner", owner: true, text: "FROM-OWNER" });
 
-    expect(recorded(agent, "FROM-UNVERIFIED")!.groupOrigin).toEqual({ title: "Book club" });
+    expect(recorded(agent, "FROM-UNVERIFIED")!.groupOrigin).toEqual({ title: "Book club", chat: "telegram:-100270" });
     // The owner's private message carries none.
     expect(recorded(agent, "seed")!.groupOrigin).toBeUndefined();
     await agent.stop();
@@ -108,39 +108,50 @@ describe("recording a summoned group's message in the owner's transcript", () =>
     await tg.simulateMessage(groupFrom("owner", "B-OWNER"));
     release();
     await drainQueue(agent);
-    expect(recorded(agent, "B-ALICE")!.groupOrigin).toEqual({ title: "Book club" });
-    expect(recorded(agent, "B-OWNER")!.groupOrigin).toEqual({ title: "Book club", owner: true });
+    expect(recorded(agent, "B-ALICE")!.groupOrigin).toEqual({ title: "Book club", chat: "telegram:-100270" });
+    expect(recorded(agent, "B-OWNER")!.groupOrigin).toEqual({ title: "Book club", owner: true, chat: "telegram:-100270" });
     await agent.stop();
   });
 });
 
 describe("summonedGroupLine", () => {
-  const base = { role: "user" as const, channel: "imessage" };
+  const NEW = LEGACY_LINES_BEFORE + 1;
+  const OLD = LEGACY_LINES_BEFORE - 1;
+  const base = { role: "user" as const, channel: "imessage", timestamp: NEW };
+  const line = (record: Parameters<typeof summonedGroupLine>[0]) => summonedGroupLine(record)?.line;
 
-  it("takes the people-registry name when the head has one", () => {
-    expect(summonedGroupLine({ ...base, senderName: "+15550100", content: '[group "Lunch"] +15550100 (Kevin): liner?', groupOrigin: { title: "Lunch", canonical: "Kevin" } }))
-      .toEqual({ title: "Lunch", sender: "Kevin", text: "liner?" });
+  it("takes the people-registry name when the head has one, and keeps the group's chat apart", () => {
+    expect(summonedGroupLine({ ...base, senderName: "+15550100", content: '[group "Lunch"] +15550100 (Kevin): liner?', groupOrigin: { title: "Lunch", canonical: "Kevin", chat: "imessage:any;+;chat42" } }))
+      .toEqual({ line: { title: "Lunch", sender: "Kevin", text: "liner?" }, chat: "imessage:any;+;chat42" });
   });
 
-  it("refuses a record whose text does not start with the head its origin names", () => {
-    expect(summonedGroupLine({ ...base, senderName: "Alice", content: '[group "Other"] Alice: hi', groupOrigin: { title: "Lunch" } })).toBeUndefined();
-    expect(summonedGroupLine({ ...base, senderName: "Alice", content: "hi", groupOrigin: { title: "Lunch" } })).toBeUndefined();
-    expect(summonedGroupLine({ ...base, senderName: "Alice", content: '[group "Lunch"] Alice: hi', groupOrigin: { title: "Lunch", owner: "yes" } as never })).toBeUndefined();
+  it("refuses a record whose text does not start with the head its origin names, or a bad origin", () => {
+    expect(line({ ...base, senderName: "Alice", content: '[group "Other"] Alice: hi', groupOrigin: { title: "Lunch" } })).toBeUndefined();
+    expect(line({ ...base, senderName: "Alice", content: "hi", groupOrigin: { title: "Lunch" } })).toBeUndefined();
+    expect(line({ ...base, senderName: "Alice", content: '[group "Lunch"] Alice: hi', groupOrigin: { title: "Lunch", owner: "yes" } as never })).toBeUndefined();
+    // A chat that is not a group's: never one whose files it may name.
+    expect(line({ ...base, senderName: "Alice", content: '[group "Lunch"] Alice: hi', groupOrigin: { title: "Lunch", chat: "dm:owner" } })).toBeUndefined();
   });
 
-  it("reads an older record from its head, without claiming it was the owner's", () => {
-    expect(summonedGroupLine({ ...base, senderName: "+15550100", content: '[group "🦀 \\"Lunch\\""] +15550100 (Kevin): [replying to: "x"] sure' }))
-      .toEqual({ title: '🦀 "Lunch"', sender: "Kevin", text: '[replying to: "x"] sure' });
-    expect(summonedGroupLine({ ...base, senderName: "Alice", content: "[group] Alice: hi" })).toEqual({ sender: "Alice", text: "hi" });
+  it("reads a record from before the field existed from its head, without claiming it was the owner's", () => {
+    expect(summonedGroupLine({ ...base, timestamp: OLD, senderName: "+15550100", content: '[group "🦀 \\"Lunch\\""] +15550100 (Kevin): [replying to: "x"] sure' }))
+      .toEqual({ line: { title: '🦀 "Lunch"', sender: "Kevin", text: '[replying to: "x"] sure' } });
+    expect(line({ ...base, timestamp: OLD, senderName: "Alice", content: "[group] Alice: hi" })).toEqual({ sender: "Alice", text: "hi" });
     // A sender whose label had to be quoted.
-    expect(summonedGroupLine({ ...base, senderName: "[bot]", content: '[group "G"] "[bot]": hi' })).toEqual({ title: "G", sender: "[bot]", text: "hi" });
+    expect(line({ ...base, timestamp: OLD, senderName: "[bot]", content: '[group "G"] "[bot]": hi' })).toEqual({ title: "G", sender: "[bot]", text: "hi" });
+  });
+
+  it("a later record without the field is a plain message, whatever its text looks like", () => {
+    // The owner typing a head into their own private chat does not make it someone's group line.
+    expect(line({ ...base, senderName: "Owner", content: '[group "Work"] Owner (Alice): hello' })).toBeUndefined();
+    expect(line({ ...base, senderName: "Alice", content: '[group "Work"] Alice: hello' })).toBeUndefined();
   });
 
   it("leaves the owner's private messages and web messages alone", () => {
-    expect(summonedGroupLine({ ...base, senderName: "Owner", content: "plain words" })).toBeUndefined();
-    expect(summonedGroupLine({ ...base, senderName: "Bob", content: '[group "G"] Alice: hi' })).toBeUndefined();
-    expect(summonedGroupLine({ role: "user", channel: "web", senderName: "Owner", content: '[group "G"] Owner: hi' })).toBeUndefined();
-    expect(summonedGroupLine({ role: "assistant", channel: "imessage", senderName: "Owner", content: '[group "G"] Owner: hi' })).toBeUndefined();
+    expect(line({ ...base, timestamp: OLD, senderName: "Owner", content: "plain words" })).toBeUndefined();
+    expect(line({ ...base, timestamp: OLD, senderName: "Bob", content: '[group "G"] Alice: hi' })).toBeUndefined();
+    expect(line({ role: "user", channel: "web", timestamp: OLD, senderName: "Owner", content: '[group "G"] Owner: hi' })).toBeUndefined();
+    expect(line({ role: "assistant", channel: "imessage", timestamp: OLD, senderName: "Owner", content: '[group "G"] Owner: hi' })).toBeUndefined();
   });
 });
 
@@ -157,7 +168,7 @@ describe("the history route", () => {
     mkdirSync(dirs.sessionsDir, { recursive: true });
     writeFileSync(join(dirs.sessionsDir, `${transcriptFileStem(key)}.jsonl`), records.map((r) => JSON.stringify(r) + "\n").join(""));
   };
-  const line = { role: "user", channel: "telegram", senderName: "Alice", content: '[group "Book club"] Alice: hi', timestamp: 1, seq: 1, groupOrigin: { title: "Book club" } };
+  const line = { role: "user", channel: "telegram", senderName: "Alice", content: '[group "Book club"] Alice: hi', timestamp: LEGACY_LINES_BEFORE + 1, seq: 1, groupOrigin: { title: "Book club", chat: "telegram:-100270" } };
 
   it("sends the group line in the owner's conversation, never the record's own origin", async () => {
     write("dm:owner", [line]);

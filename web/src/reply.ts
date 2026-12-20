@@ -48,16 +48,16 @@ export function messageText(role: string, content: string): string {
   return body.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-interface QuotedMessage { id: string; content: string; timestamp: number; role?: string }
+/** `group`: a summoned group's line, quoted by the words it shows (without the head `content` keeps). */
+interface QuotedMessage { id: string; content: string; timestamp: number; role?: string; group?: { text: string } }
 
 // Messages are immutable and mergeLatest keeps unchanged objects, so this survives a prepend.
 const formsByMessage = new WeakMap<QuotedMessage, string[]>();
 function quoteForms(message: QuotedMessage): string[] {
   let forms = formsByMessage.get(message);
   if (!forms) {
-    const raw = normalize(message.content);
-    const text = quotableText(message.role ?? "user", message.content);
-    forms = raw === text ? [raw] : [raw, text];
+    const sources = message.group ? [message.content, message.group.text] : [message.content];
+    forms = [...new Set(sources.flatMap((source) => [normalize(source), quotableText(message.role ?? "user", source)]))];
     formsByMessage.set(message, forms);
   }
   return forms;

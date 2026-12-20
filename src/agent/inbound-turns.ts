@@ -290,7 +290,12 @@ export class InboundTurns {
     const title = this.groupLabel(channel, message);
     const canonical = this.canonicalSender(channel, message, people);
     const owner = this.deps.router.isOwnerSender(channel.name, message.senderId);
-    return { ...(title ? { title } : {}), ...(canonical ? { canonical } : {}), ...(owner ? { owner: true } : {}) };
+    return {
+      ...(title ? { title } : {}),
+      ...(canonical ? { canonical } : {}),
+      ...(owner ? { owner: true } : {}),
+      chat: `${channel.name}:${message.chatId}`,
+    };
   }
 
   private canonicalSender(channel: Pick<Channel, "name">, message: IncomingMessage, people: PeopleSnapshot): string | undefined {

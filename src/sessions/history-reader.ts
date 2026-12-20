@@ -24,8 +24,12 @@ const FILE_ORDER_STRIDE = 2 ** 40;
 export class HistoryReadError extends Error {
   constructor(readonly code: "invalid_cursor" | "history_changed" | "history_too_large") { super(code); }
 }
-/** `group`: a summoned group's message in the owner's conversation (summoned-group-line.ts); the record's own `groupOrigin` is not sent. */
-export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: SummonedGroupLine }
+/**
+ * `group`: a summoned group's message in the owner's conversation (summoned-group-line.ts); the record's
+ * own `groupOrigin` is not sent. `groupChat`: that group's session key, for the route to authorize the
+ * line's attachments; the route removes it before sending.
+ */
+export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: SummonedGroupLine; groupChat?: string }
 interface CandidateRecord {
   fileName: string;
   ordinal: number;
@@ -39,6 +43,7 @@ interface CandidateRecord {
   turnId?: string;
   mediaRef?: string;
   group?: SummonedGroupLine;
+  groupChat?: string;
 }
 const position = (m: { timestamp: number; order: number }) => ({ time: m.timestamp, order: m.order });
 const compare = (a: { time: number; order: number }, b: { time: number; order: number }) =>
@@ -108,8 +113,11 @@ export async function readHistoryPage(
             timestamp: m.timestamp, channel: m.channel, ...(m.requestId ? { requestId: m.requestId } : {}),
             ...(m.turnId ? { turnId: m.turnId } : {}),
             ...(typeof m.mediaRef === "string" && m.mediaRef.length <= 64 ? { mediaRef: m.mediaRef } : {}) };
-          const group = summonsInto ? summonedGroupLine(m) : undefined;
-          if (group) candidate.group = group;
+          const read = summonsInto ? summonedGroupLine(m) : undefined;
+          if (read) {
+            candidate.group = read.line;
+            if (read.chat !== undefined) candidate.groupChat = read.chat;
+          }
           const candidatePos = position(candidate);
           let low = 0; let high = tail.length;
           while (low < high) {

@@ -6,12 +6,24 @@
  * route is the only reader. The head is rebuilt with the formatters that wrote
  * it and must match the record's text exactly, so a line whose text does not
  * start with it (rewritten, or typed to look like one) stays a plain message.
- * A record from before `groupOrigin` was written is read from its head alone:
- * its title and name are there, but whether the owner said it is not.
+ * A record from before `groupOrigin` was written (dated before
+ * LEGACY_LINES_BEFORE) is read from its head alone: its title and name are
+ * there, but whether the owner said it and which chat it came from are not.
+ * A later record without `groupOrigin` is a plain message whatever its text
+ * says: the owner could have typed a head into their own private chat.
  */
 
 import { formatGroupLineHead, formatGroupTag } from "../agent/inbound-markers.js";
+import { isGroupSessionKey } from "./keys.js";
 import type { SessionMessage, SummonedGroupOrigin } from "./types.js";
+
+/**
+ * Records dated from here on are written by a Tomo that records
+ * `groupOrigin`, or by an older one whose summoned lines then show as they
+ * did before (with their head). Never moved later: it bounds how long a typed
+ * head can pass for a group's line.
+ */
+export const LEGACY_LINES_BEFORE = Date.UTC(2026, 11, 21);
 
 export interface SummonedGroupLine {
   /** The group's title; absent when it was not known. */
@@ -24,6 +36,13 @@ export interface SummonedGroupLine {
   text: string;
 }
 
+/**
+ * The line, and the group's session key when the record names one: whose
+ * files the line's attachment markers may name. The key is for the history
+ * route only and is not sent.
+ */
+export interface SummonedGroupRead { line: SummonedGroupLine; chat?: string }
+
 /** Long enough for any title or name a channel gives; a longer one is not ours. */
 const FIELD_LIMIT = 1024;
 
@@ -31,8 +50,8 @@ const FIELD_LIMIT = 1024;
 const TAG_RE = /^\[group(?: ("(?:[^"\\]|\\.)*"))?\] /;
 
 export function summonedGroupLine(
-  record: Pick<SessionMessage, "role" | "channel" | "content" | "senderName" | "groupOrigin">,
-): SummonedGroupLine | undefined {
+  record: Pick<SessionMessage, "role" | "channel" | "content" | "senderName" | "groupOrigin" | "timestamp">,
+): SummonedGroupRead | undefined {
   if (record.role !== "user" || record.channel === "web") return undefined;
   const senderName = record.senderName;
   if (typeof senderName !== "string" || !senderName || senderName.length > FIELD_LIMIT) return undefined;
@@ -42,24 +61,31 @@ export function summonedGroupLine(
     const head = `${formatGroupTag(origin.title)} ${formatGroupLineHead(senderName, origin.canonical)}`;
     if (!record.content.startsWith(head)) return undefined;
     return {
-      ...(origin.title !== undefined ? { title: origin.title } : {}),
-      sender: origin.canonical ?? senderName,
-      ...(origin.owner ? { owner: true } : {}),
-      text: record.content.slice(head.length),
+      line: {
+        ...(origin.title !== undefined ? { title: origin.title } : {}),
+        sender: origin.canonical ?? senderName,
+        ...(origin.owner ? { owner: true } : {}),
+        text: record.content.slice(head.length),
+      },
+      ...(origin.chat !== undefined ? { chat: origin.chat } : {}),
     };
   }
-  return legacyLine(record.content, senderName);
+  if (!(record.timestamp < LEGACY_LINES_BEFORE)) return undefined;
+  const line = legacyLine(record.content, senderName);
+  return line && { line };
 }
 
 function validOrigin(value: unknown): SummonedGroupOrigin | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { title, canonical, owner } = value as Record<string, unknown>;
+  const { title, canonical, owner, chat } = value as Record<string, unknown>;
   const field = (v: unknown) => v === undefined || (typeof v === "string" && v.length > 0 && v.length <= FIELD_LIMIT);
-  if (!field(title) || !field(canonical) || (owner !== undefined && owner !== true)) return undefined;
+  if (!field(title) || !field(canonical) || !field(chat) || (owner !== undefined && owner !== true)) return undefined;
+  if (typeof chat === "string" && !isGroupSessionKey(chat)) return undefined;
   return {
     ...(typeof title === "string" ? { title } : {}),
     ...(typeof canonical === "string" ? { canonical } : {}),
     ...(owner === true ? { owner: true } : {}),
+    ...(typeof chat === "string" ? { chat } : {}),
   };
 }
 

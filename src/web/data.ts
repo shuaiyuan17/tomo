@@ -649,7 +649,16 @@ export class WebData {
         const filed = message.channel === "web" ? (owner ? [WEB_IMAGE_KEY] : []) : filedAs;
         for (const path of imagePaths(message.content)) if (isImageFiledFor(basename(path), filed)) allowed.add(path);
         for (const path of attachmentPaths(message.content)) if (isAttachmentFiledFor(basename(path), filed)) files.add(path);
+        // A group summoned into the owner's conversation: its line's markers follow the head, and name
+        // files filed under that group's chat, which the record names (summoned-group-line.ts).
+        if (owner && message.group && message.groupChat) {
+          const group = imageSessionKeys(message.groupChat, undefined, false);
+          for (const path of imagePaths(message.group.text)) if (isImageFiledFor(basename(path), group)) allowed.add(path);
+          for (const path of attachmentPaths(message.group.text)) if (isAttachmentFiledFor(basename(path), group)) files.add(path);
+        }
       }
+      // The group's key stays here.
+      page.messages = page.messages.map((message) => message.groupChat === undefined ? message : (({ groupChat: _groupChat, ...shown }) => shown)(message));
       if (allowed.size > 4096) allowed.clear();
       if (files.size > 4096) files.clear();
       this.media.set(id, allowed);

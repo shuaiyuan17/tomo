@@ -1,18 +1,10 @@
 import type { WatchEvent, WatchIssue } from "./protocol.js";
 
 /**
- * In-process pub/sub bus for daemon observability events. Emit points across
- * the daemon (session store, live session, turn runner, cron, continuity,
- * logger, among others) publish here; the watch socket server subscribes and
- * relays to attached `tomo watch` clients.
- *
- * A module-level singleton, like `log`, so emitters need no constructor
- * plumbing. Publishing with no subscribers costs only a ring-buffer push, so
- * CLI processes that share these modules pay nearly nothing.
- *
- * This module must not import the logger: the logger publishes `issue` events
- * here, and subscriber errors are swallowed rather than logged to avoid
- * recursion.
+ * In-process pub/sub for daemon observability events, relayed to `tomo
+ * watch`. A singleton like `log`; publishing with no subscribers is a ring
+ * push. Must not import the logger (it publishes here), so subscriber errors
+ * are swallowed.
  */
 
 export type WatchEventInput = WatchEvent extends infer E

@@ -64,10 +64,10 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
   await browserExpect(row).toContainText("s1");
   await browserExpect(row).toContainText("Draft the release notes");
   await browserExpect(row).toContainText("Working");
-  // The model its turns run on, as subagent rows show theirs: here the configured default.
-  await browserExpect(row).toContainText("Sonnet 5");
-  // A title cut to two lines is whole in the tooltip, above what a click does.
-  await browserExpect(row.getByRole("button")).toHaveAttribute("title", "Draft the release notes\n\nOpen s1 to talk to it");
+  // The model its turns run on is not in the list: it is in the row's hover text (here the configured default),
+  // under the title (whole there, when cut to two lines) and above what a click does.
+  await browserExpect(row).not.toContainText("Sonnet 5");
+  await browserExpect(row.getByRole("button")).toHaveAttribute("title", "Draft the release notes\n\nSonnet 5\n\nOpen s1 to talk to it");
   await browserExpect(rail()).not.toContainText("A group's task");
 
   await row.getByRole("button").click();
@@ -154,7 +154,8 @@ it("shows a task's own model, and a task waiting on a check-back with background
   expect(agent.subsessions!.spawn("dm:owner", { title: "Long build", brief: "b", model: "fable" }).ok).toBe(true);
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const row = rail().locator('[data-subsession-row="s1"]');
-  await browserExpect(row).toContainText("Fable 5.2");
+  // Its own model, in the row's hover text (the list itself names no model).
+  await browserExpect(row.getByRole("button")).toHaveAttribute("title", /\n\nFable 5\.2\n\n/);
   // As a turn that ends with a check-back scheduled and a background command still running leaves it.
   const moved = (agent.subsessions as unknown as { store: { transition: (id: string, e: string, o: object) => { ok: boolean } } })
     .store.transition("s1", "wait_external", { reason: "waiting for its scheduled check-back", expectFrom: ["active"] });
@@ -320,6 +321,68 @@ it("keeps the rail's content centred, gap for gap, and both input bars' placehol
   }
 }, 120_000);
 
+it("a task that asks the owner something leads the rail with what it asks, and the Tasks button counts it first", async () => {
+  expect(agent.subsessions!.spawn("dm:owner", { title: "Ship 1.9", brief: "b" }).ok).toBe(true);
+  expect(agent.subsessions!.spawn("dm:owner", { title: "Photo grid: dropped frames", brief: "b" }).ok).toBe(true);
+  const store = (agent.subsessions as unknown as { store: {
+    transition: (id: string, e: string, o: object) => { ok: boolean };
+    update: (id: string, fn: (r: Record<string, unknown>) => void) => unknown;
+  } }).store;
+  await browserExpect.poll(() => [agent.subsessions!.get("s1")?.status, agent.subsessions!.get("s2")?.status]).toEqual(["active", "active"]);
+  const button = page.getByRole("button", { name: /^Tasks/ });
+  const badge = page.getByTestId("tasks-badge");
+  // Nothing asks yet: the button counts what is running.
+  await browserExpect(badge).toHaveAttribute("data-badge", "running");
+  await browserExpect(badge).toHaveText("2");
+  await button.click();
+  await browserExpect(rail().getByTestId("subsessions-asking")).toHaveCount(0);
+  await browserExpect(rail().getByTestId("subsessions").locator("[data-subsession-row]")).toHaveCount(2);
+
+  // s1's report asks the owner to merge; s2 asks a question and waits.
+  expect(store.transition("s1", "finish", { expectFrom: ["active"] }).ok).toBe(true);
+  store.update("s1", (r) => { r.ownerAction = "Merge PR #3 once you have looked at the screenshots"; r.reportSeq = 1; });
+  // As task_ask leaves it: the wait's reason names the question in the harness's words, the question itself is kept beside it.
+  const question = "Decode thumbnails in the background (2 dropped frames, first paint 80 ms later), or prefetch only?";
+  expect(store.transition("s2", "ask", { reason: `asked the owner (through the main session): ${question}`, expectFrom: ["active"], patch: (r: Record<string, unknown>) => { r.askViaMain = { at: Date.now(), text: question, note: "n1" }; } }).ok).toBe(true);
+  channel.publishSubsessionsChanged();
+  const asking = rail().getByTestId("subsessions-asking");
+  await browserExpect(asking).toContainText("Needs you");
+  await browserExpect(asking.locator('[data-subsession-row="s1"] [data-row-detail]')).toContainText("Merge PR #3 once you have looked at the screenshots");
+  await browserExpect(asking.locator('[data-subsession-row="s2"] [data-row-detail]')).toHaveText(`Waiting for you: ${question}`);
+  // Each is listed once (its old row closes up and goes), and "Sub-sessions" has nobody left to show.
+  await browserExpect(rail().locator('[data-subsession-row="s1"]')).toHaveCount(1);
+  await browserExpect(rail().getByTestId("subsessions")).toHaveCount(0);
+  // What it asks is the row's body, at the size of a title; its title is the small line above, on one line.
+  const sizes = await asking.locator('[data-subsession-row="s2"]').evaluate((li) => {
+    const body = li.querySelector<HTMLElement>("[data-row-detail]")!, small = li.querySelector<HTMLElement>("[data-row-title]")!;
+    return { body: getComputedStyle(body).fontSize, small: getComputedStyle(small).fontSize, smallLines: Math.round(small.getBoundingClientRect().height / 16.5),
+      above: small.getBoundingClientRect().bottom <= body.getBoundingClientRect().top + 1, bodyLines: Math.round(body.getBoundingClientRect().height / 19.5) };
+  });
+  expect(sizes).toEqual({ body: "13px", small: "11px", smallLines: 1, above: true, bodyLines: 3 });
+  // The button now counts those that ask, in the warn colour, and says so to a screen reader.
+  await browserExpect(badge).toHaveAttribute("data-badge", "asking");
+  await browserExpect(badge).toHaveText("2");
+  await browserExpect(button).toHaveAccessibleName("Tasks, 2 need you");
+  const colours = await badge.evaluate((el) => { const probe = document.createElement("i"); probe.className = "bg-warn"; document.body.append(probe); const warn = getComputedStyle(probe).backgroundColor; probe.remove(); return { badge: getComputedStyle(el).backgroundColor, warn }; });
+  expect(colours.badge).toBe(colours.warn);
+  // Keyboard: the rows are still buttons, in the order drawn, and Enter opens one.
+  await asking.locator('[data-subsession-row="s1"]').getByRole("button").focus();
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => document.activeElement?.closest("[data-subsession-row]")?.getAttribute("data-subsession-row"))).toBe("s2");
+  await page.keyboard.press("Enter");
+  await browserExpect(rail().locator('[data-subsession="s2"]')).toBeVisible();
+  await rail().locator('[data-subsession="s2"]').getByRole("button", { name: "Back to tasks" }).click();
+
+  // Answered, a task goes back under "Sub-sessions", and the button counts one fewer.
+  await rail().locator('[data-subsession-row="s1"]').getByRole("button").click();
+  await rail().getByRole("button", { name: "Done", exact: true }).click();
+  await browserExpect.poll(() => agent.subsessions!.get("s1")!.ownerAction).toBeUndefined();
+  await rail().locator('[data-subsession="s1"]').getByRole("button", { name: "Back to tasks" }).click();
+  await browserExpect(rail().getByTestId("subsessions-asking").locator("[data-subsession-row]")).toHaveCount(1);
+  await browserExpect(rail().getByTestId("subsessions").locator('[data-subsession-row="s1"]')).toHaveCount(1);
+  await browserExpect(badge).toHaveText("1");
+});
+
 it("Done on a task that needs the owner clears what its report asked, as `/s <id> done <report>` does", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Ship 1.9", brief: "b" }).ok).toBe(true);
   // As task_finish leaves a second report that asks the owner to merge.
@@ -335,14 +398,24 @@ it("Done on a task that needs the owner clears what its report asked, as `/s <id
   const row = rail().locator('[data-subsession-row="s1"]');
   await browserExpect(row).toContainText("Needs you");
   await row.getByRole("button").click();
-  await browserExpect(rail().getByTestId("subsession-state")).toContainText("Merge PR #3");
-  await rail().getByRole("button", { name: "Done", exact: true }).click();
+  // What it asks is a paragraph of its own at the size of the text, the state line's small words above it, Done right under it.
+  const asks = rail().getByTestId("subsession-ask");
+  await browserExpect(asks).toHaveText("Merge PR #3");
+  await browserExpect(rail().getByTestId("subsession-state")).toHaveText("Needs you");
+  const doneButton = rail().getByRole("button", { name: "Done", exact: true });
+  expect(await asks.evaluate((el) => getComputedStyle(el).fontSize)).toBe("13px");
+  expect(await rail().getByTestId("subsession-state").evaluate((el) => getComputedStyle(el).fontSize)).toBe("11px");
+  const [askBox, doneBox] = [await settledBox(asks), await settledBox(doneButton)];
+  expect(Math.round(doneBox.y - (askBox.y + askBox.height))).toBe(8);
+  expect(Math.round(doneBox.x - askBox.x)).toBe(0);
+  await doneButton.click();
   await browserExpect.poll(() => agent.subsessions!.get("s1")!.ownerAction).toBeUndefined();
   await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
+  await browserExpect(rail().getByTestId("subsession-ask")).toHaveCount(0);
   // Put back by the main conversation under the same report, while the task is still open in the rail: shown again.
   expect(agent.subsessions!.putBackAsk("dm:owner", "s1", "Merge PR #3 today").ok).toBe(true);
-  await browserExpect(rail().getByTestId("subsession-state")).toContainText("Merge PR #3 today");
+  await browserExpect(rail().getByTestId("subsession-ask")).toHaveText("Merge PR #3 today");
   await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toBeVisible();
   // Writing to it is an answer too. Finished long ago, it also leaves the list with that: the open view keeps no stale ask.
   const old = Date.now() - 80 * 3_600_000;
@@ -354,7 +427,7 @@ it("Done on a task that needs the owner clears what its report asked, as `/s <id
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
 });
 
-it("shows the pull requests a task opened: a chip opens the request only, and the opened task lists them", async () => {
+it("shows the pull requests a task opened: a chip opens the request only, and the opened task has them all in one row", async () => {
   const asked: number[] = [];
   const status = vi.spyOn(PullRequestClient.prototype, "status").mockImplementation(async (ref) => {
     asked.push(ref.number);
@@ -391,19 +464,47 @@ it("shows the pull requests a task opened: a chip opens the request only, and th
 
   await row.getByRole("button").click();
   const card = rail().locator('[data-subsession="s1"]').getByTestId("subsession-pull-requests");
-  await browserExpect(card.getByRole("link")).toHaveCount(4);
-  await browserExpect(card.getByRole("link").nth(1)).toContainText("Change number 2");
-  await browserExpect(card.getByRole("link").nth(1)).toContainText("CI running");
-  await browserExpect(card.getByRole("link").nth(2)).toContainText("+12 −3");
+  // One row of chips, every one of them: what each is called and changes is its name, not a line of its own.
+  await browserExpect(card.getByRole("link")).toHaveText(["#1", "#2", "#3", "#4"]);
+  await browserExpect(card.getByRole("link").nth(1)).toHaveAccessibleName(/^Pull request #2, open, CI running: Change number 2/);
+  await browserExpect(card.getByRole("link").nth(2)).toHaveAccessibleName(/, \+12 −3$/);
+  const chipBoxes = await Promise.all([0, 1, 2, 3].map((n) => settledBox(card.getByRole("link").nth(n))));
+  expect(new Set(chipBoxes.map((box) => Math.round(box.y))).size).toBe(1);
+  expect(chipBoxes.map((box) => box.height)).toEqual([20, 20, 20, 20]);
   expect(new Set(asked)).toEqual(new Set([1, 2, 3, 4]));
   expect(blocked).toEqual([]);
   status.mockRestore();
 });
 
-it("a row says how long ago the task was active, whole at the end of the title's first line, in the narrowest rail too", async () => {
+it("a finished task opens at its report, first and at the top; one still open follows the end of what was said", async () => {
+  expect(agent.subsessions!.spawn("dm:owner", { title: "Write it up", brief: "x" }).ok).toBe(true);
+  const said = Array.from({ length: 30 }, (_, i) => ({ seq: i + 1, at: Date.now() - (40 - i) * 60_000, from: i % 2 ? "owner" : "task", kind: i % 2 ? "message" : "reply", text: `Line ${i + 1} of what was said, long enough to fill the rail.` }));
+  let status = "active";
+  const summary = () => ({ id: "s1", title: "Write it up", status, working: false, createdAt: 1, lastActivityAt: Date.now() - 60_000, activeMs: 0, revision: status === "active" ? 1 : 2, writable: true });
+  await page.route("**/api/v1/subsessions", (route) => route.fulfill({ json: { available: true, tasks: [summary()] } }));
+  await page.route("**/api/v1/subsessions/s1", (route) => route.fulfill({ json: { ...summary(), brief: "Write up what changed.", conversation: said, report: "The write-up is in the notes." } }));
+  channel.publishSubsessionsChanged();
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await rail().locator('[data-subsession-row="s1"]').getByRole("button").click();
+  const scroll = rail().getByTestId("subsession-scroll");
+  const seen = () => scroll.evaluate((el) => ({ top: el.scrollTop, fromEnd: Math.round(el.scrollHeight - el.scrollTop - el.clientHeight), long: el.scrollHeight > el.clientHeight * 2,
+    first: el.querySelector("ol > li > *")?.getAttribute("aria-label"), last: el.querySelector("ol > li:last-child > *")?.getAttribute("aria-label") }));
+  // Still open: the report it left before is the last thing, and the view is at the end.
+  await browserExpect.poll(seen).toEqual({ top: expect.any(Number), fromEnd: 0, long: true, first: "Brief", last: "Report" });
+  // It finishes while open: the report leads, and the view goes to it.
+  status = "finished";
+  channel.publishSubsessionsChanged();
+  await browserExpect.poll(seen).toEqual({ top: 0, fromEnd: expect.any(Number), long: true, first: "Report", last: null });
+  // Opened again from the list: at the report.
+  await rail().getByRole("button", { name: "Back to tasks" }).click();
+  await rail().locator('[data-subsession-row="s1"]').getByRole("button").click();
+  await browserExpect.poll(seen).toEqual({ top: 0, fromEnd: expect.any(Number), long: true, first: "Report", last: null });
+});
+
+it("a row says how long ago the task was active, whole at the end of its small line, and the title has the row's whole width, in the narrowest rail too", async () => {
   const title = "Audit every place a live transcript could be clobbered by a second writer during a restart, and again after it";
   expect(agent.subsessions!.spawn("dm:owner", { title, brief: "x" }).ok).toBe(true);
-  const task = { id: "s1", title, status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 26 * 3_600_000, endedAt: Date.now(), activeMs: 0, revision: 1, writable: true };
+  const task = { id: "s1", title, status: "waiting", waitingOn: "external", step: "Check back when the nightly run ends and read every failure it left behind", working: false, createdAt: 1, lastActivityAt: Date.now() - 26 * 3_600_000, activeMs: 0, revision: 1, writable: true };
   await page.route("**/api/v1/subsessions", (route) => route.fulfill({ json: { available: true, tasks: [task] } }));
   watchBus.publish({ type: "subsessions" } as never);
   await page.getByRole("button", { name: /^Tasks/ }).click();
@@ -412,13 +513,13 @@ it("a row says how long ago the task was active, whole at the end of the title's
   for (const width of ["", "280px"]) {
     await page.locator("#tasks-rail").evaluate((el, w) => { if (w) (el as HTMLElement).style.width = w; }, width);
     const seen = await row.getByRole("button").evaluate((button) => {
-      const time = button.querySelector<HTMLElement>("[data-row-last-active]")!, name = button.querySelector<HTMLElement>("[data-row-title]")!;
-      const line = document.createRange(); line.selectNodeContents(name);
-      const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), first = line.getClientRects()[0], b = button.getBoundingClientRect();
-      return { apart: t.left - n.right, end: b.right - t.right, offLine: Math.abs((t.top + t.bottom) / 2 - (first.top + first.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width) && t.height < 21,
-        titleLines: Math.round(n.height / 19.5), under: button.querySelector("[data-row-meta]")!.getBoundingClientRect().top >= n.bottom };
+      const time = button.querySelector<HTMLElement>("[data-row-last-active]")!, name = button.querySelector<HTMLElement>("[data-row-title]")!, meta = button.querySelector<HTMLElement>("[data-row-meta]")!;
+      const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), m = meta.getBoundingClientRect(), b = button.getBoundingClientRect();
+      return { apart: Math.round(t.left - m.right), end: b.right - t.right, titleEnd: b.right - n.right, offLine: Math.abs((t.top + t.bottom) / 2 - (m.top + m.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width) && t.height < 21,
+        // The small line is one line, cut (its step is longer than the rail); the title above it has two.
+        titleLines: Math.round(n.height / 19.5), metaLines: Math.round(m.height / 16.5), metaCut: meta.scrollWidth > meta.clientWidth, under: m.top >= n.bottom };
     });
-    expect(seen).toEqual({ apart: 8, end: 10, offLine: expect.any(Number), whole: true, titleLines: 2, under: true });
+    expect(seen).toEqual({ apart: 8, end: 10, titleEnd: 10, offLine: expect.any(Number), whole: true, titleLines: 2, metaLines: 1, metaCut: true, under: true });
     expect(seen.offLine).toBeLessThanOrEqual(1);
   }
 });

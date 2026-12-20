@@ -13,6 +13,8 @@ export const common = {
     menu: "Menu", menuLabel: "Menu: conversations, the Study, usage and theme", homeLink: "Tomo home",
     chat: "Conversation beside the room", chatUnread: "Conversation beside the room, new message",
     tasks: "Tasks", tasksRunning_one: "Tasks, {{count}} running", tasksRunning_other: "Tasks, {{count}} running",
+    tasksAsking_one: "Tasks, {{count}} needs you", tasksAsking_other: "Tasks, {{count}} need you",
+    tasksAskingRunning_one: "Tasks, {{count}} needs you, {{running}} running", tasksAskingRunning_other: "Tasks, {{count}} need you, {{running}} running",
     screen: "Screen", screenLabel: "Screen (read-only live view)",
   },
   tasksRail: { resize: "Resize the Tasks panel" },

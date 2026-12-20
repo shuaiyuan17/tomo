@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHIPS_SHOWN, PullRequestCard, pullRequestLabel, shownPullRequests } from "../web/src/pull-requests.js";
+import { CHIPS_SHOWN, PullRequestRow, pullRequestLabel, shownPullRequests } from "../web/src/pull-requests.js";
 import { SubsessionCard } from "../web/src/tasks-panel.js";
 import { SUBSESSIONS_PULL_REQUESTS_REFRESH_MS, subsessionsRefreshMs } from "../web/src/subsessions.js";
 import { i18n } from "../web/src/i18n/index.js";
@@ -10,7 +10,7 @@ import type { WebPullRequest, WebSubsession } from "../src/web/protocol.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// The pull requests a sub-session opened: chips on its row, a card in its opened view (web/src/pull-requests.tsx).
+// The pull requests a sub-session opened: chips on its row, and all of them in one row of its opened view (web/src/pull-requests.tsx).
 const pr = (number: number, over: Partial<WebPullRequest> = {}): WebPullRequest => ({ url: `https://github.com/acme/app/pull/${number}`, provider: "github", number, ...over });
 const mr = (number: number, over: Partial<WebPullRequest> = {}): WebPullRequest => ({ url: `https://gitlab.com/acme/app/-/merge_requests/${number}`, provider: "gitlab", number, ...over });
 const task = (pullRequests?: WebPullRequest[], over: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s3", title: "Ship it", status: "active", working: false,
@@ -93,17 +93,20 @@ describe("a row's chips", () => {
   });
 });
 
-describe("an opened task's card", () => {
-  const rows = () => [...host.querySelectorAll("li")].map((li) => [li.querySelector("[data-pull-request-title]")?.textContent, li.querySelector("[data-pull-request-state]")?.textContent?.trim(), li.querySelector("[data-pull-request-lines]")?.textContent]);
-  it("has a row for each: title as plain text, number, state in words, lines", () => {
-    render(<PullRequestCard list={[pr(1, { state: "open", ci: "failed", title: "<b>Add</b> **it**", additions: 1234, deletions: 5 }), pr(2, { state: "draft", ci: "passed", title: "Two" }), mr(3)]} />);
-    expect(rows()).toEqual([["<b>Add</b> **it**", "CI failed", "+1,234 −5"], ["Two", "draft", undefined], ["acme/app", undefined, undefined]]);
+describe("an opened task's row of them", () => {
+  it("has a chip for each, past the three its list row shows: the number, with its state, title as plain text and lines in its name", () => {
+    render(<PullRequestRow list={[pr(1, { state: "open", ci: "failed", title: "<b>Add</b> **it**", additions: 1234, deletions: 5 }), pr(2, { state: "draft", ci: "passed", title: "Two" }), mr(3), pr(4, { state: "merged" })]} />);
+    expect(host.querySelectorAll("ul")).toHaveLength(1);
+    expect(host.querySelector("ul")!.className).toContain("flex-wrap");
+    expect(links().map((a) => a.textContent)).toEqual(["#1", "#2", "!3", "#4"]);
+    expect(links().map((a) => a.getAttribute("aria-label"))).toEqual(["Pull request #1, open, CI failed: <b>Add</b> **it**, +1,234 −5", "Pull request #2, draft: Two", "Merge request !3", "Pull request #4, merged"]);
+    expect(links().map((a) => a.title)).toEqual(links().map((a) => a.getAttribute("aria-label")));
     expect(host.querySelector("b, strong")).toBeNull();
-    expect(links()[0].getAttribute("aria-label")).toBe("Pull request #1, open, CI failed: <b>Add</b> **it**");
-    expect(links().map((a) => a.target)).toEqual(["_blank", "_blank", "_blank"]);
+    expect(links().map((a) => a.target)).toEqual(["_blank", "_blank", "_blank", "_blank"]);
+    expect(host.querySelector("[data-testid=pull-requests-more]")).toBeNull();
   });
   it("is not there without any", () => {
-    render(<PullRequestCard list={undefined} />);
+    render(<PullRequestRow list={undefined} />);
     expect(host.innerHTML).toBe("");
   });
 });

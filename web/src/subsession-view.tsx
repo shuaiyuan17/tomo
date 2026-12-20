@@ -5,12 +5,10 @@ import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSu
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Progress } from "@/components/ui/progress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, Reveal } from "@/components/ui/collapsible";
 import { api, ApiError } from "./api.js";
 import { Text } from "./markdown.js";
-import { formatWhen } from "./study-data.js";
-import { PullRequestCard } from "./pull-requests.js";
+import { PullRequestRow } from "./pull-requests.js";
 import { ModelBadge } from "./model-badge.js";
 import { IdPill } from "./id-pill.js";
 export { IdPill };
@@ -19,7 +17,7 @@ import { useToggleHeight } from "./motion.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { canRetrySend, lastCompaction, shownContext, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
+import { canRetrySend, compactionText, contextIsHigh, askEndsConversation, reportLeads, shownContext, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -59,7 +57,8 @@ type Status = "loading" | "ready" | "gone" | "error";
  * Until anything has been said, the view leads with what the task is doing
  * (its plan, decisions and updates) under the brief, at full size. Once there
  * is a message or a report, that folds into one line under the brief, above the chat (the step
- * it is on), which opens it again.
+ * it is on), which opens it again. Once it has finished, its report comes
+ * first, above the brief, and the view opens there.
  */
 export function SubsessionView({ summary, revision, onBack, send, done, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone;
   /** Its own subagents and background commands, as the rail draws them (TasksPanel's SubsessionWork); absent when it has none. */
@@ -113,8 +112,15 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       setPending((old) => old.map((m) => m.requestId === message.requestId ? { ...m, state: "failed", error: errorKey(error) } : m));
     });
   };
-  const rows = useMemo(() => subsessionChatRows(detail, pending), [detail, pending]);
+  const finished = shown.status === "finished";
+  const rows = useMemo(() => { const all = subsessionChatRows(detail, pending); return finished ? reportLeads(all) : all; }, [detail, pending, finished]);
   const chatFirst = useMemo(() => leadsWithChat(rows), [rows]);
+  // A finished task is read from its report, at the top; what the owner writes to it after is at the end again.
+  const follow = chatFirst && !(rows[0]?.kind === "report" && rows.at(-1)?.kind !== "pending");
+  const context = contextReading(shownContext(detail, current));
+  // What it asks: left out while the conversation ends with the same question, whole (a waiting task's own ask).
+  const ask = asksOwner(state) ? ownerAsk(shown) : undefined;
+  const asks = ask && !(state === "waitingOwner" && askEndsConversation(ask, detail?.conversation)) ? ask : undefined;
   const progress = detail && hasProgress(detail) ? detail : undefined;
   const foldLine = progress && chatFirst ? progressSummary(progress, running) : undefined;
   // Sent ones the conversation now has are done with.
@@ -135,52 +141,29 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
         {...(shown.agent ? { agent: shown.agent } : {})} /></h2>
       <p className="m-0 mt-0.5 tracking-[0.02em] text-[11px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">
         {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(shown)}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(shown)}</span>}
-        {asksOwner(state) && ownerAsk(shown) ? <> · {ownerAsk(shown)}</> : null}</p>
-      <ContextLine context={shownContext(detail, current)} compactions={detail?.compactions} />
-      {/* As the context: the detail's once read, so one opened after it left the list is not stale. */}
-      <PullRequestCard list={(detail ?? current).pullRequests} />
+        {/* How full its context window was when its last turn ended: the detail's once read, so one opened after it left the list is not stale. */}
+        {context ? <> · <span data-testid="subsession-context" data-high={contextIsHigh(context) ? "" : undefined}
+          className={cn("tabular-nums", contextIsHigh(context) && "font-medium text-warn")}>{t("subsession.context.reading", { reading: context.text })}</span></> : null}</p>
+      <PullRequestRow list={(detail ?? current).pullRequests} />
+      {asks ? <p data-testid="subsession-ask" className="m-0 mt-2 text-[13px] leading-normal text-foreground [overflow-wrap:anywhere]">{asks}</p> : null}
       {done && state === "needsYou" && shown.reportSeq !== undefined
         ? <MarkDone key={shown.reportSeq} id={id} report={shown.reportSeq} done={done} onDone={(task, report) => { setMarked({ task, report }); setReload((n) => n + 1); }} /> : null}
       {work}
     </div>
-    <Chat rows={rows} status={detail ? "ready" : status} id={id} onRetry={deliver} follow={chatFirst}
+    <Chat rows={rows} status={detail ? "ready" : status} id={id} onRetry={deliver} follow={follow}
       fold={progress && foldLine ? <ProgressFold summary={foldLine} open={progressOpen} onOpenChange={setProgressOpen}>
         <Doing plan={progress.plan} done={progress.doneSteps} running={running} />
-        <Updates updates={progress.updates} />
+        <Updates updates={progress.updates} compactions={progress.compactions} />
         <Checkpoint text={progress.checkpoint} />
       </ProgressFold> : undefined}
       overview={progress && !chatFirst ? <div data-testid="subsession-overview" className="flex flex-col gap-4 px-0.5 pt-1">
         <Doing plan={progress.plan} done={progress.doneSteps} running={running} roomy />
-        <Updates updates={progress.updates} roomy />
+        <Updates updates={progress.updates} compactions={progress.compactions} roomy />
         <Checkpoint text={progress.checkpoint} />
       </div> : undefined} />
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-[11.5px] text-muted-foreground">{t("subsession.gone")}</p>}
     {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
   </section>;
-}
-
-/**
- * How full the task's context window was when its last turn ended ("222k /
- * 1M" over a thin bar), and under it the last time its conversation was
- * compacted ("Compacted: 222k → 42k"). Nothing when neither is known (an
- * older Tomo, a task that has not run, a cloud task).
- */
-export function ContextLine({ context, compactions }: { context: WebSubsession["context"]; compactions?: WebSubsessionCompaction[] }) {
-  const { t } = useTranslation("tasks");
-  const reading = contextReading(context);
-  const compacted = lastCompaction(compactions);
-  if (!reading && !compacted) return null;
-  const compactedText = !compacted ? "" : compacted.sizes ? t("subsession.context.compacted", { sizes: compacted.sizes }) : t("subsession.context.compactedNoSizes");
-  return <div className="mt-1.5 flex flex-col gap-1 text-[10.5px] leading-snug text-muted-foreground" data-testid="subsession-context">
-    {reading ? <>
-      <p className="m-0 flex items-baseline justify-between gap-2"><span>{t("subsession.context.label")}</span>
-        <span className="tabular-nums text-foreground/80" data-testid="subsession-context-reading">{reading.text}</span></p>
-      {reading.max ? <Progress max={reading.max} value={Math.min(reading.used, reading.max)} aria-label={t("subsession.context.progress")} className="h-1 bg-border" /> : null}
-    </> : null}
-    {compacted ? <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2" data-testid="subsession-compacted">
-      <span className="tabular-nums">{compactedText}</span>
-      {showableTime(compacted.at) ? <time dateTime={new Date(compacted.at).toISOString()} title={messageDateTime(compacted.at)} className="text-[11px] tabular-nums">{formatWhen(compacted.at)}</time> : null}</p> : null}
-  </div>;
 }
 
 /** Done steps shown before "show earlier", and updates before "show all": folded under the brief, and with the view to themselves (`roomy`). */
@@ -236,19 +219,28 @@ function Doing({ plan, done, running, roomy }: { plan?: WebSubsessionPlanStep[];
   </section>;
 }
 
-/** "Decisions and updates", newest first: what the task decided or what changed, with its milestones among them. */
-function Updates({ updates, roomy }: { updates?: WebSubsessionUpdate[]; roomy?: boolean }) {
+/**
+ * "Decisions and updates", newest first: what the task decided or what changed, with its milestones among them,
+ * and each time its conversation was compacted ("Compacted: 222k → 42k") where it happened.
+ */
+export function Updates({ updates, compactions, roomy }: { updates?: WebSubsessionUpdate[]; compactions?: WebSubsessionCompaction[]; roomy?: boolean }) {
   const { t } = useTranslation("tasks");
   const [open, setOpen] = useState(false);
-  const lines = (updates ?? []).flatMap((entry) => { const text = updateText(entry); return text ? [{ entry, text }] : []; });
+  const lines: { kind: WebSubsessionUpdate["kind"] | "compaction"; at: number; text: string }[] = (updates ?? []).flatMap((entry) => { const text = updateText(entry); return text ? [{ kind: entry.kind, at: entry.at, text }] : []; });
+  // Each compaction goes before the first line that is not newer than it (the list is newest first).
+  for (const compaction of compactions ?? []) {
+    const at = lines.findIndex((line) => line.at <= compaction.at);
+    lines.splice(at < 0 ? lines.length : at, 0, { kind: "compaction", at: compaction.at, text: compactionText(compaction) });
+  }
   if (lines.length === 0) return null;
   const keep = roomy ? UPDATES_SHOWN_ROOMY : UPDATES_SHOWN;
   // The older ones past the newest few open below them.
   const view = folded(lines, keep, false, "start");
-  const line = ({ entry, text }: (typeof lines)[number], i: number) => <li key={i} data-kind={entry.kind} className="flex items-start gap-1.5 text-[12px] leading-snug">
-    <span aria-hidden="true" className={cn("mx-[4px] mt-[6px] size-1 shrink-0 rounded-full", entry.kind === "milestone" ? "bg-muted-foreground/50" : "bg-primary/70")} />
-    <span className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", entry.kind === "milestone" ? "text-muted-foreground" : "text-foreground/85")}>{text}</span>
-    <When at={entry.at} />
+  const quiet = (kind: (typeof lines)[number]["kind"]) => kind === "milestone" || kind === "compaction";
+  const line = ({ kind, at, text }: (typeof lines)[number], i: number) => <li key={i} data-kind={kind} className="flex items-start gap-1.5 text-[12px] leading-snug">
+    <span aria-hidden="true" className={cn("mx-[4px] mt-[6px] size-1 shrink-0 rounded-full", quiet(kind) ? "bg-muted-foreground/50" : "bg-primary/70")} />
+    <span className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", quiet(kind) ? "text-muted-foreground" : "text-foreground/85", kind === "compaction" && "tabular-nums")}>{text}</span>
+    <When at={at} />
   </li>;
   return <section aria-label={t("subsession.updates.heading")} data-testid="subsession-updates">
     <p className={sectionHeading}>{t("subsession.updates.heading")}</p>
@@ -500,7 +492,7 @@ function MarkDone({ id, report, done, onDone }: { id: string; report: number; do
     void done(id, report).then((task) => { if (!mounted.current) return; setState({ marking: false }); onDone(task, report); },
       (error: unknown) => { if (!mounted.current) return; setState({ marking: false, error: doneErrorKey(error) }); });
   };
-  return <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+  return <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="subsession-done">
     <Button type="button" variant="outline" size="sm" onClick={mark} disabled={state.marking} title={t("subsession.markDone.title")}
       className="h-7 gap-1 rounded-lg px-2 text-[12px]"><Check className="size-3.5" aria-hidden="true" />
       {state.marking ? t("subsession.markDone.marking") : t("subsession.markDone.label")}</Button>

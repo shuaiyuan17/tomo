@@ -73,6 +73,7 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
   const status = record.status as WebSubsessionStatus;
   const step = currentStep(record);
   const action = needsOwner(record);
+  const asked = status === "waiting" && record.waitingOn === "owner" ? record.askViaMain?.text.trim() || record.waitingReason?.trim() : undefined;
   const progress = OPEN.has(status) ? progressOf(record) : undefined;
   const context = WRITABLE.has(status) ? contextOf(record) : undefined;
   return {
@@ -81,6 +82,8 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
     status,
     ...(status === "waiting" && record.waitingOn ? { waitingOn: record.waitingOn } : {}),
     ...(action ? { ownerAction: clip(action, OWNER_ACTION_MAX).text, reportSeq: reportNumber(record) } : {}),
+    // What it asks, for the list's row: the question itself (the wait's reason only names it, in the harness's words), on one line, as short as what a report asks.
+    ...(asked ? { ask: clip(joinedLine(asked, OWNER_ACTION_MAX + 1), OWNER_ACTION_MAX).text } : {}),
     ...(step ? { step: clip(step, PLAN_STEP_MAX).text } : {}),
     ...(progress ? { progress } : {}),
     // Only an open task has a turn worth showing as running.

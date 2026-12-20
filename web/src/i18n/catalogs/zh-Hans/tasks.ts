@@ -29,7 +29,7 @@ export const tasks = {
   note: { loading: "打开中…", missing: "这个任务还没有记录。", gone: "这个任务已经离开面板，无法再加载更多。", error: "这个任务暂时无法显示。" },
   command: { heading: "命令", truncated: "\n…（已截断）" },
   subsession: {
-    group: "子会话", openTitle: "打开 {{id}}，和它对话", activeNow: "刚刚", activeNowTitle: "正在活动", lastActive: "上次活动：{{when}}",
+    group: "子会话", asking: "要你处理", openTitle: "打开 {{id}}，和它对话", activeNow: "刚刚", activeNowTitle: "正在活动", lastActive: "上次活动：{{when}}",
     cloud: "在云端运行（Claude Managed Agents）", agentCli: "在本机的 {{agent}} 里运行", agentQuota: "额度未知（计在你的 {{agent}} 订阅里）", cloudSpend: "已花 {{spent}} / 上限 {{budget}}", cloudSpent: "已花 {{spent}}",
     earlier_other: "更早的 {{n}} 个",
     state: { working: "工作中", background: "等后台任务", active: "进行中", queued: "排队中", waitingOwner: "等你回复", needsYou: "等你处理", waiting: "等待中", finished: "已完成", cancelled: "已取消", failed: "失败" },
@@ -40,12 +40,12 @@ export const tasks = {
       heading: "Pull request", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
       state: { open: "进行中", draft: "草稿", merged: "已合并", closed: "已关闭" },
       ci: { passed: "CI 通过", running: "CI 运行中", failed: "CI 失败" },
-      label: "{{request}}，{{state}}", labelWithCi: "{{request}}，{{state}}，{{ci}}", titled: "{{label}}：{{title}}",
+      label: "{{request}}，{{state}}", labelWithCi: "{{request}}，{{state}}，{{ci}}", titled: "{{label}}：{{title}}", changed: "{{request}}，+{{additions}} −{{deletions}}",
       more_other: "还有 {{count}} 个 PR",
     },
     work: { heading: "后台在跑", running_other: "{{count}} 个在跑" },
     context: {
-      label: "上下文", progress: "已用的上下文 token",
+      reading: "上下文：{{reading}}",
       compacted: "压缩过：{{sizes}}", compactedNoSizes: "压缩过",
     },
     doing: { heading: "{{agent}} 在做什么", inProgress: "进行中", pending: "未开始", done: "已完成", earlier: "显示更早的 {{count}} 项", fewer: "收起" },

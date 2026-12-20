@@ -116,6 +116,12 @@ export interface WebSubsession {
   ownerAction?: string;
   /** Which of its reports `ownerAction` belongs to (1, 2, …): what the Done button answers. Set exactly with ownerAction. */
   reportSeq?: number;
+  /**
+   * What it asks of the owner while it waits on them, on one line, clipped:
+   * the question it asked, or, when it was paused instead, why. The list
+   * shows it as what the task needs. Absent from an older daemon.
+   */
+  ask?: string;
   /** What it is doing now: the plan step it marked in progress (task_plan). */
   step?: string;
   /** How far its plan has got: steps done since it was started (or last reopened), of those and the ones ahead. Open tasks with a plan only. */

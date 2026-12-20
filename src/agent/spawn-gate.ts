@@ -1,30 +1,11 @@
 /**
- * The high-context spawn gate: once a session's context usage reaches
- * `lcm.blockSpawnAtPct`, launching a new background subagent is refused.
- *
- * A compact reloads the session, which would kill its background tasks, so
- * the rollup gate defers it while any is running (compact-reservations.ts,
- * lcm/background-gate.ts). A session that keeps starting background agents
- * would never be compacted and would run into "Prompt is too long". Refusing
- * new ones above the threshold lets the running ones drain and the compact
- * through.
- *
- * Every session type is gated. On a session lcm does not compact (an
- * SDK-compacted group, a sub-session) the refusal says so instead of pointing
- * at lcm, and an SDK compact lifts the gate at once (the stale reading counts
- * as unknown: LiveSession.compactedSinceLastResult).
- *
- * Not touched: SendMessage to an existing agent, a foreground Agent call
- * (`run_in_background: false` ends inside the turn and never holds a compact
- * off), every other tool (task_spawn starts a separate session; the lcm
- * commands are Bash), and agents already running.
- *
- * The usage read is the context nudger's: the live session's last turn result
- * (`LiveSessionManager.lastResult`), `contextUsed / contextMax`, with an
- * estimated reading (`contextEstimated`) counted as unknown, as
- * `ContextNudger.maybeNudgeCompact` does. A reloaded session has no reading
- * until its first turn ends, so the gate cannot stay shut on a pre-compact
- * number. No latch: it lifts as soon as usage is back under the threshold.
+ * The high-context spawn gate: at `lcm.blockSpawnAtPct` context use, a new
+ * background subagent is refused, since the rollup gate defers a compact while
+ * any runs and a session that keeps starting them would never compact. Every
+ * session type; on one lcm does not compact, the refusal says so, and an SDK
+ * compact lifts it at once (LiveSession.compactedSinceLastResult). Not touched:
+ * SendMessage, a foreground Agent call, other tools, running agents. The
+ * reading is the nudger's (`lastResult`, estimates unknown); no latch.
  */
 
 import type { ToolCall } from "../runtime/tool-gate.js";

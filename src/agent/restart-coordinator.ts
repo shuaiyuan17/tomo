@@ -48,32 +48,12 @@ export class RestartCoordinator {
   }
 
   /**
-   * A session-originated `tomo restart` is acknowledged only when its Bash
-   * result comes back through the SDK event stream. Starting the helper here
-   * gives an exact persistence boundary instead of racing daemon shutdown
-   * against an arbitrary timer.
-   *
-   * Assumption, unenforced: the arrival of the streamed `tool_result` event
-   * is taken as proof that the SDK child has already written that result to
-   * its transcript. There is no flush handshake: the event says the child
-   * produced the result, not that it durably recorded it. If the child
-   * batches its JSONL writes, a restart fired on this event could still race
-   * the write, and the transcript would get the CLI's interrupted/rejected
-   * fallback in place of the result. The end-of-turn fallback is safer on
-   * that axis (the turn is over, so the write has happened); this path exists
-   * because it is sooner. Revisit if the SDK ever exposes a flush.
-   *
-   * `BashOutput` is accepted alongside `Bash`: a backgrounded
-   * `tomo restart &`-style invocation returns its marker through the
-   * background-output tool, not the original call.
-   *
-   * `turn` is the reply context of the running turn whose own Bash call
-   * produced this result (LiveSession attributes it; anything it cannot tie to
-   * the turn arrives without one). When this result launches the restart and
-   * the helper has actually started, that turn is flagged as the initiator
-   * (ReplyContext.initiatedRestart), so the note after the restart says the
-   * turn restarted Tomo itself. Nothing else changes for it: the turn is
-   * still interrupted. Without a turn, nothing is flagged.
+   * A session's `tomo restart` is acknowledged when its Bash (or `BashOutput`,
+   * for a backgrounded one) result comes back on the stream, sooner than the
+   * end-of-turn fallback. Unenforced assumption: the streamed result is already
+   * in the child's transcript (no flush handshake exists). `turn`: the running
+   * turn whose own call this was; once the helper starts it is flagged
+   * (ReplyContext.initiatedRestart) so the note after says it restarted Tomo.
    */
   handleToolResult(
     sessionKey: string,

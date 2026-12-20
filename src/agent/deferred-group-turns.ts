@@ -5,35 +5,18 @@ import type { UsageSource } from "../usage/ledger.js";
 import type { InboundItem } from "./inbound-batcher.js";
 
 /**
- * Group turns waiting for the owner's session.
+ * Group turns waiting for the owner's session to reload on the shared prompt
+ * (`src/agent/AGENTS.md`). Nothing here decides a turn may run: one taken off
+ * goes through the same dispatch and comes back if refused again. One list per
+ * key, ordered by `since`: a later group turn joins rather than overtakes
+ * (`mustWait`), and no group message steers past it (`holdsSteers`). The
+ * owner's turns never wait here.
  *
- * A turn a group is steering on the owner's `dm:` session runs only on the
- * shared prompt (src/agent/AGENTS.md, "Two variants"). While background work
- * keeps that session from being reloaded, the turn waits here, nothing is said
- * in the group, and it runs once the session can be reloaded. Nothing here
- * decides that a turn may run: a turn taken off this list goes through the same
- * dispatch, with the same checks, and comes back if it is refused again.
- *
- * Order: one list per session key, ordered by `since`, each turn's place in
- * line. A turn another one is waiting ahead of joins the list instead of
- * running (the caller asks `mustWait`); so does a new one that the session's
- * queue reaches before a list put back behind it, and no group message steers
- * past that list (`holdsSteers`). A group's turns never overtake one another.
- * The owner's own turns never wait here.
- *
- * Once, and across a restart: an inbound message keeps its durable-inbox row
- * `received` while it waits, marked with its place in line, so the next start
- * puts it back there (and its row is `started` the moment the model has it). A
- * background turn (a delegate, a restart notice) has no such row: it is
- * written to `deferred_turns` as soon as it is queued for the owner's session
- * (`reserve`), and the row goes when the model has the prompt. A scheduled job
- * is the scheduler's:
- * its claim on the run is given back while it waits here, so after a crash or
- * a restart it is simply due, and it is claimed again for each attempt.
- *
- * After WAITING_NOTICE_MS the owner is told once that something is
- * waiting; past `maxWaitMs` the turn is given up and the owner is told that.
- * The group is told nothing either way.
+ * Across a restart: a message keeps its inbox row `received`, marked with its
+ * place; a background turn is a `deferred_turns` row from `reserve` until the
+ * model has it; a scheduled job gives its claim back and is simply due again.
+ * The owner is told once after WAITING_NOTICE_MS and on give-up past
+ * `maxWaitMs`; the group never.
  */
 
 /** A group's background turn handed to the owner's session, as it is written to disk. */

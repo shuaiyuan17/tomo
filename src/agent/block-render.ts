@@ -67,36 +67,14 @@ export type BlockRender =
   | { kind: "empty"; scaffoldFiltered: boolean };
 
 /**
- * Decide what one completed content block ships, from its `type` and length
- * alone.
- *
- * The only place that decides what reaches a channel, and it never inspects
- * the text to judge whether it is "really" a reply: a `text` block is the
- * model's chosen words and always ships, even when it reads like reasoning
- * (`思考: ...`) or tool debris (`count`). `redacted_thinking` carries no
- * readable text and is dropped at collection time.
- *
- * A `thinking` block:
- *   - showThinking on: ships prefixed with THINKING_MARKER.
- *   - showThinking off: the SDK runs thinking `display: "omitted"`, which
- *     leaves a signature-only block with empty text. A non-empty one is dropped
- *     too (shipBlock warns with its length) and reaches neither the channel nor
- *     the transcript: under `omitted` its text is a summary the model did not
- *     write (short, paraphrased), and shipped as a reply it would replace the
- *     reply the model composed, possibly asserting things it never planned. A
- *     model that puts replies in thinking blocks needs a model-side fix.
- *
- * The other rules are per block, and run as the block completes, since that is
- * when it ships:
- *   1. scaffold-leak filter: a leak truncates its own block, not the turn, so
- *      blocks after a `<system-reminder>` slip still ship;
- *   2. bare-NO_REPLY drop: a block whose trailing line(s) are only the token
- *      is dropped whole (text, MEDIA: and STICKER: alike), so housekeeping
- *      narration and its attachments never leak out of a mid-turn slip;
- *   3. fabricated-inbound-marker detection: a line shaped like one of the
- *      harness's inbound markers is reported on the result, and
- *      prepareReplyBlock marks the delivered copy. Nothing is cut and the
- *      transcript is untouched (src/agent/inbound-markers.ts).
+ * Decide what one completed block ships, from its `type` and length alone:
+ * never by judging whether text is "really" a reply (a `text` block always
+ * ships). `thinking`: with showThinking, prefixed with THINKING_MARKER;
+ * without, dropped even when non-empty, since under `omitted` its text is a
+ * summary the model did not write. Then per block: the scaffold-leak filter
+ * truncates that block only; a trailing bare NO_REPLY drops it whole,
+ * attachments included; a fabricated inbound marker is reported for
+ * prepareReplyBlock to mark (inbound-markers.ts).
  */
 export function renderBlock(block: ResponseBlock, showThinking: boolean): BlockRender {
   // With the flag off a thinking block contributes nothing: not to delivery,

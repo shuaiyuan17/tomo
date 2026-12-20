@@ -5,32 +5,15 @@ import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
 import { isBackgroundSubagentLaunch } from "./spawn-gate.js";
 
 /**
- * Per-session "a compact is pending" reservations: the daemon half of the
- * rollup gate (see lcm/background-gate.ts).
- *
- * A session-file rewrite is followed by a reload that closes the live session
- * and kills its background tasks. A task launched after a one-off "no
- * background tasks" check (later in the turn, or while the rewrite runs) would
- * still be killed. So the check and a mark are one synchronous step
- * (`reserve`), and while the mark stands every new background launch on that
- * session is denied by a PreToolUse hook (`launchDenial`).
- *
- * The mark's lifetime is tied to the pending reload, not to a clock or a
- * connection:
- *
- * 1. `rewriting`: approved, the rewrite may be running. Left only by the
- *    rewriter's `finish`, or by a long safety timeout for a rewriter that died
- *    silently; either moves to `awaiting-reload` while a compact trigger is on
- *    disk. A dropped connection means nothing: the CLI may still be writing.
- * 2. `awaiting-reload`: the trigger is on disk. Held, with no timeout, as long
- *    as the trigger exists for the session's current SDK session id.
- * 3. `reloading`: the turn-end path consumed the trigger and is about to
- *    close the session (possibly after a steered turn). Held until `clear`.
- *
- * The opposite race is covered too: a launch the hook allowed (or a task the
- * owner is moving to the background) can take a moment to show up in the
- * SDK's background set, so `reserve` also refuses while a move is in flight
- * and for a short settle window after any allowed launch.
+ * Per-session "a compact is pending" marks, the daemon half of the rollup gate
+ * (lcm/background-gate.ts). A rewrite's reload kills background tasks, so the
+ * check and the mark are one synchronous step (`reserve`), and while it stands
+ * new launches are denied (`launchDenial`). Its life follows the reload:
+ * `rewriting` (left by `finish`, or a long timeout for a dead rewriter; a
+ * dropped connection means nothing), `awaiting-reload` (while the trigger is on
+ * disk for the current SDK id), `reloading` (until `clear`). `reserve` also
+ * refuses while a move to the background is in flight and briefly after any
+ * allowed launch, which takes a moment to show in the SDK's set.
  */
 
 /**

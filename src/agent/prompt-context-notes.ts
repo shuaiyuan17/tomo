@@ -79,34 +79,15 @@ export class PromptContextNotes {
   }
 
   /**
-   * Before a turn on the key's live session: what changed in MEMORY.md and the
-   * people roster since its prompt was built (or since it was last told).
-   *
-   * - Nothing: undefined.
-   * - A small change of whole lines that a note can describe exactly
-   *   (classifyPromptContextChange): the note, and a ticket for
-   *   `settle` / `restore`. The snapshot moves on, so each change
-   *   is told once.
-   * - Anything else (lines reordered, a heading added or removed, too many
-   *   lines): a note that lists nothing and says to read the files again.
-   *   The session is not retired for it: a resumed conversation goes on with
-   *   the system prompt the SDK recorded on its first request (`snapshot` in
-   *   the SDK's `systemPrompt` option), until it is compacted, so a new
-   *   session would show the old text too, and nobody would tell it.
-   * - The strict re-read failed: no lines are listed, never a guess. The same
-   *   "read them again" note goes out only if the lenient read the prompt
-   *   builder does differs from the snapshot, so a persistently unreadable
-   *   record is not told on every turn.
-   *
-   * Undefined too when no live session will take the turn (the next one is
-   * built from the current files anyway), when it is already being retired,
-   * and when the turn is not the session's own audience (below).
-   *
-   * One note in flight per session. Turns for one key overlap (a steer joins
-   * the turn running), and two notes in flight could not be rolled back
-   * independently: one snapshot cannot say "the first change is untold, the
-   * second is told". While a note is in flight a later turn gets none; what
-   * changed meanwhile is handled by the first turn after it ends.
+   * Before a turn on the live session: what changed in MEMORY.md and the
+   * roster since its prompt was built or it was last told. A small whole-line
+   * change: the note and a ticket for `settle`/`restore` (told once). Anything
+   * else: "read the files again" (the session is not retired: a resume keeps
+   * the SDK's recorded prompt anyway). A failed strict re-read lists nothing,
+   * and is told only if the lenient read differs, so an unreadable record is
+   * not told every turn. Undefined with no live session, one being retired, or
+   * a turn not the session's own. One note in flight per session: two could
+   * not be rolled back independently.
    */
   take(key: string): PromptContextTicket | undefined {
     // Only a turn of the session's own audience: a summoned group's turn (or

@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { withConfigLockSync } from "../config-file.js";
-import { backupFileIfExistsSync, writeJsonAtomicSync } from "../fs-utils.js";
+import { backupFileIfExistsSync, readJsonObjectForRewriteSync, rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { parseGroupPolicies, type GroupPolicies } from "../config-group-policies.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
@@ -15,8 +15,9 @@ import type { PermissionAccess } from "./broker.js";
  * Writes an "Always allow" into config.json and takes it back.
  *
  * Same discipline as every other daemon-side config writer (model-switch.ts,
- * group activation): the shared config lock, the file re-read inside it, a
- * backup, an atomic 0600 write. The live config object is updated after the
+ * group activation): the shared config lock, the file re-read inside it (a
+ * config.json that will not read, a dangling link included, refuses the
+ * grant), a backup, an atomic 0600 write through a symlink. The live config object is updated after the
  * file, so the next tool call's `groupSandbox` getter sees the change; a
  * failed write leaves both untouched.
  *
@@ -46,10 +47,6 @@ function recordsOf(config: GrantRecords): Array<[groupKey: string, grants: Recor
 
 type RawEntry = Partial<GroupSandboxEntry> & Record<string, unknown>;
 
-function readConfig(path: string): Record<string, unknown> {
-  return existsSync(path) ? JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown> : {};
-}
-
 function groupsOf(cfg: Record<string, unknown>): Record<string, RawEntry> {
   const sandbox = (cfg.groupSandbox ?? {}) as { groups?: Record<string, RawEntry> };
   sandbox.groups ??= {};
@@ -62,12 +59,12 @@ function update(target: GrantTarget, edit: (groups: Record<string, RawEntry>, le
     mkdirSync(dirname(target.configPath), { recursive: true });
     let changed = false;
     withConfigLockSync(target.configPath, () => {
-      const cfg = readConfig(target.configPath);
+      const cfg = readJsonObjectForRewriteSync(target.configPath);
       const legacy = Array.isArray(cfg.groupShellAllowlist) ? cfg.groupShellAllowlist as string[] : [];
       changed = edit(groupsOf(cfg), legacy);
       if (!changed) return;
       backupFileIfExistsSync(target.configPath, target.backupPath, { mode: 0o600 });
-      writeJsonAtomicSync(target.configPath, cfg, { mode: 0o600 });
+      writeJsonAtomicSync(rewriteTargetSync(target.configPath), cfg, { mode: 0o600 });
     });
     // The file is the record; the live object follows it either way, so a
     // grant already on disk (hand-edited) still takes effect now.
@@ -100,7 +97,7 @@ function updatePolicy(target: GrantTarget, groupKey: string, edit: (entry: Group
     let found = Object.hasOwn(target.live.groupPolicies ?? {}, groupKey);
     let next: GroupPolicies | undefined;
     withConfigLockSync(target.configPath, () => {
-      const cfg = readConfig(target.configPath);
+      const cfg = readJsonObjectForRewriteSync(target.configPath);
       const policies = cfg.groupPolicies as GroupPolicies | undefined;
       const entry = isRecord(policies) && Object.hasOwn(policies, groupKey) ? policies[groupKey] : undefined;
       if (!isRecord(entry)) {
@@ -117,7 +114,7 @@ function updatePolicy(target: GrantTarget, groupKey: string, edit: (entry: Group
       else next = withoutIt();
       if (!changed) return;
       backupFileIfExistsSync(target.configPath, target.backupPath, { mode: 0o600 });
-      writeJsonAtomicSync(target.configPath, cfg, { mode: 0o600 });
+      writeJsonAtomicSync(rewriteTargetSync(target.configPath), cfg, { mode: 0o600 });
     });
     if (!found) return undefined;
     if (next) target.live.groupPolicies = next;

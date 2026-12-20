@@ -9,9 +9,8 @@ import type { SessionMessage } from "./types.js";
 
 /**
  * `v` is the meaning of `order` (2: file index × FILE_ORDER_STRIDE + line).
- * A cursor without it was issued by an older reader whose `order` counted
- * lines across files; it reads as `history_changed`, so the page starts again
- * from the latest page instead of paging with a mismatched tie-break.
+ * A cursor with no `v` or another one reads as `history_changed`, so paging
+ * starts again from the latest page instead of using a mismatched tie-break.
  */
 const CURSOR_VERSION = 2;
 const cursorSchema = z.object({ v: z.number().int().optional(), time: z.number().finite(), order: z.number().int().nonnegative(), revision: z.string().max(64) }).strict();
@@ -47,8 +46,8 @@ const position = (m: { timestamp: number; order: number }) => ({ time: m.timesta
 const compare = (a: { time: number; order: number }, b: { time: number; order: number }) =>
   a.time - b.time || a.order - b.order;
 
-/** Bounded, read-only pagination over the store's canonical AND legacy read
- * sets. Records keep independent identities even when sidecar seqs collide. */
+/** Bounded, read-only pagination over the store's canonical and legacy read
+ * sets. Records keep their own identities even when sidecar seqs collide. */
 export async function readHistoryPage(
   dirs: { sessionsDir: string; sdkSessionsDir: string }, key: string, cursor?: string,
 ): Promise<{ messages: HistoryRecord[]; nextCursor: string | null; revision: string }> {
@@ -63,13 +62,12 @@ export async function readHistoryPage(
   if (files.length > 1024) throw new HistoryReadError("history_too_large");
   const revision = createHash("sha256").update(files.map((file) => basename(file)).join("\n")).digest("base64url");
   if (before && (before.revision !== revision || before.v !== CURSOR_VERSION)) throw new HistoryReadError("history_changed");
-  // Bytes actually read count against MAX_SCAN_BYTES; a file the page cannot
-  // reach is not read at all. A record's `order` (the tie-break among equal
-  // timestamps, and part of the cursor) is its file's place in the read set
-  // and its line in that file, so it does not depend on which files a read
-  // skipped, or on how far a newer file has grown since the cursor was made.
-  // Files are visited most recently modified first, so the page fills from the
-  // newest and older archives are skipped once it is provably full without them.
+  // Only bytes actually read count against MAX_SCAN_BYTES. A record's `order`
+  // (the tie-break among equal timestamps, and part of the cursor) is its
+  // file's place in the read set and its line in that file, so it does not
+  // depend on which files a read skipped or on how far a newer file has grown
+  // since the cursor was made. Files are visited newest mtime first, so older
+  // archives are skipped once the page is provably full without them.
   const visit = files.map((file, index) => ({ file, index, mtime: lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity }))
     .sort((a, b) => b.mtime - a.mtime || a.index - b.index);
   let scanned = 0;
@@ -90,8 +88,8 @@ export async function readHistoryPage(
       if (tail.length > 100 && stat.mtimeMs + MTIME_MARGIN_MS < tail[100].timestamp) continue;
       scanned += stat.size;
       if (scanned > MAX_SCAN_BYTES) throw new HistoryReadError("history_too_large");
-      // Snapshot this file's byte length so an active writer cannot make an
-      // otherwise bounded read run forever. Ignore its incomplete last line.
+      // Read only up to the size snapshot, so an active writer cannot make the
+      // read run forever. An incomplete last line fails to parse and is skipped.
       if (!stat.size) continue;
       const stream = fd.createReadStream({ autoClose: false, start: 0, end: stat.size - 1, encoding: "utf8" });
       const lines = createInterface({ input: stream, crlfDelay: Infinity });
@@ -131,7 +129,7 @@ export async function readHistoryPage(
   }
   const hasMore = tail.length > 100;
   const selected = tail.slice(0, 100).reverse();
-  // Hash only the selected page (at most 100 records) rather than every scanned line.
+  // Hash only the selected page, not every scanned line.
   const messages: HistoryRecord[] = selected.map(({ fileName, ordinal, line, order, ...message }) => {
     void order;
     const id = createHash("sha256").update(`${fileName}:${ordinal}:${line}`).digest("base64url");

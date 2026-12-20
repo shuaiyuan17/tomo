@@ -25,8 +25,8 @@ export interface TranscriptRotatorDeps {
  * Never throws: a rotation that cannot run is skipped, never a message lost.
  */
 export class TranscriptRotator {
-  // Month for which rotation already ran and found nothing to roll — skip
-  // re-reading an all-current-month file until the month turns over.
+  // Per key, the month in which a pass found nothing to roll: skip re-reading
+  // an all-current-month file until the month turns.
   private rotateSkipMonth = new Map<string, string>();
 
   constructor(private readonly rotateBytes: number, private readonly deps: TranscriptRotatorDeps) {}
@@ -37,15 +37,14 @@ export class TranscriptRotator {
   }
 
   /**
-   * Roll messages from prior months out of the active transcript into
-   * _archive_<key>_<YYYY-MM>.jsonl siblings once the active file outgrows
-   * rotateBytes. Keeps the active file — and everything priced by its size:
-   * first-access load, search of recent history, /status counts — bounded
-   * for a daemon that runs for months.
+   * Once the active transcript outgrows rotateBytes, move prior months' messages
+   * into `_archive_<stem>_<YYYY-MM>.jsonl` siblings. Keeps the active file, and
+   * everything priced by its size (first load, recent search, /status counts),
+   * bounded for a daemon that runs for months.
    *
-   * Crash safety: archives are appended before the active file is rewritten
-   * (atomically, via rename). If we die in between, the next rotation skips
-   * already-archived messages via isAfterMessage instead of duplicating them.
+   * Archives are appended before the active file is atomically replaced; after
+   * a crash in between, the next rotation skips already-archived messages via
+   * isAfterMessage instead of duplicating them.
    */
   maybeRotate(key: string): void {
     const file = this.deps.transcriptPath(key);
@@ -60,32 +59,19 @@ export class TranscriptRotator {
     const currentMonth = monthNow();
     if (this.rotateSkipMonth.get(key) === currentMonth) return;
 
-    // SERIALIZE ROTATORS ACROSS PROCESSES. `get()` triggers rotation, and
-    // `get()` is called from a second process — a CLI command such as
-    // `tomo lcm search` builds its own SessionStore while the daemon is up. Two rotators interleaving is not a thought
-    // experiment: both read the same file, both write a temp, and both rename
-    // it over the original, so the later rename either loses the earlier
-    // rotator's work or, with the old FIXED temp name, fails with ENOENT
-    // because the other process already renamed that exact path away.
-    //
-    // acquireRotationLock never throws: a lock that cannot be taken (a
-    // read-only sessions directory, EACCES, EMFILE) must skip the rotation,
-    // not propagate out of `get()` — which every inbound message goes through.
+    // Rotators are serialized across processes: a CLI command (e.g. `tomo lcm
+    // search`) builds its own SessionStore while the daemon runs, and two
+    // rotators renaming over the same file lose one's work. A lock that cannot
+    // be taken skips the rotation.
     const lock = acquireRotationLock(file, key);
     if (!lock) {
       log.debug({ key }, "Transcript rotation not started this pass (lock held elsewhere or unavailable)");
       return;
     }
-    // ROTATION MAY NOT THROW OUT OF HERE. The header above states the
-    // contract — degrade to "don't rotate", never to "don't receive" — but
-    // the body only honoured it for the failures it anticipated one at a
-    // time. The unguarded ones are ordinary: `appendFileSync` onto an archive
-    // and `writeFileSync` of the rewrite are bare calls (ENOSPC, EACCES,
-    // EROFS, EMFILE), and `monthOf` used to raise RangeError on a record with
-    // an unusable timestamp. Any of them escaped through `get()` and
-    // `append()`, so every inbound message for that key was dropped until
-    // someone hand-fixed the file. One catch around the whole pass, at the
-    // boundary the contract is written on.
+    // Nothing may throw out of here: an escape through `get()` or `append()`
+    // would drop every inbound message for the key. One catch around the whole
+    // pass covers the bare archive append and rewrite (ENOSPC, EACCES, EROFS,
+    // EMFILE) as well as anything unforeseen.
     try {
       this.rotateTranscriptLocked(key, file, currentMonth, lock);
     } catch (err) {
@@ -98,26 +84,20 @@ export class TranscriptRotator {
   /**
    * The rotation itself, with the lock held.
    *
-   * Two things beyond the plain read-modify-rename it replaces:
-   *
-   * - The file is read through a PINNED fd and the byte offset of the last
-   *   complete line is remembered, so appends that land while we are working
-   *   can be identified and spliced onto the replacement instead of being
-   *   erased by the rename. The lock stops other rotators; it does not stop
-   *   the daemon's `appendFileSync`, which is a different code path entirely
-   *   and must not be blocked.
-   * - Every read is tolerant of the file being replaced or removed underneath
-   *   it (a file removed or replaced by hand, another rotator that took over
-   *   a stale lock):
-   *   rotation is an optimization, so it gives up quietly rather than throwing
-   *   out of `get()`.
+   * - The file is read through a pinned fd, and the offset of the last complete
+   *   line is kept, so appends that land meanwhile are spliced onto the
+   *   replacement instead of erased by the rename. The lock stops other
+   *   rotators, not the daemon's `appendFileSync`, which must not block.
+   * - Every read tolerates the file being removed or replaced underneath it (by
+   *   hand, or by a rotator that took over a stale lock): rotation gives up
+   *   quietly.
    */
   private rotateTranscriptLocked(key: string, file: string, currentMonth: string, lock: RotationLock): void {
     let fd: number;
     try {
       fd = openSync(file, "r");
     } catch {
-      // Vanished between the stat and here. Nothing to rotate.
+      // Gone since the stat: nothing to rotate.
       return;
     }
 
@@ -131,10 +111,9 @@ export class TranscriptRotator {
         return;
       }
 
-      // preserveUnparseable: rotation rewrites the active transcript, so a
-      // line we could not parse has to come back out. It stays in the active
-      // file rather than being archived — its timestamp is exactly the thing
-      // we could not read, so there is no month to file it under.
+      // Rotation rewrites the active transcript, so a line that cannot be parsed
+      // must come back out. It stays in the active file: with no readable
+      // timestamp there is no month to archive it under.
       const all = parseJsonl<SessionMessage>(text, { preserveUnparseable: true });
       reportRawJsonlLines(all, { key, file, op: "transcript-rotate" });
       this.rotateFromSnapshot(key, file, currentMonth, fd, all, bytesRead, lock);
@@ -152,8 +131,6 @@ export class TranscriptRotator {
     bytesRead: number,
     lock: RotationLock,
   ): void {
-    // Union element type: `keep` carries both real messages and the carriers
-    // for lines nobody could parse.
     const keep: (SessionMessage | RawJsonlLine)[] = [];
     const byMonth = new Map<string, SessionMessage[]>();
     let undated = 0;
@@ -164,11 +141,9 @@ export class TranscriptRotator {
       }
       const month = monthOf(msg.timestamp);
       if (month === null) {
-        // No usable timestamp means no month to file it under — the same
-        // position a line nobody could parse is in, and it is kept for the
-        // same reason: rotation rewrites the active file, so anything not
-        // archived has to come back out of it. Counted so the file can be
-        // repaired rather than silently accumulating unarchivable records.
+        // No usable timestamp, no month: kept in the active file like an
+        // unparseable line. Counted so the file can be repaired rather than
+        // silently gather records that can never be archived.
         undated++;
         keep.push(msg);
         continue;
@@ -205,18 +180,12 @@ export class TranscriptRotator {
       appendFileSync(archivePath, fresh.map((m) => JSON.stringify(m)).join("\n") + "\n");
     }
 
-    // UNIQUE TEMP NAME. The old fixed `.rotate-tmp` was a shared mutable path:
-    // two rotators wrote the same file and both renamed it into place, which
-    // is how one of them ends up renaming a path the other already moved.
-    // pid + random matches writeFileAtomicSync (fs-utils.ts) and pruneTools.
+    // A unique temp name per pass, so two rotators never share one (pid +
+    // random, like writeFileAtomicSync in fs-utils.ts).
     const tmp = `${file}.rotate-tmp.${process.pid}.${randomUUID().slice(0, 8)}`;
-    // A FAILED WRITE STILL LEAVES A FILE. ENOSPC/EACCES/EIO can throw after
-    // the path has been created, and with a unique name per pass nothing ever
-    // overwrites the corpse — every failing rotation drops another
-    // `.rotate-tmp.<pid>.<uuid>` beside the transcript. The caller's catch
-    // (see `maybeRotate`) turns the throw into "don't rotate", so this
-    // is the only place that still knows the name. Every other abandon path
-    // below unlinks; so does this one, then rethrows unchanged.
+    // A failed write can still leave the file behind, and with a unique name
+    // nothing would ever overwrite it. Only this frame knows the name, so it
+    // unlinks, then rethrows to `maybeRotate`'s catch.
     try {
       writeFileSync(tmp, keep.length > 0 ? keep.map(serializeJsonlRecord).join("\n") + "\n" : "");
     } catch (err) {
@@ -224,43 +193,29 @@ export class TranscriptRotator {
       throw err;
     }
 
-    // SPLICE LATE APPENDS. Everything appended between our read and this line
-    // is not in `tmp` — on the old code the rename below erased it,
-    // permanently and with no log line, and `getLastSeq` then re-derived seq
-    // from the surviving tail so the next message reused a seq that was
-    // already taken. Copy those bytes onto the replacement first.
+    // Anything appended since our read is not in `tmp`, and the rename would
+    // erase it (and `getLastSeq` would then hand out a seq already used). Copy
+    // those bytes onto the replacement first.
     const spliced = spliceAppendsSince(fd, bytesRead, tmp, key);
     if (!spliced.ok) {
-      // We could not carry the concurrent appends across, so installing the
-      // rewrite would destroy them. Abandon this pass instead: the original
-      // file still holds every message, and the already-written archive
-      // entries are skipped next time by the isAfterMessage check. Until
-      // that next pass succeeds, those records exist in BOTH files, and
-      // searchTranscript reports them twice: a visible duplicate, chosen over
-      // the alternative of archiving after the rename, which would leave a
-      // crash between the two with the records in neither.
+      // Installing the rewrite would destroy the appends we could not carry.
+      // Abandon: the original still holds every message, and the archive
+      // entries already written are skipped next time (isAfterMessage). Until
+      // then those records are in both files and search shows them twice; that
+      // is chosen over archiving after the rename, where a crash between the
+      // two would leave them in neither.
       log.warn({ key }, "Abandoning transcript rotation: concurrent appends could not be carried over");
       try { unlinkSync(tmp); } catch { /* best-effort */ }
       return;
     }
 
-    // MAY WE STILL INSTALL? The rename below is the one destructive step, and
-    // two things can have changed since the lock was taken:
-    //
-    // - THE LOCK. A rotator that ran past ROTATE_LOCK_STALE_MS, or whose
-    //   lock was displaced by a takeover made in error, no longer holds it,
-    //   and whoever does is about to rename its own rewrite over this file.
-    //   Two installs of two snapshots is the double-rotation the lock exists
-    //   to prevent; the one that lost the lock steps aside.
-    // - THE FILE. Someone removes the transcript by hand and the daemon
-    //   recreates it; the pinned fd still reads the OLD inode, so nothing we
-    //   spliced came from the new file, and renaming over it would erase
-    //   everything written there. The open descriptor is what makes dev+ino
-    //   trustworthy here: an inode with a descriptor on it cannot be freed,
-    //   so it cannot be reused for the replacement.
-    //
-    // Both checks sit immediately before the rename: the gap between them
-    // and it is a few syscalls, against a staleness window of minutes.
+    // The rename is the one destructive step. Right before it, check:
+    // - the lock: a rotator that ran past ROTATE_LOCK_STALE_MS, or was displaced
+    //   by a mistaken takeover, steps aside for whoever holds it now;
+    // - the file: if the transcript was removed and recreated, the pinned fd
+    //   reads the old inode, and renaming over the new file would erase it. The
+    //   open fd keeps the old inode from being freed and reused, so dev+ino is
+    //   a reliable comparison.
     if (!lock.stillHeld()) {
       log.warn({ key }, "Abandoning transcript rotation: the rotation lock is no longer ours");
       try { unlinkSync(tmp); } catch { /* best-effort */ }
@@ -280,15 +235,11 @@ export class TranscriptRotator {
       return;
     }
 
-    // NARROWED, NOT CLOSED. A writer that opened the path just before the
-    // rename holds the old inode and its append lands there, where no path
-    // points any more. Draining it here recovers those bytes, but the window
-    // is only bounded by how long that writer holds its descriptor: an append
-    // that arrives after this read is unrecoverable, because the inode is
-    // unlinked once we close our own fd. In practice appendFileSync opens,
-    // writes and closes in one call, so the exposure is microseconds — but it
-    // is a narrowing, not an elimination, and a lock the APPENDER also took
-    // would be the only way to close it.
+    // A writer that opened the path just before the rename appends to the old
+    // inode. Draining it here recovers those bytes, but an append that lands
+    // after this read is lost once our fd closes. appendFileSync opens, writes
+    // and closes in one call, so the window is microseconds; only a lock the
+    // appender also took would close it.
     const drained = spliceAppendsSince(fd, spliced.cursor, file, key);
     if (!drained.ok) {
       log.error(

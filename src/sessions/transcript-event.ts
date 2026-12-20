@@ -20,9 +20,8 @@ export interface TranscriptEvent {
 }
 
 /**
- * How a `type: "text"` block with an odd `text` field is read. Callers pass
- * whatever reproduces what they did before this helper existed, so malformed
- * but parseable lines read exactly as they always have.
+ * How a `type: "text"` block with an odd `text` field is read. Each caller
+ * keeps its own reading of malformed but parseable lines.
  */
 export interface TextOfContentOptions {
   /** `text` is null/undefined: "skip" the block (default), or read it as "" ("empty") so it still takes a separator. */
@@ -34,9 +33,8 @@ export interface TextOfContentOptions {
 /**
  * The text of a message's `content`: a string as-is, or the `text` of each
  * text block joined by `sep`. Non-array content and non-text blocks yield
- * nothing. The separator is the caller's: readers have historically differed
- * (" " for search/previews, "" for rollup classification), and that must not
- * drift.
+ * nothing. The separator is the caller's (" " for search and previews, "" for
+ * rollup classification), and each must stay as it is.
  */
 export function textOfContent(content: unknown, sep: string, opts: TextOfContentOptions = {}): string {
   if (typeof content === "string") return content;

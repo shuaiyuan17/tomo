@@ -7,21 +7,19 @@ import {
 } from "./transcript-names.js";
 
 /**
- * The transcript files of one sessions directory, by FILENAME STEM: which
+ * The transcript files of one sessions directory, by filename stem: which
  * files belong to a stem's family (the active file, rotation archives,
- * read-only legacy sidecars, parked quarantines), what a read covers and what
- * a writer may touch, and the one move a re-key or the legacy migration is
- * built from, which never overwrites its destination.
+ * read-only legacy sidecars, parked quarantines), what a read covers, what a
+ * writer may touch, and the one move a re-key or the legacy migration is built
+ * from, which never overwrites its destination.
  *
- * Nothing here knows a session key: the store maps a key to its stem (and
- * runs the legacy migration first), then asks here. Owns only which move
- * primitive this filesystem takes (`carryMode`).
+ * Nothing here knows a session key: the store maps a key to its stem (running
+ * the legacy migration first), then asks here.
  */
 export class TranscriptFiles {
   /**
-   * The move primitive the migration uses, once the FILESYSTEM has answered
-   * whether it can hard-link a transcript (see `moveWithoutClobber`). Null until
-   * then; `carryModeLogged` is only about saying it once.
+   * The move primitive, once the filesystem has answered whether it can
+   * hard-link a transcript (see `moveWithoutClobber`). Null until then.
    */
   private carryMode: "link" | "rename" | null = null;
   private carryModeLogged: "link" | "rename" | null = null;
@@ -29,15 +27,13 @@ export class TranscriptFiles {
   constructor(private readonly dir: string) {}
 
   /** Monthly rotation archive paths for a filename stem, newest month first.
-   *  Stem-based (not key-based) so the migration can list the legacy set.
+   *  By stem, not key, so the migration can list the legacy set.
    *
-   *  THE WRITER'S LIST, and deliberately narrower than `transcriptReadSet`.
-   *  The strict remainder test keeps three different things out of it: `dm:a`
-   *  must not claim `dm:ab`'s archives (a prefix match alone would let it), and
-   *  neither a `.legacy-<ts>.jsonl` sidecar nor an `.ambiguous-<ts>.jsonl`
-   *  quarantine may ever appear here — rotation appends to what this returns
-   *  and `migrateSessionKeyLocked` renames it, and both of those files are
-   *  read-only by construction. */
+   *  The writer's list, narrower than `transcriptReadSet`: rotation appends to
+   *  what this returns and `migrateSessionKeyLocked` renames it. The strict
+   *  remainder test keeps out another key's archives (`dm:a` is a prefix of
+   *  `dm:ab`) and the read-only `.legacy-` sidecars and `.ambiguous-`
+   *  quarantines. */
   archivesForStem(stem: string, names: readonly string[] = this.dirNames()): string[] {
     const prefix = `_archive_${stem}_`;
     return names
@@ -48,13 +44,13 @@ export class TranscriptFiles {
   }
 
   /**
-   * Read-only legacy sidecars for one transcript filename base — `<stem>` for
-   * the active file, `_archive_<stem>_<YYYY-MM>` for a rotation archive —
-   * OLDEST FIRST, by the timestamp in the name.
+   * Read-only legacy sidecars for one filename base (`<stem>` for the active
+   * file, `_archive_<stem>_<YYYY-MM>` for a rotation archive), oldest first by
+   * the timestamp in the name.
    *
-   * Matched by prefix plus an anchored remainder rather than a built regex,
-   * because a migrated stem contains a `.` of its own (`<legacy>.<hash>`) and
-   * interpolating that into a pattern would make it a wildcard.
+   * Matched by prefix plus an anchored remainder, not a built regex: a
+   * migrated stem contains a `.` (`<legacy>.<hash>`) that a pattern would read
+   * as a wildcard.
    */
   legacySidecarsFor(base: string, names: readonly string[] = this.dirNames()): string[] {
     const prefix = `${base}.legacy-`;
@@ -64,7 +60,7 @@ export class TranscriptFiles {
       .map((n) => join(this.dir, n));
   }
 
-  /** `.ambiguous-<ts>.jsonl` files already parked for `stem` — the on-disk
+  /** `.ambiguous-<ts>.jsonl` files already parked for `stem`: the on-disk
    *  record that a shared stable stem was quarantined. Names only, sorted. */
   quarantinedNamesFor(stem: string, names: readonly string[] = this.dirNames()): string[] {
     const archivePrefix = `_archive_${stem}_`;
@@ -78,8 +74,7 @@ export class TranscriptFiles {
   }
 
   readSetForStem(stem: string): { files: TranscriptReadFile[]; hasSidecars: boolean; listed: boolean } {
-    // ONE listing for the whole family. Resolving each archive's sidecars with
-    // its own `readdirSync` made this O(archives) directory scans per search.
+    // One listing for the whole family, not one per archive.
     const listing = this.listDir();
     const names = listing ?? [];
     const files: TranscriptReadFile[] = [{ path: join(this.dir, `${stem}.jsonl`), sidecar: false }];
@@ -94,15 +89,15 @@ export class TranscriptFiles {
         files.push({ path: sidecar, sidecar: true });
       }
     }
-    // `listed: false`: the directory could not be listed, so the archives (and
-    // sidecars) are missing from `files`, not absent. A reader that must know
-    // it saw everything asks this (readTranscriptSeqRange).
+    // `listed: false`: the directory could not be listed, so archives and
+    // sidecars are missing from `files`, not absent. A reader that must know it
+    // saw everything checks this (readTranscriptSeqRange).
     return { files, hasSidecars: files.some((file) => file.sidecar), listed: listing !== undefined };
   }
 
-  /** The sessions directory, or `[]` when it cannot be listed. Every caller
-   *  treats an unlistable directory as "nothing there", which is the same
-   *  degradation the readers and the migration already make. */
+  /** The sessions directory's names, or `[]` when it cannot be listed. Its
+   *  callers accept reading an unlistable directory as empty; a caller that
+   *  must not uses `listDir`. */
   dirNames(): string[] {
     return this.listDir() ?? [];
   }
@@ -118,9 +113,9 @@ export class TranscriptFiles {
 
   /**
    * Every file named after `from` that has to end up named after `to`: the
-   * active file, its read-only sidecars, then each rotation archive and its own
-   * sidecars. Exactly `transcriptReadSet`'s coverage, which is the point — a
-   * file a reader can see and a migration cannot is a file that goes missing.
+   * active file, its sidecars, then each rotation archive and its sidecars.
+   * Exactly `transcriptReadSet`'s coverage: a file a reader sees and a
+   * migration does not would be left behind.
    */
   transcriptFamilyMoves(from: string, to: string): { from: string; base: string; sidecarOnly: boolean }[] {
     const moves: { from: string; base: string; sidecarOnly: boolean }[] = [];
@@ -130,11 +125,9 @@ export class TranscriptFiles {
     for (const sidecar of this.legacySidecarsFor(from, names)) {
       moves.push({ from: sidecar, base: to, sidecarOnly: true });
     }
-    // Months from BOTH sources (`familyMonths`): a month can have a sidecar and
-    // no archive of its own (the archive was carried on an earlier pass and the
-    // sidecar landed beside it, then the archive moved again), and iterating only
-    // the canonical archives would leave that sidecar behind under the old name
-    // where nothing reads it.
+    // `familyMonths` includes months that have only a sidecar left (the archive
+    // moved on in an earlier pass); iterating only canonical archives would
+    // strand that sidecar under the old name, where nothing reads it.
     for (const month of familyMonths(from, names)) {
       const base = `_archive_${to}_${month}`;
       const archive = join(this.dir, `_archive_${from}_${month}.jsonl`);
@@ -147,25 +140,19 @@ export class TranscriptFiles {
   }
 
   /**
-   * THE ONE RENAME THE WHOLE MIGRATION IS BUILT OUT OF.
+   * The one move the migration is built from. `from` lands on `<base>.jsonl`
+   * when that name is free, else on a fresh read-only
+   * `<base>.legacy-<ts>.jsonl` sidecar. Returns the basename it landed on, or
+   * null when nothing moved.
    *
-   * `from` lands on `<base>.jsonl` when that name is free, and on a fresh
-   * `<base>.legacy-<ts>.jsonl` read-only sidecar when it is not. Returns the
-   * basename it landed on, or null when nothing moved.
+   * The destination is taken when a deferred migration's triggering message
+   * already went on to `append()` under the new name. Refusing would strand the
+   * old history where no reader looks; merging the two files is unsafe against
+   * a concurrent `append()`, rotation's dedupe and an interrupted run. A rename
+   * to a sidecar has none of those states.
    *
-   * THE DESTINATION BEING TAKEN IS THE INTERESTING CASE, and it is reached by a
-   * migration that was deferred (transcript lock held, EACCES) while the message
-   * that triggered it went on to `append()` under the new name. Refusing there is
-   * what stranded the whole pre-migration history — on disk, reachable from no
-   * read path. MERGING the two files is what the previous version did, and every
-   * defect review found lived in the merge: a second process's `append()` erased
-   * between the merge's read and its rename, `seq` shifted under rotation's
-   * "already archived" dedupe, a pass that died half-applied and duplicated
-   * records on re-run, offsets recomputed after an interrupted run. One more
-   * rename has none of those states.
-   *
-   * `sidecarOnly` is for a source that is ALREADY a sidecar: it must never be
-   * promoted into a writable name.
+   * `sidecarOnly`: the source is already a sidecar and must never be promoted
+   * to a writable name.
    */
   carryOntoBase(from: string, base: string, sidecarOnly: boolean): string | null {
     if (!sidecarOnly) {
@@ -173,16 +160,14 @@ export class TranscriptFiles {
       const outcome = this.moveWithoutClobber(from, to);
       if (outcome === "moved") return basename(to);
       if (outcome === "gone") return null;
-      // "taken" — fall through to the sidecar name.
+      // "taken": fall through to a sidecar name.
     }
-    // OUR OWN INTERRUPTED CLAIM FIRST. `link` to `<base>.legacy-T1.jsonl`
-    // succeeding and the `unlink` of the source not running is a reachable crash
-    // point (and `moveWithoutClobber` only recognises it for the ONE name it was
-    // asked about), so a retry in a later second used to claim
-    // `<base>.legacy-T2.jsonl` and leave BOTH of them readable — every record in
-    // that file then read twice, forever, because sidecars are never rewritten.
-    // The source's device+inode identifies the sidecar it already landed on, and
-    // the only work left is the `unlink`.
+    // First finish our own interrupted claim. A crash after `link` to
+    // `<base>.legacy-T1.jsonl` and before the source's `unlink` leaves the source
+    // on a sidecar's inode; `moveWithoutClobber` only recognises that for the
+    // one name it was given, so a retry in a later second would claim `-T2` and
+    // every record would be read twice, for good (sidecars are never
+    // rewritten). The same device+inode finds the sidecar; only `unlink` is left.
     for (const sidecar of this.legacySidecarsFor(base)) {
       if (sidecar === from) continue;
       const same = sameFileOnDisk(from, sidecar);
@@ -192,9 +177,9 @@ export class TranscriptFiles {
       return basename(sidecar);
     }
 
-    // CLAIMED BY THE MOVE ITSELF, not picked and then used. A free name is only
-    // free until another process takes it, and every sidecar is the single copy
-    // of the history inside it.
+    // The name is claimed by the move itself, not checked first: a free name is
+    // free only until another process takes it, and each sidecar is the only
+    // copy of its history.
     const ts = fileTimestamp();
     for (let n = 0; n < 100; n++) {
       const name = n === 0 ? `${base}.legacy-${ts}.jsonl` : `${base}.legacy-${ts}-${n}.jsonl`;
@@ -211,29 +196,22 @@ export class TranscriptFiles {
   }
 
   /**
-   * Move `from` to `to` WITHOUT EVER OVERWRITING `to`, atomically.
+   * Move `from` to `to` atomically, never overwriting `to`.
    *
-   * `existsSync(to)` then `renameSync(from, to)` is a check-then-act with a
-   * window in it, and the window is reachable: `append()` in another process
-   * (`tomo lcm search --channel-key`, or any CLI that builds its own store) creates `to` between the two calls, and `rename` then
-   * replaces that brand-new live transcript with the legacy file, silently. A
-   * `link` cannot do that — it fails with EEXIST if the name is taken — so the
-   * move is `link` then `unlink`, and the destination's existence is decided by
-   * the kernel rather than by a stat we took a moment ago.
+   * Check-then-rename has a reachable window: `append()` in another process
+   * (any CLI that builds its own store, e.g. `tomo lcm search --channel-key`)
+   * can create `to` between the two calls, and the rename then silently
+   * replaces that live transcript. `link` fails with EEXIST instead, so the
+   * move is `link` then `unlink`, and the kernel decides whether `to` exists.
    *
-   * CRASHING BETWEEN THE TWO LEAVES BOTH NAMES ON ONE INODE, which is a state
-   * this converges on: the re-run's `link` fails EEXIST, the inodes match, and
-   * the only work left is the `unlink`. (Under the old rename it looked like
-   * "the destination is taken", so the re-run made a SIDECAR out of the same
-   * bytes and every record in the file was read twice.)
+   * A crash between the two leaves both names on one inode. A re-run converges:
+   * `link` fails EEXIST, the inodes match, and only the `unlink` is left.
    *
-   * Filesystems without hard links (FAT/exFAT over a fuse mount, some network
-   * mounts) report EPERM / ENOSYS / ENOTSUP / EOPNOTSUPP; EXDEV means the two
-   * names are not even on one filesystem. There the old check-then-rename is the
-   * only thing available, so it is used — and the whole-filesystem answers latch,
-   * so the fallback is decided once rather than probed per file. Which mode is
-   * in use is logged once, because the fallback carries the race the rest of this
-   * does not.
+   * Filesystems without hard links (FAT/exFAT over fuse, some network mounts)
+   * report EPERM, ENOSYS, ENOTSUP or EOPNOTSUPP; EXDEV means the names are on
+   * different filesystems. There check-then-rename is the only option. The
+   * filesystem-wide answers latch, so the fallback is decided once, and the
+   * mode in use is logged once because the fallback keeps the race.
    */
   moveWithoutClobber(from: string, to: string): "moved" | "taken" | "gone" {
     if (this.carryMode !== "rename") {
@@ -270,9 +248,9 @@ export class TranscriptFiles {
     return renameIfPresent(from, to) ? "moved" : "gone";
   }
 
-  /** Say which move primitive is in use, once per mode. `latch` is for the
-   *  filesystem-wide answers only — a per-file EPERM must not disable hard links
-   *  for every other transcript in the directory. */
+  /** Log which move primitive is in use, once per mode. `latch` only for the
+   *  filesystem-wide answers: a per-file EPERM must not disable hard links for
+   *  every other transcript in the directory. */
   private noteCarryMode(mode: "link" | "rename", latch: boolean): void {
     if (latch) this.carryMode = mode;
     if (this.carryModeLogged === mode) return;

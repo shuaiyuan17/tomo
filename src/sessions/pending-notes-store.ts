@@ -21,12 +21,11 @@ export const IMPORT_PENDING_KEY = "legacy_pending_notes_import_pending";
 /**
  * `meta` row set by `tomo db export pending-notes`: from then on the exported
  * file is the truth. The next start imports it if it is there (a rollback
- * that was called off, or an older Tomo that left notes), and if it is gone
- * (an older Tomo delivered every note and deleted it) empties the table, so
- * nothing it already delivered is delivered again. While the export is
- * between its mark and its file the value starts with EXPORT_WRITING_PREFIX,
- * and a missing file then means the export never landed (the table is kept);
- * see exportPendingNotesToFile.
+ * called off, or an older Tomo that left notes); if it is gone (an older Tomo
+ * delivered every note and deleted it) the table is emptied, so nothing is
+ * delivered twice. While the value starts with EXPORT_WRITING_PREFIX, a
+ * missing file means the export never landed and the table is kept (see
+ * exportPendingNotesToFile).
  */
 export const EXPORTED_KEY = "legacy_pending_notes_exported";
 
@@ -35,36 +34,27 @@ export type MoveOutcome = "moved" | "taken" | "gone";
 /**
  * The durable half of the pending-notes queue (src/agent/pending-notes-queue.ts):
  * one row per note in Tomo's database, `pending_notes(session_key, position, note)`.
+ * A write replaces one session's rows in one transaction, so it never touches
+ * another session's notes; a re-key moves the rows in one transaction too.
  *
- * A write replaces one session's rows in one transaction, so it can no longer
- * touch another session's notes (#649: one shared JSON file, read as empty
- * when it would not parse, and the next write replaced every session's).
- * A re-key moves the rows in one transaction too.
+ * The legacy file `sessions/_pending_notes.json`, found on first use, is
+ * imported in one transaction and renamed to `.migrated-<ts>`. Only a
+ * pre-SQLite Tomo writes it (e.g. after a rollback), so it is the newest truth
+ * and replaces the table. Its digest (IMPORT_PENDING_KEY) keeps a crash before
+ * the rename from importing it twice; EXPORTED_KEY covers the rollback export.
+ * A file that will not read is moved aside unchanged (`.corrupt-<ts>`, marker
+ * first) and the owner told. Tomo never writes that file except through
+ * `tomo db export pending-notes`.
  *
- * THE OLD FILE. `sessions/_pending_notes.json`, when it is there on first use,
- * is imported in one transaction and renamed to `.migrated-<ts>`: it is then
- * the newest truth (only a pre-SQLite Tomo writes it, e.g. after a rollback),
- * so it replaces the table rather than adding to it. Its digest is recorded in
- * the same transaction until the rename lands (IMPORT_PENDING_KEY), so a crash
- * in between imports nothing twice. `tomo db export pending-notes` writes the
- * file and marks the table exported (EXPORTED_KEY): the next start takes the
- * file as the truth, and when the file is gone (an older Tomo delivered every
- * note and deleted it) empties the table, so nothing is delivered twice. A
- * file that will not read is moved aside unchanged as before (`.corrupt-<ts>`,
- * marker first) and the owner told. No dual writes: the file is never written
- * again; `tomo db export pending-notes` writes it for a rollback.
+ * The database opens lazily, on the first note read or write, so a store that
+ * never touches notes (`tomo status`) never opens it. Only a store built with
+ * `maintenance` (the daemon's) imports the legacy file; another process that
+ * finds it not yet imported throws and leaves it for the daemon.
  *
- * The database opens lazily, on the first note read or write; a store that
- * never touches notes (`tomo status`) never opens it. When it cannot be opened
- * every call throws and the queue keeps the notes in memory (its own fallback).
- *
- * THE IMPORT IS THE DAEMON'S. Only a store built with `maintenance` (the
- * daemon's, opened at start) imports the old file. Another process (a CLI
- * re-key) that finds it not yet imported throws and leaves it for the daemon.
- *
- * A DAMAGED DATABASE is left as it is (see src/db): every call throws, the
- * queue keeps notes in memory, and `damage()` says why so the daemon can tell
- * the owner to stop Tomo and run `tomo db repair`.
+ * When the database cannot be opened, every call throws and the queue keeps
+ * notes in memory. A damaged database is left as it is (see src/db);
+ * `damage()` says why, so the daemon can tell the owner to run
+ * `tomo db repair`.
  */
 export class PendingNotesStore {
   private db: TomoDb | null = null;
@@ -156,9 +146,9 @@ export class PendingNotesStore {
   setWith(key: string, notes: string[], also: () => void): void {
     if (this.opts.readOnly) throw new Error("Read-only session store");
     const db = this.ready();
-    // Outermost only: inside someone else's transaction a "committed" here
-    // would not be, and the caller acts on it (the queue keeps the note, the
-    // delivery wakes the owning session).
+    // Outermost only: inside another transaction a commit here would not be
+    // one, and the caller acts on it (the queue keeps the note, the delivery
+    // wakes the owning session).
     if (db.inWriteTransaction()) throw new Error("PendingNotesStore.setWith must not run inside another transaction");
     db.transaction(() => {
       writeNotes(db, key, notes);

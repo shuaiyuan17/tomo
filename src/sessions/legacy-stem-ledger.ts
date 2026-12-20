@@ -5,9 +5,10 @@
  * forgotten it, plus the quarantine of a ledger (or rows of one) that will not
  * parse.
  *
- * Its lock is always the innermost one: it may be taken with the registry or
- * a transcript lock already held (or with neither), but it is never held while
- * either of those is acquired. Nothing here takes another lock.
+ * Its lock is always the innermost: it may be taken with the registry or a
+ * transcript lock held, never the other way round, so the order is fixed
+ * (registry → transcript → ledger) and no two processes can build a cycle.
+ * Nothing here takes another lock.
  */
 import { readFileSync, existsSync, renameSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -45,24 +46,20 @@ export class LegacyStemLedger {
   private readonly ledgerLockOptions: FileLockOptions;
   /** The ledger's read failure is logged once per streak, not once per key. */
   private legacyStemLedgerErrorLogged = false;
-  /** Case-folded legacy stems whose ledger ROW could not be parsed. Their
-   *  ownership is unknown, so only their migrations defer — the rest of the
+  /** Case-folded legacy stems whose ledger row could not be parsed. Their
+   *  ownership is unknown, so only their migrations defer; the rest of the
    *  ledger is still good evidence (see `load`). */
   private legacyStemLedgerMalformedStems = new Set<string>();
   /** The whole ledger file was unparseable and has been moved aside. Fail
-   *  closed for the rest of the streak: the file is ABSENT now, and "absent"
-   *  otherwise reads as "fresh install, nothing was ever shared". */
+   *  closed for the rest of the streak: the file is absent now, and absent
+   *  otherwise means "nothing was ever shared". */
   private legacyStemLedgerUnparseable = false;
   /** One row-healing attempt per streak, not one per key touch. */
   private legacyStemLedgerHealAttempted = false;
   /**
    * The last `_legacy_stems.json.corrupt-*` scan, keyed by a signature over the
-   * copies' names, sizes and mtimes.
-   *
-   * DERIVED FROM THE DIRECTORY, NEVER REMEMBERED ACROSS THE FACT: the hold those
-   * copies place on a stem has to outlive the process that created them (see
-   * `corruptLegacyStemLedgerHold`), and it is released by an operator deleting
-   * or repairing the file — which the signature notices.
+   * copies' names, sizes and mtimes, so deleting or repairing a copy
+   * invalidates it (see `corruptLegacyStemLedgerHold`).
    */
   private legacyStemLedgerCorruptCache: { signature: string; hold: CorruptLedgerHold } | null = null;
 
@@ -89,12 +86,8 @@ export class LegacyStemLedger {
     return join(this.dir, LEGACY_STEM_LEDGER_FILENAME);
   }
 
-  /** Advisory lock for the ledger's read-modify-write.
-   *
-   *  ALWAYS THE INNERMOST LOCK. The registry lock and the transcript lock are
-   *  both taken with this one still free, and nothing here reaches back for
-   *  either, so the acquisition order is fixed (registry → transcript →
-   *  ledger) and no two processes can build a cycle. */
+  /** Advisory lock for the ledger's read-modify-write; the innermost lock (see
+   *  the file header). */
   private get legacyStemLedgerLockPath(): string {
     return `${this.path}.lock`;
   }
@@ -102,32 +95,24 @@ export class LegacyStemLedger {
   /**
    * Legacy stem → owning keys, as recorded on disk.
    *
-   * ABSENT AND UNREADABLE ARE DIFFERENT ANSWERS, and this is the one place in
-   * the store where getting that wrong costs someone else's history: a missing
-   * file legitimately means "nothing has been recorded yet", while a file that
-   * exists and will not parse may name the very owner that makes a legacy
-   * transcript ambiguous. So the second case says so, and every caller refuses
-   * rather than proceeding on `{}`. Never throws — this runs under `get()`.
+   * A missing file means nothing was recorded yet; a file that will not parse
+   * may name the very owner that makes a transcript ambiguous, so it answers
+   * `ok: false` and every caller refuses rather than proceed on `{}`.
    *
-   * A MALFORMED ROW IS NOT A MALFORMED FILE. The first version refused the whole
-   * file for one bad row, which deferred EVERY key's migration, and the write
-   * path then quarantined the file and rebuilt from `{}` — discarding the
-   * ownership evidence in all the rows that were perfectly readable. Rows are
-   * parsed one at a time now: the good ones are returned and used, the bad ones
-   * are reported in `malformed` so that only THEIR stems defer, and
-   * `healLegacyStemLedgerRows` moves them verbatim into a `.corrupt-<ts>`
-   * sibling so the wedge clears without waiting for a write.
+   * Rows are parsed one at a time: one bad row must not discard the evidence in
+   * the good ones. Bad rows are reported in `malformed`, so only their stems
+   * defer, and `healLegacyStemLedgerRows` moves them verbatim into a
+   * `.corrupt-<ts>` sibling.
    *
-   * PURE, DELIBERATELY: callers may hold locks or be mid-cycle, so nothing is
-   * written from here. The read path triggers the healing explicitly.
+   * Never throws (it runs under `get()`) and never writes: callers may hold
+   * locks. The read path triggers the healing.
    */
   load():
     { ok: true; stems: Record<string, string[]>; malformed: string[] } | { ok: false } {
     if (this.legacyStemLedgerUnparseable && !existsSync(this.path)) {
-      // The bytes were moved to `.corrupt-<ts>` on the read path, so the file is
-      // absent now — and "absent" is the one answer we must not give here, since
-      // it reads as "nothing was ever recorded". Fail closed until a ledger that
-      // parses is back in place.
+      // The bytes were moved to `.corrupt-<ts>`, so the file is absent, which
+      // must not read as "nothing was ever recorded". Fail closed until a
+      // ledger that parses is back.
       return { ok: false };
     }
     if (!existsSync(this.path)) return { ok: true, stems: {}, malformed: [] };
@@ -151,10 +136,9 @@ export class LegacyStemLedger {
         continue;
       }
       malformed.push(stem);
-      // Remembered for the rest of the process: the healing below takes the row
-      // out of the file, and after that nothing on disk says this stem's owners
-      // were once unreadable. Its migrations keep deferring here rather than
-      // adopting a file whose other owner may be exactly what that row held.
+      // Remembered for the rest of the process: once healing takes the row out
+      // of the file, only this set (and the `.corrupt-` copy) says the stem's
+      // owners were unreadable, and its migrations must keep deferring.
       this.legacyStemLedgerMalformedStems.add(stem.toLowerCase());
     }
     if (malformed.length > 0) {
@@ -170,12 +154,9 @@ export class LegacyStemLedger {
   }
 
   /**
-   * The ledger as the OWNERSHIP PROBE reads it: the same parse, plus the two
-   * repairs that can only safely be attempted from a path that is not already
-   * mid-write.
-   *
-   * The repairs run on a read because the write paths refuse while the ledger
-   * is unreadable: left to them, a wedged ledger could stay wedged forever.
+   * The ledger as the ownership probe reads it: `load`, plus the two repairs,
+   * which run here because this path is never mid-write and the write paths
+   * refuse while the ledger is unreadable (left to them, it would stay wedged).
    */
   read():
     { ok: true; stems: Record<string, string[]>; malformed: string[] } | { ok: false } {
@@ -194,23 +175,21 @@ export class LegacyStemLedger {
   }
 
   /**
-   * Move every unparseable ROW into a `.corrupt-<ts>` sibling and rewrite the
-   * good ones, atomically, under the ledger lock. Returns true when the file on
-   * disk no longer holds a bad row.
+   * Move every unparseable row into a `.corrupt-<ts>` sibling and rewrite the
+   * good ones, atomically, under the ledger lock. Returns true when the file
+   * no longer holds a bad row.
    *
-   * ORDERED SO A CRASH CANNOT LOSE A ROW: the quarantine copy is written first,
-   * so the worst interruption leaves the bad rows in two places rather than
-   * none. One attempt per failure streak — it is reached from every key's first
-   * touch, and a lock we could not take is not a reason to try again per
-   * message.
+   * The copy is written first, so a crash leaves the bad rows in two places,
+   * never none. One attempt per failure streak: it is reached from every key's
+   * first touch, and must not retry per message.
    */
   private healLegacyStemLedgerRows(): boolean {
     if (this.legacyStemLedgerHealAttempted) return false;
     this.legacyStemLedgerHealAttempted = true;
     try {
       return withFileLockSync(this.legacyStemLedgerLockPath, () => {
-        // Re-read the RAW file inside the lock: another process may have
-        // repaired or replaced it while we waited.
+        // Re-read inside the lock: another process may have repaired or
+        // replaced the file meanwhile.
         let data: unknown;
         try {
           data = JSON.parse(readFileSync(this.path, "utf-8"));
@@ -228,7 +207,7 @@ export class LegacyStemLedger {
         if (Object.keys(bad).length === 0) return true;
         const to = this.freeLegacyStemLedgerCorruptName();
         if (to === null) return false;
-        // Verbatim: whatever was in the row is what a human gets to look at.
+        // Verbatim, for a human to look at.
         writeJsonAtomicSync(to, { version: 1, stems: bad });
         writeJsonAtomicSync(this.path, { version: 1, stems: good });
         log.warn(
@@ -250,27 +229,25 @@ export class LegacyStemLedger {
   }
 
   /**
-   * Quarantine a ledger whose JSON is unparseable as a whole, from the READ
-   * path, and keep failing closed afterwards.
+   * Quarantine a ledger that is unparseable as a whole, from the read path, and
+   * keep failing closed afterwards.
    *
-   * The bytes are preserved (they may be the only record that some key owned a
-   * stem) and nothing is rebuilt from `{}` — `remember` refuses
-   * while `legacyStemLedgerUnparseable` is set, because a rebuild from `{}` here
-   * would turn "I cannot read the owners" into "there are no owners" with the
-   * evidence already moved aside. Within this process that means every migration
-   * stays deferred until a readable ledger is back; the `.corrupt-` file and the
-   * warning are what a human acts on.
+   * The bytes are kept (they may be the only record that a key owned a stem)
+   * and nothing is rebuilt from `{}`: `remember` refuses while
+   * `legacyStemLedgerUnparseable` is set. In this process every migration stays
+   * deferred until a readable ledger is back; the `.corrupt-` file and the
+   * warning are for a human to act on.
    */
   private quarantineUnparseableLedger(): void {
     if (this.legacyStemLedgerUnparseable) return;
     try {
       withFileLockSync(this.legacyStemLedgerLockPath, () => {
         // Re-checked inside the lock: another process may have replaced the file
-        // with a good one, and quarantining THAT would throw away real rows.
+        // with a good one, which must not be quarantined.
         try {
           if (ledgerStems(JSON.parse(readFileSync(this.path, "utf-8"))) !== null) return;
         } catch {
-          // Still unparseable — go on.
+          // Still unparseable.
         }
         if (!existsSync(this.path)) return;
         this.legacyStemLedgerUnparseable = true;
@@ -299,21 +276,17 @@ export class LegacyStemLedger {
 
   /**
    * Which stems the `.corrupt-` copies of the ledger still hold, read off the
-   * DIRECTORY on every probe rather than off this process's memory.
+   * directory on every probe, not off this process's memory.
    *
-   * THIS IS WHAT MAKES THE QUARANTINE SURVIVE A RESTART. Row healing and
-   * whole-file quarantine both leave a ledger that parses cleanly and a copy of
-   * the unreadable part beside it; the "these stems' owners were unreadable"
-   * fact lived only in the healing process's fields, so a SECOND process read
-   * the healed ledger, saw no partner, answered `sole`, and adopted a file whose
-   * other owner was named in nothing but the quarantined rows. Reading the
-   * copies back closes that without a format change.
+   * Healing leaves a ledger that parses cleanly; the copy is the only record
+   * that some stem's owners were unreadable. Reading the copies back is what
+   * makes that hold survive a restart and reach other processes (see
+   * `CorruptLedgerHold`).
    *
-   * CHEAP WHEN THERE IS NOTHING TO FIND, which is always, on every install that
-   * has never had a bad row: one `readdir` and a prefix filter, no file opened.
-   * When a copy does exist the parse is cached against a signature over the
-   * copies' names, sizes and mtimes — so an operator who DELETES or REPAIRS one
-   * releases the hold on the next message, which is the documented way out.
+   * With no copy (the usual case) this is one `readdir` and a prefix filter.
+   * Otherwise the parse is cached against a signature over the copies' names,
+   * sizes and mtimes, so deleting or repairing a copy releases the hold on the
+   * next message.
    */
   private corruptLegacyStemLedgerHold(): CorruptLedgerHold {
     const prefix = `${LEGACY_STEM_LEDGER_FILENAME}.corrupt-`;
@@ -336,10 +309,9 @@ export class LegacyStemLedger {
     const stems = new Map<string, string>();
     let unparseable: string | null = null;
     for (const name of files) {
-      // ROW-WISE AND BEST EFFORT: a copy written by `healLegacyStemLedgerRows`
-      // is valid JSON whose VALUES are the unreadable part, so its keys are
-      // exactly the stems to hold. Anything we cannot get keys out of at all
-      // falls through to `unparseable`.
+      // A copy written by `healLegacyStemLedgerRows` is valid JSON whose values
+      // are the unreadable part, so its keys are the stems to hold. A copy with
+      // no readable keys at all becomes `unparseable`.
       let rows: Record<string, unknown> | null;
       try {
         rows = ledgerStems(JSON.parse(readFileSync(join(this.dir, name), "utf-8")));
@@ -352,9 +324,8 @@ export class LegacyStemLedger {
         continue;
       }
       for (const [stem, owners] of Object.entries(rows)) {
-        // A row that parses as a valid owner list has been REPAIRED in place
-        // (the documented recovery): it no longer holds anything. Only rows
-        // whose value is still unreadable name a stem to defer.
+        // A row that now parses as an owner list was repaired in place and
+        // holds nothing.
         if (isRepairedOwnerList(owners)) continue;
         const folded = stem.toLowerCase();
         if (!stems.has(folded)) stems.set(folded, name);
@@ -369,11 +340,9 @@ export class LegacyStemLedger {
    * The `.corrupt-` copy that makes `target` (a case-folded legacy stem)
    * unknown, or null when none does.
    *
-   * `stems` is the HEALED ledger's rows: a stem it still carries a row for has
-   * readable owners on disk, so even a copy we cannot read row-wise cannot make
-   * it ambiguous. Every other stem is held by such a copy, because "this copy
-   * might name your partner" is the only honest reading of bytes nobody can
-   * parse.
+   * `stems` is the healed ledger's rows. A stem with a row there has readable
+   * owners, so not even an unparseable copy holds it; every other stem is held
+   * by such a copy, which might name its partner.
    */
   heldByCorrupt(target: string, stems: Record<string, string[]>): string | null {
     const hold = this.corruptLegacyStemLedgerHold();
@@ -402,11 +371,8 @@ export class LegacyStemLedger {
   /**
    * Move an unparseable ledger aside, verbatim, to a `.corrupt-<ts>` name no
    * reader matches. Nothing is rebuilt in its place (see
-   * `quarantineUnparseableLedger`).
-   *
-   * QUARANTINED, NEVER OVERWRITTEN. Whatever is in there may be the only
-   * remaining record that some key owned a legacy stem; a failure to move it
-   * leaves the file where it is and nothing is written at all.
+   * `quarantineUnparseableLedger`). If the move fails the file stays where it
+   * is and nothing is written.
    */
   private quarantineLegacyStemLedger(): boolean {
     const to = this.freeLegacyStemLedgerCorruptName();
@@ -431,15 +397,12 @@ export class LegacyStemLedger {
 
   /**
    * Record that `keys` have owned their legacy transcript stems, so a later
-   * migration can still see them after the registry has forgotten them.
+   * migration still sees them after the registry has forgotten them.
    *
-   * Returns false when nothing could be persisted — the caller is about to
-   * forget the key, so it should NOT: a lost record here is the silent
-   * cross-session leak this ledger exists to prevent, and every caller's work
-   * is bookkeeping that the next daemon start redoes for free.
-   *
-   * Only keys whose legacy stem is not already recorded cause a write, so the
-   * steady state is a read of a small JSON file.
+   * Returns false when nothing could be persisted; the caller must then not
+   * forget the key (a lost record here is a cross-session leak, and the
+   * caller's work is redone at the next start anyway). Only a key whose stem is
+   * not yet recorded causes a write.
    */
   remember(keys: readonly string[]): boolean {
     const wanted = new Map<string, Set<string>>();
@@ -454,18 +417,14 @@ export class LegacyStemLedger {
 
     try {
       return withFileLockSync(this.legacyStemLedgerLockPath, () => {
-        // Re-read inside the lock: another process may have recorded keys of
-        // its own since we last looked, and this is a read-modify-write.
+        // Re-read inside the lock: this is a read-modify-write.
         let loaded = this.load();
-        // NEVER REBUILD FROM `{}`. That is what discarded the ownership evidence
-        // of every row that was readable, and the quarantined copy a human would
-        // have to restore it from does not come back on its own. An unreadable
-        // ledger means this write does not happen, and the caller keeps whatever
-        // it was about to forget.
+        // Never rebuild from `{}`: an unreadable ledger means no write, and the
+        // caller keeps what it was about to forget.
         if (!loaded.ok) return false;
         if (loaded.malformed.length > 0) {
-          // Rewriting now would drop the bad rows silently — they are not in
-          // `stems`. Carry them to the `.corrupt-` sibling first.
+          // A rewrite would silently drop the bad rows (they are not in
+          // `stems`), so carry them to the `.corrupt-` sibling first.
           if (!this.healLegacyStemLedgerRows()) return false;
           loaded = this.load();
           if (!loaded.ok || loaded.malformed.length > 0) return false;
@@ -495,16 +454,13 @@ export class LegacyStemLedger {
   }
 
   /**
-   * Drop every ledger row whose stem has nothing left on disk.
+   * Drop every ledger row whose stem has nothing left on disk, so the file does
+   * not keep a row for every key the registry ever forgot.
    *
-   * A row exists to make a legacy-named file ambiguous. Once no file is named
-   * after the stem — no `<stem>.jsonl`, no `_archive_<stem>_*`, no sidecar and
-   * no quarantine — the row can never change an answer: `migrateLegacyTranscript`
-   * returns "settled" on the absence of those files, before it ever looks at
-   * the ledger. So pruning is safe, and it is what keeps the file from growing a
-   * permanent row for every key the registry ever forgot.
-   *
-   * Returns the stems dropped. Best-effort, like every other ledger write.
+   * A row only makes a legacy-named file ambiguous. With no file named after the
+   * stem (active, archive, sidecar or quarantine) it cannot change an answer:
+   * `migrateLegacyTranscript` settles on the absence of those files before it
+   * reads the ledger. Returns the stems dropped. Best effort.
    */
   prune(): string[] {
     let names: Set<string>;
@@ -520,11 +476,11 @@ export class LegacyStemLedger {
 
     try {
       return withFileLockSync(this.legacyStemLedgerLockPath, () => {
-        // Re-read inside the lock for the same reason every other writer does,
-        // and re-filter against it: another process may have added a row.
+        // Re-read and re-filter inside the lock: another process may have added
+        // a row.
         const loaded = this.load();
-        // An unreadable row would be dropped by the rewrite below, and pruning is
-        // an optimization — it waits for the read path to carry the row aside.
+        // The rewrite would drop an unreadable row; pruning waits for the read
+        // path to carry it aside.
         if (!loaded.ok || loaded.malformed.length > 0) return [];
         const stems = loaded.stems;
         const dropped = candidates.filter((stem) => stem in stems);
@@ -540,9 +496,9 @@ export class LegacyStemLedger {
     }
   }
 
-  /** Prune just the rows for one legacy stem, after its migration settled.
-   *  Cheap enough to run on the settle path; the directory-wide sweep above is
-   *  what catches rows written by a key that never had a legacy file. */
+  /** Prune after one legacy stem's migration settled, only when that stem has
+   *  a row and no files. `prune` (directory-wide) catches rows of keys that
+   *  never had a legacy file. */
   pruneFor(legacy: string): void {
     let names: Set<string>;
     try {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-import type { RuntimeSession } from "../src/runtime/session.js";
+import type { RuntimeSendOptions, RuntimeSession } from "../src/runtime/session.js";
 import type { ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
 
 // A controllable LiveSession double, so the manager's lifecycle and retry
@@ -28,7 +28,7 @@ interface FakeSession {
     removed: string[];
     errors: Record<string, string>;
   } | null>;
-  send(options: { text: string; onBlock?: (b: string) => void | Promise<void> }): Promise<string>;
+  send(options: RuntimeSendOptions): Promise<string>;
   steer(options: { text: string; onBlock?: (b: string) => void | Promise<void> }): Promise<string>;
   // Knobs and records the tests set or read directly.
   background: boolean;
@@ -41,6 +41,8 @@ interface FakeSession {
   lastActivity: number;
   lastActivityAt(): number;
   interruptedWith: Error | null;
+  compactedSinceLastResult: boolean;
+  sendArgs: RuntimeSendOptions[];
 }
 
 const { mockState } = vi.hoisted(() => ({
@@ -58,7 +60,7 @@ const { mockState } = vi.hoisted(() => ({
       errors: Record<string, string>;
     } | null>),
     compactTriggered: false,
-    sessionContexts: [] as Array<{ sessionKey: string; subscriptionProfile?: { name: string }; newSdkSessionId?: string; sharedPrompt?: boolean; backgroundLaunchDenial?: () => string | null; spawnDenial?: () => string | null; onCompacted?: () => void }>,
+    sessionContexts: [] as Array<{ sessionKey: string; subscriptionProfile?: { name: string }; newSdkSessionId?: string; sharedPrompt?: boolean; allowAccountSwitch?: boolean; backgroundLaunchDenial?: () => string | null; spawnDenial?: () => string | null; onCompacted?: () => void }>,
     /** What the (mocked) prompt build hands the session as its snapshot. */
     buildContext: null as null | ((key: string) => { memory: string[]; people: string[] }),
     onInterrupt: null as null | ((err: Error, session: FakeSession) => void),
@@ -88,6 +90,7 @@ vi.mock("../src/agent/live-session.js", () => {
     closed = false;
     busy = false;
     lastResult: unknown = null;
+    compactedSinceLastResult = false;
     sessionId: string | null = "sdk-1";
     private idleResolvers: Array<() => void> = [];
 
@@ -148,8 +151,8 @@ vi.mock("../src/agent/live-session.js", () => {
       if (this.closed) throw new Error("Session is closed");
       return result;
     }
-    sendArgs: Array<Record<string, unknown>> = [];
-    async send(options: { text: string; onBlock?: (b: string) => void | Promise<void> }) {
+    sendArgs: RuntimeSendOptions[] = [];
+    async send(options: RuntimeSendOptions) {
       this.sendArgs.push(options);
       return mockState.sendImpl ? mockState.sendImpl(options.text, this, options.onBlock) : "ok";
     }
@@ -218,7 +221,7 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string; workspaceDir?: string; auth?: { method: "subscription"; profiles: { name: string; configDir: string }[] }; model?: string; experimental?: { subscriptionProfiles: boolean; subscriptionFailover: boolean } } };
+const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string; lcm: { blockSpawnAtPct: number }; workspaceDir?: string; auth?: { method: "subscription"; profiles: { name: string; configDir: string }[] }; model?: string; experimental?: { subscriptionProfiles: boolean; subscriptionFailover: boolean } } };
 afterAll(async () => {
   const { rmSync } = await import("node:fs");
   rmSync(mockConfig.sdkSessionsDir, { recursive: true, force: true });
@@ -297,7 +300,7 @@ describe("LiveSessionManager session lifecycle", () => {
 
     await manager.getOrCreateLiveSession("telegram:resumed");
     await manager.getOrCreateLiveSession("telegram:fresh");
-    const [resumed, fresh] = mockState.instances as unknown as Array<{ settings: Record<string, unknown> }>;
+    const [resumed, fresh] = mockState.instances;
     expect(resumed.settings.resumeFrom).toEqual({ sdkSessionId: "sdk-resumed", baseline });
     expect(fresh.settings.resumeFrom).toBeUndefined();
   });
@@ -682,7 +685,7 @@ describe("LiveSessionManager session lifecycle", () => {
     expect(ctx.spawnDenial).toBeTypeOf("function");
     // No reading yet (a fresh or just-reloaded session): open.
     expect(ctx.spawnDenial!()).toBeNull();
-    const session = mockState.instances[0] as unknown as { lastResult: unknown };
+    const session = mockState.instances[0];
     session.lastResult = { contextUsed: 870, contextMax: 1000 };
     expect(ctx.spawnDenial!()).toContain("Context is at 87%");
     // Usage back under the threshold: open again, no latch.
@@ -694,10 +697,10 @@ describe("LiveSessionManager session lifecycle", () => {
     expect(ctx.spawnDenial!()).toContain("95%");
     ctx.onCompacted!(); // the PostCompact hook
     expect(ctx.spawnDenial!()).toBeNull();
-    (session as unknown as { compactedSinceLastResult: boolean }).compactedSinceLastResult = false;
+    session.compactedSinceLastResult = false;
     session.lastResult = { contextUsed: 790, contextMax: 1000 };
     // The threshold is read per call (a config reload applies at once).
-    const lcm = (mockConfig as unknown as { lcm: { blockSpawnAtPct: number } }).lcm;
+    const lcm = mockConfig.lcm;
     lcm.blockSpawnAtPct = 75;
     try {
       expect(ctx.spawnDenial!()).toContain("79%");
@@ -1910,7 +1913,7 @@ describe("LiveSessionManager.runWithRetry", () => {
       await onBlock?.("API Error: 500 internal");
       if (attempts === 1) throw new Error("Session is closed");
       await onBlock?.("draft");
-      const args = (session as unknown as { sendArgs: Array<{ onBlockRetract?: (b: string, o: string, seq: number) => Promise<void> }> }).sendArgs;
+      const args = session.sendArgs;
       // The retry's session counts its own calls: "draft" is its second (seq 1).
       await args.at(-1)!.onBlockRetract?.("draft", "draft", 1);
       return "draft";
@@ -2012,7 +2015,7 @@ describe("LiveSessionManager.runWithRetry", () => {
       mockState.sendImpl = async (_prompt, session) => {
         calls += 1;
         if (calls > 1) return "recovered";
-        if (opts.taken) ((session as unknown as { sendArgs: Array<Record<string, unknown>> }).sendArgs[0].onPromptHandedOff as () => void)();
+        if (opts.taken) session.sendArgs[0].onPromptHandedOff!();
         throw new Error("Session is closed");
       };
       return { manager, exit: () => exit(), calls: () => calls };
@@ -2027,9 +2030,9 @@ describe("LiveSessionManager.runWithRetry", () => {
       expect(mockState.instances).toHaveLength(1);
       d.exit();
       await expect(turn).resolves.toBe("recovered");
-      const { replyContext: context, onPromptHandedOff: handedOff } = (mockState.instances[1] as unknown as { sendArgs: Array<Record<string, unknown>> }).sendArgs[0];
+      const { replyContext: context, onPromptHandedOff: handedOff } = mockState.instances[1].sendArgs[0];
       expect(context).toBe(replyContext);
-      (handedOff as () => void)();
+      handedOff!();
       expect(onPromptHandedOff).toHaveBeenCalledOnce();
     });
 
@@ -2148,13 +2151,10 @@ describe("LiveSessionManager.runWithRetry", () => {
       const links = new Map<string, string>([["task:s1", "sdk-1"]]);
       const unlinked: string[] = [];
       const unlink = (key: string) => { unlinked.push(key); links.delete(key); };
-      const deps = {
-        ...makeDeps({ getSdkSessionId: vi.fn((key: string) => links.get(key)), clearSdkSessionId: vi.fn(unlink) }),
-        retireSdkSessionId: vi.fn(unlink),
-      } as Deps;
+      const deps = makeDeps({ getSdkSessionId: vi.fn((key: string) => links.get(key)), clearSdkSessionId: vi.fn(unlink) });
       return { deps, links, unlinked };
     }
-    const timeout = () => { throw new Error("Query timed out after 10 minutes"); };
+    const timeout = (): never => { throw new Error("Query timed out after 10 minutes"); };
 
     it("a timeout closes the live session but keeps the link; the next turn resumes the same conversation", async () => {
       const { deps, links, unlinked } = linkedDeps();
@@ -2211,7 +2211,7 @@ describe("LiveSessionManager.runWithRetry", () => {
       const manager = new LiveSessionManager(deps);
       let fire!: () => void;
       const gate = new Promise<void>((r) => { fire = r; });
-      mockState.sendImpl = async () => { await gate; timeout(); };
+      mockState.sendImpl = async () => { await gate; return timeout(); };
       const owner = manager.runWithRetry({ key: "task:s1", prompt: "go" });
       await flushMicrotasks(20);
       const steer = manager.runWithRetry({ key: "task:s1", prompt: "and this", steer: true });
@@ -2612,7 +2612,7 @@ describe("LiveSessionManager forced compaction", () => {
   });
 
   it("reports a turn the CLI refused with \"Prompt is too long\" as prompt-too-long", async () => {
-    const onContextOverflow = vi.fn(() => false);
+    const onContextOverflow = vi.fn<NonNullable<Deps["onContextOverflow"]>>(() => false);
     const manager = new LiveSessionManager(makeDeps({ onContextOverflow }));
     mockState.sendImpl = async () => { throw new SdkResultError("Prompt is too long", "success"); };
     await expect(manager.runWithRetry({ key: "dm:owner", prompt: "hi" })).rejects.toThrow("Prompt is too long");
@@ -3221,7 +3221,7 @@ describe("skills reload between turns", () => {
       addSkill("c-skill");
       await manager.runWithRetry({ key, prompt: "while hung" });
     } finally { vi.useRealTimers(); }
-    expect(session.sendArgs.map((a: { text: string }) => a.text)).toEqual(["first", "failing", "retried", "settled", "hung", "while hung"]);
+    expect(session.sendArgs.map((a) => a.text)).toEqual(["first", "failing", "retried", "settled", "hung", "while hung"]);
     expect(mockState.skillReloads).toHaveLength(3);
   });
 });
@@ -3734,7 +3734,7 @@ describe("a session without the optional capabilities (no background tasks, no t
 });
 
 describe("LiveSessionManager: the runtime of a published session", () => {
-  const runtimeOf = (manager: LiveSessionManager) => (manager as unknown as { runtimeOf: WeakMap<object, string> }).runtimeOf;
+  const runtimeOf = (manager: InstanceType<typeof LiveSessionManager>) => (manager as unknown as { runtimeOf: WeakMap<object, string> }).runtimeOf;
 
   it("is Claude for every session it publishes, and the link is stored as before", async () => {
     const deps = makeDeps();

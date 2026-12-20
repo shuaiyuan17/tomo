@@ -38,11 +38,9 @@ import { errorMessage } from "../../error-text.js";
 const STOP_TIMEOUT_MS = 30_000;
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 /**
- * While Tomo runs, how often tasks waiting on their check-back are looked at:
- * a job can go away mid-run (a one-shot disabled after an interrupt, after its
- * retries ran out, or skipped as too late; a bad interval held disabled; a job
- * removed by hand), and nothing else would wake the task before the next
- * restart.
+ * How often tasks waiting on a check-back are looked at while Tomo runs: the
+ * job may go away mid-run (disabled, skipped, removed), and nothing else would
+ * wake the task before a restart.
  */
 export const EXTERNAL_WAIT_CHECK_MS = 5 * 60_000;
 const MAX_TURNS_WITHOUT_PROGRESS = 3;
@@ -54,19 +52,13 @@ export const REGISTRY_RECHECK_MS = 60_000;
 export const ACTIVE_HEARTBEAT_MS = 60_000;
 
 /**
- * The sub-session state machine at work: the scheduler, the per-task driver
- * that runs turns, plans each one and settles its result, the pauses, and
- * every status change. It is also the composition root and the public face
- * of the feature: what has state or a concern of its own (what a task says
- * and is sent, notices, the gate on its own turns, check-backs, restart
- * recovery and the sweep, …) is a collaborator in a file of its own, built
- * here with a small host object and reached through the methods below.
- *
- * Every status change goes through `store.transition` (see state-machine.ts).
- * Runtime facts (which task has a driver running, tool calls seen in the
- * current turn, whether a "continue" is owed) live here in memory and are
- * never persisted: after a restart, the persisted lifecycle plus
- * `resumeNeeded` is all that is needed.
+ * The sub-session state machine at work (scheduler, per-task driver, turn
+ * settlement, pauses, every status change) and the composition root: anything
+ * with state of its own is a collaborator in its own file, reached through a
+ * small host object (`subsessions/AGENTS.md`). Every status change goes through
+ * `store.transition`. Runtime facts (drivers running, tool calls this turn, a
+ * "continue" owed) live in memory only: after a restart the persisted lifecycle
+ * plus `resumeNeeded` suffices.
  */
 export class SubsessionService {
   private readonly driving = new Set<string>();
@@ -82,11 +74,7 @@ export class SubsessionService {
   private externalWaitTimer?: NodeJS.Timeout;
   /** Finished tasks whose messages wait for a slot, for the log only. */
   private readonly slotWaits = new SlotWaitLog(() => this.now());
-  /**
-   * Inputs a completed turn carried whose result could not be written: they
-   * are still on the record, and the next turn in this process says they may
-   * have been acted on. (After a restart, recovery marks them on disk.)
-   */
+  /** Inputs of a completed turn whose result could not be written: the next turn here says they may have been acted on. */
   private readonly unsavedSeen = new Map<string, number>();
   /** Tasks whose last result could not be written: no turn until the retry timer. */
   private readonly settleTimers = new Map<string, NodeJS.Timeout>();
@@ -101,21 +89,14 @@ export class SubsessionService {
   private readonly registryHeld = new Set<string>();
   private registryHoldTold = false;
   /**
-   * Startup is two steps. `recoverAtStartup()` (before any channel ingests)
-   * reads the table and runs recovery, reconcile and the sweep: from then on
-   * the task tools work and input can be appended. `start()` (after the
-   * channels and the inbox replay) opens dispatch: nothing runs a turn or
-   * takes a slot before it, so no turn can start on a table recovery has not
-   * finished with.
+   * Startup in two steps: `recoverAtStartup()` (before channels ingest) runs
+   * recovery, reconcile and the sweep, after which the tools work; `start()`
+   * (after the inbox replay) opens dispatch. No turn starts on an unrecovered table.
    */
   private recovered = false;
   private started = false;
   private open = false;
-  /**
-   * Starts asked for past the slot cap (the owner's) while dispatch was still
-   * closed, or while mayRun held them: made first, the moment dispatch opens
-   * or the hold ends, so the owner never waits for a slot.
-   */
+  /** The owner's starts past the slot cap made while dispatch was closed or mayRun held them: made first when that ends. */
   private readonly startsOwed = new Map<string, string>();
   /** Outward effects (notices, wakes) recovery produced before start(): sent once the channels are up. */
   private live = false;
@@ -287,11 +268,8 @@ export class SubsessionService {
   }
 
   /**
-   * Is the task waiting(external) while its own background work still runs?
-   * It then wakes by itself when that work reports back, so /s, task_status
-   * and the web rail show it as working (in the background), not as waiting.
-   * Display only: the status stays waiting(external), and slots, quota and
-   * the caps read the status as before.
+   * Waiting(external) while its own background work runs: it will wake by
+   * itself, so it is shown as working. Display only: the status is unchanged.
    */
   backgroundRunning(record: Pick<SubsessionRecord, "id" | "status" | "waitingOn" | "sessionKey" | "backend">): boolean {
     if (record.status !== "waiting" || record.waitingOn !== "external") return false;
@@ -302,12 +280,7 @@ export class SubsessionService {
     }
   }
 
-  /**
-   * Usable right now: enabled, the table was readable at start, and restart
-   * recovery has finished. Every entry point (the task tools, relays, cron
-   * fires, background reports) checks this, so nothing reaches a task before
-   * recovery is done with it.
-   */
+  /** Enabled, the table readable at start, and recovery finished: every entry point checks this. */
   available(): boolean {
     return this.deps.config().enabled && !this.broken && this.recovered;
   }
@@ -335,11 +308,7 @@ export class SubsessionService {
     return this.modelOf(this.safeByKey(key));
   }
 
-  /**
-   * {@link modelFor} for a record already in hand: no table read. A list
-   * that names every task's model must use this, not `modelFor` per task
-   * (each of those reads the whole table again).
-   */
+  /** {@link modelFor} for a record in hand; a list of tasks must use this, not a table read per task. */
   modelOf(record: Pick<SubsessionRecord, "model"> | undefined): string | undefined {
     return record?.model ?? this.deps.config().defaultModel ?? undefined;
   }
@@ -407,11 +376,7 @@ export class SubsessionService {
   /** The owner wrote to a task (`/s <id> …`, or the web task panel): TaskInput.ownerMessage. */
   ownerMessage(scope: string, id: string, text: string, opts: Parameters<TaskInput["ownerMessage"]>[3] = {}): OwnerMessageResult { return this.input.ownerMessage(scope, id, text, opts); }
 
-  /**
-   * `/s <id> model <name>`. Refused while a turn is running (the session it
-   * runs on keeps its model); otherwise the idle session is closed so the
-   * next turn is built with the new model.
-   */
+  /** `/s <id> model <name>`: refused mid-turn; else the idle session closes so the next turn uses the model. */
   setModel(scope: string, id: string, model: string): { ok: true; record: SubsessionRecord } | { ok: false; error: "unknown" | "ended" | "busy" | "invalid"; detail?: string } {
     const record = this.safeGet(id);
     if (!record || record.parentKey !== scope) return { ok: false, error: "unknown" };
@@ -465,11 +430,7 @@ export class SubsessionService {
   // Agent hooks
   // ---------------------------------------------------------------------
 
-  /**
-   * A tool call finished on a task session. Every tool call counts as the
-   * task doing something, task_plan and task_update included (even one that
-   * changed nothing): the no-progress pause is for turns that call no tool.
-   */
+  /** A tool call finished on a task session: any call counts as progress (the no-progress pause is for none). */
   noteToolUse(key: string): void {
     // The turn's tally stands for a known task: the table, read whole, is
     // asked once per turn and not on every call.
@@ -482,12 +443,9 @@ export class SubsessionService {
   onCronFire(key: string, prompt: string, depth = 0): boolean { return this.checkBacks.onCronFire(key, prompt, depth); }
 
   /**
-   * A turn the SDK started on its own (a background subagent reporting back)
-   * just ended on a task key. It ran silently and could not be held; what it
-   * changes is the lifecycle. A task waiting on something external is queued
-   * with a "continue" owed (the scheduler gives it a slot, as for a cron
-   * check-back); an active task with no driver gets one, so auto-continue
-   * applies. Waiting on the owner, or finished: nothing changes.
+   * An SDK-started turn (a background subagent reporting) ended on a task key.
+   * Waiting on something external: queued with a "continue" owed. Active with
+   * no driver: gets one. Waiting on the owner, or finished: nothing changes.
    */
   onBackgroundReport(key: string): void {
     if (!this.available()) return;
@@ -552,12 +510,9 @@ export class SubsessionService {
   // ---------------------------------------------------------------------
 
   /**
-   * Startup, step 1, before any channel starts ingesting: read the table,
-   * then restart recovery (synchronous, idempotent) runs to completion, then
-   * reconcile and the sweep. None of these schedules or runs a turn, and
-   * what they would tell the owner waits for start(). Until this returns,
-   * `available()` is false, so no input reaches a task recovery has not
-   * looked at. Safe to call more than once.
+   * Startup, step 1, before any channel ingests: read the table, run recovery
+   * (synchronous, idempotent), reconcile and the sweep. Nothing is scheduled
+   * or told before start(); `available()` stays false until this returns.
    */
   recoverAtStartup(): void {
     if (this.recovered || this.broken || !this.deps.config().enabled) return;
@@ -588,11 +543,8 @@ export class SubsessionService {
   }
 
   /**
-   * Startup, step 2, once the channels are up and the inbox is replayed:
-   * send what recovery had to say, then open dispatch with the one
-   * schedule() call, and start the driver of every task that already has a
-   * turn owed (a finished task whose answer was cut short, a task input
-   * reached while dispatch was closed).
+   * Startup, step 2, after the inbox replay: send what recovery had to say,
+   * open dispatch with one schedule(), and start every task already owed a turn.
    */
   start(): void {
     if (this.started || !this.deps.config().enabled) return;
@@ -660,11 +612,7 @@ export class SubsessionService {
   // Scheduler and driver
   // ---------------------------------------------------------------------
 
-  /**
-   * The one place autonomous work gets a slot: a queued task (new, woken by
-   * cron, or resuming after a restart) becomes active while fewer than
-   * maxRunning are. Owner input never waits here.
-   */
+  /** The one place autonomous work gets a slot (queued → active below maxRunning). Owner input never waits here. */
   schedule(): void {
     if (!this.open || !this.available() || this.deps.isStopping()) return;
     let tasks: SubsessionRecord[];
@@ -681,12 +629,9 @@ export class SubsessionService {
     const queued = tasks.filter((t) => t.status === "queued")
       .sort((a, b) => Number(b.resumeNeeded) - Number(a.resumeNeeded) || a.createdAt - b.createdAt);
     const max = this.deps.config().maxRunning;
-    // A queued task holding the owner's own words (a message they wrote to
-    // it, or a relay with theirs attached) never waits for a slot. Read from
-    // the table, so a start that failed, or that a restart cut off, is made
-    // here the next time the scheduler runs.
-    // (Not words of theirs a pause kept, which a release by the owning
-    // session brings back: that start is the session's, and takes a slot.)
+    // A queued task holding the owner's own words never waits for a slot; read
+    // from the table, so a failed or cut-off start is retried here. Not words a
+    // pause kept: the owning session's release takes a slot.
     for (const task of queued) {
       if (!hasNewOwnerInput(task)) continue;
       try {
@@ -724,10 +669,9 @@ export class SubsessionService {
   }
 
   /**
-   * `owed`: a start that does not wait for a slot (the owner's, or one owed
-   * from before dispatch opened). Held by mayRun, it stays owed and is made
-   * past the cap the moment the hold ends; the scheduler's own starts are
-   * simply asked again by the next schedule().
+   * `owed`: a start that does not wait for a slot (the owner's, or owed from
+   * before dispatch opened). Held by mayRun, it is made past the cap when the
+   * hold ends.
    */
   private startQueued(id: string, reason: string, owed: boolean, byOwner = false): boolean {
     if (!this.open) {
@@ -767,14 +711,10 @@ export class SubsessionService {
   }
 
   /**
-   * May the task run a turn now, on its own history? A turn on a key with no
-   * live session resumes the SDK session the registry links. While the
-   * registry cannot be read, that link is unknown (a fresh process holds an
-   * empty last-good state), and a turn would start a new conversation: the
-   * task is held, and looked at again shortly. Readable, with no link, for a
-   * task that completed a turn: its history is gone, and starting over could
-   * repeat what it did, so it fails, said plainly. Every dispatch (a start,
-   * every driver turn) asks here first.
+   * May the task run a turn now, on its own history? Every dispatch asks.
+   * Registry unreadable: held (the link is unknown, a turn would start fresh).
+   * Readable but no link for a task that completed a turn: failed, since
+   * starting over could repeat what it did.
    */
   private mayRun(record: SubsessionRecord): "run" | "held" | "failed" {
     // An agent CLI task runs outside Tomo's hooks: only while its scope may
@@ -869,11 +809,8 @@ export class SubsessionService {
   }
 
   /**
-   * Tasks using a slot: every active one, a finished one whose driver is
-   * running (it is answering something it was sent), and a waiting one whose
-   * driver is running: a task_ask moves the task to waiting while its turn
-   * still runs, and that turn keeps the slot until it ends (it can still
-   * finish and reopen the task, which is active again with no new start).
+   * Tasks using a slot: every active one, and a finished or waiting one whose
+   * driver runs (a task_ask moves it to waiting mid-turn; the turn keeps the slot).
    */
   private busyCount(tasks: readonly SubsessionRecord[]): number {
     return this.busyTasks(tasks).length;
@@ -890,12 +827,7 @@ export class SubsessionService {
     }, "log a wait for a slot");
   }
 
-  /**
-   * The messages a task has been sent and not read, and what they wait for
-   * (task_message's answer, task_status). Undefined when there are none, or
-   * the task has ended. Display only: nothing is decided on it, and it never
-   * throws (a message already on the task must not be reported as failed).
-   */
+  /** The task's unread messages and what they wait for; undefined when none or ended. Display only; never throws. */
   unread(id: string): UnreadMessages | undefined {
     try {
       const record = this.store.get(id);
@@ -932,12 +864,7 @@ export class SubsessionService {
     return ahead ? { on: "slot", holders: ahead } : { on: "turn" };
   }
 
-  /**
-   * Who holds the slots, when every one is taken and the turn that brings the
-   * input past `through` needs one: `waitsForSlot`'s rule, asked of that turn
-   * (the owner's words a turn in flight carries do not get the next one past
-   * the cap).
-   */
+  /** Who holds the slots when the turn bringing input past `through` needs one (`waitsForSlot`'s rule). */
   private slotHoldersAhead(record: SubsessionRecord, through: number): SlotHolders | undefined {
     if (record.status !== "queued" && record.status !== "finished") return undefined;
     const from = Math.max(record.heldThrough ?? 0, through);
@@ -949,15 +876,11 @@ export class SubsessionService {
   }
 
   /**
-   * A finished task's turn with none of the owner's new words in it (a note
-   * from the owning session) is autonomous work: it runs only while a slot is
-   * free, and schedule() gives it one later. kick() asks here for every
-   * path, and drive() before each further turn of a driver already running
-   * (`self`: that driver's own slot is not counted). Read from the pending
-   * input, not the planned turn: a compact planned ahead of the owner's
-   * message is still the owner's turn, and owner input held for their next
-   * message (at or below heldThrough) is not new words. Unreadable: not held
-   * here (the driver reads the table again and stops on its own).
+   * A finished task's turn without new words of the owner's is autonomous: it
+   * runs only with a slot free. Asked by kick() and by drive() before each
+   * further turn (`self`: its own slot not counted). Judged on pending input,
+   * not the planned turn; owner input at or below heldThrough is not new.
+   * Unreadable: not held (the driver stops on its own).
    */
   private waitsForSlot(id: string, self = false): boolean {
     try {
@@ -1097,14 +1020,10 @@ export class SubsessionService {
   }
 
   /**
-   * A cloud task stopped at its spend cap: it always stops and tells the
-   * owner, and only what they say after that raises the cap. What it holds by
-   * then, the owner's own messages included, is kept and goes out with that
-   * word. `budgetToldAt` is written once the notice went out: without it
-   * nothing raises the cap (see planNextTurn), so after a crash or a failed
-   * notice their next word stops it and tells them again. A task that is
-   * queued or waits on something external here needs nothing: its next turn
-   * finds the cap and stops.
+   * A cloud task at its spend cap stops and tells the owner; only their next
+   * word raises the cap, and what it holds goes out then. `budgetToldAt` is
+   * written once the notice went out, so after a crash their word stops it and
+   * tells them again. A queued or externally waiting task meets the cap next turn.
    */
   private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }): void {
     const record = this.safeGet(id);
@@ -1134,12 +1053,9 @@ export class SubsessionService {
   }
 
   /**
-   * The owner wrote and the task answered nothing through its tools: what it
-   * wrote as text goes out once, through the same prefixed path, before the
-   * turn's result is written. If the send fails, nothing is kept aside: the
-   * owner's input stays on the record (marked as possibly seen, like any
-   * input of a turn that did not complete) and the next turn answers again.
-   * Failures count toward the usual fail streak, so it cannot loop.
+   * The owner wrote and the task answered nothing through its tools: its text
+   * goes out once before the result is written. A failed send keeps the input
+   * on the record (possibly seen), counted in the fail streak.
    */
   private async answerUnanswered(id: string, turn: PlannedTurn, outcome: TaskTurnOutcome): Promise<TaskTurnOutcome> {
     const text = outcome.response?.trim();
@@ -1177,11 +1093,7 @@ export class SubsessionService {
     });
   }
 
-  /**
-   * Record a turn's result. The inputs it carried leave the record in this
-   * one write, with everything else the result changes; until it succeeds,
-   * none of them is consumed. Returns false when the driver must stop.
-   */
+  /** Record a turn's result: its inputs leave the record in this one write. False when the driver must stop. */
   private afterTurn(id: string, turn: PlannedTurn, outcome: TaskTurnOutcome): boolean {
     if (outcome.shutdown) {
       // Never an outcome. Its inputs are still on the record; the next
@@ -1345,10 +1257,8 @@ export class SubsessionService {
   }
 
   /**
-   * active → waiting(owner), and say why. `guard`: judged under the lock; an
-   * answer refuses the pause (input that has to get a turn first). The
-   * continue owed leaves only with the written transition. Returns whether
-   * it paused.
+   * active → waiting(owner), saying why. `guard` (judged under the lock) may
+   * refuse it; the owed continue leaves only with the write. Returns whether it paused.
    */
   private pause(
     record: SubsessionRecord,
@@ -1407,12 +1317,7 @@ export class SubsessionService {
     return outcome;
   }
 
-  /**
-   * transition(), with what follows the write (taking back a question it
-   * ended, which writes the pending notes) handed back as `after` instead of
-   * run: a caller writing inside another transaction runs it once that has
-   * committed (and not at all if it rolled back).
-   */
+  /** transition(), with its follow-up handed back as `after`, for a caller to run once its own transaction commits. */
   private transitionThen(id: string, event: SubsessionEvent, opts: TransitionOptions = {}): { outcome: TransitionOutcome; after: () => void } {
     // A question handed to the main session, which this transition may end.
     let ask: SubsessionRecord["askViaMain"];
@@ -1444,12 +1349,7 @@ export class SubsessionService {
   // Idle reminder and task_compact (subsessions.idleCompact)
   // ---------------------------------------------------------------------
 
-  /**
-   * Is the task idle, with nothing running or owed? Only a local task that
-   * is waiting or finished: no driver, no turn in flight, no background work
-   * of its own, no turn planned (nothing owed that would run), and nothing
-   * held back for a retry or the registry.
-   */
+  /** Idle: a local task waiting or finished, with no driver, turn, background work, planned turn or held retry. */
   private isIdle(record: SubsessionRecord): boolean {
     if (!this.traitsOf(record).harnessCompact) return false;
     if (record.status !== "waiting" && record.status !== "finished") return false;
@@ -1496,10 +1396,8 @@ export class SubsessionService {
   compactNow(scope: string, id: string, reason?: string): ReturnType<TaskCompaction["compactNow"]> { return this.compaction.compactNow(scope, id, reason); }
 
   /**
-   * May the task's conversation, which its runtime no longer has, be replaced
-   * by a new one? Only while no turn of it has completed (as restart recovery
-   * decides for a lost link): after one, it would go on without its history
-   * and could repeat what it did. An unknown task: no.
+   * May a conversation its runtime lost be replaced? Only before any turn of it
+   * completed: after one, it would lose its history and could repeat itself.
    */
   conversationReplaceable(key: string): boolean {
     const record = this.safeByKey(key);

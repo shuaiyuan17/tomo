@@ -407,20 +407,17 @@ export class Agent extends AgentParts {
     const key = this.liveSessionManager.keyForSdkSession(sdkSessionId)
       ?? this.listActiveSessions().find(([, sid]) => sid === sdkSessionId)?.[0];
     if (!key) return { ok: true, key: null, reservationId: null };
-    return this.reserveCompact(key, sdkSessionId);
+    return this.liveSessionManager.reserveCompact(key, sdkSessionId);
   }
 
   /** Approve-and-mark a compact of the key's session (lcm_rollup). */
   reserveCompact(sessionKey: string, sdkSessionId: string): CompactReservation {
-    const result = this.liveSessionManager.reserveCompact(sessionKey, sdkSessionId);
-    return result.ok ? { ok: true, key: sessionKey, reservationId: result.reservationId } : { ...result, key: sessionKey };
+    return this.liveSessionManager.reserveCompact(sessionKey, sdkSessionId);
   }
 
   /** The approved rewrite is over (succeeded, failed, or its client went away). */
   finishCompact(reservation: CompactReservation): void {
-    if (reservation.ok && reservation.key && reservation.reservationId) {
-      this.liveSessionManager.finishCompact(reservation.key, reservation.reservationId);
-    }
+    this.liveSessionManager.finishCompact(reservation);
   }
 
   /** Channel + per-session vitals snapshot for the watch server. */

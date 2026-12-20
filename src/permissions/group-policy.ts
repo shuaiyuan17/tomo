@@ -55,7 +55,7 @@ import { resolveModelName } from "../models.js";
  * - the owner's tools: on the group's own session the sub-session tools
  *   (its tasks are the group's and report to it), Tomo's home and the
  *   claude.ai connectors; summoned into the owner's DM, the owner's tasks
- *   and private people records (internal-server.ts `isOwnAudience`);
+ *   and private people records (mcp/caller-scope.ts `isOwnAudience`);
  * - on its own session the owner's prompt, private memory included
  *   (`session-prompt.ts`). Summoned into the DM it keeps the shared prompt
  *   the owner's own turns get during a summon, and `Agent.isOwnAudienceTurn`

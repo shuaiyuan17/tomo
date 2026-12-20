@@ -43,8 +43,8 @@ interface ServerHealth {
 /**
  * MCP health across live sessions, per server.
  *
- * Automatic reconnect happens in ONE place: before a turn starts
- * (`beforeTurn`), which the turn awaits — so it never runs under a turn.
+ * Automatic reconnect happens in one place: before a turn starts
+ * (`beforeTurn`), which the turn awaits, so it never runs under a turn.
  * It acts on the status it has just read, only on `failed` servers (never
  * `needs-auth`: that is the OAuth flow's), at most once per server per
  * interval across all sessions, and never concurrently with another
@@ -142,7 +142,7 @@ export class McpHealthMonitor {
 
   /**
    * An explicit reconnect (web button, `/mcp reconnect`): no interval, but
-   * still one at a time per server — it waits until no reconnect of the
+   * still one at a time per server: it waits until no reconnect of the
    * server is running (however many others were waiting too). After the
    * wait `stillAllowed()` must hold (its session still idle and reserved),
    * or it gives up with "busy". The caller reserves the session.

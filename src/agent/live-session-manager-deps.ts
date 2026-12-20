@@ -41,7 +41,7 @@ export interface PromptVariantNeed {
   required: boolean;
 }
 
-/** A key held for a forced compaction (`holdForForceCompact`). `release` MUST be called (finally). */
+/** A key held for a forced compaction (`holdForForceCompact`). `release` must be called (finally). */
 export interface ForceCompactHold {
   key: string;
   release: () => void;
@@ -49,7 +49,7 @@ export interface ForceCompactHold {
   untilExit?: Promise<void>;
 }
 
-/** One change note in flight (see LiveSessionManager.takePromptContextNote). */
+/** One change note in flight (see PromptContextNotes.take). */
 export interface PromptContextTicket {
   readonly session: RuntimeSession;
   /** The snapshot before the note: restored if its turn did not complete. */
@@ -166,9 +166,9 @@ export interface LiveSessionManagerDeps {
   /**
    * The workspace prompt parts whose change retires the live sessions that
    * compact in-process (SOUL, AGENT, IDENTITY, harness rules; see
-   * sweepPromptChanges) — hashed to detect a change. NOT MEMORY.md
-   * or the people roster: those reach a live session as a note instead (see
-   * `promptContextSnapshot` and `takePromptContextNote`). Per-session blocks
+   * PromptRetirement.sweep), hashed to detect a change. Not MEMORY.md or the
+   * people roster: those reach a live session as a note instead (see
+   * `promptContextSnapshot` and PromptContextNotes.take). Per-session blocks
    * and the SDK cache-boundary marker do not belong here either. A block array
    * is accepted and flattened, so the marker itself never moves the hash.
    */
@@ -191,7 +191,7 @@ export interface LiveSessionManagerDeps {
   setSdkSessionId(key: string, sessionId: string, replaces?: string, runtime?: RuntimeId): void;
   clearSdkSessionId(key: string): void;
   /**
-   * The persisted SDK usage baseline for the session `key` links to — what a
+   * The persisted SDK usage baseline for the session `key` links to: what a
    * resumed session's cumulative cost/token totals are differenced against.
    */
   getUsageBaseline(key: string, sdkSessionId: string): UsageBaseline | undefined | Promise<UsageBaseline | undefined>;
@@ -241,10 +241,10 @@ export interface LiveSessionManagerDeps {
    * resumed as for `groupSessionLimits`. Undefined for any other key.
    */
   groupSessionModel?(key: string): string | null | undefined;
-  /** Group metadata snapshot for the system prompt — undefined for non-groups. */
+  /** Group metadata snapshot for the system prompt; undefined for non-groups. */
   buildGroupContext(key: string): SessionContext["group"];
   /**
-   * A sub-session's own prompt and limits — undefined for every other key.
+   * A sub-session's own prompt and limits; undefined for every other key.
    * Such a session gets no MEMORY.md / roster snapshot (its prompt has
    * neither), so it never takes memory-change notes, and an identity-prompt
    * change does not retire it (its prompt does not include the identity).
@@ -255,7 +255,7 @@ export interface LiveSessionManagerDeps {
    * dispatch (and when a session is built) from what is live then: the
    * audiences of every turn registered on the key, and whether a group is
    * summoned into it. Only a dm: key ever answers `shared`. Absent: every
-   * session has the full prompt, as before.
+   * session has the full prompt.
    */
   promptVariant?(key: string): PromptVariantNeed;
   /**
@@ -301,8 +301,8 @@ export interface LiveSessionManagerDeps {
   /**
    * After a turn: is the context full enough (or did the turn end on "Prompt
    * is too long") for the harness to compact the session itself
-   * (agent/force-compactor.ts)? True when a forced compaction was started —
-   * then the nudge ladder is skipped for this turn. Absent: never.
+   * (agent/force-compactor.ts)? True when a forced compaction was started;
+   * the nudge ladder is then skipped for this turn. Absent: never.
    */
   onContextOverflow?(key: string, reading: QueryResult | null, reason: "threshold" | "prompt-too-long" | "turn-failed"): boolean;
   /**

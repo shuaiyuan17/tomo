@@ -11,7 +11,7 @@ import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, red
 /**
  * Why memory has a write guard of its own: the memory tools (src/mcp/
  * memory-tools.ts) are the one way memory is written, so that their checks
- * hold — the version check, the old version kept before a loss, the
+ * hold: the version check, the old version kept before a loss, the
  * description, the size limits, the audience. A file tool that writes
  * `memory/x.md` directly skips every one of them.
  *
@@ -22,7 +22,7 @@ import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, red
  * What it refuses, on `memory/**\/*.md` (lexical, symlink-resolved,
  * case-folded; `incoming-*` attachment folders excepted):
  * - Write / Edit / MultiEdit / NotebookEdit;
- * - Bash WRITES: a `>`/`>>` redirection (a heredoc appended with `cat >>`
+ * - Bash writes: a `>`/`>>` redirection (a heredoc appended with `cat >>`
  *   included), `tee`, `cp`/`mv`/`ln` onto a `.md` (or a `.md` copied into a
  *   memory folder), `rm`/`unlink`/`truncate`/`touch`/`sed -i`/`perl -i`/`dd of=`
  *   on one, and `rm`/`rmdir`/`mv` of a memory folder or of memory/ itself.

@@ -38,13 +38,12 @@ function capErrorNotes(notes: ErrorNote[]): ErrorNote[] {
 }
 
 /**
- * Notes the cap never drops: a durable-inbox `replay`/`interrupted` note is
- * the only remaining copy of a message (its inbox record is already done), so
- * losing it to the cap would lose the message. Same for an
- * `interrupted-agents` note: its ledger entry is already gone. And a
- * `subsession-report` note: the task record says the report was delivered
- * once the note is on disk. And a `subsession-message` note: the task was
- * told its message was handed to the owning session once the note is on disk.
+ * Notes the cap never drops, because nothing else holds what they carry: a
+ * durable-inbox `replay`/`interrupted` note is the only remaining copy of a
+ * message (its inbox record is already done); an `interrupted-agents` note's
+ * ledger entry is already gone; a `subsession-report` note is what the task
+ * record calls delivered; a `subsession-message` note is what the task was
+ * told was handed to the owning session. The rest are named inline.
  */
 function isPinnedNote(note: string): boolean {
   // `includes`, not `startsWith`: an interrupted note carries the marker first.
@@ -95,16 +94,16 @@ interface InFlightBatch {
 }
 
 /**
- * Per-session prompt notes, durable until the turn that carries them ENDS.
+ * Per-session prompt notes, durable until the turn that carries them ends.
  *
- * TWO-PHASE. `drain` hands the notes to a turn but keeps them in the durable
+ * Two-phase. `drain` hands the notes to a turn but keeps them in the durable
  * store as "in flight"; `settle` (the turn finished, same moment the durable
  * inbox marks its messages done) removes them; `restore` (the turn never
  * reached the model) puts them back in the queue, `restoreInterrupted` (it
  * reached the model but the turn did not finish) puts them back marked as
  * possibly partly answered. While in flight they are stored already marked,
  * so a crash in between leaves them in the store in that form, and the next
- * process delivers them again — at least once, never zero times. The store
+ * process delivers them again: at least once, never zero times. The store
  * always holds in-flight notes (oldest batch first) followed by queued ones.
  */
 export class PendingNotesQueue {
@@ -205,7 +204,7 @@ export class PendingNotesQueue {
       ...(this.inflight.get(sessionKey) ?? []).flatMap((b) => b.notes.map(markInterrupted)),
       ...next,
     ];
-    // In memory BEFORE the write: the commit runs listeners that may queue a
+    // In memory before the write: the commit runs listeners that may queue a
     // note of their own, and theirs must be written on top of this one.
     const prev = this.notes.get(sessionKey);
     this.notes.set(sessionKey, next);
@@ -341,7 +340,7 @@ export class PendingNotesQueue {
 
   /**
    * Put a drained prefix back: the turn it was drained for never reached the
-   * model (a declined steer). Its durable notes go back at the FRONT of the
+   * model (a declined steer). Its durable notes go back at the front of the
    * queue, in order, ahead of anything queued since; its error notes go back
    * to the error queue.
    */
@@ -361,7 +360,7 @@ export class PendingNotesQueue {
   /**
    * Split the batch drained as `drainedPrefix` back into its parts: durable
    * notes one by one at the front of the queue, error notes back under the
-   * error caps. Never the rendered prefix as one note — that would turn the
+   * error caps. Never the rendered prefix as one note: that would turn the
    * memory-only error block into a durable, uncapped note that grows with
    * every failed turn (and that the pin rule could keep forever).
    */
@@ -390,7 +389,7 @@ export class PendingNotesQueue {
   }
 
   /**
-   * Is a note matching `predicate` queued (not taken by a turn) AND on disk?
+   * Is a note matching `predicate` queued (not taken by a turn) and on disk?
    * One held only in memory after a failed write, or one in flight, does not
    * count. The store holds in-flight notes too, so it must hold more matching
    * notes than are in flight.

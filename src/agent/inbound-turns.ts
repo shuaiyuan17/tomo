@@ -34,7 +34,7 @@ import type { TurnScope } from "./turn-scope.js";
 /**
  * Per-turn reminder appended to summoned-group prompts. The reply-routing
  * inversion (text → private DM, group → explicit tool call) is the part the
- * model must not get wrong, and pending notes only fire once — this rides
+ * model must not get wrong, and pending notes only fire once, so this rides
  * along with every summoned message.
  */
 export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boolean } = {}): string {
@@ -114,7 +114,7 @@ export class InboundTurns {
     const isGroup = message.isGroup ?? false;
     const isMentioned = message.isMentioned ?? false;
 
-    // Group secret activation, BEFORE anything logs or records the text: the
+    // Group secret activation, before anything logs or records the text: the
     // secret is the only way into a closed group, so it must never reach the
     // log file (or the transcript) verbatim.
     if (isGroup && config.groupSecret && message.text.trim() === config.groupSecret) {
@@ -142,13 +142,13 @@ export class InboundTurns {
       return;
     }
 
-    // Prefer the receipt-time resolution (see enqueueMessage) so summon state
+    // Prefer the receipt-time resolution (see InboundDispatcher.enqueueMessage) so summon state
     // changes can't re-route a message that was already queued.
     const resolution = receiptResolution ?? this.deps.router.resolve(channel.name, message.chatId, isGroup);
     const key = resolution.sessionKey;
     const destination = this.deps.routing.resolveReplyDestination(resolution, channel, message.chatId, isGroup);
 
-    // ONE registry read for this message, shared by every consumer below
+    // One registry read for this message, shared by every consumer below
     // (sender annotation, handle auto-binding, the stamp's sender clock).
     const people = createPeopleSnapshot();
     const textForAgent = this.formatGroupText(channel, message, key, people);
@@ -219,7 +219,7 @@ export class InboundTurns {
     const key = resolution.sessionKey;
     const destination = this.deps.routing.resolveReplyDestination(resolution, lastChannel, lastMessage.chatId, isGroup);
 
-    // ONE registry read for the WHOLE batch.
+    // One registry read for the whole batch.
     const people = createPeopleSnapshot();
 
     for (const item of items) {

@@ -62,8 +62,8 @@ export class OwnerNotices {
    * belongs to when it runs on the owner's dm: session.
    *
    * - a group: reported to the owner's DM (resolveOwnerNoticeTarget), never
-   *   the group — or, for a summoned group, to the dm: session it ran on;
-   * - an identity's dm: session: reported IN that DM — the error was held
+   *   the group; for a summoned group, to the dm: session it ran on;
+   * - an identity's dm: session: reported in that DM: the error was held
    *   back there, so this is the only visible trace of it;
    * - a raw private chat (not an identity): reported to the owner, not to
    *   whoever that chat belongs to.
@@ -75,7 +75,7 @@ export class OwnerNotices {
     const t = ownerT("notices");
     const noticeKey = groupKey !== undefined && isGroupSessionKey(groupKey) ? groupKey : sessionKey;
     // The turn ran on an identity's dm: session (its own turn, or a summoned
-    // group's): the notice goes to THAT identity's DM, where /rewind works.
+    // group's): the notice goes to that identity's DM, where /rewind works.
     const ranOnDm = isDmSessionKey(sessionKey);
     const deliver = ranOnDm ? { rewindable: true, deliverTo: sessionKey } : {};
     if (isGroupSessionKey(noticeKey)) {
@@ -100,7 +100,7 @@ export class OwnerNotices {
   }
 
   /**
-   * Where an owner notice goes — resolved STRICTLY through the configured
+   * Where an owner notice goes: resolved strictly through the configured
    * owner, never through a raw session key. A notice carries a group's
    * title, key, error text and session id; `sendNotification`'s fallback to
    * "the first private chat with a session" could hand that to whoever else
@@ -117,7 +117,7 @@ export class OwnerNotices {
     if (!owner || !ownerKey) return undefined;
     if (deliverTo !== undefined && dmSessionKeyForIdentity(dmIdentityFromSessionKey(deliverTo) ?? "") !== ownerKey) return undefined;
     // The persisted last-active target is used only while it is still one of
-    // the owner's CURRENT private handles — a rebinding, or a group id, must
+    // the owner's current private handles: a rebinding, or a group id, must
     // not carry a notice somewhere else.
     const isPrivateBinding = (t: ReplyTarget | undefined): t is ReplyTarget => t !== undefined
       && isOwnerHandle(owner, t.channelName, t.chatId);
@@ -190,7 +190,7 @@ export class OwnerNotices {
   }
 
   /**
-   * DM the configured OWNER (no agent query). Unlike sendNotification it never
+   * DM the configured owner (no agent query). Unlike sendNotification it never
    * falls back to some other private chat, so it is safe for content that is
    * the owner's business only. Resolves false when nothing was sent (no
    * owner, or no reachable owner DM).
@@ -208,7 +208,7 @@ export class OwnerNotices {
     if (dmKey) target = this.router.dmReplyTarget(dmKey);
 
     if (!target && !config.owner) {
-      // No owner at all — find the first DM (non-group) session across all
+      // No owner at all: find the first DM (non-group) session across all
       // channels. With an owner, a notification never goes to anyone else.
       for (const [key] of this.sessions.listSdkSessionIds()) {
         const parsed = privateReplyTargetFromSessionKey(key);

@@ -3,7 +3,7 @@ import { log } from "../logger.js";
 import { classifyTurnError, isNotLoggedIn, withoutLoginInstruction, type TurnErrorClass } from "./api-errors.js";
 
 /**
- * OWNER NOTICES FOR ERRORS KEPT OUT OF A CHAT.
+ * Owner notices for errors kept out of a chat.
  *
  * Some turns fail where the failure is not shown: a passive group (the group
  * never asked for Tomo, and an `[error] …` line there is noise or a leak),
@@ -11,17 +11,17 @@ import { classifyTurnError, isNotLoggedIn, withoutLoginInstruction, type TurnErr
  * heartbeats on the owner's own DM. Those policies keep the error out of the
  * chat (at most a pending note for the session's next turn), so a group
  * refused by the safety classifier on every turn, or every heartbeat and
- * housekeeping turn failing on an expired login, went unnoticed until the
- * owner happened to look at the logs.
+ * housekeeping turn failing on an expired login, would go unnoticed outside
+ * the logs.
  *
  * This sends the owner a short DM instead: which session, what kind of
  * failure, a one-line excerpt, and how to recover. Rate-limited per
  * (session, error class) so a session that fails on every turn produces one
  * notice per window, and the next notice says how many were folded into it.
  *
- * Callers decide eligibility (see Agent.ownerNoticeTarget): only errors the
- * turn's policy held back are reported — an error delivered visibly to a chat
- * is never reported a second time. A group's notice goes to the owner, never
+ * Callers decide eligibility (see OwnerNotices.ownerNoticeTarget): only errors
+ * the turn's policy held back are reported; an error delivered visibly to a
+ * chat is never reported a second time. A group's notice goes to the owner, never
  * to the group.
  */
 
@@ -29,7 +29,7 @@ export const OWNER_NOTICE_WINDOW_MS = 30 * 60 * 1000;
 const EXCERPT_MAX_CHARS = 200;
 
 export interface SuppressedErrorReport {
-  /** Rate-limit and display key: the GROUP session key the failure belongs
+  /** Rate-limit and display key: the group session key the failure belongs
    *  to (for a summoned group, the group's key, not the dm: key it ran on). */
   noticeKey: string;
   /** Human label for the session, e.g. `group "Family" (imessage:…)`. */
@@ -41,7 +41,7 @@ export interface SuppressedErrorReport {
   /** SDK session id of the session the turn ran on, for the compact hint. */
   sdkSessionId?: string;
   /** End time (epoch ms) of the session's last successful turn, when this
-   *  process has seen one — the start of the range to compact. */
+   *  process has seen one: the start of the range to compact. */
   lastGoodTurnAt?: number;
   /** The turn ran on the owner's dm: session, where /rewind is available. */
   rewindable?: boolean;
@@ -51,7 +51,7 @@ export interface SuppressedErrorReport {
 }
 
 export interface OwnerErrorNotifierDeps {
-  /** Deliver a DM to the owner (Agent.sendNotification). Resolving false
+  /** Deliver a DM to the owner (OwnerNotices.sendOwnerNotice). Resolving false
    *  means there was no owner target; it counts as a failed send. */
   send(text: OwnerText, report: SuppressedErrorReport): Promise<boolean | void>;
   /** Config gate, read per report so a config reload applies. */
@@ -75,7 +75,7 @@ function classLabel(t: OwnerT<"notices">, cls: TurnErrorClass): OwnerText {
   }
 }
 
-/** Local wall-clock ISO 8601 with offset, to the millisecond — what
+/** Local wall-clock ISO 8601 with offset, to the millisecond: what
  *  `tomo lcm compact --from-time/--to-time` parses, as an exact instant (so
  *  no precision is dropped: a truncated --to-time would cut off events from
  *  the failure's own second). */
@@ -156,7 +156,7 @@ export class OwnerErrorNotifier {
       return false;
     }
     const dropped = prev?.dropped ?? 0;
-    // Claimed BEFORE the send, so two failures racing in the same tick
+    // Claimed before the send, so two failures racing in the same tick
     // cannot both notify.
     this.windows.set(windowKey, { lastSentAt: now, dropped: 0 });
     try {

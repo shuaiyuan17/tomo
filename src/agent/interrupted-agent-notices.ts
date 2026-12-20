@@ -31,7 +31,7 @@ export interface InterruptedAgentNoticesDeps {
 export class InterruptedAgentNotices {
   constructor(private readonly deps: InterruptedAgentNoticesDeps) {}
 
-  // The agent's members under the names the methods below were written with.
+  // Shorthands for the deps the methods below use.
   private get runningAgents() { return this.deps.runningAgents(); }
   private get sessions() { return this.deps.sessions(); }
   private get pendingNotesQueue() { return this.deps.pendingNotesQueue(); }
@@ -44,13 +44,13 @@ export class InterruptedAgentNotices {
 
   /**
    * Tell each session which of its subagents and background commands the last
-   * restart or crash cut off — that session ONLY (never rerouted: an agent id
+   * restart or crash cut off, that session only (never rerouted: an agent id
    * is only addressable from the SDK session that started it). Nothing is
    * resumed; the model decides.
    *
-   * CUSTODY HAND-OFF, as for the durable inbox's `interrupted` note: the list
+   * Custody hand-off, as for the durable inbox's `interrupted` note: the list
    * goes into the durable pending-notes store, which keeps a note until a turn
-   * that TOOK it ran to its normal result (a turn that failed, was refused, or
+   * that took it ran to its normal result (a turn that failed, was refused, or
    * was cut short puts it back). Only once it is persisted there is the ledger
    * entry dropped; a note that could not be persisted leaves the entry, so the
    * next start tells the session again. A background turn is then queued so
@@ -113,7 +113,7 @@ export class InterruptedAgentNotices {
   /**
    * A forced compaction closed `key`'s session and with it these background
    * tasks (agent/force-compactor.ts): told and resumed exactly like work a
-   * restart cut off (notifyInterruptedAgents) — the ledger already holds them
+   * restart cut off (notifyInterruptedAgents): the ledger already holds them
    * as interrupted, the note goes to the durable pending-notes store before
    * the ledger entry is dropped (a note that cannot be stored leaves it for
    * the next start), and a background turn brings it to the model now. A

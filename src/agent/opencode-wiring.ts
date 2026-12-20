@@ -5,7 +5,7 @@
  * Only warm() loads OpenCode, at daemon startup with the switch enabled.
  * The first session starts the host. A later install requires a restart.
  *
- * WHAT A SESSION ON OPENCODE GETS, against the owner's Claude session:
+ * What a session on OpenCode gets, against the owner's Claude session:
  * - the same prompt text (`buildSessionPrompt`, the cache marker dropped):
  *   the full variant, and on a `dm:` session the shared one for a turn that
  *   is not its own audience (see BARRED TURNS below);
@@ -14,7 +14,7 @@
  * - the same tool gates, from the same list (`sessionHookArgs` →
  *   `sessionToolGates`), built once per session as the Claude hooks are;
  * - a shell environment that holds nothing the owner's Claude shell does not
- *   (`opencodeShellEnv`).
+ *   (`opencodeShellEnv`);
  * - Tomo's context management on its own record of the conversation
  *   (runtime/opencode/context.ts, under `data/opencode/context/`): the same
  *   `lcm_rollup` / `lcm_prune` names (mcp/opencode-lcm-tools.ts), the same
@@ -24,7 +24,7 @@
  * claude.ai connectors, steering into a running turn, the hourly rollup
  * nudges (RollupRunner reads SDK transcripts only).
  *
- * A SUB-SESSION (`task:` key, `OpencodeRequestParts.subsession`) gets what
+ * A sub-session (`task:` key, `OpencodeRequestParts.subsession`) gets what
  * its Claude session gets in the same way: the fixed sub-session prompt, the
  * sub-session tool set of its key, and the gates of a sub-session (its memory
  * guard on). Its effort level is a Claude setting and is not passed on. Its
@@ -152,7 +152,7 @@ function opencodeBlocks(prompt: SessionPrompt, modelId: string): string[] {
  * - a group's session (`isGroup`): every turn is barred, and its gates are
  *   the group's;
  * - a `dm:` session on a turn that is not its own audience (a summoned
- *   group's): it has the SHARED prompt variant, which is handed over for that
+ *   group's): it has the shared prompt variant, which is handed over for that
  *   turn in place of the full one (no reload, unlike Claude: the prompt is
  *   read before every model call), and its gates read the turn's audience
  *   per call.
@@ -162,7 +162,7 @@ function opencodeBlocks(prompt: SessionPrompt, modelId: string): string[] {
  * refuses a turn that is not the owner's own before it reaches an OpenCode
  * session (`refuseForeignTurn`).
  *
- * WHAT A GROUP'S TURN DOES NOT GET, against the owner's: instruction files
+ * What a group's turn does not get, against the owner's: instruction files
  * (`stripInstructions`: whatever `AGENTS.md` OpenCode loads after a `read` is
  * dropped from every model call), and file tools outside the workspace's
  * project (`outsideWorkspace` false). The second is stricter than the Claude
@@ -273,7 +273,7 @@ export class OpencodeHostService {
   /**
    * The runtime. Rejects with what the owner is shown when it is not
    * installed, is another version than this build runs on, or was not loaded
-   * when the daemon started. OPENCODE IS NEVER LOADED LATER THAN `warm()`:
+   * when the daemon started. OpenCode is never loaded later than `warm()`:
    * its import changes process-wide variables while it runs, and a Claude
    * session or any other child started meanwhile would inherit them. So an
    * install, or the switch turned on, after the start needs a restart, and

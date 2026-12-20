@@ -43,13 +43,13 @@ export type ModelSwitchOutcome =
   | { ok: false; reason: ModelSwitchRefusal; model?: string };
 
 export interface ModelSwitchDeps {
-  /** Shared with the Agent — per-session model overrides read at session create time. */
+  /** Shared with the Agent: per-session model overrides read at session create time. */
   modelOverrides: Map<string, string>;
   closeToResume(key: string): void;
   /**
    * When given, a switch is refused (`turn_in_flight`) while this answers
    * true, instead of closing the session under a running turn. The chat
-   * command does not pass it: `/model` keeps its long-standing behaviour.
+   * command does not pass it.
    */
   hasTurnInFlight?(key: string): boolean;
   /** `provider/model` ids (a model of another runtime). Without these rules provider ids are refused. */

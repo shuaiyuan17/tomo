@@ -32,7 +32,7 @@ export interface InboxReplayDeps {
 export class InboxReplay {
   constructor(private readonly deps: InboxReplayDeps) {}
 
-  // The agent's own members, by the names the method below was written with.
+  // Shorthands for the deps the method below uses.
   private get inbox(): DurableInbox | undefined { return this.deps.inbox(); }
   private get router(): Pick<OwnerRouter, "ownerSessionKey"> { return this.deps.router(); }
   private get taskRouting(): TaskOwnerRouting { return this.deps.taskRouting(); }
@@ -54,7 +54,7 @@ export class InboxReplay {
    * - `received` → dispatched again through the normal ingress path, so they
    *   coalesce, steer and settle exactly as they would have. The session is
    *   told the messages are being answered late.
-   * - `started` → NOT re-run: the turn that was consuming them may already
+   * - `started` → not re-run: the turn that was consuming them may already
    *   have called tools or sent part of a reply. The session gets a note to
    *   check before assuming they were answered.
    * - `received` and waiting for the owner's session → back in that line.
@@ -133,10 +133,10 @@ export class InboxReplay {
       // before the prompt ever reached the transcript, and a note that only
       // says "something was interrupted" leaves nothing to answer.
       //
-      // CUSTODY HAND-OFF, ONE TRANSACTION. From here the note is the
+      // Custody hand-off, one transaction. From here the note is the
       // message's only copy: every part of it goes into the durable
       // pending-notes store (which keeps a note until the turn that carries
-      // it ends — see PendingNotesQueue) in the same transaction that closes
+      // it ends; see PendingNotesQueue) in the same transaction that closes
       // the inbox record, so a crash leaves either both (told once) or
       // neither (the next start tells it, once). A write that fails leaves
       // the record started and no note: the next start tries again.
@@ -196,7 +196,7 @@ export class InboxReplay {
 
 /**
  * Size of one `interrupted` note part. Larger quoted text is split across
- * parts — never truncated: the note is the message's only remaining copy.
+ * parts, never truncated: the note is the message's only remaining copy.
  */
 const INTERRUPTED_NOTE_CHUNK = 16_000;
 

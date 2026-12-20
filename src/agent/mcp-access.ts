@@ -6,7 +6,7 @@
  * What a group's own session is not started with (sdk-options.ts) only keeps
  * the tools it cannot use out of the model's sight.
  *
- * REFUSED UNLESS NAMED. Servers reach a session from more places than
+ * Refused unless named. Servers reach a session from more places than
  * config.json (plugins, the workspace's `.mcp.json`, the owner's claude.ai
  * account), so a call for one nobody listed is refused, known or not.
  *

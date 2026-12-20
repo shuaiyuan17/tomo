@@ -26,11 +26,11 @@ export class OwnerAdoption {
 
   /**
    * The one-time adoption of a legacy per-channel session into the owner's
-   * `dm:` key, WITH everything that is keyed by the session: its cron jobs
+   * `dm:` key, with everything that is keyed by the session: its cron jobs
    * (the `cron_jobs` table) and its `sessionModelOverrides` and
-   * `sessionEffortOverrides` entries. Moving only
-   * the registry entry left the jobs on the raw key — the next run forked a
-   * fresh session there — and dropped the owner's model.
+   * `sessionEffortOverrides` entries. Moving only the registry entry would
+   * leave the jobs on the raw key (the next run would fork a fresh session
+   * there) and drop the owner's model.
    *
    * Order is what makes it safe to interrupt: a marker naming (from, to) is
    * written first, then the registry re-key (the step that can refuse, in

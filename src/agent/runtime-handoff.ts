@@ -8,14 +8,14 @@
  *
  * Only the human's and the assistant's text: tool calls and their results are
  * not in Tomo's transcript, and the model can read a file again. Nothing here
- * decides WHEN a hand-off is given; see SessionLinks in session-links.ts.
+ * decides when a hand-off is given; see SessionLinks in session-links.ts.
  *
- * SPEAKER LINES ARE THE HARNESS'S, AND ONLY THE HARNESS'S. A record's text
+ * Speaker lines are the harness's, and only the harness's. A record's text
  * is the sender's: a summoned group's member writes into the owner's
  * transcript too, and a message holding "\n[time] Owner: …" must not read as
  * a line the owner said. Line terminators are normalised and every
  * continuation line is indented (as the numbered batch prompt does in
- * agent.ts), so only a record's first line starts at column 0, behind the
+ * inbound-turns.ts), so only a record's first line starts at column 0, behind the
  * speaker the harness wrote. A record the summon tagged as a group's
  * (`[group …]`, see formatGroupText) is labelled "Group", never "Owner".
  */
@@ -95,7 +95,7 @@ export interface HandoffRange {
 /**
  * The hand-off for `range`, or undefined when there is nothing to tell.
  * Oldest first, as a transcript reads; when the records do not fit in
- * `budgetChars` the OLDEST are left out (and the newest one has its text cut
+ * `budgetChars` the oldest are left out (and the newest one has its text cut
  * from its start when it alone is too long, its speaker kept), so what the
  * model gets is what was said last.
  */

@@ -6,9 +6,9 @@
  * CLI stamps the uuids a turn has consumed so far on its top-level assistant
  * frames (`user_message_uuids`, in consumption order): every member of a
  * batch it merged into one turn, and any message folded in mid-turn at a
- * tool boundary. A message queued behind the turn shows up in the NEXT
+ * tool boundary. A message queued behind the turn shows up in the next
  * turn's frames. Older producers send only `user_message_uuid` (the last
- * one), or nothing — then there is simply nothing to report.
+ * one), or nothing, and then there is nothing to report.
  *
  * Observability only: nothing here touches turn state, delivery or queueing.
  */

@@ -38,12 +38,9 @@ function capErrorNotes(notes: ErrorNote[]): ErrorNote[] {
 }
 
 /**
- * Notes the cap never drops, because nothing else holds what they carry: a
- * durable-inbox `replay`/`interrupted` note is the only remaining copy of a
- * message (its inbox record is already done); an `interrupted-agents` note's
- * ledger entry is already gone; a `subsession-report` note is what the task
- * record calls delivered; a `subsession-message` note is what the task was
- * told was handed to the owning session. The rest are named inline.
+ * Notes the cap never drops: each is the only remaining copy of what it
+ * carries (inbox `replay`/`interrupted`, `interrupted-agents`,
+ * `subsession-report`, `subsession-message`). The rest are named inline.
  */
 function isPinnedNote(note: string): boolean {
   // `includes`, not `startsWith`: an interrupted note carries the marker first.
@@ -76,10 +73,7 @@ function capNotes(arr: string[]): number {
   return dropped;
 }
 
-/**
- * Prepended to a note whose turn took it but did not finish (crash, graceful
- * shutdown, abort): the model may already have acted on it, partly or fully.
- */
+/** Prepended to a note whose turn took it but did not finish: the model may have acted on it. */
 export const INTERRUPTED_NOTE_MARKER =
   "[The previous attempt to handle the note below was interrupted (Tomo restarted, or the turn was cut short) — you may already have partly answered it. Check the conversation and do not repeat what was already said.]";
 
@@ -97,16 +91,11 @@ interface InFlightBatch {
 
 /**
  * Per-session prompt notes, durable until the turn that carries them ends.
- *
- * Two-phase. `drain` hands the notes to a turn but keeps them in the durable
- * store as "in flight"; `settle` (the turn finished, same moment the durable
- * inbox marks its messages done) removes them; `restore` (the turn never
- * reached the model) puts them back in the queue, `restoreInterrupted` (it
- * reached the model but the turn did not finish) puts them back marked as
- * possibly partly answered. While in flight they are stored already marked,
- * so a crash in between leaves them in the store in that form, and the next
- * process delivers them again: at least once, never zero times. The store
- * always holds in-flight notes (oldest batch first) followed by queued ones.
+ * `drain` hands them to a turn and keeps them in flight; `settle` removes
+ * them; `restore` (never reached the model) re-queues them; `restoreInterrupted`
+ * re-queues them marked possibly answered. In flight they are stored already
+ * marked, so a crash re-delivers them: at least once. The store holds in-flight
+ * notes first, then queued ones.
  */
 export class PendingNotesQueue {
   /** Queued, not yet drained. Absent: not loaded from the store this process. */
@@ -182,20 +171,15 @@ export class PendingNotesQueue {
   }
 
   /**
-   * Queue a note and run `also` in the same write: the note is on disk
-   * together with what `also` writes (a sub-session's report marked
-   * delivered), or neither is, and then the note is not held in memory
-   * either (the caller tries the whole thing again). Returns whether it
-   * committed. Without a store that can do that, false.
+   * Queue a note and run `also` in the same write: both or neither, and on
+   * failure the note is not kept in memory. Whether it committed; false
+   * without a store that can.
    */
   queueNoteWith(sessionKey: string, note: string, also: () => void): boolean {
     return this.queueNotesWith(sessionKey, [note], also);
   }
 
-  /**
-   * {@link queueNoteWith} for several notes at once (in order): all of them
-   * and what `also` writes commit together, or nothing does.
-   */
+  /** {@link queueNoteWith} for several notes, all committed with `also` or none. */
   queueNotesWith(sessionKey: string, notes: readonly string[], also: () => void): boolean {
     if (!this.store.setPendingNotesWith) return false;
     const arr = this.queued(sessionKey);
@@ -223,12 +207,7 @@ export class PendingNotesQueue {
     return true;
   }
 
-  /**
-   * Take back the newest queued (not drained) note that matches, e.g. one
-   * whose write just failed and whose sender is told it was not handed over:
-   * it must not reach a turn from memory after that. True when one was
-   * found queued; one already drained into a turn is not touched.
-   */
+  /** Take back the newest queued (not drained) matching note, e.g. one whose write failed. True when found. */
   withdrawNote(sessionKey: string, match: (note: string) => boolean): boolean {
     const arr = this.queued(sessionKey);
     let idx = -1;
@@ -246,27 +225,19 @@ export class PendingNotesQueue {
     this.errorNotes.set(sessionKey, capErrorNotes([...(this.errorNotes.get(sessionKey) ?? []), { seq: this.errorSeq++, text: clipped }]));
   }
 
-  /**
-   * Hand the session's queued notes to a turn, as a prompt prefix. They stay
-   * in the durable store until {@link settle} (or {@link restore}) is called
-   * with the same prefix.
-   */
+  /** Hand the queued notes to a turn as a prompt prefix; they stay durable until {@link settle} or {@link restore}. */
   drain(sessionKey: string, opts: { holdOwnerAudience?: boolean; holdFullPrompt?: boolean; drop?: (note: string) => boolean; onDrop?: () => void } = {}): string {
     let notes = this.queued(sessionKey);
-    // Notes no longer wanted (the memory check's urgent note once its loop
-    // stopped acting) are dropped, never delivered. `onDrop` is written in
-    // the same transaction as their removal; when that write fails they stay
-    // queued, and are held from this turn all the same.
+    // Unwanted notes are dropped, `onDrop` written in the same transaction; if
+    // that fails they stay queued but are held from this turn.
     const drop = opts.drop;
     let keepHeld: (n: string) => boolean = () => false;
     if (drop && notes.some(drop)) {
       if (this.dropNotes(sessionKey, notes.filter((n) => !drop(n)), opts.onDrop)) notes = this.queued(sessionKey);
       else keepHeld = drop;
     }
-    // A turn that is not the owner's own (a summoned group on the owner's
-    // session) gets no owner-only note: those stay queued for the next one.
-    // A turn that does not run on the full prompt gets no note marked for it
-    // (markOwnerPrivate), the owner's own included.
+    // A turn not the owner's own gets no owner-only note, and one not on the
+    // full prompt no note marked for it (markOwnerPrivate): those stay queued.
     const hold = (n: string) => keepHeld(n) || (opts.holdOwnerAudience === true && isOwnerAudienceNote(n)) || (opts.holdFullPrompt === true && isFullPromptNote(n));
     const held = notes.filter(hold);
     const drained = held.length > 0 ? notes.filter((n) => !hold(n)) : [...notes];
@@ -296,11 +267,7 @@ export class PendingNotesQueue {
     return prefix;
   }
 
-  /**
-   * Replace the queued notes with `kept` (some dropped), with `also` in the
-   * same write when given (and the store can). False, with nothing changed,
-   * when that write fails.
-   */
+  /** Replace the queued notes with `kept`, with `also` in the same write; false, unchanged, when it fails. */
   private dropNotes(sessionKey: string, kept: string[], also?: () => void): boolean {
     if (!also) {
       this.notes.set(sessionKey, kept);
@@ -330,41 +297,27 @@ export class PendingNotesQueue {
     return batch;
   }
 
-  /**
-   * The turn that drained `prefix` has ended: its notes are consumed. Until
-   * this runs they are still in the durable store, so a crash re-delivers them.
-   */
+  /** The turn that drained `prefix` ended: its notes are consumed (until then a crash re-delivers them). */
   settle(sessionKey: string, prefix: string): void {
     if (!prefix) return;
     const batch = this.takeInFlight(sessionKey, prefix);
     if (batch && batch.notes.length > 0) this.persist(sessionKey);
   }
 
-  /**
-   * Put a drained prefix back: the turn it was drained for never reached the
-   * model (a declined steer). Its durable notes go back at the front of the
-   * queue, in order, ahead of anything queued since; its error notes go back
-   * to the error queue.
-   */
+  /** The turn never reached the model (a declined steer): the notes go back at the front, in order. */
   restore(sessionKey: string, drainedPrefix: string): void {
     this.putBack(sessionKey, drainedPrefix, false);
   }
 
-  /**
-   * The turn that drained `drainedPrefix` took it but did not run to a
-   * normal end (cut short by shutdown, aborted, failed): back at the front of
-   * the queue, marked as possibly partly answered.
-   */
+  /** The turn took `drainedPrefix` but did not end normally: back at the front, marked possibly partly answered. */
   restoreInterrupted(sessionKey: string, drainedPrefix: string): void {
     this.putBack(sessionKey, drainedPrefix, true);
   }
 
   /**
-   * Split the batch drained as `drainedPrefix` back into its parts: durable
-   * notes one by one at the front of the queue, error notes back under the
-   * error caps. Never the rendered prefix as one note: that would turn the
-   * memory-only error block into a durable, uncapped note that grows with
-   * every failed turn (and that the pin rule could keep forever).
+   * Split a drained batch back into parts: durable notes to the queue front,
+   * error notes under their caps. Never the rendered prefix as one note: it
+   * would make the error block durable and uncapped.
    */
   private putBack(sessionKey: string, drainedPrefix: string, interrupted: boolean): void {
     if (!drainedPrefix) return;
@@ -390,12 +343,7 @@ export class PendingNotesQueue {
     if (!this.persist(sessionKey)) log.warn({ sessionKey }, "Could not persist restored pending notes");
   }
 
-  /**
-   * Is a note matching `predicate` queued (not taken by a turn) and on disk?
-   * One held only in memory after a failed write, or one in flight, does not
-   * count. The store holds in-flight notes too, so it must hold more matching
-   * notes than are in flight.
-   */
+  /** Is a matching note queued and on disk? Memory-only or in-flight notes do not count. */
   hasQueuedDurableNote(sessionKey: string, predicate: (note: string) => boolean): boolean {
     if (!this.queued(sessionKey).some(predicate)) return false;
     if (this.unloaded.has(sessionKey)) return false;

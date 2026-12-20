@@ -38,6 +38,8 @@ export const notices = {
   doorbellPing: "有新消息，去 App 里看。",
   diskCritical: "⚠️ 放 Tomo 数据的那块盘快满了：只剩 {{free}} GB（低于 {{critical}} GB 就会提醒）。写满之后 Tomo 会卡住不回，直到腾出空间。备份和归档整理已经先停了，等空间回来再继续。值得先看的大目录：~/.tomo/workspace/tmp、~/.tomo/workspace/memory/incoming-images、~/.claude/projects、~/Library/Caches。",
   databaseDamaged: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",
+  previousRunCrashed: "⚠️ Tomo 上次运行时崩溃了（{{reason}}），刚刚重新启动。当时手上的事可能没做完；详情见 `tomo status` 和日志。",
+  previousRunKilled: "⚠️ Tomo 上次没有正常退出（进程被强行结束，或者 Mac 断电了），刚刚重新启动。当时手上的事可能没做完；详情见 `tomo status`。",
   imsgLaneBlocked: "⚠️ iMessage 一直拒绝发送（imsg rpc 错误 -32004，mutation lane blocked）。Tomo 在过去 {{minutes}} 分钟里已重启 imsg rpc 进程 {{restarts}} 次，现在暂停重启，在它恢复之前 iMessage 的回复可能会失败。可以先看看 `imsg status`；重启 Messages.app 或 Tomo 通常能解决。",
   imsgMessageSkipped: "⚠️ {{sender}} 在 {{at}} 发的一条 iMessage 一直处理失败，为了不挡住后面的消息，我跳过了它，可能没有处理。麻烦去“信息”里看一眼，需要回的话告诉我。",
   telegramUnreachable: "⚠️ Tomo 连不上 Telegram（网络或 Telegram 出了问题）。其他渠道照常工作，我会在后台继续重试 Telegram；在那边发的消息会等连上之后再处理。",

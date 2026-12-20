@@ -15,7 +15,7 @@ import { formatDuration, formatRelative } from "../cron/format.js";
 import { connect } from "node:net";
 import { readWebStatus, type WebStatusRecord } from "../web/status-file.js";
 import { diskLevel, formatGiB, freeBytesAt, type DiskLevel } from "../disk-guard.js";
-import { readStartupReport, startupReportPath, type ChannelHealth } from "../startup-report.js";
+import { readStartupReport, startupReportPath, uncleanExit, type ChannelHealth, type UncleanExit } from "../startup-report.js";
 import type { StartupProblem } from "../startup-errors.js";
 import { renderChannelHealth, renderMcpMissingEnv } from "./startup-view.js";
 import { imessageChecksPath, readImessageChecks, type ImessageChecks } from "../channels/imsg-self-echo.js";
@@ -32,7 +32,9 @@ export interface StatusReport {
   mcpMissingEnv?: Record<string, string[]>;
   channels: Array<{ name: string; configured: boolean; health?: ChannelHealth }>;
   /** Why the last run ended, when it did not stop cleanly and nothing is running now. */
-  lastExit?: { state: "failed" | "crashed"; at: number; problem?: StartupProblem; channels: Record<string, ChannelHealth>; waitingForFix?: true };
+  lastExit?: { state: UncleanExit["state"]; at: number; problem?: StartupProblem; channels: Record<string, ChannelHealth>; waitingForFix?: true };
+  /** How the run before the running one ended, when it did not stop cleanly. */
+  previousExit?: UncleanExit;
   /** What the running iMessage channel noticed about this Mac's account (imsg-self-echo.ts). */
   imessageChecks?: ImessageChecks;
   /** Telegram DMs ignored in the last day from someone who is not the owner. */
@@ -111,8 +113,9 @@ export async function gatherStatus(): Promise<StatusReport> {
   // The running daemon's own account of its channels, or why the last one died.
   const startup = readStartupReport(startupReportPath(config.tomoHome));
   const live = startup && daemon.pid !== null && startup.pid === daemon.pid ? startup : null;
-  const lastExit: StatusReport["lastExit"] = daemon.pid === null && startup && (startup.state === "failed" || startup.state === "crashed")
-    ? { state: startup.state, at: startup.updatedAt, ...(startup.problem ? { problem: startup.problem } : {}), channels: startup.channels, ...(startup.waitingForFix ? { waitingForFix: true as const } : {}) }
+  const ended = daemon.pid === null ? uncleanExit(startup) : null;
+  const lastExit: StatusReport["lastExit"] = ended && startup
+    ? { state: ended.state, at: ended.at, ...(ended.problem ? { problem: ended.problem } : {}), channels: startup.channels, ...(startup.waitingForFix ? { waitingForFix: true as const } : {}) }
     : undefined;
   const health = (name: string): { health?: ChannelHealth } => {
     const h = live?.channels[name];
@@ -133,6 +136,7 @@ export async function gatherStatus(): Promise<StatusReport> {
     configIssues,
     ...(live?.mcpMissingEnv ? { mcpMissingEnv: live.mcpMissingEnv } : {}),
     ...(lastExit ? { lastExit } : {}),
+    ...(live?.previousExit ? { previousExit: live.previousExit } : {}),
     channels: [
       { name: "telegram", configured: Boolean(config.telegramToken), ...health("telegram") },
       { name: "imessage", configured: imessageConfigured(config), ...health("imessage") },
@@ -152,6 +156,17 @@ export async function gatherStatus(): Promise<StatusReport> {
   };
 }
 
+/**
+ * The rest of "Last …" / "Restarted after the last …". A run that vanished
+ * gets no time: its report was last written when it last changed state,
+ * which may be days before it died.
+ */
+function describeExit(exit: Pick<UncleanExit, "state" | "at" | "problem">, now: number): string {
+  if (exit.state === "vanished") return "run ended without a clean stop (killed, or the Mac lost power)";
+  const what = exit.state === "failed" ? "start failed" : "run crashed";
+  return `${what} ${formatRelative(exit.at, now)}${exit.problem ? `: ${exit.problem.reason}` : ""}`;
+}
+
 export function renderStatusReport(r: StatusReport, now = Date.now()): string {
   const lines: string[] = [];
 
@@ -159,12 +174,14 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
   if (r.daemon.pid) {
     const uptime = r.daemon.uptimeMs !== null ? `, up ${formatDuration(r.daemon.uptimeMs)}` : "";
     lines.push(`Tomo v${r.version} — running (PID ${r.daemon.pid}${uptime})${autostart}`);
+    if (r.previousExit) {
+      lines.push(`Restarted after the last ${describeExit(r.previousExit, now)}`);
+    }
   } else {
     const note = r.daemon.autostart ? " — autostart is enabled, it will start at next login" : "";
     lines.push(`Tomo v${r.version} — not running${note}`);
     if (r.lastExit) {
-      const what = r.lastExit.state === "failed" ? "Last start failed" : "Last run crashed";
-      lines.push(`${what} ${formatRelative(r.lastExit.at, now)}${r.lastExit.problem ? `: ${r.lastExit.problem.reason}` : ""}`);
+      lines.push(`Last ${describeExit(r.lastExit, now)}`);
       if (r.lastExit.problem?.fix) lines.push(`  Fix: ${r.lastExit.problem.fix}`);
       // Only the channels that went wrong.
       const down: Record<string, ChannelHealth> = {};

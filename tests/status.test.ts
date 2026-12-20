@@ -196,6 +196,24 @@ describe("renderStatusReport: channel health", () => {
   });
 });
 
+describe("renderStatusReport: a run that did not stop cleanly", () => {
+  it("says the running Tomo was restarted after a crash, and why", () => {
+    const r = baseReport();
+    r.previousExit = { state: "crashed", pid: 7, at: NOW - 5 * 60_000, problem: { reason: "out of memory" } };
+    expect(renderStatusReport(r, NOW)).toMatch(/running \(PID 4321.*\nRestarted after the last run crashed 5m ago: out of memory/);
+  });
+
+  it("says a run was killed, with no time its report cannot vouch for", () => {
+    const r = baseReport();
+    r.previousExit = { state: "vanished", pid: 7, at: NOW - 3 * 86_400_000 };
+    expect(renderStatusReport(r, NOW)).toContain("Restarted after the last run ended without a clean stop (killed, or the Mac lost power)\n");
+    r.daemon = { pid: null, uptimeMs: null, autostart: false };
+    delete r.previousExit;
+    r.lastExit = { state: "vanished", at: NOW - 3 * 86_400_000, channels: {} };
+    expect(renderStatusReport(r, NOW)).toContain("Last run ended without a clean stop (killed, or the Mac lost power)\n");
+  });
+});
+
 describe("renderStatusReport: iMessage account checks", () => {
   it("warns when this Mac receives at the owner's own address, and counts ignored echoes", () => {
     const r = baseReport();

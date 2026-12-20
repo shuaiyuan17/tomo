@@ -54,10 +54,7 @@ export interface BackupConfig {
    *  `backup.dir` key, `~` expanded. Null = not set, the default
    *  `~/Backups/tomo`. */
   dir: string | null;
-  /** Why a `backup.dir` that was set could not be used, or null. There is no
-   *  fall-back to the default: that would write a multi-gigabyte archive onto
-   *  the disk the setting keeps it off, so `tomo backup` refuses
-   *  (src/cli/backup.ts). */
+  /** No fallback to the default: that would put the archive on the disk the setting avoids. */
   error: string | null;
   /** Days of local backups `tomo backup create` keeps (`backup.retentionDays`,
    *  TOMO_BACKUP_RETENTION_DAYS). Default 7: each is a full copy, and the local
@@ -67,22 +64,10 @@ export interface BackupConfig {
 
 const DEFAULT_BACKUP_RETENTION_DAYS = 7;
 
-/**
- * At least a day: 0 would prune the backup just made (its name is
- * minute-granular, so older than now). At most ten years: past that a value
- * is a units mix-up (a week in milliseconds), and pruning silently stops.
- */
+/** 0 would prune the backup just made; past ten years it is a units mix-up. */
 const retentionDaysSchema = z.coerce.number().finite().min(1, "expected at least 1 (day)").max(3650, "expected at most 3650 (days)");
 
-/**
- * Validate the metrics block field by field.
- *
- * Falling the whole object back to DEFAULT_METRICS on one bad field would be
- * unsafe: the defaults turn `activityLog` and `includeMessageText` on, so a
- * typo in `port` would start writing transcript text into activity.ndjson for
- * an owner who turned it off. Only the offending field falls back, with its
- * own entry in `configIssues`.
- */
+/** Field by field: the defaults turn the activity log and message text on, so a typo elsewhere must not bring them back. */
 export function parseMetricsConfig(raw: unknown): MetricsConfig {
   const entry = block("metrics", raw);
   return {

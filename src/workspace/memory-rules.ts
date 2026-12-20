@@ -1,8 +1,5 @@
-// Wording of the memory rules that more than one prompt states: the DM's
-// system prompt (workspace/index.ts) tells the writer, and the nightly memory
-// check (memory/verify-prompt.ts) quotes the same words to the checker, so the
-// rule a write is judged by is the rule it was written under. Change them here
-// and both follow.
+// Memory rule wording the DM prompt tells the writer and the nightly check
+// quotes to the checker, so a write is judged by the rule it was written under.
 
 /** What goes under private/, not in the shared files (the DM's Layout). */
 export const PRIVATE_MEMORY_SUBJECTS = "health; money (income, assets, accounts, trades, debts); home address, whereabouts and daily routine; relationships, family matters and conflicts with others; other people's personal details; work that isn't public; anything the owner said to keep to yourselves";

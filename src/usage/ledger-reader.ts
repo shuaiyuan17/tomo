@@ -4,11 +4,7 @@ import { isEnoent } from "../fs-utils.js";
 import { isWellFormedTaskId, taskIdFromSessionKey } from "../sessions/keys.js";
 import { BACKFILL_FILE, LEDGER_FILE_RE, readLedgerStarted, USAGE_SOURCES, usageCategory, type UsageCategory, type UsageLedgerRow, type UsageSource } from "./ledger.js";
 
-/**
- * What the Cost page needs of a ledger row: the row minus its snapshot (the
- * cumulative counters, a resume's business) and minus per-model counters it
- * does not show.
- */
+/** Without the snapshot and unshown per-model counters. */
 export interface CostRow {
   ts: number;
   sessionKey: string;
@@ -32,12 +28,7 @@ export interface CostRow {
 
 const SOURCES = new Set<UsageSource>(USAGE_SOURCES);
 
-/**
- * How the owning session's turns for its tasks began, before they had a
- * source of their own (`task-relay`): the first words of each wake's prompt,
- * as the trigger snippet keeps them (src/agent.ts mirrorWake / messageWake,
- * subsessions/service.ts wakeForReport and the unanswered-messages wake).
- */
+/** The relay wakes' opening words, from before relay turns had a source. */
 const LEGACY_RELAY_TRIGGERS = [
   "A sub-session finished; its report is in a note above.",
   "A sub-session conversation is shown above.",
@@ -45,13 +36,7 @@ const LEGACY_RELAY_TRIGGERS = [
   "A finished sub-session could not answer what it was sent;",
 ];
 
-/**
- * The source a row is read as. Rows are never rewritten: rows from before
- * sub-sessions had sources of their own are read into them here. A row on
- * a `task:` key is the task's own turn whatever it was written as (they were
- * all `background`); a `background` row whose trigger is one of the relay
- * wakes is a relay turn.
- */
+/** Rows are never rewritten, so old ones are read into today's sources: `task:` keys as `task`, relay wakes as `task-relay`. */
 function readSource(raw: Partial<UsageLedgerRow>, sessionKey: string): UsageSource {
   const written = SOURCES.has(raw.source as UsageSource) ? raw.source as UsageSource : "background";
   if (taskIdFromSessionKey(sessionKey)) return "task";
@@ -104,15 +89,9 @@ interface CachedFile {
 }
 
 /**
- * Reads the ledger's month files with a per-file cache. The ledger is
- * append-only, so a file that grew is read from where the last read stopped
- * (a partial last line waits for its newline); one that shrank, or was
- * replaced, is read again whole. A request stats each file and reads only
- * what is new.
- *
- * `strict`: a file or folder that is there and cannot be read throws, rather
- * than reading as no rows (or as the rows cached before the failure). For a
- * cap, where missing rows would read as nothing spent.
+ * Append-only, so a grown file is read from where it stopped; a shrunk or
+ * replaced one whole. `strict` throws on an unreadable file (for a cap, where
+ * missing rows would read as nothing spent).
  */
 export class LedgerReader {
   /** Insertion order is recency: a file read is moved to the end. */
@@ -142,13 +121,7 @@ export class LedgerReader {
     return out;
   }
 
-  /**
-   * The rows of `backfill.ndjson` that are history: before the ledger's
-   * start marker. Anything at or after it is the live ledger's (a turn whose
-   * row failed to land has its cost on the next live row), so it is dropped
-   * here even if a backfill wrote it; without a marker there is no history to
-   * add.
-   */
+  /** Only rows before the start marker: after it every turn is the live ledger's. */
   backfillRows(strict = false): CostRow[] {
     const startedAt = readLedgerStarted(this.dir);
     if (startedAt === undefined) return [];

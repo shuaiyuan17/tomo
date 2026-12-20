@@ -9,32 +9,13 @@ import { TOMO_DB_MIGRATIONS, type Migration } from "./schema.js";
 export type { Migration } from "./schema.js";
 
 /**
- * Tomo's own database: one SQLite file (`~/.tomo/data/tomo.db`, see
- * `RuntimePaths.dbPath`) for the runtime state programs read and write.
- * State people and the agent read stays in files.
- *
- * Every connection is opened the same way (see {@link openTomoDb}):
- *
- * - WAL, so a reader never waits for a writer and sees a consistent snapshot.
- * - `synchronous=FULL` plus `fullfsync`/`checkpoint_fullfsync`: on macOS a
- *   plain fsync does not reach the platter, and a commit that returns has to
- *   survive power loss (the same promise the JSON stores made with fsync).
- * - A busy timeout, and every write in `BEGIN IMMEDIATE` (see
- *   {@link TomoDb.transaction}), so two processes writing at once queue up
- *   instead of one failing with SQLITE_BUSY.
- * - A forward-only schema migration keyed on `PRAGMA user_version`, each step
- *   in its own transaction. A database newer than this code is refused.
- * - A `quick_check` on every writable open, read-only first. A database that
- *   fails it, or is not a database at all, is never repaired in place, never
- *   read as empty and written over, and never moved by a running process: the
- *   open throws DbDamagedError (the daemon tells the owner and keeps notes in
- *   memory), and `tomo db repair`, with Tomo stopped, copies it aside as
- *   `tomo.db.corrupt-<ts>` and starts a fresh one (see repairDb). Moving files
- *   under processes that may have them open was the source of every race an
- *   automatic quarantine had.
- *
- * This is the only module that talks to `node:sqlite`; nothing else should
- * hold a raw handle.
+ * Tomo's SQLite database for runtime state programs read. Every connection:
+ * WAL; `synchronous=FULL` with fullfsync (a macOS fsync does not reach the
+ * platter); a busy timeout and `BEGIN IMMEDIATE` writes, so processes queue;
+ * forward-only migrations on `user_version`, a newer database refused; a
+ * `quick_check` on writable opens. A damaged file is never repaired, emptied
+ * or moved by a running process: DbDamagedError, and `tomo db repair` with
+ * Tomo stopped.
  */
 export const DB_BUSY_TIMEOUT_MS = 5_000;
 
@@ -107,17 +88,10 @@ export class TomoDb {
   }
 
   /**
-   * Run `fn` as one write transaction: `BEGIN IMMEDIATE` takes the write lock
-   * up front (waiting up to the busy timeout for another process), so a read
-   * inside `fn` can never be upgraded into a write that fails with BUSY.
-   * Anything `fn` throws rolls the whole transaction back and is rethrown.
-   * Synchronous only.
-   *
-   * NESTED (a store's write called inside another store's transaction on the
-   * same connection, see sharedTomoDb): the inner one is a SAVEPOINT. Its
-   * throw rolls back only its own writes (and is rethrown); its writes commit
-   * with the outermost transaction, or not at all. What has to wait for the
-   * real commit goes through {@link afterCommit}.
+   * `BEGIN IMMEDIATE`, so a read inside can never fail to upgrade with BUSY. A
+   * throw rolls back and rethrows. Synchronous only. Nested on the same
+   * connection: a SAVEPOINT, committing with the outermost; post-commit work
+   * goes through {@link afterCommit}.
    */
   transaction<T>(fn: () => T): T {
     if (this.mode === "read") throw new Error("TomoDb.transaction inside a snapshot");
@@ -176,12 +150,7 @@ export class TomoDb {
     }
   }
 
-  /**
-   * Run `hook` once what was written so far is committed: now, outside a
-   * transaction; after the outermost COMMIT inside one (never, if it rolls
-   * back, or if the savepoint that registered it does). A hook that throws
-   * is logged, never thrown into the commit.
-   */
+  /** Now outside a transaction, else after the outermost COMMIT (never on rollback). A throwing hook is logged. */
   afterCommit(hook: () => void): void {
     if (this.mode === "write") {
       this.committed.push(hook);
@@ -195,12 +164,7 @@ export class TomoDb {
     return this.mode === "write";
   }
 
-  /**
-   * Run `fn`'s reads against one snapshot (a deferred read transaction), so
-   * statements in it cannot see two states of the database. Inside a write
-   * transaction it simply runs (that one is a snapshot already). Read-only
-   * connections may use it. Synchronous only.
-   */
+  /** One deferred read snapshot; inside a write transaction it just runs. Synchronous only. */
   snapshot<T>(fn: () => T): T {
     if (this.mode !== "none") return fn();
     this.db.exec("BEGIN");
@@ -230,12 +194,7 @@ export class TomoDb {
     return Number(this.get<{ user_version: number }>("PRAGMA user_version")?.user_version ?? 0);
   }
 
-  /**
-   * Write a consistent copy of the database to `dest` (which must not exist):
-   * one snapshot, WAL content included, as a standalone file. The only safe
-   * way to copy a live database: copying `tomo.db` and its `-wal` with `cp`
-   * can catch the two at different moments.
-   */
+  /** The only safe copy of a live database; `dest` must not exist. */
   vacuumInto(dest: string): void {
     if (existsSync(dest)) throw new Error(`${dest} already exists`);
     mkdirSync(dirname(dest), { recursive: true });
@@ -262,12 +221,7 @@ export function dbFamily(path: string): string[] {
 
 let durabilityRelaxed = false;
 
-/**
- * Tests only: connections opened from now on in this process do not fsync.
- * For tests that model a crash as a process that stops writing, not as a disk
- * losing what was committed, and would spend most of their time in fsync (the
- * sub-session model test). Never called by Tomo itself.
- */
+/** Tests only: later connections skip fsync, for tests that model a crash as stopping, not as disk loss. */
 export function relaxDurabilityForTests(): void {
   durabilityRelaxed = true;
 }
@@ -277,11 +231,8 @@ function connect(path: string, opts: OpenOptions): SqliteDatabase {
   const db = new DatabaseSync(path, { readOnly: opts.readOnly === true, timeout: opts.busyTimeoutMs ?? DB_BUSY_TIMEOUT_MS });
   try {
     if (!opts.readOnly) {
-      // WAL is a property of the file and survives; the rest are per connection.
-      // Switching a NEW file to WAL needs an exclusive lock that SQLite does
-      // not wait for through the busy timeout, so processes opening a fresh
-      // database at the same moment (a `tomo cron add` racing the daemon's
-      // first start) would fail with "database is locked". Wait for it here.
+      // Switching a new file to WAL needs an exclusive lock SQLite does not
+      // wait for, so racing first opens would fail "locked": wait here.
       enableWal(db, opts.busyTimeoutMs ?? DB_BUSY_TIMEOUT_MS);
     }
     db.exec(durabilityRelaxed
@@ -341,15 +292,7 @@ function migrate(db: TomoDb, migrations: readonly Migration[]): void {
   }
 }
 
-/**
- * Open Tomo's database at `path`, creating it (and its directory) when
- * missing. See {@link TomoDb} for what every connection is set up with.
- *
- * A damaged file throws {@link DbDamagedError} and is left as it is: no open
- * moves it or starts a fresh one. Only {@link repairDb} (`tomo db repair`,
- * with Tomo stopped) moves a damaged database aside: nothing is ever written
- * over a database that might still hold data.
- */
+/** Creates it when missing. A damaged file throws DbDamagedError and is left as it is; only {@link repairDb} moves it. */
 export function openTomoDb(path: string, opts: OpenOptions = {}): TomoDb {
   const migrations = opts.migrations ?? TOMO_DB_MIGRATIONS;
   if (opts.readOnly) {
@@ -366,12 +309,8 @@ export function openTomoDb(path: string, opts: OpenOptions = {}): TomoDb {
   }
 
   mkdirSync(dirname(path), { recursive: true });
-  // Checked read-only first. A writable connection to a damaged file is not
-  // harmless: it can rewrite or drop a -wal it does not like, and closing it
-  // checkpoints the log into the database. A read-only one leaves the -wal and
-  // the main file as they are, for `tomo db repair` to copy. When the
-  // read-only check cannot run at all (no -shm to read, say) the writable open
-  // checks instead.
+  // Read-only first: a writable connection to a damaged file can drop its WAL
+  // and checkpoint on close. If that check cannot run, the writable open checks.
   let checked = false;
   if (existsSync(path)) {
     let ro: SqliteDatabase | null = null;
@@ -411,14 +350,7 @@ export class DbDamagedError extends Error {
 
 // --- Shared connections -----------------------------------------------------
 
-/**
- * One writable connection per database file per process, reopened when the
- * file at the path is no longer the one it was opened on (a test that deletes
- * its temp directory, a repaired database). Stores are created per call (every
- * MCP handler, `tomo cron`, the web process); a connection each would leave
- * handles for the GC to find, and run `quick_check` every time. Stores that
- * share one connection can also write in one transaction.
- */
+/** One writable connection per file per process (reopened if the file changed), so stores share transactions and skip repeated checks. */
 const connections = new Map<string, { db: TomoDb; identity: string }>();
 
 /** Which file is at `path` (device, inode, birth time: an inode number alone can be reused), or null when none. */
@@ -456,20 +388,10 @@ export function closeSharedTomoDbs(): void {
 // --- Repair -----------------------------------------------------------------
 
 /**
- * `tomo db repair`: copy a damaged database and its log aside, as
- * `<path>.corrupt-<ts>` (+ `-wal`/`-journal`, so `sqlite3 <aside>` still sees
- * the log), remove the originals and start a fresh database. The caller makes
- * sure Tomo is not running; nothing else moves these files.
- *
- * Copy, fsync, then delete. A failure (or a crash) before the deletes leaves
- * the originals untouched, and a copy is only trusted once it and its
- * directory are fsynced. The log is deleted before the main file (a -wal left
- * beside a fresh database would be replayed into it); stopping between the
- * two leaves the damaged main file, which the next repair copies again.
- * `-shm` is only an index and is not copied.
- *
- * Returns null, touching nothing, when the database passes its check (or does
- * not exist); otherwise the aside path.
+ * With Tomo stopped: copy the database and log aside as `<path>.corrupt-<ts>`,
+ * fsync, then delete the log before the main file (a stray WAL would replay
+ * into the fresh one), and start fresh. A crash before the deletes leaves the
+ * originals. Null, touching nothing, when it passes its check.
  */
 export function repairDb(path: string): string | null {
   if (!existsSync(path)) return null;

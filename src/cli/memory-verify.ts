@@ -1,8 +1,5 @@
-// `tomo memory verify`: the nightly memory check, once, by hand, for a trial
-// on real data. `--dry-run` assembles the input exactly as tonight's run
-// would and prints only its size and counts (no memory text, no model call,
-// nothing written: the database is opened read-only). Without it, one check
-// runs now and records like the nightly one.
+// `tomo memory verify`: the nightly check once, by hand. `--dry-run` prints
+// only the input's size and counts (read-only, no model call).
 import { statSync } from "node:fs";
 import { config } from "../config.js";
 import { DbSchemaTooNewError, openTomoDb, sharedTomoDb } from "../db/index.js";
@@ -102,13 +99,7 @@ function gapDryRunLines(db: ReturnType<typeof openTomoDb>, memoryDir: string, no
   ];
 }
 
-/**
- * Why the check cannot run on the database at `dbPath` now, judged read-only;
- * undefined when it can. The CLI does not migrate the database: one older
- * than this version is the daemon's to bring up when it restarts on this
- * version (it may still be running the code from before the update), and one
- * newer than this version needs this CLI updated.
- */
+/** Read-only. The CLI never migrates: an older database is the daemon's to bring up, a newer one needs this CLI updated. */
 export function verifyDbNotReady(dbPath: string): CliOut | undefined {
   let probe: ReturnType<typeof openTomoDb>;
   try {

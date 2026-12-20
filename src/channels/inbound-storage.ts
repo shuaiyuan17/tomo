@@ -12,19 +12,10 @@ import { isEnoent } from "../fs-utils.js";
 
 /**
  * How much an inbound file may take on disk, and how a large one gets there
- * without passing through memory.
- *
- * Two separate limits: what the model API takes inline
- * ({@link MAX_DOCUMENT_BYTES}, the image cap) and what may be kept. A stored
- * file is only ever named by its path, so the second is bounded by the disk,
- * not by the API.
- *
- * Three things bound it, all per source (the owner's own chats, or a group,
- * where anyone in it can send):
- * - the size of one file;
- * - for a group, what one chat may store in a day;
- * - free space that is never used up, whoever sends: a full system disk stops
- *   the whole machine, Tomo included.
+ * without passing through memory. Separate from what the API takes inline: a
+ * stored file is only named by its path. Bounded per source (the owner's
+ * chats, or a group): one file's size, a group's daily total, and a free-space
+ * floor never used up, whoever sends.
  */
 
 const MIB = 1024 ** 2;
@@ -120,10 +111,7 @@ async function storedInDay(dir: string, sessionKey: string | undefined): Promise
 /** Bytes of each chat's day share taken by files still being written, by day folder and session. */
 const dayShareInFlight = new Map<string, number>();
 
-/**
- * Run `store` with `bytes` of the chat's share for the day held until it is
- * done, so files stored at the same time cannot each take the last of it.
- */
+/** The day's share stays held until `store` finishes, so concurrent files cannot each take the last of it. */
 async function withinDayShare<T>(dir: string, sessionKey: string | undefined, bytes: number, limits: SourceLimits, store: () => Promise<T>): Promise<T> {
   if (limits.maxDayBytes === undefined) return store();
   const key = `${dir}\0${sanitize(sessionKey, "session")}`;
@@ -156,11 +144,7 @@ export async function clearPartialFiles(baseDir: string): Promise<void> {
   await rm(partials, { recursive: true, force: true }).catch((err) => { log.warn({ err, partials }, "Could not clear half-written inbound files"); });
 }
 
-/**
- * Move a finished file to `filename` or the next free variant; an existing
- * file is never replaced. By a link, which appears whole or not at all; on a
- * disk without links (exFAT) the name is taken first, empty.
- */
+/** Never replaces a file. By a link (whole or nothing); without links (exFAT) the name is claimed first, empty. */
 async function moveIntoPlace(part: string, dir: string, filename: string): Promise<string> {
   const path = await claimFreeName(dir, filename, async (candidate) => {
     try { await link(part, candidate); } catch (err) {
@@ -183,11 +167,7 @@ export interface StreamOptions {
   mode?: number;
 }
 
-/**
- * Write `source` to the new file `path`, chunk by chunk, counting as it goes.
- * Leaves nothing behind when it fails: over the limit, out of room, cancelled,
- * or the source breaking off.
- */
+/** Leaves nothing behind when it fails (over the limit, out of room, cancelled, source broken off). */
 export async function streamToNewFile(path: string, source: AsyncIterable<Uint8Array>, options: StreamOptions): Promise<number> {
   await options.checkRoom?.();
   const file = await open(path, "wx", options.mode ?? 0o644);
@@ -214,12 +194,9 @@ export async function streamToNewFile(path: string, source: AsyncIterable<Uint8A
 export type CloneFile = (source: string, dest: string) => Promise<boolean>;
 
 /**
- * An APFS clone: instant, and no extra space until either copy changes.
- *
- * Through `/bin/cp -c`, not `fs.copyFile(…, COPYFILE_FICLONE)`: on macOS Node
- * 24 ignores that flag and copies every byte, and COPYFILE_FICLONE_FORCE is
- * ENOSYS (both measured). `cp -c` itself falls back to a full copy, so it is
- * only run where a clone will work: the same APFS volume.
+ * An APFS clone. `cp -c`, because Node ignores COPYFILE_FICLONE on macOS and
+ * FICLONE_FORCE is ENOSYS; `cp -c` itself falls back to a full copy, so it runs
+ * only on the same APFS volume.
  */
 export const cloneFile: CloneFile = async (source, dest) => {
   if (process.platform !== "darwin") return false;
@@ -239,10 +216,7 @@ export interface StoreFileOptions {
   policy?: InboundStoragePolicy;
   clone?: CloneFile;
   cancelled?: () => boolean;
-  /**
-   * The caller is holding up a chat: a file over {@link SMALL_FILE_BYTES} that
-   * cannot be cloned is not copied now. Answers "needs-copy" instead.
-   */
+  /** The caller holds up a chat: a large file that cannot be cloned answers "needs-copy" instead. */
   quickOnly?: boolean;
 }
 export type StoreFileResult =
@@ -250,11 +224,7 @@ export type StoreFileResult =
   | { status: "needs-copy" }
   | ({ status: RefusalReason } & RefusalDetail);
 
-/**
- * Keep a copy of the local file `source` in the inbound file store, by clone
- * where the disk can, else chunk by chunk. Never reads it into memory, never
- * throws, and leaves nothing behind unless it answers "saved".
- */
+/** By clone where possible, else chunked; never in memory, never throws, nothing left behind unless "saved". */
 export async function storeLocalFile(source: string, mimeType: string | undefined, meta: FileSaveMeta, baseDir: string, options: StoreFileOptions): Promise<StoreFileResult> {
   const policy = options.policy ?? DEFAULT_STORAGE_POLICY;
   const limits = options.group ? policy.group : policy.owner;
@@ -296,11 +266,8 @@ function refused(err: unknown, context: Record<string, unknown>): { status: Refu
 }
 
 /**
- * The same for bytes still arriving (a download): written as they come.
- * `atMostBytes` is the size the sender's service gives, or the most it can be:
- * room and the day's share are held for that much before the first byte, so a
- * source that sends more is cut off there. One that breaks off throws, with
- * nothing left behind.
+ * For bytes still arriving. Room and the day's share are held for
+ * `atMostBytes` before the first byte, and a source sending more is cut off.
  */
 export async function storeIncomingFile(source: AsyncIterable<Uint8Array>, atMostBytes: number, mimeType: string | undefined, meta: FileSaveMeta, baseDir: string, options: Pick<StoreFileOptions, "group" | "policy">): Promise<Exclude<StoreFileResult, { status: "needs-copy" }>> {
   const policy = options.policy ?? DEFAULT_STORAGE_POLICY;

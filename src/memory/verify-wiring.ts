@@ -1,7 +1,5 @@
-// The nightly memory check wired to this install's config: the daemon's
-// scheduler (cli/start.ts) and `tomo memory verify` (cli/memory.ts) build
-// their run the same way, with only the recall binding differing (the
-// daemon's session store through the Agent, or a read-only one).
+// The nightly check wired to config, for the daemon and `tomo memory verify`;
+// only the recall binding differs.
 import { join } from "node:path";
 import { config } from "../config.js";
 import type { VerifyRecallSource } from "../mcp/verify-tools.js";
@@ -21,11 +19,7 @@ export function verifyOwnerKey(): string | undefined {
 /** The reason a night is skipped while Claude auth is misconfigured. */
 const VERIFY_AUTH_NOT_CONFIGURED = "Claude auth is not configured (tomo doctor says why)";
 
-/**
- * The check's dependencies from config. `recall`: bound to the owner's DM
- * (undefined without an owner: the run is skipped). Each session's cost is
- * appended to the usage ledger; `ledger.idle()` waits for those rows.
- */
+/** `recall` undefined without an owner: the run is skipped. `ledger.idle()` waits for the cost rows. */
 export function configuredVerifyDeps(recall: VerifyRecallSource | undefined): { deps: MemoryVerifyDeps; ledger: UsageLedger } {
   const ownerKey = verifyOwnerKey();
   const ledger = new UsageLedger(usageDataDir(config.tomoHome));

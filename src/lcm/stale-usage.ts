@@ -14,29 +14,14 @@ import {
 } from "./transcript-io.js";
 
 /**
- * Stale usage after a rewrite: why a compacted session can still be refused.
- *
- * Before it sends a turn, the Claude Code CLI decides locally whether the
- * conversation still fits the window, and it does not count the conversation
- * to decide. It walks the loaded messages back from the end to the newest
- * assistant message that carries a real `message.usage` (not a `<synthetic>`
- * error frame, not an all-zero reading), takes that reading as the size of
- * everything up to it (input + cache creation + cache read + output, from the
- * last valid entry of `usage.iterations` when there is one), and adds a rough
- * character estimate of what came after. Over the blocking limit, the turn
- * ends with "Prompt is too long" without any API call (CLI 2.1.330:
- * `VQr`/`ip`/`Imt`/`EM`). A 977K reading on the last assistant message keeps
- * refusing a session a rewrite has cut to a fraction of that.
- *
- * A rewrite that removes or shrinks events does not change that number: the
- * message keeps the usage it was answered with. So a forced compaction ends by
- * capping it: every assistant record whose reading exceeds `ceiling` gets a
- * reading of `ceiling` (iterations dropped, cache fields zeroed, the original
- * total kept in `tomoUsageCapped`). Zeroing it would not work: the CLI skips
- * a zero reading and falls through to the next older one, which is just as
- * stale. Under-reading is safe: the CLI then sends the turn, and the API's
- * reply carries the true usage, which becomes the new anchor. Over-reading is
- * the failure mode, so the ceiling is never above the harness's own estimate.
+ * Before a turn the CLI checks the window locally: it takes the newest
+ * assistant message with a real non-zero `usage` as the size of everything up
+ * to it, adds an estimate of what follows, and over the limit refuses with
+ * "Prompt is too long", no API call. A rewrite does not change that reading,
+ * so forced compaction caps every reading above `ceiling` (original total kept
+ * in `tomoUsageCapped`). Zeroing would not work: the CLI skips zeros to an
+ * older, equally stale reading. Under-reading is safe (the API reply sets a
+ * new anchor), so the ceiling is never above the harness's estimate.
  */
 
 /** input + cache creation + cache read + output, as the CLI totals one reading (`EM`). */
@@ -66,13 +51,7 @@ function effectiveUsageTotal(usage: unknown): number {
 
 const SYNTHETIC_MODEL = "<synthetic>";
 
-/**
- * The CLI's anchor reading for a message list, as described above: the
- * effective total of the newest assistant message with a non-zero, non-
- * synthetic usage, or undefined when there is none (the CLI then estimates
- * the whole conversation). The rough estimate of what follows the anchor is
- * not included. Exported for tests and diagnostics.
- */
+/** The anchor reading as described above, without the estimate after it; undefined when none. */
 export function cliAnchorUsage(events: readonly unknown[]): number | undefined {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i] as { type?: string; subtype?: string; message?: { model?: string; usage?: unknown }; isUnmetered?: boolean } | null;
@@ -89,11 +68,7 @@ export function cliAnchorUsage(events: readonly unknown[]): number | undefined {
   return undefined;
 }
 
-/**
- * Cap every assistant reading above `ceiling` in place. Returns how many
- * records were changed. Pure over the entries (raw unparseable lines are
- * skipped untouched).
- */
+/** In place; returns how many changed. Raw lines untouched. */
 export function capStaleUsage(entries: SdkEntry[], ceiling: number | ((index: number) => number), now: Date = new Date()): number {
   let changed = 0;
   for (const [i, e] of entries.entries()) {
@@ -134,16 +109,10 @@ export interface CapUsageResult {
 }
 
 /**
- * Per record: `overhead` plus the estimated content of the record and its
- * ancestors (parentUuid walked back, cut at an SDK compact boundary): what
- * the context really held when that reply was written. Never a sum in file
- * order: records of an abandoned branch are no part of any other record's
- * context, and counting them would keep a stale reading above the limit. The
- * CLI adds its own estimate of everything after its anchor, so a ceiling for
- * the whole conversation would count that tail twice. A record without a
- * uuid counts only itself. A record whose ancestry does not resolve to a
- * root or a boundary (a missing parent, a cycle) gets no ceiling (Infinity):
- * it is left uncapped rather than capped at a partial sum.
+ * Per record: `overhead` plus its own and its ancestors' content, what the
+ * context really held then; never a file-order sum (abandoned branches belong
+ * to no one else's context). An unresolved ancestry gets Infinity: left
+ * uncapped, never capped at a partial sum.
  */
 function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: number) => number {
   type Rec = { uuid?: string; parentUuid?: string | null; type?: string; subtype?: string };
@@ -189,14 +158,7 @@ function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: number)
   };
 }
 
-/**
- * Rewrites the session file with every stale reading capped at its
- * `ceilingsThrough` ceiling. Same concurrent-append machinery as prune-tools: a pinned
- * snapshot, late appends spliced (and capped too), an atomic rename, the old
- * inode drained. Only usage fields change, so the parentUuid chain is the one
- * that was on disk. Leaves no compact trigger: the caller has already closed
- * the live session. Nothing is written when nothing needs capping.
- */
+/** As prune-tools (pinned snapshot, late appends spliced and capped, rename, drain). No trigger; nothing written when nothing to cap. */
 export function capStaleUsageInFile(args: { sdkSessionId: string; sdkSessionsDir: string; overhead: number }): CapUsageResult {
   const path = getSdkSessionPath(args.sdkSessionId, args.sdkSessionsDir);
   if (!existsSync(path)) return { success: false, capped: 0, error: "Session file not found" };

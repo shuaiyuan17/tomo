@@ -1,17 +1,11 @@
 /**
- * The legacy transcript filename migration: carrying each key's transcript
- * files from the old many-to-one names (`legacyTranscriptFileStem`) to the
- * collision-free ones (`transcriptFileStem`), refusing or parking a family that
- * more than one key shared, and withholding a known-mixed file until it is
- * parked. The rules are in src/sessions/AGENTS.md; the reasoning is in the
- * header of `ensureTranscriptMigrated`.
- *
- * It exists only for transcripts written before v0.10.0; on a later install
- * every key settles on its first touch. Once upgrades from before v0.10.0 are
- * no longer supported, this file can be deleted whole, with its calls in
- * store.ts. It reaches the store only through `LegacyTranscriptHost`; what
- * both use (the sidecar read path, the family moves, the move primitive) stays
- * in the store.
+ * The legacy transcript filename migration: each key's files move from the old
+ * many-to-one names (`legacyTranscriptFileStem`) to collision-free ones, a
+ * family more than one key shared is refused or parked, and a known-mixed file
+ * is withheld until parked. Rules: src/sessions/AGENTS.md. Only for transcripts
+ * from before v0.10.0; deletable whole (with its calls in store.ts) once those
+ * are no longer upgraded. It reaches the store only through
+ * `LegacyTranscriptHost`.
  */
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -31,24 +25,13 @@ import {
   type OwnershipProbe, type CarryOutcome,
 } from "./store-support.js";
 
-/**
- * The critical section is a handful of renames, once per key per process, so a
- * wait past a second means the holder is wedged; waiting longer only blocks an
- * inbound message for a migration a retry can redo.
- */
+/** A handful of renames: past a second the holder is wedged, and waiting longer only blocks an inbound message. */
 const TRANSCRIPT_LOCK_OPTIONS: FileLockOptions = { timeoutMs: 1_000 };
 
-/**
- * How long a key whose migration did not complete (lock held elsewhere, a
- * rename raced, ownership unreadable, a move failed part-way) waits before the
- * next inbound message retries it. The key stays unsettled, but must not pay a
- * 1 s lock timeout on every message.
- */
+/** Throttles retries of an unfinished migration, so an unsettled key does not pay the lock timeout on every message. */
 const TRANSCRIPT_MIGRATION_RETRY_MS = 60_000;
 
-/** What the migration reads and calls on SessionStore. Values that the store
- *  reassigns (`registry`, `registryLoadError`) are functions, so every read
- *  sees the store's current state; the rest are fixed for the store's life. */
+/** Values the store reassigns (`registry`, `registryLoadError`) are functions, so every read sees its current state. */
 export interface LegacyTranscriptHost {
   readonly dir: string;
   readonly readOnly: boolean;
@@ -70,9 +53,7 @@ export interface LegacyTranscriptHost {
 }
 
 export class LegacyTranscriptMigration {
-  /** Keys whose legacy-named files are settled: carried over, refused as
-   *  ambiguous, or never there. Never a key whose migration was only attempted
-   *  (see `ensureTranscriptMigrated`). */
+  /** Settled keys (carried over, refused as ambiguous, or never there); never one only attempted. */
   private transcriptMigrationChecked = new Set<string>();
   /** Keys with a migration attempt on the stack, so a nested `transcriptPath`
    *  cannot recurse into it. */
@@ -93,15 +74,9 @@ export class LegacyTranscriptMigration {
   /** Case-folded legacy stems found shared by more than one key (for
    *  `migrationStatus()`). */
   private transcriptAmbiguousStems = new Set<string>();
-  /**
-   * The last answer `probeLegacyStemOwnership` gave for a key while its
-   * migration is unsettled. `shared` on a key that keeps its legacy stem is the
-   * one state in which reading the file would mix two sessions (see `get()`).
-   */
+  /** `shared` on a key that keeps its legacy stem is the one state where reading the file would mix two sessions. */
   private transcriptProbeAnswer = new Map<string, "shared" | "unknown">();
-  /** Keys served an empty session because their own file is known-mixed and
-   *  not parked yet, so an `append()` in that window keeps one session rather
-   *  than restarting it. */
+  /** Served an empty session (own file known-mixed, not parked yet), so an `append()` meanwhile keeps one session. */
   readonly transcriptWithheld = new Set<string>();
   /** One warn per key per streak for that withholding, and one for a deferral
    *  we keep serving through. */
@@ -121,44 +96,23 @@ export class LegacyTranscriptMigration {
   }
 
   /**
-   * Carry `key`'s transcript and archives from the legacy filename to the
-   * collision-free one, once per key per process. Returns true when the
-   * question is settled for this key, false when it must be retried.
+   * Carry `key`'s files to the collision-free name, once per key per process.
+   * True when settled, false to retry. Every key is checked for ownership, not
+   * only those whose stem changed: `dm:a:b` keeps `dm_a_b.jsonl` while `dm:a_b`
+   * moves, so the stable key is left on the shared file. Another known owner
+   * (case-folded) means nothing is merged or guessed; an unreadable source
+   * means not settled ("cannot see another owner" never reads as "none").
    *
-   * Only a key whose stem changed has files to move, but every key is checked
-   * for ownership: `dm:a:b` keeps `dm_a_b.jsonl` while `dm:a_b` takes a hash
-   * suffix, so the stable key is the one left on the shared file. The check
-   * reads memory and one small JSON file, takes no lock, and is memoized.
-   *
-   * The legacy name is many-to-one, so a legacy file may hold one key's history
-   * or several interleaved, and nothing on disk says which:
-   *
-   * - No other known key maps to the stem (case-folded, as APFS and NTFS
-   *   compare names): the files are this key's and are renamed.
-   * - Another key does: ambiguous, nothing merged or guessed. A key that moves
-   *   leaves the legacy file in place (the only record of the mixed history)
-   *   and starts fresh. A key that keeps its stem cannot, since the mixed file
-   *   is its own active name, so the family is parked as `.ambiguous-<ts>.jsonl`.
-   * - A source could not be read (`_sessions.json`, `_legacy_stems.json`): not
-   *   settled, retried later. "Cannot see another owner" never reads as "none".
-   *
-   * Never throws: it runs under `get()` and `append()` on every inbound message.
-   * Any failure means "don't migrate", logged once, and retried.
-   *
-   * A key is marked settled only once the migration finished. Marking it on a
-   * failed attempt (typically the lock held by a CLI against a live daemon)
-   * would let the triggering message `append()` under the new stem, and every
-   * reader resolves through the new stem, so the old history would vanish while
-   * intact on disk. Instead the retry is throttled
-   * (`TRANSCRIPT_MIGRATION_RETRY_MS`), and a retry that finds the destination
-   * taken turns the legacy file into a read-only sidecar.
+   * Never throws: it runs on every inbound message. A key is marked settled
+   * only once the migration finished: marked on a failed attempt, the next
+   * `append()` would go to the new stem and the old history would vanish from
+   * every reader while intact on disk. Retries are throttled
+   * (`TRANSCRIPT_MIGRATION_RETRY_MS`).
    */
   ensureTranscriptMigrated(key: string): boolean {
     if (this.host.readOnly) return true;
     if (this.transcriptMigrationChecked.has(key)) return true;
-    // Re-entrancy guard: `migrateLegacyTranscript` may call anything on the
-    // store without a stray `transcriptPath` recursing in here. Reported as
-    // settled because only the migration itself can see this state.
+    // Re-entrancy guard; reported settled since only the migration itself sees this state.
     if (this.transcriptMigrationInFlight.has(key)) return true;
     const retryAt = this.transcriptMigrationRetryAt.get(key);
     // Throttled and still unsettled: `migrateSessionKeyLocked` refuses to re-key
@@ -186,14 +140,9 @@ export class LegacyTranscriptMigration {
   }
 
   /**
-   * Is this key's own active filename known to hold more than one key's
-   * history, with the quarantine not yet done?
-   *
-   * Only a key that keeps its legacy stem can be: a key whose stem changed
-   * leaves the mixed file under a name it no longer reads. An `.ambiguous-`
-   * marker means the decision was taken and the active name is the key's own
-   * fresh transcript, so it ends the withholding even while
-   * `quarantineAmbiguousFamily` is still parking archives.
+   * Only a key that keeps its legacy stem can be served a mixed file. An
+   * `.ambiguous-` marker ends the withholding even while archives are still
+   * being parked: the active name is then the key's own fresh transcript.
    */
   withholdsTranscript(key: string): boolean {
     return !this.ensureTranscriptMigrated(key) && this.servesMixedTranscript(key);
@@ -213,14 +162,9 @@ export class LegacyTranscriptMigration {
   }
 
   /**
-   * The empty session a key is served while its own transcript is known-mixed.
-   *
-   * Cached and remembered as withheld, so an `append()` in this window keeps
-   * one session instead of restarting from an empty tail each message. The
-   * append still lands in the mixed file (`transcriptPath(key)` is that name):
-   * the one window in which a known-shared file can grow. Its records are
-   * parked with the family when the quarantine lands; dropping the message
-   * would be worse.
+   * Cached, so appends in this window keep one session. An append still lands
+   * in the mixed file, the one window a known-shared file can grow; its records
+   * are parked with the family, which beats dropping the message.
    */
   withheldSession(key: string): Session {
     const cached = this.host.sessions.get(key);
@@ -238,27 +182,17 @@ export class LegacyTranscriptMigration {
     return session;
   }
 
-  /**
-   * Stop serving the empty withheld session, so the next `get()` reloads the
-   * tail (and re-derives seq) from disk. Another process may have parked the
-   * family and written fresh history meanwhile; serving the cached empty
-   * session would hide it, and `getLastSeq` would hand out a seq already used.
-   */
+  /** Another process may have parked the family and written fresh history: the cached empty session would hide it and reuse a seq. */
   private releaseWithheldSession(key: string): void {
     if (!this.transcriptWithheld.has(key)) return;
     this.host.dropCachedSession(key);
   }
 
-  /**
-   * One migration attempt. True when settled (everything carried over, refused,
-   * or nothing there), false when it should be retried.
-   */
+  /** True when settled (carried over, refused, or nothing there). */
   private migrateLegacyTranscript(key: string): boolean {
     const legacy = legacyTranscriptFileStem(key);
     const stem = transcriptFileStem(key);
-    // Nothing named after the legacy stem: no ownership question. The same
-    // predicate decides "settled" at the bottom. `existsSync` goes first as
-    // the cheap test; a key with no files costs one directory listing.
+    // Nothing named after the legacy stem: no ownership question (`existsSync` first, as the cheap test).
     if (!existsSync(join(this.host.dir, `${legacy}.jsonl`))
       && this.host.transcriptFamilyMoves(legacy, stem).length === 0) return true;
 
@@ -315,25 +249,15 @@ export class LegacyTranscriptMigration {
       );
     }
 
-    // Settled only if nothing legacy-named is left. Every step is an idempotent
-    // rename, so anything left over (an EACCES on one archive, an unresolved
-    // name collision) is simply retried.
+    // Settled only if nothing legacy-named is left; every step is an idempotent rename, so leftovers are retried.
     const settled = this.host.transcriptFamilyMoves(legacy, stem).length === 0;
     if (settled) this.host.ledger.pruneFor(legacy);
     return settled;
   }
 
-  /**
-   * The legacy stem is shared. Record it, warn once, and either leave the file
-   * alone (a key that moves) or park it (a key that does not).
-   *
-   * Returns true when the refusal is final: ambiguity only grows, so the only
-   * reason to come back is a ledger write that did not land.
-   */
+  /** Leave the file (a key that moves) or park it (one that does not). True when final: ambiguity only grows. */
   private refuseSharedLegacyStem(key: string, legacy: string, stem: string, others: string[]): boolean {
-    // Persist the collision at once, wherever it was seen (the session cache
-    // included): the ledger is the only source that survives every key
-    // involved being forgotten.
+    // At once: the ledger is the only source that survives every key involved being forgotten.
     if (!this.host.ledger.remember([key, ...others])) return false;
     this.transcriptAmbiguousStems.add(legacy.toLowerCase());
 
@@ -350,24 +274,12 @@ export class LegacyTranscriptMigration {
   }
 
   /**
-   * Park a shared family that a stable-stem key sits on as `.ambiguous-<ts>.jsonl`.
-   *
-   * `dm:a:b` and `dm:a_b` both map to `dm_a_b.jsonl` and `dm:a:b` keeps that
-   * name, so leaving the file in place would have this key read and append to
-   * the mixed history. The family is renamed out of every read and write path
-   * and kept for a human (`cat ~/.tomo/data/sessions/dm_a_b.ambiguous-*.jsonl`;
-   * records carry `channel` and `senderName`).
-   *
-   * The parked name is also the record of the decision: the key's fresh file
-   * has the same name as the mixed one, and without a marker every restart
-   * would park the fresh history again.
-   *
-   * The marker says the decision was taken, not that the work finished, so the
-   * family is rescanned on every attempt, and settled means no file of it is
-   * left under a name a reader resolves. The decision time in the marker's name
-   * divides the two: a file whose newest record predates it is mixed and is
-   * parked, a file that has grown since is the key's own. A file with nothing
-   * readable counts as mixed (preserve rather than serve).
+   * Park a shared family a stable-stem key sits on as `.ambiguous-<ts>.jsonl`,
+   * kept for a human (records carry `channel` and `senderName`). The marker
+   * records the decision (the fresh file has the mixed one's name), not that
+   * the work finished, so the family is rescanned on every attempt: a file
+   * whose newest record predates the decision is mixed and parked, one grown
+   * since is the key's own, and an unreadable one counts as mixed.
    */
   private quarantineAmbiguousFamily(key: string, stem: string, others: string[]): boolean {
     const decidedAt = this.quarantineDecisionTime(stem);
@@ -383,10 +295,8 @@ export class LegacyTranscriptMigration {
             moved.push(basename(to));
             continue;
           }
-          // The active file goes first, and nothing else moves if it cannot: a
-          // marker beside an archive would date the decision, and the still-live
-          // active file, grown since, would then look post-decision and never
-          // be parked.
+          // The active file first, and nothing else if it cannot move: a marker
+          // beside an archive would make the grown active file look post-decision.
           if (active) return moved;
         }
         return moved;
@@ -427,15 +337,7 @@ export class LegacyTranscriptMigration {
     return true;
   }
 
-  /**
-   * When the decision to park `stem`'s family was first taken (the oldest
-   * `.ambiguous-<ts>` name in it), or null when it has not been.
-   *
-   * The oldest, so the line between mixed history and the key's own is the
-   * same on every attempt; the newest would move it forward and a retry would
-   * park the key's own history. Second resolution, which errs toward leaving a
-   * file alone.
-   */
+  /** The oldest `.ambiguous-<ts>`, so the line between mixed and own history never moves forward on a retry. Null: not decided. */
   private quarantineDecisionTime(stem: string): number | null {
     let oldest: number | null = null;
     for (const name of this.host.quarantinedNamesFor(stem)) {
@@ -445,11 +347,7 @@ export class LegacyTranscriptMigration {
     return oldest;
   }
 
-  /**
-   * Every file of `stem`'s family still under a readable name and holding only
-   * pre-decision records: what a quarantine attempt still owes. The active file
-   * comes first (see the caller).
-   */
+  /** Readable-named files holding only pre-decision records, active file first. */
   private mixedFamilyTargets(
     stem: string,
     decidedAt: number | null,
@@ -472,9 +370,7 @@ export class LegacyTranscriptMigration {
     return targets;
   }
 
-  /** Is every record in `file` older than the quarantine decision? Reads only
-   *  the newest record. A record that cannot be placed counts as older:
-   *  parked beats readable-and-mixed. */
+  /** Reads only the newest record. One that cannot be placed counts as older: parked beats readable-and-mixed. */
   private predatesQuarantine(file: string, decidedAt: number): boolean {
     for (const record of iterateJsonlBackwardsSync<SessionMessage>(file)) {
       const newest = usableTimestamp(record);
@@ -483,17 +379,9 @@ export class LegacyTranscriptMigration {
     return true;
   }
 
-  /**
-   * Move `legacy`'s active transcript and monthly archives onto `stem`, with
-   * the transcript lock held. Renames only, never a rewrite or merge: a free
-   * destination is a plain rename, a taken one makes the legacy file a
-   * read-only sidecar (see `carryOntoBase`). Each file is one atomic step, so
-   * every crash point leaves a state a re-run converges on.
-   */
+  /** Renames only, under the transcript lock; a taken destination makes a read-only sidecar. Each step is atomic, so a re-run converges. */
   private carryLegacyTranscriptFamily(key: string, legacy: string, stem: string): CarryOutcome {
-    // Re-checked inside the lock: another process may have recorded a second
-    // owner in the ledger or registry meanwhile, and what follows is
-    // irreversible.
+    // Re-checked inside the lock: another owner may have been recorded, and what follows is irreversible.
     const owners = this.probeLegacyStemOwnership(key, legacy);
     if (owners.kind === "shared") return { kind: "ambiguous", others: owners.others };
     if (owners.kind === "unknown") return { kind: "deferred" };
@@ -514,23 +402,11 @@ export class LegacyTranscriptMigration {
   }
 
   /**
-   * Every other known session key whose legacy stem is `legacy` (whose history
-   * could be mixed into the same file), or `unknown` when a source could not be
-   * read. Compared case-folded: on APFS and NTFS `imessage:A.b` and
-   * `imessage:a.b` name one file.
-   *
-   * Three sources, since none remembers enough alone:
-   * - the ledger (`_legacy_stems.json`), the only one that survives a key being
-   *   forgotten (see `LegacyStemLedgerFile`);
-   * - the registry, active and unlinked entries, `channelKey` and
-   *   `migratedFrom`: the only one that knows keys this process never routed;
-   * - the session cache, for a key touched before the registry had an entry.
-   *
-   * A source that exists and fails to parse yields `unknown`, which defers.
-   *
-   * Blind spot: a key whose registry entry expired before the ledger was first
-   * written left no trace, so its partner's file looks single-owner and is
-   * adopted. Nothing in the data can tell that apart.
+   * Every other known key with the stem `legacy` (case-folded: APFS and NTFS
+   * fold names), or `unknown` when a source does not parse. Three sources,
+   * since none remembers enough alone: the ledger (survives forgetting), the
+   * registry (keys this process never routed), the session cache. Blind spot:
+   * a key that expired before the ledger existed left no trace.
    */
   probeLegacyStemOwnership(key: string, legacy: string): OwnershipProbe {
     const answer = this.probeLegacyStemOwnershipUncached(key, legacy);
@@ -568,9 +444,7 @@ export class LegacyTranscriptMigration {
       for (const owner of recorded) consider(owner);
     }
 
-    // Not inside a registry critical section: `mutateRegistry` already read
-    // fresh, and re-reading would discard the mutation in progress
-    // (`migrateSessionKey` reaches here).
+    // Not inside a registry critical section: re-reading would discard the mutation in progress.
     if (!isFileLockHeldSync(this.host.registryLockPath)) this.host.loadRegistry();
     if (this.host.registryLoadError() !== null) return { kind: "unknown", source: this.host.registryPath };
     for (const entry of this.host.registry()) {
@@ -578,14 +452,11 @@ export class LegacyTranscriptMigration {
       consider(entry.migratedFrom);
     }
     for (const cached of this.host.sessions.keys()) consider(cached);
-    // A visible partner settles it whatever else is unreadable (ambiguity only
-    // grows), and `shared` parks the family where `unknown` would leave a
-    // stable-stem key reading the mixed file.
+    // A visible partner settles it whatever else is unreadable: `shared` parks
+    // the family, where `unknown` would leave a stable-stem key reading it.
     if (others.size > 0) return { kind: "shared", others: [...others].sort() };
 
-    // A healed ledger is not a clean one: the `.corrupt-` copies are the only
-    // record, in any other process, that some stem's owners were unreadable
-    // (see `CorruptLedgerHold`).
+    // A healed ledger is not a clean one: the `.corrupt-` copies are the only record that some stem's owners were unreadable.
     const heldBy = this.host.ledger.heldByCorrupt(target, ledger.stems);
     if (heldBy === this.host.dir) return { kind: "unknown", source: heldBy };
     if (heldBy !== null) {
@@ -602,20 +473,10 @@ export class LegacyTranscriptMigration {
   }
 
   /**
-   * What the legacy-transcript migration still owes, for an operator.
-   *
-   * `ambiguous`, `sidecars` and `orphans` are read off the directory, so they
-   * are accurate at once. `settled` and `deferred` describe what this process
-   * tried and could not finish, so they mean nothing until keys are touched;
-   * the daemon logs the disk half at start and the whole again a few minutes in
-   * (src/agent/maintenance.ts).
-   *
-   * `orphans` are sidecars with no canonical file beside them, left by a re-key
-   * interrupted between moving an archive and its sidecars. Readers still cover
-   * them (`familyMonths`), so this is a hint about an unfinished pass, not lost
-   * history.
-   *
-   * TODO: surface this as a `tomo status` field.
+   * For an operator. `ambiguous`, `sidecars` and `orphans` come off the
+   * directory; `settled` and `deferred` mean something only once keys were
+   * touched. `orphans` (sidecars with no canonical file, from an interrupted
+   * re-key) are still read, so they are a hint, not lost history.
    */
   migrationStatus(): {
     settled: boolean;

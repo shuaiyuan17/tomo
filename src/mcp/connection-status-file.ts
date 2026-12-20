@@ -1,14 +1,8 @@
 /**
- * The last MCP connection state the running daemon saw per server, for
- * `tomo doctor` (a separate process that cannot ask the SDK). Written by the
- * daemon when a server's state changes (`McpHealthMonitor`), merged across
- * live sessions (the worst state wins), and kept after the last session that
- * reported it closes, marked `live: false`: "last seen", not "now".
- *
- * Holds only server names, states and times: no config, error text or
- * tokens. One small JSON file under `<tomoHome>/data`, rewritten whole
- * (atomic rename). Readers ignore a record whose `pid` is not the running
- * daemon's, and treat anything unreadable as "no record".
+ * The last MCP connection state the daemon saw per server, for `tomo doctor`.
+ * Merged across sessions (worst wins), kept as `live: false` after the last
+ * session closes. Names, states and times only, never config, errors or
+ * tokens. A record from another pid, or anything unreadable, is "no record".
  */
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";

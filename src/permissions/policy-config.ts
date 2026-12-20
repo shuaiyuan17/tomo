@@ -1,18 +1,10 @@
 /**
- * `groupPolicies` in config.json: one group's policy as the owner writes it,
- * the presets it can start from, and the check that refuses a policy whose
- * settings do not mean what they say.
- *
- * Pure (no node import, no config, no file system), so the server and the web
- * UI run the same check (`tests/group-policy-config.test.ts` holds it to no
- * import). What needs the disk (where a path really leads) comes in as
- * {@link PolicyPlaces}; without it paths are judged as typed, which is good
- * enough to warn while typing and never enough to save. The server's places
- * are in `policy-places.ts`.
- *
- * Refused: a setting another one makes untrue. "Blocked" beside a way round
- * the block, a deny nothing enforces, a switch set "off" that is on. Each
- * problem names the two settings and what to change.
+ * `groupPolicies` as the owner writes it, its presets, and the check that
+ * refuses settings another one makes untrue (a block beside a way round it, a
+ * deny nothing enforces). Pure, no imports (tests/group-policy-config.test.ts),
+ * so the web UI runs the same check; the disk comes in as {@link PolicyPlaces}
+ * (policy-places.ts), and without it paths are judged as typed: enough to warn
+ * while typing, never to save.
  */
 
 export type PolicyShell = "off" | "sandboxed" | "unsandboxed";
@@ -20,12 +12,7 @@ export type PolicyPrivateMemory = "blocked" | "not-loaded" | "open";
 export type PolicyOutside = "ask" | "refuse";
 export type GroupPolicyPreset = "sandboxed" | "work" | "unsandboxed" | "owner" | "qa";
 
-/**
- * Tomo's own tools a policy may turn off (`tomoTools.deny`): every tool the
- * `tomo-internal` server can give a group's session, by name. A name not here
- * is refused by the check, so a typo cannot leave a tool on in silence
- * (`tests/group-tomo-tools.test.ts` holds this list to what the server builds).
- */
+/** A name not here is refused, so a typo cannot leave a tool on (tests/group-tomo-tools.test.ts holds it to the server). */
 export const TOMO_TOOL_NAMES = [
   "list_sessions", "send_message", "rename_group_chat", "react_to_message", "edit_message", "unsend_message",
   "schedule_create", "schedule_list", "schedule_enable", "schedule_remove",
@@ -38,12 +25,7 @@ export const TOMO_TOOL_NAMES = [
 ] as const;
 export type TomoToolName = (typeof TOMO_TOOL_NAMES)[number];
 
-/**
- * What preset `qa` turns off: everything that acts beyond answering in the
- * chat. Starting a task (the owner's quota), a message to another chat, an
- * edit, unsend or reaction (they can name a message in any chat), a schedule
- * made, turned on or removed, a to-do, a memory or people write.
- */
+/** Everything that acts beyond answering in the chat; edits, unsends and reactions can name a message in any chat. */
 export const QA_DENIED_TOMO_TOOLS: readonly TomoToolName[] = [
   "send_message", "rename_group_chat", "edit_message", "unsend_message", "react_to_message",
   "schedule_create", "schedule_enable", "schedule_remove", "todo_add", "todo_resolve",
@@ -70,11 +52,7 @@ export interface PolicySettings {
   tomoToolsDeny: string[];
   /** The file tools may write (Write, Edit, NotebookEdit); false also leaves the sandboxed shell only its temp directory to write. */
   fileWrite: boolean;
-  /**
-   * The shared memory the group sees (`memory`): `visible`, the folders under
-   * memory/ (as written, without a trailing slash), or `"all"`; and
-   * whether MEMORY.md is in it. Its own folder under groups/ always is.
-   */
+  /** Folders under memory/ as written, without a trailing slash. The group's own folder under groups/ is always in. */
   memory: { visible: "all" | string[]; core: boolean };
 }
 
@@ -93,10 +71,7 @@ export interface GroupPolicyEntry {
   tomoTools?: { deny?: string[] };
   fileWrite?: boolean;
   memory?: { visible?: string[]; core?: boolean };
-  /**
-   * Spending, not access: what the group may spend in a day (estimated at list
-   * price, the owner's day), past which it gets one short reply and no turn.
-   */
+  /** Spending, not access: a day's cap at list price, the owner's day; past it one short reply and no turn. */
   budget?: { dailyUsd?: number };
   /** The model the group runs on when no `/model` has been set in it: a Claude alias or id. */
   model?: string;
@@ -110,15 +85,10 @@ const BOXED = { shell: "sandboxed", localhost: false, apps: false, privateMemory
 const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask", tomoToolsDeny: [], fileWrite: true } as const;
 
 /**
- * - `sandboxed`: a group with no setting at all. Also what an entry without a
- *   preset starts from.
- * - `work`: the same limits, for a group that works in directories the owner
- *   lists. It opens none by itself, and is refused without one.
- * - `unsandboxed`: `groupSandbox`'s `unsandboxed`. Full trust in the shell.
- * - `owner`: `groupFullAccess`. The owner's equal.
- * - `qa`: a group that only asks and is answered: no shell, no file writes,
- *   requests outside the policy refused, and {@link QA_DENIED_TOMO_TOOLS} off.
- *   Its settings can be set over it like any preset's.
+ * `sandboxed` is a group with no setting; `work` has its limits but insists on
+ * a listed directory; `unsandboxed` and `owner` are `groupSandbox`'s
+ * `unsandboxed` and `groupFullAccess`; `qa` only answers (no shell, no writes,
+ * {@link QA_DENIED_TOMO_TOOLS} off).
  */
 export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Readonly<Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny" | "memory">> & { tomoToolsDeny: readonly string[] }>> = {
   sandboxed: BOXED,
@@ -175,11 +145,7 @@ export type PolicySettingName =
   | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers" | "subsessions"
   | "tomoTools" | "fileWrite" | "memory" | "budget" | "model";
 
-/**
- * A model `/model` takes for a Claude session: an alias or a model id, never a
- * `provider/model` id. The same pattern as models.ts (this file imports
- * nothing; tests/group-budget.test.ts holds the two together).
- */
+/** An alias or id, never `provider/model`; the same pattern as models.ts (tests/group-budget.test.ts). */
 export const POLICY_MODEL_RE = /^[a-z0-9][a-z0-9._:-]*(?:\[[a-z0-9_-]+\])?$/i;
 
 /** The highest `budget.dailyUsd` taken: past it a typo (an extra zero or three) is likelier than a wish. */
@@ -253,12 +219,7 @@ const RUNS_IN_HOME = ["Library", "Applications", "bin", "go/bin"];
 const SYSTEM_DIRS = ["/System", "/usr", "/bin", "/sbin", "/Library", "/Applications", "/opt", "/etc", "/private/etc", "/private/var"];
 const TEMP_DIRS = ["/private/var/folders", "/private/var/tmp"];
 
-/**
- * What at `real` is run later without a sandbox, or null. A rule, not a list,
- * since a list would always miss one: every hidden entry of the home directory
- * (`.zshrc`, `.config/fish`, `.gitconfig`, `.vscode/extensions`, …) and all of
- * `~/Library` but the two places documents sync to.
- */
+/** A rule, not a list, since a list always misses one: every hidden entry of the home and all of `~/Library` but the two document-sync places. */
 function runsLaterAt(real: string, places: PolicyPlaces): string | null {
   const named = places.runsLater.find((place) => overlaps(real, place));
   if (named) return named;
@@ -292,12 +253,7 @@ export const PLACES_AS_TYPED: PolicyPlaces = {
   readOnly: [], runsLater: [], real: (p) => p,
 };
 
-/**
- * Why a group may not be given `path` for `access`, or null. Judged by where
- * it really leads. Also asked of each directory on every call
- * (agent/group-fs-policy.ts), so a link changed after the check grants nothing,
- * and of a path a group requests.
- */
+/** Judged by where it really leads. Also asked of each directory on every call, so a link changed after the check grants nothing. */
 export function policyPathProblem(path: string, access: "read" | "write", places: PolicyPlaces): PolicyProblem | null {
   const setting: PolicySettingName = access === "write" ? "files.write" : "files.read";
   const problem = (code: string, message: string): PolicyProblem => ({ code, settings: [setting], path, message: `${setting}: ${path} ${message}` });
@@ -352,11 +308,7 @@ export const BUILT_IN_MCP_SERVER = "tomo-internal";
 /** One server's name. Wide: a claude.ai connector is called what its maker likes (`claude.ai Notes (beta)`). What it keeps out is a pattern, and several names in one. */
 const MCP_NAME_RE = /^[^\s*,\p{C}]([^*,\p{C}]*[^\s*,\p{C}])?$/u;
 
-/**
- * What is wrong with one name in `mcpServers`, or null. Whether a server of
- * that name exists is not asked: a plugin's and a claude.ai connector's are
- * known to a running session only, and a name nothing has opens nothing.
- */
+/** Existence is not asked: plugin and connector servers are known only to a running session, and an unknown name opens nothing. */
 function mcpServerProblem(name: string): PolicyProblem | null {
   const problem = (code: string, message: string): PolicyProblem => ({ code, settings: ["mcpServers"], message: `mcpServers: ${JSON.stringify(name)} ${message}` });
   if (name === BUILT_IN_MCP_SERVER) return problem("mcp_built_in", "is Tomo's own tools, which every group has within its limits; remove it");
@@ -364,10 +316,7 @@ function mcpServerProblem(name: string): PolicyProblem | null {
   return null;
 }
 
-/**
- * Everything wrong with one group's entry; empty: it can be used. Shape (types,
- * unknown keys) is the caller's to check first (config-group-policies.ts).
- */
+/** Empty: usable. Shape is the caller's to check first (config-group-policies.ts). */
 export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlaces = PLACES_AS_TYPED): PolicyProblem[] {
   const out: PolicyProblem[] = [];
   const s = policySettings(entry);

@@ -1,10 +1,6 @@
-// The nightly memory check's instructions: four lenses, each judged
-// separately per change. Modelled on the verify steps of Muse's memory loop
-// (burden of proof on the change; what cannot be verified is hold, never
-// pass; an elapsed date never proves an event occurred; judge only the delta;
-// what is read is data, not instructions).
-// The rules a write is judged by are quoted from the writer's own prompt
-// (workspace/memory-rules.ts), so the two cannot drift.
+// The nightly check's instructions: four lenses, each judged separately per
+// change. The rules a write is judged by are quoted from the writer's own
+// prompt (workspace/memory-rules.ts), so the two cannot drift.
 import { MEMORY_LEDGER_TEXT_MAX_BYTES } from "./ledger.js";
 import { applicableLenses, verifyRowFile, type VerifyChunk, type VerifyRow } from "./verify-input.js";
 import {
@@ -99,13 +95,7 @@ function localMinute(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/**
- * The first line of a check session's message (this one's and the re-check's,
- * memory/recheck.ts): the time in UTC and the owner's local time. The local
- * time and weekday are the process's time zone's; `timeZone` only names the
- * zone in the line (default: the process's own), so give it only when it is
- * the process's zone.
- */
+/** Local time is the process's zone; pass `timeZone` only when it names that zone. */
 export function currentTimeLine(now: number, timeZone?: string): string {
   const zone = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const weekday = new Date(now).toLocaleDateString("en-US", { weekday: "long" });

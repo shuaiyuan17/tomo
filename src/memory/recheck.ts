@@ -1,28 +1,12 @@
-// The rotating re-check of old content. The nightly check (memory/verify.ts)
-// judges only what changed; a line written once and never touched again ("the
-// visa interview is next Wednesday") stays as it was after its date. So after
-// the changes, in the same run and inside the same night's budget, a few
-// memory files are re-read whole and judged through one lens, `temporal`: is
-// anything stated as upcoming or current that has since passed, or that the
-// owner's conversation shows has changed?
+// The rotating re-check: lines written once and never touched ("the interview
+// is next Wednesday") go stale unjudged, so each night a few files are re-read
+// whole through the `temporal` lens, within the check's budget. Never judged
+// first, then longest since offered; unchanged files judged within
+// RECHECK_AFTER_DAYS, journal/, archive/, empty files and tonight's changed
+// files are skipped. Findings go into `memory_checks` (kind 'recheck') under
+// the same rules.
 //
-// It covers a file's first RECHECK_FILE_MAX_BYTES: only that is shown and
-// judged, and a judged file counts as re-checked at its version.
-//
-// The rotation: about RECHECK_FILES_PER_NIGHT files a night, never judged
-// first, then the longest since they were last offered. A file whose version
-// is the one last judged, judged within RECHECK_AFTER_DAYS, is skipped. Not
-// re-checked: journal/ and archive/ (dated by nature), empty files, and the
-// files tonight's changes touch (their changes are judged in full tonight).
-// Per-file state is in `memory_rechecks` (tomo.db).
-//
-// Its findings go into `memory_checks` like the changes' (kind 'recheck',
-// no write ids): the same list, the same `fixed` rule (a later write from
-// the owner's conversation that removed or rewrote the quoted lines), the
-// same retention (30 days from when the file was read).
-//
-// Private: the files' text goes to the check's own isolated session only
-// (the changes' session rules: memory/verify-session.ts); the log gets counts.
+// Private: the files' text goes to the check's own session only; the log gets counts.
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { TomoDb } from "../db/index.js";
@@ -81,10 +65,7 @@ function recheckablePath(path: string): boolean {
   return !isJournalMemoryPath(path) && !isArchiveMemoryPath(path);
 }
 
-/**
- * The files due for a re-check, in rotation order (never offered first, by
- * path; then oldest offered), from tonight's scan. Reads only.
- */
+/** Rotation order: never offered first (by path), then oldest offered. */
 export function dueRecheckFiles(db: TomoDb, scan: MemoryScan, now: number, exclude: ReadonlySet<string> = new Set()): RecheckCandidate[] {
   const state = new Map<string, { version: string | null; checkedAt: number | null; offeredAt: number }>();
   for (const r of db.all<{ path: string; version: string | null; checked_at: number | null; offered_at: number }>("SELECT path, version, checked_at, offered_at FROM memory_rechecks")) {
@@ -101,11 +82,7 @@ export function dueRecheckFiles(db: TomoDb, scan: MemoryScan, now: number, exclu
     .sort((a, b) => offered(a.path) - offered(b.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-/**
- * Tonight's files: in rotation order, up to `max` files and `budget` bytes.
- * A file that does not fit what is left is passed over tonight (it stays at
- * the head of the line for a night with room) and the next ones are tried.
- */
+/** A file that does not fit is passed over tonight, keeping its place, and the next tried. */
 export function pickRecheckFiles(due: readonly RecheckCandidate[], budget: number, max = RECHECK_FILES_PER_NIGHT): RecheckCandidate[] {
   const out: RecheckCandidate[] = [];
   let used = 0;
@@ -119,13 +96,7 @@ export function pickRecheckFiles(due: readonly RecheckCandidate[], budget: numbe
   return out;
 }
 
-/**
- * Read the picked files now, the way the memory tools read (no links, inside
- * memory/). A file gone, unreadable or blank since the scan is left out and
- * listed in `dropped` (it is marked offered, so it does not head the line
- * forever). The version is the one read now. Throws when the memory folder
- * itself cannot be resolved.
- */
+/** As the tools read. A file gone or blank since the scan is dropped but marked offered, so it does not head the line forever. */
 export function readRecheckItems(memoryDir: string, files: readonly RecheckCandidate[]): { items: RecheckItem[]; dropped: string[] } {
   const memoryRoot = realpathSync(memoryDir);
   const items: RecheckItem[] = [];
@@ -281,12 +252,7 @@ export class RecheckReport {
   }
 }
 
-/**
- * Record what one re-check session did, inside the caller's transaction:
- * the files it judged take the version they were shown at and `now`; the
- * ones it left are marked offered (to the back of the rotation), unless
- * `refund` (the session never got a fair run: they keep their place).
- */
+/** Judged files take their shown version; the rest go to the back, unless `refund` (no fair run). */
 export function recordRechecks(db: TomoDb, items: readonly RecheckItem[], covered: readonly RecheckItem[], now: number, refund = false): void {
   const judged = new Set(covered.map((i) => i.n));
   for (const i of items) {

@@ -2,30 +2,19 @@ import { WebError } from "../protocol.js";
 import { contentDisposition, json, type RequestContext } from "./route.js";
 
 /**
- * A Shelf page (an .html file from `<workspace>/shelf/`) shown in the page's
- * iframe. Sandboxed without allow-same-origin, so it runs in an opaque
- * origin: no cookie, no way past the API's checks, nothing of the app's to
- * read; with no network (`connect-src 'none'`, inline scripts, styles and
- * data: pictures only) and no pop-ups (a new window could carry data out in
- * its URL). The iframe carries the same sandbox attribute. Framed only by
- * the app's own origin, named exactly (`origin`: the checked request origin).
+ * Sandboxed without allow-same-origin (an opaque origin: no cookie, nothing of
+ * the app's), no network and no pop-ups (a window could carry data out in its
+ * URL). Framed only by the app's exact origin.
  */
 function shelfPageCsp(origin: string): string {
   return "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     + `img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors ${origin}`;
 }
 /**
- * A shelf PDF shown in the page's iframe by the browser's own viewer
- * (`/api/v1/shelf/pdf`), and a chat's PDF the same way
- * (`/api/v1/sessions/:id/pdf`). Sandboxed (an opaque origin, as every other shelf
- * file), which Chrome's and Firefox's viewers accept, except when the page
- * asks for `viewer=webkit`: Safari's viewer shows nothing in a sandboxed
- * document, so there the PDF is in the app's own origin. What keeps that
- * safe is that it is never a page: served only when the bytes start with
- * `%PDF-`, always as `application/pdf` with `nosniff`, so a browser either
- * hands it to its PDF viewer or downloads it; should anything still parse it
- * as HTML, `default-src 'none'` lets it run, load and submit nothing. Framed
- * only by the app's own origin (`origin`).
+ * Sandboxed, except for `viewer=webkit`: Safari's viewer shows nothing in a
+ * sandboxed document. Safe even then because it is never a page: `%PDF-`
+ * bytes only, `application/pdf` with `nosniff`, and `default-src 'none'` if
+ * anything still parses it as HTML. Framed only by the app's origin.
  */
 export function shelfPdfCsp(origin: string, sandboxed = true): string {
   return `${sandboxed ? "sandbox; " : ""}default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${origin}`;

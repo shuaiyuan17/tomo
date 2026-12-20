@@ -1,11 +1,8 @@
 /**
- * The values the harness knows are secrets, and removing them from text. A
- * literal match, for the accidental leak: `env`, a verbose curl, an error message.
- * It does not stop a command that encodes or transforms the value.
- *
- * Module-level and dependency-free because the logger reaches it through
- * `scrubSecretValues`. Values are never forgotten within a process: replacing a
- * credential does not take the old value out of a running child or a file.
+ * Known secret values and their removal from text: a literal match for the
+ * accidental leak, not for a command that transforms the value.
+ * Dependency-free (the logger uses it). Values are never forgotten in a
+ * process: a replaced credential may live on in a child or file.
  */
 const secrets = new Map<string, string>();
 /** The same, longest value first: replacing a short value inside a longer one
@@ -38,21 +35,12 @@ export function scrubKnownSecrets(text: string): string {
   return out;
 }
 
-/** How deep scrubDeep and withholdDeep walk. Past it they fail closed: a
- *  subtree they did not walk is replaced by TOO_DEEP_OUTPUT (scrubDeep) or the
- *  withheld notice, clean or not. No search of a serialised copy instead: JSON
- *  escapes quotes and backslashes, so a value holding them would not match.
- *  Real tool output is not nested this deep. */
+/** Past it, fail closed: the unwalked subtree is replaced. Not a search of serialised JSON, whose escaping breaks the match. */
 const MAX_WALK_DEPTH = 32;
 
 export const TOO_DEEP_OUTPUT = "[output withheld: nested too deeply for Tomo's credential redaction to check]";
 
-/**
- * `value` with every string leaf scrubbed and its shape untouched, or the same
- * reference when nothing changed. The CLI checks a PostToolUse rewrite against
- * the tool's output schema and uses the original output on a mismatch, so a
- * reshaped rewrite would fail open.
- */
+/** Shape untouched: the CLI keeps the original output when a rewrite mismatches the schema, so reshaping fails open. */
 export function scrubDeep<T>(value: T, depth = 0): T {
   if (secrets.size === 0) return value;
   if (typeof value === "string") return scrubKnownSecrets(value) as unknown as T;
@@ -81,13 +69,7 @@ export function scrubDeep<T>(value: T, depth = 0): T {
   return out as T;
 }
 
-/**
- * Whether the redactor knows every value the broker holds. After a restart it
- * learns them from the keychain (`CredentialBroker.primeRedaction`); until that
- * has succeeded it does not, and a value printed meanwhile would pass the
- * literal match. While not ready, `ensureRedactionReady` retries the load (with
- * backoff) and the PostToolUse hook withholds every tool output (`withholdDeep`).
- */
+/** Not ready until primeRedaction succeeds; meanwhile the load retries with backoff and every tool output is withheld. */
 interface Readiness { retry: (() => Promise<boolean>) | null; nextAt: number; backoffMs: number; inFlight?: Promise<boolean> }
 const MIN_BACKOFF_MS = 5_000;
 /** Not ready until the first load has succeeded: a restart's load runs in the
@@ -147,12 +129,7 @@ export async function waitForRedaction(): Promise<boolean> {
 
 export const WITHHELD_OUTPUT = "[output withheld: Tomo's credential redaction is not ready, so tool output is hidden until it is]";
 
-/**
- * `value` with every string leaf replaced, its shape kept (see scrubDeep).
- * Never throws: a field that cannot be read becomes the notice, and a node that
- * cannot be walked at all becomes the notice in its place. This is the
- * fail-closed path, so it must not fail itself.
- */
+/** The fail-closed path, so it never throws: an unreadable field or node becomes the notice. */
 export function withholdDeep<T>(value: T, depth = 0): T {
   if (typeof value === "string") return (value ? WITHHELD_OUTPUT : value) as unknown as T;
   // A value can be a number (a PIN, an account number); the type is kept for the schema.
@@ -199,14 +176,7 @@ function withholdField(parent: Record<string | number, unknown>, key: string | n
   return withholdDeep(item, depth + 1);
 }
 
-/**
- * The last resort when the output cannot be walked at all: a fixed replacement
- * that does not touch the original. The CLI checks a rewrite against the tool's
- * output schema and keeps the original on a mismatch; this shape is the one
- * Bash's schema accepts (stdout, stderr and interrupted are required), and an
- * in-process MCP tool accepts any shape. A built-in tool with another schema
- * would still fall back to its original output (pinned in the e2e tests).
- */
+/** Bash's output schema (in-process MCP tools take any); another built-in's schema keeps its original (pinned in e2e tests). */
 export function withheldFallbackOutput(): { stdout: string; stderr: string; interrupted: boolean } {
   return { stdout: WITHHELD_OUTPUT, stderr: "", interrupted: false };
 }

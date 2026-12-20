@@ -2,14 +2,10 @@ import { BlockList, isIP } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 
 /**
- * Which addresses a link preview may connect to: public unicast only. Every
- * range a request could use to reach this machine, the owner's network or a
- * cloud metadata service is refused, and so is every range that embeds an
- * IPv4 address a router may unwrap (NAT64, 6to4, Teredo). An address that
- * does not parse is refused.
+ * Public unicast only: every range reaching this machine, the owner's network
+ * or a metadata service is refused, and every range embedding an IPv4 address
+ * a router may unwrap (NAT64, 6to4, Teredo). Unparseable is refused.
  */
-// Two lists: Node matches an IPv4 address against IPv6 rules too (as ::ffff:a.b.c.d),
-// so one list holding ::ffff:0:0/96 would refuse every IPv4 address.
 const blocked4 = new BlockList();
 const blocked6 = new BlockList();
 for (const [net, prefix] of [
@@ -46,11 +42,7 @@ for (const [net, prefix] of [
   ["ff00::", 8], // multicast
 ] as const) blocked6.addSubnet(net, prefix, "ipv6");
 
-/**
- * The networks this machine is on, from its interfaces. A home network on
- * IPv6 has global addresses (the router's, every device's), which the
- * table above cannot know: they are refused here.
- */
+/** A home IPv6 network has global addresses the table above cannot know. */
 export function networksOf(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): BlockList {
   const list = new BlockList();
   for (const entries of Object.values(interfaces)) {

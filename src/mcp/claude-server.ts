@@ -2,13 +2,10 @@ import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@
 import type { RuntimeTool } from "../runtime/types.js";
 
 /**
- * Tomo's tools as an in-process MCP server of the Claude Agent SDK: the one
- * place under `src/mcp/` that calls into the SDK (the other two imports there
- * are types of external server configs).
- *
- * Each tool goes through the SDK's own `tool()`, so `alwaysLoad` and
- * `searchHint` become the `_meta` keys the SDK chooses, not ones spelled here.
- * Order is kept: it is the order the model is shown the tools in.
+ * The only place under `src/mcp/` that calls into the SDK (other imports
+ * are types). Each tool goes through the SDK's `tool()`, so `alwaysLoad` and
+ * `searchHint` get the SDK's own `_meta` keys. Order is the order the model
+ * sees.
  */
 export function toClaudeMcpServer(name: string, version: string, tools: readonly RuntimeTool[]): McpSdkServerConfigWithInstance {
   return createSdkMcpServer({

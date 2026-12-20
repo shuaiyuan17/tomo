@@ -1,12 +1,8 @@
 /**
- * `tomo task-bridge`: the stdio MCP server another vendor's agent CLI starts
- * for a task (the ACP backend passes it in `session/new`). It has no logic
- * of its own: tools/list and tools/call go to the daemon's socket for that
- * task (TOMO_TASK_SOCKET, with TOMO_TASK_TOKEN), where the task's tools run.
- *
- * Loaded straight from cli.ts, before the rest of the CLI: it imports node
- * built-ins and the wire types only, starts fast, and writes nothing to
- * stdout but MCP. It exits when stdin closes.
+ * `tomo task-bridge`: the stdio MCP server an ACP agent CLI starts for a task,
+ * forwarding tools/list and tools/call to the daemon's socket for it. Loaded
+ * straight from cli.ts: built-ins and wire types only, nothing on stdout but
+ * MCP. Exits when stdin closes.
  */
 import { connect, type Socket } from "node:net";
 import { createInterface } from "node:readline";
@@ -87,10 +83,7 @@ class DaemonLink {
   }
 }
 
-/**
- * Serve MCP on `input`/`output` until `input` ends, forwarding to the
- * daemon socket. Resolves when input has ended and every answer is written.
- */
+/** Resolves once input ended and every answer is written. */
 export async function runTaskBridge(io: { input: Readable; output: Writable; env: NodeJS.ProcessEnv; drainMs?: number }): Promise<void> {
   const socketPath = io.env[TASK_SOCKET_ENV];
   const token = io.env[TASK_TOKEN_ENV];
@@ -154,11 +147,7 @@ export async function runTaskBridge(io: { input: Readable; output: Writable; env
   await Promise.all(inflight);
 }
 
-/**
- * The `tomo task-bridge` process: serve on stdio. Once stdin closes and the
- * socket is gone nothing holds the event loop, so Node exits by itself,
- * after stdout has flushed (process.exit could cut a pending answer).
- */
+/** Node exits by itself once stdin and the socket are closed, after stdout flushed (process.exit could cut an answer). */
 export async function taskBridgeMain(): Promise<void> {
   await runTaskBridge({ input: process.stdin, output: process.stdout, env: process.env });
   process.exitCode = 0;

@@ -5,16 +5,7 @@ import { errorMessage } from "./error-text.js";
 import { childEnv } from "./child-env.js";
 
 export const DEFAULT_CONTINUITY_SCRIPT_TIMEOUT_MS = 30_000;
-/**
- * How long to keep reading after the script's own process has exited.
- *
- * `'close'` fires only once every holder of the child's stdio has let go, and
- * a background grandchild inherits those pipes: a `status.sh` ending in
- * `tail -f log &` would keep `'close'` pending, and the heartbeat awaiting it,
- * for the life of the daemon. So the result is taken from `'exit'` (the script
- * has finished and its status is known), with this grace period for output
- * still in flight.
- */
+/** Taken from `'exit'` plus this grace: a backgrounded grandchild holding the pipes would keep `'close'` pending forever. */
 const DRAIN_AFTER_EXIT_MS = 1_000;
 export const DEFAULT_CONTINUITY_SCRIPT_MAX_OUTPUT_CHARS = 8_000;
 
@@ -106,11 +97,7 @@ function runProcess(
           TOMO_CONTINUITY: "true",
         },
         stdio: ["ignore", "pipe", "pipe"],
-        // Its own process group, so the timeout can kill everything the script
-        // started: `child.kill()` alone reaches only the script, leaving a
-        // backgrounded process running and holding the pipes. Never unref'd
-        // until the run is done, so a detached child cannot outlive the wait
-        // silently.
+        // Its own process group, so the timeout kills everything the script started.
         detached: true,
       });
     } catch (err) {

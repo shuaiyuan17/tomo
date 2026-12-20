@@ -30,10 +30,7 @@ export async function mcpLogin({ req, res, rpc }: RequestContext, epoch: string)
   json(res, 200, await rpc({ method: "mcp-login", epoch, server: parsed.data.server }));
 }
 
-/**
- * Hand over the address a browser on another device ended on. It carries a
- * one-time code: it is never logged or echoed.
- */
+/** It carries a one-time code: never logged or echoed. */
 export async function completeMcpLogin({ req, res, rpc }: RequestContext, epoch: string): Promise<void> {
   const parsed = mcpLoginCompleteSchema.safeParse(await body(req));
   if (!parsed.success) throw new WebError(400, "invalid_mcp_login");

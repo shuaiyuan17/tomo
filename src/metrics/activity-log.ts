@@ -20,15 +20,7 @@ export interface ActivityLogOptions {
   maxRotatedFiles?: number;
 }
 
-/**
- * Activity feed for log shippers (Loki via Alloy/promtail): every WatchBus
- * event as one NDJSON line, size-rotated. This is the same stream the
- * `tomo watch` TUI renders, in a form Grafana can tail, label, and query.
- *
- * Writes are synchronous appends: bus event rates are a few lines per turn,
- * and a subscriber that buffered asynchronously could drop the tail on
- * daemon shutdown.
- */
+/** Every WatchBus event as one NDJSON line, size-rotated, for log shippers. Synchronous, so shutdown cannot drop the tail. */
 export class ActivityLog {
   private readonly bus: WatchBus;
   private readonly includeMessageText: boolean;
@@ -39,10 +31,7 @@ export class ActivityLog {
   /** After a write failure, stay quiet until something succeeds again:
    *  logging per event would flood the daemon log (and the bus). */
   private writeBroken = false;
-  /** Same for rotation failures, where it is also load-bearing: log.warn
-   *  publishes an issue event back onto the watch bus, which re-enters write()
-   *  while still over the size threshold. Without the guard a persistent
-   *  rotation failure recurses until the stack overflows. */
+  /** log.warn publishes back onto the bus and re-enters write(), so without it a persistent failure recurses. */
   private rotationBroken = false;
 
   constructor(private readonly options: ActivityLogOptions) {

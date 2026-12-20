@@ -2,12 +2,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, re
 import { dirname, join, resolve } from "node:path";
 import { restoreLegsStaged, type StagedRestoreIo } from "./backup-restore.js";
 
-/**
- * The directory a workspace restore replaces: what the path points at when it
- * is a symlink, so the copy is staged beside the real directory (same volume)
- * and the link stays. A link whose target is missing (a restore cut off between
- * its two renames) still resolves, for `sweepRestoreLeftovers` to mend.
- */
+/** A symlink's target, so staging is on the same volume and the link stays; a missing target still resolves, for the sweep. */
 export function workspaceRestoreDest(workspaceDir: string): string {
   try {
     return realpathSync(workspaceDir);
@@ -20,13 +15,7 @@ export function workspaceRestoreDest(workspaceDir: string): string {
   }
 }
 
-/**
- * Restore a backed-up workspace while preserving the live `.claude` directory.
- *
- * The whole new workspace, live `.claude` included, is built beside the live
- * one and swapped in by rename (`restoreLegsStaged`), so a failure leaves the
- * live workspace as it was. Symlinks are copied as links, never followed.
- */
+/** Built whole beside the live one, live `.claude` included, and swapped by rename. */
 export function restoreWorkspaceFromBackup(workspaceSrc: string, workspaceDir: string, io: StagedRestoreIo = {}): void {
   const dest = workspaceRestoreDest(workspaceDir);
   restoreLegsStaged([{

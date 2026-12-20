@@ -7,22 +7,13 @@ import { pipeline, type Readable } from "node:stream";
 import { isPublicAddress } from "./address.js";
 
 /**
- * The one way a link preview reaches the internet. A URL in a chat is someone
- * else's text, and the server fetching it runs on the owner's machine, inside
- * the owner's network: unchecked, a link could make it read a router's page, a
- * service on localhost or a cloud metadata endpoint, and hand the answer to
- * the page. So:
- *
- * - http and https only, on their default ports, with no credentials in the URL;
- * - the host is resolved here and every address it has must be public
- *   (address.ts), and the connection goes to the address that was checked
- *   (the socket's `lookup` returns it), so a name that answers differently a
- *   moment later (DNS rebinding) changes nothing;
- * - redirects are followed by hand, each hop checked the same way, at most
- *   MAX_REDIRECTS of them;
- * - one deadline for the whole fetch, every hop included, and a byte limit on
- *   what is read (after decompression); `enough` stops the read early (an
- *   HTML page's head is all a preview needs);
+ * The one way a link preview reaches the internet: a chat URL is someone
+ * else's text, fetched from inside the owner's network. So:
+ * - http(s) on default ports, no credentials in the URL;
+ * - every resolved address must be public (address.ts), and the socket
+ *   connects to the checked one, so DNS rebinding changes nothing;
+ * - redirects by hand, each hop checked, at most MAX_REDIRECTS;
+ * - one deadline for everything, a byte limit after decompression;
  * - no cookies, no proxy, no connection reuse.
  */
 
@@ -64,11 +55,8 @@ const MAX_REDIRECTS = 4;
 const FETCH_TIMEOUT_MS = 6_000;
 
 /**
- * DNS answers, through c-ares with a short timeout of its own: `dns.lookup` (getaddrinfo) holds
- * one of libuv's four pool threads for as long as the system resolver waits, past any deadline
- * here, and a name whose server never answers would stall the process's file reads with it.
- * /etc/hosts is not read, which a fetch of public addresses only does not need. A name that does
- * not exist resolves to nothing (refused as "address").
+ * Through c-ares: `dns.lookup` holds a libuv pool thread past any deadline, and
+ * a dead name server would stall file reads with it. /etc/hosts is not read.
  */
 async function defaultResolve(host: string): Promise<Array<{ address: string; family: number }>> {
   const resolver = new Resolver({ timeout: 2_500, tries: 1 });

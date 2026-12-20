@@ -7,14 +7,7 @@ import { McpLoginError } from "../mcp/oauth.js";
 import { McpOAuthError } from "../mcp/oauth-errors.js";
 import { ownerLocale, ownerT, type Locale, type OwnerT, type OwnerText } from "./index.js";
 
-/**
- * An error as the owner reads it inside a reply ("Could not rewind: …").
- * Our own failures carry a kind and are translated; their English text is
- * the error's `.message`, unchanged. Anything else (an OS, SDK or HTTP
- * error, or a value of theirs inside ours) is that system's own words, shown
- * as written: `shortErrorMessage`. An MCP OAuth provider's never get here:
- * src/mcp/oauth-errors.ts.
- */
+/** Our own failures carry a kind and are translated; anyone else's words are shown as written. OAuth providers' never get here. */
 export function errorDetail(err: unknown, locale: Locale = ownerLocale()): string {
   const t = ownerT("errors", locale);
   if (err instanceof FileLockTimeoutError) {

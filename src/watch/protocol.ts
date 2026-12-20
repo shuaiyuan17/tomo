@@ -1,14 +1,7 @@
 /**
- * Wire protocol between the daemon's watch server and `tomo watch` clients.
- *
- * Frames travel as NDJSON over a Unix domain socket (~/.tomo/watch.sock).
- * On connect the server sends one `snapshot` frame, then relays `event`
- * frames as they happen. Clients may send `send` frames to route a chat
- * message into the owner's dm session.
- *
- * Versioning: bump WATCH_PROTOCOL_VERSION on breaking changes. Every
- * snapshot carries it as `protocolVersion`, but no client checks it yet: a
- * `tomo watch` from another version renders whatever fields it recognises.
+ * NDJSON over `~/.tomo/watch.sock`: one `snapshot` frame, then `event` frames;
+ * clients may send `send` frames into the owner's session. Bump
+ * WATCH_PROTOCOL_VERSION on breaking changes (no client checks it yet).
  */
 
 // Type-only, so it is erased at compile time and cannot create a runtime
@@ -24,11 +17,7 @@ export type TurnSource = "user" | "cron" | "continuity";
 /** How a task ended, as reported by the SDK's `task_notification`. */
 export type TaskEndStatus = "completed" | "failed" | "stopped";
 
-/**
- * One live SDK task (subagent, background shell, monitor, workflow) of a
- * session, as tracked by `src/agent/task-tracker.ts`. Text fields are clipped
- * there; the subagent's prompt is never carried.
- */
+/** Text clipped by the tracker; the subagent's prompt is never carried. */
 export interface WatchTask {
   taskId: string;
   runId?: string;
@@ -103,11 +92,7 @@ export type WatchEvent =
   /** Something the SDK reported besides content: a retry, a rate-limit change,
    *  a refusal, tool progress, a typed error, the model, a suggestion, a stop. */
   | { type: "sdk"; ts: number; sessionKey?: string; signal: SdkSignal }
-  /** The model wrote a line shaped like an inbound harness marker into its own
-   *  reply. The block still ships, marked, not truncated (see
-   *  src/agent/inbound-markers.ts). `shape` is the closed union rather than
-   *  `string` so the compiler keeps the Prometheus label set bounded (the
-   *  exporter labels its counter with it). */
+  /** A line shaped like an inbound marker in the model's reply; shipped marked. `shape` is a closed union to bound the metric's labels. */
   | { type: "fabricated-marker"; ts: number; sessionKey?: string; shape: FabricatedMarkerShape; marker: string }
   /** One scored `recall_conversation` search ran. `matched` is how many
    *  messages passed the score filter (zero is what the exporter counts as
@@ -165,19 +150,9 @@ export type ServerFrame =
 
 export type ClientFrame =
   | { kind: "send"; text: string }
-  /**
-   * From `tomo lcm`, before it rewrites a session file: approve the rewrite
-   * and mark a compact pending on the session behind this SDK session id, in
-   * one step; refused while it has background work
-   * (agent/compact-reservations.ts). The approval is not tied to this connection: only a
-   * `compact-finish` (or the reservation's own timeout) resolves it.
-   */
+  /** Approve a rewrite and mark it pending in one step; resolved only by `compact-finish` or timeout, not the connection. */
   | { kind: "compact-reserve"; sdkSessionId: string }
-  /**
-   * The rewrite is over (whatever its outcome); carries the approval from
-   * `compact-reserve`. Explicit, because a dropped connection does not mean
-   * the rewrite stopped. Answered with a `send-result`.
-   */
+  /** Explicit: a dropped connection does not mean the rewrite stopped. */
   | { kind: "compact-finish"; sdkSessionId: string; reservation: CompactReservation };
 
 /** Truncation limits keep single frames small; feeds render a line or two. */

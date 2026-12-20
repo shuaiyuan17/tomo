@@ -1,11 +1,6 @@
 import { CHAT_COMMAND_NAMES, parseTasksCommand, TASKS_COMMAND } from "./chat-commands.js";
 
-/**
- * The pure parts of handling one `imsg` watch row: reading its loosely typed
- * fields, recognizing a slash command, and joining markers with the text.
- * Everything with a side effect or an ordering constraint (cursor, dedupe,
- * dispatch, generation checks) stays in `ImsgChannel.processWatchRow`.
- */
+/** The pure parts of one watch row; anything with a side effect or ordering stays in `ImsgChannel.processWatchRow`. */
 
 /** Slash commands recognized by all channels. */
 const KNOWN_COMMANDS = new Set(CHAT_COMMAND_NAMES);
@@ -29,10 +24,7 @@ export interface ImsgWatchRowFields {
   /** Flagged by imsg, or a group GUID (contains ";+;", e.g. "any;+;<hex>"). */
   isGroup: boolean;
   chatTitle: string | undefined;
-  /**
-   * Set only on genuine long-press → Reply rows; "" otherwise. `reply_to_guid`
-   * is deliberately not read: chat.db sets it on virtually every message.
-   */
+  /** Long-press Reply rows only; `reply_to_guid` is set on nearly every message, so not read. */
   threadOriginatorGuid: string;
 }
 
@@ -55,23 +47,12 @@ export function readWatchRowFields(data: Record<string, unknown>): ImsgWatchRowF
   };
 }
 
-/**
- * Did a row arrive over iMessage, chat.db's `message.service`? iMessageLite is
- * iMessage relayed by satellite. Only iMessage vouches for its sender: an SMS
- * or RCS sender number is whatever the sending network claims, so anyone can
- * send one "from" the owner's number. Anything else, unknown values included,
- * is not iMessage.
- */
+/** Only iMessage vouches for its sender: an SMS or RCS number is whatever the network claims. Unknown is not iMessage. */
 export function isImessageService(service: string): boolean {
   return service === "iMessage" || service === "iMessageLite";
 }
 
-/**
- * The known slash command a message text is, if any. `/task` / `/tasks` also
- * match in any case, with surrounding whitespace (the phone may capitalize or
- * pad it); every other command must start the text, lower-case. An unknown
- * `/word` is not a command: the caller treats it as an ordinary message.
- */
+/** `/task(s)` in any case and padding; every other command starts the text, lower-case. Unknown `/word` is a message. */
 export function parseWatchRowCommand(text: string): { command: string; args: string } | undefined {
   const tasksCommand = parseTasksCommand(text);
   if (!tasksCommand && !text.startsWith("/")) return undefined;

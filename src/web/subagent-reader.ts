@@ -10,17 +10,10 @@ import { fetchedPage, mayBeAssistant, metaModels, parseEntry, reportUnreadable, 
   todoList, taskNotice, BACKGROUND_TASK_TOOL, SUBAGENT_MESSAGE_TOOL, type Block, type Entry, type Problem, type ResultPart, type TaskNotice, type WebLink } from "./sdk-transcript.js";
 
 /**
- * Bounded, read-only pages over one subagent's transcript
- * (subagentTranscriptFile). What the SDK's records look like is known only
- * to sdk-transcript.ts (which also says why this is not the SDK's own
- * reader); this module turns its normalised entries into clipped, scrubbed
- * view items.
- *
- * Pages are byte windows over complete JSONL lines, so they are cheap to
- * page backwards ("load earlier") and to tail (`after` = the previous
- * page's `end`) while the subagent is still writing. Every text is clipped
- * and secret-scrubbed. The subagent's own prompt (its first user message) is
- * in no page: readSubagentBrief serves it.
+ * Bounded, read-only pages over one subagent's transcript, as clipped and
+ * secret-scrubbed view items (the format itself is sdk-transcript.ts's). Pages
+ * are byte windows over complete lines, cheap to page back and to tail while
+ * the subagent writes. Its prompt is in no page: readSubagentBrief serves it.
  */
 
 export const PAGE_BYTES = 256 * 1024;
@@ -79,10 +72,8 @@ function itemsFromEntry(entry: Entry, offset: number, redact?: ToolRedaction): S
     return [{ kind: "message", id: `${offset}:queued`, text, truncated, ...(entry.ts ? { ts: entry.ts } : {}) }];
   }
   if (entry.kind !== "message") return [];
-  // A background task reporting back (the CLI's own user-role entry) is shown
-  // as a step of the turn, like a tool call: a titled row that opens to the
-  // report. It is carried as a synthetic call/result pair so every rule a
-  // call already obeys (pairing, grouping, redaction, bounds) applies to it.
+  // A background task's report is a synthetic call/result pair, so every rule
+  // a call obeys (pairing, grouping, redaction, bounds) applies to it.
   if (entry.role === "user") {
     const notice = taskNotice(userText(entry.content));
     if (notice) return noticeItems(notice, offset, entry.ts, redact);
@@ -108,12 +99,7 @@ export interface ToolRedaction {
   output: (text: string) => string;
   /** Asked with the raw input: does this call reach memory/private? Its tool item is then marked `privateOutput`. */
   reachesPrivate?: (name: string, input: Record<string, unknown>) => boolean;
-  /**
-   * Read Tomo's own tool calls into `activity` (activity.ts). Only where the
-   * reader also pairs each result with its call to read its outcome
-   * (session-tools.ts's pairOutputs): a row with an activity but no outcome
-   * would say "Removed …" for a job that was not there.
-   */
+  /** Only where results are paired with calls (pairOutputs): an activity with no outcome would claim what did not happen. */
   activities?: boolean;
 }
 
@@ -124,11 +110,8 @@ function noticeItems(notice: TaskNotice, offset: number, ts: number | undefined,
   const report = clip(notice.text || (notice.status ? `(${notice.status}; no report text)` : "(no report text)"), IO_LIMIT);
   const failed = notice.status === "failed" || notice.status === "killed";
   return [
-    // A report is model-written prose with no input to judge by, so the
-    // main chat's private-memory rule looks at the report itself: one that
-    // names memory/private is withheld whole, like the output of a call that
-    // reached it. Best effort, as for Bash: a report can quote private
-    // content without naming where it came from.
+    // A report has no input to judge, so one naming memory/private is withheld
+    // whole. Best effort: a report can quote without naming the source.
     { kind: "tool", id: `${offset}:notice`, toolUseId, name, summary: title, input: "", inputTruncated: false, ...(ts ? { ts } : {}),
       ...(redact?.reachesPrivate?.(name, { report: `${notice.name}\n${notice.text}` }) ? { privateOutput: true } : {}) },
     { kind: "result", id: `${offset}:notice-result`, toolUseId, output: redact ? redact.output(report.text) : report.text, truncated: report.truncated, isError: failed, ...(ts ? { ts } : {}) },
@@ -211,12 +194,7 @@ function todoEntry(todo: { content: string; status: TodoEntry["status"]; activeF
   return { content: text(todo.content), status: todo.status, ...(activeForm ? { activeForm } : {}) };
 }
 
-/**
- * Links as they may be sent: a URL that the UI's redaction would change (a
- * token in its query string, a credential shape) is left out rather than
- * shown altered or whole; titles are clipped and scrubbed. Undefined when
- * none is left.
- */
+/** A URL the redaction would change is left out, never shown altered or whole. Undefined when none is left. */
 function sources(links: ReadonlyArray<WebLink | undefined>, redact?: ToolRedaction): WebSource[] | undefined {
   const kept = links.flatMap((link): WebSource[] => {
     if (!link) return [];
@@ -240,11 +218,7 @@ async function readRange(fd: FileHandle, start: number, end: number): Promise<Bu
   return buffer.subarray(0, read);
 }
 
-/**
- * Complete lines inside [start, end): grows the window (up to MAX_LINE_BYTES)
- * until it holds at least one whole line, so one huge entry cannot stall
- * paging. The end is always cut back to the last newline.
- */
+/** Grows the window (up to MAX_LINE_BYTES) to hold a whole line, so one huge entry cannot stall paging. */
 export async function readWindow(fd: FileHandle, size: number, start: number, end: number, direction: "back" | "forward"):
   Promise<{ start: number; end: number; lines: { offset: number; bytes: number; text: string }[] }> {
   let lo = start, hi = end;
@@ -279,10 +253,7 @@ export async function readWindow(fd: FileHandle, size: number, start: number, en
   }
 }
 
-/**
- * One page. No cursor: the tail. `before`: the window ending at that byte
- * (load earlier). `after`: new complete lines from that byte (live tail).
- */
+/** No cursor: the tail. `before`: load earlier. `after`: new lines (live tail). */
 export async function readSubagentPage(sdkSessionsDir: string, sdkSessionId: string, taskId: string,
   cursor: { before?: number; after?: number } = {}): Promise<SubagentPage> {
   const path = subagentTranscriptPath(sdkSessionsDir, sdkSessionId, taskId);
@@ -330,11 +301,7 @@ export async function readSubagentPage(sdkSessionsDir: string, sdkSessionId: str
   } finally { await fd.close(); }
 }
 
-/**
- * How much of a transcript's head is read to find its model. A subagent whose
- * first assistant entry starts beyond this (an enormous prompt) shows no
- * badge: an accepted limit, so a lookup never reads a large file.
- */
+/** A subagent whose first assistant entry starts beyond this shows no badge: a lookup never reads a large file. */
 const MODEL_HEAD_BYTES = 256 * 1024;
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
@@ -353,13 +320,7 @@ async function openUnder(sdkSessionsDir: string, path: string): Promise<FileHand
   return fd;
 }
 
-/**
- * The model a subagent runs on. First from its meta.json, written when the
- * subagent is spawned and so there before any transcript entry (metaModels).
- * Then, as a fallback,
- * `message.model` of the first assistant entry in its transcript (the SDK's
- * task events carry no model). Undefined when neither has one yet.
- */
+/** From meta.json (written at spawn), else the first assistant entry's model; task events carry none. */
 export async function readSubagentModel(sdkSessionsDir: string, sdkSessionId: string, taskId: string): Promise<string | undefined> {
   return await readMetaModel(sdkSessionsDir, sdkSessionId, taskId)
     ?? await readTranscriptModel(sdkSessionsDir, sdkSessionId, taskId);
@@ -399,12 +360,7 @@ async function readTranscriptModel(sdkSessionsDir: string, sdkSessionId: string,
   finally { await fd?.close(); }
 }
 
-/**
- * The brief: the text of the transcript's first entry, when it is a user
- * entry (the prompt the subagent was spawned with). Later user entries
- * (messages sent while it ran, including after a resume) are never the
- * brief. Clipped to BRIEF_LIMIT characters and secret-scrubbed.
- */
+/** The first entry when it is a user entry; later ones (messages while it ran) never are. Clipped and scrubbed. */
 export async function readSubagentBrief(sdkSessionsDir: string, sdkSessionId: string, taskId: string): Promise<SubagentBrief | undefined> {
   let fd: FileHandle | undefined;
   try {

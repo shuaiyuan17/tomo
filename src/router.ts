@@ -21,31 +21,15 @@ export interface SessionResolution {
   identityName?: string;
 }
 
-/**
- * Admission and session routing for a single owner.
- *
- * - Every owner DM, on every channel (and the web UI), routes to one session,
- *   `dm:<owner.name lowercased>` (the key a legacy single identity used, so an
- *   upgraded install keeps its session).
- * - Admission fails closed: a DM is admitted only from an owner handle; a
- *   group only when it is in the channel's (group) allowlist.
- * - Replies go to the channel the owner last wrote from.
- */
+/** Admission and session routing for the single owner (root AGENTS.md, "Session keys and the owner"). Replies go where the owner last wrote. */
 export class OwnerRouter {
   private allowlists: Record<string, Set<string>>;
-  /** Notified when a summon lapses from group inactivity, so the dm: session's
-   *  "summoned" context can be cleared. Fires at most once per lapsed summon
-   *  (the store drops the entry on first detection). `notifyGroup` is true only
-   *  when the lapse is detected while routing a real group message, the one
-   *  path that also posts the group-facing "handed back" notice (see
-   *  resolveSummon). */
-  onSummonExpired?: (channelName: string, chatId: string, identityName: string, notifyGroup: boolean) => void;
   /**
-   * May the group (its raw key) still be summoned? Asked on each of its
-   * messages: a summon its policy no longer allows (one that limits the shared
-   * memory it sees, set after the summon) ends, and the message goes to the
-   * group's own session.
+   * At most once per lapsed summon. `notifyGroup` only when found while routing
+   * a real group message, the one path that posts the group's notice.
    */
+  onSummonExpired?: (channelName: string, chatId: string, identityName: string, notifyGroup: boolean) => void;
+  /** Asked per group message: a summon its policy no longer allows ends there. */
   summonAllowed: (groupKey: string) => boolean = () => true;
 
   constructor(
@@ -82,14 +66,9 @@ export class OwnerRouter {
   }
 
   /**
-   * Admission for an inbound (channel, chatId). Fails closed:
-   *
-   * - **DM** (not a group key): only from one of the owner's handles on this
-   *   channel. DM entries in a channel allowlist are ignored: there are no
-   *   guest DMs.
-   * - **Group**: only when listed in the channel's allowlist (the group
-   *   secret adds it). No allowlist = no active groups.
-   * - **web**: only the authenticated owner pseudo-chat, with an owner.
+   * Fails closed. DM: only from an owner handle (allowlist DM entries are
+   * ignored). Group: only when allowlisted. web: only the authenticated owner
+   * pseudo-chat.
    */
   isAllowed(channelName: string, chatId: string): boolean {
     if (channelName === "web") return chatId === "owner" && this.ownerConfig !== undefined;
@@ -105,10 +84,8 @@ export class OwnerRouter {
       }
       return false;
     }
-    // The owner writes over iMessage only: an SMS or RCS sender number can be
-    // spoofed. A GUID naming either service is refused here; on current macOS
-    // every GUID reads "any;", so the imsg channel also drops each DM row whose
-    // own service is not iMessage (ImsgChannel.rowOrigin).
+    // SMS and RCS senders can be spoofed. Most GUIDs read "any;", so the imsg
+    // channel also checks each row's service (ImsgChannel.rowOrigin).
     if (channelName === "imessage" && NON_IMESSAGE_DM_GUID_RE.test(chatId)) return false;
     return isOwnerHandle(this.ownerConfig, channelName, chatId);
   }
@@ -156,13 +133,7 @@ export class OwnerRouter {
     return this.resolveSummon(channelName, chatId, false);
   }
 
-  /**
-   * Is any group summoned into this dm: session right now? Runs the lazy
-   * expiry check on each of its summons (as a guard read: the dm: session is
-   * told of a lapse, the group gets no notice, and no clock is extended).
-   * Asked when a turn is dispatched on the session, to pick its prompt
-   * variant; false for any key that is not a dm: session.
-   */
+  /** A guard read of each summon's expiry (no group notice, no clock extended); false for non-dm keys. */
   hasActiveSummonInto(sessionKey: string): boolean {
     const identity = dmIdentityFromSessionKey(sessionKey);
     if (identity === undefined) return false;
@@ -177,13 +148,11 @@ export class OwnerRouter {
     return active;
   }
 
-  /** Active summon for a group, handling lazy inactivity expiry.
-   *  `touch` resets the expiry clock and marks this as real group traffic:
-   *  true only when routing an actual group message. On lapse
-   *  `onSummonExpired` always fires, so the dm: session's "summoned" context
-   *  is cleared, but the group-facing handback notice goes out only on the
-   *  routing path (`notifyGroup` = `touch`): a guard read from `/summon`,
-   *  `/status` or `/dismiss` must not post to the group. */
+  /**
+   * `touch` (real group traffic) resets the clock. A lapse always fires
+   * `onSummonExpired`, but the group notice goes only on the routing path: a
+   * guard read from a command must not post to the group.
+   */
   private resolveSummon(channelName: string, chatId: string, touch: boolean): string | undefined {
     const rawKey = `${channelName}:${chatId}`;
     const { entry, expired } = this.summons.get(rawKey);
@@ -207,10 +176,8 @@ export class OwnerRouter {
         identityName: owner.name,
       };
     }
-    // Group chats get their own sessions, unless summoned: then the turn runs
-    // on the owner's dm: session and the reply target is the owner's private
-    // DM. Direct turn output is a side-note to the owner (or NO_REPLY); the
-    // group is reached only by an explicit send_message call.
+    // Summoned: the turn runs on the owner's session and replies to their DM;
+    // the group is reached only by an explicit send_message.
     if (isGroup) {
       let summoned = this.resolveSummon(channelName, chatId, true);
       if (summoned && !this.summonAllowed(`${channelName}:${chatId}`)) {
@@ -229,10 +196,7 @@ export class OwnerRouter {
           // capture a fresh empty dm: session.
           return { sessionKey: this.maybeMigrate(owner), replyTarget, identityName: summoned };
         }
-        // Stale summon: it names someone who is no longer the owner, or the
-        // owner has no private DM target. Running it on the dm session would
-        // route output the prompt promises is private into the group, so drop
-        // the summon and route to the group's own session.
+        // Its output is promised private: with no private target, drop the summon.
         this.summons.delete(`${channelName}:${chatId}`);
         log.warn({ channel: channelName, chatId, identity: summoned }, "Dropped stale summon: no owner private reply target for it");
       }
@@ -269,12 +233,7 @@ export class OwnerRouter {
     return this.sessions.getReplyTarget(sessionKey);
   }
 
-  /**
-   * Read-only fallback reply target for the owner's dm: session when it has
-   * no persisted one yet (a cron fires before the owner ever wrote): the
-   * owner's first Telegram id, else first iMessage handle. Undefined for any
-   * name that is not the owner. Does not touch the session registry.
-   */
+  /** For a cron before the owner ever wrote: first Telegram id, else first iMessage handle. Owner only; registry untouched. */
   deriveReplyTargetFromConfig(identityName: string): ReplyTarget | undefined {
     const owner = this.ownerConfig;
     if (!owner || owner.name.toLowerCase() !== identityName.toLowerCase()) return undefined;
@@ -286,12 +245,8 @@ export class OwnerRouter {
   }
 
   /**
-   * Reply target for a `dm:<identity>` session: the persisted last-active
-   * target, else the owner's configured handle (deriveReplyTargetFromConfig).
-   * Undefined for any non-dm key: it never parses a raw key, so it can never
-   * yield a group. No owner-handle filtering: callers that must only reach a
-   * current owner handle (permission prompts, owner notices) check that
-   * themselves.
+   * Never parses a raw key, so never a group. Not filtered by owner handle:
+   * callers that must reach a current one check themselves.
    */
   dmReplyTarget(sessionKey: string): ReplyTarget | undefined {
     const identityName = dmIdentityFromSessionKey(sessionKey);
@@ -299,24 +254,13 @@ export class OwnerRouter {
     return this.getReplyTarget(sessionKey) ?? this.deriveReplyTargetFromConfig(identityName);
   }
 
-  /**
-   * Reply target for any session key. A dm: key resolves as dmReplyTarget; a
-   * raw `<channel>:<chatId>` key uses its persisted target, else the key
-   * itself, including group chats. Only for callers that explicitly address
-   * that session (send_message to a named key, a turn routed to its own
-   * session); private-only paths must use dmReplyTarget.
-   */
+  /** Includes groups: only for callers that address that session explicitly; private paths use dmReplyTarget. */
   sessionReplyTarget(sessionKey: string): ReplyTarget | undefined {
     if (isDmSessionKey(sessionKey)) return this.dmReplyTarget(sessionKey);
     return this.getReplyTarget(sessionKey) ?? replyTargetFromRawSessionKey(sessionKey);
   }
 
-  /**
-   * Run the one-time legacy adoption now and make sure the owner's session
-   * entry exists, so every channel added later binds to that one session.
-   * Called once at daemon start. Writes nothing, not even a timestamp, when
-   * the owner already has a linked session.
-   */
+  /** At daemon start, so every later channel binds to one session. Writes nothing when already linked. */
   prepareOwnerSession(): string | undefined {
     const owner = this.ownerConfig;
     if (!owner) return undefined;
@@ -333,23 +277,11 @@ export class OwnerRouter {
   }
 
   /**
-   * One-time adoption of a legacy channel-scoped session into the owner's
-   * `dm:` key. Returns the key the message should be routed to: the owner key,
-   * or the legacy key when an adoption was due but could not be persisted.
-   *
-   * Adoption happens only while the owner key has never had a registry entry
-   * (linked, unlinked or forgotten): once it has, nothing is re-keyed into it,
-   * so it cannot fork or roll back to stale history. Checking "no SDK session
-   * right now" instead would re-run the adoption after every `/new`, timeout
-   * reset or restart. With more than one candidate nothing is guessed. A
-   * metadata-only stub under the owner key (pre-created at init or first
-   * start) is folded into the adopted entry by the store.
-   *
-   * Best-effort: this runs on the inbound path, and `migrateSessionKey`
-   * refuses with `SessionRegistryReadError` while the registry cannot be read.
-   * Routing to the legacy key keeps the conversation reachable; falling
-   * through to the owner key would cold-start a `dm:` session and block the
-   * adoption forever.
+   * Adopts a legacy channel session into `dm:` only while the owner key has
+   * never had an entry, so it cannot fork or roll back (and `/new` never
+   * re-runs it); with several candidates nothing is guessed. Best effort: if
+   * the registry cannot be read, routes to the legacy key, which keeps the
+   * conversation reachable without blocking adoption forever.
    */
   private maybeMigrate(owner: OwnerConfig): string {
     const sessionKey = ownerSessionKey(owner);

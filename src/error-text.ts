@@ -1,36 +1,15 @@
 import { truncate } from "./truncate.js";
 
 /**
- * One-line, human-readable text for any thrown or reported value.
- *
- * `${err}` / `String(err)` on a non-Error object yields "[object Object]",
- * and `err.message` alone drops what usually explains a failure: a system
- * error's `code`, a child process's `stderr`, `signal` and exit code, a
- * JSON-RPC error's structured `data`. This keeps the message and appends the
- * fields that are present, e.g.
- *
- *   `spawn imsg ENOENT (code=ENOENT, syscall=spawn imsg)`
- *   `Mutation lane blocked: {"lane":"send","reason":"busy"}`
- *
- * Never throws: it runs inside failure handlers, where an exception from a
- * hostile getter would replace the failure being reported (or leave a
- * promise unsettled).
+ * One-line text for any thrown value: the message plus `code`, stderr, signal,
+ * RPC `data` and the like when present (never "[object Object]"). Never
+ * throws: it runs inside failure handlers.
  */
 
-/**
- * Detail is for logs, not chats: `describeError` appends stderr, RPC payloads
- * and the like, which must never land in a chat, least of all a group's.
- * Anything a person reads (`[error] …`, an owner DM, a tool result the model
- * may quote) uses `shortErrorMessage` instead.
- */
+/** That detail is for logs: anything a person or the model reads uses `shortErrorMessage`. */
 const SHORT_MAX = 500;
 
-/**
- * The bare, human-facing message: an Error's own `message` (or the
- * `publicMessage` a channel error offers in place of one that carries
- * protocol detail), a string as is, a structured value's `message` field.
- * Never "[object Object]", never stderr or RPC data. Never throws.
- */
+/** `message` (or a channel error's `publicMessage`); never stderr or RPC data. Never throws. */
 export function shortErrorMessage(value: unknown): string {
   try {
     // A thrown string is passed through whole, like an Error's message:
@@ -131,11 +110,7 @@ function clipStart(text: string, max: number): string {
   return text.length > max ? `…${text.slice(text.length - max + 1)}` : text;
 }
 
-/**
- * The bare message of a thrown value: `err.message` for an Error, `String()`
- * for anything else. For logs and plain-text reasons that want only the
- * message; `describeError` adds the structured fields.
- */
+/** `describeError` adds the structured fields. */
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

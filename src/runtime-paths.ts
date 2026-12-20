@@ -16,9 +16,7 @@ export interface RuntimePaths {
   dbPath: string;
   logsDir: string;
   sdkSessionsDir: string;
-  /** Env overrides (`TOMO_WORKSPACE`, `SESSIONS_DIR`) that were set but blank,
-   *  and so ignored. config/validate.ts folds these into `ignoredEnvOverrideNames` so
-   *  the startup notice names them alongside its own. */
+  /** `TOMO_WORKSPACE` / `SESSIONS_DIR` set but blank, so ignored; config/validate.ts names them in the startup notice. */
   ignoredEnvOverrides: readonly string[];
 }
 
@@ -31,25 +29,13 @@ export interface RuntimePathOptions {
   logsDir?: string;
 }
 
-/**
- * Claude stores project sessions under ~/.claude/projects using an encoded
- * workspace path. Keep that derivation in one place so every Tomo
- * feature reads and rewrites the same SDK JSONL files.
- */
+/** The SDK's encoded-workspace session dir under ~/.claude/projects, in one place so every feature reads the same JSONL files. */
 export function sdkSessionsDirForWorkspace(workspaceDir: string, homeDir = homedir()): string {
   const encodedWorkspace = resolve(workspaceDir).replace(/[/.]/g, "-");
   return join(homeDir, ".claude", "projects", encodedWorkspace);
 }
 
-/**
- * An env override that is set but blank is not an override.
- *
- * Same rule as `envVar()` in config/validate.ts, duplicated because that
- * module imports this one. It matters most here: `resolve("")` is the current working
- * directory, so `TOMO_WORKSPACE=` (or `TOMO_WORKSPACE=$TYPO`) would silently
- * make the daemon's launch directory the workspace, and with it
- * `sdkSessionsDir`.
- */
+/** Blank is not an override: `resolve("")` is the cwd. */
 function envOverride(env: NodeJS.ProcessEnv, name: string, ignored: string[]): string | undefined {
   const value = env[name];
   if (value === undefined) return undefined;

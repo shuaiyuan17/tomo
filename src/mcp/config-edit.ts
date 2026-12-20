@@ -1,14 +1,8 @@
 /**
- * Edits of `mcpServers` in config.json from the web page: add entries, turn
- * one on or off, remove one. The daemon runs them (the web process never
- * writes config.json): under the shared config lock, re-reading the file
- * inside it, a copy to config.json.bak first, an atomic write after.
- *
- * Nothing here loads a server: a change takes effect after a restart (the
- * page says so, see `mcpEntryFingerprints`). Each edit names the entry digest
- * the page last saw, so an entry changed on disk meanwhile is refused rather
- * than overwritten. An entry that would not load (`inspectExternalMcpServers`)
- * is refused with that problem line.
+ * Edits of `mcpServers` from the web page, run by the daemon under the config
+ * lock (re-read inside, `.bak` first, atomic write). Effective after a
+ * restart. Each edit names the entry digest the page saw, so an entry changed
+ * meanwhile is refused; an entry that would not load is refused too.
  */
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -32,10 +26,7 @@ export type McpConfigEditResult =
   | { ok: true; names: string[] }
   | { ok: false; error: "config_unreadable" | "config_too_large" | "mcp_exists" | "mcp_changed" | "mcp_not_found" | "mcp_invalid"; name?: string; problem?: string };
 
-/**
- * Apply `edit` to the config file at `configPath`. Never throws for a refusal;
- * a write that fails (disk) throws, and nothing was changed then.
- */
+/** A refusal is a result; a failed write throws with nothing changed. */
 export function editMcpServers(configPath: string, backupPath: string, edit: McpConfigEdit): McpConfigEditResult {
   mkdirSync(dirname(configPath), { recursive: true });
   return withConfigLockSync(configPath, () => {
@@ -96,11 +87,7 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
   });
 }
 
-/**
- * A name the page can add and edit: the loader's pattern, but not
- * "__proto__" (no name to keep in a plain object) nor "." / ".." (a browser
- * rewrites them out of the URL that names the entry).
- */
+/** Not "__proto__" (plain-object key) nor "." / ".." (browsers rewrite them out of URLs). */
 function editableName(name: string): boolean {
   return SERVER_NAME_RE.test(name) && name !== "__proto__" && name !== "." && name !== "..";
 }

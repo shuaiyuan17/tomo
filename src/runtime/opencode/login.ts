@@ -1,28 +1,16 @@
 /**
- * Signing in to ChatGPT for the OpenCode runtime (`tomo login openai`).
+ * `tomo login openai`: OpenCode's own `openai` integration runs the OAuth flow
+ * and keeps the tokens in its `sessions.db`; this starts a host on that same
+ * state dir and waits. A credential is global to the database, so the
+ * daemon's host finds it.
  *
- * The sign-in is OpenCode's own: its `openai` integration runs the OAuth
- * flow, keeps the tokens in `sessions.db` of the state dir and refreshes
- * them. This file starts a host on that same state dir (the daemon's own
- * `loadOpencode` and `hostCreateOptions`, so the database cannot be another
- * one), asks the integration to connect, and waits. A credential is global to
- * the database, not to a directory, so the host the daemon later starts for
- * the workspace finds it.
+ * No token leaves this file: the host is narrowed to calls that return no
+ * credential value, `--status` returns a label, and every host text printed
+ * besides the sign-in link and device code goes through `withoutSecrets`.
  *
- * No token leaves this file. The host is narrowed to the calls below, none
- * of which returns a credential's value (`credential.list` does, and is not
- * among them). `--status` reads the database itself
- * ({@link readStoredOpenaiSignIns}) and returns a label, never the value.
- * What is printed is the sign-in link and the device code, which are meant
- * for the owner's eyes; every other line that carries text from the host (an
- * error, a failure message) goes through `withoutSecrets`. OpenCode's own log
- * lines are dropped.
- *
- * One holder. The refresh token rotates: two hosts on one sign-in would each
- * refresh it and the slower one would be signed out. So the command
- * (cli/login-openai.ts) opens a host here only with Tomo stopped, holding
- * Tomo's maintenance lock and OpenCode's own (`acquireOpencodeLock`,
- * install.ts). `--status` opens no host, so it runs beside a running Tomo.
+ * One holder: the refresh token rotates, and two hosts on one sign-in would
+ * sign the slower out. So a host is opened only with Tomo stopped, holding
+ * Tomo's maintenance lock and `acquireOpencodeLock`. `--status` opens none.
  */
 import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -146,12 +134,9 @@ const INTEGRATION_POLL_MS = 100;
 const POLL_MS = 1_000;
 
 /**
- * The integration, once it offers the sign-in methods in `need`. The host
- * builds it up in steps after a directory is first named: not there, then
- * with OpenCode's base methods, then with each ChatGPT plugin's own. An
- * answer taken too early would say "not offered", or "not signed in" for a
- * sign-in whose plugin is not loaded yet; so this waits, and `ready` says
- * whether the methods came.
+ * Waits until the integration offers the methods in `need`: the host builds
+ * it up in steps, and an early answer would say "not offered" or "not signed
+ * in". `ready` says whether they came.
  */
 async function openaiIntegration(host: LoginHost, directory: string, need: readonly string[], io: Pick<LoginIo, "sleep" | "now">): Promise<{ methods: LoginMethod[]; connections: LoginConnection[]; ready: boolean }> {
   const deadline = io.now() + INTEGRATION_WAIT_MS;
@@ -214,22 +199,12 @@ export class SignInStoreError extends Error {
 }
 
 /**
- * The ChatGPT sign-ins stored in `<stateDir>/sessions.db`, read straight from
- * the database, read-only: for `tomo login openai --status`, which runs while
- * Tomo (and its host, on the same database) runs, so it takes no lock and
- * starts no host. Nothing is created: no folder, no database where there is
- * none. The one exception is SQLite's own: it may create the `-shm` beside a
- * WAL database it reads (it needs it to read one).
- *
- * A row of OpenCode's `credential` table is one when its integration is
- * `openai`, it is the active one (OpenCode keeps replaced credentials,
- * inactive), and its value is an OAuth one. The value holds the tokens: it
- * is parsed here, in memory, only to read its `type`, and no field of it
- * leaves this function, not even in an error (a JSON parser's message quotes
- * the text it failed on, so it is not passed on). No database or no table is
- * "none"; a table without the columns read here, a value that is not what
- * OpenCode writes, or a file that is not a database throws
- * {@link SignInStoreError}.
+ * Read-only and lock-free, for `--status` beside a running Tomo; creates
+ * nothing (SQLite may add the `-shm` of a WAL database). A sign-in is an
+ * active `openai` credential with an OAuth value; the value is parsed only for
+ * its `type`, and nothing of it leaves this function, not even a parser's
+ * error, which would quote it. No database or table is "none"; any other
+ * surprise throws {@link SignInStoreError}.
  */
 export function readStoredOpenaiSignIns(stateDir: string, sqlite: SqliteModule = loadNodeSqlite()): StoredOpenaiSignIn[] {
   const path = join(stateDir, "sessions.db");
@@ -289,11 +264,7 @@ export type OpenaiLoginResult =
   | { outcome: "expired" }
   | { outcome: "cancelled" };
 
-/**
- * Run one sign-in: start the flow, print the link (and the code, for the
- * device flow), and wait until the host says how it ended. The attempt is
- * cancelled when the owner gives up, and when it outlives its own deadline.
- */
+/** Cancelled when the owner gives up or the attempt outlives its deadline. */
 export async function runOpenaiLogin(host: LoginHost, directory: string, options: { device: boolean }, io: LoginIo): Promise<OpenaiLoginResult> {
   const methodID = options.device ? CHATGPT_DEVICE_METHOD : CHATGPT_BROWSER_METHOD;
   const { methods, ready } = await openaiIntegration(host, directory, [methodID], io);
@@ -369,11 +340,9 @@ function deviceCode(instructions: unknown): string {
 /** Where OpenAI's sign-in pages are. The pinned package's two ChatGPT flows both start there. */
 const SIGN_IN_HOST = "auth.openai.com";
 /**
- * The query fields of the links the pinned package builds (an OAuth
- * authorization request with PKCE; the device link has none). None of them is
- * a credential. A field outside this list is not shown: a new one arrives
- * with a new pin, and the contract test, which runs the real flow through
- * this, fails until it is looked at.
+ * The query fields of the pinned package's links; none is a credential. A
+ * link with any other field is not shown, and the contract test fails until a
+ * new one is looked at.
  */
 const SIGN_IN_FIELDS = new Set([
   "client_id", "agent_name_hint", "ext_agent_host_id", "response_type", "redirect_uri", "scope", "resource",
@@ -395,12 +364,10 @@ function isLoopback(raw: string | null): boolean {
 }
 
 /**
- * The link to show, or null. The link is the one host text that cannot be put
- * through {@link withoutSecrets} (it would not open), so it is printed only
- * when it is this flow's sign-in link: https, OpenAI's sign-in host, the
- * flow's own page, no user or password in front, no fragment, only the fields
- * above; for the browser flow an answer that comes back to this machine, and
- * for the device flow no fields at all.
+ * The link cannot go through {@link withoutSecrets} (it would not open), so
+ * it is shown only when it is exactly this flow's sign-in link: https,
+ * OpenAI's host, the flow's page, no credentials or fragment, only the fields
+ * above (none for the device flow).
  */
 export function signInLink(raw: unknown, flow: "browser" | "device"): string | null {
   if (typeof raw !== "string" || raw.length > 4000 || /\s/.test(raw)) return null;
@@ -420,17 +387,9 @@ export function signInLink(raw: unknown, flow: "browser" | "device"): string | n
 }
 
 /**
- * `text` with anything shaped like a credential cut out: a JWT, an `sk-` key,
- * a bearer value, the whole value of a field named like a secret (quoted, or
- * up to the next separator or line end), a prefixed id or token (`rt_…`), and
- * any unbroken run of 32 or more token characters. Meant for the host's own words
- * (an error, a failure message, a label); the sign-in link goes through
- * {@link signInLink} instead, or it could not be opened.
- *
- * It is the second line, not the first: the first is that this module never
- * asks the host for a credential's value (`LoginHost` has no call that
- * returns one). A short secret with no name and no shape, in a sentence the
- * host wrote, is beyond what a pattern can know.
+ * Cuts out anything shaped like a credential (JWT, `sk-`, bearer, a secret-named
+ * field's value, prefixed tokens, runs of 32+ token characters) from host text.
+ * The second line of defence: the first is never asking the host for a value.
  */
 export function withoutSecrets(text: string): string {
   return text

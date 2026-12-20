@@ -1,24 +1,13 @@
 import { truncate } from "./truncate.js";
 
-/**
- * Turn a channel's startup failure into one sentence a person can act on.
- *
- * `tomo start`, `tomo status` and the daemon log show these instead of a stack
- * trace. Only the cases a new install actually hits get their own wording; the
- * rest fall back to the error's first line. Nothing here throws.
- */
+/** For `tomo start`, `status` and the log instead of a stack trace. Never throws. */
 
 export interface StartupProblem {
   /** What is wrong, in one sentence. */
   reason: string;
   /** What to do about it, when we know. */
   fix?: string;
-  /**
-   * A setup mistake only the person can fix (a missing program, permission or
-   * token): retrying cannot help, so the other channels run without this one.
-   * Anything else fails the whole start, as a fresh process may do better,
-   * unless the channel retries by itself (`ChannelStartRetrying`).
-   */
+  /** Only the person can fix it: the other channels run without this one. Anything else fails the start. */
   setup?: boolean;
 }
 
@@ -38,15 +27,9 @@ export const RELAUNCH_EXIT_CODE = 75;
 export const SETUP_FAILURES_BEFORE_GIVING_UP = 3;
 
 /**
- * How a start that failed on `problem` ends. Under a LaunchAgent whose plist
- * restarts only failed exits, the same setup problem (a bad token, a missing
- * permission or program, a broken config) seen `SETUP_FAILURES_BEFORE_GIVING_UP`
- * starts in a row exits 0: retrying every 30 seconds cannot fix what only the
- * person can, and launchd then leaves it until `tomo restart`. Before that,
- * and for anything else, it exits 1 so launchd tries again (a passing
- * failure, a network blip, a crash). Outside launchd a failure is always 1,
- * as it is under an older plist that restarts on any exit (where exit 0 would
- * change nothing but what status says).
+ * Under a LaunchAgent that restarts only failed exits, the same setup problem
+ * `SETUP_FAILURES_BEFORE_GIVING_UP` starts in a row exits 0 (retrying cannot
+ * help); otherwise, and outside launchd, 1.
  */
 export function startupFailureExit(
   problem: StartupProblem,
@@ -73,11 +56,7 @@ export function terminalAppName(env: NodeJS.ProcessEnv = process.env): string | 
   return env.TERM_PROGRAM ? TERMINAL_APPS[env.TERM_PROGRAM] : undefined;
 }
 
-/**
- * Who needs Full Disk Access for `imsg` to read chat.db: the program that
- * started Tomo. Under the LaunchAgent that is the node binary itself; from a
- * terminal it is the terminal app.
- */
+/** The program that started Tomo: node under the LaunchAgent, else the terminal app. */
 export function fullDiskAccessHolder(env: NodeJS.ProcessEnv = process.env, execPath = process.execPath): string {
   if (env.XPC_SERVICE_NAME === LAUNCH_AGENT_LABEL) {
     return `the node program at ${execPath} (in the file picker, press ⌘⇧G and paste that path)`;

@@ -5,26 +5,15 @@ import { block, boolLike, validated } from "./validate.js";
 import { isRetiredGatewayModel, retireGateway } from "./retired.js";
 import { expandTilde } from "./paths.js";
 
-/**
- * `act`: false (shadow) records the findings and nothing else; true closes
- * the loop: the daily memory pass lists them, `memory_check_resolve` closes
- * them, an urgent one is noted at once, and the weekly upkeep gets a health
- * line instead of its `said` list (src/memory/close.ts).
- */
+/** `act` false (shadow) only records findings; true closes the loop (src/memory/close.ts). */
 interface MemoryVerifyConfig { enabled: boolean; model: string; act: boolean }
 
 const DEFAULT_MEMORY_VERIFY: MemoryVerifyConfig = { enabled: true, model: "sonnet", act: false };
 
 /**
- * `storeGuard`: what happens to a direct file write to `memory/**\/*.md`
- * (src/agent/memory-store-guard.ts): `enforce` (default) refuses it, pointing
- * to the memory tools; `warn` allows it and logs the session, tool and path;
- * `off` does nothing. `contentFileRoots`: folders, besides the workspace's
- * `tmp/`, that memory_write's `content_file` may read from (absolute or `~/`,
- * src/memory/content-file.ts). `verify`: the nightly memory check
- * (src/memory/verify.ts): `enabled` (default true), `model` (default
- * "sonnet"), `act` (default false: shadow; true puts its findings in front of
- * the owner's DM, src/memory/close.ts).
+ * `storeGuard`: a direct file write to `memory/**\/*.md` is refused
+ * (`enforce`), logged (`warn`) or ignored (`off`). `contentFileRoots`: extra
+ * folders `content_file` may read. `verify`: the nightly check.
  */
 export interface MemoryConfig { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[]; verify: MemoryVerifyConfig }
 

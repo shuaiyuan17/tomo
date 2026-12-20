@@ -13,23 +13,12 @@ import { canonicalModelId, DEFAULT_MODEL, resolveModelName } from "../models.js"
 import type { WebSetting, WebSettingKey, WebSettings, WebSettingSaveResult, WebSettingValue } from "../web/protocol.js";
 
 /**
- * The Study's Settings: the everyday `config.json` keys the owner may change
- * from the browser, one at a time. Never a credential, the owner, a channel's
- * allowlist, a path or a sandbox boundary: those stay with `tomo config` and
- * the file, and group permissions and MCP servers have pages of their own.
- *
- * Each key says how it takes effect. `live`: the running daemon reads it on
- * every use, so the live config object is updated with the file. `restart`:
- * read once at start (or baked into a running SDK process), so the page says
- * a restart applies it and offers one; until then the daemon keeps what it
- * started with, and the page shows both.
- *
- * A save names the value the page showed (`from`): a key that changed on
- * disk since (another tab, `tomo config`, an edit by hand) is refused, not
- * merged. The write holds the shared config lock from read to write, keeps
- * every other key as it is on disk, backs the file up first, and is atomic.
- * A key an environment variable sets cannot be changed here: the variable
- * would win.
+ * Everyday `config.json` keys the owner may change from the browser; never a
+ * credential, the owner, an allowlist, a path or a sandbox boundary. `live`
+ * keys update the running config; `restart` keys wait for a restart (the page
+ * shows both values). A save names the value shown and is refused if it
+ * changed on disk; written under the config lock, other keys untouched,
+ * backed up, atomic. A key an environment variable sets cannot be changed.
  */
 
 interface SettingDef {

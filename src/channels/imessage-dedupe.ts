@@ -22,13 +22,9 @@ interface DedupeOptions {
 }
 
 /**
- * Persistent inbound GUID cache for replayed chat.db message rows, a second
- * layer behind the imsg channel's rowid cursor. It is persisted because the
- * source can re-emit an old row after either side restarts.
- *
- * Unreadable is not empty: a file that exists and cannot be read or parsed is
- * never written over (it holds the GUIDs a replay must not deliver twice). The
- * store then works from memory until the next start.
+ * Behind the rowid cursor: the source can re-emit an old row after a restart.
+ * An unreadable file is never written over; the store works from memory until
+ * the next start.
  */
 export class MessageGuidDedupeStore {
   private entries = new Map<string, number>();
@@ -57,12 +53,7 @@ export class MessageGuidDedupeStore {
     return false;
   }
 
-  /**
-   * Membership check with no side effect beyond TTL pruning. An at-least-once
-   * consumer checks before dispatch and calls `record()` only after a
-   * successful hand-off: recording first and then crashing mid-dispatch would
-   * drop the message on replay.
-   */
+  /** No side effect but pruning: `record()` only after a successful hand-off, or a crash mid-dispatch drops the message. */
   has(guid: string, now = Date.now()): boolean {
     this.prune(now);
     return this.entries.has(guid);

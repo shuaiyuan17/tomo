@@ -3,15 +3,9 @@ import type { ClientFrame, ServerFrame } from "./protocol.js";
 import type { CompactReservation } from "../lcm/background-gate.js";
 
 /**
- * The daemon's answer to `tomo lcm` asking to rewrite a session:
- * - `approved`: the compact is marked pending on the session; call `finish()`
- *   once the rewrite is over, whatever its outcome. Exiting without it leaves
- *   the session marked until the daemon's safety timeout.
- * - `refused`: the session has background work (see the reservation).
- * - `no-daemon`: nothing is listening and no daemon process is alive, so
- *   there is no live session to reload.
- * - `unconfirmed`: a daemon may be running but did not give an answer
- *   (timeout, an older daemon, a connection error). Callers fail closed.
+ * `approved`: call `finish()` once the rewrite is over, or the session stays
+ * marked until the daemon's timeout. `no-daemon`: nothing to reload.
+ * `unconfirmed`: a daemon may be running but did not answer; fail closed.
  */
 export type CompactReserveResult =
   | { status: "approved"; finish(): Promise<boolean> }
@@ -27,11 +21,7 @@ export interface ReserveOptions {
   daemonAlive: () => boolean;
 }
 
-/**
- * Ask the daemon over the watch socket (the CLI-to-daemon channel `tomo
- * watch` uses) to approve a rewrite of `sdkSessionId`. The server always
- * opens with a snapshot frame, which this client ignores.
- */
+/** Over the watch socket; the opening snapshot frame is ignored. */
 export function reserveCompact(socketPath: string, sdkSessionId: string, opts: ReserveOptions): Promise<CompactReserveResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return new Promise((resolve) => {

@@ -32,11 +32,7 @@ function heldText(heldUntil: number, now = Date.now()): string {
 
 const ok = (text: string) => textResult(text);
 const fail = (name: string, text: string) => textResult(`${name} failed: ${text}`, true);
-/**
- * Put a call a group's turn may not make by itself to the owner; `run` makes
- * it with their leave. Resolves to what the tool returns now, or undefined
- * when no single group can be asked (the refusal stands).
- */
+/** Undefined result: no single group can be asked, the refusal stands. */
 export type AskOwner = (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
 const textOf = (r: ToolText): string => r.content.map((c) => c.text).join("\n");
 type SpawnArgs = { title: string; brief: string; quote?: string[]; model?: string; effort?: (typeof EFFORT_LEVELS)[number]; backend?: "local" | "managed" | "acp";
@@ -63,10 +59,7 @@ export function formatTaskLine(r: SubsessionRecord, now = Date.now(), background
   return `${r.id} [${statusLabel(r, background)}] ${r.title}${onStep}${unread ? ` · ${unreadMark(unread)}` : ""} (active ${ago(r.lastActivityAt, now)})`;
 }
 
-/**
- * The whole record, as the task or its owning session reads it. `unread`:
- * only for the owning session (the task reads its messages in a turn, whole).
- */
+/** `unread`: for the owning session only. */
 export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false, withBrief = false, unread?: UnreadMessages): string {
   const reason = r.waitingReason ? (background ? ` — when that is done: ${r.waitingReason}` : ` — ${r.waitingReason}`) : "";
   const lines = [
@@ -130,11 +123,7 @@ function modelDescription(providerModels: readonly string[]): string {
   return `${claude} Or, only when the owner asks for it: ${providerModels.join(", ")} (runs on the OpenCode runtime, on this machine).`;
 }
 
-/**
- * A sub-session's own tools. Bound to its key: a task reads and changes only
- * its own record, and speaks only to its owning scope (resolved from the
- * record's parentKey by the service, never chosen by the model).
- */
+/** Bound to its key; its owning scope comes from the record, never the model. */
 export function buildTaskSelfTools(deps: TaskSelfDeps): RuntimeTool[] {
   const service: SelfService = (name) => {
     const s = deps.service();
@@ -317,13 +306,7 @@ function taskSelfStatusTool(deps: TaskSelfDeps, service: SelfService): RuntimeTo
   );
 }
 
-/**
- * The owning session's tools. `scope()` is the scope the turn in flight
- * speaks for, or undefined when it may not use them (a summoned group's turn,
- * a mixed batch): resolved per call, like the cron tools. Every task lookup
- * checks the record's parentKey against it, so a scope only ever sees and
- * steers its own tasks.
- */
+/** `scope()` per call, undefined when the turn may not use them; every lookup checks parentKey against it. */
 export function buildTaskOwnerTools(deps: TaskOwnerDeps): RuntimeTool[] {
   const kit = ownerToolKit(deps);
   return [
@@ -342,31 +325,19 @@ interface TaskOwnerDeps {
   scope: () => string | undefined;
   /** The owner's own messages in the turn in flight (empty unless it is theirs). */
   ownerMessages?: () => OwnerTurnMessage[];
-  /**
-   * Cloud tasks: why one can't be spawned right now (switch off, no key in
-   * the keychain), or undefined when it can. Absent: they are off.
-   */
+  /** Why a cloud task cannot spawn now, or undefined. Absent: off. */
   managedReady?: () => Promise<string | undefined>;
   /** Cloud tasks: whether one may work on this repository (on the list, its token stored), and what it keeps of it. Absent: none may. */
   managedRepo?: (repo: string, branch?: string) => Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }>;
   /** Agent CLI tasks (backend acp): the configured agents while acp.enabled; absent or undefined: off. */
   acpAgents?: () => Readonly<Record<string, { label: string }>> | undefined;
-  /**
-   * When `scope()` is undefined because a summoned group steers the turn:
-   * ask the owner (in that group) to let this one call through. `run` makes
-   * the call as the owner's own turn would. Resolves to what the tool
-   * returns now (pending, or why not), or undefined when no single group can
-   * be asked (a mixed batch): the refusal stands.
-   */
+  /** On a summoned group's turn: ask the owner there; `run` acts as the owner. Undefined result: the refusal stands. */
   askOwner?: AskOwner;
   /** The scope an allowed call runs as: the owner's own (this session's key). */
   ownerScope?: string;
   /** The `provider/model` ids a task may name, run on the OpenCode runtime (runtimes.opencode, while it is on). Empty or absent: none. */
   providerModels?: readonly string[];
-  /**
-   * The scope is a group's own chat that is not the owner's equal (`groupPolicies` `subsessions`):
-   * no message there is the owner's own (`quote` is refused), and only local tasks start.
-   */
+  /** A group not the owner's equal: `quote` refused, local tasks only. */
   groupScope?: boolean;
 }
 
@@ -386,10 +357,7 @@ function ownerToolKit(deps: TaskOwnerDeps) {
     }
     return { ok: true, s, scope };
   };
-  /**
-   * `handler` as it runs on the owner's turn, and on a turn a group steers as
-   * a request to the owner: allowed, `handler` runs with the owner's scope.
-   */
+  /** On a group-steered turn, a request to the owner; allowed, it runs with the owner's scope. */
   const gated = <A>(name: string, held: (args: A) => A, describe: (args: A) => { summary: string; detail?: string },
     handler: (args: A, scopeOverride?: string) => Promise<ToolText>) => async (args: A): Promise<ToolText> => {
     const s = deps.service();

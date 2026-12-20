@@ -4,14 +4,9 @@ import { isEnoent, writeJsonAtomicSync } from "./fs-utils.js";
 import { log } from "./logger.js";
 
 /**
- * Telegram DMs the daemon ignored because the sender is not the owner, so
- * `tomo status` and `tomo doctor` can say "someone with user ID 123 wrote to
- * the bot; if that was you, your ID is wrong". Otherwise a mistyped owner ID
- * looks like a bot that never answers, with the reason only in the log.
- *
- * Telegram only: a private chat's id there is the sender's user ID, the value
- * the owner has to enter. Kept small (the latest few senders) and written at
- * most once a minute (IgnoredDmRecorder).
+ * Telegram DMs ignored as not the owner's, so `tomo status` and `doctor` can
+ * point at a mistyped owner ID instead of a bot that never answers. A private
+ * chat's id there is the sender's user ID.
  */
 export interface IgnoredDm { id: string; lastSeenAt: number }
 export interface IgnoredDms { telegram: IgnoredDm[] }
@@ -40,11 +35,8 @@ export function readIgnoredDms(path: string): IgnoredDms {
 }
 
 /**
- * Remembers ignored DMs in memory and writes the file at most once a minute
- * (a trailing write catches the last ones), so a flood of distinct senders
- * costs no more than one small write a minute. Owner-only file mode: it holds
- * full user IDs, which the log redacts. If the existing file can't be read
- * (other than missing), it is left alone and nothing is written.
+ * At most one write a minute (plus a trailing one); owner-only mode (full user
+ * IDs). An existing file that cannot be read is left alone and never written.
  */
 export class IgnoredDmRecorder {
   private entries: IgnoredDm[] = [];

@@ -1,23 +1,11 @@
 import type { HomePart, HomeReaction, HomeScene, HomeShape } from "./scene.js";
 
 /**
- * Where every part of a scene ends up, as the whole-scene check and the floor
- * plan both need it. Pure, bounded, and never trusts the scene to be sane:
- * kind cycles are cut, and the walk stops at a node budget.
- *
- * The placement rules are scene.ts's, in detail:
- * - a part's `at` is its base centre in its parent's frame, then `turn`
- *   rotates it (degrees, three.js order X then Y then Z), then `scale`
- *   multiplies it and everything in it uniformly (sizes and positions);
- * - a shape, picture, sign or window occupies `size` (default [1, 1, 1])
- *   standing on its base: y from 0 to size[1], x and z centred;
- * - a `kind` reference places that kind's parts as its children; a group
- *   (no shape, kind, picture, sign or window) is only a frame: its `size`
- *   means nothing (`scale` does);
- * - a top-level object with `on` is placed in the turned frame of the object
- *   it sits on, moved up to that object's top (the top of its own size for a
- *   shape, the top of its parts for a group or kind). It does not inherit
- *   that object's `scale`: it rests on it, it is not part of it.
+ * Where every part of a scene ends up, by scene.ts's placement rules, for the
+ * check and the floor plan. Pure and bounded: kind cycles are cut, the walk
+ * has a node budget. A shape or panel occupies `size` standing on its base;
+ * a group's `size` means nothing. An object `on` another rests on its top in
+ * its turned frame and does not inherit its `scale`.
  */
 
 export type Vec3 = [number, number, number];
@@ -122,14 +110,7 @@ export interface Placement { objects: PlacedObject[]; truncated: boolean }
 
 /** A rounded box's edge radius, as a share of its shortest side. */
 export const ROUNDED_BOX_EDGE = 0.25;
-/**
- * The radius of a rounded box's or capsule's round edges, in the units of
- * `size`. It comes from the shortest side alone, so the edges stay circular
- * whatever the proportions. A capsule is as round as its size allows: it runs
- * along its longest side, and its ends are true half-spheres when the other
- * two sides are equal. With no side longer than the others (too low to stand
- * up, say) it is a cushion with fully round edges, never a squashed capsule.
- */
+/** From the shortest side alone, so edges stay circular; a capsule with no longest side is a cushion, never squashed. */
 export function edgeRadius(shape: HomeShape, size: Readonly<Vec3>): number {
   const shortest = Math.min(size[0], size[1], size[2]);
   return shape === "capsule" ? shortest / 2 : shape === "rounded-box" ? shortest * ROUNDED_BOX_EDGE : 0;
@@ -141,11 +122,7 @@ function leafBox(part: HomePart): Box {
   return { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] };
 }
 
-/**
- * Places every top-level object of a schema-valid scene. A kind reference
- * that is missing or that would recurse into itself places nothing more; an
- * `on` that names nothing (or a cycle) places the object on the floor.
- */
+/** A missing or recursive kind places nothing more; a dangling or cyclic `on` lands on the floor. */
 export function placeScene(scene: HomeScene): Placement {
   let budget = WALK_BUDGET;
   let truncated = false;
@@ -199,10 +176,7 @@ export function placeScene(scene: HomeScene): Placement {
   return { objects, truncated };
 }
 
-/**
- * The height of an object's top above its own base, in its own frame: its
- * size for a shape, picture, sign or window, else the top of what it draws.
- */
+/** Its size for a shape or panel, else the top of what it draws. */
 function topOf(object: PlacedObject): number {
   const what = whatOf(object.part);
   if (what.includes("shape") || what.includes("picture") || what.includes("sign") || what.includes("window")) return (object.part.size ?? [1, 1, 1])[1];

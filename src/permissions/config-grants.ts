@@ -12,24 +12,14 @@ import type { GroupGrantRecord, GroupSandboxConfig, GroupSandboxEntry } from "..
 import type { PermissionAccess } from "./broker.js";
 
 /**
- * Writes an "Always allow" into config.json and takes it back.
- *
- * Same discipline as every other daemon-side config writer (model-switch.ts,
- * group activation): the shared config lock, the file re-read inside it (a
- * config.json that will not read, a dangling link included, refuses the
- * grant), a backup, an atomic 0600 write through a symlink. The live config object is updated after the
- * file, so the next tool call's `groupSandbox` getter sees the change; a
- * failed write leaves both untouched.
- *
- * A group with a `groupPolicies` entry has its grants written there, into
- * `files.read` / `files.write`, and the whole setting passes the check a start
- * would give it before anything is written. Any other group's go to
- * `groupSandbox`: a grant never moves a group from one setting to the other,
- * which would leave it named in both.
- *
- * A group on the legacy `groupShellAllowlist` (no entry in
- * `groupSandbox.groups`) keeps `unsandboxed: true` when an entry is created
- * for it, so writing a grant can never quietly sandbox a trusted group.
+ * Writes an "Always allow" into config.json and takes it back, like every
+ * daemon-side config writer: config lock, re-read inside it (unreadable
+ * refuses), backup, atomic 0600 write; the live config follows the file. A
+ * group with a `groupPolicies` entry gets it in `files.read`/`files.write`,
+ * checked as a start would; any other in `groupSandbox`, never moving a group
+ * between the two. A legacy `groupShellAllowlist` group keeps
+ * `unsandboxed: true` when an entry is created, so a grant never sandboxes a
+ * trusted group.
  */
 export interface GrantTarget {
   configPath: string;
@@ -77,15 +67,10 @@ function update(target: GrantTarget, edit: (groups: Record<string, RawEntry>, le
 }
 
 /**
- * Edit the group's `groupPolicies` entry in the file, if the file or the live
- * config has one; undefined: neither has, and the grant belongs in
- * `groupSandbox`. The result is checked as a start would check it, under the
- * lock, so what is written is what will be read back. A failure leaves file
- * and live config as they were.
- *
- * `takesAway`: a revoke goes through also when the file has something else
- * wrong with it (another group's entry, an edit half done): the path comes out
- * of the file, and out of the settings in force.
+ * Undefined when neither file nor live config has an entry (the grant goes to
+ * `groupSandbox`). Checked under the lock as a start would check it. With
+ * `takesAway`, a revoke goes through even when the file has something else
+ * wrong: the path comes out of the file and the settings in force.
  */
 function updatePolicy(target: GrantTarget, groupKey: string, edit: (entry: GroupPolicyEntry) => boolean, opts: { takesAway: boolean }): boolean | undefined {
   const withoutIt = (): GroupPolicies => {
@@ -159,11 +144,7 @@ export function grantForRequest(config: GrantRecords, requestId: string): { grou
   return undefined;
 }
 
-/**
- * Add `path` to the group's `extraRead` (read) or `extraWrite` (write), with a
- * grant record under `grantId` saying which request made it. The record is
- * written in the same atomic write as the path, so the two cannot disagree.
- */
+/** The grant record goes in the same atomic write as the path, so the two cannot disagree. */
 export function persistGroupGrant(groupKey: string, access: PermissionAccess, path: string, target: GrantTarget,
   grant?: { id: string; requestId?: string; at?: string }): boolean {
   const record = (id: string): GroupGrantRecord | undefined => grant?.id !== id ? undefined

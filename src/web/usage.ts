@@ -3,40 +3,24 @@ import type { SubscriptionProfileMonitor } from "../agent/subscription-profiles.
 import { requestFailure, subscriptionLabel, usageWindows, type UsageResult } from "../agent/usage.js";
 import type { WebUsage } from "./protocol.js";
 
-/**
- * Served from cache this long: the claude.ai endpoint is read at most once in
- * ten minutes however many pages are open. The card asks again when it
- * expires (web/src/usage.ts nextUsageDelay).
- */
+/** However many pages are open, the endpoint is read at most once per TTL. */
 export const USAGE_TTL_MS = 10 * 60_000;
 /** A forced refresh (`?refresh=1`) closer than this to the last attempt is served from cache. */
 export const USAGE_REFRESH_MIN_MS = 30_000;
-/**
- * The browser gets an answer within this, even when the endpoint or Claude
- * Code's token refresh is slower: then it is a "timeout" state, and the read
- * still finishes in the background and updates the cache.
- */
+/** Past it the browser gets "timeout", and the read finishes in the background into the cache. */
 export const USAGE_DEADLINE_MS = 20_000;
 /** After a deadline miss the card asks again this soon (the read has usually finished by then). */
 export const USAGE_TIMEOUT_RETRY_MS = 60_000;
 /** A failed read (no login, network, endpoint error, …) is cached as long as a good one: a failing endpoint is not read more often. */
 export const USAGE_FAILURE_TTL_MS = USAGE_TTL_MS;
-/**
- * After a 429 the endpoint is left alone, a forced refresh included, for this
- * long, doubled on each 429 in a row up to {@link USAGE_BACKOFF_MAX_MS}; or
- * for its `Retry-After`, when that is longer (within the same cap). Never
- * shorter than a good read's cache: a 429 must not make anyone ask sooner.
- */
+/** Doubling per 429 up to the max, or `Retry-After` if longer; never shorter than a good read's cache. */
 export const USAGE_BACKOFF_MIN_MS = USAGE_TTL_MS;
 export const USAGE_BACKOFF_MAX_MS = 30 * 60_000;
 
 /**
- * Daemon-side cache in front of the claude.ai usage endpoint (the same reader
- * `/usage` uses). One request at a time; results, including failures, are
- * kept for USAGE_TTL_MS; a forced refresh is debounced by
- * USAGE_REFRESH_MIN_MS so the browser cannot hammer the endpoint, and held
- * back entirely while a 429 is backed off from. A failure keeps the last good
- * windows (marked stale) so the card still shows them.
+ * One request at a time; results and failures cached; forced refreshes
+ * debounced and held back during a 429 backoff. A failure keeps the last good
+ * windows, marked stale.
  */
 export class UsageCache {
   private value: WebUsage | undefined;

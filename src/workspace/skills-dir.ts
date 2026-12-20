@@ -4,18 +4,10 @@ import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
- * The workspace skills directory (`<workspace>/.claude/skills/`): the only
- * place skills are loaded from (settingSources "project"; Claude Code's own
- * `~/.claude/skills/` is not read). Two readers live here:
- *
- * - `skillsDirSignature`, for the daemon: a cheap fingerprint of the folder
- *   (entry names and each SKILL.md's mtime and size), so a live session can
- *   ask the SDK to reload skills between turns only when something changed.
- * - `readSkillsFromDisk`, for the web process: the skills' names and
- *   descriptions from their SKILL.md front matter, when no live session can
- *   say what it loaded. Read-only, bounded, never through a link.
- *
- * `sanitizeSkillList` bounds what either side shows (also the SDK's list).
+ * `<workspace>/.claude/skills/`, the only skills source. `skillsDirSignature`
+ * lets the daemon reload skills only on change; `readSkillsFromDisk` gives the
+ * web process names and descriptions when no session can. Bounded, never
+ * through a link.
  */
 
 /** How many entries of the skills folder are looked at. */
@@ -55,13 +47,7 @@ function cleanText(value: string, max: number): string {
   return out;
 }
 
-/**
- * Bounded, validated skill rows from a raw list (the SDK's
- * `supportedCommands()` / `reloadSkills()` answer, or the disk reader's).
- * Only name, description and plugin survive, as plain text. Claude Code's
- * own commands (`builtin`) and MCP prompts (`… (MCP)`) are not skills and are
- * left out; a name seen twice is listed once. Null when it is not a list.
- */
+/** Name, description and plugin only; `builtin` commands and MCP prompts left out; duplicates once. Null when not a list. */
 export function sanitizeSkillList(raw: unknown): SkillList | null {
   if (!Array.isArray(raw)) return null;
   const seen = new Set<string>();
@@ -116,14 +102,9 @@ async function scan(dir: string): Promise<{ entries: Dirent[]; more: boolean }> 
 }
 
 /**
- * A fingerprint of the skills folder: the names of its entries (up to
- * SKILLS_DIR_SCAN_MAX) and, for the first SKILLS_DIR_MAX_ENTRIES folders by
- * name, their SKILL.md's mtime and size. So adding or removing any skill is
- * seen; an edit only within those first folders (the bound). A missing folder
- * is the empty folder's fingerprint. Null when any of it cannot be read:
- * unreadable is not empty, and is no reason to reload. Synchronous on
- * purpose: a bounded listing and `stat`s, run right before a turn, with no
- * wait between the read and the turn it decides about.
+ * Entry names, and SKILL.md mtime and size for the first
+ * SKILLS_DIR_MAX_ENTRIES folders. Null when unreadable (no reason to reload).
+ * Synchronous: no wait between this read and the turn it decides.
  */
 export function skillsDirSignature(dir: string): string | null {
   let names: string[];
@@ -184,11 +165,7 @@ async function isRealDir(path: string): Promise<boolean> {
 /** Its SKILL.md is missing, or a link (refused, never followed): not a skill to list. */
 const SKIP = Symbol("skip");
 
-/**
- * The head of `<skillsDir>/<name>/SKILL.md`, if it is an ordinary
- * single-link file reached through no link. SKIP when it is missing or not
- * such a file; throws when it cannot be read (unreadable is not missing).
- */
+/** SKIP when missing or not a single-link file reached through no link; throws when unreadable. */
 async function readSkillHead(realSkillsDir: string, name: string): Promise<string | typeof SKIP> {
   const folder = join(realSkillsDir, name);
   const path = join(folder, "SKILL.md");
@@ -221,12 +198,7 @@ async function readSkillHead(realSkillsDir: string, name: string): Promise<strin
   }
 }
 
-/**
- * The workspace's skills as their SKILL.md front matter names them: its
- * `name` (else the folder's) and its description. Only real folders holding
- * an ordinary SKILL.md count; links are never followed. A missing folder is
- * an empty list; null when the folder, or a SKILL.md in it, cannot be read.
- */
+/** Missing folder: empty list; null when anything cannot be read. */
 export async function readSkillsFromDisk(workspaceDir: string): Promise<SkillList | null> {
   let realSkillsDir: string;
   let listing;

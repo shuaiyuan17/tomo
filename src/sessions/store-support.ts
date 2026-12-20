@@ -19,17 +19,10 @@ export function renameIfPresent(from: string, to: string): boolean {
 }
 
 /**
- * `_legacy_stems.json`: legacy transcript filename stem → every session key
- * ever seen to own it.
- *
- * Whether a legacy-named transcript belongs to one key or several is a
- * question about the past, and the registry records only the present:
- * `cleanupExpiredLocked` drops an unlinked entry (the transcript outlives it),
- * `clearSdkSessionId` removes a metadata-only stub, `migrateSessionKeyLocked`
- * re-keys in place. Inferred from the registry alone, a file holding two
- * people's messages would read as one key's, and `store.get()` would serve one
- * person's history to the other. So each of those paths records the key here
- * before forgetting it, and `probeLegacyStemOwnership` reads both.
+ * Legacy stem → every key ever seen to own it. Ownership is about the past and
+ * the registry records only the present (expiry, stub removal and re-keys
+ * forget keys), so a mixed file would read as one key's and serve one
+ * person's history to another. Those paths record the key here first.
  */
 export interface LegacyStemLedgerFile {
   version: 1;
@@ -37,27 +30,17 @@ export interface LegacyStemLedgerFile {
   stems: Record<string, string[]>;
 }
 
-/**
- * What `probeLegacyStemOwnership` concluded. `unknown` (a source could not be
- * read) is not `sole`: taking it for one would adopt a shared transcript off an
- * unreadable registry.
- */
+/** `unknown` is not `sole`: that would adopt a shared transcript off an unreadable source. */
 export type OwnershipProbe =
   | { kind: "sole" }
   | { kind: "shared"; others: string[] }
   | { kind: "unknown"; source: string };
 
 /**
- * The stems the `_legacy_stems.json.corrupt-*` copies still hold.
- *
- * Healing a malformed row moves it to a `.corrupt-` copy and rewrites the
- * ledger without it, so the ledger then looks clean while the copy is the only
- * record that the stem's owners were unreadable. Without reading the copies, a
- * stem named in a moved row would look single-owner to the next process, which
- * would adopt the shared file. `stems` maps each case-folded stem a copy names
- * to that copy. `unparseable` is a copy that cannot be read row by row (a crash
- * mid-write, a mangled repair); it may name any stem, so it holds every stem
- * the healed ledger has no row for.
+ * The stems the `.corrupt-` ledger copies hold: after healing, a copy is the
+ * only record that a stem's owners were unreadable. `stems`: case-folded stem
+ * → copy. `unparseable`: a copy that cannot be read row by row, holding every
+ * stem the healed ledger has no row for.
  */
 export type CorruptLedgerHold = { stems: Map<string, string>; unparseable: string | null };
 
@@ -90,32 +73,18 @@ export function stubMetadata(stub: SessionEntry): Partial<SessionEntry> {
   };
 }
 
-/**
- * The runtime an entry's link belongs to: the default when the field is
- * absent, and `undefined` for a value this build does not know (a newer
- * build's). Such an entry is kept as it is and never resumed, expired or
- * handed to this build's runtime.
- */
+/** Undefined for a value this build does not know: such an entry is kept and never resumed, expired or handed to a runtime. */
 export function entryRuntime(entry: SessionEntry): RuntimeId | undefined {
   const raw: unknown = entry.runtime;
   return raw === undefined ? DEFAULT_RUNTIME : parseRuntimeId(raw);
 }
 
-/**
- * The entry's session id when it names a Claude session, else "". For readers
- * of the Claude SDK's own files (`<sdkSessionsDir>/<id>.jsonl` and what hangs
- * off it): an id of another runtime must not be looked up there, where it
- * could only miss or hit an unrelated session's file.
- */
+/** Else "": another runtime's id must never be looked up among the SDK's files. */
 export function claudeSessionId(entry: SessionEntry): string {
   return entryRuntime(entry) === "claude" ? entry.sdkSessionId : "";
 }
 
-/**
- * The link of `runtime` the entry has set aside, when it holds a usable one.
- * The field comes from a file, so its shape is checked here: a slot without a
- * session id is no link.
- */
+/** Shape-checked, since it comes from a file: a slot without a session id is no link. */
 export function parkedLink(entry: SessionEntry, runtime: RuntimeId): ParkedLink | undefined {
   const all: unknown = entry.parked;
   const slot: unknown = isRecord(all) ? all[runtime] : undefined;
@@ -156,23 +125,14 @@ export function hasParkedLinks(entry: SessionEntry): boolean {
   return isRecord(all) && Object.keys(all).length > 0;
 }
 
-/**
- * Whether the entry holds a session of a runtime this build runs no session
- * on (OpenCode, or one it does not know), as its link or parked. Nothing here
- * can end such a session in that runtime's own store, so the entry is not
- * this build's to forget, and what it names stays in use.
- */
+/** Linked or parked: nothing here can end such a session, so the entry is not this build's to forget. */
 export function holdsUnrunnableLink(entry: { sdkSessionId: string; runtime?: unknown; parked?: unknown }): boolean {
   const runnable = (runtime: unknown): boolean => (SESSION_RUNTIMES as readonly unknown[]).includes(runtime);
   if (entry.sdkSessionId !== "" && !runnable(entry.runtime === undefined ? DEFAULT_RUNTIME : entry.runtime)) return true;
   return isRecord(entry.parked) && Object.keys(entry.parked).some((runtime) => !runnable(runtime));
 }
 
-/**
- * Every Claude session id the entry holds, linked or set aside. For whoever
- * decides that a Claude SDK file is no longer needed: a parked session is
- * resumed on the next switch back, so its files are in use.
- */
+/** Linked or parked: a parked session resumes on the next switch back, so its files are in use. */
 export function claudeSessionIdsOf(entry: SessionEntry): string[] {
   const linked = claudeSessionId(entry);
   const parked = parkedLink(entry, "claude")?.id;
@@ -186,11 +146,7 @@ export function setEntryRuntime(entry: SessionEntry, runtime: RuntimeId): void {
   else entry.runtime = runtime;
 }
 
-/**
- * Are these two names the same file (device and inode)? Tells another key's
- * live transcript from the hard link an interrupted move of ours left (see
- * `moveWithoutClobber`). Throws when either is there and cannot be examined.
- */
+/** Tells another key's transcript from the hard link our interrupted move left. Throws when either exists and cannot be examined. */
 export function sameFileOnDisk(from: string, to: string): "same" | "different" | "missing-source" {
   let source: ReturnType<typeof statSync>;
   try {
@@ -218,11 +174,7 @@ export function unlinkIfPresent(path: string): void {
   }
 }
 
-/**
- * One file in a key's read set. `sidecar`: a read-only legacy sidecar, with its
- * own seq run that no writer touches again, and whose position in time cannot
- * be read off its filename.
- */
+/** `sidecar`: read-only, its own seq run, and no place in time readable off its name. */
 export interface TranscriptReadFile {
   path: string;
   sidecar: boolean;

@@ -1,41 +1,18 @@
 import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 /**
- * When this Mac's Messages account also holds the owner's own address.
+ * When this Mac's Messages account also holds the owner's own address
+ * (docs/imessage-setup.md). The owner's messages are then "from me" and
+ * skipped, and a message to oneself also arrives as received, so Tomo would
+ * answer its own replies without end.
  *
- * Tomo and the owner have to be two parties: the owner texts from their
- * address, Tomo receives and answers on its own. When the Mac is signed in
- * with the owner's Apple ID and still reachable at the owner's number or
- * email (docs/imessage-setup.md), two things go wrong:
+ * {@link SelfEchoGuard}: a received DM that arrived at an owner address
+ * (`destination_caller_id`, else read from chat.db by GUID) is never for Tomo.
+ * Only when no address can be had does a fallback apply: exactly Tomo's words
+ * (or no text after a photo), dated within the send's window; a real message
+ * with those words at that moment is dropped too.
  *
- * - the owner's own messages are "from me" on this Mac and are skipped, so
- *   Tomo never answers and nothing says why;
- * - a message to oneself shows up as both a "from me" row and a received row
- *   from the owner's address. Tomo answers the received copy, its answer comes
- *   back the same way, and it would answer itself without end.
- *
- * {@link SelfEchoGuard} stops the second for good with one rule: a received
- * DM that arrived at one of the owner's addresses (`destination_caller_id`)
- * is never a message for Tomo, whoever sent it. With a correct setup the Mac
- * is never reachable at an owner address, so nothing real is lost; with a
- * wrong one, those are messages meant for the owner, not for Tomo.
- *
- * Why no echo gets through: Tomo only writes to chats with the owner (or
- * people the owner allowed). An echo of its reply into the owner's chat is a
- * message to the owner's address, so this Mac receives it at that address,
- * and chat.db records that address on the row. The sender does not matter:
- * the account may send from another of its addresses. When the watch row
- * does not carry the address (an older imsg), it is read from chat.db by the
- * message's GUID. Only when no address can be had at all (the read failed,
- * or chat.db left it blank, as on some SMS rows) does a fallback apply: a row
- * with exactly Tomo's words (or no text, after Tomo sent a photo), dated while
- * Tomo was sending it, give or take {@link ECHO_DATE_TOLERANCE_MS}. So every
- * echo is dropped: at an owner address by the rule, at an unknown one by its
- * words. The price, only for rows with no address: a real message with
- * exactly the words Tomo was sending at that moment is dropped too.
- *
- * {@link OwnAddressWatch} notices the first problem: a message received at an
- * owner address means the Mac is reachable there. It tells the log, and
- * `tomo status` through a small state file.
+ * {@link OwnAddressWatch} tells the log and `tomo status` that the Mac is
+ * reachable at an owner address.
  */
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -45,11 +22,7 @@ import { log } from "../logger.js";
 
 /** Slack around a send for the fallback: clock steps, a slow delivery. */
 const ECHO_DATE_TOLERANCE_MS = 30_000;
-/**
- * Sends are remembered by count, not age: a match needs the row's own date to
- * fall inside the send's window, so an old send never matches a new message,
- * and a watch running hours behind still finds the send its echo belongs to.
- */
+/** By count, not age: a match also needs the row's date inside the send's window, so a lagging watch still matches. */
 const MAX_REMEMBERED_SENDS = 2_000;
 const WARN_EVERY_MS = 60 * 60_000;
 
@@ -93,10 +66,9 @@ export class SelfEchoGuard {
   private now(): number { return (this.opts.now ?? Date.now)(); }
 
   /**
-   * Call before handing a message to imsg (its echo can arrive before the send
-   * returns), and call the returned function once the send is over, with
-   * false when it is known that nothing went out.
-   * Pass {@link ATTACHMENT_SEND} for a send without text.
+   * Before handing a message to imsg (its echo can beat the send's return);
+   * call the result when done, with false if nothing went out.
+   * {@link ATTACHMENT_SEND} for a send without text.
    */
   noteOutgoing(text: string): (wentOut?: boolean) => void {
     const normalized = text === ATTACHMENT_SEND ? text : normalizeText(text);
@@ -147,10 +119,7 @@ export class SelfEchoGuard {
   }
 }
 
-/**
- * The receiving address of one message, from chat.db: "" when the row has
- * none, null when the row is not there (yet) or the read failed.
- */
+/** "" when the row has none, null when it is not there yet or the read failed. */
 export function destinationOfMessage(
   db: { prepare(sql: string): { get(...params: unknown[]): Record<string, unknown> | undefined } },
   messageGuid: string,
@@ -192,11 +161,7 @@ export function readImessageChecks(path: string): ImessageChecks | null {
   }
 }
 
-/**
- * Notices a message received at one of the owner's own addresses, and keeps
- * the checks file current. Writes are rare (a new sighting, then at most
- * every ten minutes, and each ignored echo); a failed write is only logged.
- */
+/** Writes the checks file rarely; a failed write is only logged. */
 export class OwnAddressWatch {
   private checks: ImessageChecks;
   private warnedAt = new Map<string, number>();
@@ -255,11 +220,7 @@ export class OwnAddressWatch {
   }
 }
 
-/**
- * The addresses this Mac received recent messages at, straight from chat.db
- * (read-only; Tomo already needs Full Disk Access for imsg). Newest rows
- * only, so it stays cheap on a large history. Empty on any failure.
- */
+/** Read-only, newest rows only. Empty on any failure. */
 export function recentReceivingAddresses(
   db: { prepare(sql: string): { all(...params: unknown[]): Array<Record<string, unknown>>; setReadBigInts?(on: boolean): void } },
   sinceMs: number,

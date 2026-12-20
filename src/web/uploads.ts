@@ -8,24 +8,13 @@ import { DEFAULT_STORAGE_POLICY, MAX_STORED_FILE_BYTES, roomChecker, StorageRefu
 import { sniffImageType } from "./image-type.js";
 
 /**
- * Files the owner attached in the browser, between upload and send.
- *
- * The web process stages each image under `<tomoHome>/data/web/uploads/` as
- * `<id>.<ext>` (see newUploadId; the type from the file's own leading bytes,
- * never from the browser). Sending a message names the ids; the daemon then
- * takes them (read + delete) and files them through the channels' own inbound
- * image store (`memory/incoming-images/…`, the same names and marker as
- * Telegram and iMessage). An upload never sent expires after UPLOAD_TTL_MS
- * and is swept.
- *
- * Any other file (when file uploads are on) is staged as `<id>.bin`, with no
- * name and no type: both come with the message that sends it, and the daemon
- * files it through the channels' own inbound file store
- * (`memory/incoming-files/…`, the same names, cap and marker as iMessage).
- * It is written to disk as it arrives, never held in memory, in a sibling
- * directory (`uploads.partial/`) until it is whole: what is in the staging
- * directory is always a complete upload. Staged and filed copies are
- * 0600/0644-style data files: never executable, never run.
+ * Files the owner attached in the browser, between upload and send. Staged
+ * under `<tomoHome>/data/web/uploads/` (type from the bytes, never the
+ * browser); sending names the ids, and the daemon takes them and files them
+ * through the channels' inbound stores, with their names and markers. Other
+ * files are staged as `<id>.bin`, written as they arrive into
+ * `uploads.partial/`, so the staging directory holds only whole uploads.
+ * Unsent uploads expire after UPLOAD_TTL_MS.
  */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 /** Any other file: what the inbound file store keeps from the owner (channels/inbound-storage.ts). */
@@ -49,22 +38,13 @@ export class UploadError extends Error {
 }
 
 /**
- * An upload gone for good (sent with its message recorded, discarded, or
- * expired) is recorded as an empty `<id>` file in a sibling of the staging
- * directory, so the staged set stays exactly the uploads. It is written before
- * the staged or claimed file is removed, and never by a claim or its release,
- * so "gone" is one file's existence, not an inference from two lookups that a
- * claim landing and releasing in between can fool (see peekUpload).
- * Tombstones are kept GONE_TTL_MS, past the TTL: after that the id's own date
- * answers (newUploadId), so a kept upload's answer is always definite.
+ * A gone upload leaves an empty tombstone, written before the file goes and
+ * never by a claim, so "gone" is one file's existence, not two lookups a claim
+ * could race (see peekUpload). Kept past the TTL; after that the id's own date
+ * answers.
  */
 export const GONE_TTL_MS = 2 * UPLOAD_TTL_MS;
-/**
- * An upload id: when it was staged (48-bit ms, 12 hex) then 80 random bits.
- * Still unguessable, and it dates itself, so an id of any age has a definite
- * answer: one staged longer ago than the TTL is gone, record or no record.
- * No id older than this scheme is ever asked about.
- */
+/** 48-bit ms time, then 80 random bits: unguessable, and it dates itself, so one older than the TTL is gone. */
 function newUploadId(now: number): string {
   return Math.max(0, Math.floor(now)).toString(16).padStart(12, "0").slice(-12) + randomBytes(10).toString("hex");
 }
@@ -104,11 +84,7 @@ export function sweepUploads(dir: string, now = Date.now()): number {
   return left;
 }
 
-/**
- * Web process, before staging: HEIC becomes JPEG (PNG when it has alpha), as
- * the iMessage channel does, since the model cannot read HEIC. A failed
- * conversion keeps the original; the daemon's marker then says so.
- */
+/** HEIC becomes JPEG (PNG with alpha); a failed conversion keeps the original, and the marker says so. */
 export async function convertUpload(bytes: Buffer): Promise<Buffer> {
   if (sniffImageType(bytes.subarray(0, 16)) !== "image/heic") return bytes;
   const dir = await mkdtemp(join(tmpdir(), "tomo-web-heic-"));
@@ -122,12 +98,7 @@ export async function convertUpload(bytes: Buffer): Promise<Buffer> {
   finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-/**
- * Web process: check and stage one upload. An image (by its bytes) is staged
- * as one; anything else is refused, or with `allowFiles` staged as a plain
- * file (at most MAX_UPLOAD_FILE_BYTES). `allowImages` false: every upload is
- * a plain file.
- */
+/** Images by their bytes; anything else refused, or with `allowFiles` staged as a file. */
 export function stageUpload(dir: string, bytes: Buffer, now = Date.now(), allowFiles = false, allowImages = true): { uploadId: string; type: string; size: number; kind: UploadKind } {
   // Images off (saveInboundImages false) but files on: a picture goes as a plain file.
   const type = allowImages ? sniffImageType(bytes.subarray(0, 16)) : undefined;
@@ -158,11 +129,9 @@ export interface ReceiveOptions {
 }
 
 /**
- * Web process: receive one upload as it arrives. An image (by its leading
- * bytes) is held in memory, as it must be converted and shown to the model:
- * at most MAX_UPLOAD_BYTES; a larger one is a plain file when those are taken.
- * Anything else goes to disk chunk by chunk, counted on the way. Over the
- * limit, out of disk space or cut off: nothing of it stays.
+ * Images are held in memory (they are converted), at most MAX_UPLOAD_BYTES;
+ * anything else streams to disk. Over the limit, out of space or cut off:
+ * nothing stays.
  */
 export async function receiveUpload(dir: string, body: AsyncIterable<Buffer>, options: ReceiveOptions): Promise<ReturnType<typeof stageUpload>> {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -227,11 +196,7 @@ export function discardUpload(dir: string, uploadId: string): void {
   for (const ext of STAGED_EXTS) { try { unlinkSync(join(dir, `${uploadId}.${ext}`)); } catch { /* not this one */ } }
 }
 
-/**
- * Daemon: read one staged image without removing it (it goes only once the
- * message that names it is durably recorded: see claimUploads). Undefined
- * when the id is malformed, unknown, expired, or no longer an image by its bytes.
- */
+/** Not removed: that waits until the message naming it is recorded (claimUploads). */
 export function readUpload(dir: string, uploadId: string, now = Date.now()): { bytes: Buffer; type: string } | undefined {
   if (!UPLOAD_ID.test(uploadId)) return undefined;
   for (const ext of Object.values(EXT)) {
@@ -249,12 +214,9 @@ export function readUpload(dir: string, uploadId: string, now = Date.now()): { b
 }
 
 /**
- * Web process: a staged upload the page still holds after a reload (its tray
- * is kept in sessionStorage): an image's bytes, for the thumbnail, or a
- * file's size; "claimed" while a message that names it is being filed;
- * "unsettled" when it cannot tell (see markGone). Undefined (gone, and the
- * page drops it) only when the id is malformed or recorded gone (sent,
- * discarded, expired).
+ * For a page reloaded with its tray. "claimed" while a message naming it is
+ * filed; "unsettled" when it cannot tell. Undefined only when malformed or
+ * recorded gone.
  */
 export function peekUpload(dir: string, uploadId: string, now = Date.now()): { kind: "image"; bytes: Buffer; type: string } | { kind: "file"; size: number } | { kind: "claimed" } | { kind: "unsettled" } | undefined {
   if (!UPLOAD_ID.test(uploadId)) return undefined;
@@ -283,13 +245,7 @@ function stagedUpload(dir: string, uploadId: string, now: number): { kind: "imag
   } finally { closeSync(fd); }
 }
 
-/**
- * Daemon start: claims a crash left behind (claimed, receipt maybe not
- * written). A claim whose request has a receipt was recorded: its staged
- * copy is no longer needed and goes. Any other goes back to staging under
- * its original upload id, so the page can send it again. Returns how many
- * were put back.
- */
+/** Daemon start: a claim with a receipt was recorded and goes; any other returns to staging. Returns how many returned. */
 export function recoverClaims(dir: string, recorded: (requestId: string) => boolean): number {
   let names: string[];
   try { names = readdirSync(dir); } catch { return 0; }
@@ -306,22 +262,14 @@ export function recoverClaims(dir: string, recorded: (requestId: string) => bool
   return restored;
 }
 
-/**
- * A claimed image's bytes, or where a claimed file (staged as `.bin`, of any
- * size: never read here) is until `finalize` or `release`. `image`: the type
- * of a file that is a picture by its leading bytes, staged as a file for its size.
- */
+/** `image`: a picture by its bytes, staged as a file for its size. */
 type ClaimedUpload = { id: string; kind: "image"; bytes: Buffer; type: string } | { id: string; kind: "file"; path: string; size: number; image?: string };
 export interface UploadClaim { files: ClaimedUpload[]; release(): void; finalize(): void }
 /**
- * Daemon: claim every upload of one message, atomically per file (each is
- * renamed to `<name>.claim-<tag>`; a rename either happens or not, so two
- * messages naming one upload cannot both get it), then read and check it
- * (unexpired, an image). Every id is checked before any is used: a
- * duplicate, a missing or a bad one releases the claims taken so far and
- * answers undefined, leaving every upload as it was. `release` puts the
- * files back (the message was not recorded: the page may retry the ids);
- * `finalize` removes them (it was).
+ * Each file renamed to `<name>.claim-<tag>`, so two messages cannot both get
+ * one. Every id is checked first; any bad one releases the claims taken and
+ * answers undefined. `release` puts them back (not recorded), `finalize`
+ * removes them (recorded).
  */
 export function claimUploads(dir: string, uploadIds: readonly string[], tag: string, now = Date.now()): UploadClaim | undefined {
   if (new Set(uploadIds).size !== uploadIds.length || !/^[A-Za-z0-9-]{1,64}$/.test(tag)) return undefined;

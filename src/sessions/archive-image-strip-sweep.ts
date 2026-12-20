@@ -23,12 +23,7 @@ export interface ArchiveImageStripSweepOptions {
   olderThanDays: number;
   firstDelayMs?: number;
   intervalMs?: number;
-  /**
-   * Why a run should wait, or null to go ahead. Checked at each run; a
-   * deferred run is retried after `deferRetryMs`. The daemon defers on a
-   * critically full disk (src/disk-guard.ts): a strip writes a temporary copy
-   * of each archive it rewrites.
-   */
+  /** Null to go ahead; deferred runs retry after `deferRetryMs`. The daemon defers on a full disk: a strip writes a copy of each archive. */
   deferReason?: () => string | null;
   deferRetryMs?: number;
   /** Test seam: called with each run's report (or error). */

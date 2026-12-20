@@ -1,38 +1,16 @@
 /**
- * The one place that loads the OpenCode runtime into this process, and the
- * only dynamic `import()` under src/runtime/opencode (eslint.config.js).
+ * The one place that loads the OpenCode runtime, and the only dynamic
+ * `import()` under src/runtime/opencode (eslint.config.js): by file URL from
+ * its install folder, only the version this build names.
  *
- * OpenCode is not a dependency of tomo-ai (install.ts): it is imported by
- * file URL from the folder it was installed into, and only the version this
- * build names is loaded.
- *
- * OpenCode works out its global folders once, when its module is first
- * evaluated, from `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and
- * `XDG_STATE_HOME` (`@opencode/util` global-roots.js), and has no option for
- * them. So those four point into Tomo's own data folder
- * for the length of the first import and are put back in `finally`: nothing
- * of OpenCode's lands in, or is read from, the owner's `~/.config/opencode`,
- * `~/.local/share/opencode`, `~/.local/state/opencode` or `~/.cache/opencode`.
- * Its temp folder is fixed in the same moment, as `opencode` under the
- * system's temp folder (it only makes the folder; generated images are staged
- * there): `TMPDIR` points into the data folder for the import too.
- *
- * `OPENCODE_TEST_HOME` is what OpenCode takes for the home folder, and it
- * reads it every time it asks (`~/.agents`, `~` in a path), not once: it
- * cannot be put back, and stays set for as long as the process lives. Only
- * OpenCode reads it, but a child that inherited it and ran an `opencode`
- * command would take Tomo's folder for its home. The plugin's shell hook
- * drops it from a command's environment.
- *
- * The other variables are process-wide while the import runs, and parts of
- * the daemon are already running then (the continuity runner, the version
- * check, recovered sub-sessions), so a child can start inside that window.
- * What keeps all of these from every other child is `src/child-env.ts`: the
- * daemon's caller (`OpencodeHostService` in agent/opencode-wiring.ts) calls
- * `opencodeLoadStarts` right before the load, and every spawn passes
- * `inheritedEnv()` or builds its environment from `childEnv()` (a session's
- * through `withoutDaemonOnlyEnv`), which give the child those variables as
- * the daemon was started with them.
+ * OpenCode reads its global folders once, at first evaluation, from the four
+ * `XDG_*` variables, with no option for them; so those and `TMPDIR` point into
+ * Tomo's data folder for the first import and are put back in `finally`, and
+ * nothing of OpenCode's touches the owner's `~/.config/opencode` and the like.
+ * `OPENCODE_TEST_HOME` is read on every use, so it stays set for the process's
+ * life; the plugin's shell hook drops it from commands. A child spawned while
+ * the import runs would inherit the swapped variables: `opencodeLoadStarts`
+ * and src/child-env.ts give every child the environment the daemon started with.
  */
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -76,10 +54,9 @@ let loaded: { key: string; module: Promise<OpencodeModule> } | undefined;
 let imported: string | undefined;
 
 /**
- * Import the pinned runtime from `runtimeDir`. Refuses, before anything is
- * imported, a runtime that is not there or is another version. A second call
- * with the same folders gives the same module; with other folders it throws,
- * because the first import already decided where OpenCode writes.
+ * Refuses, before importing, a missing runtime or another version. A second
+ * call with the same folders gives the same module; other folders throw, since
+ * the first import already decided where OpenCode writes.
  */
 export function loadOpencode(options: LoadOpencodeOptions): Promise<OpencodeModule> {
   const key = `${options.runtimeDir}\n${options.dataDir}`;

@@ -1,23 +1,10 @@
 /**
- * The owner's own skills in `<workspace>/.claude/skills/`, as `tomo doctor`
- * sees them: how many, and which ones Claude Code will not load as written.
- * Read-only and bounded (entries, bytes per SKILL.md). The bundled `tomo-`
- * skills are left out: Tomo writes those itself (bundled-skills.ts).
- *
- * What Claude Code does with a SKILL.md (checked on SDK 0.3.x):
- * - no SKILL.md in the folder: the folder is not a skill;
- * - front matter that does not parse as YAML: the skill still loads, but
- *   with every field dropped (name falls back to the folder name,
- *   description to the first line of the body, `allowed-tools` and the rest
- *   stop applying), and nothing says so at normal verbosity;
- * - no `description`: the first line of the body stands in, so Claude
- *   matches the skill against arbitrary prose. `name` may be left out (the
- *   folder name stands in).
- * There is no YAML parser in Tomo's dependencies, so the parse check is a
- * structural one: the block's top-level lines must be `key: value` pairs,
- * comments, list items or indented continuations, and it must be closed.
- * It can miss a malformed value (an unclosed `[` or quote), so doctor says
- * "may not load as meant" of what it finds, never that the rest is sound.
+ * The owner's skills as `tomo doctor` sees them (bundled `tomo-` ones left
+ * out). Claude Code skips a folder without SKILL.md, loads unparseable front
+ * matter with every field silently dropped, and uses the body's first line
+ * when `description` is missing. Without a YAML parser the check is
+ * structural and can miss a bad value, so doctor says "may not load as
+ * meant", never that the rest is sound.
  */
 import { opendirSync, type Dir } from "node:fs";
 import { join } from "node:path";

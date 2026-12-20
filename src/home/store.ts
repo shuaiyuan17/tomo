@@ -10,21 +10,10 @@ import { MAX_SCENE_BYTES, type HomeScene } from "./scene.js";
 import { STARTER_SCENE } from "./starter.js";
 
 /**
- * The home's scene, as the daemon serves it: always a valid scene.
- *
- * Reads `<workspace>/home/scene.json` (files.ts: bounded, a plain file in
- * the real `home` directory), checks it whole (check.ts) against the
- * pictures in `home/assets/`, and keeps the last good scene, persisted to
- * `lastGoodPath` so a restart with a broken file still shows a room. A
- * broken write (Tomo's or anyone's) never takes the room down: the view
- * keeps the last good scene and lists the problems. With no good scene ever,
- * the starter is shown.
- *
- * Changes are noticed by fs.watch on the workspace, `home/` and
- * `home/assets/` (debounced), with a cheap stat poll as the fallback for
- * platforms or moments where a watch is missing (the folder does not exist
- * yet, was deleted or replaced). Neither ever throws or spins: a failing
- * watch is dropped and re-armed by the next poll.
+ * Always a valid scene: the file checked whole, else the last good one
+ * (persisted, so a restart with a broken file still shows a room), else the
+ * starter. Changes are seen by fs.watch with a stat poll as fallback; neither
+ * throws or spins (a failing watch is re-armed by the next poll).
  */
 
 export interface HomeView {
@@ -187,11 +176,7 @@ export class HomeSceneStore {
   }
 }
 
-/**
- * Writes the starter room to `home/scene.json` when there is no file there,
- * so Tomo has something to read and edit. Never overwrites (O_EXCL), never
- * follows a link, and never creates `home` through one.
- */
+/** Never overwrites (O_EXCL), never follows or creates through a link. */
 export function ensureStarterScene(workspaceDir: string): boolean {
   try {
     const home = join(workspaceDir, HOME_DIR);

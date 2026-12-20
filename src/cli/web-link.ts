@@ -1,10 +1,7 @@
 /**
- * The web UI's private access link, for the person at this Mac's terminal.
- *
- * The link carries the web token, so the daemon keeps it out of its own log
- * and writes it only to `<tomoHome>/web-access.log` (0600). The CLI prints it
- * to the terminal of the user who owns that file: `tomo start`, `tomo init`
- * and `tomo web`. Never `tomo status`, whose output gets pasted into reports.
+ * The link carries the web token, so the daemon writes it only to
+ * `web-access.log` (0600), and the CLI prints it for `start`, `init` and
+ * `web`; never `status`, whose output gets pasted into reports.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,10 +35,7 @@ export type WebLinkOutcome =
   | { kind: "ready"; link: string }
   | { kind: "not-ready"; record: WebStatusRecord | null };
 
-/**
- * Wait until the web UI of daemon `daemonPid` is serving, then read its link.
- * The record names the daemon that wrote it, so an earlier run's never counts.
- */
+/** The record names its daemon, so an earlier run's never counts. */
 export async function awaitWebAccessLink(opts: {
   tomoHome: string;
   daemonPid: number;

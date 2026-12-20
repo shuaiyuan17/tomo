@@ -10,16 +10,8 @@ import { TODO_ACTIONS, WAITING_ON } from "../todos/types.js";
 export const TODO_TOOL_NAMES = ["todo_add", "todo_list", "todo_resolve"] as const;
 
 /**
- * The todo primitive's three agent tools, on the `tomo-internal` server.
- *
- * Scoped like the cron tools: `caller` is resolved per call
- * (`Agent.scopedCallerKey`), because a summoned group's turn runs on the
- * owner's `dm:` session and must get the group's scope, not the owner's. A
- * group sees and resolves only its own items; the owner's DM sees all.
- * Unscoped (`caller` undefined) is for tests.
- *
- * The rules (required fields, limits, the open cap, the snooze cap, four
- * actions) are enforced by `TodoStore`; these handlers only translate.
+ * Scoped like the cron tools (`caller` per call): a group sees and resolves
+ * only its own items, the owner's DM all. Rules live in `TodoStore`.
  */
 export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => string | undefined } = {}): RuntimeTool[] {
   const store = deps.store ?? (() => new TodoStore());

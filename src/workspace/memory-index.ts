@@ -10,14 +10,7 @@ import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { transcriptFileStem } from "../sessions/transcript-names.js";
 import { PRIVATE_MEMORY_SUBDIR } from "./private-memory.js";
 
-/**
- * Sizes, as lines or UTF-8 bytes, whichever is reached first (KB = 1024).
- * The two cores (MEMORY.md, private/MEMORY.md) have a soft budget and a hard
- * limit; every other memory file has a hard limit only. Over the soft one the
- * whole core still goes into the prompt, and the owner's DM prompt says so
- * (memoryBudgetReminder); only past the hard one is it cut, and the cut says
- * where (fitMemoryIndex).
- */
+/** Lines or bytes, whichever first. Over the soft budget the core still goes in whole; only past the hard limit is it cut. */
 export const MEMORY_SOFT_LINES = 200;
 export const MEMORY_SOFT_KB = 16;
 export const MEMORY_HARD_LINES = 400;
@@ -56,21 +49,12 @@ export function isPrivateMemoryPath(rel: string): boolean {
 /** Where group chats save: one folder per group, `groups/<dir>/`. */
 export const GROUPS_MEMORY_SUBDIR = "groups";
 
-/**
- * The folder a group's turns save to, relative to memory/:
- * `groups/<transcript file stem of the group's session key>`. The stem is
- * injective up to case folding (see transcriptFileStem), so two groups never
- * share a folder, on a case-insensitive filesystem either.
- */
+/** The stem is injective up to case folding, so no two groups share a folder. */
 export function groupMemoryDir(groupKey: string): string {
   return `${GROUPS_MEMORY_SUBDIR}/${transcriptFileStem(groupKey)}`;
 }
 
-/**
- * The group folder `rel` belongs to (its folded name under groups/), "" for a
- * file lying directly in groups/ (no group's), or undefined outside groups/
- * and for groups/ itself. `folder`: `rel` names a folder, not a file.
- */
+/** "" for a file directly in groups/; undefined outside groups/ and for groups/ itself. */
 function groupFolderOf(rel: string, folder: boolean): string | undefined {
   const parts = rel.split("/");
   if (folded(rel)[0] !== GROUPS_MEMORY_SUBDIR || parts.length < 2) return undefined;
@@ -79,13 +63,9 @@ function groupFolderOf(rel: string, folder: boolean): string | undefined {
 }
 
 /**
- * On a turn a group steers: is `rel` in some group's folder other than
- * `ownDir` (from {@link groupMemoryDir}; undefined when the turn has no single
- * group, so every group's folder is someone else's)? groups/ is recognised
- * in any case, the turn's own folder only as spelled: on a case-sensitive
- * disk a case variant of it is another folder. A file directly under
- * groups/ is no group's, so it counts as another's too. groups/ itself does
- * not: listing it shows the turn's own folder.
+ * groups/ matched in any case, the turn's own folder only as spelled (a case
+ * variant is another folder on a case-sensitive disk). A file directly in
+ * groups/ is another's; groups/ itself is not. No `ownDir`: all are others'.
  */
 export function isOtherGroupMemoryPath(rel: string, ownDir: string | undefined, folder = false): boolean {
   const g = groupFolderOf(rel, folder);
@@ -94,11 +74,7 @@ export function isOtherGroupMemoryPath(rel: string, ownDir: string | undefined, 
   return own === undefined || g !== own;
 }
 
-/**
- * Strictly inside the folder `dir` (relative, no trailing slash), spelled
- * exactly: on a case-sensitive filesystem `groups/A/` and `groups/a/` are
- * two folders, and only the one named is the turn's.
- */
+/** Spelled exactly: case variants are different folders. */
 export function isInsideMemoryFolder(rel: string, dir: string): boolean {
   const f = rel.split("/");
   const d = dir.split("/");
@@ -127,12 +103,9 @@ export function isIncomingMemoryPath(rel: string): boolean {
 export interface MemoryViewLike { visible: "all" | readonly string[]; core: boolean }
 
 /**
- * Is `rel` (relative to memory/, a file or a folder) within `view`? MEMORY.md
- * when the view has it; the turn's own folder under groups/ always; inbound
- * attachments (`incoming-*`) always (a group reads the files it was sent
- * there); a folder `view.visible` names, and all under it. Compared as
- * written: another spelling of a visible folder is not visible (refuses more).
- * Private memory and other groups' folders are judged elsewhere, and first.
+ * MEMORY.md if the view has it, the turn's own group folder, inbound
+ * attachments, folders `view.visible` names. Compared as written (refuses
+ * more). Private and other groups' folders are judged first, elsewhere.
  */
 export function isMemoryPathVisible(rel: string, view: MemoryViewLike, ownGroupDir?: string): boolean {
   const clean = rel.replace(/^\/+|\/+$/g, "");
@@ -160,23 +133,13 @@ export function isArchiveMemoryPath(rel: string): boolean {
   return folded(rel).slice(0, -1).includes("archive");
 }
 
-/**
- * Does this file belong in the memory files list? Not the two cores (they
- * are in the prompt whole), nothing under `journal/` or `archive/`, not the
- * people registry, not attachments. The audience filter (private/ for a group
- * turn) is separate: see {@link collectMemoryFiles}.
- */
+/** Not the cores, journal/, archive/, the people registry or attachments. */
 export function isListedMemoryPath(rel: string): boolean {
   return !isCoreMemoryPath(rel) && !isJournalMemoryPath(rel) && !isArchiveMemoryPath(rel)
     && !isPeopleMemoryPath(rel) && !isIncomingMemoryPath(rel);
 }
 
-/**
- * The frontmatter `description:` of a Markdown file, or undefined when there
- * is no frontmatter or no description in it. Frontmatter is a `---` first
- * line through the next `---` line. A folded or literal block (`>`, `|`)
- * reads as its lines joined by spaces; surrounding quotes are dropped.
- */
+/** Folded and literal blocks are joined by spaces; quotes dropped. */
 export function parseDescription(text: string): string | undefined {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (lines[0]?.trim() !== "---") return undefined;
@@ -226,14 +189,9 @@ export function descriptionProblem(text: string): "missing" | "multi-line" | "to
 export type UnreadableReason = "link" | "not-plain" | "outside" | "private" | "other-group" | "moved";
 
 /**
- * Read one memory file safely: never through a symlink in its last part
- * (`O_NOFOLLOW`), only a regular file with one name (a hard link is a second
- * name for the same bytes), and, after opening, only when the file's real
- * location is inside `memoryDir` (and not under private/ when
- * `excludePrivate`) and is the very file that was opened. The last check is
- * what makes a swap between checking a path and reading it harmless: a
- * folder or file replaced by a link into private/ is refused, not read.
- * Returns null when the file doesn't exist; throws on other I/O errors.
+ * `O_NOFOLLOW`, a single-link regular file, and after opening, its real
+ * location inside `memoryDir` (not private/ when `excludePrivate`) and the
+ * file opened, so a swap for a link is refused. Null when absent.
  */
 export function readMemoryFile(abs: string, memoryDir: string, excludePrivate: boolean, ownGroupDir?: string, headBytes?: number):
   { bytes: Buffer; partial?: true } | { refused: UnreadableReason } | null {
@@ -320,12 +278,7 @@ export interface CollectOptions {
   now?: () => number;
 }
 
-/**
- * Every memory file this audience may see, sorted by path. Synchronous.
- * Never follows a symlink (a linked file or folder is skipped), only `.md`
- * files count, and a file it cannot read is skipped. Sorting by path, not by
- * modification time, keeps the list stable when an old file changes.
- */
+/** Never follows a symlink; sorted by path so the list stays stable. */
 export function collectMemoryFiles(opts: CollectOptions): { entries: MemoryFileEntry[]; truncated: boolean; unreadableDirs: string[] } {
   const now = opts.now ?? Date.now;
   const deadline = now() + (opts.budgetMs ?? 500);
@@ -417,12 +370,7 @@ export const NO_TOPIC_FILES = "(no topic files yet)";
 const NO_DESCRIPTION = "⚠ no description yet: add one next time you touch this file";
 
 export interface MemoryFilesListOptions {
-  /**
-   * `full`: the owner's private conversation: everything, private/ included,
-   * each group's folder one line. `shared`: what a group chat may see (a
-   * group session, the DM session's shared variant): no private/ and no
-   * groups/ (a group's own folder is named in its session block).
-   */
+  /** `full`: everything, each group folder one line. `shared`: no private/, no groups/. */
   audience: "full" | "shared";
   /** A group folder's display name (`groups/<dir>` → the chat's title), when known. */
   groupLabel?: (dir: string) => string | undefined;
@@ -445,12 +393,7 @@ function oneLine(text: string, max = 80): string {
   return chars.length <= max ? flat : `${chars.slice(0, max - 1).join("")}…`;
 }
 
-/**
- * Where a file is folded, if its folder is: a folder right under the memory
- * root or right under private/ (the root and private/ themselves are never
- * folded: folded, nothing in them would be seen). A folder below those is
- * part of its top folder's count, so a folder crosses the line once.
- */
+/** Only folders right under the root or private/ fold; deeper ones count toward them. */
 function foldKey(path: string): string | undefined {
   const parts = path.split("/");
   const isPrivate = folded(path)[0] === PRIVATE_MEMORY_SUBDIR;
@@ -465,18 +408,9 @@ function groupKeyOfPath(path: string): string | undefined {
 }
 
 /**
- * The memory files list's lines, from the listed files
- * of this audience in path order. Stable on purpose: sorted by path; a
- * folder folds by its own file count, not by the list's total size, so
- * adding a file changes a line or two, and a folder folds once.
- *
- * - A folder right under the root or private/ with more than LIST_FOLD_FILES
- *   files is one line: `work/ — 42 files: <its README.md description>`.
- * - `full`: each group's folder is one line, with the chat's name.
- * - A file with no description says so (⚠); one that could not be read is
- *   kept as a line saying that, rather than dropped (dropped, it would read
- *   as deleted).
- * - Past LIST_BUDGET_KB the list is cut in path order and the rest counted.
+ * Stable on purpose: path order, and a folder folds by its own count, so one
+ * new file changes a line or two. An unreadable file stays as a line (dropped
+ * it would read as deleted). Past LIST_BUDGET_KB the rest is counted.
  */
 export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts: MemoryFilesListOptions): string[] {
   const shown = entries.filter((e) => e.listed && !(opts.audience === "shared"

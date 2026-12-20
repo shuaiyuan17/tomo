@@ -1,11 +1,6 @@
 /**
- * The daemon's own account of how its start went, for `tomo start`,
- * `tomo status` and `tomo init` to read: which channels came up, which did
- * not and why, and why the last run ended if it did not end cleanly.
- *
- * One small JSON file under `<tomoHome>/data`, rewritten whole (atomic rename)
- * by the daemon only. Readers treat anything unreadable as "no report": it is
- * a convenience for the CLI, never something the daemon depends on.
+ * The daemon's account of its start for `tomo start`, `status` and `init`.
+ * Written whole by the daemon only; readers treat unreadable as no report.
  */
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,37 +19,19 @@ export interface StartupReport {
   /** `starting` until every channel has settled; `failed`/`crashed` are written on the way out. */
   state: "starting" | "running" | "failed" | "crashed" | "stopped";
   channels: Record<string, ChannelHealth>;
-  /**
-   * The LaunchAgent will not start it again by itself: the start failed on a
-   * setup problem (exit 0, which the plist's KeepAlive does not restart), so
-   * the person fixes it and runs `tomo restart`. Absent otherwise.
-   */
+  /** Exited 0 on a setup problem, which KeepAlive does not restart: fix it and `tomo restart`. */
   waitingForFix?: true;
-  /**
-   * How many starts in a row ended on this same setup problem (`key`), this
-   * one included. A LaunchAgent start gives up (exit 0) only after a few, so
-   * a passing failure (a volume not yet mounted, a database briefly locked)
-   * still gets retried.
-   */
+  /** Starts in a row on this setup problem; launchd gives up only after a few, so a passing one is retried. */
   setupStreak?: { key: string; count: number };
   /** Why the process ended, for `failed` and `crashed`. */
   problem?: StartupProblem;
-  /**
-   * Per MCP server, the environment variables its config refers to that were
-   * not set in the daemon (so they expanded to ""). Only the daemon's own
-   * environment says this: under launchd it differs from a terminal's.
-   */
+  /** Env vars an MCP config names that were unset in the daemon (under launchd, not a terminal's environment). */
   mcpMissingEnv?: Record<string, string[]>;
   /** How the run before this one ended, when it did not stop cleanly. */
   previousExit?: UncleanExit;
 }
 
-/**
- * A run that ended without a clean stop. `vanished`: its report still said
- * `starting` or `running`, so it was killed (SIGKILL, launchd's exit
- * timeout, power loss) before it could write anything. `at` is when its
- * report was last written.
- */
+/** `vanished`: killed before it could write (still `starting` or `running`). `at`: its last write. */
 export interface UncleanExit {
   state: "failed" | "crashed" | "vanished";
   pid: number;
@@ -62,23 +39,14 @@ export interface UncleanExit {
   problem?: StartupProblem;
 }
 
-/**
- * How the run that wrote `report` ended, read once its process is gone; null
- * when it stopped cleanly or there is no report.
- */
+/** Once its process is gone; null when it stopped cleanly or wrote nothing. */
 export function uncleanExit(report: StartupReport | null): UncleanExit | null {
   if (!report || report.state === "stopped") return null;
   const state = report.state === "failed" || report.state === "crashed" ? report.state : "vanished";
   return { state, pid: report.pid, at: report.updatedAt, ...(report.problem ? { problem: report.problem } : {}) };
 }
 
-/**
- * The unclean end of the previous run the owner should hear about at this
- * start: a run that crashed or was killed, not one that failed to start
- * (that one never answered anybody). Once per streak: a run that itself
- * followed a crash already told them, so a crash loop does not message the
- * owner every half minute.
- */
+/** Crashed or killed, not failed to start; once per streak, so a crash loop does not message every half minute. */
 export function uncleanExitToTell(previous: StartupReport | null): UncleanExit | null {
   const exit = uncleanExit(previous);
   if (!exit || exit.state === "failed") return null;

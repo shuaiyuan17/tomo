@@ -1,36 +1,18 @@
 /**
- * A tool call and a guard's answer to it, in shapes of tomo's own: what a
- * guard judges before a runtime runs a tool, whichever runtime that is. No
- * SDK import and nothing from src/agent. A runtime's adapter builds the
- * `ToolCall` and turns the `GateDecision` back into its own reply (for Claude:
- * `agent/claude-tool-call.ts`, a PreToolUse hook).
+ * A tool call and a guard's answer to it in Tomo's own shapes, whichever
+ * runtime runs the tool; no SDK import. Each runtime's adapter builds the
+ * `ToolCall` and turns the `GateDecision` back into its own reply.
  *
- * A call carries what the runtime sent, verbatim, and next to it the few
- * fields the guards read, normalized by `kind`. `name` and `input` stay on the
- * call because the normalized fields are not enough for a guard:
- * - a rewrite hands back the complete input, so the guard that wraps a shell
- *   command copies every other field of the original;
- * - when a guard's own judgement throws, it falls back to a text search over
- *   the raw input, and denies only a call that names what it protects;
- * - a tool no kind describes is still scanned by field name (a secrets list
- *   applies to any tool that names a path);
- * - some rules are about one tool by name, and log lines and refusals name
- *   the tool as the model knows it.
- *
- * A normalized field is never coerced: it is set only when the raw value has
- * the expected type (a string field from a string, `background` from the
- * runtime's own flag). An input that is not an object, or a field of another
- * type, still gives a call, with those fields undefined and `input` as it
- * came. Each guard decides what a malformed call means; the adapter never
- * decides for it by making one look well-formed. An empty string is a string
- * and stays one.
+ * A call keeps the runtime's `name` and `input` verbatim beside the normalized
+ * fields: a rewrite must copy every other field, a guard whose judgement
+ * throws falls back to a text search of the raw input, unknown tools are
+ * scanned by field name, and refusals name the tool as the model knows it.
+ * A normalized field is never coerced: it is set only from a raw value of the
+ * expected type, so a malformed call still arrives, with those fields
+ * undefined, and each guard decides what it means.
  */
 
-/**
- * Which agent made a call, as far as the runtime said. `agentId` is set
- * exactly when a subagent made it; a caller with only `agentType` is the
- * session's own thread in a session that runs as that agent type.
- */
+/** `agentId` is set exactly when a subagent made the call; `agentType` alone is the session's own thread running as that agent type. */
 export interface ToolCaller {
   /** The runtime's id for the subagent. Absent on the session's own thread. */
   agentId?: string;
@@ -39,22 +21,11 @@ export interface ToolCaller {
 }
 
 /**
- * What a call does, with the fields the guards read. Paths, patterns and
- * commands are as spelled by the model: not expanded, not resolved.
- *
- * - `shell`: a command line (the Bash guards tokenize it; the sandbox wraps it).
- * - `read`: reads one named file.
- * - `write`: writes one named file, whether it creates, edits or patches it.
- *   One kind, because every guard bars the write tools as one set.
- * - `glob`: finds files by `pattern` under `path`; an absolute pattern names
- *   its own root, so the search guards need both.
- * - `grep`: searches file contents under `path`, in the files `glob` selects.
- *   Its search expression is not a field: no guard judges it as one.
- * - `list`: lists the directory `path`.
- * - `subagent`: starts a subagent. Whether it outlives the turn is the call's
- *   `background`.
- * - `mcp`: a tool of an MCP server, split into the server and the tool.
- * - `other`: everything else. A guard that cares matches on `name`.
+ * What a call does, with the fields the guards read, spelled as the model
+ * wrote them (not expanded or resolved). `write` covers create, edit and
+ * patch: every guard bars the write tools as one set. `glob` needs `pattern`
+ * and `path` because an absolute pattern names its own root. A guard that
+ * cares about an `other` call matches on `name`.
  */
 export type ToolCallKind =
   | { kind: "shell"; command?: string }
@@ -75,23 +46,13 @@ export type ToolCall = {
   name: string;
   /** The runtime's own input, verbatim: the same value, never a copy. */
   input: unknown;
-  /**
-   * The call asks to keep running after it returns. On every kind: a runtime
-   * may let any tool run in the background, and a pending compact refuses all
-   * of them. For a `subagent` it is the runtime's default when the call does
-   * not say.
-   */
+  /** On every kind (a pending compact refuses any background call); for a `subagent`, the runtime's default when the call does not say. */
   background: boolean;
   /** Set when the runtime named an agent; a subagent's call has `caller.agentId`. */
   caller?: ToolCaller;
 } & ToolCallKind;
 
-/**
- * A guard's answer. `rewrite` is the complete replacement input, in the
- * runtime's own shape (built from `call.input`). Allowing with a rewrite
- * neither approves the call nor silences the other gates: a refusal from any
- * of them still wins.
- */
+/** `rewrite` is the complete replacement input in the runtime's shape; a refusal from any other gate still wins. */
 export type GateDecision =
   | { allow: true; rewrite?: unknown }
   | { allow: false; reason: string };
@@ -108,16 +69,10 @@ export function deny(reason: string): GateDecision {
 }
 
 /**
- * One gate of a session's ordered list, with the name the list knows it by
- * (`agent/tool-gates.ts`). `matcher`, when set, is the one tool name the gate
- * was written for: it judges calls of that name and no other.
- *
- * That name is a Claude tool name (`SendMessage`), as are the names some
- * gates compare `call.name` with. On another runtime's calls a matcher gate
- * is therefore never asked and a by-name rule never fires. That is safe only
- * while that runtime's adapter refuses, by default, every tool that does
- * what those Claude tools do (runtime/opencode/tool-call.ts refuses
- * subagents, messaging between agents and anything it does not name).
+ * `matcher` is the one tool name the gate judges. Matchers and by-name rules
+ * use Claude tool names (`SendMessage`), so on another runtime they never
+ * fire: safe only while that runtime's adapter refuses by default every tool
+ * that does what those Claude tools do (runtime/opencode/tool-call.ts).
  */
 export interface NamedGate {
   name: string;
@@ -126,36 +81,18 @@ export interface NamedGate {
 }
 
 /**
- * Several gates as one, for a runtime that asks once per call. The rules are
- * the Claude CLI's own for several PreToolUse hooks, so a list of gates
- * decides the same whichever runtime asks. They are taken from what tomo
- * already depends on and pins: every hook is run and their answers combined,
- * "a refusal from any wins, the last `updatedInput` is kept"
- * (`installedHooks` and `assertPrivateMemoryGateLast` in
- * agent/sdk-options.ts, the private-memory guard's place at the end of that
- * list, tests/tool-gate-order.test.ts).
- *
- * 1. Every gate judges the original call. No gate sees another's rewrite, and
- *    every gate is asked, in list order, even after one has refused (a gate
- *    may keep a record of what it was asked).
- * 2. Any refusal wins, whatever the others answered and wherever it stands in
- *    the list. The reason is the first refusal's, in list order.
- * 3. The last rewrite is kept, whole: rewrites are never merged, and an
- *    earlier one is dropped without a word. A list with more than one
- *    rewriting gate must therefore put the one that matters last, as
- *    `installedHooks` does for the sandbox wrap.
- * 4. A gate that throws (or rejects) refuses, as a hook entry with
- *    `onFailure: "block"` does. So does a gate whose rewrite is not an object
- *    (`claudeHookOutput` throws on one), or whose answer is not a decision.
- *    `onGateError` hears the error (what it throws itself is dropped); the
- *    model reads a fixed line, never the error's text.
- *
- * A gate with a `matcher` is asked only about a call whose `name` equals it
- * (the CLI runs a hook entry with a matcher for that tool only). The
- * comparison is plain equality: tomo's matchers are single tool names.
- *
- * An empty list allows every call: what that means for a session is its
- * caller's to decide before it composes nothing.
+ * Several gates as one, by the Claude CLI's rules for several PreToolUse hooks
+ * (agent/sdk-options.ts `installedHooks`; tests/tool-gate-order.test.ts), so a
+ * list decides the same whichever runtime asks:
+ * 1. Every gate judges the original call and is asked, in order, even after a
+ *    refusal (a gate may keep a record of what it was asked).
+ * 2. Any refusal wins; the reason is the first refusal's.
+ * 3. The last rewrite is kept whole and earlier ones dropped, so the rewrite
+ *    that matters (the sandbox wrap) goes last.
+ * 4. A gate that throws, rewrites to a non-object or answers a non-decision
+ *    refuses; `onGateError` hears the error, the model reads a fixed line.
+ * A `matcher` gate is asked only when `name` equals it. An empty list allows
+ * every call: the caller decides what that means before composing nothing.
  */
 export function composeGates(
   gates: readonly NamedGate[],

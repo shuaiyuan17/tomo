@@ -1,14 +1,8 @@
-// What one check session reports (`report_checks`), collected and checked
-// against the changes it was given: which changes have every lens that
-// applies judged (those are marked verified, however the session ended: a
-// verdict's validity does not hang on the session's last message), and
-// the findings (every fail and hold) to append to `memory_checks`.
-//
-// The model's verdicts are validated here, not trusted: an id it was not
-// given is refused, an entry may not span files, a fail or hold needs a
-// reason, and a verdict on a lens that does not apply to a change (evidence or
-// temporal on a group's or a task's write) is dropped: that lens is reported
-// as not checked for it, whatever the model says.
+// What one check session reports (`report_checks`), validated, not trusted:
+// an id it was not given is refused, an entry may not span files, a fail or
+// hold needs a reason, and a verdict on a lens that does not apply is
+// dropped. Changes with every applicable lens judged are marked verified
+// however the session ended.
 import { MEMORY_CHECK_LENSES, removedSomething, type MemoryCheckFinding, type MemoryCheckLens, type MemoryCheckVerdict } from "./checks.js";
 import { applicableLenses, verifyRowFile, type VerifyRow } from "./verify-input.js";
 
@@ -52,23 +46,14 @@ interface Judgement {
 
 export class VerifyReport {
   private readonly rows = new Map<number, VerifyRow>();
-  /**
-   * `${id}:${lens}` → the verdict last reported for that change and lens.
-   * The last report wins: a later pass clears an earlier fail or hold, a
-   * later fail replaces an earlier one. One judgement object is shared by
-   * the changes of the entry that reported it, so they stay one finding.
-   */
+  /** The last report wins. One judgement shared by an entry's changes, so they stay one finding. */
   private readonly verdicts = new Map<string, Judgement>();
 
   constructor(rows: readonly VerifyRow[]) {
     for (const row of rows) this.rows.set(row.id, row);
   }
 
-  /**
-   * Take one `report_checks` call. All or nothing: an entry that does not
-   * validate refuses the whole call (the model is told why and calls again).
-   * Returns the text the tool answers with.
-   */
+  /** All or nothing: one invalid entry refuses the call. */
   add(entries: readonly ReportedEntry[]): { ok: boolean; text: string } {
     const problems: string[] = [];
     for (const [i, e] of entries.entries()) {
@@ -135,14 +120,7 @@ export class VerifyReport {
     return [...this.rows.values()].filter((row) => this.missingFor(row).length === 0).map((row) => row.id);
   }
 
-  /**
-   * The changes the check saw as the owner correcting a stored value: the
-   * evidence lens passed them and said so (a correction it could not back is
-   * not counted). Only covered ones, and of those only `onlyIds`; and only a
-   * change that removed something to correct (removedSomething: any
-   * non-blank, non-frontmatter line, short ones included): a grouped entry's
-   * flag does not mark the pure additions in its group.
-   */
+  /** Evidence passed and flagged as a correction, covered, and only changes that removed something: a group's flag does not mark its pure additions. */
   corrections(onlyIds?: ReadonlySet<number>): number[] {
     return this.covered()
       .filter((id) => !onlyIds || onlyIds.has(id))
@@ -153,13 +131,7 @@ export class VerifyReport {
       });
   }
 
-  /**
-   * The fails and holds standing (each change's last verdict per lens), on
-   * changes that are covered, one finding per reported entry and lens: a
-   * change left without all its verdicts comes back and is judged again
-   * whole, so a finding on it now would be recorded twice. `onlyIds`: keep
-   * just these changes (the ones the caller could mark verified).
-   */
+  /** Covered changes only: an uncovered one is judged again whole, and a finding now would be recorded twice. */
   findings(onlyIds?: ReadonlySet<number>): MemoryCheckFinding[] {
     const covered = new Set(this.covered().filter((id) => !onlyIds || onlyIds.has(id)));
     const grouped = new Map<Judgement, { lens: MemoryCheckLens; ids: number[] }>();

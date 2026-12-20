@@ -8,11 +8,7 @@ export interface CredentialCard {
   publishCredentialRequest(request: CredentialRequestView | null): void;
 }
 
-/**
- * The web UI: a password card, opened and withdrawn over the event stream
- * (`credential-request`). The value comes back through `broker.fulfill`, on its
- * own route, so there is no chat prompt and nothing to notify.
- */
+/** The value returns through `broker.fulfill` on its own route: no chat prompt. */
 export function webCaptureChannel(card: CredentialCard): CaptureChannel {
   return {
     name: "web",

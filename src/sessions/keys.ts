@@ -10,11 +10,8 @@ export function isDmSessionKey(key: string): boolean {
 }
 
 /**
- * Sub-session keys: `task:<id>`, where `<id>` is the short id the sub-session
- * store hands out (`s1`, `s2`, …). Ids are unique across every owning scope;
- * which session opened the task lives only in the task record (`parentKey`),
- * never in the key. A task key is neither a DM nor a channel conversation: it
- * has no chat of its own, so no reply target can be derived from it.
+ * `task:<id>`, ids unique across every owning scope; the parent lives only in
+ * the task record. A task key has no chat, so no reply target comes from it.
  */
 const TASK_SESSION_KEY_PREFIX = "task:";
 
@@ -41,12 +38,7 @@ export function taskIdFromSessionKey(key: string): string | undefined {
 
 export type SessionKind = "owner-dm" | "group" | "task" | "raw";
 
-/**
- * The one classification of a session key. `raw` is a `<channel>:<chatId>`
- * key that is not a group (legacy per-channel DM history). Decisions that
- * need a stance on every kind should switch on this rather than chain the
- * individual predicates, so a new kind cannot fall through to "raw DM".
- */
+/** Switch on this rather than chain predicates, so a new kind cannot fall through to "raw DM". */
 export function sessionKind(key: string): SessionKind {
   if (isDmSessionKey(key)) return "owner-dm";
   if (isTaskSessionKey(key)) return "task";
@@ -58,16 +50,9 @@ export function sessionKind(key: string): SessionKind {
 const CANONICAL_DM_KEY_RE = /^dm:[a-z0-9_-]+$/;
 
 /**
- * Strict form of `isDmSessionKey`, for decisions where a `dm:` prefix grants
- * authority rather than routing, such as administering another session's
- * records (`canManageJob`).
- *
- * `isDmSessionKey` stays a prefix test: identity names are only validated as
- * non-empty (`identitySchema` in src/config/owner.ts) and merely lowercased, so
- * `dm:two words` is a real key, and routing, audience, summons and
- * private-record visibility all decide on that predicate. A caller of this
- * strict test fails closed: a non-canonical key is denied the extra authority,
- * not treated as "not a DM".
+ * For decisions where `dm:` grants authority, not routing (`canManageJob`).
+ * `isDmSessionKey` stays a prefix test because `dm:two words` is a real key;
+ * this fails closed on a non-canonical one.
  */
 export function isCanonicalDmSessionKey(key: string): boolean {
   return CANONICAL_DM_KEY_RE.test(key.trim().toLowerCase());
@@ -98,10 +83,7 @@ export function replyTargetFromRawSessionKey(key: string): ReplyTarget | undefin
   return parsed ? { channelName: parsed.channelName, chatId: parsed.chatId } : undefined;
 }
 
-/**
- * Build a ReplyTarget for private notification fallback paths.
- * Group chats are deliberately excluded.
- */
+/** Never a group. */
 export function privateReplyTargetFromSessionKey(key: string): ReplyTarget | undefined {
   const parsed = parseRawSessionKey(key);
   if (!parsed) return undefined;
@@ -110,23 +92,15 @@ export function privateReplyTargetFromSessionKey(key: string): ReplyTarget | und
 }
 
 /**
- * Does a raw chatId belong to an identity's binding for that channel?
- * Exact match, plus iMessage handles and chat GUIDs matched by their
- * identifier on both sides: config usually binds the handle ("+15551234567")
- * while the provider keys sessions by chat GUID ("any;-;+15551234567"), but a
- * binding may also be the GUID itself, and owner checks pass the bare sender
- * handle rather than the chat GUID. Every comparison of a configured binding
- * against a live chatId or sender id (inbound routing, owner checks,
- * send_message targets, session migration) uses this: a bare `===` misses
- * iMessage.
+ * Exact match, plus iMessage handles and DM GUIDs by identifier on both sides
+ * (config binds "+15551234567", the provider keys "any;-;+15551234567").
+ * Every binding comparison uses this: a bare `===` misses iMessage.
  */
 export function matchesChannelBinding(channelName: string, chatId: string, bound: string | undefined): boolean {
   if (bound === undefined || bound === "") return false;
   if (bound === chatId) return true;
   if (channelName === "imessage") {
-    // Only a DM GUID ("<svc>;-;<handle>") reduces to its handle, on either
-    // side. Group GUIDs (";+;") stay exact so a group chat never matches a DM
-    // binding, nor the same group under another service prefix.
+    // Group GUIDs stay exact, so a group never matches a DM binding.
     if (isImessageGroupGuid(bound) || isImessageGroupGuid(chatId)) return false;
     return imessageHandlesMatch(bound, chatId);
   }
@@ -139,20 +113,10 @@ export function isImessageGroupGuid(id: string): boolean {
 }
 
 /**
- * The one normal form for an iMessage DM handle, shared by config parsing,
- * setup prompts, the imsg channel's sender ids and every owner/allowlist
- * comparison. Formatting drift between what a person typed into config and
- * what chat.db reports must never break the owner match:
- *
- * - a DM chat GUID (`iMessage;-;…`, `SMS;-;…`, `any;-;…`, any service) is
- *   reduced to its handle;
- * - a `tel:` / `sms:` / `mailto:` URI scheme (any case) is dropped;
- * - an email is lowercased;
- * - a phone number keeps its digits and a leading `+` (`+1 (555) 555-0123`
- *   → `+15555550123`).
- *
- * Group GUIDs (`;+;`) are not handles and come back trimmed but otherwise
- * untouched. A value with no digits and no `@` is returned trimmed.
+ * The one normal form for an iMessage DM handle, so config and chat.db
+ * formatting never break the owner match: a DM GUID becomes its handle,
+ * `tel:`/`sms:`/`mailto:` go, emails are lowercased, phones keep digits and a
+ * leading `+`. Group GUIDs come back only trimmed.
  */
 export function normalizeImessageHandle(raw: string): string {
   let value = raw.trim();
@@ -162,17 +126,12 @@ export function normalizeImessageHandle(raw: string): string {
   // (`iMessage;-;tel:+1…`) as well as on a bare handle.
   value = value.replace(HANDLE_URI_SCHEME_RE, "").trim();
   if (value.includes("@")) return value.toLowerCase();
-  // Only phone-shaped values are reduced to digits; anything else (a chat
-  // identifier, a business-chat URN) stays as it is, so two unrelated ids
-  // that happen to share digits can never be folded together.
+    // Only phone-shaped values become digits, so unrelated ids sharing digits never fold together.
   if (!PHONE_SHAPED_RE.test(value)) return value;
   const digits = value.replace(/\D/g, "");
   if (!digits) return value;
   if (value.startsWith("+")) return `+${digits}`;
-  // No "+": the country is unknown. Only the one unambiguous shape, 11 digits
-  // starting with 1 (a NANP number with its country code), becomes E.164.
-  // Anything else stays bare digits and matches nothing E.164-shaped:
-  // "4695550123" must never match Sweden's "+4695550123".
+  // No "+": only 11 digits starting with 1 (NANP) become E.164; "4695550123" must never match Sweden's "+4695550123".
   if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
   return digits;
 }
@@ -180,23 +139,14 @@ export function normalizeImessageHandle(raw: string): string {
 const PHONE_SHAPED_RE = /^\+?[\d\s().-]+$/;
 const HANDLE_URI_SCHEME_RE = /^(?:tel|sms|mailto):/i;
 
-/**
- * Do two iMessage DM handles (or DM GUIDs) name the same person? Their normal
- * forms (normalizeImessageHandle) must be exactly equal. Stripping "+" would
- * match numbers across countries (a bare "4695550123" against Sweden's
- * "+4695550123").
- */
+/** Normal forms exactly equal: stripping "+" would match across countries. */
 export function imessageHandlesMatch(a: string, b: string): boolean {
   const na = normalizeImessageHandle(a);
   const nb = normalizeImessageHandle(b);
   return na !== "" && na === nb;
 }
 
-/**
- * The raw `<channel>:<chatId>` session keys among `keys` that an identity's
- * (channel, binding) pair would have routed to before the identity existed:
- * the legacy per-channel sessions a new `dm:` session adopts. Groups never are.
- */
+/** The legacy per-channel sessions a new `dm:` session adopts. Never groups. */
 export function legacySessionKeysForBinding(keys: Iterable<string>, channelName: string, bound: string): string[] {
   const out: string[] = [];
   for (const key of keys) {

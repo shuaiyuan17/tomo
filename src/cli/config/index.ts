@@ -40,13 +40,7 @@ function describeReadFailure(err: ConfigReadError): string {
   return `Config at ${err.path} could not be read:\n  ${detail}`;
 }
 
-/**
- * A submenu hit an unreadable config: report and return to the menu, without
- * ending the command. The message holds for both causes, which the caller
- * cannot tell apart: a load failure at submenu open (the usual one), or a
- * save refused mid-submenu. In both, this action wrote nothing, and earlier
- * submenus in the same run may already have saved.
- */
+/** Reports without ending the command: this action wrote nothing, though earlier submenus may have saved. */
 function reportSubmenuReadFailure(err: ConfigReadError): void {
   p.log.error(
     `${describeReadFailure(err)}\n` +
@@ -75,10 +69,8 @@ async function runConfig(): Promise<void> {
       return;
     }
 
-    // Read the config once, up front. A parse failure does not end the
-    // command: the submenus that never touch config.json stay useful. It takes
-    // every read-modify-write submenu off the menu, since each would save a
-    // config missing everything that could not be read.
+    // A parse failure does not end the command, but takes every
+    // read-modify-write submenu off the menu.
     let readError: ConfigReadError | null = null;
     try {
       loadConfig();
@@ -110,10 +102,7 @@ async function runConfig(): Promise<void> {
     }
 
     for (;;) {
-      // Everything that calls loadConfig()/saveConfig() is unavailable while
-      // the file cannot be read. `sessions` is here, not below: it renders
-      // config-derived model overrides and all its actions save
-      // (`tomo sessions` is the read-only surface and still works).
+      // `sessions` belongs here: all its actions save.
       const options: Array<{ value: string; label: string; hint?: string }> = readError ? [] : [
         { value: "auth", label: "Anthropic authentication", hint: "Claude subscription or API key" },
         { value: "model", label: "Model", hint: "set default model" },

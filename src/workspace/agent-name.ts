@@ -17,13 +17,7 @@ function plain(text: string): string {
     .trim();
 }
 
-/**
- * The agent's name from IDENTITY.md: its first `Name:` line, as `tomo init`
- * writes it (`- **Name:** Claw`) or plainer (`Name: Claw`, `**Name**: Claw`,
- * `名字：克劳`). Emphasis is dropped; a trailing note (`Claw (he/him)`,
- * `Claw — picked 2026-04`) is not part of the name. Undefined when no line
- * names one.
- */
+/** The first `Name:` line, emphasis dropped, a trailing note (`Claw (he/him)`) not part of it. */
 export function parseIdentityName(markdown: string): string | undefined {
   for (const raw of markdown.split(/\r?\n/)) {
     const line = plain(raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""));
@@ -36,11 +30,7 @@ export function parseIdentityName(markdown: string): string | undefined {
   return undefined;
 }
 
-/**
- * The agent's name: `agent.name` from config when set; else IDENTITY.md's
- * Name line; else "Tomo". IDENTITY.md is re-read whenever its mtime or size
- * changes, so an edit shows on the next read without a restart.
- */
+/** `agent.name`, else IDENTITY.md (re-read on mtime or size change), else "Tomo". */
 export class AgentNameReader {
   private cache?: { key: string; name: string | undefined };
   constructor(private readonly options: { configured?: string | null; workspaceDir?: string }) {}

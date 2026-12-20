@@ -1,8 +1,5 @@
 // No imports: config.ts and the todo store both read this, and tests can load it without a config.
-/**
- * Limits of the todo primitive (`src/todos/`). Every number the tools enforce
- * lives here so an install can tune them; the defaults are starting values.
- */
+/** Every limit the tools enforce, tunable per install. */
 export interface TodoConfig {
   /** Open items at which `todo_add` refuses (owner-added items are never refused but count). */
   maxOpen: number;

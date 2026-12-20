@@ -1,8 +1,5 @@
-// The lock every writer of a compaction archive (`_archive_<sdkSessionId>.jsonl`)
-// holds around its append, and the image strip holds around its final
-// check-and-rename (src/sessions/archive-image-strip.ts). Without it an append
-// landing between the strip's last check and its rename would be written to
-// the old inode and lost with it.
+// Held by every compaction-archive appender and by the image strip around its
+// final check-and-rename: an append between the two would go to the old inode.
 import { basename, dirname, join } from "node:path";
 import { withFileLockSync, type FileLockOptions } from "../file-lock.js";
 
@@ -13,8 +10,6 @@ export function archiveLockPath(archivePath: string): string {
 
 /** Run `fn` (synchronous: open, write, close) with the archive's lock held. */
 export function withArchiveLockSync<T>(archivePath: string, fn: () => T, opts?: FileLockOptions): T {
-  // Never reclaimed from a live owner on this host, however long it holds it:
-  // a stolen lock is exactly the lost append it exists to prevent. A dead
-  // owner's lock is still reclaimed at once.
+  // Never reclaimed from a live owner: a stolen lock is the lost append it prevents.
   return withFileLockSync(archiveLockPath(archivePath), fn, { neverReclaimLiveOwner: true, ...opts });
 }

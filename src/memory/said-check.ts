@@ -1,7 +1,5 @@
-// What the weekly memory upkeep is handed: the week's `said` lines to check
-// against the conversation, and the two cores' sizes. Synchronous and
-// bounded: it runs in the rollup runner, on the daemon's event loop, right
-// before the nudge is sent.
+// What the weekly upkeep is handed: the week's `said` lines and the cores'
+// sizes. Synchronous and bounded: it runs on the daemon's event loop.
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isEnoent } from "../fs-utils.js";
@@ -17,11 +15,7 @@ import {
   readMemoryFile,
 } from "../workspace/memory-index.js";
 
-/**
- * How a line the owner's words do not back is settled: the weekly `said`
- * check's rules (lcm/runner.ts saidCheckText), and with the loop closed the
- * daily pass's for an evidence finding (memory/close.ts). One wording for both.
- */
+/** One wording for the weekly `said` check and the daily pass's evidence findings. */
 export const MISQUOTED_RULE = "- They said something else: correct the line to what they said, and keep `said` and its date.";
 export const OVERSTATED_RULE = "- The line says more than they did (a one-off written as a standing rule, a \"maybe\" as a decision, a wider scope): cut it back to what they said. Keep the extra as a separate `inferred` line only if it is still useful.";
 /** `today`: the date in "(no source found, checked …)". */
@@ -30,12 +24,7 @@ export const NO_SOURCE_RULE = (today: string): string =>
 
 /** At most this many lines are listed for one week; the rest are counted, not carried over. */
 export const SAID_CHECK_MAX_LINES = 20;
-/**
- * The most of one file that is read. Every write tool keeps a topic file
- * under MEMORY_FILE_HARD_KB and a core under half that, so this covers any
- * file the tools wrote; one an editor grew past it is read up to here, and
- * one slow read cannot hold the event loop for a whole file.
- */
+/** Covers any file the tools wrote; one slow read cannot hold the event loop for a hand-grown file. */
 const SAID_READ_MAX_BYTES = 4 * MEMORY_FILE_HARD_KB * 1024;
 /** A listed line is cut to this many characters (code points): the nudge stays small whatever a line holds. */
 const SAID_LINE_MAX_CHARS = 300;
@@ -43,11 +32,7 @@ const CORES = ["MEMORY.md", "private/MEMORY.md"] as const;
 
 /** `- YYYY-MM-DD [said] …` (or `*`), the per-line provenance prefix. */
 const SAID_LINE_RE = /^\s*[-*]\s+(\d{4})-(\d{2})-(\d{2})\s+\[said\]\s/;
-/**
- * A line an earlier check already turned `inferred` carries this note, so it
- * no longer matches; the note is matched too, so a line someone marked back
- * by hand is not checked twice in one week.
- */
+/** Matched too, so a line marked back by hand is not checked twice in a week. */
 const ALREADY_CHECKED_RE = /no source found, checked \d{4}-\d{2}-\d{2}/i;
 
 interface SaidLine {
@@ -74,14 +59,10 @@ function weekOfLocalDate(y: string, m: string, d: string): string | undefined {
 }
 
 /**
- * The lines to check for `week` (`YYYY-Www`): each line with the per-line
- * prefix `YYYY-MM-DD [said]` whose date (a local date) is in that ISO week.
- * The two cores first, read before the time-limited walk so a slow tree
- * can't crowd them out; then topic files by path. Not journal/ or archive/
- * folders (collectMemoryFiles skips them without includeUnlisted), not
- * groups/ (members' words are never `said`; not even read), not the people
- * registry, not attachments. private/ is included: the list only ever goes
- * to the owner's own DM session, and only while no group is summoned into it.
+ * `YYYY-MM-DD [said]` lines dated in `week`. Cores first, read before the
+ * timed walk; no journal/, archive/, groups/ (members' words are never
+ * `said`), people registry or attachments. private/ included: the list goes
+ * only to the owner's DM, and only with no group summoned in.
  */
 export function collectSaidLines(memoryDir: string, week: string, opts: { max?: number; budgetMs?: number; now?: () => number } = {}): SaidLines {
   const max = opts.max ?? SAID_CHECK_MAX_LINES;
@@ -137,12 +118,7 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
   return { lines, more, truncated: topics.truncated || partial };
 }
 
-/**
- * A core's size the way the prompt measures it (trimmed, then split): read
- * like every memory file (no links, regular files only, nonblocking) and only
- * up to the read bound. Null when it doesn't exist or can't be read; `over`
- * when it is past the bound.
- */
+/** Measured as the prompt does, read as the tools read. Null when absent or unreadable; `over` past the bound. */
 function coreSizeOnDisk(root: string, rel: string): { lines: number; bytes: number } | "over" | null {
   let read: ReturnType<typeof readMemoryFile>;
   try { read = readMemoryFile(join(root, rel), root, false, undefined, SAID_READ_MAX_BYTES); } catch { return null; }

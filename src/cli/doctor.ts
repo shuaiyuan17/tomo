@@ -1,12 +1,7 @@
 /**
- * `tomo doctor`: check everything a working Tomo needs, and give a one-line
- * fix for each problem. Strictly read-only: it reads files, asks programs
- * for their status, and makes read-only network calls (Telegram's getMe).
- * It never writes config, state, credentials or permissions, never starts or
- * stops anything, and never sends a message.
- *
- * Every check is a function of {@link DoctorEnv}, so tests run them against a
- * fake machine.
+ * `tomo doctor`: every check with a one-line fix. Strictly read-only: never
+ * writes, starts, stops or sends anything. Each check is a function of
+ * {@link DoctorEnv}, so tests use a fake machine.
  */
 import { observeServe, serveFinding, type ServeObservation } from "./tailscale-serve.js";
 import { Command } from "commander";
@@ -272,12 +267,7 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
 const OAUTH_RENEW_GRACE_MS = 10 * 60_000;
 const MCP_ENV_FIX = "Write the values into ~/.tomo/config.json (autostart does not see your shell's variables), then `tomo restart`";
 
-/**
- * MCP servers: each kept server's last connection state (only what the
- * running Tomo saw), its unset variables (the running Tomo's startup report),
- * and for OAuth servers the stored sign-in. Entries config dropped are
- * named and left to the Config line. Null with nothing configured.
- */
+/** What the running Tomo saw and reported, plus stored OAuth sign-ins. Null with nothing configured. */
 function mcpCheck(env: DoctorEnv): CheckResult | null {
   const servers = Object.entries(env.mcpServers ?? {});
   const dropped = droppedMcpEntries(env.configIssues);
@@ -413,12 +403,7 @@ export function opencodeRuntimeCheck(env: DoctorEnv): CheckResult | null {
   }
 }
 
-/**
- * What `tomo doctor` reads for the OpenCode line, from config.json as written.
- * Undefined, so no line at all, unless `runtimes.opencode.enabled` is on as
- * the daemon reads it (`true`, or "yes"/"on"/"true"/"1"); a config that
- * cannot be read is the Config line's to report.
- */
+/** No line unless enabled as the daemon reads it; an unreadable config is the Config line's to report. */
 export function opencodeRuntimeProbe(readConfig: () => string, status: () => OpencodeRuntimeStatus): (() => OpencodeRuntimeStatus) | undefined {
   let raw: unknown;
   try {
@@ -497,11 +482,7 @@ export function renderDoctor(results: readonly CheckResult[]): string[] {
   return lines;
 }
 
-/**
- * Whether Claude is signed in, without running Claude Code's login machinery
- * (its `auth status` rewrites ~/.claude.json): does its program run, and are
- * its stored OAuth credentials there (Keychain on macOS, else the file)?
- */
+/** Without Claude Code's `auth status`, which rewrites ~/.claude.json. */
 export async function claudeLoginState(
   version: () => Promise<boolean>,
   credentials: () => Promise<{ claudeAiOauth?: { accessToken?: string; refreshToken?: string } }>,

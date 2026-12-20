@@ -1,36 +1,15 @@
 import { join } from "node:path";
 
 /**
- * Everything the web views know about the Claude Agent SDK's on-disk
- * transcript format lives in this module: where the files are, which JSONL
- * records are conversation messages, where their content blocks sit, and
- * what a queued message looks like. The readers (subagent-reader.ts,
- * session-tools.ts) see only the normalised `Entry` below.
+ * Everything the web views know about the Agent SDK's transcript format. The
+ * readers (subagent-reader.ts, session-tools.ts) see only `Entry`.
  *
- * The SDK's own readers (`getSessionMessages`, `getSubagentMessages`,
- * `listSubagents`) do not fit, as of 0.3.325: each call reads the whole file
- * (a main transcript over 5 MiB from its last compact boundary on), parses
- * every line and rebuilds the parentUuid chain before applying
- * `limit`/`offset` as an array slice. With no byte cursor, the 2-second live
- * tail would re-read a multi-megabyte transcript every poll and "load
- * earlier" would re-read it per page. Its `dir` is a project working
- * directory resolved against `CLAUDE_CONFIG_DIR`, not the sessions directory
- * the daemon hands the web process, and its messages carry no byte offset to
- * key a stable item id on. `listSubagents` returns ids, not paths, from an
- * unbounded recursive walk.
- *
- * So this bounded byte-window reader pins the format instead:
- * tests/web-sdk-transcript-agreement.test.ts runs the SDK's readers and ours
- * over the same files, so an SDK upgrade that changes the format fails a test
- * instead of emptying the view; and a record the parser does not recognise
- * is counted (`problems`), surfaced in the view and logged once per file,
+ * The SDK's own readers parse the whole file on every call with no byte
+ * cursor, which a 2-second live tail cannot afford, and look in another
+ * directory. So this bounded byte-window reader pins the format, and
+ * tests/web-sdk-transcript-agreement.test.ts checks it against the SDK's
+ * readers. An unrecognised record is counted, shown and logged once per file,
  * never silently dropped.
- *
- * The content blocks themselves (text / thinking / tool_use / tool_result /
- * image) are the Anthropic Messages API's public shapes, which the SDK
- * stores verbatim (`SessionMessage.message`). The few tool formats the views
- * read more closely live here too: TodoWrite's input (the todo list),
- * WebFetch's `url`, and the links a WebSearch result lists.
  */
 
 /** An SDK session id as it names a transcript file (`<id>.jsonl`). */
@@ -59,11 +38,9 @@ export function metaModels(raw: string): unknown[] {
   const meta = JSON.parse(raw) as { pickedEffortModel?: unknown; model?: unknown } | null;
   const model = meta?.model;
   const picked = meta?.pickedEffortModel;
-  // A spawn-time override is an alias ("fable", "opus"), and `pickedEffortModel`
-  // is not always the id it resolved to: a "fable" subagent spawned from an Opus
-  // session can record `pickedEffortModel: "claude-opus-5-5"` and run on
-  // claude-fable-5-2. Trust it only when it is of the alias's family; otherwise
-  // say nothing, so the transcript's own model is read.
+  // `pickedEffortModel` is not always what an alias resolved to (a "fable"
+  // subagent from an Opus session can record an Opus id): trusted only when
+  // of the alias's family.
   if (typeof model === "string" && !model.startsWith("claude-") && model !== "inherit") {
     if (typeof picked === "string") return picked.includes(model) ? [picked] : [];
     return [model];
@@ -74,11 +51,7 @@ export function metaModels(raw: string): unknown[] {
 /** One part of a tool result's content. Images are counted, never carried. `link`: a `search_result` block's page. */
 export type ResultPart = { type: "text"; text: string } | { type: "image" } | { type: "other"; name: string; link?: WebLink };
 
-/**
- * One content block, in its original position (so an item id `<offset>:<index>`
- * stays the index the SDK wrote). `skip`: a known block the views do not show
- * (server-side tool blocks, documents…); `unreadable`: not a block we know.
- */
+/** At its original index (item ids `<offset>:<index>`). `skip`: known, not shown; `unreadable`: unknown. */
 export type Block =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
@@ -100,18 +73,11 @@ export type Entry =
 const PROBLEM_CODES = ["not_json", "no_type", "no_content", "bad_block", "unknown_block"] as const;
 export type Problem = typeof PROBLEM_CODES[number];
 
-/**
- * Block types the Messages API defines that the views deliberately do not
- * show. Anything outside this set and the shown ones is `unknown_block`.
- */
+/** Known blocks deliberately not shown; anything else unshown is `unknown_block`. */
 const SKIPPED_BLOCKS = new Set(["redacted_thinking", "document", "search_result", "container_upload", "tool_reference"]);
 const isServerToolBlock = (type: string) => /^[a-z_]+_tool_(use|result)$/.test(type) || type === "server_tool_use";
 
-/**
- * A complete JSONL line as an Entry, plus what in it could not be read.
- * Never throws. A line that is not JSON at all is `not_json` (a partial
- * line is never passed here: pages cut at the last newline).
- */
+/** Never throws; never given a partial line (pages cut at the last newline). */
 export function parseEntry(line: string): { entry: Entry; problems: Problem[] } {
   let record: unknown;
   try { record = JSON.parse(line); } catch { return { entry: { kind: "other" }, problems: ["not_json"] }; }
@@ -119,10 +85,8 @@ export function parseEntry(line: string): { entry: Entry; problems: Problem[] } 
   const r = record as { type?: unknown; timestamp?: unknown; isSidechain?: unknown; message?: unknown; attachment?: unknown };
   if (typeof r.type !== "string") return { entry: { kind: "other" }, problems: ["no_type"] };
   const ts = typeof r.timestamp === "string" ? Date.parse(r.timestamp) || undefined : undefined;
-  // A message sent while the subagent was busy is first written as a
-  // `queued_command` attachment; the SDK later folds it into the next API
-  // request (an `api-request-blob` entry, the API's own copy, never shown so
-  // that it is not shown twice).
+  // A message sent while busy is a `queued_command` attachment; its later
+  // `api-request-blob` copy is never shown, or it would show twice.
   if (r.type === "attachment") {
     const attachment = r.attachment as { type?: unknown; prompt?: unknown } | undefined;
     if (attachment?.type !== "queued_command" || typeof attachment.prompt !== "string" || !attachment.prompt.trim()) return { entry: { kind: "other" }, problems: [] };
@@ -210,11 +174,8 @@ export function fetchedPage(name: string, input: Record<string, unknown>): WebLi
 }
 
 /**
- * The links a WebSearch result lists. Claude Code writes the result as text:
- * `Web search results for query: "…"`, then for each search a line
- * `Links: [{"title":…,"url":…},…]` (JSON), then the model's commentary.
- * With citations on, the hits are `search_result` blocks instead. Any other
- * text (another tool's output that happens to say "Links:") yields nothing.
+ * Claude Code writes `Links: [{"title":…,"url":…}]` lines after the query line
+ * (with citations on, `search_result` blocks instead). Other text yields nothing.
  */
 export function searchResultLinks(parts: readonly ResultPart[]): WebLink[] {
   const links: WebLink[] = [];
@@ -241,11 +202,7 @@ export function searchResultLinks(parts: readonly ResultPart[]): WebLink[] {
 const TODO_STATUSES = ["pending", "in_progress", "completed"] as const;
 export interface Todo { content: string; status: typeof TODO_STATUSES[number]; activeForm?: string }
 
-/**
- * A TodoWrite call's list (`{ todos: [{ content, status, activeForm }] }`,
- * the SDK's TodoWriteInput), or undefined when the input is not that shape:
- * such a call is then shown as an ordinary one, never dropped.
- */
+/** Undefined when not that shape: the call is then shown as an ordinary one. */
 export function todoList(name: string, input: Record<string, unknown>): Todo[] | undefined {
   if (name !== "TodoWrite" || !Array.isArray(input.todos)) return undefined;
   const todos: Todo[] = [];
@@ -258,11 +215,7 @@ export function todoList(name: string, input: Record<string, unknown>): Todo[] |
   return todos;
 }
 
-/**
- * Cheap pre-filters for the main transcript scan (up to 16 MiB), so only the
- * lines that can hold a tool call or result are parsed. A format change that
- * defeats them is what the agreement test exists to catch.
- */
+/** A format change that defeats these pre-filters is what the agreement test catches. */
 export function mayHoldToolBlocks(line: string): boolean {
   return line.includes('"tool_use"') || line.includes('"tool_result"') || line.includes(TASK_NOTIFICATION_OPEN);
 }
@@ -283,12 +236,7 @@ export interface TaskNotice {
   /** The report it handed back; may be empty. */
   text: string;
 }
-/**
- * A user-role entry the CLI wrote itself when a background task ended: an
- * XML-ish envelope (`<task-notification>` with `<status>`, `<summary>`,
- * `<result>` …), not something a person typed. `Agent "<description>"
- * finished` in the summary marks a subagent. Undefined for any other text.
- */
+/** The CLI's `<task-notification>` envelope, not something a person typed; `Agent "…" finished` marks a subagent. */
 export function taskNotice(text: string): TaskNotice | undefined {
   const body = text.trimStart();
   if (!body.startsWith(TASK_NOTIFICATION_OPEN)) return undefined;
@@ -316,11 +264,7 @@ const MAX_REPORTED_FILES = 1_024;
 /** The web process sends these to the daemon (child.ts); unset, nothing is reported. */
 export function setUnreadableReporter(fn: ((report: UnreadableReport) => void) | undefined): void { reporter = fn; }
 
-/**
- * Report a file's unreadable entries (`count` lines, for these reasons) once
- * per file; later reads of it stay quiet. Only the last MAX_REPORTED_FILES
- * files are remembered: one reported longer ago is reported again.
- */
+/** Once per file, remembering the last MAX_REPORTED_FILES. */
 export function reportUnreadable(file: string, view: UnreadableReport["view"], count: number, problems: readonly Problem[]): void {
   if (count < 1 || reported.has(file)) return;
   if (reported.size >= MAX_REPORTED_FILES) reported.delete(reported.values().next().value!);

@@ -32,12 +32,7 @@ export interface CredentialOrigin {
   chatId: string;
 }
 
-/**
- * One way of asking the owner for a value. `message`: the owner's next typed
- * message in their private chat on this channel is the value (iMessage,
- * Telegram). `form`: the value arrives through `CredentialBroker.fulfill`, from
- * a password card the channel shows (the web UI).
- */
+/** `message`: the owner's next typed message in this private chat is the value. `form`: it arrives through `fulfill` (web card). */
 export interface CaptureChannel {
   readonly name: string;
   readonly kind: "message" | "form";
@@ -78,19 +73,12 @@ export type FulfillInput = { value: string } | { cancel: true };
 
 /**
  * Keeps a credential the owner sends on request away from the model.
- *
- * A request is asked on the channel the turn came in on: iMessage or Telegram
- * take the owner's next typed message in that private chat; the web UI shows a
- * password card whose value comes through `fulfill`, outside `/messages`.
- *
- * `handleInbound` runs in `InboundDispatcher.enqueueMessage` right after
- * admission, before routing, the transcript and the first log line that prints
- * message text. When in doubt it swallows a chat message: a false capture costs
- * the owner a repeated sentence and they are told, while a false pass is
- * permanent. So a reply racing the prompt is captured; while a request is open,
- * owner messages on the other chat channels are dropped (one may be the value); and if the state file cannot be
- * read, the chat channels it still names a request for are held back until it
- * can. The web UI's chat is never held or dropped: a value never arrives there.
+ * `handleInbound` runs right after admission, before routing, the transcript
+ * and any log of message text. In doubt it swallows: a false capture costs a
+ * repeated sentence, a false pass is permanent. So a reply racing the prompt
+ * is captured; while a request is open, owner messages on other chat
+ * channels are dropped; with the state file unreadable, the channels it still
+ * names are held. The web chat is never held (no value arrives there).
  */
 export class CredentialBroker {
   private state: BrokerState = { names: [], pending: null, closedWindows: [], consumedIds: [] };
@@ -134,11 +122,9 @@ export class CredentialBroker {
   }
 
   /**
-   * So a value still in a running child or a file is scrubbed after a restart.
-   * True when every stored value is known to the redactor. On failure (state
-   * unreadable, keychain unavailable) the redactor is marked not ready: the
-   * PostToolUse hook retries this with backoff and, meanwhile, withholds every
-   * tool output. The owner is told once.
+   * So a value in a running child or file is scrubbed after a restart. On
+   * failure the redactor is not ready: the PostToolUse hook retries with
+   * backoff and withholds every tool output meanwhile; the owner is told once.
    */
   async primeRedaction(): Promise<boolean> {
     if (this.held) this.loadState();
@@ -181,11 +167,7 @@ export class CredentialBroker {
     return viewOf(pending);
   }
 
-  /**
-   * Ask the owner for `name` on `origin`, the chat this turn came in on. Null
-   * origin: the turn was not the owner typing in one chat (a cron job, a
-   * heartbeat, a batch across channels), and nobody is there to answer.
-   */
+  /** Null origin (cron, heartbeat, a batch across channels): nobody is there to answer. */
   async request(name: string, purpose: string, sessionKey: string, origin: CredentialOrigin | null): Promise<RequestResult> {
     if (!isCredentialName(name)) {
       return { ok: false, error: `"${name}" is not a valid name. Use lowercase letters, digits, ".", "_" and "-", e.g. github-token.` };
@@ -351,11 +333,8 @@ export class CredentialBroker {
     this.markConsumed(channel, message);
     const valid = (message.attachmentCount ?? 0) === 0 && acceptableValue(value);
 
-    // Claim the request synchronously, before the first await. Deleting the
-    // message and writing the keychain both wait, and a second message landing
-    // meanwhile must find no open request: otherwise it is captured too and an
-    // ordinary sentence overwrites the value, or a later "cancel" is undone.
-    // Only an invalid value leaves the request open, to be answered again.
+    // Claimed before the first await, or a second message landing meanwhile is
+    // captured too and overwrites the value. Only an invalid value stays open.
     const cancelled = CANCEL_WORDS.has(value.toLowerCase());
     if (cancelled || valid) this.endRequest(pending);
 
@@ -505,11 +484,7 @@ function deletionAdvice(t: OwnerT<"credentials">, channelName: string): OwnerTex
   return channelName === "telegram" ? t("tidyTelegram") : t("tidyMessages");
 }
 
-/**
- * How a consumed message is remembered. iMessage ids are GUIDs, unique on their
- * own; Telegram's are small integers per chat, so a group's message 42 must not
- * match the owner's private message 42.
- */
+/** Telegram ids are small per-chat integers, so a group's 42 must not match the owner's 42. */
 function consumedKey(channelName: string, chatId: string, id: string): string {
   return channelName === "imessage" ? id : `${channelName}:${chatId}:${id}`;
 }

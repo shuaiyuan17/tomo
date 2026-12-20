@@ -4,23 +4,16 @@ import { isEnoent } from "../fs-utils.js";
 import { childEnv } from "../child-env.js";
 
 /**
- * Pairing by Tailscale identity (`web.tailnetPairing`, on unless set to false): a
- * device signed in to Tailscale as the owner, reaching Tomo through Tailscale
- * Serve, is given the web access token without typing it.
+ * Pairing by Tailscale identity (`web.tailnetPairing`): a device signed in as
+ * the owner, through Tailscale Serve, gets the web token without typing it.
+ * Serve strips client `Tailscale-User-*` headers and sets
+ * `Tailscale-User-Login` from its own WhoIs (user-owned devices only, never
+ * Funnel). Trusted only on this route, on the configured Serve origin, and
+ * when it names the owner's login (`web.tailnetOwner`, else this node's user).
  *
- * Serve deletes any client-sent `Tailscale-User-*` headers and sets
- * `Tailscale-User-Login` from its own WhoIs of the connection: only for
- * devices owned by a user (never tagged ones), never for Funnel traffic
- * (which gets `Tailscale-Funnel-Request` instead). Tomo trusts that header
- * only for this one route, only on the configured Serve origin, and only when
- * it names the owner's own Tailscale login: `web.tailnetOwner`, else the user
- * that owns this Mac's node (`tailscale status --json`).
- *
- * The trade-off (documented, accepted by the owner; `false` turns it off):
- * the listener is loopback-only, so the network cannot forge the header, but
- * another process on this Mac (another OS account, a sandboxed app) can
- * connect to loopback and send it, and so obtain the token it could not read
- * from `web-token`.
+ * The accepted trade-off (`false` turns it off): the network cannot forge the
+ * header on a loopback listener, but another process on this Mac can, and so
+ * obtain a token it could not read from `web-token`.
  */
 export const PAIR_PATH = "/api/v1/pair";
 
@@ -122,11 +115,7 @@ const OWNER_HINTS: Record<OwnerCause, string> = {
   no_owner: "this machine's node shows no owner; set web.tailnetOwner",
 };
 
-/**
- * The daemon log's line for a refusal the web process reported, or null for a
- * malformed one. The reason and cause must be known ones; the login (from a
- * Serve header) is cut short and stripped of control characters.
- */
+/** Null for a malformed report. Reason and cause must be known ones; the login is clipped and stripped of control characters. */
 export function describePairRefusal(value: Record<string, unknown>): string | null {
   const reason = PAIR_REFUSALS.find((known) => known === value.reason);
   if (!reason) return null;
@@ -209,14 +198,9 @@ const runCommand: CommandRunner = (command, args, options) => new Promise((resol
 });
 
 /**
- * This machine's `tailscale status --json`, from the first place the CLI is.
- *
- * `SHLVL` is set because the Mac app's own binary (the CLI of the App Store
- * and standalone apps, when no `tailscale` shim is installed) decides whether
- * it was run as the CLI by that variable: without it, as the web process's
- * pared-down environment is, it tries to start its GUI, fails, and says so on
- * stdout with exit status 0. So output that is not JSON counts as a failure
- * too, and the next place is tried.
+ * From the first place the CLI is. Without `SHLVL` the Mac app's binary thinks
+ * it is not run as the CLI, tries its GUI and exits 0 with text on stdout, so
+ * output that is not JSON counts as a failure and the next place is tried.
  */
 export async function tailscaleStatus(run: CommandRunner = runCommand, commands: readonly string[] = TAILSCALE_COMMANDS): Promise<string> {
   const env = { ...childEnv(), SHLVL: process.env.SHLVL || "1" };

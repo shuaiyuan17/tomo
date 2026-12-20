@@ -2,14 +2,9 @@ import { readJsonlFileSync } from "../jsonl.js";
 import { getSdkSessionPath } from "../sessions/index.js";
 
 /**
- * The header a summary event's text starts with, written in one place
- * (compact.ts) and read in three that accept different things. No reader is
- * to be tightened or widened: blocks on disk were written by older code, and
- * would then read differently.
- *
- * Written: `[<blockTag> — N events summarized]`, or
- * `[Compacted section — N events summarized]` with no tag, then a blank line,
- * then the summary.
+ * `[<blockTag> — N events summarized]` (or `[Compacted section — …]`), a
+ * blank line, then the summary. Three readers accept different things; none
+ * may be tightened or widened, as old blocks would read differently.
  */
 function summaryHeader(eventCount: number, blockTag?: string): string {
   return blockTag
@@ -22,31 +17,18 @@ export function summaryEventText(summary: string, eventCount: number, blockTag?:
   return `${summaryHeader(eventCount, blockTag)}\n\n${summary}`;
 }
 
-/**
- * The count of events a header says it summarized (`tomo lcm blocks`, the
- * web Study). The widest reader: the label before ` — ` is optional and
- * `event` may be singular. Only the header's start is matched; what follows
- * it does not matter.
- */
+/** The widest reader: label optional, `event` may be singular, only the start matched. */
 function summarizedEventCount(content: string): number | undefined {
   const count = /^\[(?:[^\]]+? — )?(\d+) events? summarized\]/.exec(content)?.[1];
   return count === undefined ? undefined : parseInt(count, 10);
 }
 
-/**
- * The text without its header, for the `tomo lcm blocks` preview. Takes any
- * bracketed first line(s) but only when exactly a blank line follows; any
- * other text is shown whole.
- */
+/** Any bracketed first line(s), only when exactly a blank line follows. */
 export function withoutHeaderForPreview(content: string): string {
   return content.replace(/^\[[^\]]+\]\n\n/, "");
 }
 
-/**
- * The text without its header, for forced compaction merging an earlier
- * block of the same day into the new summary's input. The bracket must close
- * on its first line; any whitespace after it goes too.
- */
+/** The bracket must close on its first line; whitespace after goes too. */
 export function withoutHeaderForMerge(content: string): string {
   return content.replace(/^\[[^\]\n]*\]\s*/, "");
 }

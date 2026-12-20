@@ -9,49 +9,14 @@ import { formatTomoEvent } from "../tomo-event.js";
 import { VoiceNotWantedError, type SendVoiceOptions } from "../channels/types.js";
 
 /**
- * When the message a turn answers was spoken (a voice note:
- * `IncomingMessage.voice`), the reply goes out as a spoken audio message,
- * made on this Mac with `say` and `afconvert` (no service, nothing leaves the
- * Mac).
- *
- * In a private chat on iMessage or Telegram (`voice.replyTextToo` off, the
- * default; `VoiceReplier.aloneIn`) each reply block is decided as it ships
- * (TurnRunner): one the voice can say whole (`speaksWhole`: no link, code, table or attachment, within the
- * spoken cap) goes out as a voice message in place of its text; one it
- * cannot, or whose voice was not made in {@link VOICE_BLOCK_SYNTH_TIMEOUT_MS}
- * or not sent, goes out as text. Nothing is held: each block keeps the
- * delivery rules of any other. The transcript, and so the web history, keeps
- * the text either way. Everywhere else (a group, the web and app,
- * `voice.replyTextToo` on) the reply goes out as text first and then, once
- * the turn is over, also as voice.
- *
- * What is read aloud (`speakableText`) is the reply's prose only:
- * - `MEDIA:` / `STICKER:` tags are dropped; so are fenced code blocks and
- *   tables (nobody wants a diff read out), and bare URLs.
- * - Markdown is reduced to its words: `[label](url)` reads as "label", inline
- *   code keeps its text, emphasis, heading and quote marks and list bullets go.
- * - Long replies are cut to about {@link DM_MAX_SPOKEN_SECONDS} seconds of
- *   speech ({@link GROUP_MAX_SPOKEN_SECONDS} in a group), at the last sentence
- *   end before the limit when there is one. The full text is in the chat.
- * - Nothing left to say (a reply that was only code or links): no voice.
- *
- * The voice is the system voice for `voice.language` (Tingting for zh-CN,
- * Samantha for en-US, ...; `pickSayVoice`), except that a reply written in
- * the other script than the setting expects is read by a voice for it: a
- * mostly-Chinese reply with an English setting gets a zh-CN voice, a reply
- * with no Chinese at all under a Chinese setting an en-US one.
- *
- * A private chat speaks when `voice.reply` is on (default), a group
- * only when `voice.replyInGroups` is (default off; `voiceReplyAllowed`).
- *
- * A turn answering a voice message that will be spoken carries
- * {@link voiceReplyNote} (prompt only): talk, keep it short, no markdown, and
- * send what cannot be read aloud (links, code, tables, long lists) with
- * send_message, which is never spoken, saying so in the reply.
- * The per-block fallback to text stays for a reply that has such things anyway.
- *
- * Silent turns (NO_REPLY), error replies and cut-off replies never speak:
- * TurnRunner only asks for a voice reply after a clean, non-silent reply.
+ * Spoken replies to voice messages, made on this Mac (`say`, `afconvert`).
+ * In a private iMessage or Telegram chat with `replyTextToo` off, each block
+ * that `speaksWhole` goes out as voice instead of text, else as text; the
+ * transcript keeps the text. Elsewhere, text first, then voice after the
+ * turn. Only prose is read (code, tables, URLs, tags dropped), cut at a
+ * sentence near the length cap. The voice follows `voice.language`, or the
+ * reply's script when it differs. Silent, error and cut-off replies never
+ * speak.
  */
 
 /** Spoken length cap in a private chat. */
@@ -298,11 +263,7 @@ export class SayVoiceSynthesizer implements VoiceSynthesizer {
     return ogg;
   }
 
-  /**
-   * Clear what an earlier run left (now) and keep clearing every SWEEP_EVERY_MS,
-   * so the last reply's audio does not stay for good when no other voice
-   * message comes. The timer does not hold the process open.
-   */
+  /** Now and every SWEEP_EVERY_MS; the timer does not hold the process open. */
   startSweeping(): void {
     if (this.sweeper) return;
     void this.sweep();
@@ -346,19 +307,10 @@ export interface VoiceReplyTarget {
  */
 export const VOICE_BLOCK_SYNTH_TIMEOUT_MS = 20_000;
 
-/**
- * `synthTimeoutMs`: give up on the voice (null) when it is not made in time
- * (the synthesis and any Ogg/Opus copy); the audio made later is deleted,
- * never sent. `shouldSend`: whether it is still wanted, asked while it is
- * made and right before the upload; false sends nothing (null).
- */
+  /** Too late: null, and the late audio is deleted. `shouldSend` false at any check: nothing sent. */
 export interface VoiceReplyOptions { synthTimeoutMs?: number; shouldSend?: () => boolean }
 
-/**
- * Speak `response` into `target` (see the module header). Never throws; the
- * audio file sent, or null when none went out. `aloneIn`: whether a voice
- * reply in `target` takes the place of the text (unset: never).
- */
+/** Never throws; the file sent, or null. `aloneIn`: the voice replaces the text there. */
 export type VoiceReplier = ((target: VoiceReplyTarget, response: string, options?: VoiceReplyOptions) => Promise<string | null>) & {
   aloneIn?(target: VoiceReplyTarget): boolean;
   /** Whether a reply to a voice message is spoken in a group (`isGroup`) or a private chat (unset: never). */
@@ -373,12 +325,7 @@ export function voiceReplyNote(): string {
   );
 }
 
-/**
- * Whether a voice message saying `response` says all of it: no attachment,
- * code block, table, image or address (a link, bare or `[label](url)`, a
- * domain, a host), also inside a quote or a list, something to say, and
- * nothing cut at `maxSeconds`.
- */
+/** No attachment, code, table, image or address anywhere, something to say, nothing cut. */
 export function speaksWhole(response: string, maxSeconds = DM_MAX_SPOKEN_SECONDS): boolean {
   const { mediaPaths, stickerIds } = extractAttachments(response);
   if (mediaPaths.length > 0 || stickerIds.length > 0) return false;
@@ -395,23 +342,13 @@ export function voiceReplyAllowed(voice: { reply: boolean; replyInGroups: boolea
 /** What the replier reads at each reply: the live config's `voice` section. */
 export interface VoiceReplySettings { language: string; reply: boolean; replyInGroups: boolean; replyTextToo?: boolean }
 
-/**
- * Whether a voice reply in `target` goes out alone, without the text: a
- * private chat on a channel that can send one, voice replies on there, and
- * `voice.replyTextToo` off. Never in a group or on the web (the web and app
- * show the text and the audio together).
- */
+/** Never in a group or on the web, which show text and audio together. */
 export function voiceReplyAlone(voice: VoiceReplySettings, target: VoiceReplyTarget): boolean {
   return !target.isGroup && target.channel.name !== "web" && typeof target.channel.sendVoice === "function"
     && voiceReplyAllowed(voice, false) && !voice.replyTextToo;
 }
 
-/**
- * `making`'s result, or null when it is not there within `ms` or
- * `shouldSend` turns false first (checked every {@link GIVE_UP_POLL_MS}, so a
- * reply given up on does not wait out the cap). A file it makes later is
- * deleted.
- */
+/** Polled every GIVE_UP_POLL_MS, so a reply given up on does not wait the cap; a late file is deleted. */
 async function withinTime(making: Promise<string | null>, ms: number, shouldSend: () => boolean = () => true): Promise<string | null> {
   let late = false;
   let timer: ReturnType<typeof setTimeout> | undefined;

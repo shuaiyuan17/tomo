@@ -23,11 +23,9 @@ export const MAX_BUFFER_BYTES = 2 * 1024 * 1024;
 export const WEB_REACTIONS = ["love", "like", "dislike", "laugh", "emphasize", "question"] as const satisfies readonly MessageReaction[];
 export type WebReaction = (typeof WEB_REACTIONS)[number];
 /**
- * The earlier message a web message answers, as the iMessage channel sees a
- * long-press Reply or a tapback: its text, quoted to the agent by the same
- * `[replying to: "…"]` / `[reacting to: "…"] [tapback: …]` markers
- * (channels/text-utils.ts). With `reaction` the message is the tapback, and
- * carries no text or attachments of its own.
+ * The earlier message a web message answers, quoted to the agent with the
+ * iMessage markers (channels/text-utils.ts). With `reaction` the message is
+ * the tapback and carries no text or attachments.
  */
 export const webReplySchema = z.object({
   text: z.string().max(WEB_REPLY_TEXT_LIMIT),
@@ -74,10 +72,7 @@ export interface WebSession {
   stats: Pick<SessionStats, "contextUsed" | "contextMax" | "contextEstimated">;
   lastActiveAt: number | null;
 }
-/** `setupRequired`: why the owner's chat is unavailable. `owner`: no owner is
- *  configured. `ambiguous`: several older per-channel conversations match the
- *  owner and none has been picked yet (the owner's next DM starts the shared
- *  one). Truthy either way, so older pages that test it still work. */
+/** `setupRequired`: `owner`, none configured; `ambiguous`, several older conversations match and none is picked yet. */
 export interface WebCatalog { sessions: WebSession[]; ownerId: string | null; setupRequired: false | "owner" | "ambiguous" }
 /** `unknown`: may or may not have run (handed to the SDK, then the turn
  *  failed). `interrupted`: accepted, then the daemon restarted before it
@@ -94,11 +89,7 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
 export interface HistoryMessage extends SessionMessage { id: string }
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; revision?: string }
 type WebTaskState = "running" | "completed" | "failed" | "stopped" | "ended";
-/**
- * The owner's sub-sessions (long tasks on `task:<id>` keys, src/agent/subsessions)
- * as the Tasks rail lists them. Archived ones are never shown; ended ones only
- * for SUBSESSION_ENDED_VISIBLE_MS (src/web/subsessions-view.ts).
- */
+/** As the Tasks rail lists them: never archived ones; ended ones for SUBSESSION_ENDED_VISIBLE_MS. */
 export type WebSubsessionStatus = "queued" | "active" | "waiting" | "finished" | "cancelled" | "failed";
 export interface WebSubsession {
   /** `s1`, `s2`, … */
@@ -107,19 +98,11 @@ export interface WebSubsession {
   status: WebSubsessionStatus;
   /** Set exactly when status is `waiting`. */
   waitingOn?: "owner" | "external";
-  /**
-   * Finished, and its report asks the owner to do this (review and merge a
-   * PR, make a choice): the rail shows it as "Needs you" and keeps it in view
-   * until they have done it. Set only while finished.
-   */
+  /** Finished, and its report asks the owner to do this: shown as "Needs you" until done. */
   ownerAction?: string;
   /** Which of its reports `ownerAction` belongs to (1, 2, …): what the Done button answers. Set exactly with ownerAction. */
   reportSeq?: number;
-  /**
-   * What it asks of the owner while it waits on them, on one line, clipped:
-   * the question it asked, or, when it was paused instead, why. The list
-   * shows it as what the task needs. Absent from an older daemon.
-   */
+  /** What it asks of the owner while waiting, one clipped line: its question, or why it was paused. */
   ask?: string;
   /** What it is doing now: the plan step it marked in progress (task_plan). */
   step?: string;
@@ -127,25 +110,13 @@ export interface WebSubsession {
   progress?: { done: number; total: number };
   /** A turn is running on it right now. */
   working: boolean;
-  /**
-   * Set (true) while it is waiting on something external but its own
-   * background work (a command, a subagent) is still running: it wakes by
-   * itself when that reports back, so the rail shows it as working.
-   */
+  /** Waiting, but its own background work still runs and will wake it: shown as working. */
   background?: true;
   /** The model id its turns run on (its own, else the configured default), resolved: e.g. claude-sonnet-5-5. */
   model?: string;
-  /**
-   * Where it runs when not in a Claude session on this machine: `managed`,
-   * Anthropic's cloud (Claude Managed Agents), shown with a cloud next to its
-   * model; `acp`, another vendor's agent CLI here (see `agent`).
-   */
+  /** `managed`: Anthropic's cloud (Claude Managed Agents); `acp`: another vendor's agent CLI here (see `agent`). */
   backend?: "managed" | "acp";
-  /**
-   * backend acp: it runs in another vendor's agent CLI on this machine, on
-   * the owner's subscription with that vendor: the agent's label ("Codex").
-   * Shown in place of a cloud, with its quota unknown.
-   */
+  /** backend acp: the agent's label ("Codex"), on the owner's subscription with that vendor; quota unknown. */
   agent?: string;
   /** backend managed: what it has spent so far (list price) and its cap, in US dollars. */
   spentUsd?: number;
@@ -159,22 +130,12 @@ export interface WebSubsession {
   revision: number;
   /** The owner may write to it (not cancelled or failed). */
   writable: boolean;
-  /**
-   * How much of the model's context window its conversation filled when its
-   * last turn ended, in tokens. `max`: the window, when known. Absent when
-   * no reading is known (no turn yet, a cloud task, right after a compaction)
-   * or the task will not run again.
-   */
+  /** Context filled when its last turn ended, in tokens (`max`: the window). Absent when unknown or it will not run again. */
   context?: { used: number; max?: number };
   /** The pull and merge requests it opened itself, oldest first (at most 10). Absent when none. */
   pullRequests?: WebPullRequest[];
 }
-/**
- * A GitHub pull request or GitLab merge request a task opened. Everything
- * after `number` is what the host last said, read with the machine's own
- * `gh` / `glab`: all of it absent while that is not known (not asked yet, the
- * tool is missing or signed out, no access), when there is only a link.
- */
+/** Fields after `number` are what `gh` / `glab` last said, all absent while unknown (only a link). */
 export interface WebPullRequest {
   /** https, checked: safe to open. */
   url: string;
@@ -189,11 +150,7 @@ export interface WebPullRequest {
   additions?: number;
   deletions?: number;
 }
-/**
- * One compaction of a task's conversation. `by`: "main", its owning session
- * asked; "limit", over the configured size; "auto", the SDK's own (context
- * near the model's window). `before` / `after`: the context in tokens, when known.
- */
+/** `by`: "main" (its session asked), "limit" (configured size), "auto" (the SDK's). Token counts when known. */
 export interface WebSubsessionCompaction { at: number; by: "main" | "limit" | "auto"; before?: number; after?: number }
 /** One line of the owner ↔ task conversation (what the owner wrote, and what the task said back through its tools). */
 interface WebSubsessionEntry {
@@ -242,10 +199,8 @@ export interface WebSubsessionDetail extends WebSubsession {
   compactions?: WebSubsessionCompaction[];
 }
 /**
- * `available: false`: sub-sessions are off, or their table cannot be read right now.
- * `searched`: the answer to a search (`?q=`), so `tasks` are the matches and not the rail's
- * list. A client reads it to tell a tomo that searched from an older one, which ignores `q`
- * and answers with its list.
+ * `available: false`: off, or unreadable now. `searched`: `tasks` are the
+ * matches for `?q=`; an older tomo ignores `q` and sends its list.
  */
 export interface WebSubsessionList { available: boolean; searched?: true; tasks: WebSubsession[] }
 /** The owner's message to one of their sub-sessions (the same as `/s <id> <text>` in their DM). */
@@ -260,21 +215,12 @@ export type SubsessionDoneInput = z.infer<typeof subsessionDoneSchema>;
 export interface WebSubsessionDoneResult { task: WebSubsession }
 /** A sub-session id as the routes accept it. */
 export const SUBSESSION_ID = /^s[1-9]\d{0,8}$/;
-/**
- * A task id as the board (tasks.ts) and the `task` / `task-action` RPCs accept
- * it. Wider than the task routes in api/routes.ts, which take only `SUBAGENT_ID`
- * (sdk-transcript.ts, no `.` or `:`): a task whose id holds either would be
- * listed on the board but every route for it would answer 404.
- */
+/** Wider than `SUBAGENT_ID` in the task routes (no `.` or `:`): such a task is listed but every route answers 404. */
 export const BOARD_TASK_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /** A subagent / background task for the read-only "working now" panel. */
 export interface WebTask {
-  /**
-   * The browser session it runs in. For a task of one of the owner's
-   * sub-sessions (`subsessionId` set) this is an id of its own, in no catalog:
-   * the task routes take it like any other.
-   */
+  /** For a sub-session's task (`subsessionId` set), an id of its own in no catalog. */
   sessionId: string;
   /** Set when it is the work of one of the owner's sub-sessions (`s12`): shown in that task's view, not as a conversation's. */
   subsessionId?: string;
@@ -286,10 +232,7 @@ export interface WebTask {
   description: string;
   parentTaskId?: string;
   ambient: boolean;
-  /**
-   * Set while the task is in the SDK's background set: it runs on after Tomo has replied.
-   * Absent for a foreground one (a blocking tool call the turn is waiting on).
-   */
+  /** In the SDK's background set: runs on after Tomo replied. Absent: a tool call the turn waits on. */
   background?: true;
   /** Daemon clock, ms epoch. */
   startedAt: number;
@@ -306,21 +249,16 @@ type TodoStatus = "pending" | "in_progress" | "completed";
 /** One entry of the agent's todo list (TodoWrite). `activeForm`: the present-tense label shown while it is in progress. */
 export interface TodoEntry { content: string; status: TodoStatus; activeForm?: string }
 /**
- * One of Tomo's own tools (tomo-internal) as a card or a sentence shows it: the
- * fields it reads from the call's raw input, each clipped and scrubbed on its
- * own (src/web/activity.ts). `kind` is the tool's name without the
- * `mcp__tomo-internal__` prefix; a page that meets a kind it does not know
- * shows the plain tool line.
+ * One of Tomo's own tools as the page shows it, fields clipped and scrubbed
+ * (src/web/activity.ts). `kind` is the name without `mcp__tomo-internal__`; an
+ * unknown kind shows the plain tool line.
  */
 export type ToolActivity =
   | { kind: "task_spawn"; title: string; brief: string; briefTruncated?: true; model?: string; quoted?: true }
   | { kind: "task_message"; id: string; text: string; textTruncated?: true; withOwner?: true }
   | { kind: "task_cancel" | "task_done" | "task_needs_owner"; id: string; reason?: string }
   | { kind: "task_status"; id?: string }
-  /**
-   * `text`: the message without its MEDIA:/STICKER: tags (`media`: file names only; `stickers`: how many); `chars`: the whole message's length.
-   * `toOwner`: to the owner's own conversation; `targetId`: the WebSession.id of the conversation it went to.
-   */
+  /** `text` without MEDIA:/STICKER: tags; `chars`: the whole length; `targetId`: the WebSession.id it went to. */
   | { kind: "send_message"; target: string; toOwner?: true; targetId?: string; mode: "direct" | "delegate"; text: string; textTruncated?: true; chars: number; media?: string[]; stickers?: number;
     replyTo?: string; effect?: string }
   | { kind: "react_to_message"; target: string; reaction: string; remove?: true }
@@ -345,9 +283,8 @@ export type ToolActivity =
   | { kind: "lcm_rollup"; level: "daily" | "weekly" | "monthly" | "yearly"; period?: string }
   | { kind: "upsert_person"; name: string }
   /**
-   * The memory tools: `path` relative to memory/. `created`: a memory_write of a new file (`if_version: "new"`);
-   * `old` / `new`: a memory_str_replace's two texts, each clipped to 80 characters; `lines`: how many a memory_append adds;
-   * `pathAltered`: the shown path (`to` for a move) is not the exact one (collapsed, clipped, scrubbed), so it is not a link.
+   * `path` relative to memory/. `old` / `new` clipped to 80 characters.
+   * `pathAltered`: the shown path is not exact, so it is not a link.
    */
   | { kind: "memory_write"; path: string; pathAltered?: true; created?: true; chars?: number }
   | { kind: "memory_str_replace"; path: string; pathAltered?: true; old: string; new: string }
@@ -358,11 +295,8 @@ export type ToolActivity =
   | { kind: "memory_list"; prefix?: string }
   | { kind: "memory_search"; query: string };
 /**
- * What an internal tool's (successful) result says happened, read from its
- * text (src/web/activity.ts). `id`: what it made or touched (s12, t-41, a cron
- * job id); `status`: a task's status, a pet's mood, a rollup's status; `count`:
- * how many a list or search found; `delivery`: what became of a task_message;
- * `noop`: it returned normally but nothing happened (the tool's own sentence).
+ * What a successful internal tool result says happened (src/web/activity.ts).
+ * `noop`: it returned normally but nothing happened.
  */
 export interface ToolOutcome {
   id?: string; status?: string; count?: number; note?: string; noop?: string;
@@ -376,11 +310,7 @@ export interface ToolOutcome {
   firesOnce?: true;
   /** request_credential: the channel the owner was asked on. */
   channel?: string;
-  /**
-   * react_to_message: the message of this conversation it went on, as the daemon picked it (absent: older
-   * records, or one that came in before tomo started): its channel, its `timestamp` in the transcript, and
-   * the start of its text. A client shows the reaction on the one message that has all three, or nowhere.
-   */
+  /** react_to_message's target as the daemon picked it; shown on the one message matching all three, or nowhere. */
   reacted?: { channel: string; at: number; text: string };
 }
 /** One entry of a subagent's transcript, as the read-only task view shows it. */
@@ -410,16 +340,9 @@ export type SubagentItem =
 export type CallItem = Extract<SubagentItem, { kind: "tool" | "todos" }>;
 /** The prompt the subagent was given: the first entry of its transcript. */
 export interface SubagentBrief { text: string; truncated: boolean }
-/**
- * A byte window of complete transcript lines: page back with `before=start`, tail with `after=end`.
- * `unreadable`: lines in this window the reader did not recognise (sdk-transcript.ts); the view says some entries could not be read.
- */
+/** Complete lines only: page back with `before=start`, tail with `after=end`. `unreadable`: lines not recognised. */
 export interface SubagentPage { items: SubagentItem[]; start: number; end: number; size: number; hasEarlier: boolean; unreadable?: number }
-/**
- * The tool calls of a conversation's current SDK transcript, for the chat to
- * show inline. `end`: read on with `after=end&transcript=…`; `complete`: the
- * scan reached the requested time (or the transcript's start).
- */
+/** Read on with `after=end&transcript=…`; `complete`: the scan reached the requested time or the start. */
 export interface SessionTools { items: SubagentItem[]; end: number; transcript: string; complete: boolean;
   /** Lines read for this answer that the reader did not recognise. */
   unreadable?: number }
@@ -445,11 +368,7 @@ export interface WebUsageProfile {
   windows: WebUsageWindow[];
 }
 
-/**
- * Claude subscription usage, as the `/usage` command reads it. `state` names
- * what happened: ok, empty (the endpoint returned no windows), or why it
- * failed (no_token, network, timeout, http_error, …).
- */
+/** `state`: ok, empty (no windows), or why it failed. */
 export interface WebUsage {
   profiles?: WebUsageProfile[];
   state: "ok" | "empty" | "api_key" | "no_token" | "credentials_unreadable" | "token_expired" | "refresh_pending"
@@ -470,11 +389,7 @@ export interface WebUsage {
   /** The daemon's clock when it answered: the browser converts every time above to its own clock with it. */
   serverNow: number;
 }
-/**
- * RPC deadline for `usage`: under the HTTP socket timeout (30 s), above the
- * daemon's own usage deadline, so a slow endpoint becomes a "timeout" state
- * rather than a dropped connection.
- */
+/** Above the daemon's own usage deadline and under the 30 s socket timeout, so slowness is a "timeout" state. */
 export const USAGE_RPC_TIMEOUT_MS = 24_000;
 /** An MCP reconnect waits on the SDK (the daemon gives up at 20s); under the HTTP socket timeout too. */
 export const MCP_RECONNECT_RPC_TIMEOUT_MS = 24_000;
@@ -539,10 +454,7 @@ export interface WebCostTasks {
   /** Sums over every task in the range: their own turns, and the relay turns tied to one of them. */
   selfCostUsd: number;
   relayCostUsd: number;
-  /**
-   * Relay turns tied to no single task: a wake that carried several tasks'
-   * news at once, or rows from before relay turns named their task.
-   */
+  /** Relay turns tied to no single task. */
   unattributedRelayCostUsd: number;
 }
 export interface WebCostCron {
@@ -610,10 +522,8 @@ export interface WebCostLimitWindow {
 /** The newest quota sample in `limits.ndjson`; null when there is none. */
 export interface WebCostLimits { sampledAt: string; source: string; windows: WebCostLimitWindow[] }
 /**
- * `GET /api/v1/cost?from&to`: the Study Cost page, from the usage ledger
- * (`~/.tomo/data/usage/YYYY-MM.ndjson`). Every dollar figure is the SDK's
- * estimate at API list prices, never a bill. Dates are `YYYY-MM-DD` in
- * `timeZone` (the owner's), whose midnights are the day boundaries.
+ * `GET /api/v1/cost?from&to`, from the usage ledger. Dollars are estimates at
+ * list prices, never a bill. Dates `YYYY-MM-DD` in `timeZone` (the owner's).
  */
 export interface WebCost {
   from: string;
@@ -628,32 +538,18 @@ export interface WebCost {
   /** The Tasks category, task by task. totals.byCategory.tasks = selfCostUsd + relayCostUsd + unattributedRelayCostUsd. */
   tasks: WebCostTasks;
   crons: WebCostCron[];
-  /**
-   * Group by group, costliest first: each group's own conversation and the
-   * sub-sessions it owns, and its daily cap when its policy sets one. Absent
-   * from older servers.
-   */
+  /** Costliest first, each with the sub-sessions it owns and its daily cap. Absent from older servers. */
   groups?: WebCostGroup[];
   /**
-   * Per model, from rows that carry the split; `unsplitCostUsd` is the rest of
-   * the range's cost, so the two add up to totals.costUsd, and category by
-   * category to totals.byCategory. The rest is negative where a row's models
-   * claim more than the row cost.
+   * From rows that carry the split; `unsplitCostUsd` is the rest, so the two
+   * add up to the totals. Negative where a row's models claim more than it cost.
    */
   models: WebCostModel[];
   unsplitCostUsd: number;
-  /**
-   * Turns whose row names no model (history from the activity log, a resume
-   * with no baseline, a turn that used nothing). Not tied to `unsplitCostUsd`
-   * being 0 or not: such a turn may be free, and a split may cover only part
-   * of a row.
-   */
+  /** Turns whose row names no model; unrelated to `unsplitCostUsd` (such a turn may be free). */
   unsplitTurns: number;
   unsplitByCategory: WebCostSplit;
-  /**
-   * Cloud tasks in the range, costliest first: money billed to the API key.
-   * In none of the other figures, which are estimates of subscription use.
-   */
+  /** Billed to the API key, so in none of the other figures (subscription estimates). */
   cloud: { costUsd: number; list: { id: string; label: string; costUsd: number }[] };
   topTurns: WebCostTurn[];
   /** Relative to today, whatever the range. */
@@ -661,12 +557,7 @@ export interface WebCost {
   limits: WebCostLimits | null;
   generatedAt: number;
 }
-/**
- * What the SDK reports about a session's running turn besides its content.
- * `retry` and `tool` describe the moment and lapse as the turn moves on;
- * `refusal`, `error` and `stopped` say how it went and stay until the next
- * message.
- */
+/** `retry` and `tool` lapse as the turn moves on; `refusal`, `error` and `stopped` stay until the next message. */
 export type WebTurnStatus =
   | { kind: "retry"; attempt: number; max: number; delayMs: number; error: string }
   | { kind: "tool"; tool: string; elapsed: number }
@@ -687,38 +578,23 @@ export interface WebRateLimit {
   at: number;
 }
 // ---- Tomo's home (see src/home/scene.ts) ----
-/**
- * One thing on the Shelf (src/shelf/files.ts): a file directly in
- * `<workspace>/shelf/`, or in one of its folders (`folder`, absent at the
- * top). `name` is the file's own name; the file routes take its path,
- * `<folder>/<name>` (shelfPath). `updatedAt`: epoch ms.
- */
+/** A file in `<workspace>/shelf/` or one of its folders; file routes take `<folder>/<name>` (shelfPath). */
 export interface WebShelfItem { name: string; folder?: string; kind: ShelfKind; title: string; size: number; updatedAt: number }
 /** A folder on the Shelf (one level only): how many files it has, its newest file's time (absent when empty), its files; `truncated` when fewer are listed than it holds. */
 export interface WebShelfFolder { name: string; count: number; updatedAt?: number; items: WebShelfItem[]; truncated?: true }
 /**
- * GET /api/v1/shelf: the files at the top, newest first, at most 500; and
- * the folders (added later: a client that predates them reads `items` only),
- * most recently changed first, at most 200, each with at most 500 files.
- * At most 10,000 directory entries are looked at and 2,000 items listed in
- * all; `truncated` (added later, absent otherwise) says a limit cut something.
+ * Top files newest first (at most 500); folders most recently changed first
+ * (at most 200 of 500 files each; older clients read `items` only).
+ * `truncated`: a limit (10,000 entries looked at, 2,000 listed) cut something.
  */
 export interface WebShelf { items: WebShelfItem[]; folders: WebShelfFolder[]; truncated?: true }
 
-/**
- * The scene the page draws: always a valid one. `problems` is set when the
- * file Tomo last wrote is not valid, and `scene` is then the last good one
- * (or the starter). `revision` changes whenever `scene` or an asset does.
- */
+/** Always valid: with `problems`, `scene` is the last good one (or the starter). `revision` changes with scene or an asset. */
 export interface WebHome { scene: HomeScene; revision: string; starter: boolean; problems?: string[]; status: HomeStatus }
 /** A picture of the room as a browser drew it, for Tomo to look at: a PNG as base64, at most HOME_SNAPSHOT_MAX_BYTES decoded. */
 export const HOME_SNAPSHOT_MAX_BYTES = 1024 * 1024;
 export const homeSnapshotSchema = z.object({ requestId: z.uuid().optional(), revision: z.string().max(80), png: z.string().min(1).max(Math.ceil(HOME_SNAPSHOT_MAX_BYTES * 4 / 3) + 4).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict();
-/**
- * An open credential request the owner answers in the web UI's password card
- * (src/credentials/broker.ts). Name and purpose only: no event, snapshot or
- * response ever carries a value.
- */
+/** Name and purpose only: no event, snapshot or response ever carries a value. */
 export interface WebCredentialRequest { id: string; name: string; purpose: string; expiresAt: number }
 /** The card's answer (POST /credentials/<id>): the value, or a refusal. Its own route, never /messages. */
 export const credentialSubmitSchema = z.union([
@@ -729,11 +605,8 @@ export type WebCredentialSubmit = z.infer<typeof credentialSubmitSchema>;
 /** Answer to the card: the value was stored, or the request was refused. Never echoes the value. */
 export interface WebCredentialResult { status: "stored" | "cancelled" }
 /**
- * A group's open `request_permission` (src/permissions/broker.ts), for the
- * owner's card: the group, the path as the harness resolved it, read or
- * write, the agent's own reason and the triggering call. One per group.
- * `action`: a tool call the group's turn may not make by itself (path empty,
- * access meaningless); it is allowed once or denied.
+ * One per group. `action`: a tool call the group's turn may not make by
+ * itself (path empty), allowed once or denied.
  */
 export interface WebPermissionRequest { id: string; code: string; group: string; path: string; access: "read" | "write"; reason: string; command?: string; expiresAt: number; action?: { tool: string; summary: string } }
 /** The card's answer (POST /permissions/<id>). */
@@ -788,11 +661,7 @@ export interface WebBootstrap extends WebCatalog {
   blocks: Extract<WebEvent, { type: "block" }>[];
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
-  /**
-   * Optional features this daemon serves (absent on older daemons). `uploads`: images can be attached; `files`: any
-   * other file can. `maxImageBytes` / `maxFileBytes`: the largest upload taken as an image / as any other file.
-   * `homePage`: the version (SHA-256) of the embedded room page, GET /home/page; absent: none, or an older daemon.
-   */
+  /** Absent on older daemons. `homePage`: SHA-256 of the embedded room page, GET /home/page. */
   capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
@@ -816,10 +685,7 @@ export interface WebScreenFrame { status: "live" | "locked" | "away" | "unconfir
 interface WebMemoryEntry { path: string; kind: "directory" | "file" }
 /** A persona file at the workspace root: the Memory page's Core self section (`src/web/persona-files.ts`). */
 export type WebPersonaName = "SOUL.md" | "AGENT.md" | "IDENTITY.md" | "CONTINUITY.md";
-/**
- * One persona file. `content` and `rev` (its version, for a save) when it could be read; else why not:
- * `missing` (not created: Tomo uses its built-in default), `unreadable` (a link, not a file), `tooLarge`.
- */
+/** `content` and `rev` when readable; else `missing` (built-in default used), `unreadable` (a link), `tooLarge`. */
 export interface WebPersonaFile { name: WebPersonaName; content?: string; rev?: string; modifiedAt?: number; missing?: true; unreadable?: true; tooLarge?: true }
 /** `GET /api/v1/persona`: the four files, always in the same order. `PUT /api/v1/persona/<name>` answers with one. */
 export interface WebPersonaList { files: WebPersonaFile[] }
@@ -833,10 +699,8 @@ export interface WebMemoryFile {
   /** The parsed people record, when `category` is `person` or the owner's own card. */
   person?: WebMemoryPerson;
   /**
-   * The memory loop on this file (`src/memory/public-marks.ts`): lines changed in the last 7 days (1-based, in
-   * `content`; the newest change per line, by kind of turn only) and the nightly check's findings still to be handled
-   * (lens, verdict, status, time and, when found in `content`, its lines). Never a finding's reason or quoted text.
-   * Absent: no loop data (or an older daemon).
+   * `src/memory/public-marks.ts`: lines changed in 7 days and open findings.
+   * Never a finding's reason or quoted text. Absent: no loop data.
    */
   marks?: WebMemoryFileMarks;
 }
@@ -966,11 +830,7 @@ export interface WebTodos {
 }
 /** Finished todos one `/todos` response carries. */
 export const MAX_WEB_TODO_RESOLUTIONS = 20;
-/**
- * `GET /api/v1/machine`: the machine Tomo runs on (src/machine/). A figure this machine does not give is `null`,
- * never zero, so one missing source never costs the page the rest. Sizes are bytes, times epoch ms, and nothing
- * here is worded for one client: a label is the client's to write.
- */
+/** A figure this machine does not give is `null`, never zero. Bytes, epoch ms; labels are the client's to write. */
 export interface WebMachine {
   sampledAt: number;
   platform: "macos" | "linux" | "other";
@@ -1007,10 +867,7 @@ export interface WebMachineProcess {
   /** Share of the whole machine (0–100), like `cpu.percent`; times `cpu.cores` is the per-core figure `top` shows. */
   cpuPercent: number;
   memoryBytes: number;
-  /**
-   * null: not Tomo's. `daemon`: Tomo itself, `web`: the process serving this page, `claude` / `codex`: an agent it
-   * runs, `channel`: a messaging bridge, `helper`: anything else started by one of these (a tool, a build, an MCP server).
-   */
+  /** null: not Tomo's. `helper`: anything else one of these started (a tool, a build, an MCP server). */
   kind: "daemon" | "web" | "claude" | "codex" | "channel" | "helper" | null;
   /** The conversation it works for, when that is known. `taskId` ("s12"): a sub-session. */
   session: WebMachineSession | null;
@@ -1038,12 +895,7 @@ export interface WebContext {
 export interface WebConfigField { path: string[]; secret: boolean; set: boolean; /** Length of a masked string. */ length?: number; value?: string | number | boolean | null | Array<string | number | boolean | null> | Record<string, never> }
 export interface WebConfigView { missing: boolean; modifiedAt: number | null; fields: WebConfigField[]; truncated: boolean }
 type McpConnectionState = "connected" | "failed" | "needs-auth" | "pending" | "disabled";
-/**
- * One `mcpServers` entry of the saved file. `target`: a stdio command or a
- * remote host, when safe to show. `problem`: why the daemon drops the entry
- * (a config error). `pending`: how the file differs from the config the
- * running daemon started with, so the entry changes only after a restart.
- */
+/** `problem`: why the daemon drops it. `pending`: differs from what the daemon started with, so applies after a restart. */
 export interface WebMcpServer {
   name: string; enabled: boolean; type: string; oauth: boolean; timeout: number | null; alwaysLoad: boolean; configured: string[];
   target: string | null; problem: string | null;
@@ -1058,12 +910,7 @@ interface WebMcpLiveSession { sessionId: string; connections: WebMcpConnection[]
 export interface WebMcpTool { name: string; description?: string; readOnly?: boolean; destructive?: boolean }
 /** Tomo's own OAuth state of a configured server (no token, no error text). */
 export type WebMcpOAuthState = "ready" | "login-required" | "auth-pending" | "auth-failed";
-/**
- * Daemon answer to the `mcp-status` RPC. `tools`: each server's tools, from
- * the first live session that reports them. `loaded`: the entry digests of
- * the config the daemon started with (`mcpEntryFingerprints`); the web
- * process compares and drops them, they never reach the page.
- */
+/** `loaded`: entry digests of the started config; the web process compares and drops them, never sent to the page. */
 export interface WebMcpLive {
   sessions: WebMcpLiveSession[];
   oauth: Array<{ name: string; oauth: WebMcpOAuthState }>;
@@ -1082,21 +929,13 @@ export interface WebMcpView {
 export const mcpReconnectSchema = z.object({ server: z.string().regex(MCP_LIVE_NAME_RE) }).strict();
 /** The owner pressed Sign in on one server (POST /api/v1/mcp/login). */
 export const mcpLoginSchema = z.object({ server: z.string().regex(SERVER_NAME_RE) }).strict();
-/**
- * Its answer: the authorize URL to open (`reused` when a sign-in was already
- * waiting), or why none could start: `no_oauth` (the entry has no `oauth`
- * block), `unknown_server`, `no_headers`, `not_interactive` (it signed in
- * without a browser), `failed` (the log has why).
- */
+/** `reused`: a sign-in was already waiting. `not_interactive`: it signed in without a browser. */
 export type WebMcpLoginResult = { url: string; reused: boolean } | { error: "unknown_server" | "no_oauth" | "no_headers" | "not_interactive" | "failed" };
 /** The address a browser on another device ended on after signing in (POST /api/v1/mcp/login/complete). */
 export const mcpLoginCompleteSchema = z.object({ redirect: z.string().min(1).max(4096) }).strict();
 export interface WebMcpLoginCompleteResult { status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }
 const mcpConfigName = z.string().regex(SERVER_NAME_RE);
-/**
- * Add entries to `mcpServers` (POST /api/v1/mcp/servers): name → the entry as written in config.json.
- * No more in one request than the Study lists in all (MAX_MCP_LISTED, 128); the daemon checks the total with what is already there.
- */
+/** No more per request than the Study lists in all (MAX_MCP_LISTED); the daemon checks the total. */
 export const mcpAddSchema = z.object({
   servers: z.record(mcpConfigName, z.record(z.string(), z.unknown()))
     .refine((servers) => Object.keys(servers).length >= 1 && Object.keys(servers).length <= 128, { message: "1 to 128 servers" }),
@@ -1237,12 +1076,7 @@ const validZone = (tz: string) => { try { new Intl.DateTimeFormat("en-US", { tim
 /** A job's name and message, as `schedule_create` bounds them. */
 const cronNameSchema = z.string().trim().min(1).max(80).regex(NO_CONTROL);
 const cronMessageSchema = z.string().max(4000).regex(NO_CONTROL_BUT_LINES).refine((text) => text.trim().length > 0);
-/**
- * A schedule the Study sends: a date-time (with or without an offset; without
- * one the daemon's zone applies), an interval, or a five- or six-field cron
- * expression with an optional IANA zone. Whether it has a future run is the
- * store's check.
- */
+/** A date-time (no offset: the daemon's zone), an interval, or a 5/6-field cron with an optional zone. */
 const cronScheduleSchema = z.discriminatedUnion("kind", [
   // A wall-clock time and the zone it is read in; the daemon resolves the instant (DST included).
   z.object({ kind: z.literal("at"), local: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), tz: z.string().min(1).max(64).refine(validZone) }).strict(),
@@ -1351,11 +1185,9 @@ export const rpcSchema = z.discriminatedUnion("method", [
 ]);
 export type Rpc = z.infer<typeof rpcSchema>;
 /**
- * Default deadline of a web → daemon RPC. Long enough to ride out a daemon
- * event-loop stall of 10–20 s (a build or a simulator hogging the machine)
- * instead of failing the request; under the HTTP socket timeout (30 s). An RPC
- * the web process gave up on is still answered by the daemon when it catches
- * up (a late `message` is still admitted: query it by its requestId).
+ * Rides out a 10–20 s daemon stall, under the 30 s socket timeout. The daemon
+ * still answers an RPC the web gave up on (a late `message` is admitted:
+ * query it by requestId).
  */
 export const RPC_TIMEOUT_MS = 20_000;
 /** The deadline of one RPC method: a few wait on something slower than the daemon itself. */
@@ -1376,20 +1208,13 @@ export interface WebTaskActionResult { done: boolean }
 export interface WebStopResult { stopped: boolean }
 /** Answer to a compact request: queued, or one is already outstanding. */
 export interface WebCompactResult { status: "queued" | "already_requested"; requestId: string }
-/**
- * The latest compact request and where it stands: accepted (queued for
- * Tomo), declined (refused: tasks were running), done (the turn finished and
- * the recorded context clearly dropped), unverified (the turn finished but
- * no drop is visible: Tomo may have skipped it), failed (it did not finish).
- */
+/** `unverified`: the turn finished but no context drop is visible. `declined`: tasks were running. */
 export interface WebCompactState { requestId: string; state: "accepted" | "declined" | "done" | "unverified" | "failed"; at: number }
 
 /**
- * A link's card (GET /api/v1/sessions/<id>/link-preview?url=…). The server
- * fetched it; every picture and sound is served by the server too
- * (`/api/v1/link-assets/<id>`, a same-origin <img> or <audio>), so the page
- * never connects to the site. Every text field is the site's text, one line,
- * shown as text. `null` (HTTP 200): nothing to show, the link stays a link.
+ * Fetched by the server, which also serves every picture and sound, so the
+ * page never connects to the site. Text fields are the site's, shown as text.
+ * `null`: nothing to show.
  */
 export type WebLinkPreview =
   | { kind: "page"; url: string; title: string; description?: string; site?: string; image?: string }

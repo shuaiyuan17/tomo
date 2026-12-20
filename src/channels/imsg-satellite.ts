@@ -3,14 +3,9 @@ import { log } from "../logger.js";
 import { isTransientSqliteError } from "./imsg-attachment-lookup.js";
 
 /**
- * Resolves a message GUID to its chat.db `message.service` value: "iMessage",
- * "iMessageLite" (Apple's satellite relay), "SMS", "RCS".
- *
- * The channel admits an owner DM only on an iMessage row (isImessageService)
- * and marks satellite rows. imsg's JSON (through v0.22) exposes no service on
- * message rows, and a chat GUID's prefix is "any;" whatever the service, so
- * the channel reads it straight from chat.db (Tomo already needs Full Disk
- * Access).
+ * A GUID's chat.db `message.service` ("iMessage", "iMessageLite", "SMS",
+ * "RCS"). Owner DMs are admitted only on iMessage rows; imsg's JSON exposes no
+ * service and a chat GUID's prefix does not say, so it is read from chat.db.
  */
 export interface ServiceLookup {
   /** chat.db `message.service` for a GUID, or undefined when unknown/unavailable. */
@@ -42,16 +37,10 @@ export interface SqliteModule {
 }
 
 /**
- * chat.db-backed `ServiceLookup`. Opens the database read-only on first use
- * (lazy, so construction never throws), prepares one statement, and caches
- * found services in a small LRU so a hot chat doesn't re-hit sqlite per
- * message. A GUID not found is not cached: the row may not be visible yet,
- * and its replay must look again. Any failure (no Full Disk Access, missing
- * DB, schema drift) answers `undefined`: the channel retries such a row and
- * never admits it. A busy/locked database is retried on the next call;
- * anything else at most once per REOPEN_INTERVAL_MS, so fixing the cause
- * needs no restart. Once closed it stays closed: a straggling caller must not
- * reopen the handle after channel teardown.
+ * Read-only, opened lazily. Found services are cached (LRU); a GUID not found
+ * is not (its replay must look again). Any failure answers `undefined`, so the
+ * row is retried and never admitted. Busy/locked retries next call, anything
+ * else at most once per REOPEN_INTERVAL_MS. Once closed it stays closed.
  */
 export class ChatDbServiceLookup implements ServiceLookup {
   private db: SqliteDatabase | null = null;

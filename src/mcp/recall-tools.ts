@@ -43,18 +43,9 @@ export interface RecallGroupSource {
   title?: string;
 }
 
-/**
- * What `scope: "all"` needs: present only on the owner's DM session. Every
- * other session (a group's, another DM) has `scope` too, but "all" is refused
- * there, so the model is told rather than silently given the narrower search.
- */
+/** Owner DM only; elsewhere "all" is refused, not silently narrowed. */
 export interface RecallScopeAllDeps {
-  /**
-   * Per call: may the turn in flight search the group chats? A getter, as for
-   * `canSearch`: while a group is summoned in, the owner's DM session runs on
-   * the shared prompt, and group chat history must not be pulled into a
-   * session a group can read.
-   */
+  /** Per call: during a summon the session runs on the shared prompt. */
   allowed: () => boolean;
   /** The group chats, read per call (a group can be added at any time). */
   groups: () => RecallGroupSource[];
@@ -74,13 +65,7 @@ export interface RecallSearchOutcome {
   stopped: boolean;
 }
 
-/**
- * The recall tool's dependencies: transcript reads pre-bound to the calling
- * session's key (internal-server.ts), so `search` and `recall` read only the
- * session's own history. The one widening is
- * `scopeAll`, given to the owner's DM session alone, which adds the group
- * chats; nothing gives any other session a way into the DM (one way only).
- */
+/** Bound to the caller's key; `scopeAll` (owner DM) is the one widening, and nothing reaches the DM from elsewhere. */
 export interface RecallToolDeps {
   /** Browse by time range: the most recent messages in the window. */
   search(opts: RecallSearchOpts): SessionMessage[];
@@ -90,24 +75,13 @@ export interface RecallToolDeps {
   onSearch?: (outcome: RecallSearchOutcome) => void;
   /** Millisecond wall clock, for the default window. Defaults to `Date.now`. */
   now?: () => number;
-  /**
-   * Per-call gate: may this turn read the bound session's transcript? A
-   * getter, because a session's audience is not fixed for its lifetime: a
-   * summoned group's messages run on the owner's `dm:` session (router
-   * `summonGroup`), so the bound transcript is the owner's private DM history
-   * while a group steers the turn, and a coalesced batch can mix both.
-   * Undefined: recall is always allowed.
-   */
+  /** Per call: during a summon the transcript is the owner's private history. Undefined: always allowed. */
   canSearch?: () => boolean;
   /** `scope: "all"`: see `RecallScopeAllDeps`. Absent: "all" is refused. */
   scopeAll?: RecallScopeAllDeps;
 }
 
-/**
- * Refusal text for a turn that may not read its session's transcript. Names
- * the reason and the way round it, so the model can tell the user rather than
- * retrying with a different query.
- */
+/** Names the reason and the way round, so the model tells the user instead of retrying. */
 export const RECALL_FOREIGN_AUDIENCE_REFUSAL =
   "recall is unavailable while a group is summoned into this session. This turn's messages come from a summoned group (or span several audiences), and the transcript here is the owner's private DM history — not something to surface into a group-steered turn. Ask again in the owner's own DM, or `/dismiss` the summon first.";
 
@@ -145,10 +119,7 @@ function isLowSurrogate(code: number): boolean {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
-/**
- * At most `EXCERPT_CHARS` of `content`, placed so that `matchIndex` (where the
- * first matched word starts) is inside it.
- */
+/** Placed so the first matched word is inside it. */
 function excerptAround(content: string, matchIndex: number): string {
   if (content.length <= EXCERPT_CHARS) return content;
   const latestStart = content.length - EXCERPT_CHARS;
@@ -178,12 +149,7 @@ export interface RecallWindow {
 
 const DEFAULT_WINDOW_NOTE = ` (the last ${RECALL_DEFAULT_WINDOW_DAYS} days; use after to go further)`;
 
-/**
- * How far back a scored search looked. When the scan ran out of budget this
- * is where it stopped, and how to pick up from there; otherwise the window's
- * lower bound, with the default window named so a miss is not read as "never
- * said".
- */
+/** Where a budget-cut scan stopped, or the window's bound, so a miss is not read as "never said". */
 function searchedBackTo(recall: TranscriptRecall, window: RecallWindow, toTime?: number): { short: string; note: string } {
   if (!recall.stopped) {
     const reach = `${formatDate(window.fromTime)}${window.defaultWindow ? DEFAULT_WINDOW_NOTE : ""}`;
@@ -285,11 +251,7 @@ function cleanGroupTitle(title: string | undefined): string {
   return Array.from(flat).slice(0, MAX_GROUP_TITLE_CHARS).join("").trim();
 }
 
-/**
- * How each group is named in results: `group "<title>"`, with the session key
- * added when two groups share a title, and the key alone when there is none.
- * Exported for tests.
- */
+/** The key is added when titles collide. Exported for tests. */
 export function groupLabels(groups: readonly RecallGroupSource[]): Map<string, string> {
   const counts = new Map<string, number>();
   for (const group of groups) {
@@ -312,20 +274,10 @@ function hitTime(msg: SessionMessage): number {
 }
 
 /**
- * A scored search of this conversation and every group chat, under one budget
- * (`RecallScopeAllDeps.budget`, the store's 300 ms by default: the search is
- * synchronous on the daemon's event loop however many transcripts it reads).
- *
- * The budget is shared out group chats first and this conversation last,
- * each taking an equal part of what is left when its turn comes. So every
- * conversation gets at least an equal part of the whole, what a small
- * transcript leaves passes on, and this conversation, usually the longest,
- * gets the rest. One large group cannot starve the others: each is searched,
- * newest first, as far as its part goes, and says where it stopped.
- *
- * Each conversation is scored on its own (word rarity is that conversation's),
- * keeps its own best `limit`, and the best `limit` of all of them are kept.
- * Exported for tests.
+ * One budget on the daemon's thread, shared groups first, each taking an
+ * equal part of what is left, this conversation last: no group starves the
+ * others, and each says where it stopped. Scored per conversation, best
+ * `limit` overall. Exported for tests.
  */
 export function recallAcross(
   own: (opts: RecallScoredOpts) => TranscriptRecall,
@@ -433,10 +385,7 @@ export function formatRecallAcross(across: RecallAcross, window: RecallWindow, t
   ].join("\n");
 }
 
-/**
- * The group chats a `scope: "all"` recall reads, from the session registry's
- * entries: every group session once, with its latest chat title.
- */
+/** Every group session once, with its latest title. */
 export function groupRecallSourcesOf(entries: readonly { channelKey: string; chatTitle?: string }[]): RecallGroupSource[] {
   const titles = new Map<string, string | undefined>();
   for (const entry of entries) {
@@ -453,12 +402,7 @@ function phrasingsOf(queries: string[] | undefined, query: string | undefined): 
   return [...new Set(all)];
 }
 
-/**
- * Transcript recall for the `tomo-internal` server. The session transcript is
- * Tomo's own durable record (it survives SDK compaction and restarts, and
- * spans the monthly rotation archives), so this is how the agent reaches
- * history no longer in its context window.
- */
+/** The transcript survives SDK compaction, restarts and rotation: history out of the context window. */
 export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
   return [
     defineTool(

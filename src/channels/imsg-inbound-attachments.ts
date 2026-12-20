@@ -27,71 +27,35 @@ import { DEFAULT_CHAT_DB_PATH } from "./imsg-rpc.js";
 import { truncate } from "../truncate.js";
 import { sleep } from "../sleep.js";
 
-/**
- * Total wall-clock a single inbound message may spend converting HEIC
- * attachments. `loadAttachments` walks its attachments sequentially, so the
- * per-`sips` deadline alone bounds one child, not one message: ten hostile
- * HEICs would serialise into ten deadlines of inbound-FIFO stall. Images past
- * the budget are delivered in their original format and marked unconverted.
- */
+/** Per message: conversions run one after another, so the per-`sips` deadline alone would let ten HEICs stall the inbound FIFO ten times over. */
 const MESSAGE_CONVERSION_BUDGET_MS = 60_000;
 
 /**
- * Deferred attachments. Messages can surface a message row in chat.db before
- * the attachment file behind it is on disk (imsg reports it as `missing:
- * true`), sometimes minutes before on a multi-photo send. The in-order inbound
- * FIFO cannot block that long, so the
- * message is delivered at once with a "still downloading" marker and the
- * missing files are re-checked in the background every
- * {@link DEFERRED_ATTACHMENT_POLL_INTERVAL_MS}, giving up (loudly) after
- * {@link DEFERRED_ATTACHMENT_TIMEOUT_MS}. Whatever lands is delivered as a
- * follow-up inbound message from the same sender and chat.
+ * chat.db can show a message row minutes before its attachment file lands
+ * (`missing: true`). The in-order FIFO cannot wait that long, so the message
+ * goes at once with a "still downloading" marker and the files are re-checked
+ * in the background; what lands follows as a separate inbound message.
  */
 const DEFERRED_ATTACHMENT_POLL_INTERVAL_MS = 5_000;
 const DEFERRED_ATTACHMENT_TIMEOUT_MS = 180_000;
-/**
- * The same for a message with a file among them (anything but an image or a
- * PDF): a long video can take many minutes to download. Giving up on a file
- * is told to the agent, which was promised a follow-up.
- */
+/** With a file among them (a long video downloads for minutes); giving up is told to the agent, which was promised a follow-up. */
 const DEFERRED_FILE_TIMEOUT_MS = 20 * 60_000;
-/**
- * Longest a follow-up hand-off may take (waiting for its FIFO turn plus each
- * handler's answer). Past it the handler counts as not-accepted for this poll
- * and is retried at the next one; a call still running is never repeated.
- */
+/** Past it a handler counts as not-accepted for this poll and is retried next; a call still running is never repeated. */
 const DEFERRED_FOLLOWUP_DISPATCH_TIMEOUT_MS = 30_000;
 /** Longest shutdown waits for a deferred-attachment re-check already running. */
 const DEFERRED_CHECK_STOP_WAIT_MS = 10_000;
 /** Bound on remembered finished deferred-attachment watches (replay dedupe). */
 const DEFERRED_ATTACHMENT_DONE_MEMORY = 256;
-/**
- * Most messages watched at once. Past it a message falls back to the plain
- * `[Sent …]` marker (no follow-up promised) with a warning: a flood of
- * never-landing attachments must not grow timers without bound.
- */
+/** Past it a message gets the plain marker with no follow-up promised: a flood must not grow timers without bound. */
 const MAX_DEFERRED_ATTACHMENT_WATCHES = 32;
 
 /**
- * chat.db's synthetic link-preview rows, and only those.
- *
- * Every URL sent in Messages gets a companion `attachment` row holding the
- * serialised rich-link plist. It is not a file the sender chose to send, and
- * announcing it would put a notice line in front of every shared link.
- *
- * A missing `mime_type` is not the test: real files whose extension macOS has
- * no MIME mapping for (`.jsonl`, `.vue`, `.p8`, `.icon`) carry none either.
- * The payload rows are named `<UUID>.pluginPayloadAttachment` and carry the
- * dynamic UTI `dyn.age81a5dzq7y066dbtf0g82peqf4hk2pdrb00n5xy` (a stable
- * base-32 encoding of the "pluginPayloadAttachment" filename-extension tag,
- * not a per-machine id). Both signals are checked because either alone is one
- * upstream rename away from failing open; imsg (0.14.1) emits `uti`,
- * `transfer_name`, `filename`, `mime_type`, `original_path`, `total_bytes`,
- * `is_sticker` and `missing` for every attachment.
- *
- * Failing this test is the safe direction: an unrecognised MIME-less row is
- * stored as `application/octet-stream` with "type unknown" in the notice, so
- * the worst case is a notice line for a preview row, not a lost file.
+ * chat.db's synthetic link-preview rows: every URL sent gets a companion
+ * `attachment` row with a rich-link plist, which must not become a notice.
+ * A missing MIME is no test (`.jsonl` and the like have none). Both the
+ * `.pluginPayloadAttachment` name and its dynamic UTI (a stable encoding, not
+ * per machine) are checked, since either alone is one rename from failing
+ * open. Missing this is the safe direction: a stray notice line, not a lost file.
  */
 const PLUGIN_PAYLOAD_SUFFIX = ".pluginpayloadattachment";
 const PLUGIN_PAYLOAD_UTI = "dyn.age81a5dzq7y066dbtf0g82peqf4hk2pdrb00n5xy";
@@ -106,11 +70,7 @@ function isPluginPayloadAttachment(att: Record<string, unknown>): boolean {
   return false;
 }
 
-/**
- * One inbound message with attachments that were not on disk yet
- * when it was delivered. `remaining` shrinks as files land; the watch ends
- * when it is empty or the deadline passes.
- */
+/** `remaining` shrinks as files land; the watch ends when it is empty or the deadline passes. */
 interface DeferredAttachment {
   att: Record<string, unknown>;
   /** Position in the message's attachment list. */
@@ -119,12 +79,7 @@ interface DeferredAttachment {
   lastSize: number | null;
 }
 
-/**
- * Loaded attachments waiting to be accepted as one follow-up message.
- * Delivery is tracked per handler: a handler that accepted is never handed
- * the same follow-up again, and one whose call is still pending (it outlived
- * the dispatch deadline) is not called a second time while it runs.
- */
+/** Tracked per handler: one that accepted is never handed it again, one still running is not called a second time. */
 interface DeferredFollowUp {
   atts: Array<Record<string, unknown>>;
   /** Files already in the store, which only this message names. */
@@ -161,15 +116,10 @@ const AUDIO_ARRIVAL_WAIT_MS = 5_000;
 const AUDIO_ARRIVAL_POLL_MS = 250;
 
 /**
- * Messages can put a small preview at an attachment's final path before the
- * full file lands (multi-MB PNGs read as few-hundred-KB previews). A file
- * shorter than the size imsg declares for it is not the attachment yet, so the
- * first pass defers it to the background watch instead of reading it. The
- * watch keeps its own completion test (chat.db transfer_state, else a size
- * that holds across polls): by its first poll the swap is done, and a declared
- * size that is simply wrong costs one poll's delay rather than the image. A
- * converted file is exempt (its size has no relation to the original's), and
- * so is an attachment with no declared size.
+ * Messages can put a small preview at the final path before the full file
+ * lands, so a file short of imsg's declared size is deferred to the watch
+ * (whose own test is transfer_state, else a size held across polls). A
+ * converted file or one with no declared size is exempt.
  */
 function shortOfDeclaredSize(onDisk: { att: Record<string, unknown>; path: string; size: number }): boolean {
   if (typeof onDisk.att.converted_path === "string" && onDisk.path === onDisk.att.converted_path) return false;
@@ -177,11 +127,7 @@ function shortOfDeclaredSize(onDisk: { att: Record<string, unknown>; path: strin
   return typeof declared === "number" && declared > 0 && onDisk.size < declared;
 }
 
-/**
- * How one file attachment (neither image nor document) came out. `waiting`:
- * it is not complete on disk, or too big to copy while the chat waits; the
- * background watch can still get it, and `notice` is what to say if it cannot.
- */
+/** `waiting`: incomplete or too big to copy while the chat waits; the watch may still get it, else `notice` says so. */
 interface FileOutcome { notice: SavedFileNotice; waiting: boolean }
 
 /** What {@link ImsgAttachmentIntake} needs from the channel that owns it. */
@@ -194,11 +140,7 @@ export interface ImsgAttachmentIntakeDeps {
   appendToWatchChain(build: (tail: Promise<void>) => Promise<void>): Promise<void>;
 }
 
-/**
- * Inbound attachment loading (HEIC conversion, the any-MIME file store) and
- * the deferred watch for attachments that land after their message.
- * Owned by {@link ImsgChannel}.
- */
+/** Inbound attachment loading (HEIC conversion, the file store) and the watch for attachments that land after their message. */
 export class ImsgAttachmentIntake {
   private readonly imageStoreBaseDir: string | undefined;
   private readonly fileStoreBaseDir: string | undefined;
@@ -226,9 +168,7 @@ export class ImsgAttachmentIntake {
 
   constructor(config: ImsgChannelConfig, private readonly deps: ImsgAttachmentIntakeDeps) {
     this.imageStoreBaseDir = config.imageStoreBaseDir;
-    // No `?? config.imageStoreBaseDir` (see ImsgChannelConfig.fileStoreBaseDir).
-    // Undefined takes the `storage-disabled` notice path, so the agent is still
-    // told a file arrived.
+    // No image-store fallback: undefined takes the `storage-disabled` notice, so the agent still hears a file arrived.
     this.fileStoreBaseDir = config.fileStoreBaseDir;
     this.convertHeicFn = config.convertHeic ?? convertHeicImage;
     this.conversionBudgetMs = config.conversionBudgetMs ?? MESSAGE_CONVERSION_BUDGET_MS;
@@ -245,21 +185,14 @@ export class ImsgAttachmentIntake {
     this.audioArrivalWaitMs = config.audioArrivalWaitMs ?? AUDIO_ARRIVAL_WAIT_MS;
   }
 
-  /**
-   * The `[Sent …]` markers for one message's images, stickers and documents.
-   * `rawAttachments` is everything the row carried, less what was too large to
-   * load (those have a file notice instead); `images`/`documents` are
-   * what loaded; `deferred` is what was still downloading.
-   */
+  /** `rawAttachments` excludes what was too large to load (those have a file notice). */
   attachmentMarkers(
     rawAttachments: Array<Record<string, unknown>>,
     images: ImageAttachment[],
     documents: DocumentAttachment[],
     deferred: Array<Record<string, unknown>>,
   ): { stickerMarker: string; imageMarker: string; docMarker: string } {
-    // Stickers are counted apart from plain images: chat.db marks them
-    // (attachment.is_sticker, surfaced by imsg 0.13+) and a sticker described
-    // as just "an image" buries the expressive act.
+    // Stickers counted apart: "an image" buries the expressive act.
     const isImageAtt = (a: Record<string, unknown>) => this.attachmentMime(a).startsWith("image/");
     const isStickerAtt = (a: Record<string, unknown>) => isImageAtt(a) && a.is_sticker === true;
     const isPlainImageAtt = (a: Record<string, unknown>) => isImageAtt(a) && a.is_sticker !== true;
@@ -271,11 +204,7 @@ export class ImsgAttachmentIntake {
     const imageSavedPaths = images.filter((i) => !i.isSticker).map((i) => i.savedPath).filter((p): p is string => Boolean(p));
     const stickerSavedPaths = images.filter((i) => i.isSticker).map((i) => i.savedPath).filter((p): p is string => Boolean(p));
     const docSavedPaths = documents.map((d) => d.savedPath).filter((p): p is string => Boolean(p));
-    // Counted over the same partition as the intended counts above
-    // (`image.isSticker` comes from the same `att.is_sticker === true`), and
-    // `images` is a subset of the intended set, so the note never claims more
-    // unconverted attachments than the marker says were sent. formatImageMarker
-    // clamps anyway.
+    // The same partition as the counts above, so the note never claims more unconverted than were sent.
     const unconvertedImages = images.filter((i) => !i.isSticker && i.conversionFailed).length;
     const unconvertedStickers = images.filter((i) => i.isSticker && i.conversionFailed).length;
     return {
@@ -288,13 +217,9 @@ export class ImsgAttachmentIntake {
   // --- Deferred (still-downloading) attachments ---
 
   /**
-   * What to do with a message's still-downloading attachments:
-   * - `arm`: start a watch once the row is committed;
-   * - `active`: a watch for this message already runs (re-seen row): it will
-   *   deliver, so the marker may still promise a follow-up, but no second
-   *   watch is armed;
-   * - `skip`: no follow-up will come (channel stopping, this message's watch
-   *   already finished, or the watch cap is reached): plain marker.
+   * `arm` once the row is committed; `active`: a watch already runs (re-seen
+   * row), so the marker may promise a follow-up; `skip`: none will come
+   * (stopping, watch finished, cap reached).
    */
   planDeferredAttachmentWatch(key: string, count: number): "arm" | "active" | "skip" {
     if (this.deps.isStopping()) return "skip";
@@ -317,9 +242,7 @@ export class ImsgAttachmentIntake {
     original: IncomingMessage,
     originalText: string,
   ): void {
-    // Dedupe lives in planDeferredAttachmentWatch (rows are serialized on the
-    // watch FIFO, so nothing for this key can slip in between plan and arm).
-    // Only shutdown can have changed since the dispatch await.
+    // Rows are serialized on the FIFO, so only shutdown can have changed since planning.
     if (this.deps.isStopping()) return;
     const trimmed = originalText.trim().replace(/\s+/g, " ");
     const entries: DeferredAttachment[] = rawAttachments.map((att, index) => ({ att, index, lastSize: null }));
@@ -377,10 +300,8 @@ export class ImsgAttachmentIntake {
   private scheduleDeferredCheck(watch: DeferredAttachmentWatch): void {
     watch.timer = setTimeout(() => {
       watch.timer = null;
-      // Off the inbound FIFO: stat, read and HEIC conversion of landed files
-      // run here, concurrently with new rows. Only the follow-up dispatch is
-      // queued on the FIFO (see deliverFollowUp). Tracked so quiesce() and
-      // teardown() wait for it (bounded) rather than close things under it.
+    // Off the FIFO, concurrent with new rows; only the follow-up dispatch is
+    // queued on it. Tracked so shutdown waits for it.
       const check = this.checkDeferredAttachments(watch).catch((err) => {
         log.error({ err, messageId: watch.messageId }, "Error re-checking deferred imsg attachments");
         this.finishDeferredWatch(watch);
@@ -405,11 +326,7 @@ export class ImsgAttachmentIntake {
     }
   }
 
-  /**
-   * Wait (bounded) for deferred-attachment checks already running. Shutdown
-   * calls this from both quiesce() and teardown(); the wait (and its warning)
-   * happens once per stop, not once per phase.
-   */
+  /** Bounded; called from quiesce() and teardown(), but waits (and warns) once per stop. */
   settleDeferredChecks(): Promise<void> {
     this.deferredSettle ??= this.settleDeferredChecksOnce();
     return this.deferredSettle;
@@ -432,21 +349,10 @@ export class ImsgAttachmentIntake {
   }
 
   /**
-   * Bind each attachment of the message to its chat.db row, one-to-one.
-   *
-   * imsg's attachment objects carry no attachment GUID or rowid (imsg 0.15.8:
-   * filename, is_sticker, mime_type, missing, original_path, total_bytes,
-   * transfer_name, uti), so there is no stable id to join on. Instead:
-   * 1. An attachment with a path binds to the row with that path. The path
-   *    is chat.db's own `attachment.filename` (imsg's `filename` is that
-   *    column verbatim), unique per attachment.
-   * 2. Path-less attachments bind by transfer name and ordinal: the k-th
-   *    path-less attachment named N takes the k-th still-unbound row named N,
-   *    rows in ROWID order, which is the order imsg lists a message's
-   *    attachments in.
-   * 3. Name-less ones bind by position, only when the row count matches.
-   * Every row is consumed at most once, so two attachments with the same
-   * name can never both read the same row.
+   * One-to-one, with no attachment id to join on: by chat.db path first, then
+   * path-less ones by transfer name and ordinal (rows in ROWID order, imsg's
+   * order), then by position when counts match. Each row is consumed once, so
+   * two same-named attachments never read one row.
    */
   private bindAttachmentRows(watch: DeferredAttachmentWatch, rows: AttachmentRow[]): Map<DeferredAttachment, AttachmentRow> {
     const bound = new Map<DeferredAttachment, AttachmentRow>();
@@ -483,12 +389,7 @@ export class ImsgAttachmentIntake {
     return bound;
   }
 
-  /**
-   * The paths an attachment may appear under in chat.db's
-   * `attachment.filename`: imsg's `filename` (that column verbatim, `~/`
-   * form) and the original path. Not the converted path: that is imsg's
-   * cache, not chat.db's.
-   */
+  /** imsg's `filename` (chat.db's column verbatim) and the original path; not imsg's converted cache. */
   private chatDbPathsOf(att: Record<string, unknown>): string[] {
     const out: string[] = [];
     if (typeof att.filename === "string" && att.filename.includes("/")) out.push(expandChatDbPath(att.filename));
@@ -500,11 +401,9 @@ export class ImsgAttachmentIntake {
   private async checkDeferredAttachments(watch: DeferredAttachmentWatch): Promise<void> {
     if (!this.isLiveWatch(watch)) return;
 
-    // When is a file done? Primary signal: chat.db `transfer_state` says the
-    // transfer completed and the file is on disk and non-empty. Fallback, only
-    // when chat.db has no usable row (unreadable, or the row can't be bound):
-    // the size is non-zero and identical on two consecutive polls. The
-    // fallback is weaker: a preallocated or paused write also holds its size.
+    // Done when chat.db's transfer_state says so and the file is non-empty;
+    // without a usable row, a non-zero size held across two polls (weaker: a
+    // paused write holds its size too).
     const rows = this.attachmentLookup.attachmentsForMessage(watch.messageId);
     const bound = this.bindAttachmentRows(watch, rows);
     const ready: DeferredAttachment[] = [];
@@ -525,9 +424,7 @@ export class ImsgAttachmentIntake {
         // Complete and empty: an empty file, if a file is what was sent.
         else if (state === TRANSFER_STATE_COMPLETE && (size !== null || (onDisk && this.isFileAttachment(pending.att) && !shortOfDeclaredSize(onDisk)))) ready.push(pending);
       } else if (size !== null && size === pending.lastSize) {
-        // Half a video or PDF holds its size while its download is paused, and
-        // unlike a preview image it looks like the whole thing: without chat.db's word
-        // a file short of its declared size is not taken.
+        // A paused video or PDF holds its size and looks whole: without chat.db's word, short of declared is not taken.
         if (this.attachmentMime(pending.att).startsWith("image/") || !onDisk || !shortOfDeclaredSize(onDisk)) ready.push(pending);
       }
       pending.lastSize = size;
@@ -581,10 +478,8 @@ export class ImsgAttachmentIntake {
   private giveUpDeferredWatch(watch: DeferredAttachmentWatch, timeoutMs: number): void {
     watch.deadlineTimer = null;
     if (this.deferredWatches.get(watch.key) !== watch) return;
-    // A follow-up every handler accepted has been delivered (the check just
-    // hasn't finished the watch yet): nothing is lost, so no warning. Of the
-    // rest, one still inside a handler can't be recalled any more; it is
-    // reported apart from the ones never handed over.
+    // Accepted by every handler: delivered, no warning. One still inside a
+    // handler is reported apart from those never handed over.
     const unaccepted = watch.undelivered.filter((f) => !this.deps.handlers.every((h) => f.acceptedBy.has(h)));
     const handOffPending = unaccepted.filter((f) => f.inFlight.size > 0).reduce((n, f) => n + f.atts.length, 0);
     const undelivered = unaccepted.filter((f) => f.inFlight.size === 0).reduce((n, f) => n + f.atts.length, 0);
@@ -617,11 +512,7 @@ export class ImsgAttachmentIntake {
     this.tellFilesLost(watch, lost);
   }
 
-  /**
-   * Tell the agent that files it was promised are not coming, and what can
-   * still be done. Files only: an image or a PDF small enough for the model is
-   * only logged.
-   */
+  /** Files only: an image or PDF small enough for the model is only logged. */
   private tellFilesLost(watch: DeferredAttachmentWatch, lost: readonly DeferredAttachment[]): void {
     const files = lost.filter((e) => this.isKeptByPath(e.att));
     if (files.length === 0 || this.deps.isStopping()) return;
@@ -651,12 +542,7 @@ export class ImsgAttachmentIntake {
     void sent.finally(() => this.deferredChecksInFlight.delete(sent));
   }
 
-  /**
-   * Build the follow-up for attachments that finished downloading. It is
-   * routed exactly like the original: same chat, same sender, same
-   * group/mention state, and the original message id, so a threaded reply or
-   * a tapback lands on the message the photos belong to.
-   */
+  /** Routed exactly like the original, under its id, so a reply or tapback lands on the message the photos belong to. */
   private buildFollowUp(
     watch: DeferredAttachmentWatch,
     atts: Array<Record<string, unknown>>,
@@ -671,9 +557,7 @@ export class ImsgAttachmentIntake {
     const quote = watch.excerpt ? ` ("${watch.excerpt}")` : "";
     const header = `[Attachments from an earlier message${quote} finished downloading]`;
     const text = [header, stickerMarker, imageMarker, docMarker, formatFileMarker(files)].filter(Boolean).join(" ");
-    // Same GUID as the original (replies/reactions target it), so give the
-    // durable inbox its own identity: which of the original's attachments this
-    // follow-up carries. Stable for the same set, distinct between follow-ups.
+    // Same GUID as the original, so the inbox key says which attachments this follow-up carries.
     const indices = watch.entries.filter((e) => atts.includes(e.att)).map((e) => e.index);
     return {
       atts,
@@ -693,17 +577,9 @@ export class ImsgAttachmentIntake {
   }
 
   /**
-   * Hand a follow-up to every handler that has not accepted it yet. Queued on
-   * the inbound FIFO (ordered with live rows; `quiesce()` waits for it) and
-   * bounded by {@link DEFERRED_FOLLOWUP_DISPATCH_TIMEOUT_MS} at every step,
-   * so a hung handler costs one poll, not the watch. Resolves true once every
-   * handler has accepted.
-   *
-   * Unlike a watch row, a follow-up is retried per handler: re-running the
-   * whole dispatch after one handler accepted and another failed would hand
-   * the first a duplicate. A handler that threw is retried (the same
-   * at-least-once contract a failed row gets on replay); one that accepted
-   * never is; one whose call is still running is not called again.
+   * Queued on the FIFO and bounded at every step, so a hung handler costs one
+   * poll. Retried per handler, unlike a row: re-running the whole dispatch would
+   * hand a handler that accepted a duplicate. True once every handler accepted.
    */
   private async deliverFollowUp(watch: DeferredAttachmentWatch, followUp: DeferredFollowUp): Promise<boolean> {
     if (!followUp.queued) {
@@ -730,9 +606,7 @@ export class ImsgAttachmentIntake {
   }
 
   private async runFollowUpHandlers(watch: DeferredAttachmentWatch, followUp: DeferredFollowUp): Promise<void> {
-    // The link may have waited on the FIFO past the give-up (or a stop):
-    // the agent-facing warning already said these would not arrive, so they
-    // must not arrive now.
+    // Waited past the give-up: the agent was already told these would not arrive.
     if (!this.isLiveWatch(watch)) return;
     const calls = this.deps.handlers.filter((h) => !followUp.acceptedBy.has(h)).map((handler) => {
       let call = followUp.inFlight.get(handler);
@@ -777,11 +651,7 @@ export class ImsgAttachmentIntake {
     }
   }
 
-  /**
-   * Stop every deferred-attachment watch (channel shutdown or restart). The
-   * watches are in memory only and nothing replays them, so the attachments
-   * still pending are lost for good: say so, per message.
-   */
+  /** Watches are in memory and nothing replays them: what is pending is lost, and said so per message. */
   cancelDeferredAttachmentWatches(): void {
     if (this.deferredWatches.size === 0) return;
     const abandoned = [...this.deferredWatches.values()].map((watch) => {
@@ -839,11 +709,9 @@ export class ImsgAttachmentIntake {
   }
 
   /**
-   * `recheck` is the deferred-attachment watch re-loading files it has already
-   * seen land and hold a stable size; imsg's stale `missing` flag is ignored
-   * then (the disk has been checked twice since). Only then may a large file
-   * be copied byte by byte: the first pass holds up every chat's messages.
-   * `isGroup`: the storage limits that apply. `cancelled`: stop a copy.
+   * `recheck`: the watch reloading files it saw land and hold their size, so
+   * imsg's stale `missing` is ignored and a large file may be copied (the first
+   * pass holds up every chat). `cancelled` stops a copy.
    */
   async loadAttachments(
     attachments: Array<Record<string, unknown>>,
@@ -884,11 +752,7 @@ export class ImsgAttachmentIntake {
       const isImage = mimeType.startsWith("image/");
       const isDocument = isSupportedDocumentMime(mimeType);
       if (!isImage && !isDocument) {
-        // Not attached to the message (the model can't read a zip as an
-        // attachment, and a large binary must not be uploaded): the bytes are
-        // persisted and the agent gets a one-line notice. Always a notice,
-        // never a silent drop, also when the file is missing or has no local
-        // path.
+        // Not attached (the model can't read a zip): stored, and always a notice, never a silent drop.
         const { notice, waiting } = await this.storeFileAttachment(att, mimeType, chatGuid, audioArrivalDeadline, options);
         if (waiting) {
           deferred.push(att);
@@ -897,16 +761,9 @@ export class ImsgAttachmentIntake {
         continue;
       }
 
-      // Images and documents are load-or-nothing, but "no bytes yet" is not
-      // "no bytes": Messages can hand over the row before the attachment file
-      // is written (imsg reports `missing: true`). Skipping it would lose the
-      // photo for good, so it is deferred; the caller re-checks in the
-      // background and delivers a follow-up.
-      //
-      // `missing: true` defers even when a file is already there: imsg looked
-      // a moment ago and found nothing, so what is on disk now may be half
-      // written. The watch only takes it once its size holds across two
-      // polls. A zero-byte file is never treated as landed.
+      // "No bytes yet" is not "no bytes": deferred to the watch. `missing: true`
+      // defers even with a file there (it may be half written), and a zero-byte
+      // file never counts as landed.
       const onDisk = await this.resolveOnDiskAttachment(att);
       if (!onDisk || onDisk.empty || (att.missing === true && !options.recheck) || (!options.recheck && shortOfDeclaredSize(onDisk))) {
         deferred.push(att);
@@ -916,10 +773,8 @@ export class ImsgAttachmentIntake {
       const loadMime = this.attachmentMime(onDisk.att) || mimeType;
 
       try {
-        // Cap the read before touching the bytes. Never a silent skip: the
-        // agent gets a notice with the name and size instead of the content. A
-        // document's declared size counts too; an image's describes the
-        // sender's original, not the copy on disk.
+        // Capped before reading, with a notice instead of the content. Only a
+        // document's declared size counts; an image's describes the original.
         const limitBytes = isImage ? MAX_IMAGE_BYTES : MAX_DOCUMENT_BYTES;
         const declared = isDocument ? att.total_bytes ?? att.byte_size : undefined;
         const actual = (await stat(filePath)).size;
@@ -978,15 +833,10 @@ export class ImsgAttachmentIntake {
   }
 
   /**
-   * Locate an attachment's file on disk, or `null` when it is not there yet.
-   *
-   * Prefers imsg's converted copy; when only the original exists, returns the
-   * attachment with the `converted_*` fields stripped so the MIME matches the
-   * bytes actually read. `missing: true` is imsg's own "not on disk" verdict,
-   * taken when the row was read; the file may have landed since, so the disk
-   * is the authority. The declared `total_bytes` is not compared here: it
-   * describes the sender's original and need not match the stored copy, so
-   * gating on it could defer forever (see shortOfDeclaredSize).
+   * Null when not there yet. Prefers imsg's converted copy, else strips the
+   * `converted_*` fields so the MIME matches the bytes. The disk is the
+   * authority over `missing`; `total_bytes` is not compared (it could defer
+   * forever).
    */
   private async resolveOnDiskAttachment(
     att: Record<string, unknown>,
@@ -1008,11 +858,7 @@ export class ImsgAttachmentIntake {
     return { att: rest, path: original, ...originalStat };
   }
 
-  /**
-   * Size of a path, or null when absent. `empty` flags a zero-byte regular
-   * file: the shape of an attachment Messages has created but not written
-   * yet. (Non-regular files report size 0 without meaning that.)
-   */
+  /** `empty`: a zero-byte regular file, created but not yet written. */
   private async fileStat(path: string): Promise<{ size: number; empty: boolean } | null> {
     try {
       const st = await stat(path);
@@ -1030,15 +876,11 @@ export class ImsgAttachmentIntake {
   /** What is known about a file attachment without touching its bytes, as a notice. */
   private fileNotice<S extends SavedFileNotice["status"]>(att: Record<string, unknown>, status: S): SavedFileNotice & { status: S } {
     const mimeType = this.attachmentMime(att);
-    // Declared size is the only size available when there are no bytes to
-    // stat; it still tells the agent whether a 2 KB key or a 2 GB video went
-    // missing.
+    // Declared size still tells a 2 KB key from a 2 GB video.
     const declared = [att.total_bytes, att.byte_size].find((size) => typeof size === "number");
     return {
       filename: sanitizeAttachmentFilename(this.fileName(att), mimeType),
-      // A MIME-less row that got past isPluginPayloadAttachment is a real file
-      // of a type macOS has no mapping for. The fallback type is flagged as
-      // unknown so the agent doesn't read "octet-stream" as an identification.
+      // Flagged unknown, so "octet-stream" is not read as an identification.
       mimeType: mimeType || FALLBACK_MIME,
       mimeUnknown: !mimeType,
       byteSize: declared as number | undefined,
@@ -1046,10 +888,7 @@ export class ImsgAttachmentIntake {
     };
   }
 
-  /**
-   * transfer_name is the name the sender's device attached ("id_rsa.zip");
-   * filename/basename are the on-disk copy, which is far less informative.
-   */
+  /** The sender's name for it ("id_rsa.zip") beats the on-disk copy's. */
   private fileName(att: Record<string, unknown>): string {
     const path = this.attachmentPath(att);
     return (typeof att.transfer_name === "string" && att.transfer_name)
@@ -1058,19 +897,10 @@ export class ImsgAttachmentIntake {
   }
 
   /**
-   * Persist an attachment whose MIME is neither an image nor a supported
-   * document, and describe it for the agent. The file is cloned or copied out
-   * of `~/Library/Messages/Attachments/…` into the workspace (never through
-   * memory): Messages' own copy is pruned, its directory is TCC-protected,
-   * and a group's sandbox cannot read it. chat.db is never touched.
-   *
-   * Always returns a notice: no outcome (too large, write failed, storage off,
-   * file missing, no local path) calls for silence. Without one, nothing
-   * records that a file was intended, and an attachment-only message would
-   * reach the ghost-row check with no marker and be discarded.
-   *
-   * A file not complete on disk is `waiting`: the background watch takes it
-   * from there. A half-written one is never stored.
+   * Cloned or copied out of Messages' TCC-protected, pruned attachments folder
+   * into the workspace (a group's sandbox can read it there). Always a notice:
+   * without one an attachment-only message would be discarded as a ghost row.
+   * An incomplete file is `waiting`, never stored half-written.
    */
   private async storeFileAttachment(
     att: Record<string, unknown>,
@@ -1096,12 +926,8 @@ export class ImsgAttachmentIntake {
       return { notice: { ...announced, status }, waiting: this.fileStoreBaseDir !== undefined };
     };
 
-    // An Audio Message can arrive a moment before its file has landed
-    // (imsg says `missing`, or the file is still short of its declared size).
-    // It is transcribed with its message, so unlike any other file its arrival
-    // is waited for here, briefly (AUDIO_ARRIVAL_WAIT_MS, on the inbound FIFO).
-    // One that has not landed in full by then is left to the background watch,
-    // never stored (or transcribed) half-written.
+    // Audio is transcribed with its message, so its arrival is waited for here,
+    // briefly (on the FIFO); still incomplete, it goes to the watch.
     const audio = !options.recheck && filePath !== "" && isAudioAttachment(mimeType, this.fileName(att));
     if (audio) {
       if (!await this.waitForAudioFile(att, filePath, att.missing === true, audioArrivalDeadline)) return unavailable("source-missing");
@@ -1125,11 +951,7 @@ export class ImsgAttachmentIntake {
     return { notice: { ...base, ...stored, ...(stored.status === "saved" ? {} : { localPath: onDisk.path }) }, waiting: false };
   }
 
-  /**
-   * Wait until `deadline` (the message's share of {@link AUDIO_ARRIVAL_WAIT_MS})
-   * for an audio attachment's file to be on disk at its declared size. False
-   * when the wait ran out. A file already complete costs one stat.
-   */
+  /** False when the wait ran out; a complete file costs one stat. */
   private async waitForAudioFile(att: Record<string, unknown>, filePath: string, reportedMissing: boolean, deadline: number): Promise<boolean> {
     const complete = async (): Promise<boolean> => {
       try {
@@ -1151,20 +973,10 @@ export class ImsgAttachmentIntake {
   }
 
   /**
-   * Channel-side HEIC/HEIF → JPEG/PNG fallback (heic.ts). Returns the
-   * converted buffer and mime when the attachment is HEIC and the conversion
-   * succeeds; otherwise the inputs unchanged, so a non-HEIC image passes
-   * through and a failed conversion keeps the original bytes. Never throws.
-   * `filePath` is used for extension sniffing, the alpha probe and the
-   * convert, which writes to a temp file read then unlinked here; chat.db and
-   * Messages are never touched.
-   *
-   * Stickers go to PNG without the probe: their source
-   * (~/Library/Messages/StickerCache/…/*.heic) is transparent die-cut art, and
-   * a PNG is what `send.sticker` accepts back, so the saved copy stays
-   * resendable as a native sticker. Other HEICs ask `sips -g hasAlpha` and go
-   * to JPEG when the probe can't answer: PNG would cost megabytes for an
-   * ordinary photo.
+   * HEIC to JPEG/PNG (heic.ts); anything else, or a failed conversion, passes
+   * through unchanged. Never throws. Stickers go to PNG without the alpha probe
+   * (transparent art, and PNG is what `send.sticker` takes back); other HEICs go
+   * to JPEG unless `sips -g hasAlpha` says otherwise.
    */
   private async normalizeHeicImage(
     buffer: Buffer,
@@ -1199,9 +1011,7 @@ export class ImsgAttachmentIntake {
       log.error({ err, path: filePath, format }, "HEIC conversion threw; keeping original attachment");
       return null;
     });
-    // `conversionFailed` covers every way this can go wrong (sips missing, a
-    // non-zero exit, a throw, a sips killed at its deadline): the agent gets
-    // HEIC bytes it cannot display, and is told so.
+    // Every failure: the agent gets HEIC bytes it cannot display, and is told so.
     if (!outPath) return { buffer, mimeType, conversionFailed: true };
 
     try {

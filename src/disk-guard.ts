@@ -4,26 +4,13 @@ import type { DiskGuardConfig } from "./config/operations.js";
 import { log } from "./logger.js";
 
 /**
- * Free-space guard for the disk that holds `~/.tomo`.
- *
- * A full disk stops Tomo: registry writes kept "in memory", usage rows lost,
- * crash-recovery records unwritten, and every later turn stuck. This checks
- * the free space every few minutes and turns it into a level other parts read:
- *
- *  - `low`      (under `lowFreeGB`): a warning in the log (on entry, then at
- *               most hourly) and in `tomo status`; `tomo backup create` onto
- *               this disk refuses unless forced.
- *  - `critical` (under `criticalFreeGB`): an error in the log and one message
- *               to the owner, not repeated until the disk has been back above
- *               `lowFreeGB` (so hovering around the line does not spam); the
- *               archive image strip, which needs room for a temporary copy,
- *               defers too.
- *
- * The level is published three ways: `diskPressure()` in this process (the
- * archive image strip reads it), `data/disk-guard.json` for scripts, and the
- * log lines. `tomo status` and `tomo backup` do not read the file: they
- * measure the disk themselves (`freeBytesAt`, `diskLevel`). It never blocks
- * the owner's own messages.
+ * Free-space guard for the disk holding `~/.tomo`: a full disk stops Tomo.
+ * `low`: a log warning (at most hourly), shown in `tomo status`, and
+ * `tomo backup create` onto it refuses unless forced. `critical`: an error and
+ * one message to the owner, not again until back above `lowFreeGB`; the
+ * archive image strip defers. Published via `diskPressure()`,
+ * `data/disk-guard.json` and the log (status and backup measure for
+ * themselves). Never blocks the owner's messages.
  */
 
 export type DiskLevel = "ok" | "low" | "critical";

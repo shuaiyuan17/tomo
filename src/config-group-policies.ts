@@ -3,12 +3,7 @@ import { isRecord } from "./is-record.js";
 import { groupPolicyProblems, type GroupPolicyEntry, type PolicyPlaces, type PolicyProblem } from "./permissions/policy-config.js";
 import { isGroupSessionKey } from "./sessions/keys.js";
 
-/**
- * `groupPolicies` in config.json: its shape, and everything that decides
- * whether it may be used. The one reader for the start (config.ts), the
- * running daemon (permissions/sandbox-reload.ts) and an "Always allow"
- * (permissions/config-grants.ts), so none of them accepts what another refuses.
- */
+/** The one reader for start, reload and "Always allow", so none accepts what another refuses. */
 
 export type GroupPolicies = Record<string, GroupPolicyEntry>;
 
@@ -70,12 +65,8 @@ export function olderSettingsNaming(key: string, older: OlderGroupSettings): str
 }
 
 /**
- * `raw` as policies, or every reason it cannot be used. All or nothing: one bad
- * entry refuses the lot, so no group is left on a guess.
- *
- * A group may be named here or in the older settings, never in both: whichever
- * won, the other would go on saying something that is not so, and a reader of
- * the stricter one would believe it.
+ * All or nothing: one bad entry refuses the lot. A group may be named here or
+ * in the older settings, never both, or one would say what is not so.
  */
 export function parseGroupPolicies(raw: unknown, older: OlderGroupSettings, places: PolicyPlaces):
   { ok: true; policies: GroupPolicies } | { ok: false; problems: string[]; fromDisk?: FromDisk } {
@@ -102,12 +93,9 @@ export interface FromDisk { policies: GroupPolicies; found: Array<{ groupKey: st
 export interface WithheldDirectory { groupKey: string; message: string; closed: boolean }
 
 /**
- * `groupPolicies` at a start. What is wrong as written refuses it, as any
- * setting does. What only the disk makes wrong (a link changed since, one that
- * broke) must not keep Tomo from coming up, with nobody told: a directory to
- * read or write is left out, and a group whose deny cannot be held is closed
- * altogether, since nothing says any more what it was to be kept from. The
- * running daemon's reload and an Always allow go on refusing both.
+ * At a start, what is wrong as written refuses it; what only the disk makes
+ * wrong must not keep Tomo down: that directory is left out, and a group whose
+ * deny cannot be held is closed altogether. Reload and Always allow refuse both.
  */
 export function startGroupPolicies(raw: unknown, older: OlderGroupSettings, places: PolicyPlaces):
   { ok: true; policies: GroupPolicies; withheld: WithheldDirectory[] } | { ok: false; problems: string[] } {

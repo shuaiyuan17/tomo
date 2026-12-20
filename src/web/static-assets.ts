@@ -4,12 +4,9 @@ import { promisify } from "node:util";
 import { brotliCompress, brotliCompressSync, constants, gzip, gzipSync } from "node:zlib";
 
 /**
- * Transfer policy for the packaged bundle. `/assets/*` names carry a content
- * hash (Vite), so a browser may keep them for a year without asking again;
- * index.html, icons and the manifest keep the default `no-store`, so a new
- * build is picked up on the next load. Text is compressed once per file
- * version and kept in memory (the bundle is a handful of files); fonts and
- * images are already compressed and go out as they are.
+ * `/assets/*` names carry a content hash, so cached a year; index.html, icons
+ * and the manifest stay `no-store`. Text is compressed once per version and
+ * kept in memory; fonts and images go as they are.
  */
 export const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 export const THEME_INIT_CACHE = "public, max-age=3600";
@@ -20,14 +17,7 @@ export const MIN_COMPRESS_BYTES = 1024;
 const WARM_MAX_BYTES = 16 * 1024 * 1024;
 export type Encoding = "br" | "gzip";
 
-/**
- * The page's language, known before any script runs: config `locale` on the
- * `<html>` element (`lang`, and `data-tomo-locale` for the bundle's i18n init
- * to read synchronously), so the first paint is already in that language. An
- * attribute, not an inline script, so the CSP stays `script-src 'self'`.
- * Without a configured locale the page is served as built and the browser's
- * own language decides.
- */
+/** On `<html>`, so the first paint is localized; an attribute, so the CSP stays `script-src 'self'`. */
 export function localizeIndexHtml(html: Buffer, locale: string | undefined): Buffer {
   if (!locale || !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(locale)) return html;
   const text = html.toString("utf8");
@@ -75,11 +65,7 @@ export class CompressedAssets {
     return COMPRESSIBLE.has(ext) && size >= MIN_COMPRESS_BYTES;
   }
 
-  /**
-   * Compresses the bundle (brotli) in the background at startup, so the
-   * first page load after a start or upgrade does not wait for it. Only
-   * regular files; errors are ignored (a request compresses on demand).
-   */
+  /** So the first load after a start does not wait. Errors ignored (a request compresses on demand). */
   async warm(root: string): Promise<void> {
     const files = ["index.html", "home-page.html", ...(await readdir(join(root, "assets")).catch(() => [])).map((name) => `assets/${name}`)];
     for (const relative of files) {

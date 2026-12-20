@@ -10,28 +10,15 @@ export const MEMORY_READ_TOOL_NAMES = ["memory_list", "memory_read", "memory_sea
 export const MEMORY_WRITE_TOOL_NAMES = ["memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete"] as const;
 export const MEMORY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, ...MEMORY_WRITE_TOOL_NAMES] as const;
 
-/**
- * Every memory tool is loaded with the prompt, never deferred behind tool
- * search: a deferred tool's schema is unseen until it is looked up, and the
- * model would guess the parameter names (`old_str` for `old`, a missing
- * `if_version` or `create`) on first use. The eight schemas are about 5.3 KB
- * of JSON, roughly 1.5k tokens a turn, almost all in the cached prefix.
- */
+/** Never deferred: unseen schemas make the model guess parameter names. About 1.5k tokens, mostly cached. */
 const tool: typeof defineTool = (name, description, schema, handler, extras) =>
   defineTool(name, description, schema, handler, { ...extras, alwaysLoad: true });
 
 /**
- * The memory tools, on the `tomo-internal` server: the one way the agent
- * writes `memory/**\/*.md` (the store guard refuses the file tools there).
- *
- * `access` is resolved per call, like the people and todo tools' scope: a
- * summoned group's turn runs on the owner's dm: session, so the session key
- * alone would hand the group the owner's reach. The rules themselves live in
- * `MemoryStore`; these handlers only translate.
- *
- * `readOnly`: only the three reading tools (a group-scoped sub-session).
- * `subsession`: the reading tools plus memory_write and memory_append, told
- * they write under projects/ only (the store holds them to it).
+ * The one way the agent writes `memory/**\/*.md`. `access` resolves per call
+ * (a summoned group runs on the owner's session); the rules live in
+ * `MemoryStore`. `readOnly`: the reading tools only; `subsession`: plus write
+ * and append, under projects/.
  */
 export function buildMemoryTools(deps: MemoryToolDeps): RuntimeTool[] {
   const reads = memoryReadTools(deps);
@@ -58,12 +45,7 @@ interface MemoryToolDeps {
   access: () => MemoryAccess;
   readOnly?: boolean;
   subsession?: boolean;
-  /**
-   * A group turn's write outside its own folder: ask the owner (in the group)
-   * to let this one call through. `run` makes it with their leave. Resolves to
-   * what the tool returns now, or undefined when nobody can be asked (the
-   * refusal stands).
-   */
+  /** Undefined result: nobody can be asked, the refusal stands. */
   askOwner?: AskOwner;
 }
 
@@ -80,12 +62,7 @@ const run = (name: string, fn: () => string) => {
   }
 };
 
-/**
- * A write: as `run`, except that a group turn's write outside its folder
- * becomes a request to the owner. Allowed, it runs with the access the turn
- * had when it asked, plus leave for this one write (never private/, another
- * group's folder, or MEMORY.md: the store still refuses those).
- */
+/** Allowed, it runs with the asking turn's access plus leave for this one write (the store still refuses private/, MEMORY.md). */
 function memoryWriter(deps: MemoryToolDeps): MemoryWrite {
   return async (name, describe, paths, fn) => {
     const access = deps.access();

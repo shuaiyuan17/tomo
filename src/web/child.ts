@@ -37,11 +37,7 @@ setUnreadableReporter((report) => { try { send({ type: "transcript_unreadable", 
 /** A rebuild may still be writing its files when its index.html is first served. */
 const NEW_BUNDLE_SETTLE_MS = 2_000;
 let keeping = Promise.resolve();
-/**
- * For the pages open now, once an upgrade has replaced this bundle: at start,
- * and when a rebuild is served without a restart. One at a time; best effort,
- * as without a copy those pages reload.
- */
+/** For pages still open after an upgrade; best effort, as without a copy they reload. */
 function keepBundle({ assetsDir, tomoHome }: Init["options"]): void {
   keeping = keeping.then(() => keepAssets(assetsDir, keptAssetsDir(tomoHome))).catch(() => {});
 }
@@ -109,10 +105,7 @@ process.on("message", (value: Message) => {
       if (pending.size >= 32) return Promise.reject(new WebError(429, "rpc_limit"));
       return new Promise((resolve, reject) => {
         const id = ++sequence;
-        // A daemon that does not answer in time is busy or stuck: 503
-        // daemon_timeout. The request may still run there once it catches up
-        // (its late result is dropped above); http.ts keeps every deadline
-        // under the socket timeout.
+        // The daemon may still run it later (the late result is dropped above).
         const timer = setTimeout(() => { pending.delete(id); reject(new WebError(503, "daemon_timeout")); }, timeoutMs * (value.options.rpcDeadlineScale ?? 1));
         pending.set(id, { resolve, reject, timer });
         try { send({ type: "rpc", id, input }); }

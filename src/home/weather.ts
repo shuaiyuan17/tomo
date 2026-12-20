@@ -4,29 +4,13 @@ import type { HomeWeather } from "./scene.js";
 import type { HomeSky } from "./status.js";
 
 /**
- * What is outside the home's window: the configured city's weather from
- * wttr.in's structured answer (`?format=j1`), the service the heartbeat also
- * asks for its one-line weather (continuity.ts), and the sun computed from the
- * city's position.
- *
- * Day and night are not read from the answer's sunrise/sunset strings: those
- * are in the city's local time with no offset, and the answer carries no
- * local time to anchor them (`observation_time` is UTC). Instead the sun's
- * elevation is computed from `nearest_area[0]`'s latitude and longitude and
- * the current UTC time (NOAA's solar position equations), which needs no
- * time zone and works for a city on the other side of the world. No usable
- * coordinates: no sky.
- *
- * Bounded: no city, no request. One request at a time, a 5 s timeout, an
- * answer of at most 512 KiB; a good answer is kept 30 minutes, a failure 5
- * (and reads as no sky: the page falls back by itself). Nothing here throws
- * into the status path. Only the city goes to wttr.in, as for the heartbeat.
- *
- * Fetching happens only while the sky is wanted: `want()` is called when a
- * page reads /home and when home_check looks (service.ts); `sky()` refreshes
- * a stale answer only within WANTED_FOR_MS of the last want, so a daemon with
- * nobody looking asks nothing. Phase and progress are recomputed on every
- * read from the clock, without a new fetch.
+ * The city's weather from wttr.in (`?format=j1`, as the heartbeat uses) and
+ * the sun computed from its coordinates: the answer's sunrise strings carry no
+ * offset, so phase comes from the sun's elevation at UTC (NOAA equations); no
+ * coordinates, no sky. Only the city is sent. One request at a time, 5 s, at
+ * most 512 KiB; kept 30 minutes, a failure 5. Fetches only within
+ * WANTED_FOR_MS of a `want()`, so nobody looking asks nothing. Never throws
+ * into the status path.
  */
 
 export const WEATHER_TTL_MS = 30 * 60_000;
@@ -40,10 +24,7 @@ const TWILIGHT_DEGREES = 6;
 /** An answer older than this is not shown at all (the weather could be anything by now). */
 const WEATHER_MAX_AGE_MS = 2 * 60 * 60_000;
 
-/**
- * World Weather Online condition codes (what wttr.in reports), the full
- * published list, grouped into the scene's seven.
- */
+/** World Weather Online codes, the full list, in the scene's seven groups. */
 const CODE_GROUPS: Record<HomeWeather, number[]> = {
   clear: [113],
   clouds: [116],
@@ -128,10 +109,7 @@ function sunElevation(latitude: number, longitude: number, time: number): { elev
   return { elevation: 90 - deg(Math.acos(Math.max(-1, Math.min(1, cosZenith)))), rising: hourAngle < 0 };
 }
 
-/**
- * Sunrise and sunset (ms epoch) around the solar noon nearest `time`, or the
- * polar case: "day" (the sun never sets) / "night" (it never rises).
- */
+/** Or the polar case: "day" (never sets) / "night" (never rises). */
 export function sunTimes(latitude: number, longitude: number, time: number): { sunrise: number; sunset: number; noon: number } | { polar: "day" | "night"; noon: number } {
   const { declination, equationOfTime } = solarTerms(time);
   const dayStart = Math.floor(time / DAY_MS) * DAY_MS;
@@ -146,13 +124,7 @@ export function sunTimes(latitude: number, longitude: number, time: number): { s
   return { sunrise: noon - half, sunset: noon + half, noon };
 }
 
-/**
- * The sky at `time` for a parsed answer. Phase by the sun's elevation (below
- * −6°: night; −6° to +6°: dawn while rising, dusk while setting; above:
- * day); progress through the daylight (sunrise → sunset) or the night
- * (sunset → sunrise), from the computed times; for polar day or night,
- * through the 24 hours from solar midnight. Rounded to hundredths.
- */
+/** Night below −6°, dawn or dusk to +6°, else day; progress through the day or night. */
 export function skyAt(city: CityWeather, time: number): HomeSky | undefined {
   if (city.latitude === undefined || city.longitude === undefined) return undefined;
   const { elevation, rising } = sunElevation(city.latitude, city.longitude, time);
@@ -169,11 +141,7 @@ export function skyAt(city: CityWeather, time: number): HomeSky | undefined {
 
 export type FetchLike = (url: string, init: { signal: AbortSignal; headers: Record<string, string> }) => Promise<{ ok: boolean; headers: { get(name: string): string | null }; body: ReadableStream<Uint8Array> | null }>;
 
-/**
- * The body as text, read as a stream and abandoned the moment it passes `maxBytes`.
- * The count is of decoded bytes (what fetch hands over after decompression), so neither
- * a missing Content-Length nor a small compressed body that expands can be buffered whole.
- */
+/** Counts decoded bytes, so neither a missing Content-Length nor a compression bomb is buffered. */
 export async function readBodyCapped(response: { body: ReadableStream<Uint8Array> | null }, maxBytes: number): Promise<string> {
   if (!response.body) throw new Error("no body");
   const reader = response.body.getReader();

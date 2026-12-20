@@ -13,11 +13,7 @@ export interface SwapSample { totalBytes: number; usedBytes: number }
 export type Pressure = "normal" | "warning" | "critical";
 
 const MAX_NAME = 64;
-/**
- * A process may name itself anything (Linux), so what reads as a path keeps
- * only its last part, and anything from what reads as an option or an
- * assignment on is dropped. One clean, bounded line; "?" when nothing is left.
- */
+/** Process names are arbitrary: a path keeps its last part, options and assignments are dropped. One bounded line, "?" if empty. */
 export function cleanName(raw: string): string {
   const text = raw.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/(?:^|\s)-{1,2}\w.*$|\S*=.*$/su, "").trim();
   // The kernel's own threads have a slash that is no path: "kworker/0:1", "ksoftirqd/3".
@@ -63,11 +59,7 @@ export function parseProcStat(text: string, pageSize: number): ProcessSample | n
 
 /** Time the cores spent working and in all since boot, in one unit of any size. */
 export interface CpuTimes { busy: number; total: number; cores: number }
-/**
- * `/proc/stat`. Not `os.cpus()`, which leaves out the time spent waiting for
- * a disk: its total would be short, and a machine copying files look busy.
- * Guest time is already within user and nice.
- */
+/** Not `os.cpus()`, which omits I/O wait and makes a copying machine look busy. */
 export function parseStat(text: string): CpuTimes | null {
   const all = /^cpu +(.+)$/m.exec(text)?.[1]?.split(/\s+/).map(Number);
   const cores = text.match(/^cpu\d+ /gm)?.length ?? 0;
@@ -77,11 +69,7 @@ export function parseStat(text: string): CpuTimes | null {
   return { busy, total: busy + idle! + iowait, cores };
 }
 
-/**
- * The btrfs file system holding `path`, from `/proc/self/mountinfo`, or null
- * on another kind. Each btrfs subvolume has a device number of its own, so
- * `/` and `/home` on one disk would otherwise read as two.
- */
+/** Each btrfs subvolume has its own device number, so one disk would read as two. */
 export function btrfsSource(mountinfo: string, path: string): string | null {
   let best: { mount: string; type: string; source: string } | undefined;
   for (const line of mountinfo.split("\n")) {
@@ -101,10 +89,7 @@ export function parsePageSize(smaps: string): number {
   return match ? Number(match[1]) * 1024 : 4096;
 }
 
-/**
- * `vm_stat` (macOS): memory in use as Activity Monitor counts it, that is app
- * memory (anonymous pages less the purgeable ones), wired and compressed.
- */
+/** As Activity Monitor counts it: app memory, wired and compressed. */
 export function parseVmStat(stdout: string, totalBytes: number): MemorySample | null {
   const page = Number(/page size of (\d+) bytes/.exec(stdout)?.[1]);
   const pages = (label: string) => Number(new RegExp(`^${label}:\\s+(\\d+)\\.?\\s*$`, "m").exec(stdout)?.[1] ?? Number.NaN);

@@ -5,16 +5,10 @@ import { join } from "node:path";
 import { isEnoent } from "../fs-utils.js";
 
 /**
- * Copies of the bundle's hashed files that outlive an upgrade.
- *
- * A page left open still asks for the chunks of the build it was loaded from
- * (the Study, Home and the rest are fetched when opened), but a rebuild
- * empties `dist/web-assets` and `npm install -g` replaces the whole package.
- * So the web process keeps its own copy of every `/assets/*` file it serves,
- * in Tomo's data folder, and falls back to it when the package no longer has
- * the name. Names carry a content hash: an old name can only mean the old file.
- *
- * A file is dropped KEPT_MS after the first copy that found it superseded.
+ * Copies of the bundle's hashed files that outlive an upgrade: an open page
+ * still asks for its build's chunks after a rebuild or `npm install -g`
+ * replaced them. Hashed names can only mean the old file. Dropped KEPT_MS
+ * after first found superseded.
  */
 export const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 /** What `/assets/` serves: one flat folder of hashed names. */

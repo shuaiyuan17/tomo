@@ -11,11 +11,9 @@ import { SHELF_DIR } from "../shelf/files.js";
 import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, PROMPT_FILES, type PolicyPlaces } from "./policy-config.js";
 
 /**
- * Keys and sign-ins in the home directory, closed to every group with a
- * `groupPolicies` entry also when the owner lists a directory above them.
- * `~/.claude` and `~/.codex` hold whole conversations too, the owner's
- * included. Files that are often links into a dotfiles folder are named
- * themselves: a deny follows the link it is given, not one inside it.
+ * Closed to every `groupPolicies` group even under a listed directory.
+ * `~/.claude` and `~/.codex` hold whole conversations. Files often linked into
+ * a dotfiles folder are named themselves: a deny follows the link it is given.
  */
 const SIGN_INS: readonly string[] = [
   ".ssh", "Library/Keychains",
@@ -26,11 +24,7 @@ const SIGN_INS: readonly string[] = [
   ".npmrc", ".pypirc", ".gem/credentials", ".cargo/credentials", ".cargo/credentials.toml",
 ];
 
-/**
- * {@link SIGN_INS} as absolute paths, with where the environment moved gh's and
- * git's. `unresolvable`: one of them exists and cannot be listed, so a link in
- * it, which leads out of its deny, cannot be found.
- */
+/** With gh's and git's moved locations. `unresolvable`: one exists and cannot be listed, so a link out of it cannot be found. */
 export function signInPaths(home: string = homedir(), env: NodeJS.ProcessEnv = process.env): { paths: string[]; unresolvable?: string } {
   const moved = [
     env.GH_CONFIG_DIR,
@@ -109,10 +103,9 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
 }
 
 /**
- * {@link policyPlaces} for a configuration, loaded or about to be. `deep`: look
- * for links in the home directory's hidden folders some way down, for a check
- * that decides what is saved or used; too slow for every tool call. `file`: the
- * raw config.json, to tell what is wrong as written from what the disk makes so.
+ * `deep` looks for links some way into the home's hidden folders: for a check
+ * deciding what is saved or used, too slow per call. `file`: the raw config,
+ * to tell what is wrong as written from what the disk makes so.
  */
 export function placesFor(config: PlacesConfig, opts: { deep?: boolean; file?: Record<string, unknown> } = {}): PolicyPlaces {
   return policyPlaces({
@@ -131,11 +124,9 @@ export interface PlacesConfig { tomoHome: string; workspaceDir: string; sessions
 const NOT_LOOKED_INTO = new Set([".Trash", ".cache", ".npm", ".nvm", ".cargo", ".rustup", ".gradle", ".m2", ".git", "node_modules", "Cache", "Caches"]);
 
 /**
- * Where the links among an owner's files run later (start-up files, launch
- * agents) lead: with `~/.zshrc -> ~/dotfiles/zshrc` the dotfiles folder is such
- * a place. Looked for in the home directory itself, `~/.config`,
- * `LaunchAgents`, the two personal `bin`s and the workspace's `.claude`; `deep` goes four folders into
- * every hidden one. What a start-up file itself pulls in cannot be seen here.
+ * Where links among files run later (start-up files, launch agents) lead
+ * (`~/.zshrc -> ~/dotfiles/zshrc` makes the dotfiles folder one). What a
+ * start-up file itself pulls in cannot be seen.
  */
 function linkedRunPlaces(home: string, tomoHome: string, claudeDir: string, deep: boolean, lookAt = 100_000): string[] {
   const out: string[] = [];
@@ -201,12 +192,9 @@ function programDir(file: string, home: string, workspaceDir: string | undefined
 }
 
 /**
- * The places config.json has Tomo run something from: plugins, MCP servers,
- * agent CLIs, the continuity script, a channel's own program. Read off the raw
- * file, so the start, a reload and a grant judge the same thing. Every path in
- * those settings counts, also inside a longer argument or an environment
- * variable (`--import=/x`, `cd /x && …`, `PYTHONPATH`), and a directory too
- * (`uv --directory /x`): which of them is data cannot be told from here.
+ * Where config.json has Tomo run something from, off the raw file so start,
+ * reload and grant agree. Every path counts, also inside an argument or env
+ * value, and directories too: which is data cannot be told from here.
  */
 export function configuredPrograms(file: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, home: string = homedir(), workspaceDir?: string): string[] {
   const out = new Set<string>();

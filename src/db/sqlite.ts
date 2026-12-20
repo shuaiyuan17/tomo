@@ -1,11 +1,6 @@
 import { createRequire } from "node:module";
 
-/**
- * The slice of `node:sqlite` Tomo uses, typed here rather than through
- * `@types/node`: the pinned types predate the `timeout` option (22.16), and the
- * class is renamed in Node 26 (`Database`, with `DatabaseSync` a deprecated
- * alias). Everything in Tomo reaches SQLite through this file.
- */
+/** Typed here: the pinned @types/node predate `timeout`, and Node 26 renames the class. */
 export interface SqliteStatement {
   run(...params: SqliteValue[]): { changes: number | bigint; lastInsertRowid: number | bigint };
   get(...params: SqliteValue[]): Record<string, unknown> | undefined;
@@ -27,16 +22,7 @@ export interface SqliteModule {
 
 let cached: SqliteModule | null = null;
 
-/**
- * Load `node:sqlite` without printing its ExperimentalWarning.
- *
- * Node 22 marks the module experimental and prints a warning the first time it
- * is loaded. Tomo loads it in the daemon, the web child and every CLI command
- * that touches the database, so left alone the warning lands in the daemon log
- * on every start and on stderr of commands whose output people read. Only that
- * one warning is swallowed, and only while the module loads; every other
- * warning goes through.
- */
+/** Only that one ExperimentalWarning, only during the load, so it stays out of the log and command output. */
 export function loadNodeSqlite(): SqliteModule {
   if (cached) return cached;
   const require = createRequire(import.meta.url);

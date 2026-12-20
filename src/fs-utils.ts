@@ -5,12 +5,7 @@ import { isRecord } from "./is-record.js";
 
 export interface AtomicWriteOptions {
   mode?: number;
-  /**
-   * Called after the temp file is written and immediately before the rename
-   * that publishes it. Throwing aborts the write (the temp file is cleaned up
-   * and the error propagates), so an optimistic read-modify-write can
-   * re-check its precondition with only the rename left in the race window.
-   */
+  /** Just before the publishing rename; a throw aborts the write, so a precondition re-check leaves only the rename in the race. */
   beforeRename?: () => void;
   /** fsync the temp file before the rename and the directory after it, so
    *  the new content survives a crash or power loss once this returns. */
@@ -43,11 +38,7 @@ export function writeFileAtomicSync(path: string, content: string, opts?: Atomic
   }
 }
 
-/**
- * fsync a directory so a rename or unlink in it survives a power loss.
- * Advisory: some filesystems refuse a directory fsync, and the entry is
- * there either way, so any error is swallowed.
- */
+/** Advisory: some filesystems refuse, so errors are swallowed. */
 export function fsyncDirQuietly(dir: string): void {
   try {
     const fd = openSync(dir, "r");
@@ -62,11 +53,9 @@ export function fsyncFileSync(path: string): void {
 }
 
 /**
- * Append whole lines (`text` ends in a newline) to a line-per-record file. A
- * file that does not end in a newline holds half a line from a writer killed
- * mid-append: a newline goes first, so that fragment stays one bad line
- * instead of swallowing this record too. `mode` applies when this creates
- * the file. `durable`: fsync the file, and its directory for a new entry.
+ * A file not ending in a newline holds a killed writer's half line: a newline
+ * goes first, so the fragment stays one bad line. `durable`: fsync the file,
+ * and the directory for a new one.
  */
 export function appendLinesSync(path: string, text: string, opts?: { mode?: number; durable?: boolean }): void {
   const fd = openSync(path, "a+", opts?.mode ?? 0o666);
@@ -81,21 +70,10 @@ export function appendLinesSync(path: string, text: string, opts?: { mode?: numb
   if (opts?.durable) fsyncDirQuietly(dirname(path));
 }
 
-/**
- * The temp names a rewrite is staged under: `writeFileAtomicSync`'s
- * `<file>.<pid>.<uuid>.tmp` (`<file>.<uuid>.tmp` for the web token and
- * access log) and transcript rotation's `<file>.rotate-tmp.<pid>.<hex>`.
- * Specific enough to never name a file anyone keeps.
- */
+/** `writeFileAtomicSync`'s and transcript rotation's temp names: never a file anyone keeps. */
 const STAGED_TEMP_RE = /\.(\d+\.)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$|\.rotate-tmp\.\d+\.[0-9a-f]{8}$/;
 
-/**
- * Delete staged temp files (STAGED_TEMP_RE) older than `maxAgeMs` from `dir`
- * (not recursive). A writer unlinks its own on any error it sees; what is left
- * belongs to a process killed between write and rename. A staged write lasts
- * milliseconds, so one an hour old is not in flight. Never throws; returns
- * how many it removed.
- */
+/** Leftovers of a process killed between write and rename; an hour old is not in flight. Never throws. */
 export function sweepStaleTempFiles(dir: string, maxAgeMs = 60 * 60 * 1000, now = Date.now()): number {
   let names: string[];
   try { names = readdirSync(dir); } catch { return 0; }
@@ -143,11 +121,7 @@ export class FileReplacedError extends Error {
   }
 }
 
-/**
- * The `beforeRename` of a rewrite of `path` read through `fd`: throws
- * FileReplacedError once `path` names another file, so only the rename itself
- * is left in the race window.
- */
+/** Throws FileReplacedError once `path` names another file. */
 export function refuseIfReplaced(path: string, fd: number): () => void {
   return () => { if (!pathStillOnInode(path, fd)) throw new FileReplacedError(path); };
 }
@@ -157,10 +131,8 @@ export function writeJsonAtomicSync(path: string, value: unknown, opts?: AtomicW
 }
 
 /**
- * A JSON object file read for a rewrite (config.json): {} only when nothing at
- * all is at the path. A symlink whose target is gone (a volume not mounted)
- * throws like any file that will not read, so the rewrite cannot replace the
- * link with a near-empty file. Throws when the content is not a JSON object.
+ * {} only when nothing is at the path: a dangling symlink throws, so the link
+ * is never replaced by a near-empty file. Throws on a non-object.
  */
 export function readJsonObjectForRewriteSync(path: string): Record<string, unknown> {
   if (!lstatSync(path, { throwIfNoEntry: false })) return {};
@@ -211,13 +183,7 @@ export function isExecutableFile(path: string): boolean {
   }
 }
 
-/**
- * Read at most `maxBytes` of a regular file. `truncated` when there was
- * more (only the first `maxBytes` are returned). Opened non-blocking and
- * checked with fstat, so a FIFO or device in its place cannot hang the
- * reader. Throws like readFileSync (ENOENT, EACCES, …); something that is
- * not a regular file throws with code "ENOTREG".
- */
+/** Non-blocking open plus fstat, so a FIFO cannot hang it; a non-regular file throws "ENOTREG". */
 export function readFileBoundedSync(path: string, maxBytes: number): { text: string; truncated: boolean } {
   const fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
   try {

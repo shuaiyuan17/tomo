@@ -52,14 +52,9 @@ export function imageSessionSegment(sessionKey: string): string {
 }
 
 /**
- * Whether `filename`, as buildImagePath names it
- * (`HHMMSS_<session>_<guid8>.<ext>`, plus the "-N" suffix
- * writeWithoutOverwrite adds on a collision), was filed for one of
- * `sessionKeys` (the meta.sessionKey values the channels pass, e.g.
- * `telegram_<chatId>` or `imessage_<chatGuid>`). The session part must
- * match whole: what follows it is exactly one guid part (at most 8
- * characters, as shortGuid makes it), so chat "123" never matches a file of
- * chat "1234". Compared case-insensitively (handles such as emails).
+ * Was `filename` (`HHMMSS_<session>_<guid8>.<ext>`, maybe `-N`) filed for one
+ * of `sessionKeys`? The session part must match whole (chat "123" never
+ * matches "1234"'s files); case-insensitive.
  */
 export function isImageFiledFor(filename: string, sessionKeys: readonly string[]): boolean {
   const rest = /^\d{6}_(.+)$/.exec(filename.toLowerCase())?.[1];
@@ -70,11 +65,7 @@ export function isImageFiledFor(filename: string, sessionKeys: readonly string[]
   });
 }
 
-/**
- * Pattern: `{baseDir}/memory/incoming-images/YYYY-MM-DD/HHMMSS_{session}_{guid8}.{ext}`
- *
- * Exported for testing; channels should prefer {@link saveInboundImage}.
- */
+/** `{baseDir}/memory/incoming-images/YYYY-MM-DD/HHMMSS_{session}_{guid8}.{ext}`. */
 export function buildImagePath(
   baseDir: string,
   mimeType: string,
@@ -89,28 +80,14 @@ export function buildImagePath(
   return { dir, filename, fullPath: join(dir, filename) };
 }
 
-/**
- * Format the inline `[Sent an image …]` marker prepended to the user-visible
- * text of an image-bearing channel message. `intendedCount` is the number of
- * image attachments the channel observed (regardless of download success);
- * `savedPaths` lists absolute disk paths for images that were also persisted
- * locally. Returns `""` when `intendedCount === 0`.
- */
+/** `intendedCount`: attachments observed, downloaded or not. `""` when 0. */
 export function formatImageMarker(intendedCount: number, savedPaths: string[], unconvertedCount = 0, pendingCount = 0): string {
   if (intendedCount <= 0) return "";
   const noun = intendedCount === 1 ? "an image" : `${intendedCount} images`;
   return `[Sent ${noun}${formatSavedAndPending(savedPaths, pendingCount, intendedCount)}${formatUnconvertedNote(unconvertedCount, intendedCount)}]`;
 }
 
-/**
- * The `, saved to: …` / `still downloading` middle of a `[Sent …]` marker.
- *
- * `pendingCount` is the number of the intended attachments whose file was not
- * on disk yet when the message was processed (the sender's device has sent
- * the message row but the attachment is still downloading). The channel
- * delivers those in a separate follow-up message once they land, so the agent
- * is told to expect it rather than seeing a count with nothing behind it.
- */
+/** `pendingCount` still downloading: the agent is told a follow-up message brings them. */
 export function formatSavedAndPending(savedPaths: string[], pendingCount: number, intendedCount: number): string {
   // Never claim more pending attachments than the marker says were sent.
   pendingCount = Math.min(Math.max(pendingCount, 0), intendedCount);
@@ -123,13 +100,7 @@ export function formatSavedAndPending(savedPaths: string[], pendingCount: number
   return `${saved}${sep}${pending} — will follow in a separate message once received`;
 }
 
-/**
- * Trailing clause for images whose HEIC→JPEG/PNG conversion failed (sips
- * missing, non-zero exit, or killed at its deadline). The fallback attaches the
- * original bytes, which the harness image reader cannot display; without this
- * the agent gets an image it cannot see and no reason why. Waiting longer for
- * the conversion instead would stall the inbound FIFO.
- */
+/** The original HEIC bytes are attached and cannot be displayed: without this the agent sees nothing and no reason why. */
 function formatUnconvertedNote(unconvertedCount: number, intendedCount: number): string {
   // Never claim more failures than the marker says were sent.
   unconvertedCount = Math.min(unconvertedCount, intendedCount);
@@ -140,13 +111,7 @@ function formatUnconvertedNote(unconvertedCount: number, intendedCount: number):
   return `; ${subject} from HEIC — the original bytes are attached and may not be readable`;
 }
 
-/**
- * Sticker sibling of {@link formatImageMarker}, the iMessage counterpart of
- * the Telegram channel's `describeSticker`. Naming it lets the agent react to
- * it as a sticker rather than a photo and, via the resend hint, send the saved
- * copy back as a native sticker (`STICKER:<path>` accepts a local image path
- * on the iMessage channel). The hint is offered only when a copy was saved.
- */
+/** Named as a sticker, with a hint to resend the saved copy as one (`STICKER:<path>`) when a copy was saved. */
 export function formatStickerMarker(intendedCount: number, savedPaths: string[], unconvertedCount = 0, pendingCount = 0): string {
   if (intendedCount <= 0) return "";
   const noun = intendedCount === 1 ? "a sticker" : `${intendedCount} stickers`;
@@ -156,19 +121,7 @@ export function formatStickerMarker(intendedCount: number, savedPaths: string[],
   return `[Sent ${noun}${middle}${note}; resend with STICKER:<saved path>]`;
 }
 
-/**
- * Locate the EXIF Orientation tag (0x0112) in a JPEG buffer.
- *
- * iPhone photos forwarded through iMessage keep the orientation tag without
- * baking the rotation into pixels, so a portrait photo (orientation=6) appears
- * sideways to readers that ignore EXIF, the model included.
- *
- * Returns the orientation value, the byte offset of the 16-bit value, and the
- * byte order ("BE" for big-endian / Motorola, "LE" for little-endian / Intel),
- * or `null` if no orientation tag is present.
- *
- * Exported for testing; channels should prefer {@link saveInboundImage}.
- */
+/** iPhone photos keep the tag without rotating pixels, so a portrait reads sideways to the model. Null when absent. */
 export function findExifOrientation(
   buffer: Buffer,
 ): { orientation: number; valueOffset: number; endian: "BE" | "LE" } | null {
@@ -226,21 +179,7 @@ export function findExifOrientation(
   return null;
 }
 
-/**
- * Map an EXIF Orientation value to the sips arguments needed to bake the
- * rotation/flip into the pixel data. Returns `null` for value 1 (no-op) or
- * unsupported values.
- *
- * EXIF orientation reference:
- *   1: normal               (no-op)
- *   2: flip horizontal
- *   3: rotate 180°
- *   4: flip vertical
- *   5: transpose            (rotate 90° CCW + flip horizontal)
- *   6: rotate 90° CW
- *   7: transverse           (rotate 90° CW + flip horizontal)
- *   8: rotate 90° CCW
- */
+/** Null for 1 (no-op) or an unknown value; 5 and 7 are a 90° rotation plus a horizontal flip. */
 function orientationToSipsArgs(orientation: number): string[] | null {
   switch (orientation) {
     case 1: return null;
@@ -255,10 +194,7 @@ function orientationToSipsArgs(orientation: number): string[] | null {
   }
 }
 
-/**
- * Patch the EXIF Orientation tag in a JPEG buffer to 1 (in place).
- * Returns true if a tag was found and patched, false otherwise.
- */
+/** In place; false when there is no tag. */
 function patchOrientationToOne(buffer: Buffer): boolean {
   const found = findExifOrientation(buffer);
   if (!found) return false;
@@ -268,13 +204,9 @@ function patchOrientationToOne(buffer: Buffer): boolean {
 }
 
 /**
- * Normalize EXIF Orientation on a JPEG buffer: rotate/flip pixels to match
- * the Orientation tag, then patch the tag to 1 so EXIF-aware readers don't
- * double-rotate. macOS-only (uses `sips`). Returns the original buffer
- * unchanged for non-JPEG mime types, orientation=1, or on any failure.
- *
- * Run before both base64-encoding for the model and saving to disk: both must
- * see the same normalized bytes. Never throws.
+ * Rotate pixels to match the tag, then set it to 1 so EXIF-aware readers do
+ * not rotate twice (`sips`). Before both base64 and saving: both must see the
+ * same bytes. The original back on any failure; never throws.
  */
 export async function normalizeJpegBuffer(buffer: Buffer, mimeType: string): Promise<Buffer> {
   const mt = mimeType.toLowerCase();
@@ -293,10 +225,7 @@ export async function normalizeJpegBuffer(buffer: Buffer, mimeType: string): Pro
   let deadline: NodeJS.Timeout | undefined;
   try {
     await writeFile(tmpPath, buffer);
-    // This runs on the inbound FIFO, so an unbounded `sips` would stall every
-    // later message and hang `quiesce()`. `timeout` makes Node kill the child;
-    // the racing deadline bounds the await even if the child cannot be killed.
-    // Either way the catch below returns the original bytes.
+    // On the inbound FIFO: `timeout` kills the child, the race bounds the await anyway.
     await Promise.race([
       execFileP("sips", [...sipsArgs, tmpPath], { timeout: SIPS_TIMEOUT_MS, killSignal: "SIGKILL", env: inheritedEnv() }),
       new Promise<never>((_, reject) => {
@@ -320,16 +249,7 @@ export async function normalizeJpegBuffer(buffer: Buffer, mimeType: string): Pro
   }
 }
 
-/**
- * Save an inbound image to disk. The caller passes an already-normalized
- * buffer (see {@link normalizeJpegBuffer}): the base64 payload sent to the
- * model must match what is on disk, and only the channel layer sees both.
- *
- * Never throws: errors are logged and `null` is returned so the message flow
- * continues.
- *
- * @returns the absolute path written, or `null` on failure.
- */
+/** The buffer must already be normalized, so the model's copy matches the disk's. Never throws: null on failure. */
 export async function saveInboundImage(
   buffer: Buffer,
   mimeType: string,

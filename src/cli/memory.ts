@@ -10,22 +10,14 @@ import { memoryStatusReport } from "../memory/status.js";
 import { TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
 import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 
-/**
- * `tomo memory`: how the memory jobs are doing. `status` and `checks` are
- * read-only (the database is opened read-only), so they run while Tomo does.
- * `verify` runs the nightly check once, now.
- */
+/** `status` and `checks` are read-only, so they run while Tomo does. */
 export const memoryCommand = new Command("memory")
   .description("How memory is kept: the daily pass and weekly upkeep, writes, the nightly check, core sizes");
 
 /**
- * A group's shell (it inherits $TOMO_SESSION_KEY) gets no answer: these
- * commands are about the owner's private memory. A sandboxed group shell could
- * not open the database anyway; this covers the one a group's owner
- * unsandboxed. The commands that print finding text or run the check
- * (`checks`, `verify`) refuse a sub-session's shell (`task:` keys) too:
- * findings quote private memory, and a sub-session's report goes wherever
- * its brief says.
+ * A group's shell gets no answer (owner's private memory); `checks` and
+ * `verify` also refuse a sub-session's shell, since findings quote private
+ * memory and a report goes wherever its brief says.
  */
 export function memoryStatusRefusal(env: NodeJS.ProcessEnv = process.env, command = "tomo memory status"): string | undefined {
   const key = env[TOMO_SESSION_KEY_ENV]?.trim();
@@ -69,11 +61,7 @@ function standing(r: MemoryCheckRow): string {
   return `${r.status}${closed}, ${listed}`;
 }
 
-/**
- * The findings, in full: what `tomo memory checks` prints. Without `all`, the
- * ones still to be handled (open, parked, waiting for the owner); with it,
- * every one, closed ones with how they were closed.
- */
+/** Without `all`, those still to be handled; with it, every one and how it closed. */
 export function formatMemoryChecks(rows: readonly MemoryCheckRow[], opts: { all?: boolean } = {}): string {
   if (rows.length === 0) return opts.all ? "No findings recorded." : "No open findings.";
   const indent = (text: string) => text.split("\n").map((l) => `    ${l}`).join("\n");

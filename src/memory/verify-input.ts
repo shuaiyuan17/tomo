@@ -1,13 +1,9 @@
-// The nightly memory check's input, assembled by the harness from the write
-// ledger: the unverified rows, oldest first, up to a night's budget of delta
-// text, grouped per file and cut into chunks that each go to their own
-// session. The rest stays unverified for the
-// next night (status shows it as the backlog); a row left unverified past
-// VERIFY_MAX_AGE_DAYS, or offered to VERIFY_MAX_ATTEMPTS sessions without
-// getting every verdict, is given up on (`not-checked`) and counted.
+// The nightly check's input: unverified ledger rows, oldest first, up to a
+// night's budget, grouped per file and chunked one session each. A row left
+// past VERIFY_MAX_AGE_DAYS or VERIFY_MAX_ATTEMPTS offers is given up on.
 //
-// Private: the rows carry the ledger's text. Read from tomo.db, handed only to
-// the check session (memory/verify.ts), never logged.
+// Private: the rows carry the ledger's text, handed only to the check
+// session, never logged.
 import type { TomoDb } from "../db/index.js";
 import type { MemoryCheckLens } from "./checks.js";
 import { initialVerified, type MemoryWriteTool } from "./ledger.js";
@@ -17,16 +13,9 @@ import { OUTSIDE_ORIGIN, TURN_ORIGIN } from "./origin.js";
 export const VERIFY_NIGHT_MAX_BYTES = 150 * 1024;
 /** One check session gets at most about this much. */
 export const VERIFY_CHUNK_MAX_BYTES = 50 * 1024;
-/**
- * One check session gets at most this many changes, so that its tool calls
- * (a few searches per change, then the reports) fit its turn limit
- * (VERIFY_SESSION_MAX_TURNS).
- */
+/** So a session's tool calls fit VERIFY_SESSION_MAX_TURNS. */
 export const VERIFY_CHUNK_MAX_ROWS = 30;
-/**
- * A change offered to this many check sessions and still without every
- * verdict is given up on (`not-checked`): never offered again.
- */
+/** Still without every verdict after this many sessions: `not-checked`. */
 export const VERIFY_MAX_ATTEMPTS = 2;
 /** A row still unverified this many days after it was written is no longer checked. */
 export const VERIFY_MAX_AGE_DAYS = 7;
@@ -55,11 +44,7 @@ export interface VerifyChunk {
   bytes: number;
 }
 
-/**
- * The file a change is grouped and filed under: a move's destination, else
- * its path. One key for the chunks, the prompt's headings, what
- * report_checks validates an entry by, and the finding's path.
- */
+/** A move's destination, else its path: one key for chunks, headings, report_checks and findings. */
 export function verifyRowFile(row: Pick<VerifyRow, "path" | "toPath">): string {
   return row.toPath ?? row.path;
 }
@@ -69,13 +54,7 @@ export function isOwnerConversationOrigin(origin: string): boolean {
   return origin === TURN_ORIGIN || origin.startsWith("pass:") || origin.startsWith("upkeep:");
 }
 
-/**
- * The lenses a row is judged by: all four for a write from the owner's own
- * conversation; `preservation` and `placement` only for a group's or a
- * task's (the checker cannot see their conversation: evidence and temporal
- * are reported as not checked). An `outside` row (an edit made outside the
- * memory tools) is never offered: it is recorded not-checked, without text.
- */
+/** All four for the owner's conversation; a group's or task's cannot be checked against their conversation. */
 export function applicableLenses(origin: string): MemoryCheckLens[] {
   return isOwnerConversationOrigin(origin) ? ["evidence", "temporal", "preservation", "placement"] : ["preservation", "placement"];
 }
@@ -85,19 +64,12 @@ export function verifyRowBytes(row: Pick<VerifyRow, "removed" | "added">): numbe
   return Buffer.byteLength(row.removed ?? "", "utf8") + Buffer.byteLength(row.added ?? "", "utf8") + ROW_OVERHEAD_BYTES;
 }
 
-/**
- * Rows unverified for more than `days` days become `not-checked`. Returns
- * how many. Run inside the caller's transaction or alone.
- */
+/** Returns how many. */
 export function ageOutUnverified(db: TomoDb, now: number, days = VERIFY_MAX_AGE_DAYS): number {
   return db.run("UPDATE memory_writes SET verified = 'not-checked' WHERE verified = 'unverified' AND at < ? AND verify_attempts < ?", verifyAgeCutoff(now, days), VERIFY_MAX_ATTEMPTS);
 }
 
-/**
- * Rows offered to {@link VERIFY_MAX_ATTEMPTS} sessions and still unverified
- * become `not-checked` (given up on, counted apart from the aged-out ones).
- * Returns how many. Run inside the caller's transaction or alone.
- */
+/** Counted apart from the aged-out ones. Returns how many. */
 export function giveUpUnverified(db: TomoDb): number {
   return db.run("UPDATE memory_writes SET verified = 'not-checked' WHERE verified = 'unverified' AND verify_attempts >= ?", VERIFY_MAX_ATTEMPTS);
 }
@@ -141,12 +113,7 @@ function verifyAgeCutoff(now: number, days = VERIFY_MAX_AGE_DAYS): number {
   return now - days * DAY_MS;
 }
 
-/**
- * Does the database have the check's schema (migration 6: memory_checks,
- * memory_writes.verify_attempts, memory_runs.heartbeat_at)? A read-only
- * opener on an older database (a daemon not yet restarted) says so instead
- * of throwing on a missing column.
- */
+/** Migration 6; a read-only opener on an older database says so instead of throwing. */
 export function hasVerifySchema(db: TomoDb): boolean {
   const n = (sql: string) => Number(db.get<{ n: number }>(sql)?.n ?? 0);
   return n("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'memory_checks'") === 1
@@ -164,29 +131,18 @@ export function countAgingOut(db: TomoDb, now: number, days = VERIFY_MAX_AGE_DAY
   return Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE verified = 'unverified' AND at < ? AND verify_attempts < ?", verifyAgeCutoff(now, days), VERIFY_MAX_ATTEMPTS)?.n ?? 0);
 }
 
-/**
- * The rows a check may still take: unverified, not yet too old, not offered
- * to every session yet. One predicate for {@link selectVerifyRows} and
- * {@link hasVerifyRows}, so the claim's "anything to check?" cannot drift
- * from what the run then selects.
- */
+/** One predicate for both, so the claim's "anything to check?" cannot drift from the selection. */
 const ELIGIBLE_VERIFY_ROWS = "verified = 'unverified' AND at >= ? AND verify_attempts < ?";
 function eligibleVerifyParams(now: number): [number, number] {
   return [verifyAgeCutoff(now), VERIFY_MAX_ATTEMPTS];
 }
 
-/**
- * Is there any row {@link selectVerifyRows} would select? An existence
- * check: no row text is read (the claim asks this under the write lock).
- */
+/** Reads no text (asked under the write lock). */
 export function hasVerifyRows(db: TomoDb, now: number): boolean {
   return db.get(`SELECT 1 AS one FROM memory_writes WHERE ${ELIGIBLE_VERIFY_ROWS} LIMIT 1`, ...eligibleVerifyParams(now)) !== undefined;
 }
 
-/**
- * The unverified rows not yet too old, oldest first, up to `maxBytes`
- * (always at least one when there is any).
- */
+/** Oldest first up to `maxBytes`, at least one. */
 export function selectVerifyRows(db: TomoDb, now: number, maxBytes = VERIFY_NIGHT_MAX_BYTES): VerifySelection {
   const all = db.all<Record<string, unknown>>(
     `SELECT id, at, origin, tool, path, to_path, before_version, removed, added, truncated FROM memory_writes
@@ -205,12 +161,7 @@ export function selectVerifyRows(db: TomoDb, now: number, maxBytes = VERIFY_NIGH
   return { rows, bytes, left: rest.length, leftBytes: rest.reduce((n, r) => n + verifyRowBytes(r), 0) };
 }
 
-/**
- * Rows grouped per file (in the order each file first changed; each file's
- * rows in time order) and packed into chunks of at most `maxBytes` and
- * `maxRows`. A file is kept in one chunk when it fits; a larger one is split
- * between rows.
- */
+/** A file stays in one chunk when it fits; a larger one is split between rows. */
 export function chunkVerifyRows(rows: readonly VerifyRow[], maxBytes = VERIFY_CHUNK_MAX_BYTES, maxRows = VERIFY_CHUNK_MAX_ROWS): VerifyChunk[] {
   const groups = new Map<string, VerifyRow[]>();
   for (const row of rows) {
@@ -255,11 +206,7 @@ export function gaveUp(row: { verified: string; verify_attempts: number }): bool
   return row.verified === "not-checked" && row.verify_attempts >= VERIFY_MAX_ATTEMPTS;
 }
 
-/**
- * Was this row given up on by age (not a journal row, which is never
- * checked, nor one given up after its attempts, nor an edit made outside the
- * memory tools, which is recorded not-checked)?
- */
+/** Not a journal row, a row given up after attempts, or an outside edit. */
 export function agedOut(row: { origin: string; path: string; to_path: string | null; verified: string; verify_attempts: number }): boolean {
   return row.verified === "not-checked" && row.origin !== OUTSIDE_ORIGIN && !gaveUp(row) && initialVerified(row.path, row.to_path ?? undefined) === "unverified";
 }

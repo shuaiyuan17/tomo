@@ -463,12 +463,7 @@ export const initCommand = new Command("init")
     }
   });
 
-/**
- * config.json as `tomo init` reads it: undefined when nothing is there,
- * "unparseable" when it does not parse (`--force` replaces it). Throws when
- * it is there but cannot be read (a permission, a link onto a disk that is not
- * mounted): that is neither, and init must not write over it.
- */
+/** Throws when there but unreadable (a permission, an unmounted disk): init must not write over it. */
 export function readExistingConfig(path: string): Record<string, unknown> | "unparseable" | undefined {
   if (!lstatSync(path, { throwIfNoEntry: false })) {
     // A Tomo home linked to a disk that is not mounted reads as no config at
@@ -489,13 +484,9 @@ export function readExistingConfig(path: string): Record<string, unknown> | "unp
 }
 
 /**
- * Write the config `tomo init` assembled from `loaded` (what it read before
- * its prompts). Under the config lock, as a three-way merge onto what is there
- * now, so a change made while the prompts were open (the daemon's /model, a
- * group activated, a `tomo config` edit) is kept. The previous file is rotated
- * into `backupPath` only if it parses: `--force` overwrites on purpose, so the
- * .bak is the only copy of what was there, and a corrupt config must not
- * replace a good backup. Returns what was written.
+ * A three-way merge under the config lock, so changes made during the prompts
+ * are kept. The old file is rotated to `.bak` only if it parses: a corrupt one
+ * must not replace a good backup.
  */
 export function writeInitConfig(
   configPath: string,
@@ -523,11 +514,7 @@ function webEnabledIn(configPath: string): boolean {
   }
 }
 
-/**
- * After enabling autostart: wait for launchd's daemon to start, and print how
- * each channel did. "up": every channel is up; "partial": running, but a chat
- * channel is down; "down": not running.
- */
+/** "partial": running with a chat channel down. */
 async function waitForAutostartedDaemon(since: number): Promise<{ state: "up" | "partial" | "starting" | "down"; pid: number | null }> {
   const s = p.spinner();
   s.start("Waiting for Tomo to start");

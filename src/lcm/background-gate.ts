@@ -1,19 +1,9 @@
 /**
- * A compact or rollup is refused while the session has background work.
- *
- * Every rewrite of a session file (`tomo lcm <level>`, `tomo lcm compact`,
- * `tomo lcm prune-tools`, the `lcm_rollup` and `lcm_prune` tools) leaves a compact trigger, and
- * the daemon answers it by closing the live session at the end of the turn so
- * the next turn resumes from the rewritten file. Closing the session kills
- * every background subagent / shell it is running.
- *
- * Delaying that reload instead is not safe: the in-memory session still holds
- * the pre-compact context, and any turn it runs in the meantime appends events
- * whose parent uuids the compact has just removed: an orphaned chain the SDK
- * loader silently drops. So the gate sits at the source: the daemon approves
- * the rewrite and marks the compact pending in one step, refusing while
- * background work runs, and denies new background launches until the reload
- * (agent/compact-reservations.ts). The next nudge tries again.
+ * A rewrite's reload closes the live session, killing its background work;
+ * delaying the reload instead would let the stale session append orphaned
+ * records. So the daemon approves the rewrite and marks it pending in one
+ * step, refusing while background work runs and blocking new launches until
+ * the reload (agent/compact-reservations.ts).
  */
 
 type CompactRefusalReason =
@@ -25,11 +15,7 @@ type CompactRefusalReason =
   | "session-closing"
   | "daemon-unreachable";
 
-/**
- * The daemon's answer to "may this session be rewritten now?". An approval
- * carries the reservation to finish once the rewrite is over; `key` and
- * `reservationId` are null when no live session in the daemon is behind it.
- */
+/** `key` and `reservationId` null when no live session is behind it. */
 export type CompactReservation =
   | { ok: true; key: string | null; reservationId: string | null }
   | {
@@ -48,10 +34,7 @@ export interface CompactRefusal {
 
 const RETRY = "Nothing was changed — retry later (the next nudge will ask again).";
 
-/**
- * The readable refusal for a declined reservation. `what` names the
- * operation in the message ("daily rollup", "prune").
- */
+/** `what` names the operation ("daily rollup", "prune"). */
 export function compactRefusal(
   res: Extract<CompactReservation, { ok: false }>,
   what = "rollup",

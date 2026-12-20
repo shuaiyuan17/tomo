@@ -2,12 +2,7 @@ import { canManageJob } from "../cron/scope.js";
 import { compareByReview, type TodoItem } from "./store.js";
 import { joinText, ownerT, type Locale, type OwnerT, type OwnerText } from "../i18n/index.js";
 
-/**
- * May `callerKey` see and resolve `item`? The cron rule (`canManageJob`),
- * applied to the session that created the item: its own session always; a
- * canonical owner DM additionally sees group items; a group sees only its
- * own. `undefined` is an unscoped surface (the CLI).
- */
+/** The cron rule (`canManageJob`) on the creating session. */
 export function canSeeTodo(item: Pick<TodoItem, "session">, callerKey?: string): boolean {
   return canManageJob({ sessionKey: item.session }, callerKey);
 }
@@ -26,11 +21,7 @@ function waitingOn(t: OwnerT<"todo">, who: TodoItem["waiting_on"]): OwnerText {
   }
 }
 
-/**
- * One plain-text line per item: id, title, next step, who acts, review date.
- * English unless `locale` says otherwise: the model's todo tools read these
- * lines, and only `/todo` asks for the owner's language.
- */
+/** English unless `locale` says otherwise: the tools read these; only `/todo` asks for the owner's language. */
 export function formatTodoLine(item: TodoItem, now: number, maxSnoozes?: number, locale: Locale = "en"): OwnerText {
   const t = ownerT("todo", locale);
   const overdue = Date.parse(item.review_at) <= now;
@@ -45,10 +36,7 @@ export function formatTodoLine(item: TodoItem, now: number, maxSnoozes?: number,
   });
 }
 
-/**
- * `tomo todo due`: the `max` longest-overdue items, or "" when nothing is due
- * (so a heartbeat script that prints it adds nothing on a quiet day).
- */
+/** "" when nothing is due, so a heartbeat script adds nothing. */
 export function formatDue(due: TodoItem[], options: { now: number; max: number; maxSnoozes?: number }): string {
   if (due.length === 0) return "";
   const shown = due.slice(0, options.max);
@@ -63,11 +51,7 @@ export function formatDue(due: TodoItem[], options: { now: number; max: number; 
 /** Items the default `/todo` shows from Tomo's own list. */
 const TODO_LIST_MINE_LIMIT = 10;
 
-/**
- * The `/todo` reply: plain text (iMessage shows markdown raw). What waits on
- * the owner first, then Tomo's own items (the first ten, or all with `all`),
- * then — with `all` — what waits on someone else.
- */
+/** Plain text (iMessage shows markdown raw): the owner's items, then Tomo's, then with `all` others'. */
 export function formatTodoList(items: TodoItem[], options: { now: number; all?: boolean; maxSnoozes?: number; hints?: boolean; locale?: Locale }): OwnerText {
   const locale = options.locale ?? "en";
   const t = ownerT("todo", locale);

@@ -402,36 +402,49 @@ export class ManagedBackend implements TaskBackend {
     // Connects in a row that brought nothing new (a server that keeps closing the stream).
     let tries = 0;
     let first = true;
+    // Only a failed call to the cloud is retried: a task table that cannot
+    // be written fails the turn (runTurn), it is not a lost connection.
+    const lost = async (err: unknown): Promise<TaskTurnOutcome | undefined> => {
+      if (isNotFound(err)) return this.gone(record);
+      if (++tries > RECONNECT_TRIES) return { ok: false, failure: { detail: `lost the connection to the cloud session: ${errText(err).slice(0, 200)}` } };
+      await this.sleep((this.deps.reconnectDelayMs ?? DEFAULT_RECONNECT_MS) * 2 ** (tries - 1));
+      return undefined;
+    };
     for (;;) {
       // (Re)connect: stream first, then history, de-duplicated by id.
       const seenBefore = view.seen.size;
       let iterator: AsyncIterator<ManagedEvent>;
+      let history: ManagedEvent[];
       try {
         ctl.stream?.close();
         const stream = await api.openStream(sessionId);
         ctl.stream = stream;
         iterator = stream[Symbol.asyncIterator]();
-        const history = await api.listEvents(sessionId);
-        // A message sent earlier may still land: nothing new goes out until
-        // it is settled. One found here landed after this turn was planned:
-        // the plan may repeat it, so it is planned again.
-        if (first && (this.deps.getRecord(record.id) ?? record).remote?.pendingSend) {
-          const settled = this.reconcileSend(record, history);
-          return { ok: false, failure: { detail: settled ? "an earlier message was found delivered; the turn is planned again" : "a message sent moments ago may still be landing; tried again shortly" } };
-        }
-        for (const ev of history) this.see(record, view, ev, false);
-        if (first && view.status === undefined) {
-          // A session with no status event yet (just created): ask it.
-          const session = await api.retrieveSession(sessionId);
-          view.noteStatus("", session.status);
-        }
-        first = false;
+        history = await api.listEvents(sessionId);
       } catch (err) {
-        if (isNotFound(err)) return this.gone(record);
-        if (++tries > RECONNECT_TRIES) return { ok: false, failure: { detail: `lost the connection to the cloud session: ${errText(err).slice(0, 200)}` } };
-        await this.sleep((this.deps.reconnectDelayMs ?? DEFAULT_RECONNECT_MS) * 2 ** (tries - 1));
+        const outcome = await lost(err);
+        if (outcome) return outcome;
         continue;
       }
+      // A message sent earlier may still land: nothing new goes out until
+      // it is settled. One found here landed after this turn was planned:
+      // the plan may repeat it, so it is planned again.
+      if (first && (this.deps.getRecord(record.id) ?? record).remote?.pendingSend) {
+        const settled = this.reconcileSend(record, history);
+        return { ok: false, failure: { detail: settled ? "an earlier message was found delivered; the turn is planned again" : "a message sent moments ago may still be landing; tried again shortly" } };
+      }
+      for (const ev of history) this.see(record, view, ev, false);
+      if (first && view.status === undefined) {
+        // A session with no status event yet (just created): ask it.
+        try {
+          view.noteStatus("", (await api.retrieveSession(sessionId)).status);
+        } catch (err) {
+          const outcome = await lost(err);
+          if (outcome) return outcome;
+          continue;
+        }
+      }
+      first = false;
       // Drive the session from what is known, then wait for the next event.
       let ended = false;
       for (;;) {

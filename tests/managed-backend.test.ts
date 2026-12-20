@@ -274,6 +274,20 @@ describe("ManagedBackend: dropped connections and restarts", () => {
     expect(outcome.failure?.detail).toContain("lost the connection");
   });
 
+  it("a task table that cannot be written fails the turn at once: it is not a lost connection to retry", async () => {
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_w", { status: "idle" });
+    api.record(s.id, { type: "session.usage", usage: { list_cost: { amount: "7", currency: "USD" } } });
+    const h = harness({ api, records: [record("s1", { sessionId: s.id })], deps: {
+      updateRemote: () => { throw new Error("task table unwritable"); },
+    } });
+    const outcome = await h.backend.runTurn(record("s1", { sessionId: s.id }), { prompt: "go", bare: false });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.failure?.detail).toContain("task table unwritable");
+    expect(outcome.failure?.detail).not.toContain("lost the connection");
+    expect(api.calls.filter((c) => c === "openStream")).toHaveLength(1);
+  });
+
   it("after a restart: a result this process already produced is sent again, not run again", async () => {
     const api = new FakeManagedApi();
     const s = api.addSession("sesn_old", { status: "idle" });

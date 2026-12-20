@@ -1,17 +1,10 @@
 import { join } from "node:path";
 
 /**
- * Which filesystem settings the SDK query loads. One declaration serves both
- * users so they cannot drift: the query option (`sdk-options.ts`) decides which
- * files the CLI reads, and the barred-turn Bash guard (`bash-sandbox.ts`, via
- * `private-memory-guard.ts`) scans exactly those files for foreign `PreToolUse`
- * hooks. A hook in a loaded file can rewrite the sandbox wrap away; one in an
- * unloaded file cannot. Adding `"local"` here makes the guard scan
- * `.claude/settings.local.json` too.
- *
- * `"project"` is required: it makes the CLI load `CLAUDE.md`. `"user"`
- * (`~/.claude/settings.json`) is excluded: the daemon's own Claude Code settings
- * are not this agent's policy.
+ * Which filesystem settings the SDK loads, declared once for the query option
+ * and for the barred-turn Bash guard, which scans exactly those files for
+ * foreign `PreToolUse` hooks (a loaded hook could rewrite the sandbox away).
+ * `"project"` is needed for `CLAUDE.md`; `"user"` is the daemon's own, not policy.
  */
 export const SDK_SETTING_SOURCES = ["project"] as const;
 

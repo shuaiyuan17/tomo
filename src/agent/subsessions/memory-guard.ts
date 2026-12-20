@@ -5,18 +5,12 @@ import { asPreToolUseHook, claudeToolCall } from "../claude-tool-call.js";
 import { writesTodoStore } from "../todo-store-guard.js";
 
 /**
- * Sub-sessions do not write memory directly: the main session writes it from
- * their reports. The owner's tasks may write under memory/projects/ through
- * memory_write and memory_append, whose version checks catch two sessions
- * writing one file; every direct write is refused. The first line is the
- * prompt, which carries no memory instructions at all; this PreToolUse guard
- * is the second. It denies, on a task session, direct writes to
- * `<workspace>/memory/` and to the workspace prompt files, with the same write
- * detection as the todo-store guard (file tools by path; Bash redirections and
- * writer verbs by target). Reading stays open: a task may look things up in memory.
- *
- * Like the todo guard, the Bash arm is a text filter and cannot be complete;
- * it guards against habit, not against an adversary.
+ * Tasks do not write memory directly (the main session writes it from their
+ * reports; owner tasks may use memory_write/memory_append under
+ * memory/projects/, whose version checks catch races). The prompt teaches no
+ * memory; this guard denies direct writes to `<workspace>/memory/` and the
+ * prompt files with the todo guard's detection. Reads stay open. The Bash arm
+ * is a text filter against habit, not an adversary.
  */
 export const SUBSESSION_MEMORY_WRITE_DENIAL =
   "Sub-sessions don't write Tomo's memory or the workspace prompt files (memory/, SOUL.md, AGENT.md, IDENTITY.md, CONTINUITY.md) with file tools or the shell. A file under memory/projects/ can be written with memory_write or memory_append, if you have them; put anything else worth remembering in your task_finish report, and the main session decides what to keep. Reading them is fine.";

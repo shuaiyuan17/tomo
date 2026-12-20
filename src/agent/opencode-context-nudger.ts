@@ -8,21 +8,12 @@ import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type Conte
 import type { QueryResult } from "./sdk-result.js";
 
 /**
- * The context nudges of a session on OpenCode: the ladder of the Claude
- * session's (`decideContextNudge`, the same thresholds and latch), read off
- * Tomo's record of the conversation (runtime/opencode/context.ts) instead of
- * the SDK's transcript, and asking for the tools as that session has them:
- * `lcm_prune`, then a daily `lcm_rollup`, then rollups of the oldest days
- * still raw. There is no CLI fallback (the CLI works on SDK transcripts) and
- * no compact skill (it is a CLI recipe).
- *
- * Not for an owner's task (`task:` key): it has no lcm tools to answer a
- * nudge with, and its context is compacted for it when the window
- * overflows (runtime/opencode/session.ts, OVERFLOW).
- *
- * The reading is the provider's measure of the last request (the view); when
- * the provider reported none, Tomo's own estimate of the view. A turn with
- * neither is skipped, the latch left where it is.
+ * The Claude session's nudge ladder (`decideContextNudge`, same thresholds and
+ * latch) for an OpenCode session, read off Tomo's own record and asking for
+ * `lcm_prune`, a daily `lcm_rollup`, then rollups of the oldest raw days (no
+ * CLI fallback, no compact skill). Not for tasks (no lcm tools; overflow
+ * compacts them). The reading is the provider's last measure, else Tomo's
+ * estimate; with neither the turn is skipped, latch unchanged.
  */
 export class OpencodeContextNudger {
   private readonly latches = new Map<string, ContextNudgeLatch>();

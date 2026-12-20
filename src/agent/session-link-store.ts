@@ -53,17 +53,10 @@ export class SessionLinkStore {
   }
 
   /**
-   * Store a new conversation's link when the SDK's `init` event of its first
-   * turn arrives. Learned only from the result, a daemon that died mid first
-   * turn would start the next on a blank conversation and could redo what the
-   * lost turn had done. The id is ours (`plan`).
-   *
-   * At `init`, not at the send: the CLI has written the transcript by then
-   * (checked here) and no tool call has run. A link stored earlier could point
-   * at a conversation that was never written.
-   *
-   * A registry that cannot be written does not fail the turn: the result's
-   * capture (the manager's recordTurnCompletion) still runs.
+   * Store a new conversation's link at its first turn's `init` (the id is ours,
+   * `plan`): from the result only, a daemon dying mid-turn would start blank
+   * and could redo work; before `init` the transcript may not exist. An
+   * unwritable registry does not fail the turn.
    */
   linkAtInit(key: string, session: RuntimeSession): void {
     const planned = this.plannedIds.get(session);
@@ -108,21 +101,11 @@ export class SessionLinkStore {
   }
 
   /**
-   * Store the session's SDK id in the registry when `due` says it still
-   * lacks it. The one place the link is written for a session about to be
-   * closed or after a turn. What a refused write means is the caller's, in
-   * `onFailure`: forced compaction and the prompt-variant switch refuse to
-   * go on, a close to resume logs and closes anyway, a turn's completion
-   * remembers it for the next one. Success takes the key out of
-   * `unpersistedLinks`; a failure leaves the set to `onFailure`.
-   *
-   * `due`:
-   * - "owed" (`linkOwed`): the registry has no id, an earlier write failed,
-   *   or it holds the id the conversation was planned with and the SDK ran
-   *   it under another. A different id the registry holds is left alone.
-   * - "differs": an earlier write failed, or the registry holds anything but
-   *   this id. For a path whose next step reads the registry's id (the
-   *   compaction's file, the session that resumes the other prompt variant).
+   * Store the SDK id when `due` says the registry still lacks it, for a
+   * session about to close or after a turn; `onFailure` decides what a refused
+   * write means. Success clears `unpersistedLinks`. "owed" (`linkOwed`): no id,
+   * a failed write, or the planned id the SDK replaced (another id is left
+   * alone). "differs": anything but this id, for a path whose next step reads it.
    */
   storeLink(key: string, session: RuntimeSession, due: "owed" | "differs", onFailure: (err: unknown) => void): "not-due" | "stored" | "failed" {
     const sid = session.getSessionId();

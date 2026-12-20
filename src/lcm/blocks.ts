@@ -7,12 +7,9 @@ import { estimateTokens } from "./stats.js";
 import { stripLeadingTomoEvents } from "../tomo-event.js";
 
 /**
- * Hierarchical rollup block tags live on compact summary events. Each level
- * consumes the one below:
- *   daily YYYY-MM-DD   ← raw user/assistant events for that local-tz day
- *   weekly YYYY-Www    ← daily blocks for that ISO week
- *   monthly YYYY-MM    ← weekly blocks whose ISO week falls in that month
- *   yearly YYYY        ← monthly blocks for that year
+ * Rollup tags on summary events, each level consuming the one below: daily
+ * (raw events of a local day), weekly (ISO week's dailies), monthly (weeklies
+ * whose week falls in it), yearly.
  */
 export type BlockLevel = "daily" | "weekly" | "monthly" | "yearly";
 
@@ -108,11 +105,7 @@ function localMonthTag(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-/**
- * How many of the newest raw events a daily rollup leaves out of its range, so
- * a mid-day compact keeps warm short-term texture. Weekly and up consume block
- * summaries, not raw events.
- */
+/** Newest raw events a daily rollup leaves out, so a mid-day compact keeps warm texture. */
 function dailyFreshTail(): number {
   return config.lcm.dailyFreshTail;
 }
@@ -122,23 +115,11 @@ function extractText(e: BlockScanEvent): string {
 }
 
 /**
- * Whether an event is a conversational turn (something the user said, or an
- * assistant text reply) rather than a harness injection (cron, heartbeat) or
- * tool machinery (tool_result user turns, tool_use-only assistant turns).
- *
- * It counts the global fresh tail (the newest N such turns). Retention is
- * positional from the Nth-newest candidate, so non-candidates inside the kept
- * suffix stay too (chain continuity); they just do not advance the count.
- *
- * Classification, against real SDK session shapes:
- *   - real user msg:   "[imessage · Fri 06/05 22:18 PDT] 🧱做好了"            → candidate
- *   - coalesced msgs:  "[imessage · …] [User sent 2 messages in quick succ…]" → candidate (real text)
- *   - cron:            "[imessage · …] <tomo-event type=\"cron\" …>…"          → NOT (harness event)
- *   - continuity beat: "<tomo-event type=\"heartbeat\" …>It is Fri …"          → NOT (harness event)
- *   - legacy cron:     "[imessage · …] System: Scheduled task …"             → NOT (System: after prefix)
- *   - legacy beat:     "System: It is Fri … Weather …"                       → NOT (raw System:)
- *   - tool_result turn: user event with no text block                        → NOT (machinery)
- *   - tool_use-only assistant turn: no text                                  → NOT (machinery)
+ * A conversational turn (a user message, an assistant text reply), not a
+ * harness event or tool machinery; counts toward the global fresh tail, which
+ * keeps everything from the Nth-newest candidate on. A real message after its
+ * channel stamp counts, coalesced ones too; a `<tomo-event>` or legacy
+ * `System:` body after the stamp does not, nor a turn with no text.
  */
 export function isWarmTailCandidate(e: BlockScanEvent): boolean {
   if (e.type !== "user" && e.type !== "assistant") return false;
@@ -152,15 +133,9 @@ export function isWarmTailCandidate(e: BlockScanEvent): boolean {
     return true;
   }
   if (!text) return false; // tool_result-only turn = machinery
-  // Strip every leading bracketed prefix and <tomo-event> envelope; what is
-  // left is the conversational payload. Harness events are <tomo-event>
-  // envelopes, or System:-prefixed text in old transcripts (never migrated).
-  // It loops because a cron turn with a pending note prepended looks like
-  //   "<tomo-event …>…</tomo-event>\n\n[imessage · …] <tomo-event type=\"cron\" …>…"
-  // (or the old "[System: <note>]\n\n[imessage · …] System: Scheduled task …"),
-  // and one strip would classify it as conversation. Coalesced real messages
-  //   "[imessage · …] [User sent 2 messages …] real text"
-  // strip down to "real text", still a candidate.
+  // Strip every leading bracket and envelope, in a loop: a cron turn with a
+  // note prepended is several of them, and one strip would call it
+  // conversation.
   let stripped = text;
   // Whether the last thing stripped was a harness event (<tomo-event> envelope
   // or old [System: ...] note) rather than a generic bracketed prefix (channel
@@ -182,19 +157,13 @@ export function isWarmTailCandidate(e: BlockScanEvent): boolean {
     }
   }
   if (stripped.startsWith("System:")) return false;
-  // Empty after stripping is a pure harness injection only when the last thing
-  // stripped was a harness event ("[stamp] <tomo-event type=cron …>…", a bare
-  // heartbeat envelope). A real message that strips to empty through generic
-  // brackets alone ("[ok]", "[stamp] [ok]") stays a candidate.
+  // Empty after stripping is a harness injection only if the last strip was a
+  // harness event; "[ok]" stays a candidate.
   if (stripped.trim().length === 0) return !lastStrippedWasHarness;
   return true;
 }
 
-/**
- * Index of the Nth-newest warm-tail candidate: everything from here on
- * (candidates and the machinery between them) is the kept suffix.
- * events.length when there is nothing to keep (n <= 0 or no candidates).
- */
+/** Everything from here on is the kept suffix; events.length when nothing is kept. */
 export function globalFreshTailStartIdx(events: BlockScanEvent[], n: number): number {
   if (n <= 0) return events.length;
   const candidateIdx: number[] = [];
@@ -220,11 +189,7 @@ const DAILY_TAG_RE = /^daily (\d{4}-\d{2}-\d{2})$/;
 const WEEKLY_TAG_RE = /^weekly (\d{4})-W(\d{2})$/;
 const MONTHLY_TAG_RE = /^monthly (\d{4})-\d{2}$/;
 
-/**
- * Periods that still own raw events inside the global warm suffix, so are only
- * partly eligible for promotion now: the days themselves, and the weeks,
- * months and years above them.
- */
+/** Days still owning raw events in the warm suffix, and the periods above them. */
 function warmSuffixPeriods(events: BlockScanEvent[], tailStart: number): {
   days: Set<string>;
   weeks: Set<string>;
@@ -300,19 +265,12 @@ export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel,
     if (matchesLevelPeriod(e, level, resolvedPeriod)) matches.push({ idx, e });
   }
 
-  // A daily rollup keeps a fresh tail of the newest raw events; the existing
-  // block and earlier raw events are still compacted.
-  //
-  // Without the global flag the tail applies to today only. Past days are
-  // compacted in full: otherwise a past day with no more than `tail` raw events
-  // could never be rolled up and would stay in the hot context forever.
+  // Without the global flag only today keeps a tail: a small past day could
+  // otherwise never be rolled up.
   let effectiveMatches = matches;
   if (level === "daily" && config.lcm.globalFreshTail) {
-    // Global fresh tail: the newest N conversational turns stay warm across all
-    // days, so a new day does not cold-start with summaries only. This day's
-    // raw is compacted up to, not into, that session-global boundary. Once the
-    // boundary moves past the leftovers, a rebuild (findDuePromotions uses the
-    // same boundary) absorbs them.
+    // The newest N turns stay warm across days; this day is compacted up to
+    // that boundary, and a later rebuild absorbs the rest.
     const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
     const rawOutsideTail = matches.filter(
       (m) => !m.e.isCompactSummary && m.idx < tailStart,
@@ -442,10 +400,7 @@ function isoWeekThursday(isoYear: number, isoWeek: number): Date {
   return thursday;
 }
 
-/**
- * A rollup that is due: a completed calendar unit with un-promoted children.
- * The hourly RollupRunner (runner.ts) nudges the agent with these.
- */
+/** A completed unit with un-promoted children; the hourly runner nudges with these. */
 export interface DuePromotion {
   level: BlockLevel;
   period: string;
@@ -455,19 +410,10 @@ export interface DuePromotion {
 }
 
 /**
- * The last answer per session file, and what it was computed from. The rollup
- * runner asks every hour for every active session, and answering parses the
- * whole SDK JSONL synchronously on the daemon's only thread; most sessions did
- * not change in that hour.
- *
- * The signature holds everything the answer depends on: the file (inode, size,
- * and mtime and ctime in ns; ctime catches a same-length in-place rewrite
- * within mtime's granularity or with mtime put back, as in the registry cache
- * of src/web/data.ts), today's local date (week, month and year derive from
- * it) and the `lcm` config (fresh-tail settings).
- *
- * Read-only callers only. `resolveBlockRange` is not cached: the compact path
- * rewrites the file from the indices it returns.
+ * The runner asks hourly per session, and answering parses the whole JSONL on
+ * the daemon thread. The signature covers the file (inode, size, mtime and
+ * ctime in ns), today's date and the `lcm` config. Read-only callers only:
+ * `resolveBlockRange` is not cached, since compact rewrites from its indices.
  */
 const duePromotionCache = new Map<string, { signature: string; due: DuePromotion[] }>();
 const DUE_PROMOTION_CACHE_MAX = 64;
@@ -530,15 +476,10 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
     ? globalFreshTailStartIdx(events, dailyFreshTail())
     : events.length;
 
-  // Child blocks in a period with raw events inside the warm suffix are partial
-  // by design, so they are not promoted: the parent would summarize an
-  // incomplete child and never re-run (haveTags) once the child is rebuilt.
-  //
-  // Only raw inside the suffix counts. Aged-out leftovers must not block the
-  // week, or it deadlocks: the daily path skips rebuilds under
-  // FLOOR_WITH_BLOCK, so a day with a block and 2 aged-out raw events would be
-  // neither daily-due nor weekly-eligible. That residue is tolerated (the week
-  // promotes a near-complete block), as without the global tail.
+  // A child with raw in the warm suffix is partial, so not promoted (the
+  // parent would never re-run once the child is rebuilt). Only raw inside the
+  // suffix counts; aged-out leftovers must not block the week, or it
+  // deadlocks.
   const warmPeriods = warmSuffixPeriods(events, tailStart);
 
   // Each block's parent period is a candidate.
@@ -595,11 +536,8 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
     }
   }
 
-  // A past day with raw user/assistant events is due when it has no
-  // `daily <day>` block yet, or when raw events sit beside its block
-  // (fresh-tail leftovers from when it was today, a partial early compact),
-  // which a rebuild absorbs. The floors avoid nudging for one or two orphaned
-  // metadata or attachment records.
+  // Due with no block yet, or with raw leftovers beside its block; the floors
+  // skip one or two orphaned metadata records.
   const FLOOR_WITH_BLOCK = 8;              // block exists — nudge only for meaningful leftover total
   const CONV_FLOOR_WITHOUT_BLOCK = 1;      // no block — any real conversational turn is due
   const MACHINERY_ONLY_FLOOR = 12;         // no block — large machinery-only days still get absorbed
@@ -623,14 +561,9 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
   }
   for (const [day, counts] of rawDays) {
     const hasBlock = haveTags.has(`daily ${day}`);
-    // A day with a block that still owns raw inside the warm suffix waits until
-    // all of it has aged out. A rollup now would absorb the aged-out slice and
-    // leave the warm one, so each tick would find a new slice and nudge again,
-    // and every lap rewrites the whole day (`tomo lcm daily --summary`
-    // replaces, it does not append). Waiting, one sweep leaves the day with no
-    // raw events, and a past day's event set is closed. That bounds a day at
-    // two nudges: the one that creates the block (still immediate, keeping
-    // most of the day out of the hot context) and the final sweep.
+    // Waits until its warm raw has aged out: a rollup now would leave a slice
+    // to nudge again each tick, each lap rewriting the whole day. A day gets at
+    // most two nudges: the block, then the final sweep.
     if (hasBlock && warmPeriods.days.has(day)) continue;
     const isDue = hasBlock
       ? counts.total >= FLOOR_WITH_BLOCK
@@ -645,22 +578,10 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
     }
   }
 
-  // A week whose daily children are still due cannot be rolled up yet. Weekly
-  // candidates come from daily blocks, and a day can own a block and still be
-  // due (enough raw aged out behind it to clear FLOOR_WITH_BLOCK). Promoting
-  // the week first would consume the half-finished block; the leftover raw
-  // then re-creates `daily D`, which can never be promoted because `haveTags`
-  // holds `weekly W`, so the week misses the rest of that day for good and
-  // every pass spends a model turn on a daily block that goes nowhere. This is
-  // the aged-out counterpart of the `warmPeriods.weeks` gate above.
-  //
-  // It is transitive, or the gap only moves up a level: a week withheld for a
-  // due daily usually has no block yet, so it is not in `due`, and `monthly M`
-  // could be promoted in the same pass and land in haveTags before that week
-  // is written. So a parent waits while any child is due or withheld, from
-  // daily up to yearly. Each wait costs one hourly check: the runner takes the
-  // lowest due level first (LEVEL_ORDER in runner.ts), so the chain drains
-  // bottom-up.
+  // A week whose dailies are still due waits: promoting it would consume a
+  // half-finished day that can then never be promoted. Transitive, from daily
+  // up to yearly, or the gap only moves up a level; the runner takes the
+  // lowest level first, so the chain drains bottom-up.
   const weeksWithDueDaily = new Set(
     due.filter((d) => d.level === "daily")
       .map((d) => isoWeekTag(new Date(`${d.period}T12:00:00`))),

@@ -7,25 +7,10 @@ import { getSdkSessionPath } from "../sessions/store.js";
 import { drainOldInodeAfterRename, readWholeFileFromFd, sleepMs } from "./transcript-io.js";
 
 /**
- * Attaches records written after a compact, but parented on a record it
- * removed, to the summary that replaced that record.
- *
- * A compact rewrites the file; the CLI that has the session open keeps its
- * own conversation in memory. When the range reached the end of the file
- * (`tomo lcm compact --to-time <now>`), whatever that CLI writes next (the
- * result of the very tool call that ran the compact, or a whole turn) names
- * a parent that is gone. The SDK's loader then starts the chain at that
- * record and silently drops everything before it, the summaries included.
- * Neither the rewrite nor its pre-publish check can see these records: they
- * do not exist yet.
- *
- * So each summary remembers the last records it replaced (`compactedTail`,
- * compact.ts), and before a session is resumed this pass follows it. Only a
- * parent listed there is touched: a record with no parent (a second root) or
- * with a parent nobody knows is left as it is.
- *
- * Returns the number of records re-linked. Never throws: an unreadable file
- * is the resume's problem, not this pass's.
+ * Before a resume: records an open CLI wrote after a compact, parented on a
+ * record it removed, are re-pointed at the summary that replaced it (listed
+ * in `compactedTail`); otherwise the loader would drop everything before them.
+ * Only listed parents are touched. Returns how many; never throws.
  */
 export function relinkCompactOrphans(sdkSessionId: string, sdkSessionsDir: string): number {
   const path = getSdkSessionPath(sdkSessionId, sdkSessionsDir);

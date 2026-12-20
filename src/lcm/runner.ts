@@ -13,11 +13,7 @@ import { MemoryRuns } from "../memory/runs.js";
 import { memoryRunOrigin } from "../memory/origin.js";
 import { configuredMemoryLoop, dailyFindingsSentence, type MemoryLoop } from "../memory/close.js";
 
-/**
- * The hourly rollup checker: finds completed calendar units with un-promoted
- * children in each active session and nudges the agent to run the rollup.
- * Idempotent: a Monday the agent skipped is caught by the next check.
- */
+/** Hourly: nudges the agent for completed units with un-promoted children; a skipped one is caught next time. */
 
 const INITIAL_DELAY_MS = 2 * 60 * 1000;
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
@@ -36,12 +32,7 @@ function isDaytime(): boolean {
   return h >= DAY_START_HOUR && h < DAY_END_HOUR;
 }
 
-/**
- * The memory step a rollup nudge carries: built by the runner for the
- * owner's own DM session only, and only on the
- * daily and weekly levels. Absent: no memory step (a group, a task, a
- * monthly or yearly rollup).
- */
+/** Owner DM only, daily and weekly only; absent otherwise. */
 export type MemoryPass =
   /** The session has too little room left for the step: the rollup goes first. */
   | { skip: string }
@@ -66,12 +57,7 @@ export type MemoryPass =
 /** What both steps say about failure: the memory step never costs the rollup. */
 const MEMORY_STEP_FAILURE = "The rollup matters more than this step: if a memory tool keeps failing, stop here, run the rollup anyway, and say what was left undone in the memory line.";
 
-/**
- * The daily memory pass: save and fix what that day left, before the
- * day is summarized. `findings` (the loop closed): the one sentence that
- * sends it to memory_check_list (dailyFindingsSentence), before the closing
- * line. No finding text ever: the nudge is logged verbatim.
- */
+/** Save and fix what the day left before it is summarized. `findings`: the one sentence, never finding text (logged verbatim). */
 export function dailyMemoryPassText(period: string, findings = ""): string {
   return [
     `Before the rollup: the memory pass for ${period}. If memory already reflects that day (an earlier attempt at this rollup did it), change nothing. Otherwise read that day's raw events once and update memory with the memory tools.`,
@@ -98,11 +84,7 @@ function saidCheckText(said: SaidLines, today: string): string {
   ].join("\n");
 }
 
-/**
- * The weekly upkeep: shrink and tidy, then check the week's `said`
- * lines. With the loop closed: a health line, and with the check on no
- * `said` list (the nightly evidence lens checks every write).
- */
+/** With the loop closed, a health line; with the nightly check on, no `said` list. */
 export function weeklyMemoryUpkeepText(period: string, pass: Exclude<MemoryPass, { skip: string }>): string {
   const said = !pass.saidByNightlyCheck && pass.said && pass.said.lines.length > 0 ? pass.said : undefined;
   const block = said ? saidCheckText(said, pass.today) : "";
@@ -199,12 +181,9 @@ export function nudgeText(p: DuePromotion, sdkSessionId: string, sessionKey: str
 }
 
 /**
- * Room a memory step needs below the forced-compaction line, in tokens. A
- * rollup turn that runs out of window ends on "Prompt is too long" and the
- * rollup is not written (the harness compacts instead), so the step is left
- * out when the session can't afford it: the rollup is what frees room.
- * The pass: a few searches, reads and edits. The `said` check: up to 20
- * lines × 3 recalls (5 excerpts of ≤400 characters each) and a search.
+ * Room below the forced-compaction line: a rollup turn that runs out ends on
+ * "Prompt is too long" and writes nothing, so the step is left out when the
+ * session cannot afford it.
  */
 const MEMORY_PASS_MIN_ROOM_TOKENS = 40_000;
 const SAID_CHECK_MIN_ROOM_TOKENS = 150_000;
@@ -225,11 +204,7 @@ export interface MemoryPassDeps {
   now?: () => Date;
 }
 
-/**
- * The memory step for this nudge: only on the owner's DM session and the
- * daily and weekly levels. Never throws: whatever fails here (a scan, a
- * read), the nudge goes out with less of the step, never without the rollup.
- */
+/** Never throws: a failure sends the nudge with less of the step, never without the rollup. */
 function buildMemoryPass(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps): MemoryPass | undefined {
   try {
     return memoryPassFor(p, sessionKey, deps);
@@ -318,39 +293,23 @@ export class RollupRunner {
   private timer: ReturnType<typeof setInterval> | null = null;
   /** The startup check, held so stop() can cancel it. */
   private initialTimer: ReturnType<typeof setTimeout> | null = null;
-  /**
-   * `${sessionKey}:${level}:${period}` → time of the last nudge, backed by a
-   * JSON file so a restart does not re-arm every period. Reads stay in memory;
-   * only a nudge touches the disk.
-   */
+  /** On disk, so a restart does not re-arm every period. */
   private lastNudged: NudgeCooldownStore;
   /** Guards against a second check starting while one is still awaiting a turn. */
   private checking = false;
   /** What the memory step of a DM nudge reads (the memory root, the session's context usage). */
   private memory: MemoryPassDeps;
-  /**
-   * Cooldown keys whose last nudge carried a memory step and did not
-   * complete: the next one for that period goes without the step. In memory
-   * only: after a restart the step is tried once more.
-   */
+  /** The next nudge for such a period goes without the step. In memory only. */
   private memoryStepFailed = new Set<string>();
   /** Where each memory step's outcome is recorded (`memory_runs`, `tomo memory status`). */
   private runs: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">;
-  /**
-   * The last run id an earlier process can own: read at start (or, if the
-   * database could not be read then, on the first retry that can, with this
-   * process's own runs left out by id). Undefined until read.
-   */
+  /** Read at start (or on the first retry that can), this process's own runs excluded. */
   private priorLastRunId: number | undefined;
   /** The runs this process began: never closed as an earlier process's. */
   private ownRuns = new Set<number>();
   /** The earlier process's unfinished runs have been closed (see closeInterrupted). */
   private interruptedClosed = false;
-  /**
-   * Outcomes whose `finish` could not be written: run id → what to write.
-   * Tried again at the start of the next check (the next timer, never a
-   * loop), so a row is not left `running` until a restart fails it.
-   */
+  /** Retried at the next check (never a loop), so no row stays `running` until a restart. */
   private unfinished = new Map<number, { outcome: Parameters<MemoryRuns["finish"]>[1]; reason?: string; endedAt: number }>();
 
   constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>, runs?: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">) {
@@ -369,13 +328,7 @@ export class RollupRunner {
     this.lastNudged = cooldowns ?? nudgeCooldownStore(defaultNudgeCooldownPath());
   }
 
-  /**
-   * Is `p` still due for the session after its nudge turn? Read from the
-   * session's file under the id the key has now (a rollup can reload the
-   * session). "unknown" when it can't be re-read: the nudge logic counts that
-   * as landed (see the caller); the run record does not, since it cannot
-   * confirm the rollup landed.
-   */
+  /** Under the key's current id (a rollup can reload). "unknown" when unreadable: landed for nudging, unconfirmed for the run record. */
   private dueAfterTurn(sessionKey: string, sdkSessionId: string, p: DuePromotion): "due" | "landed" | "unknown" {
     try {
       const sid = this.agent.listActiveSessions().find(([k]) => k === sessionKey)?.[1] ?? sdkSessionId;
@@ -388,12 +341,9 @@ export class RollupRunner {
 
 
   /**
-   * Close the runs the last process left `running` (it stopped mid-turn):
-   * at start, and at the start of each later check until it has succeeded
-   * once (the database may be busy at start). Told apart by row id, never by
-   * time: only ids up to the last one read before this process began a run
-   * (at start, or on the first retry that can read it), and never an id this
-   * process began, so a late retry or a clock step never closes a live run.
+   * Runs the last process left `running`, retried until it succeeds once. By
+   * row id, never time: only ids up to the last read before this process
+   * began, never its own, so a live run is never closed.
    */
   private closeInterrupted(): void {
     if (this.interruptedClosed) return;
@@ -452,12 +402,8 @@ export class RollupRunner {
       log.debug("Rollup check deferred (outside daytime hours)");
       return;
     }
-    // One check at a time. A pass awaits a full model turn per session and can
-    // outlast the hour between ticks. A second pass would interleave its
-    // nudges with the first one's cooldown writes and could put two rollup
-    // turns in flight: the back-to-back compacts the one-nudge-per-tick rule
-    // avoids, since two `tomo lcm` calls close together race the SDK's
-    // in-memory state.
+    // One check at a time: a pass can outlast the hour, and two could put two
+    // rollup turns in flight, racing the SDK's in-memory state.
     if (this.checking) {
       log.debug("Rollup check skipped (previous check still running)");
       return;
@@ -476,13 +422,8 @@ export class RollupRunner {
       // Skip sessions on SDK auto-compact (groups with
       // config.lcm.groupCompactStyle="sdk").
       if (!usesLcmCompact(sessionKey)) continue;
-      // Both deferrals arm no cooldown, so the next tick asks again. While a
-      // group is summoned into the owner's DM session, that session runs
-      // without the owner's private context, and whatever a rollup turn read
-      // would stay in a context the group steers. A rollup reloads the
-      // session, which kills its background tasks, so `tomo lcm` and
-      // `lcm_rollup` refuse while any run: asking would spend a turn on a
-      // refusal.
+    // Neither deferral arms a cooldown. A summoned group would steer what the
+    // rollup turn read; background tasks would make the rollup refuse.
       if (this.agent.hasActiveSummonInto(sessionKey)) {
         log.info({ sessionKey }, "Rollup nudge deferred (a group is summoned into this session)");
         continue;
@@ -506,10 +447,8 @@ export class RollupRunner {
           return !last || now - last >= NUDGE_COOLDOWN_MS;
         });
 
-        // One nudge per tick per session: several in one message let the model
-        // run them in one turn, and back-to-back compacts race the SDK's
-        // in-memory state (orphaning the parent chain). Lowest level first,
-        // then oldest period; the next check takes what is still due.
+        // One nudge per tick: back-to-back compacts race the SDK's state. Lowest
+        // level, then oldest period.
         fresh.sort((a, b) =>
           LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] ||
           a.period.localeCompare(b.period),
@@ -521,17 +460,10 @@ export class RollupRunner {
           { sessionKey, picking: `${next.level} ${next.period}`, deferred: fresh.length - 1 },
           "Rollup nudge (one level/tick)",
         );
-        // The cooldown is armed before the await: a rollup turn queues behind
-        // the session's other work and can outlive the hourly tick, and a
-        // cooldown written on completion would let the next tick ask again,
-        // the duplicate rewriting the whole period once more. The memory step
-        // is built before that and cannot throw: a failed scan sends the nudge
-        // with less of the step, never no nudge.
+        // Armed before the await: a turn can outlive the tick, and the next tick
+        // would ask again and rewrite the period twice.
         cooldownKey = `${sessionKey}:${next.level}:${next.period}`;
-        // A period whose last nudge with a memory step did not complete is
-        // asked again without the step: whatever the step ran into (a turn
-        // limit, an error, a window gone full), the rollup is not held
-        // behind it twice. A rollup-only retry that succeeds clears the mark.
+        // The rollup is not held behind a failing step twice.
         const retryWithoutStep = this.memoryStepFailed.has(cooldownKey);
         const memoryPass: MemoryPass | undefined = retryWithoutStep
           ? (isMemoryStepLevel(next) && sessionKind(sessionKey) === "owner-dm" ? { skip: RETRY_WITHOUT_STEP } : undefined)
@@ -550,31 +482,20 @@ export class RollupRunner {
           if (runId !== undefined) this.ownRuns.add(runId);
         }
         this.lastNudged.set(cooldownKey, now);
-        // The nudge waits its place in the session's queue. A group summoned
-        // in meanwhile turns the session shared; one that carries the memory
-        // step (private lines, private context to read) is dropped then,
-        // like a nudge never sent: no cooldown, asked again after the summon.
+        // A nudge carrying the step is dropped if a group is summoned in meanwhile.
         let droppedForSummon = false;
         const delivered = await this.agent.handleCronMessage(
           nudgeText(next, sdkSessionId, sessionKey, memoryPass), sessionKey, {
             showTyping: false,
-            // Always, in every session type: the turn has nothing to say to
-            // anyone, and per-block delivery would ship an early narration
-            // block ("Rolling up 8/27…") before any closing NO_REPLY. Silence
-            // must not depend on the model.
+            // Silence must not depend on the model: an early narration block would ship.
             suppressDelivery: true,
             ...(hasStep ? { dropIf: () => (droppedForSummon = this.agent.hasActiveSummonInto(sessionKey)) } : {}),
             // The memory tools' writes in this turn are the job's (the ledger's origin).
             ...(hasStep && memoryJob ? { memoryOrigin: memoryRunOrigin(memoryJob, next.period) } : {}),
           },
         );
-        // A turn that completed is not yet a rollup that landed: the model
-        // may have spent it on the memory step and replied without running
-        // the command. With the step in it, look: still due means it did not
-        // land, and the next nudge for the period (after the usual cooldown)
-        // goes without the step. A rollup refused as "deferred" reads the
-        // same way, which is right: the step's edits are already saved, and
-        // the retry only has the rollup left to do.
+        // A completed turn may have spent itself on the step: still due means
+        // not landed, and the next nudge goes without the step.
         const after = delivered && hasStep ? this.dueAfterTurn(sessionKey, sdkSessionId, next) : undefined;
         // Unreadable counts as landed for the nudge's cooldown and retry.
         const landed = delivered && after !== "due";
@@ -594,11 +515,8 @@ export class RollupRunner {
           this.memoryStepFailed.add(cooldownKey);
           if (delivered) log.warn({ sessionKey, level: next.level, period: next.period }, "Rollup nudge with the memory step completed without the rollup; the next one goes without the step");
         }
-        // handleCronMessage resolves false, not rejects, when the turn never
-        // happened (no deliverable target, an error result, the session queue
-        // threw). A cooldown kept then would leave the rollup due and
-        // un-nudged for six hourly checks: it debounces work actually asked
-        // for, so it is given back.
+        // The turn never happened: the cooldown is given back, or the rollup
+        // would wait six checks un-nudged.
         if (!delivered) {
           this.lastNudged.clear(cooldownKey);
           log.warn(

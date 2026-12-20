@@ -1,8 +1,4 @@
-/**
- * File IO shared by everything that rewrites a live SDK session JSONL file
- * (compact, prune-tools, stale-usage, relink): pinned reads through the last complete
- * line, the post-rename drain of the old inode, and the staging-file sweep.
- */
+/** IO for rewriting a live SDK session file: pinned reads to the last complete line, the old-inode drain, staging sweeps. */
 import {
   appendFileSync, unlinkSync, openSync, fstatSync, readSync, closeSync, readdirSync, statSync,
 } from "node:fs";
@@ -12,11 +8,7 @@ import type { TranscriptEvent } from "../sessions/transcript-event.js";
 import { isRawJsonlLine, parseJsonl, serializeJsonlRecord, type RawJsonlLine } from "../jsonl.js";
 import { sleepSync } from "../sleep.js";
 
-/**
- * One line of an SDK JSONL file as a rewriter sees it: a parsed event, or the
- * carrier of a line that could not be parsed, kept verbatim. Narrow with
- * `isRawJsonlLine` before touching any field.
- */
+/** Narrow with `isRawJsonlLine` first. */
 export type SdkEntry = SdkEvent | RawJsonlLine;
 
 export interface SdkEvent extends TranscriptEvent {
@@ -56,14 +48,9 @@ export function readSinceOffset(
 }
 
 /**
- * Reads the file through `fd` up to its last complete line.
- *
- * - `text`: the bytes through the last `\n`.
- * - `size`: the offset just past that `\n`, the cursor for a later splice. Not
- *   EOF: a cursor past a partial line would never re-read it once the SDK
- *   finishes the write.
- * - `hasPartialTail`: the file ends without a newline (an SDK write in
- *   flight). The caller must not rename until it resolves.
+ * `size` is just past the last `\n`, not EOF: a cursor past a partial line
+ * would never reread it. `hasPartialTail`: an SDK write in flight; do not
+ * rename until it resolves.
  */
 export function readWholeFileFromFd(fd: number): {
   text: string;
@@ -91,14 +78,9 @@ export function readWholeFileFromFd(fd: number): {
 }
 
 /**
- * Reads the complete lines appended after `offset`.
- *
- * - `readUpTo`: the end of the last complete line read. Advance the cursor to
- *   exactly this, never to a fresh stat, which would skip bytes appended
- *   between this fstat and that stat. A partial line stays past it for the
- *   next pass.
- * - `hasPartialTail`: bytes past `readUpTo` (an SDK write in flight). A
- *   destructive rewrite must not proceed, or it clobbers them.
+ * Advance the cursor to exactly `readUpTo`, never a fresh stat (that would
+ * skip bytes). `hasPartialTail`: a write in flight, which a destructive
+ * rewrite must not clobber.
  */
 export function readSinceOffsetFromFd(
   fd: number,
@@ -128,12 +110,7 @@ export function readSinceOffsetFromFd(
   };
 }
 
-/**
- * Appends the complete lines that land on the old inode (through `sourceFd`)
- * after the rename to the new file, re-pointing parents in `removedUuids` at
- * `summaryUuid`. A rewrite that removed no events passes an empty set and any
- * `summaryUuid`.
- */
+/** Lines landing on the old inode after the rename, parents in `removedUuids` re-pointed at `summaryUuid`. */
 export function drainOldInodeAfterRename(args: {
   sourceFd: number;
   startOffset: number;
@@ -182,12 +159,7 @@ export function drainOldInodeAfterRename(args: {
   return { appended, partialStillPending };
 }
 
-/**
- * The lines appended past `cursor` since a snapshot, kept as they are (the
- * rewrites that change no chain: prune, the usage cap), a uuid only once.
- * Retries while a line is half-written; `partial`: one still was, and the
- * rewrite must not rename over it.
- */
+/** For rewrites that change no chain; `partial`: a line was still half-written, so do not rename. */
 export function readLateAppends(fd: number, cursor: number): { late: SdkEntry[]; seenLateUuids: Set<string>; cursor: number; partial: boolean } {
   const late: SdkEntry[] = [];
   const seenLateUuids = new Set<string>();
@@ -209,10 +181,7 @@ export function readLateAppends(fd: number, cursor: number): { late: SdkEntry[];
   return { late, seenLateUuids, cursor, partial };
 }
 
-/**
- * The rewriters are synchronous, yet their retry loops must let wall time pass
- * so the SDK's appends in another process get scheduled.
- */
+/** Synchronous rewriters must let wall time pass for the SDK's appends. */
 export function sleepMs(ms: number): void {
   sleepSync(ms);
 }
@@ -220,20 +189,10 @@ export function sleepMs(ms: number): void {
 /** A staging corpse is stale once it is older than this. */
 const STAGING_CORPSE_MAX_AGE_MS = 60 * 60 * 1000;
 
-/**
- * Every session-rewrite staging file: `<sessionId>.jsonl.` plus a suffix ending
- * in `.tmp`. That covers `writeFileAtomicSync`'s `.<pid>.<uuid>.tmp` and the
- * `.pruning.tmp` and `.compacting.tmp` names (fixed or with pid + uuid) older
- * versions left behind. Anchored on `.jsonl.` so it never matches a session
- * file.
- */
+/** `<sessionId>.jsonl.` plus anything ending `.tmp`: today's and older staging names, never a session file. */
 const STAGING_TMP_RE = /\.jsonl\..+\.tmp$/;
 
-/**
- * Deletes session-rewrite staging files older than `maxAgeMs` from `dir`, and
- * returns how many. Never throws: a compact must not fail because this
- * housekeeping did.
- */
+/** Never throws: housekeeping must not fail a compact. */
 export function sweepStaleStagingFiles(
   dir: string,
   now: number = Date.now(),

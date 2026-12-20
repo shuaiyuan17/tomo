@@ -14,38 +14,17 @@ import { summaryStamp, toolCallText, toolResultText } from "./summary-input.js";
 import { withoutHeaderForMerge } from "./summary-reader.js";
 
 /**
- * Forced compaction, the disk half (the daemon half, which stops the session
- * and its background work first, is `src/agent/force-compactor.ts`).
+ * Forced compaction, the disk half (rules in src/lcm/AGENTS.md; the daemon
+ * half is `src/agent/force-compactor.ts`). A session at the edge of its window
+ * cannot summarize itself, so: prune; then summarize the oldest raw stretch
+ * with a clean model call and publish it through `compactSessionChecked`,
+ * tagged `daily <day>` so a later rollup rebuilds it in place; on a failed
+ * summary, archive the stretch behind a placeholder; a refused rewrite stops.
+ * Last, cap stale usage (`stale-usage.ts`).
  *
- * The normal path asks the session's own model to roll its history up. That
- * fails exactly when it matters: a session at the edge of its window has no
- * room left to write a summary, and one past it cannot run a turn at all
- * ("Prompt is too long"). Here the harness does it without the session:
- *
- *   1. prune-tools — purely mechanical; stop if the estimate is now under the
- *      safe line.
- *   2. Summarize the oldest raw stretch (one local day, or a prefix of it when
- *      that day alone is over `maxInputTokens`) with a separate, clean model
- *      call fed only that stretch's original text, and publish it through the
- *      same checked rewrite as `tomo lcm daily` (`compactSessionChecked`: the
- *      SDK's own loader must see an intact chain, or nothing is written). The
- *      block is tagged `daily <day>`, so a later rollup of that day rebuilds it
- *      in place like any other daily block. Repeat while over the safe line.
- *   3. When the summary call or its validation fails: archive the stretch
- *      instead, through the same checked rewrite with a one-line placeholder. The
- *      raw events go to the session's archive file like any compacted range
- *      and stay searchable (`tomo lcm search`). When even that rewrite is
- *      refused, stop: fail closed, the file stays as it is.
- *   4. Cap stale usage readings (`stale-usage.ts`), so the CLI's local window
- *      check reads the rewritten session and not the last pre-compaction
- *      reply's usage.
- *
- * Estimates: the content of the active chain
- * (`computeContextStatsFromEvents(activeChain(…))`) plus an `overhead` for
- * what the file does not hold (system prompt, tools). With a real reading
- * (`contextUsed`) the overhead is what that reading had on top of the content,
- * measured once (at most half the window); without one it is a fixed guess
- * (20% of the window, at most 40K). Either way it is carried over unchanged.
+ * The estimate is the active chain's content plus an `overhead` for what the
+ * file lacks: measured once from a real reading (at most half the window),
+ * else 20% of the window, at most 40K.
  */
 
 /** Estimated usage a forced compaction aims to get under, % of the window. */
@@ -132,11 +111,7 @@ export interface ForceCompactReport {
   usageCapped: number;
   /** The estimate ended at or under the safe line. */
   reachedSafe: boolean;
-  /**
-   * The run left the session usable: no rewrite was refused and the stale
-   * usage readings were capped. False means a failure the owner must hear of,
-   * whatever else was done.
-   */
+  /** No rewrite refused and stale usage capped; false is a failure the owner must hear of. */
   ok: boolean;
   /** Anything that failed along the way (a refused rewrite stops the run). */
   errors: string[];
@@ -173,24 +148,15 @@ function isToolResultTurn(e: Ev | undefined): boolean {
 }
 
 /**
- * The active chain: parentUuid walked back from the newest conversation
- * record (not a sidechain one), cut at the newest SDK compact boundary on it,
- * returned oldest first. This is the conversation the CLI loads, and the one
- * coordinate system a forced compaction works in: selection, the summary
- * input, the estimate and the rewrite range (by uuid) all come from it.
- * Records off it (an abandoned branch after a rewind or an edit) take part in
- * none of that. Exported for tests.
+ * `parentUuid` walked back from the newest conversation record, cut at the
+ * newest SDK compact boundary, oldest first: what the CLI loads, and the one
+ * coordinate system for everything here. Abandoned branches take no part.
  */
 function activeChain(events: readonly Ev[]): Ev[] {
   return resolveActiveChain(events).chain;
 }
 
-/**
- * The same, and whether the walk ended where a chain may end: at a root
- * (no parentUuid) or an SDK compact boundary. A missing parent or a cycle
- * means the parent walk does not tell what the SDK will load (it may stitch
- * by timestamp), and nothing computed on a partial chain can be trusted.
- */
+/** `complete`: the walk ended at a root or boundary; a missing parent or cycle means the SDK may load something else. */
 function resolveActiveChain(events: readonly Ev[]): { chain: Ev[]; complete: boolean } {
   const byUuid = new Map<string, Ev>();
   for (const e of events) if (e.uuid) byUuid.set(e.uuid, e);
@@ -217,22 +183,12 @@ function resolveActiveChain(events: readonly Ev[]): { chain: Ev[]; complete: boo
 const isConvRecord = (e: Ev) => e.type === "user" || e.type === "assistant";
 
 /**
- * The oldest raw stretch of the active chain to compact, or null. Exported for tests.
- *
- * A run is contiguous raw (non-summary) conversation records of the chain:
- * it starts at the oldest record that opens a turn (never a tool result,
- * never the second record of one split assistant message), covers that one
- * local day, and stops before the fresh tail, before any summary block, and
- * before the rendered text passes `maxInputTokens` (at least one record is
- * always taken). Its end is moved so the kept side does not begin with a
- * tool result whose call was removed, or in the middle of one assistant
- * message: back first, forward if backing off empties it. A run that cannot
- * be cut safely is skipped for the next one.
- *
- * The rewrite removes the file span from the run's first record to its last.
- * Records of an abandoned branch that sit inside that span go to the archive
- * with it (they are not summarized: not the conversation); a run whose span
- * holds a chain record outside the run is never returned.
+ * Contiguous raw chain records of one local day, opening a turn, stopping
+ * before the fresh tail, any summary block, or `maxInputTokens` (at least one
+ * record). The end moves so the kept side never starts with an orphaned tool
+ * result or mid-message; a run that cannot be cut safely is skipped.
+ * Abandoned-branch records inside the span are archived with it; a span
+ * holding a chain record outside the run is never returned.
  */
 export function selectOldestStretch(events: Ev[], opts: { freshTail: number; maxInputTokens: number }): Stretch | null {
   const chain = activeChain(events);
@@ -344,10 +300,7 @@ function selectRunFrom(
   const last = chosen.at(-1);
   if (first === undefined || last === undefined) return null;
   const skip = { skipTo: last.i + 1 };
-  // The rewrite removes the file span firstPos..lastPos. Every chain record
-  // in it must be one of the run's, in the run's order (chain order follows
-  // file order in every file the CLI or the rewriter writes; this is the
-  // check that it does).
+  // Every chain record in the file span must be the run's, in order.
   let firstPos: number | undefined;
   let lastPos = -1;
   for (const c of chosen) {
@@ -363,14 +316,10 @@ function selectRunFrom(
     if (onChain.has(e) && isConvRecord(e) && !chosenSet.has(e)) return skip;
   }
 
-  // No extension, ever: the range is exactly the raw run the summary call
-  // reads. But the rewrite absorbs every block in the file carrying the tag it
-  // is given (and the whole file span between it and the range). So the
-  // day's tag is used only when every same-tag block is on the chain and sits
-  // directly in front of the run in the file, with no conversation record but
-  // other such blocks in between; then its text is merged into the input.
-  // Anywhere else (one on an abandoned branch included) the block is written
-  // untagged, and nothing outside the range can be absorbed.
+  // The rewrite absorbs every block with the given tag and the span between,
+  // so the day's tag is used only when every same-tag block is on the chain
+  // directly in front of the run (its text then merged into the input).
+  // Otherwise the block is untagged and nothing outside the range is absorbed.
   const isSameDayBlock = (e: Ev) => !!e.isCompactSummary && e.blockTag === blockTag;
   const sameDay = [...events.entries()].filter(([, e]) => isSameDayBlock(e));
   const adjacent = sameDay.every(([b, block]) =>
@@ -527,10 +476,8 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
     }
   }
 
-  // 4. Stale usage: the CLI must not read the pre-compaction reply's usage.
-  // Capped at the honest estimate of what is left (never below it), and not
-  // at all after a refused rewrite or a shutdown: that would only hide a
-  // session that is still too big from the CLI's check.
+  // Capped at the honest estimate, never below; not at all after a refused
+  // rewrite or shutdown, which would hide a session still too big.
   const after = estimate();
   report.afterTokens = after;
   report.reachedSafe = after <= safeTokens;

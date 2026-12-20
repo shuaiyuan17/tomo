@@ -11,15 +11,9 @@ import { FORCE_SUMMARY_SYSTEM_PROMPT, FORCE_SUMMARY_TIMEOUT_MS, forceSummaryProm
 import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
 
 /**
- * The summary call of a forced compaction (`force-compact.ts`, step 2).
- *
- * The session being compacted is what no longer fits, so it cannot write its
- * own summary. This is a separate, clean model call: a fresh CLI child through
- * the same SDK path (and auth and routing env) the live sessions use, with
- * nothing of the session's context: no system prompt beyond the summary
- * instructions (force-summary-prompt.ts), no tools, no MCP servers, no
- * settings files, no plugins, one turn, and nothing persisted to disk. Its only input is the
- * original text of the stretch being replaced.
+ * A clean model call (same SDK path, auth and routing env) with no tools, MCP,
+ * settings, plugins or persistence; its only input is the stretch's original
+ * text.
  */
 
 
@@ -30,12 +24,9 @@ export interface ForceSummarizerOptions {
   /** Shutdown: aborts the call. */
   signal?: AbortSignal;
   /**
-   * The Claude account the compacted conversation is bound to (subscription
-   * profiles; asked only when they are on). The call runs on that account:
-   * without failover the conversation's text never goes to another account;
-   * a full bound account is still the one asked, the call fails there and the
-   * caller archives instead. Required, so a caller cannot drop it silently:
-   * one with no conversation to bind passes `() => undefined`.
+   * Runs on the conversation's bound account (without failover its text never
+   * goes elsewhere; a full account fails and the caller archives). Required:
+   * pass `() => undefined` when there is none.
    */
   boundProfile: () => string | undefined;
   /** What the call cost, from its SDK result (success or not): for the usage ledger. */
@@ -84,12 +75,8 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
           persistSession: false,
           cwd: tmpdir(),
           abortController,
-          // The CLI titles a new session with a second model call fed the
-          // same first prompt, which would double the cost of an input of
-          // about 150K estimated tokens (FORCE_COMPACT_MAX_INPUT_TOKENS):
-          // DISABLE_TERMINAL_TITLE turns that off. The CLI's own retries back
-          // off for minutes on an overloaded API while the session is held;
-          // this call falls back to archiving, so two retries are enough.
+          // No session title call (it would double the cost) and two retries:
+          // a failure only means archiving, and the session is held meanwhile.
           env: {
             ...buildSdkEnv({ disableAutoCompact: true, model, subscriptionProfile }),
             CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
@@ -123,10 +110,7 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
   };
 }
 
-/**
- * What one fresh CLI call cost, from its result message: for the usage
- * ledger (a forced compaction's summary, the nightly memory check).
- */
+/** For the usage ledger. */
 export function sdkCallUsage(result: SdkResultLike, model: string): ForceSummaryUsage {
   const r = result as SdkResultLike & { usage?: Record<string, number> };
   const tokens = {
@@ -146,12 +130,9 @@ export function sdkCallUsage(result: SdkResultLike, model: string): ForceSummary
 }
 
 /**
- * The call per model for the ledger. The result's `modelUsage` when its
- * costs add up to the call's total (a fresh CLI, so its counters are this
- * call's own); a single model whose cost is missing gets the total; when
- * there is no `modelUsage`, the whole call goes under the model asked for.
- * A split that does not add up and cannot be mended is left out (undefined):
- * the row's cost then shows as unsplit, never as missing from "By model".
+ * `modelUsage` when it adds up to the total; a single model missing a cost
+ * gets the total; none: all under the model asked for. A split that cannot be
+ * mended is left out, so the cost shows as unsplit.
  */
 export function summaryModels(
   result: SdkResultLike,

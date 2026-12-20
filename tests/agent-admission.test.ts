@@ -38,7 +38,7 @@ describe("DM admission (fails closed)", () => {
   it("an unknown iMessage DM on a channel with no allowlist gets no session, no reply and no registry entry, and custody is still taken", async () => {
     useRealAdmission();
     // Fresh iMessage setup: enabled, no allowlist; the identity is bound to
-    // Telegram only. Before the fix, this sender got an owner-grade session.
+    // Telegram only. Admitted, this sender would get an owner-grade session.
     resetConfig({
       channelAllowlists: {},
       identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
@@ -218,7 +218,7 @@ describe("group secret and logs", () => {
 describe("owner-only private delivery", () => {
   it("a notification never falls back to another private chat when an owner exists", async () => {
     // An owner with no reachable handle yet, and a legacy raw session from
-    // the open-channel era: before, the notification went to that stranger.
+    // the open-channel era: the notification must not go to that stranger.
     resetConfig({ owner: { name: "alex", telegram: [], imessage: [] } });
     const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
     store.setSdkSessionId("telegram:99999", "sdk-stranger");

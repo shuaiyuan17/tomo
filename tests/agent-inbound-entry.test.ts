@@ -20,8 +20,6 @@ import type { IncomingMessage } from "../src/channels/types.js";
 
 installAgentTestHooks();
 
-// ===== The inbound entry: the turn request one message or a batch builds =====
-//
 // A single message (handleMessage) and a coalesced batch (handleBatchedMessages)
 // each build a complete user-turn request. These tests pin, at the boundary
 // where that request reaches the TurnRunner, everything "who is present"

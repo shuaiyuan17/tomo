@@ -5,7 +5,7 @@ import { MIXED_AUDIENCE_KEY, TurnAudienceRegistry, scopedCallerKeyFor } from "..
 // The cron, people and todo tools all scope through it; the cron tools'
 // behaviour on top of it is in cron-mcp-tools.test.ts.
 
-// The pure half of the summoned-group fix.
+// The pure half: which key a turn's audiences scope a tool call to.
 describe("scopedCallerKeyFor", () => {
   const DM = "dm:alice";
   const GROUP = "telegram:-1001234567";
@@ -41,7 +41,7 @@ describe("scopedCallerKeyFor", () => {
 // With `steering` on (the default) InboundBatcher dispatches a drain OUTSIDE
 // the per-session queue when a live session is busy, so two runUserTurn calls
 // run concurrently on one key. The audience therefore has to be tracked per
-// TURN: a per-key slot let the second turn's cleanup unscope the first.
+// TURN: with a per-key slot, the second turn's cleanup would unscope the first.
 describe("TurnAudienceRegistry", () => {
   const DM = "dm:alice";
   const GROUP = "telegram:-1001234567";
@@ -58,7 +58,7 @@ describe("TurnAudienceRegistry", () => {
     expect(r.scopedCallerKey(DM)).toBe(GROUP);
   });
 
-  // The regression this class exists for.
+  // The case this class exists for.
   it("an owner DM steer during a summoned-group turn cannot widen the group turn's scope", () => {
     const r = new TurnAudienceRegistry();
     const groupTurn = r.begin(DM, [GROUP]);
@@ -71,8 +71,8 @@ describe("TurnAudienceRegistry", () => {
     expect(r.scopedCallerKey(DM)).toBe(MIXED_AUDIENCE_KEY);
 
     // The steer finishes first. Its cleanup must not take the group turn's
-    // audience with it — that was the bug, and it fell back to the session
-    // key, which is the owner.
+    // audience with it, or the scope falls back to the session key, which is
+    // the owner.
     r.end(DM, steer);
     expect(r.scopedCallerKey(DM)).toBe(GROUP);
     expect(r.scopedCallerKey(DM)).not.toBe(DM);

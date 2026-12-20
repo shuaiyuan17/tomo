@@ -1,8 +1,8 @@
 import { afterAll, describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
-// blocks.ts reads config.lcm.dailyFreshTail at call time. Stub the config
-// module so tests don't need a populated ~/.tomo/config.json or channel env
-// vars (CI has neither, so the real buildConfig() throws at import).
+// blocks.ts reads config.lcm.dailyFreshTail and globalFreshTail at call time.
+// The config module is stubbed so a test sets them directly and nothing
+// reads a real ~/.tomo/config.json.
 vi.mock("../src/config.js", () => ({
   config: { lcm: { dailyFreshTail: 32, globalFreshTail: false } },
 }));
@@ -148,10 +148,9 @@ describe("resolveBlockRange — daily fresh-tail behavior", () => {
   });
 
   // A past day is cold: its rollup compacts every raw event, whatever the
-  // count. Below, at and above DAILY_FRESH_TAIL (32): before the fix a past day
-  // with <= 32 events returned null ("No events found") and stayed raw in the
-  // hot context forever; a past day above it kept a fresh tail it had no use
-  // for.
+  // count. Below, at and above DAILY_FRESH_TAIL (32): a past day must neither
+  // return null ("No events found") and stay raw in the hot context forever,
+  // nor keep a fresh tail it has no use for.
   it.each([
     ["fewer than DAILY_FRESH_TAIL", "2026-04-15", 10],
     ["exactly DAILY_FRESH_TAIL (boundary)", "2026-04-11", 32],
@@ -468,11 +467,11 @@ describe("findDuePromotions — past-day nudging", () => {
   });
 
   it("flags a past day with a daily block AND leftover raw events", () => {
-    // Scenario observed in the wild: a `daily <day>` block was written early
-    // in the day (e.g. by a mid-morning compact) but more raw events accumulated
-    // after and never got absorbed. findDuePromotions must flag this for the
-    // nudge loop so the agent re-runs `tomo lcm daily --date <day>` and
-    // rebuild semantics sweep up the leftovers.
+    // A `daily <day>` block written early in the day (e.g. by a mid-morning
+    // compact), with more raw events after it that never got absorbed.
+    // findDuePromotions must flag this for the nudge loop so the agent re-runs
+    // `tomo lcm daily --date <day>` and rebuild semantics sweep up the
+    // leftovers.
     const pastDay = "2026-04-22";
     const events: any[] = [];
     // Existing daily block
@@ -635,7 +634,7 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
 
   it("keeps the newest N conversational turns warm across a PAST day", () => {
     // 10 candidate events on a past day, N=4 → compact 6, keep newest 4 raw.
-    // (Today-only behavior would compact all 10 for a past day.)
+    // (With the flag off, a past day would compact all 10.)
     const pastDay = "2026-04-15";
     const events: any[] = [];
     for (let i = 0; i < 10; i++) {
@@ -762,11 +761,11 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
   });
 
   it("does NOT re-nudge a day that already has a block while some of its raw is still warm", () => {
-    // The re-nudge loop (observed 2026-08-29, four nudges for `daily 2026-08-28`):
+    // The re-nudge loop:
     // the day has a block plus 12 leftover raw events, 8 of which have aged out
     // of the newest-4 window and 4 of which are still warm. Rolling up now would
     // absorb the 8 and leave the 4 — and the next tick, with the boundary a
-    // little further along, would find a fresh slice and nudge AGAIN, making the
+    // little further along, would find a fresh slice and nudge again, making the
     // model rewrite the whole day each time. Wait for the day to age out fully.
     const day = "2026-04-08";
     const events: any[] = [{
@@ -928,12 +927,11 @@ describe("resolveBlockRange + findDuePromotions — GLOBAL fresh tail", () => {
   it("does NOT promote a MONTH while a week inside it is withheld for a due daily", () => {
     // Withholding has to be transitive or it just moves the gap up a level.
     // `daily 2026-04-08` is due for a rebuild, so `weekly 2026-W15` is
-    // withheld — but W15 has no block yet, so it is not in `due` at all, and
-    // `monthly 2026-04` (due off the OTHER April weeks) sailed straight past
-    // the weekly-only gate. Roll the month up first and it consumes those
+    // withheld; but W15 has no block yet, so it is not in `due` at all, and a
+    // weekly-only gate would let `monthly 2026-04` (due off the other April
+    // weeks) through. Rolling the month up first consumes those
     // weekly blocks and lands `monthly 2026-04` in haveTags; W15 is then
-    // written and can never reach April. Reproduced DUE, pre-fix:
-    // ["monthly 2026-04", "daily 2026-04-08"].
+    // written and can never reach April.
     const day = "2026-04-08";                       // ISO week 2026-W15
     const events: any[] = [mkBlock(`daily ${day}`, new Date(2026, 3, 8, 1, 0, 0))];
     for (let i = 0; i < 8; i++) {
@@ -1013,7 +1011,6 @@ describe("findDuePromotions — default-off weekly behavior unchanged", () => {
 
   beforeEach(() => {
     sessionId = `test-blocks-defoff-${randomUUID()}`;
-    // flag stays false (module default) — explicit for clarity
     (mockedConfig as any).lcm.globalFreshTail = false;
   });
   afterEach(() => {
@@ -1021,9 +1018,8 @@ describe("findDuePromotions — default-off weekly behavior unchanged", () => {
   });
 
   it("still promotes a past day's block to its week despite a small (<8) raw leftover", () => {
-    // Regression guard: with the flag OFF, the partial-block weekly gate must be
-    // inert — a past day with a block + a few leftover raw events still promotes
-    // to its week (matches pre-feature behavior).
+    // With the flag off, the partial-block weekly gate is inert: a past day
+    // with a block + a few leftover raw events still promotes to its week.
     const day = "2026-04-08";
     const events: any[] = [{
       type: "user",

@@ -84,8 +84,8 @@ describe("Agent external MCP OAuth wiring", () => {
     await agent.stop();
   });
 
-  // Issue #299 defect 1: nothing re-read the token store while the daemon ran,
-  // so a one-hour access token broke its server one hour after every login.
+  // Without a sweep while the daemon runs, a one-hour access token breaks
+  // its server one hour after every login.
   it("sweeps expiring OAuth tokens from start()", async () => {
     mockConfig.mcpServers = {
       "cloudflare-api": {
@@ -113,9 +113,9 @@ describe("Agent external MCP OAuth wiring", () => {
     await agent.stop();
   });
 
-  // Codex review, objection 4: clearing the interval is not enough on its own
-  // — the timer must actually stop firing, and a sweep already in flight must
-  // not be abandoned mid-write.
+  // Clearing the interval is not enough on its own: the timer must actually
+  // stop firing, and a sweep already in flight must not be abandoned
+  // mid-write.
   it("stops sweeping after stop() even as time advances", async () => {
     vi.useFakeTimers();
     try {

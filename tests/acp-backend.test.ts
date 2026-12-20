@@ -168,7 +168,6 @@ describe("pinned session options", () => {
     expect(created.mcpServers.map((s) => s.name)).toEqual(["tomo_000000000001"]);
     expect(created.cwd).toBe(join(dir, "work"));
     expect(existsSync(join(dir, "work"))).toBe(true);
-    // The session id is on the record.
     expect(h.record.acp?.sessionId).toMatch(/^sess-/);
   });
 

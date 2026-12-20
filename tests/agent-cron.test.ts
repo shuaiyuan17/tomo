@@ -33,8 +33,6 @@ import { log } from "../src/logger.js";
 
 installAgentTestHooks();
 
-// ===== Cron delivery =====
-
 describe("cron message delivery", () => {
   it("drops a turn whose dropIf says so when it is about to run, without running it", async () => {
     const agent = new Agent();
@@ -87,8 +85,8 @@ describe("cron message delivery", () => {
 
     const ok = await agent.handleCronMessage("Big task", "telegram:12345");
 
-    // CronScheduler.markRun sees a failed run — not the clean success the
-    // partial text used to report.
+    // CronScheduler.markRun sees a failed run, not a clean success read off
+    // the partial text.
     expect(ok).toBe(false);
     expect(tg.delivered.map((d) => d.text)).toEqual([
       "got as far as this",
@@ -362,8 +360,6 @@ describe("cron message delivery", () => {
   });
 });
 
-// ===== Background task notification delivery =====
-
 describe("background task notification delivery", () => {
   it("routes task-notification-triggered output to the session reply target", async () => {
     resetConfig({ identities: [ownerIdentity("shuai", { telegram: "12345", imessage: "+15551234567" })] });
@@ -410,7 +406,7 @@ describe("background task notification delivery", () => {
   // delegate send_message tool, or a scheduled cron job) runs through
   // handleCronMessage -> TurnRunner, on the SAME per-block delivery path as
   // an owner reply: each completed block ships as it completes. What each
-  // response shape ships (per-block NO_REPLY, #222, a narration block that a
+  // response shape ships (per-block NO_REPLY, a narration block that a
   // later NO_REPLY cannot unsend) is the table in tests/agent-delivery.test.ts,
   // run through both ingress paths. A turn that must stay silent whatever the
   // model writes says so up front:
@@ -544,10 +540,10 @@ describe("compact nudges", () => {
 
     // The nudge turn itself fails: the SDK answers with an error the agent
     // classifies as a failed turn, so handleCronMessage RESOLVES FALSE (it
-    // never rejects). The compact was never written — but the latch had
-    // already been set before dispatch, so nothing asked for it again until
-    // usage fell back under nudgeResetPct, which is exactly what it cannot do
-    // while the context stays full.
+    // never rejects). The compact was never written, and the latch is set
+    // before dispatch: unless the failure rolls it back, nothing asks again
+    // until usage falls back under nudgeResetPct, which it cannot do while
+    // the context stays full.
     mockSdk.responseFn = (text) =>
       text.includes("Context usage is at") ? "API Error: 529 overloaded" : "seeded reply";
 
@@ -572,13 +568,11 @@ describe("compact nudges", () => {
     agent.addChannel(tg);
 
     // `handleCronMessage` funnels every failure into `false` through a
-    // terminal `.catch(() => false)`, so today it cannot reject — which is
-    // precisely the hidden dependency being removed here. The latch rollback
-    // lived only in the `.then(ok === false)` branch, so the correctness of
-    // this call site rested on an implementation detail of a method three
-    // layers down: give that catch a narrower predicate and the latch is
-    // stuck on for the rest of the session's life, with the compact never
-    // asked for again. Force the rejection directly.
+    // terminal `.catch(() => false)`, so it cannot reject today. The latch
+    // rollback must not rest on that: were it only on the `ok === false`
+    // branch, a narrower predicate on that catch would leave the latch on
+    // for the rest of the session's life, with the compact never asked for
+    // again. Force the rejection directly.
     const real = agent.handleCronMessage.bind(agent);
     const spy = vi.spyOn(agent, "handleCronMessage").mockImplementation(
       async (text, key, options) => {
@@ -615,10 +609,9 @@ describe("compact nudges", () => {
     await waitFor(() => expect(nudgePrompts()).toHaveLength(1));
 
     // The next turn cannot read context usage at all. The fallback measures
-    // only that turn's own tokens; divided by a hard-coded 1M window it used
-    // to land under nudgeResetPct on a 200k model — i.e. an unreadable
-    // session was indistinguishable from one that had just been emptied, so
-    // the latch cleared and the compact was asked for a second time.
+    // only that turn's own tokens, which lands under nudgeResetPct: an
+    // unreadable session must not count as one just emptied, or the latch
+    // clears and the compact is asked for a second time.
     mockSdk.contextUsageFails = true;
     await tg.simulateMessage(makeMsg({ text: "Hi again" }));
     await drainQueue(agent);
@@ -808,19 +801,14 @@ describe("compact nudges", () => {
 });
 
 /**
- * Housekeeping turns are silent by CONSTRUCTION, not by cooperation.
+ * Housekeeping turns are silent by construction, not by cooperation.
  *
  * Every internal nudge prompt ends with "reply NO_REPLY so we don't send a
- * user-facing message for this housekeeping turn". Under #292's end-of-turn
- * delivery that instruction was load-bearing and sufficient: the whole turn
- * was joined into one response, and a trailing bare NO_REPLY suppressed all of
- * it, narration included.
- *
- * Per-block delivery makes the instruction arrive too late. A turn that writes
- * "Compacting context…", then calls a tool, then answers NO_REPLY, has already
- * put the narration on the owner's phone by the time the token is produced —
- * and a sent message cannot be recalled. These turns therefore set
- * `suppressDelivery` unconditionally, in every session type, so silence does
+ * user-facing message for this housekeeping turn". Under per-block delivery
+ * that instruction arrives too late: a turn that writes "Compacting
+ * context…", calls a tool, then answers NO_REPLY has already put the
+ * narration on the owner's phone, and a sent message cannot be recalled.
+ * These turns set `suppressDelivery` in every session type, so silence does
  * not depend on the model saying the right word at the right moment.
  */
 describe("internal housekeeping turns never speak", () => {
@@ -836,8 +824,7 @@ describe("internal housekeeping turns never speak", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    // A DM session — the case that used to LEAK, because suppressDelivery was
-    // set only for group keys.
+    // A DM session: suppressing only group keys would leak here.
     mockSdk.contextUsage = { totalTokens: 170_000, maxTokens: 200_000 }; // 85%
     mockSdk.responseFn = (text) =>
       text.includes("Context usage is at") ? narrateThenNoReply : "seeded reply";
@@ -856,9 +843,9 @@ describe("internal housekeeping turns never speak", () => {
     await drainQueue(agent);
 
     // ...and said nothing. The owner sees his own turn's reply and nothing
-    // else: not the narration, not the token. NOTE: the delivery log is NOT
-    // cleared before this assertion on purpose — the nudge turn can complete
-    // before the clear would run, and clearing would hide exactly the leak
+    // else: not the narration, not the token. The delivery log is not
+    // cleared before this assertion: the nudge turn can complete
+    // before the clear would run, and clearing would hide the leak
     // this test exists to catch.
     await expectNoChangeFor(() =>
       expect(tg.delivered.map((d) => d.text)).toEqual(["seeded reply"]),

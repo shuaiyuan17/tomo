@@ -311,7 +311,7 @@ describe("credential broker through the Agent", () => {
     await web.stop();
   });
 
-  // Codex finding 1, through the Agent: this is the path the review found open.
+  // Through the real Agent: with the broker's state unreadable, a message that could be the awaited reply is held back from the turn, and no new request is asked.
   it("an unreadable state file keeps the owner's reply out of the prompt, transcript and log", async () => {
     const dir = join(mockConfig.tomoHome, "data", "credentials");
     mkdirSync(dir, { recursive: true });

@@ -9,22 +9,15 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-// ---------------------------------------------------------------------------
-// Isolation MUST NOT depend on anything the fix introduced.
+// Isolation must not depend on the code under test.
 //
-// These tests are meant to be run against unchanged `main` too. An earlier
-// version of this file isolated by passing a temp path to loadConfig/
-// saveConfig — a parameter only the fixed build had. Run against main those
-// arguments were ignored and the run overwrote a real ~/.tomo/config.json.
-// (Those parameters have since been deleted outright, so that particular
-// mistake is now a compile error — but the isolation below must not depend on
-// that either.)
-//
-// So isolate by $HOME, which every revision honours (os.homedir() reads
-// process.env.HOME on POSIX, and runtime-paths.ts derives everything from it
-// at module load), stub it BEFORE the module graph is built, and then refuse
-// to run at all unless the paths we got back are inside the temp tree.
-// ---------------------------------------------------------------------------
+// Passing a temp path to loadConfig/saveConfig isolates only a build that
+// honours the parameter; one that ignores it overwrites a real
+// ~/.tomo/config.json. So isolate by $HOME, which every revision honours
+// (os.homedir() reads process.env.HOME on POSIX, and runtime-paths.ts derives
+// everything from it at module load), stub it before the module graph is
+// built, and then refuse to run at all unless the paths we got back are
+// inside the temp tree.
 const TEST_HOME = mkdtempSync(join(tmpdir(), "tomo-config-guard-home-"));
 vi.stubEnv("HOME", TEST_HOME);
 // The root is unique to this run, so nothing else will clean it up.
@@ -83,7 +76,7 @@ describe("loadConfig", () => {
   });
 
   it("throws instead of reporting {} when the file exists but cannot be parsed", () => {
-    // The exact hand-edit from the report: a trailing comma.
+    // A hand-edit with a trailing comma.
     writeFileSync(CONFIG_PATH, CORRUPT);
     expect(() => loadConfig()).toThrow(ConfigReadError);
   });
@@ -134,7 +127,7 @@ describe("saveConfig", () => {
     const goodBackup = readFileSync(CONFIG_BACKUP_PATH, "utf-8");
 
     // The user hand-edits the config and breaks it, then runs `tomo config`
-    // again. This second save is what used to eat the only recoverable copy.
+    // again. This second save must not eat the only recoverable copy.
     writeFileSync(CONFIG_PATH, '{ "model": "x" ,}');
     expect(() => saveConfig({ model: "claude-haiku-4" })).toThrow(ConfigReadError);
 
@@ -258,8 +251,8 @@ describe("`tomo config` against a corrupt config", { timeout: 60_000 }, () => {
 
 describe("backupConfigIfParseableSync", () => {
   // `tomo init --force` overwrites the config on purpose, so the .bak is the
-  // only surviving copy — rotating it content-blind replaced a good backup
-  // with the corrupt file.
+  // only surviving copy: rotating it content-blind would replace a good
+  // backup with the corrupt file.
   it("rotates a config that parses", () => {
     const good = JSON.stringify(GOOD_CONFIG, null, 2);
     writeFileSync(CONFIG_PATH, good);
@@ -311,7 +304,7 @@ describe("`tomo init --force` over an existing config", () => {
     const home = join(dir, ".tomo");
     symlinkSync(join(dir, "unmounted", "tomo"), home);
     expect(() => readExistingConfig(join(home, "config.json"))).toThrow(/not there/);
-    // A fresh install has no folder at all: nothing to read, as before.
+    // A fresh install has no folder at all: nothing to read.
     expect(readExistingConfig(join(dir, "fresh", "config.json"))).toBeUndefined();
   });
 

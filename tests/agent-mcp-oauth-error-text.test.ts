@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// What an OAuth provider writes about a failure (issue #898) stays out of the
+// What an OAuth provider writes about a failure stays out of the
 // log, the owner's chat and the web responses. The real OAuth manager and the
 // real logger, writing to a file: the err serializer prints more of an error
 // than its message.

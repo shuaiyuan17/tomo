@@ -305,11 +305,8 @@ function ownerReply(im: MockChannel, text: string, replyToId: string) {
   return makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: `[replying to: "…"] ${text}`, rawText: text, replyToId, replyToText, replyToEdited: false });
 }
 
-// ---------------------------------------------------------------------------
 // groupFullAccess: a listed group's turn is the owner's own (no bar, the
-// owner's tools and prompt); every other group is exactly as before.
-// ---------------------------------------------------------------------------
-
+// owner's tools and prompt); every other group is unchanged.
 describe("groupFullAccess through the Agent", () => {
   beforeEach(() => { vi.clearAllMocks(); mockSdk.responseFn = () => "ok"; });
   const OTHER_GROUP_KEY = "imessage:any;+;group2";

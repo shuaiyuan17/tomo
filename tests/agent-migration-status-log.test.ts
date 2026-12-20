@@ -25,8 +25,8 @@ function logged(needle: string): Record<string, unknown>[] {
 describe("the legacy-transcript migration status logged on start", () => {
   it("logs only what the directory can say at start, and the full status later", async () => {
     // `settled`/`deferred` count what THIS process tried and could not finish,
-    // and at start it has not tried anything — so logging them here always read
-    // "clean" no matter what state the sessions directory was in.
+    // and at start it has not tried anything, so logging them here would
+    // always read "clean", whatever state the sessions directory is in.
     const dir = mockConfig.sessionsDir;
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "dm_a_b.ambiguous-20260301-120000.jsonl"), "");

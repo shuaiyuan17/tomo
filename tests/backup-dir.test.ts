@@ -12,7 +12,7 @@ import { runBackupCommand } from "./helpers/backup-cli.js";
  * writable, or invalid in config.json must make `create` exit non-zero and
  * write NOTHING to the default location.
  *
- * HERMETIC, the same way backup-commands.test.ts is: HOME, `node:os`,
+ * Hermetic, the same way backup-commands.test.ts is: HOME, `node:os`,
  * `src/config.js` and the runtime paths all point into a temp tree, so
  * nothing here touches the real `~/Backups/tomo` or `~/.tomo`.
  */

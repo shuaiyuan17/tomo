@@ -25,13 +25,11 @@ import {
 
 installAgentTestHooks();
 
-// ===== DM message routing =====
-
 describe("DM message routing", () => {
   it("falls back to the inbound chat as a unit when the fixed reply channel is not registered", async () => {
     // Identity pins replies to iMessage, but only Telegram is running (provider
-    // disabled, say). The fallback must move channel AND chat id together —
-    // the old code kept the iMessage handle and handed it to the Telegram bot.
+    // disabled, say). The fallback must move channel AND chat id together:
+    // keeping the iMessage handle would hand it to the Telegram bot.
     resetConfig({
       identities: [{
         name: "shuai",
@@ -59,7 +57,7 @@ describe("DM message routing", () => {
     // The summon runs the group's messages on the owner's private dm: session
     // and promises its plain output stays private. With the private channel
     // (iMessage) down there is nowhere private to reply — the turn must not
-    // run into the group. Before, it did.
+    // run into the group.
     resetConfig({
       identities: [{ name: "shuai", channels: { imessage: "+15551234567" }, replyPolicy: "last-active" }],
     });
@@ -256,8 +254,6 @@ describe("DM message routing", () => {
   });
 });
 
-// ===== Allowlist =====
-
 describe("allowlist enforcement", () => {
   it("blocks messages from unknown senders", async () => {
     resetConfig({ channelAllowlists: { telegram: ["999"] } });
@@ -329,8 +325,6 @@ describe("allowlist enforcement", () => {
     await agent.stop();
   });
 });
-
-// ===== Group chat =====
 
 describe("group chat handling", () => {
   it("ignores group messages when not mentioned", async () => {
@@ -513,8 +507,6 @@ describe("group chat handling", () => {
   });
 });
 
-// ===== Identity multi-channel routing =====
-
 describe("identity multi-channel routing", () => {
   it("unifies sessions under dm: key", async () => {
     resetConfig({
@@ -531,7 +523,6 @@ describe("identity multi-channel routing", () => {
     let n = 0;
     mockSdk.responseFn = () => `reply-${++n}`;
 
-    // Telegram message
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "From Telegram" }));
     await drainQueue(agent);
 

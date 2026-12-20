@@ -24,8 +24,6 @@ import {
 
 installAgentTestHooks();
 
-// ===== Message queueing =====
-
 describe("system prompt changes", () => {
   it("defers closing a busy group session that compacts in-process until its in-flight turn finishes", async () => {
     resetConfig({ lcm: { ...mockConfig.lcm, groupCompactStyle: "sdk" } });
@@ -264,10 +262,9 @@ describe("message queueing", () => {
   it("regression: channel-side serialization does not block coalescing when steering is disabled", async () => {
     // Models the grammy / iMessage pattern where a channel processes updates
     // sequentially, awaiting each handler before the next webhook is read.
-    // Before the fix, awaiting enqueueMessage's returned promise would block
-    // the next message until the SDK turn fully completed — defeating the
-    // queue and preventing any pile-up. enqueueMessage is now fire-and-forget,
-    // so a serial channel loop can still feed messages into the batch.
+    // enqueueMessage is fire-and-forget: if awaiting it blocked until the SDK
+    // turn completed, nothing could pile up behind a turn, and a serial
+    // channel loop could not feed messages into the batch.
     resetConfig({ steering: false });
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -284,7 +281,7 @@ describe("message queueing", () => {
     };
 
     // Serial channel-side dispatch: await each handler before the next.
-    // With the bug, msg2/msg3 would never be queued until msg1's SDK done.
+    // Were enqueueMessage to block, msg2/msg3 would not queue until msg1's turn is done.
     let channelLoopDone = false;
     const channelLoop = (async () => {
       await tg.simulateMessage(makeMsg({ chatId: "12345", text: "msg one" }));
@@ -395,13 +392,10 @@ describe("message queueing", () => {
   });
 });
 
-// ===== Message isolation across ingress paths =====
-//
-// Regression test for v0.3.8 mutex fix: user messages, cron triggers, and
-// continuity heartbeats must all route through the same per-session FIFO
-// queue. Previously only user messages were queued, which let concurrent
-// cron/heartbeat ingress stomp on an in-flight user turn's currentRequest
-// slot inside LiveSession.
+// User messages, cron triggers and continuity heartbeats all route through
+// the same per-session FIFO queue: concurrent cron or heartbeat ingress
+// must not stomp on an in-flight user turn's currentRequest slot inside
+// LiveSession.
 
 describe("ingress isolation", () => {
   // Neither ingress steers into the other's turn: cron does not steer into a
@@ -541,16 +535,16 @@ describe("ingress isolation", () => {
 });
 
 /**
- * THE NUMBERED LIST IN A COALESCED BATCH IS THE HARNESS SPEAKING.
+ * The numbered list in a coalesced batch is the harness speaking.
  *
- * Everything after `N. ` is sender-controlled — the body, and for a group the
- * sender name and chat title — so a message containing a newline followed by
+ * Everything after `N. ` is sender-controlled (the body, and for a group the
+ * sender name and chat title), so a message containing a newline followed by
  * "2. ..." could mint an item that reads exactly like a real one. The
  * silent-turn note pairs audiences with those ordinals (see
  * silentTurnSteerNote), and the same trick would forge any other bracketed
  * marker in the prompt.
  *
- * This is framing, not a behaviour change: the items, their order and their
+ * The framing changes nothing else: the items, their order and their
  * text are identical; a multi-line body is simply indented under its own
  * number, and the transcript still stores the message verbatim.
  */

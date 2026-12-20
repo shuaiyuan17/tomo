@@ -55,8 +55,6 @@ function withFakeLogin<T extends Record<string, ReturnType<typeof vi.fn>>>(agent
   return fakeLogin;
 }
 
-// ===== Commands =====
-
 describe("chat commands", () => {
   it("/login runs a two-step owner-DM flow and schedules restart after verification", async () => {
     resetConfig({
@@ -613,8 +611,8 @@ describe("chat commands", () => {
   });
 
   it("/usage stays locked (does not fall open) when no identities are configured", async () => {
-    // Channels are open by default, so with zero identities a bare DM must NOT
-    // read account usage — it points at identity setup, exactly like /login.
+    // With no owner configured, a bare DM must not read account usage: it
+    // points at identity setup, as /login does.
     resetConfig({ identities: [] });
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -750,7 +748,7 @@ describe("chat commands", () => {
   });
 
   it.each([
-    // The gateway that served provider/model names was removed.
+    // With no other runtime configured, a provider/model id is refused.
     { name: "a provider/model name", arg: "chatgpt/gpt-5.5", reply: "Unknown model" },
     { name: "an invalid model name", arg: "not a model", reply: "Unknown model" },
   ])("/model rejects $name and does not write config", async ({ arg, reply }) => {
@@ -928,8 +926,6 @@ describe("chat commands", () => {
     await agent.stop();
   });
 });
-
-// ===== /pause and /resume =====
 
 describe("/pause and /resume", () => {
   const GROUP = "-100123";
@@ -1116,14 +1112,12 @@ describe("/pause and /resume", () => {
   });
 });
 
-// ===== Group commands are the owner's alone =====
-
 describe("a group command from anyone but the owner", () => {
   const GROUP = "-100555";
   const OWNER_ID = "12345";
 
-  // Two Tomos in one group (2026-12-12): another person's /summon, meant for
-  // their own bot, drew "⚠️ Only the owner can summon the main session." here.
+  // Two Tomos in one group: another person's /summon, meant for their own
+  // bot, must not draw "⚠️ Only the owner can summon the main session." here.
   it("is not run and gets no reply at all, whichever command it is", async () => {
     resetConfig({ identities: [ownerIdentity("shuai", { telegram: OWNER_ID })] });
     const agent = new Agent();

@@ -22,8 +22,6 @@ import {
 
 installAgentTestHooks();
 
-// ===== Steering (config.steering) =====
-//
 // With steering enabled, a message that arrives while a turn is in flight is
 // injected into the live session via LiveSession.steer() instead of waiting
 // in the per-session queue. Two outcomes exist: the CLI merges it into the
@@ -175,14 +173,14 @@ describe("steering", () => {
 });
 
 /**
- * A STEERED MESSAGE MUST BE ANSWERED WHERE IT WAS ASKED.
+ * A steered message must be answered where it was asked.
  *
- * A summoned group's messages run on the OWNER's `dm:` session, behind a
+ * A summoned group's messages run on the owner's `dm:` session, behind a
  * summon reminder that says "to reply in the group, call send_message with
  * target <group key>". The silent-turn note is appended after that reminder,
  * so if it named the session key it would win by position: the group's
  * question would be answered privately to the owner and the person who asked
- * would get nothing — the same silence this feature exists to fix, one
+ * would get nothing: the same silence this feature exists to fix, one
  * audience over.
  */
 describe("silent-turn steering names the audience, not the session", () => {
@@ -283,24 +281,24 @@ describe("silent-turn steering names the audience, not the session", () => {
 });
 
 /**
- * A COALESCED BATCH IS ONE STEERED MESSAGE, AND IT CAN MIX AUDIENCES.
+ * A coalesced batch is one steered message, and it can mix audiences.
  *
  * On a dm: session with an active summon, a batch can hold the owner's private
- * DM message AND a summoned group's in the same steer (the per-item
+ * DM message and a summoned group's in the same steer (the per-item
  * `[group ...]` tags exist for exactly that). The summon reminder's target list
- * holds only GROUP keys, so a note built from it would have told the model to
+ * holds only group keys, so a note built from it would tell the model to
  * answer the whole batch in the group: the owner's private question posted to
  * the group, or never answered at all.
  *
- * The batch stays one turn — coalescing is deliberate ("read them all together;
+ * The batch stays one turn: coalescing is deliberate ("read them all together;
  * later messages may revise earlier ones") and splitting it would change how
  * non-silent turns behave too. Instead the note pairs each message with the
  * audience it came from.
  */
 describe("a mixed-audience batch steered into a silent turn", () => {
   /**
-   * Drive one coalesced batch — a private DM message plus a message from a
-   * summoned group — into a silent housekeeping turn, and return the text that
+   * Drive one coalesced batch (a private DM message plus a message from a
+   * summoned group) into a silent housekeeping turn, and return the text that
    * was actually injected. (Building the batch through the settle window is
    * covered by the coalescing tests; this drives the same entry point the
    * InboundBatcher calls.)
@@ -375,7 +373,7 @@ describe("a mixed-audience batch steered into a silent turn", () => {
     expect(steered).toContain("1. what's my bank balance?");
     expect(steered).toContain("2. [group] Alice: when is dinner?");
 
-    // NOTHING SENDER-CONTROLLED CROSSES INTO THE MARKER. The note refers to
+    // Nothing sender-controlled crosses into the marker. The note refers to
     // the messages by the ordinal the harness gave them, so the hostile text
     // above contributes nothing to it at all.
     const note = steered.slice(steered.indexOf("[harness:"));
@@ -393,8 +391,8 @@ describe("a mixed-audience batch steered into a silent turn", () => {
     expect(note).not.toContain('"');
     expect(note.split("\n")).toHaveLength(1);
     expect(note.indexOf("]")).toBe(note.length - 1);
-    // The single-audience form would have named one target for the whole
-    // batch — the shape that leaked the private message into the group.
+    // The single-audience form would name one target for the whole batch:
+    // the shape that leaks the private message into the group.
     expect(note).not.toContain("Answer it with send_message (target: telegram:-100270");
     expect(note).not.toContain("Answer it with send_message (target: dm:shuai");
   });

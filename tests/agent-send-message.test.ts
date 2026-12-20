@@ -24,11 +24,12 @@ import {
 installAgentTestHooks();
 
 describe("send_message direct mode", () => {
-  // An attachment that fails AFTER the text has gone out. The failure used to
-  // propagate: no transcript append, a tool error, and a model that reads
-  // "the send failed" as "send it again" — so the reader saw the text twice
-  // and the picture never. The text cannot be unsent, so the only honest
-  // outcome is a partial success that says exactly what did not arrive.
+  // An attachment that fails after the text has gone out. Propagated as a
+  // failure, it would mean no transcript append, a tool error, and a model
+  // that reads "the send failed" as "send it again": the reader sees the
+  // text twice and the picture never. The text cannot be unsent, so the only
+  // honest outcome is a partial success that says exactly what did not
+  // arrive.
   it("keeps the delivered text and reports the photo that failed", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -75,11 +76,11 @@ describe("send_message direct mode", () => {
     await agent.stop();
   });
 
-  // EVERYTHING failed and there was no text to carry: the conversation
-  // received nothing at all. Reporting `ok: true` had internal-server.ts
-  // render "OK (direct)" over a send that never happened, wrote the composed
-  // text into the target's transcript as if it had been said, and queued a
-  // pending note telling that session a message had arrived.
+  // Everything failed and there was no text to carry: the conversation
+  // received nothing at all. Reporting `ok: true` would render "OK (direct)"
+  // over a send that never happened, write the composed text into the
+  // target's transcript as if it had been said, and queue a pending note
+  // telling that session a message had arrived.
   it("reports a failure and records nothing when nothing was delivered", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -111,7 +112,7 @@ describe("send_message direct mode", () => {
   });
 
   // The other half of the same rule: text delivered, the picture not. This
-  // one IS a partial success — the text cannot be unsent — so it is recorded,
+  // one is a partial success (the text cannot be unsent), so it is recorded,
   // with the piece that did not ship marked.
   it("keeps going past a failed sticker: names it, and marks only that piece", async () => {
     const agent = new Agent();
@@ -213,10 +214,10 @@ describe("send_message direct mode", () => {
   });
 
   /**
-   * Option A suppresses a CONTINUITY turn's own text — but a delegated turn's
-   * output IS the message the caller asked for. Suppressing it would silently
-   * break every cross-session `send_message` in delegate mode, so pin the
-   * difference explicitly rather than leaving it implied.
+   * A continuity turn's own text is suppressed, but a delegated turn's
+   * output is the message the caller asked for. Suppressing it would
+   * silently break every cross-session `send_message` in delegate mode,
+   * so the difference is pinned explicitly.
    */
   it("keeps delivering a delegated turn's own text (option A does not touch it)", async () => {
     resetConfig({
@@ -300,8 +301,6 @@ describe("send_message direct mode", () => {
 
 });
 
-
-// ===== sendNotification =====
 
 describe("sendNotification", () => {
   it("sends to dm: session reply target", async () => {

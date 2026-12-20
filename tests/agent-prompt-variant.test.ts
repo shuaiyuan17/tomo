@@ -21,8 +21,6 @@ import { log } from "../src/logger.js";
 
 installAgentTestHooks();
 
-// ===== Which system prompt a turn runs on =====
-//
 // The owner's dm: session has two prompt variants: the full one, and the
 // SHARED one without private index lines and private people. A live session
 // keeps the variant it was built with, so every turn is checked when it is

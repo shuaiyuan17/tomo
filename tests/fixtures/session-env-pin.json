@@ -3,13 +3,13 @@
     "env": {"removed":[],"changed":[],"added":[["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"],["MCP_TOOL_TIMEOUT","600000"]],"inheritedKeepTheirOrder":true,"addedComeLast":true}
   },
   "pass-through, inherited env": {
-    "env": {"removed":["TOMO_LOG_FILE"],"changed":[["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"]],"added":[["MCP_TOOL_TIMEOUT","600000"]],"inheritedKeepTheirOrder":true,"addedComeLast":true}
+    "env": {"removed":["TOMO_LOG_FILE"],"changed":[["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"]],"added":[],"inheritedKeepTheirOrder":true,"addedComeLast":true}
   },
   "no session key, auto-compact off (the force summarizer)": {
     "env": {"removed":[],"changed":[],"added":[["MCP_TOOL_TIMEOUT","600000"],["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"],["DISABLE_AUTO_COMPACT","1"],["ENABLE_PROMPT_CACHING_1H","1"]],"inheritedKeepTheirOrder":true,"addedComeLast":true}
   },
   "no session key, auto-compact off, inherited env": {
-    "env": {"removed":["ANTHROPIC_BASE_URL","ANTHROPIC_API_KEY","TOMO_LOG_FILE"],"changed":[["DISABLE_AUTO_COMPACT","1"],["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"]],"added":[["MCP_TOOL_TIMEOUT","600000"]],"inheritedKeepTheirOrder":true,"addedComeLast":true}
+    "env": {"removed":["ANTHROPIC_BASE_URL","ANTHROPIC_API_KEY","TOMO_LOG_FILE"],"changed":[["DISABLE_AUTO_COMPACT","1"],["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"]],"added":[],"inheritedKeepTheirOrder":true,"addedComeLast":true}
   },
   "no session key, api-key auth": {
     "env": {"removed":[],"changed":[],"added":[["MCP_TOOL_TIMEOUT","600000"],["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"],["ANTHROPIC_API_KEY","sk-anthropic-test"],["ENABLE_PROMPT_CACHING_1H","1"]],"inheritedKeepTheirOrder":true,"addedComeLast":true}
@@ -27,12 +27,12 @@
     "env": {"removed":[],"changed":[],"added":[["MCP_TOOL_TIMEOUT","600000"],["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"],["CLAUDE_CODE_SILENT_TURN_REMINDER","0"],["CLAUDE_CODE_AUTO_COMPACT_WINDOW","250000"],["TOMO_SESSION_KEY","task:s2"],["TOMO_DAEMON_PID","<pid>"],["ENABLE_PROMPT_CACHING_1H","1"]],"inheritedKeepTheirOrder":true,"addedComeLast":true}
   },
   "task key, window set, auto-compact off, inherited env": {
-    "env": {"removed":["ANTHROPIC_BASE_URL","ANTHROPIC_API_KEY","CLAUDE_CODE_AUTO_COMPACT_WINDOW","TOMO_LOG_FILE"],"changed":[["DISABLE_AUTO_COMPACT","1"],["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"],["CLAUDE_CODE_SILENT_TURN_REMINDER","0"],["TOMO_SESSION_KEY","task:s2"],["TOMO_DAEMON_PID","<pid>"]],"added":[["MCP_TOOL_TIMEOUT","600000"]],"inheritedKeepTheirOrder":true,"addedComeLast":true}
+    "env": {"removed":["ANTHROPIC_BASE_URL","ANTHROPIC_API_KEY","CLAUDE_CODE_AUTO_COMPACT_WINDOW","TOMO_LOG_FILE"],"changed":[["DISABLE_AUTO_COMPACT","1"],["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"],["CLAUDE_CODE_SILENT_TURN_REMINDER","0"],["TOMO_SESSION_KEY","task:s2"],["TOMO_DAEMON_PID","<pid>"]],"added":[],"inheritedKeepTheirOrder":true,"addedComeLast":true}
   },
   "unattended without a key": {
     "env": {"removed":[],"changed":[],"added":[["MCP_TOOL_TIMEOUT","600000"],["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"],["CLAUDE_CODE_SILENT_TURN_REMINDER","0"],["ENABLE_PROMPT_CACHING_1H","1"]],"inheritedKeepTheirOrder":true,"addedComeLast":true}
   },
   "unattended with a dm key, inherited env": {
-    "env": {"removed":["ANTHROPIC_BASE_URL","ANTHROPIC_API_KEY","CLAUDE_CODE_AUTO_COMPACT_WINDOW","TOMO_LOG_FILE"],"changed":[["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"],["CLAUDE_CODE_SILENT_TURN_REMINDER","0"],["TOMO_SESSION_KEY","dm:shuai"],["TOMO_DAEMON_PID","<pid>"]],"added":[["MCP_TOOL_TIMEOUT","600000"]],"inheritedKeepTheirOrder":true,"addedComeLast":true}
+    "env": {"removed":["ANTHROPIC_BASE_URL","ANTHROPIC_API_KEY","CLAUDE_CODE_AUTO_COMPACT_WINDOW","TOMO_LOG_FILE"],"changed":[["CLAUDE_CODE_DISABLE_FILE_MENTIONS","1"],["CLAUDE_CODE_SILENT_TURN_REMINDER","0"],["TOMO_SESSION_KEY","dm:shuai"],["TOMO_DAEMON_PID","<pid>"]],"added":[],"inheritedKeepTheirOrder":true,"addedComeLast":true}
   }
 }

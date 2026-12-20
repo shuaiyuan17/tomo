@@ -4,7 +4,7 @@ import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
+import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import { INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
@@ -256,7 +256,7 @@ function formatInterruptedMessage(rec: InboxRecord, i: number, total: number): s
   const sender = rec.message.senderName ? `${rec.message.senderName}: ` : "";
   const attachments = [...(rec.message.images ?? []), ...(rec.message.documents ?? [])]
     .map((a) => `\n  [attachment ${a.mediaType}: ${a.savedPath ?? "not saved"}]`).join("");
-  return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${sender}${text}${attachments}`;
+  return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${neutralizeTomoEventTags(`${sender}${text}`)}${attachments}`;
 }
 
 /**

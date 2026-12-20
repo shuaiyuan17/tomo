@@ -15,7 +15,7 @@ import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { voiceReplyNote, type VoiceReplier } from "../voice/reply.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
 import type { InboxTurnHooks, UserTurnRequest } from "./agent-turn-types.js";
@@ -333,7 +333,8 @@ export class InboundTurns {
     try {
       await this.runUserTurn({
         key,
-        promptText: `${switchNote}${turn.body}${reminder}${voiceNote}`,
+        // The body is what people wrote, framed; only the notes around it are the harness's.
+        promptText: `${switchNote}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}`,
         ...(transcriptSeqs.length > 0 ? { transcriptSeqs } : {}),
         sourceChannelName: last.channel.name,
         stampSource: stampSource(last.channel.name, last.message.client),

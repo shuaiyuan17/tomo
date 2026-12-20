@@ -1,10 +1,21 @@
+import { appendToTomoEventBody } from "./tomo-event.js";
+
 export const DEFAULT_CONTINUITY_INTERVAL_MINUTES = 55;
 export const MIN_CONTINUITY_INTERVAL_MINUTES = 1;
 export const DEFAULT_CONTINUITY_INTERVAL_MS = DEFAULT_CONTINUITY_INTERVAL_MINUTES * 60 * 1000;
 
-/** On every `suppressDelivery` prompt, in the event itself: a model that thinks its reply is read will not call the tool. */
+/**
+ * Last line of every event turn whose own text reaches no one (continuity turns, silent cron turns), in the event
+ * itself: a model that thinks its reply is read will not call the tool. Only `withUndeliveredReplyNote` adds it,
+ * called only where BackgroundTurns starts such a turn; producers never write it.
+ */
 export const CONTINUITY_DELIVERY_NOTE =
   "Your reply text is not delivered to the user; to send a message, use send_message.";
+
+/** `prompt` with the note as the last line of its leading event's body. Idempotent (a stored prompt may carry it). */
+export function withUndeliveredReplyNote(prompt: string): string {
+  return appendToTomoEventBody(prompt, CONTINUITY_DELIVERY_NOTE);
+}
 
 /**
  * On a message steered into a silent turn, whose reply text is dropped. The

@@ -1,6 +1,6 @@
 import type { Channel } from "../channels/types.js";
 import { config } from "../config.js";
-import { CONTINUITY_DELIVERY_NOTE } from "../continuity-defaults.js";
+import { withUndeliveredReplyNote } from "../continuity-defaults.js";
 import { shortErrorMessage } from "../error-text.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
@@ -10,8 +10,9 @@ import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
-import { appendToTomoEventBody, formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent } from "../tomo-event.js";
 import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
+import { watchBus } from "../watch/bus.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { formatVisibleError } from "./api-errors.js";
 import { createOrderedBlockTranscript } from "./block-transcript.js";
@@ -455,9 +456,7 @@ export class BackgroundTurns {
 
     log.info({ channel: deliveryChannel.name, sender: "cron" }, message);
 
-    const prompt = options.suppressDelivery === true
-      ? appendToTomoEventBody(message, CONTINUITY_DELIVERY_NOTE)
-      : message;
+    const prompt = options.suppressDelivery === true ? withUndeliveredReplyNote(message) : message;
     const suppressErrorDelivery = isGroupSessionKey(key) || options.suppressDelivery === true;
 
     const turnId = options.audiences ? this.deps.scope.turnAudiences.begin(key, options.audiences) : undefined;
@@ -550,33 +549,61 @@ export class BackgroundTurns {
     taskId?: string,
     groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
   ): Promise<boolean> {
-    return await this.deps.turnRunner.runTurn({
-      key,
-      source: "continuity",
-      usage: { source: usageSource, ...(taskId ? { taskId } : {}) },
-      prompt,
-      ...(groupHooks ?? {}),
-      delivery: {
-        kind: "deferred-send",
-        suppressDelivery: true,
-        suppressedLog: "Continuity output suppressed from chat delivery (heartbeats speak via send_message)",
-        resolveTarget: () => {
-          const replyTarget = this.deps.router.sessionReplyTarget(key);
-          if (!replyTarget) return undefined;
-          const channel = this.deps.getChannel(replyTarget.channelName);
-          return channel ? { channel, chatId: replyTarget.chatId } : undefined;
+    const sends = watchSendMessage(key);
+    let unsent: string | undefined;
+    try {
+      return await this.deps.turnRunner.runTurn({
+        key,
+        source: "continuity",
+        // The trigger is what the producer wrote, not the harness note after it.
+        usage: { source: usageSource, ...(taskId ? { taskId } : {}), ...(triggerSnippet(prompt) ? { trigger: triggerSnippet(prompt) } : {}) },
+        prompt: withUndeliveredReplyNote(prompt),
+        ...(groupHooks ?? {}),
+        delivery: {
+          kind: "deferred-send",
+          suppressDelivery: true,
+          suppressedLog: "Continuity output suppressed from chat delivery (heartbeats speak via send_message)",
+          onSuppressedResponse: (text) => { unsent = text; },
+          resolveTarget: () => {
+            const replyTarget = this.deps.router.sessionReplyTarget(key);
+            if (!replyTarget) return undefined;
+            const channel = this.deps.getChannel(replyTarget.channelName);
+            return channel ? { channel, chatId: replyTarget.chatId } : undefined;
+          },
         },
-      },
-      silentMatcher: isSilentReply,
-      transcript: "on-delivery",
-      errors: {
-        visibleError: "continuity",
-        response: "note-only",
-        responseSuppressedLog: "Continuity returned an agent error response",
-        thrown: "ignore",
-        thrownLogMessage: "Continuity heartbeat failed",
-        ownerNotice: this.deps.ownerNoticeTarget(key, turnKind, noticeGroupKey),
-      },
-    });
+        silentMatcher: isSilentReply,
+        transcript: "on-delivery",
+        errors: {
+          visibleError: "continuity",
+          response: "note-only",
+          responseSuppressedLog: "Continuity returned an agent error response",
+          thrown: "ignore",
+          thrownLogMessage: "Continuity heartbeat failed",
+          ownerNotice: this.deps.ownerNoticeTarget(key, turnKind, noticeGroupKey),
+        },
+      });
+    } finally {
+      const sent = sends.stop();
+      if (!sent && unsent !== undefined && unsent.trim().length >= UNDELIVERED_TEXT_WARN_CHARS) {
+        log.warn({ sessionKey: key, usageSource, chars: unsent.trim().length },
+          "Silent turn ended with reply text and no send_message call: that text reached no one");
+      }
+    }
   }
+}
+
+/**
+ * Reply text at least this long, in a turn whose text is delivered nowhere and
+ * that called no send_message, is logged as a warning: most likely a message
+ * meant for someone, written as plain text. Only logged, never forwarded.
+ */
+export const UNDELIVERED_TEXT_WARN_CHARS = 200;
+
+/** Watches `key`'s session for a send_message call until `stop()`, which says whether one was made. */
+function watchSendMessage(key: string): { stop: () => boolean } {
+  let sent = false;
+  const unsubscribe = watchBus.subscribe((event) => {
+    if (event.type === "tool.start" && event.sessionKey === key && event.tool.endsWith("send_message")) sent = true;
+  });
+  return { stop: () => { unsubscribe(); return sent; } };
 }

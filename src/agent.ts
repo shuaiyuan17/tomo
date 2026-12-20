@@ -18,7 +18,6 @@ import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } fro
 import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate, neutralizeTomoEventTags } from "./tomo-event.js";
 import { consumeRestartReasonFile } from "./restart-reason.js";
 import type { WatchSessionInfo } from "./watch/protocol.js";
-import { CONTINUITY_DELIVERY_NOTE } from "./continuity-defaults.js";
 import type { CronTurnOptions } from "./agent/agent-turn-types.js";
 import { AgentParts } from "./agent/agent-parts.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
@@ -418,7 +417,7 @@ export class Agent extends AgentParts {
     if (restart) {
       const { reason, sessionKey } = restart;
       log.info({ reason, sessionKey }, "Restart reason found, notifying agent");
-      const prompt = formatTomoEvent("restart", `Restarted. Reason: ${neutralizeTomoEventTags(reason)} ${CONTINUITY_DELIVERY_NOTE}`);
+      const prompt = formatTomoEvent("restart", `Restarted. Reason: ${neutralizeTomoEventTags(reason)}`);
       const delivery = sessionKey
         ? this.backgroundTurns.handleRestartForSession(prompt, sessionKey)
         : this.backgroundTurns.handleContinuity(prompt);

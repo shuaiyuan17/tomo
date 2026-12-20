@@ -6,7 +6,7 @@ import type { Agent } from "./agent.js";
 import { runContinuityScript, type ContinuityScriptConfig } from "./continuity-script.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "./tomo-event.js";
 import { watchBus } from "./watch/bus.js";
-import { CONTINUITY_DELIVERY_NOTE, DEFAULT_CONTINUITY_INTERVAL_MS } from "./continuity-defaults.js";
+import { DEFAULT_CONTINUITY_INTERVAL_MS } from "./continuity-defaults.js";
 
 const DEFAULT_TRIGGER_DIR = defaultRuntimePaths.tomoHome;
 
@@ -138,7 +138,7 @@ export class ContinuityRunner {
     const prompt = formatTomoEvent(
       "heartbeat",
       // The weather service's answer and the script's output come from outside.
-      neutralizeTomoEventTags(`It is ${timestamp}.${weatherLine} Read CONTINUITY.md. This is free time — reflect, research, or prepare something useful. ${CONTINUITY_DELIVERY_NOTE}${scriptLine}`),
+      neutralizeTomoEventTags(`It is ${timestamp}.${weatherLine} Read CONTINUITY.md. This is free time — reflect, research, or prepare something useful.${scriptLine}`),
       { ts: now },
     );
 

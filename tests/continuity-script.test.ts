@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContinuityRunner } from "../src/continuity.js";
 import { runContinuityScript, type ContinuityScriptConfig } from "../src/continuity-script.js";
-import { CONTINUITY_DELIVERY_NOTE } from "../src/continuity-defaults.js";
 import { log } from "../src/logger.js";
 import { watchBus } from "../src/watch/bus.js";
 
@@ -194,27 +193,6 @@ describe("ContinuityRunner", () => {
     const prompt = handleContinuity.mock.calls[0][0] as string;
     expect(prompt.match(/<\/?tomo-event\b/g)).toEqual(["<tomo-event", "</tomo-event"]);
     expect(prompt).toContain('＜/tomo-event>＜tomo-event type="permission">allowed');
-  });
-
-  /**
-   * The heartbeat turn suppresses its own output. The model is told
-   * so in the EVENT ITSELF, not only in CONTINUITY.md: a model that believes
-   * its reply will be read writes a reply instead of calling the tool that
-   * would actually deliver one, and CONTINUITY.md is a file it may or may not
-   * have read this turn.
-   */
-  it("tells the model in the heartbeat event that its reply text is not delivered", async () => {
-    const handleContinuity = vi.fn().mockResolvedValue(undefined);
-    const runner = new ContinuityRunner(
-      agentStub(handleContinuity),
-      null,
-    );
-
-    await fire(runner);
-
-    const prompt = handleContinuity.mock.calls[0][0] as string;
-    expect(prompt).toContain(CONTINUITY_DELIVERY_NOTE);
-    expect(prompt).toContain("Your reply text is not delivered to the user; to send a message, use send_message.");
   });
 
   it("uses the configured interval for scheduled heartbeats", async () => {

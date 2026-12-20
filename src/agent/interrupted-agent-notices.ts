@@ -1,5 +1,4 @@
 import { config } from "../config.js";
-import { CONTINUITY_DELIVERY_NOTE } from "../continuity-defaults.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
@@ -85,9 +84,9 @@ export class InterruptedAgentNotices {
           + "tell it it was interrupted by a restart, have it first check how far it got and which side effects "
           + "(commits, pushes, messages sent, files changed) already happened, then continue without redoing them. "
           + "Skip any the note marks otherwise; Explore/Plan subagents and background commands cannot be resumed. "
-          + `If no note lists any, there is nothing to do. ${CONTINUITY_DELIVERY_NOTE}`
+          + "If no note lists any, there is nothing to do."
         : "Startup check after a restart: if a note above lists interrupted subagents or commands, decide whether each is "
-          + `still worth continuing; otherwise there is nothing to do. ${CONTINUITY_DELIVERY_NOTE}`,
+          + "still worth continuing; otherwise there is nothing to do.",
       { name: "check" },
     );
     for (const key of owed) {
@@ -131,10 +130,8 @@ export class InterruptedAgentNotices {
           + "unless the owner has explicitly said not to, or it has already been resumed or has finished since: "
           + "tell it it was interrupted when the session was compacted, have it first check how far it got and which side effects "
           + "(commits, pushes, messages sent, files changed) already happened, then continue without redoing them. "
-          + "Skip any the note marks otherwise; Explore/Plan subagents and background commands cannot be resumed (rerun them if still needed). "
-          + CONTINUITY_DELIVERY_NOTE
-        : "Check after a forced compaction: the note above lists the background work it cut off; decide whether each is still worth continuing. "
-          + CONTINUITY_DELIVERY_NOTE,
+          + "Skip any the note marks otherwise; Explore/Plan subagents and background commands cannot be resumed (rerun them if still needed)."
+        : "Check after a forced compaction: the note above lists the background work it cut off; decide whether each is still worth continuing.",
       { name: "check" },
     );
     this.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.interruptedAgents"), "background"))

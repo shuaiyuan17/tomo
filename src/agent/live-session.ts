@@ -22,6 +22,7 @@ import {
   STEER_MERGED,
   EMPTY_REPLY,
   SteerDeclinedError,
+  TurnInterruptedError,
   describeResultFailure,
   type QueryResult,
   type SdkResultLike,
@@ -37,7 +38,16 @@ import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js
 import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker } from "./read-receipts.js";
 import { createClaimLock } from "../runtime/session.js";
+import { withTimeout } from "./with-timeout.js";
 import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall } from "../runtime/session.js";
+
+/**
+ * How long the owner's Stop waits for the CLI to take its interrupt. A CLI
+ * that does not answer by then is wedged, and the turn is ended the hard way
+ * (`interrupt(err)`), so a Stop, and whatever awaits one (`/s stop` on the
+ * ingress path, the web's stop request), always returns.
+ */
+const STOP_ANSWER_TIMEOUT_MS = 5_000;
 
 // Re-exported for callers that import them from `./live-session.js`.
 export {
@@ -156,6 +166,18 @@ function childExited(child: CliChild): Promise<void> {
     child.once("exit", resolve);
     child.once("error", resolve);
   });
+}
+
+/**
+ * A `tool_progress` frame for a call that has run for the whole inactivity
+ * window already. The CLI sends these on a timer while a tool runs (marked
+ * `heartbeat` or not), whatever the tool is doing, so counted as activity
+ * they would keep a turn whose tool hangs, and its session's queue, open
+ * forever. Progress counts only while the call is younger than the window:
+ * a silent call gets at most about two windows before the turn times out.
+ */
+function isOverdueToolProgress(event: SDKMessage, windowMs: number): boolean {
+  return event.type === "tool_progress" && event.elapsed_time_seconds * 1000 >= windowMs;
 }
 
 /** The Claude runtime's session (see runtime/session.ts for what the manager is owed, claude-runtime.ts for how one is opened). */
@@ -937,7 +959,7 @@ export class LiveSession implements RuntimeSession {
     // unowned turn and shipped to the default target: text from a turn the
     // owner just stopped with /rewind, arriving after the rewind reply.
     if (!this.alive) return;
-    this.refreshActivityTimeout();
+    if (!isOverdueToolProgress(event, this.timeoutMs)) this.refreshActivityTimeout();
 
     // Everything the SDK says about the turn (retry, rate limit, refusal, tool
     // progress, typed error, model, suggestion) goes to the watch bus for the
@@ -1378,16 +1400,23 @@ export class LiveSession implements RuntimeSession {
    * next checkpoint and still yields a `result`, so the session, its SDK
    * child and its background tasks all stay. Unlike `interrupt(err)` below,
    * which fails the turn and closes the session. False when nothing is running.
+   * A CLI that does not take the interrupt within STOP_ANSWER_TIMEOUT_MS gets
+   * that hard stop instead.
    */
   async stop(): Promise<boolean> {
     const request = this.currentRequest;
     if (!this.alive || !request) return false;
     this.stopRequestedFor = request;
-    try {
-      await this.q.interrupt();
-    } catch (err) {
+    const outcome: { failed: boolean; err?: unknown } = { failed: false };
+    const answered = await withTimeout(this.q.interrupt().catch((err: unknown) => { outcome.failed = true; outcome.err = err; }), STOP_ANSWER_TIMEOUT_MS);
+    if (!answered) {
+      log.warn({ session: this.sessionKey, waitedMs: STOP_ANSWER_TIMEOUT_MS }, "The CLI did not take the stop in time; ending the turn and closing the session");
+      if (this.currentRequest === request) this.interrupt(new TurnInterruptedError("Turn stopped by the owner."));
+      return true;
+    }
+    if (outcome.failed) {
       if (this.stopRequestedFor === request) this.stopRequestedFor = null;
-      log.warn({ err, session: this.sessionKey }, "Could not stop the running turn");
+      log.warn({ err: outcome.err, session: this.sessionKey }, "Could not stop the running turn");
       return false;
     }
     log.info({ session: this.sessionKey }, "Running turn stopped at the owner's request");

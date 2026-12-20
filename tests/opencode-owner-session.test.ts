@@ -719,7 +719,7 @@ describe("the shell environment of a session on OpenCode", () => {
       expect(shell.TOMO_TEST_PASSTHROUGH).toBe("yes");
       // What is left out is only what configures the Claude CLI itself.
       const missing = Object.keys(claude).filter((name) => !(name in shell));
-      expect(missing.every((name) => name.startsWith("CLAUDE_CODE_") || name === "ENABLE_PROMPT_CACHING_1H"), missing.join(", ")).toBe(true);
+      expect(missing.every((name) => name.startsWith("CLAUDE_CODE_") || name === "ENABLE_PROMPT_CACHING_1H" || name === "MCP_TOOL_TIMEOUT"), missing.join(", ")).toBe(true);
     } finally {
       vi.unstubAllEnvs();
     }

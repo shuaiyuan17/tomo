@@ -74,7 +74,7 @@ export interface InboundTurnsDeps {
     channel: Pick<Channel, "name">,
     message: IncomingMessage,
     content: string,
-    opts: { webRequestId: boolean },
+    opts: { webRequestId: boolean; inboxId?: string },
   ) => number | undefined;
   deferInbound: (key: string, items: readonly InboundItem[], refused: boolean) => void;
   voiceReplier: () => VoiceReplier | undefined;
@@ -161,7 +161,7 @@ export class InboundTurns {
     this.deps.recordLatestInboundMessage(key, channel, message, textForAgent);
 
     if (!userRecorded) {
-      const seq = this.deps.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true });
+      const seq = this.deps.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true, ...(item?.inboxId ? { inboxId: item.inboxId } : {}) });
       if (item) item.recordedSeq = seq;
     }
 
@@ -232,7 +232,7 @@ export class InboundTurns {
           log.error({ sessionKey: key, messageId: message.id }, "Web message reached the batch path; its transcript record has no requestId (canCoalesce should exclude web)");
         } catch { /* ignore */ }
       }
-      if (!userRecorded) item.recordedSeq = this.deps.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false });
+      if (!userRecorded) item.recordedSeq = this.deps.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false, ...(item.inboxId ? { inboxId: item.inboxId } : {}) });
     }
 
     if (!destination) return;

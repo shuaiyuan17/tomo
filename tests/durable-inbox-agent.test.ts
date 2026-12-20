@@ -22,6 +22,7 @@ import {
   waitFor,
 } from "./helpers/agent-harness.js";
 import { DurableInbox, INBOX_STALE_NOT_PROCESSED, type InboxWrite } from "../src/agent/durable-inbox.js";
+import { INBOX_GIVEN_UP_NOT_PROCESSED } from "../src/agent/inbound-replay.js";
 import { InboxPersistError } from "../src/agent.js";
 import { transcriptFileStem } from "../src/sessions/store.js";
 import { sharedTomoDb } from "../src/db/index.js";
@@ -323,6 +324,91 @@ describe("durable inbox: when a turn counts as started", () => {
     const second = await boot();
     mockSdk.responseFn = async () => "seen now";
     await waitFor(() => expect(second.channel.delivered.map((d) => d.text)).toEqual(["seen now"]));
+    await second.agent.stop();
+  });
+});
+
+describe("durable inbox: a message whose turn keeps taking Tomo down", () => {
+  it("is replayed twice, then recorded as not processed and the owner told", async () => {
+    const first = await boot(60_000);
+    await first.channel.simulateMessage(makeMsg({ id: "poison", chatId: "578", text: "this one breaks things" }));
+    crash(first.agent);
+    // Each start dispatches it again, counted before the dispatch, and it dies again before a turn takes it.
+    for (const replays of [1, 2]) {
+      const again = await boot(60_000);
+      expect(openInbox().pending().map((r) => [r.message.id, r.status, r.replays])).toEqual([["poison", "received", replays]]);
+      crash(again.agent);
+    }
+
+    const notify = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(true);
+    try {
+      const last = await boot();
+      await expectNoChangeFor(() => expect(mockSdk.promptsBySession.some((p) => p.text.includes("this one breaks things"))).toBe(false), 30);
+      expect(openInbox().pending()).toEqual([]);
+      const lines = transcript("imessage:578");
+      expect(lines.split("this one breaks things").length - 1).toBe(1);
+      expect(lines).toContain(INBOX_GIVEN_UP_NOT_PROCESSED);
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify.mock.calls[0][0]).toContain("given up on it");
+      await last.agent.stop();
+    } finally {
+      notify.mockRestore();
+    }
+  });
+});
+
+describe("durable inbox: the transcript entry of a message", () => {
+  it("is written once, also when the message is replayed after a crash", async () => {
+    const first = await boot();
+    const internals = first.agent as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
+    let building = 0;
+    internals.mcpOAuthManager.buildServersWithAuth = () => { building++; return new Promise(() => {}); };
+    await first.channel.simulateMessage(makeMsg({ id: "once", chatId: "576", text: "write me down once" }));
+    await waitFor(() => expect(building).toBe(1));
+    expect(openInbox().pending()[0]).toMatchObject({ status: "received", userRecorded: true });
+    crash(first.agent);
+
+    const second = await boot();
+    mockSdk.responseFn = async () => "noted";
+    await waitFor(() => expect(second.channel.delivered.map((d) => d.text)).toEqual(["noted"]));
+    expect(transcript("imessage:576").split("write me down once").length - 1).toBe(1);
+    await second.agent.stop();
+  });
+
+  it("is not written again when the replay finds the message too old to answer", async () => {
+    const first = await boot();
+    const internals = first.agent as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
+    internals.mcpOAuthManager.buildServersWithAuth = () => new Promise(() => {});
+    await first.channel.simulateMessage(makeMsg({ id: "old-rec", chatId: "579", text: "already on record" }));
+    await waitFor(() => expect(openInbox().pending()[0]?.userRecorded).toBe(true));
+    crash(first.agent);
+
+    resetConfig({ inbox: true, inboxReplayMaxAgeMinutes: 0, tomoHome: mockConfig.tomoHome });
+    const agent = new Agent();
+    agent.addChannel(new MockChannel("imessage"));
+    await agent.start();
+    const text = transcript("imessage:579");
+    expect(text.split("already on record").length - 1).toBe(1);
+    expect(text).toContain(INBOX_STALE_NOT_PROCESSED);
+    await agent.stop();
+  });
+
+  it("that cannot be written leaves the message for replay instead of closing its record", async () => {
+    const first = await boot();
+    const store = (first.agent as unknown as { sessions: { append: (key: string, rec: { role: string }) => unknown } }).sessions;
+    const append = store.append.bind(store);
+    store.append = (key, rec) => {
+      if (rec.role === "user") throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+      return append(key, rec);
+    };
+    await first.channel.simulateMessage(makeMsg({ id: "nospace", chatId: "577", text: "the disk was full" }));
+    await expectNoChangeFor(() => expect(openInbox().pending().map((r) => [r.message.id, r.status])).toEqual([["nospace", "received"]]), 30);
+    crash(first.agent);
+
+    const second = await boot();
+    mockSdk.responseFn = async () => "got it now";
+    await waitFor(() => expect(second.channel.delivered.map((d) => d.text)).toEqual(["got it now"]));
+    expect(transcript("imessage:577").split("the disk was full").length - 1).toBe(1);
     await second.agent.stop();
   });
 });

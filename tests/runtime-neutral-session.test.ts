@@ -120,6 +120,7 @@ describe("sessionShellEnv", () => {
   const CLAUDE_ONLY = [
     "CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_SILENT_TURN_REMINDER", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
     "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "DISABLE_AUTO_COMPACT", "ENABLE_PROMPT_CACHING_1H",
+    "MCP_TOOL_TIMEOUT",
   ];
 
   it.each(["dm:shuai", "telegram:-100123", "task:s1"])("is the Claude child's env without the Claude-only variables (%s)", (sessionKey) => {

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { CronStore } from "../src/cron/store.js";
+import { closeCronStoreConnections, CronStore } from "../src/cron/store.js";
 import { WebCron } from "../src/web/inspection.js";
 import { webSessionId } from "../src/web/owner.js";
 import { breakStore, repairStore } from "./helpers/cron.js";
@@ -140,5 +140,157 @@ describe("cron mutations over HTTP", () => {
     expect((await send("DELETE", `/cron/${jobId}`, { revision: reviewed, confirm: true })).value).toEqual({ error: "cron_changed" });
     expect((await send("DELETE", `/cron/${jobId}`, { revision: (await job()).revision, confirm: true })).status).toBe(200);
     expect((await service.get("/api/v1/cron")).json<{ jobs: unknown[] }>().jobs).toEqual([]);
+  });
+});
+
+describe("WebCron.edit and create", () => {
+  const ownerKey = () => "dm:owner";
+  const reviewed = async (id: string) => (await new WebCron(path, ownerKey).list()).jobs.find((job) => job.id === id)!.revision;
+
+  it("renames, rewords and reschedules a job through the store, and moves its next run to the new schedule", async () => {
+    const job = store.add({ name: "Example task", schedule: { kind: "every", everyMs: 3_600_000 }, message: "Review the test note", sessionKey: "telegram:-2" });
+    const before = Date.now();
+    const { job: edited } = await new WebCron(path, ownerKey).edit(job.id, await reviewed(job.id), { name: "Renamed", message: "New words", schedule: { kind: "every", everyMs: 600_000 } });
+    expect(edited).toMatchObject({ name: "Renamed", message: "New words", schedule: { kind: "every", everyMs: 600_000 }, sessionKey: "telegram:-2", enabled: true, deleteAfterRun: false });
+    const stored = new CronStore(path).get(job.id)!;
+    expect(stored.nextRunAt).toBeGreaterThanOrEqual(before + 600_000);
+    expect(stored.nextRunAt).toBeLessThan(before + 3_600_000);
+  });
+
+  it("gives a schedule of another kind that kind's lifecycle, and keeps a paused job paused", async () => {
+    const job = store.add({ name: "Weekly", schedule: { kind: "cron", expr: "0 9 * * 1" }, message: "m", sessionKey: "dm:owner" });
+    const at = new Date(Date.now() + 86_400_000).toISOString().slice(0, 16);
+    await new WebCron(path, ownerKey).edit(job.id, await reviewed(job.id), { schedule: { kind: "at", at } });
+    expect(new CronStore(path).get(job.id)).toMatchObject({ schedule: { kind: "at", at }, deleteAfterRun: true, enabled: true });
+    store.setEnabled(job.id, false);
+    await new WebCron(path, ownerKey).edit(job.id, await reviewed(job.id), { schedule: { kind: "cron", expr: "30 8 * * *", tz: "Asia/Tokyo" } });
+    expect(new CronStore(path).get(job.id)).toMatchObject({ schedule: { kind: "cron", expr: "30 8 * * *", tz: "Asia/Tokyo" }, deleteAfterRun: false, enabled: false, nextRunAt: null });
+  });
+
+  it("refuses a stale revision, a missing job, a time that has passed and an expression the scheduler cannot read, writing nothing", async () => {
+    const job = store.add({ name: "Example task", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:owner" });
+    const cron = new WebCron(path, ownerKey);
+    const revision = await reviewed(job.id);
+    await expect(cron.edit(job.id, "0".repeat(64), { name: "x" })).rejects.toMatchObject({ status: 409, code: "cron_changed" });
+    await expect(cron.edit("missing", revision, { name: "x" })).rejects.toMatchObject({ status: 404, code: "job_not_found" });
+    await expect(cron.edit(job.id, revision, { schedule: { kind: "at", at: "2020-01-01T09:00" } })).rejects.toMatchObject({ status: 422, code: "unschedulable" });
+    await expect(cron.edit(job.id, revision, { schedule: { kind: "cron", expr: "0 9 * * 9" } })).rejects.toMatchObject({ status: 422, code: "invalid_schedule" });
+    await expect(cron.edit(job.id, revision, { schedule: { kind: "every", everyMs: 1_000 } })).rejects.toMatchObject({ status: 422, code: "invalid_schedule" });
+    expect(new CronStore(path).get(job.id)).toMatchObject({ name: "Example task", schedule: { kind: "every", everyMs: 3_600_000 } });
+  });
+
+  it("adds a job for the owner's own conversation, with its next run", async () => {
+    const before = Date.now();
+    const { job } = await new WebCron(path, ownerKey).create({ name: "Stretch", message: "Time to stretch", schedule: { kind: "every", everyMs: 1_800_000 } });
+    expect(job).toMatchObject({ name: "Stretch", sessionKey: "dm:owner", enabled: true, deleteAfterRun: false });
+    expect(job.nextRunAt).toBeGreaterThanOrEqual(before + 1_800_000);
+    expect(new CronStore(path).list()).toHaveLength(1);
+  });
+
+  it("adds nothing with no owner, a time that has passed, or a store it cannot write", async () => {
+    const input = { name: "Stretch", message: "m", schedule: { kind: "every" as const, everyMs: 1_800_000 } };
+    await expect(new WebCron(path, () => undefined).create(input)).rejects.toMatchObject({ status: 409, code: "owner_setup_required" });
+    await expect(new WebCron(path, ownerKey).create({ ...input, schedule: { kind: "at", at: "2020-01-01T09:00" } })).rejects.toMatchObject({ status: 422, code: "unschedulable" });
+    expect(new CronStore(path).list()).toEqual([]);
+    closeCronStoreConnections();
+    chmodSync(path, 0o444);
+    try {
+      await expect(new WebCron(path, ownerKey).create(input)).rejects.toMatchObject({ status: 503, code: "cron_unavailable" });
+    } finally { closeCronStoreConnections(); chmodSync(path, 0o644); }
+    expect(new CronStore(path).list()).toEqual([]);
+  });
+
+  it("reports an edit the store could not write, and leaves the job as it was", async () => {
+    const job = store.add({ name: "Example task", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:owner" });
+    const revision = await reviewed(job.id);
+    closeCronStoreConnections();
+    chmodSync(path, 0o444);
+    try {
+      await expect(new WebCron(path, ownerKey).edit(job.id, revision, { name: "Renamed" })).rejects.toMatchObject({ status: 503, code: "cron_unavailable" });
+    } finally { closeCronStoreConnections(); chmodSync(path, 0o644); }
+    expect(new CronStore(path).get(job.id)?.name).toBe("Example task");
+  });
+});
+
+describe("cron edits over HTTP", () => {
+  let service: WebService;
+  let channel: WebChannel;
+  let jobId: string;
+  const job = async (): Promise<WebCronJob> => (await service.get("/api/v1/cron")).json<{ jobs: WebCronJob[] }>().jobs[0];
+  const send = async (method: string, p: string, body: unknown) => {
+    const response = await service.send(method, "/api/v1" + p, body);
+    return { status: response.status, value: response.json<Record<string, unknown>>() };
+  };
+  beforeEach(async () => {
+    writeFileSync(join(root, "index.html"), "<!doctype html>");
+    jobId = store.add({ name: "Morning briefing", schedule: { kind: "every", everyMs: 3_600_000 }, message: "Summarise", sessionKey: "dm:owner" }).id;
+    const owner = { name: "owner", telegram: ["test-owner"], imessage: [] as string[] };
+    const sessionsDir = join(root, "sessions"); const sdkSessionsDir = join(root, "sdk");
+    new SessionStore(sessionsDir, 20, sdkSessionsDir).touchSession("dm:owner");
+    channel = new WebChannel(owner); channel.onMessage(async () => true);
+    service = await startWebService({ assetsDir: root, data: new WebData({ cronDbPath: path, sessionsDir, sdkSessionsDir, owner }),
+      subscribe: (fn) => channel.events.subscribe(fn), rpc: channelRpc(channel) });
+  });
+  afterEach(async () => { await service?.close(); await channel?.stop(); });
+
+  it("edits a job with a reviewed revision, and the list shows it at once", async () => {
+    const { revision } = await job();
+    const answer = await send("PATCH", `/cron/${jobId}`, { revision, confirm: true, name: "Evening briefing", schedule: { kind: "cron", expr: "0 18 * * *" } });
+    expect(answer.status).toBe(200);
+    expect(answer.value).toMatchObject({ ok: true, job: { name: "Evening briefing", schedule: { kind: "cron", expr: "0 18 * * *" } } });
+    const listed = await job();
+    expect(listed).toMatchObject({ name: "Evening briefing", scheduleLabel: "0 18 * * *" });
+    // The next 18:00 in the daemon's zone, not an hour from the old schedule.
+    expect(new Date(listed.nextRunAt!).getHours()).toBe(18);
+    expect(listed.nextRunAt! - Date.now()).toBeLessThanOrEqual(86_400_000);
+  });
+
+  it("adds a job for the owner's conversation", async () => {
+    const answer = await send("POST", "/cron", { confirm: true, name: "Stretch", message: "Time to stretch\nand drink water", schedule: { kind: "every", everyMs: 1_800_000 } });
+    expect(answer.status).toBe(200);
+    const jobs = (await service.get("/api/v1/cron")).json<{ jobs: WebCronJob[] }>().jobs;
+    expect(jobs.find((j) => j.name === "Stretch")).toMatchObject({ sessionKey: "dm:owner", message: "Time to stretch\nand drink water", enabled: true });
+  });
+
+  it.each([
+    ["no field to change", { confirm: true }],
+    ["no confirmation", { name: "x" }],
+    ["an empty name", { confirm: true, name: "  " }],
+    ["a name with a line break", { confirm: true, name: "a\nb" }],
+    ["a name over 80 characters", { confirm: true, name: "x".repeat(81) }],
+    ["a message of blanks", { confirm: true, message: " \n " }],
+    ["a message over 4000 characters", { confirm: true, message: "x".repeat(4001) }],
+    ["a message with a control character", { confirm: true, message: "a\u0007b" }],
+    ["an unknown schedule kind", { confirm: true, schedule: { kind: "weekly" } }],
+    ["a date-time that is not one", { confirm: true, schedule: { kind: "at", at: "tomorrow" } }],
+    ["an interval that is not whole", { confirm: true, schedule: { kind: "every", everyMs: 1.5 } }],
+    ["a cron expression of three fields", { confirm: true, schedule: { kind: "cron", expr: "0 9 *" } }],
+    ["an unknown time zone", { confirm: true, schedule: { kind: "cron", expr: "0 9 * * *", tz: "Mars/Olympus" } }],
+    ["the session it delivers to", { confirm: true, name: "x", sessionKey: "telegram:-1" }],
+    ["pausing and editing at once", { confirm: true, name: "x", enabled: false }],
+  ])("refuses %s, changing nothing", async (_name, fields) => {
+    const before = await job();
+    expect((await send("PATCH", `/cron/${jobId}`, { revision: before.revision, ...fields })).status).toBe(400);
+    expect(await job()).toEqual(before);
+  });
+
+  it.each([
+    ["no name", { confirm: true, message: "m", schedule: { kind: "every", everyMs: 60_000 } }],
+    ["no schedule", { confirm: true, name: "n", message: "m" }],
+    ["a session to deliver to", { confirm: true, name: "n", message: "m", schedule: { kind: "every", everyMs: 60_000 }, sessionKey: "telegram:-1" }],
+  ])("adds nothing for %s", async (_name, body) => {
+    expect((await send("POST", "/cron", body)).status).toBe(400);
+    expect((await service.get("/api/v1/cron")).json<{ jobs: unknown[] }>().jobs).toHaveLength(1);
+  });
+
+  it("answers a schedule with no future run, and a store it cannot write, by name", async () => {
+    const { revision } = await job();
+    expect(await send("PATCH", `/cron/${jobId}`, { revision, confirm: true, schedule: { kind: "at", at: "2020-01-01T09:00" } })).toEqual({ status: 422, value: { error: "unschedulable" } });
+    closeCronStoreConnections();
+    chmodSync(path, 0o444);
+    try {
+      expect(await send("PATCH", `/cron/${jobId}`, { revision, confirm: true, name: "x" })).toEqual({ status: 503, value: { error: "cron_unavailable" } });
+    } finally { closeCronStoreConnections(); chmodSync(path, 0o644); }
+    expect((await job()).name).toBe("Morning briefing");
   });
 });

@@ -272,7 +272,8 @@ export class WebData {
       this.memoryView = new MemoryView(this.memory, () => this.memoryContext(), undefined, dbPath ? new PublicMemoryMarks(dbPath) : undefined);
     }
     if (options.tomoHome) this.config = new WebConfigReader(options.tomoHome);
-    this.cron = new WebCron(options.cronDbPath);
+    // A job made in the Study is for the owner's own conversation (dm:<owner>), the key the daemon delivers it to.
+    this.cron = new WebCron(options.cronDbPath, () => options.owner ? ownerSessionKey(options.owner) : undefined);
   }
 
   private ledger?: LedgerReader;

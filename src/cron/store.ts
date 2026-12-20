@@ -7,7 +7,8 @@ import { deleteMeta, digestOf, isPlaceholder, keepAside, metaValue, setMeta, wri
 import { writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
-import { computeNextRun, everyIntervalReason, isSingleFire, missedSlots, staleWindowMs, type StaleSkip } from "./schedule.js";
+import { computeNextRun, everyIntervalReason, isSingleFire, missedSlots, staleWindowMs, unschedulableReason, type StaleSkip } from "./schedule.js";
+import { errorMessage } from "../error-text.js";
 
 /** Failed one-shot ("at") jobs retry this many times before being disabled. */
 export const ONE_SHOT_MAX_RETRIES = 2;
@@ -25,6 +26,14 @@ export class InvalidScheduleError extends Error {
     super(`invalid schedule: ${reason}`);
     this.name = "InvalidScheduleError";
   }
+}
+
+/** What `CronStore.update` may change: a job's intent, never its session or run state. */
+export interface CronJobEdit {
+  name?: string;
+  message?: string;
+  schedule?: CronSchedule;
+  deleteAfterRun?: boolean;
 }
 
 /**
@@ -233,6 +242,50 @@ export class CronStore {
         // Clear rather than leave a stale timestamp that list/detail views
         // would show as a "next run" that will never fire.
         job.nextRunAt = null;
+      }
+      return job;
+    });
+  }
+
+  /**
+   * Change what a job is: its name, its message, its schedule (and with it
+   * whether it is deleted after a successful run). Never the session it
+   * delivers to. Returns the job, `undefined` when it is gone, `"refused"`
+   * when `guard` (checked inside the write transaction, as for setEnabled)
+   * rejects it, and `"unschedulable"`, writing nothing, when the new schedule
+   * has no future run: unlike `add`, this is always someone asking for a
+   * schedule, so a time that has passed is refused rather than stored.
+   *
+   * A new schedule moves an enabled job's `nextRunAt` to its first run from
+   * now and drops a one-shot's retry count and hold: they belonged to the old
+   * time. A paused job stays paused, with no next run, until it is resumed. A
+   * run already in flight is not touched; its completion schedules from the
+   * new schedule.
+   */
+  update(id: string, edit: CronJobEdit): CronJob | undefined | "unschedulable";
+  update(id: string, edit: CronJobEdit, guard: (job: CronJob) => boolean): CronJob | undefined | "refused" | "unschedulable";
+  update(id: string, edit: CronJobEdit, guard?: (job: CronJob) => boolean): CronJob | undefined | "refused" | "unschedulable" {
+    if (edit.schedule) {
+      if (edit.schedule.kind === "every") {
+        const bad = everyIntervalReason(edit.schedule.everyMs);
+        if (bad !== null) throw new InvalidScheduleError(bad);
+      }
+      let reason: string | null;
+      try { reason = unschedulableReason(edit.schedule, Date.now()); } catch (err) { throw new InvalidScheduleError(errorMessage(err)); }
+      if (reason !== null) return "unschedulable";
+    }
+    return this.mutate((jobs) => {
+      const job = jobs.find((j) => j.id === id);
+      if (!job) return undefined;
+      if (guard && !guard(job)) return "refused";
+      if (edit.name !== undefined) job.name = edit.name;
+      if (edit.message !== undefined) job.message = edit.message;
+      if (edit.deleteAfterRun !== undefined) job.deleteAfterRun = edit.deleteAfterRun;
+      if (edit.schedule && JSON.stringify(edit.schedule) !== JSON.stringify(job.schedule)) {
+        job.schedule = edit.schedule;
+        delete job.retryCount;
+        if (job.heldAt != null) job.heldAt = null;
+        if (job.enabled) job.nextRunAt = computeNextRun(edit.schedule, Date.now());
       }
       return job;
     });

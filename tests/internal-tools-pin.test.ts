@@ -22,7 +22,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { installAgentTestHooks, mockConfig, ownerIdentity, resetConfig } from "./helpers/agent-harness.js";
-import { buildTomoInternalTools, ownerTaskToolCatalog } from "../src/mcp/internal-server.js";
+import { buildTomoInternalTools, ownerTaskToolCatalog, ownerToolCatalog } from "../src/mcp/internal-server.js";
 import type { RuntimeTool } from "../src/runtime/types.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 
@@ -122,6 +122,8 @@ describe("tomo-internal tools per caller", () => {
     const lists: Record<string, RuntimeTool[]> = {};
     for (const [label, key, setup] of CASES) lists[`${label} (${key})`] = buildTomoInternalTools(stubPorts(setup), key);
     lists["the owner's task catalog (ownerTaskToolCatalog)"] = ownerTaskToolCatalog(stubPorts({ everything: true }));
+    // The owner's tools first, then the task tools they do not already name: a shared name keeps the owner's definition.
+    lists["the owner's tools and the task tools, each name once (ownerToolCatalog)"] = ownerToolCatalog(stubPorts({ everything: true, broker: true }), "dm:alex");
     await expect(`${JSON.stringify(record(lists), null, 2)}\n`).toMatchFileSnapshot("./fixtures/internal-tools-pin.json");
   });
 });

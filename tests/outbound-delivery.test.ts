@@ -31,7 +31,7 @@ class FakeChannel implements Channel {
 
   onMessage(): void {}
   onCommand(): void {}
-  async send(message: OutgoingMessage): Promise<void> {
+  async send(message: OutgoingMessage): Promise<SendResult | void> {
     if (!message.text || message.photo || message.sticker) {
       this.sent.push(message);
       return;
@@ -54,7 +54,7 @@ class FakeChannel implements Channel {
  * It reports the refusal instead of swallowing it.
  */
 class NoStickerThreadChannel extends FakeChannel {
-  async send(message: OutgoingMessage): Promise<SendResult | void> {
+  override async send(message: OutgoingMessage): Promise<SendResult | void> {
     await super.send(message);
     return message.sticker && message.replyTo ? { threaded: false } : undefined;
   }

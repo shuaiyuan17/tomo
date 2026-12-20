@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { EventEmitter } from "node:events";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -10,13 +10,17 @@ import {
   REJECTION_LOG_BURST,
   REJECTION_LOG_WINDOW_MS,
   raiseFatal,
+  type ProcessErrorHandlerOptions,
 } from "../src/process-handlers.js";
+
+type Options = Required<ProcessErrorHandlerOptions>;
+type FakeLogger = { error: Mock<Options["logger"]["error"]>; fatal: Mock<Options["logger"]["fatal"]> };
 
 describe("installProcessErrorHandlers", () => {
   let target: EventEmitter;
-  let logger: { error: ReturnType<typeof vi.fn>; fatal: ReturnType<typeof vi.fn> };
-  let exit: ReturnType<typeof vi.fn>;
-  let stderr: ReturnType<typeof vi.fn>;
+  let logger: FakeLogger;
+  let exit: Mock<Options["exit"]>;
+  let stderr: Mock<Options["writeStderr"]>;
   let uninstall: () => void;
 
   beforeEach(() => {
@@ -137,7 +141,7 @@ describe("rejection log rate limiting", () => {
   // client plus a metric increment. Surviving the rejection must not mean
   // replacing it with a log-and-socket storm.
   let target: EventEmitter;
-  let logger: { error: ReturnType<typeof vi.fn>; fatal: ReturnType<typeof vi.fn> };
+  let logger: FakeLogger;
   let clock: number;
   let uninstall: () => void;
 
@@ -265,8 +269,8 @@ describe("rejection log rate limiting", () => {
 
 describe("crash-path inbound salvage", () => {
   let target: EventEmitter;
-  let exit: ReturnType<typeof vi.fn>;
-  let stderr: ReturnType<typeof vi.fn>;
+  let exit: Mock<Options["exit"]>;
+  let stderr: Mock<Options["writeStderr"]>;
   let uninstall: (() => void) | null = null;
 
   beforeEach(() => {
@@ -376,9 +380,7 @@ const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
 function runChild(mode: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     execFile(TSX, [FIXTURE, mode], (err, stdout, stderr) => {
-      const code = err && typeof (err as { code?: unknown }).code === "number"
-        ? (err as unknown as { code: number }).code
-        : (err ? 1 : 0);
+      const code = typeof err?.code === "number" ? err.code : (err ? 1 : 0);
       if (err && !stdout && !stderr) return reject(err);
       resolve({ code, stdout, stderr });
     });

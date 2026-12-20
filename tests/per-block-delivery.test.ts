@@ -294,7 +294,7 @@ function makeRig(settings: {
 }
 
 let rigs: Rig[] = [];
-function rig(settings?: { showThinking?: boolean }): Rig {
+function rig(settings?: Parameters<typeof makeRig>[0]): Rig {
   const r = makeRig(settings);
   rigs.push(r);
   return r;

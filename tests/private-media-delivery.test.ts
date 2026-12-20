@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BlockSender } from "../src/agent/delivery-pipeline.js";
 import type { Channel, OutgoingMessage } from "../src/channels/types.js";
 import { replyTargetFromRawSessionKey } from "../src/sessions/keys.js";
 
@@ -70,7 +71,7 @@ class RecordingChannel implements Channel {
   async stop(): Promise<void> {}
 }
 
-function senderFor(barred: boolean): { channel: RecordingChannel; deliver: (block: string) => Promise<unknown> } {
+function senderFor(barred: boolean): { channel: RecordingChannel; deliver: BlockSender["deliver"] } {
   const channel = new RecordingChannel();
   const pipeline = new DeliveryPipeline({ queuePendingErrorNote: () => {} });
   const sender = pipeline.createBlockSender(channel, "-100270", { blockPrivateMedia: () => barred });
@@ -133,8 +134,8 @@ describe("reply delivery on a barred turn", () => {
     // would abort the rest of the turn's blocks over a refusal the harness
     // made on purpose.
     const { deliver } = senderFor(true);
-    const receipt = await deliver('MEDIA:"memory/private/diary.png"') as { segments: Array<{ delivered: boolean }> };
-    expect(receipt.segments.some((seg) => !seg.delivered)).toBe(true);
+    const receipt = await deliver('MEDIA:"memory/private/diary.png"');
+    expect(receipt?.segments.some((seg) => !seg.delivered)).toBe(true);
   });
 });
 

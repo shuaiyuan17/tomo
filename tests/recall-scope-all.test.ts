@@ -19,7 +19,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.parse("2026-11-01T00:00:00Z");
 
 function msg(content: string, timestamp: number, senderName?: string): SessionMessage {
-  return { role: "user", content, channel: "telegram", timestamp, ...(senderName ? { senderName } : {}) } as SessionMessage;
+  return { role: "user", content, channel: "telegram", timestamp, ...(senderName ? { senderName } : {}) };
 }
 
 function recallOf(hits: Array<{ content: string; at: number; score: number }>, extra: Partial<TranscriptRecall> = {}): TranscriptRecall {
@@ -200,7 +200,7 @@ describe("merging and marking where each hit came from", () => {
 describe("the tool's scope argument", () => {
   const dir = mkdtempSync(join(tmpdir(), "tomo-test-recall-scope-all-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
-  const store = new SessionStore(dir, join(dir, "sdk"), { dbPath: join(dir, "tomo.db") });
+  const store = new SessionStore(dir, 20, join(dir, "sdk"), { dbPath: join(dir, "tomo.db") });
   const OWN = "dm:owner";
   const GROUP_A = "telegram:-100";
   const GROUP_B = "telegram:-200";
@@ -222,7 +222,7 @@ describe("the tool's scope argument", () => {
           ...scopeAll,
         },
       } : {}),
-    }) as unknown as Array<{ handler: (a: Record<string, unknown>, e: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> }>;
+    }) as Array<{ handler: (a: Record<string, unknown>, e: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> }>;
     return t;
   }
 

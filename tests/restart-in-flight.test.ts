@@ -19,7 +19,7 @@ vi.resetModules();
 
 const hoisted = vi.hoisted(() => ({
   spawnCalls: [] as string[][],
-  children: [] as import("node:events").EventEmitter[],
+  children: [] as Array<import("node:events").EventEmitter & { stderr: import("node:events").EventEmitter }>,
 }));
 
 vi.mock("node:child_process", async (importActual) => {

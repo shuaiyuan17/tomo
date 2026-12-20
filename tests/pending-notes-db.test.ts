@@ -516,7 +516,7 @@ describe("re-keying a session", () => {
   function linked(dir: string) {
     const store = makeSessionStore(dir);
     store.setSdkSessionId("telegram:111", "session-old");
-    store.append("telegram:111", { role: "user", content: "before", timestamp: Date.now() });
+    store.append("telegram:111", { role: "user", content: "before", channel: "telegram", timestamp: Date.now() });
     return store;
   }
 
@@ -566,7 +566,7 @@ describe("re-keying a session", () => {
     expect(fresh.getEntry("telegram:111")?.sdkSessionId).toBe("session-old");
     expect(fresh.getEntry("dm:alice")).toBeUndefined();
     // Nothing moved: the old key's history is where it was.
-    expect(fresh.loadTranscript("telegram:111").map((m) => m.content)).toEqual(["before"]);
+    expect(fresh.get("telegram:111").messages.map((m) => m.content)).toEqual(["before"]);
   });
 
   it("is refused before anything moves when the database cannot be opened", () => {
@@ -579,7 +579,7 @@ describe("re-keying a session", () => {
     const fresh = makeSessionStore(dir);
     expect(fresh.getEntry("telegram:111")?.sdkSessionId).toBe("session-old");
     expect(fresh.getEntry("dm:alice")).toBeUndefined();
-    expect(fresh.loadTranscript("telegram:111").map((m) => m.content)).toEqual(["before"]);
+    expect(fresh.get("telegram:111").messages.map((m) => m.content)).toEqual(["before"]);
   });
 });
 

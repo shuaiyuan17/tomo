@@ -971,6 +971,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (epoch === sync.snapshot.epoch && Number(sequence) > watermark) write("update", item.event, item.id);
       }
       pending = undefined;
+      // A first frame too large for the buffer destroyed the stream: no heartbeat for it.
+      if (res.destroyed) return;
       // A first login already has a bootstrap and only needs the mobile cadence.
       const mobile = info !== undefined || url.searchParams.get("heartbeat") === "fast";
       heartbeat = setInterval(() => {

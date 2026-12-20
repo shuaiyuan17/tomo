@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseBoolLike } from "../src/bool-like.js";
+import { acquireMaintenanceLock, maintenanceLockPath } from "../src/db/lock.js";
 import { opencodeRuntimeCheck, opencodeRuntimeProbe, renderDoctor, runDoctorChecks, type DoctorEnv } from "../src/cli/doctor.js";
 import {
   acquireOpencodeLock, installOpencodeRuntime, opencodeEnabledInRawConfig, opencodeLockPath, opencodeSignInMayBeOpen, opencodeRuntimeDir, opencodeRuntimeSourceDir, opencodeRuntimeStatus,
@@ -259,6 +260,27 @@ describe("installOpencodeRuntime", () => {
     open?.release();
     expect(opencodeSignInMayBeOpen(tomoHome())).toBe(false);
     expect((await installOpencodeRuntime(tomoHome(), { run: fakeNpm().run, force: true })).changed).toBe(true);
+    expect(await removeOpencodeRuntime(tomoHome())).toBe(true);
+  });
+
+  it("does not replace or remove an installed runtime while Tomo runs: a running daemon may have it loaded", async () => {
+    const daemon = acquireMaintenanceLock(maintenanceLockPath(tomoHome()));
+    expect(daemon).not.toBeNull();
+    // A first install: no daemon can have loaded what was not there.
+    expect((await installOpencodeRuntime(tomoHome(), { run: fakeNpm().run })).changed).toBe(true);
+    writeFileSync(join(runtimeDir(), "mine.txt"), "what the daemon loaded");
+    const npm = fakeNpm();
+
+    await expect(installOpencodeRuntime(tomoHome(), { run: npm.run, force: true })).rejects.toThrow(/Tomo is running.*\.tomo\/tomo\.lock is locked.*`tomo stop`/);
+    await expect(removeOpencodeRuntime(tomoHome())).rejects.toThrow(/Tomo is running/);
+    expect(npm.calls).toEqual([]);
+    expect(existsSync(join(runtimeDir(), "mine.txt"))).toBe(true);
+    expect(leftovers()).toEqual([]);
+    // Not forced and already installed: nothing to replace, so nothing to refuse.
+    expect((await installOpencodeRuntime(tomoHome(), { run: npm.run })).changed).toBe(false);
+
+    daemon?.release();
+    expect((await installOpencodeRuntime(tomoHome(), { run: npm.run, force: true })).changed).toBe(true);
     expect(await removeOpencodeRuntime(tomoHome())).toBe(true);
   });
 

@@ -63,7 +63,7 @@ const CANONICAL_DM_KEY_RE = /^dm:[a-z0-9_-]+$/;
  * records (`canManageJob`).
  *
  * `isDmSessionKey` stays a prefix test: identity names are only validated as
- * non-empty (`identitySchema` in src/config.ts) and merely lowercased, so
+ * non-empty (`identitySchema` in src/config/owner.ts) and merely lowercased, so
  * `dm:two words` is a real key, and routing, audience, summons and
  * private-record visibility all decide on that predicate. A caller of this
  * strict test fails closed: a non-canonical key is denied the extra authority,

@@ -1,7 +1,7 @@
 /**
  * Names for cloud tasks' GitHub repositories: the list's keys, the keychain
- * items their tokens are kept under, branch names. No imports: config.ts
- * reads the list with these.
+ * items their tokens are kept under, branch names. No imports: the config
+ * (config/managed-agents.ts) reads the list with these.
  */
 
 /** One repository on the owner's list (`managedAgents.repos["owner/name"]`). */

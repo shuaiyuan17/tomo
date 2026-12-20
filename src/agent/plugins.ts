@@ -6,7 +6,7 @@ import { isEnoent } from "../fs-utils.js";
 
 /** Normalized plugin entry from ~/.tomo/config.json `plugins`.
  *
- *  Accepted config forms (see config.ts parsePlugins):
+ *  Accepted config forms (see parsePlugins, config/extensions.ts):
  *    "./my-plugin"                          — local path (has a path separator, or starts with ./ ~/ /)
  *    "swift-lsp@claude-plugins-official"    — CLI-installed plugin id (exact key in installed_plugins.json)
  *    "swift-lsp"                            — CLI-installed plugin bare name (must be unambiguous)

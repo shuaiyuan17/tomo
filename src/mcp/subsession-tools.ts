@@ -10,8 +10,6 @@ import type { RepoSpawn } from "../agent/managed/repos.js";
 import { permissionActionSummary } from "../permissions/broker.js";
 import { scrubDeep } from "../credentials/redactor.js";
 
-
-
 export { SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "./task-tool-names.js";
 
 function viaLabel(via: "main" | "panel" | undefined): string {
@@ -35,6 +33,12 @@ const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const fail = (name: string, text: string) => ({ content: [{ type: "text" as const, text: `${name} failed: ${text}` }], isError: true });
 /** A tool's text result, ok or failed. */
 export type ToolText = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
+/**
+ * Put a call a group's turn may not make by itself to the owner; `run` makes
+ * it with their leave. Resolves to what the tool returns now, or undefined
+ * when no single group can be asked (the refusal stands).
+ */
+export type AskOwner = (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
 const textOf = (r: ToolText): string => r.content.map((c) => c.text).join("\n");
 type SpawnArgs = { title: string; brief: string; quote?: string[]; model?: string; effort?: (typeof EFFORT_LEVELS)[number]; backend?: "local" | "managed" | "acp";
   budget_usd?: number; repo?: string; branch?: string; agent?: string; cwd?: string; read_only?: boolean };
@@ -305,7 +309,7 @@ export function buildTaskOwnerTools(deps: {
    * returns now (pending, or why not), or undefined when no single group can
    * be asked (a mixed batch): the refusal stands.
    */
-  askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
+  askOwner?: AskOwner;
   /** The scope an allowed call runs as: the owner's own (this session's key). */
   ownerScope?: string;
   /** The `provider/model` ids a task may name, run on the OpenCode runtime (runtimes.opencode, while it is on). Empty or absent: none. */

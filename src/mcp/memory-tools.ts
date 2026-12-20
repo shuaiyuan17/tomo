@@ -4,7 +4,7 @@ import { z } from "zod";
 import { CONTENT_FILE_REFUSAL, LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, SUBSESSION_WRITE_FOLDER, type MemoryAccess } from "../memory/store.js";
 import { CONTENT_FILE_MAX_BYTES } from "../memory/content-file.js";
 import { permissionActionSummary } from "../permissions/broker.js";
-import type { ToolText } from "./subsession-tools.js";
+import type { AskOwner, ToolText } from "./subsession-tools.js";
 
 export const MEMORY_READ_TOOL_NAMES = ["memory_list", "memory_read", "memory_search"] as const;
 export const MEMORY_WRITE_TOOL_NAMES = ["memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete"] as const;
@@ -40,7 +40,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
    * what the tool returns now, or undefined when nobody can be asked (the
    * refusal stands).
    */
-  askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
+  askOwner?: AskOwner;
 }): RuntimeTool[] {
   const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
   const failed = (name: string, err: MemoryToolError) => ({ content: [{ type: "text" as const, text: `${name} failed: ${err.message}` }], isError: true });

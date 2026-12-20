@@ -53,24 +53,12 @@ async function readTail(path: string, max: number, limit?: number): Promise<{ te
 }
 
 /**
- * The Study's view of the todo store. Read-only and off the store's own
- * synchronous path: each file is read once, asynchronously and bounded
- * (`todos.json` whole, up to MAX_TODO_FILE_BYTES; only the end of the
- * append-only `done.ndjson`), then parsed with the store's parsers. It takes
- * no lock and creates no file. Writing stays with the todo tools and `/todo`.
- *
- * An open item whose id is in the done log's tail is closed (a close
- * interrupted between its two writes leaves it in both; the store heals that
- * on its next write, and the interrupted record is the log's last line).
- *
- * Visibility is the store's own rule (`canSeeTodo`) asked as the owner's
- * conversation: the browser shows what `/todo all` shows in the owner's DM
- * (the owner's items and every group's), and nothing when no owner is
- * configured. The raw session key is not sent; a group item carries its
- * chat title instead.
- *
- * A store that cannot be read is `todos_unavailable`, never an empty list,
- * and the error carries no path or file text.
+ * Read-only, async and bounded (`todos.json` whole, the tail of
+ * `done.ndjson`), no lock, no file created; parsed with the store's parsers.
+ * An open item also in the done tail is closed (an interrupted close).
+ * Visibility is `canSeeTodo` as the owner's conversation (`/todo all`),
+ * nothing without an owner; group items carry their chat title, not the key.
+ * Unreadable is `todos_unavailable`, with no path or file text.
  */
 export async function readWebTodos(options: WebTodosOptions): Promise<WebTodos> {
   const { ownerKey } = options;

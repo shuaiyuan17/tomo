@@ -7,23 +7,11 @@ import { extractAttachments } from "../agent/text-utils.js";
 import { TODO_ACTIONS, WAITING_ON } from "../todos/types.js";
 
 /**
- * Tomo's own tools (the in-process `tomo-internal` MCP server) as the web UI
- * shows them: an activity card or a one-line sentence instead of
- * `mcp__tomo-internal__task_spawn: {"title":…`.
- *
- * Two parsers, both pure and both server-side, so the browser never parses a
- * clipped JSON text or the tools' English sentences:
- * - `toolActivity` reads a call's raw input (before the 4,000-character clip
- *   of the input pane) and keeps only the fields a card shows, each clipped
- *   and scrubbed on its own. Picking fields by name is also what keeps the
- *   input redaction (which blanks any key that looks like `session`/`token`)
- *   from blanking a send target or a schedule's destination session.
- * - `toolOutcome` reads the result text the tool returned. The tests run the
- *   real tool handlers and feed their text through it, so a change of wording
- *   fails a test rather than quietly breaking a card.
- * Either returns undefined when it cannot read what it was given: the row
- * then falls back to the plain tool line. Nothing is ever hidden by a parse
- * failure.
+ * Tomo's own tools as cards or sentences, parsed server-side so the browser
+ * never parses clipped JSON or English. `toolActivity` picks named fields from
+ * the raw input (so the input redaction cannot blank a target session);
+ * `toolOutcome` reads the result text, and tests feed it the real handlers'
+ * text. Undefined when unreadable: the plain tool line then, never hidden.
  */
 
 const INTERNAL_TOOL_PREFIX = "mcp__tomo-internal__";
@@ -31,11 +19,7 @@ const INTERNAL_TOOL_PREFIX = "mcp__tomo-internal__";
 const ACTIVITY_LINE_LIMIT = 200;
 /** Each side of a memory_str_replace on its card. */
 const MEMORY_SNIPPET = 80;
-/**
- * A memory path for a card: shown as `line` gives it, and `altered` when that
- * is not the exact path the store resolved (whitespace collapsed, clipped,
- * scrubbed), so the card does not link a file that is not there.
- */
+/** `altered` when not the exact path, so the card does not link a file that is not there. */
 const altered = (p: { altered: boolean }) => (p.altered ? { pathAltered: true as const } : {});
 const memoryPath = (value: unknown): { path: string; altered: boolean } | undefined => {
   const path = line(value);
@@ -52,11 +36,7 @@ function internalToolName(name: string): string | undefined {
   return name.startsWith(INTERNAL_TOOL_PREFIX) ? name.slice(INTERNAL_TOOL_PREFIX.length) : undefined;
 }
 
-/**
- * Scrubbed whole, then clipped: a registered secret cut at the clip would not
- * match the scrubber. Whitespace is collapsed only after the scrub too: a
- * secret with a run of spaces in it would not match once collapsed.
- */
+/** Scrubbed whole before clipping or collapsing whitespace, or a secret would no longer match. */
 const clean = (value: string, limit: number, oneLine = false) => {
   const raw = redactText(scrubSecretValues(value));
   const scrubbed = oneLine ? raw.replace(/\s+/g, " ").trim() : raw;
@@ -70,22 +50,13 @@ const optional = <K extends string>(key: K, value: string | undefined) => (value
 const oneOf = <T extends string>(value: unknown, options: readonly T[]): T | undefined =>
   typeof value === "string" && (options as readonly string[]).includes(value) ? value as T : undefined;
 
-/**
- * A destination session key as the field carries it (`dm:owner`,
- * `telegram:-100…`, `imessage:any;+;chat…`): only that shape is kept. The
- * input pane blanks a field named `session`; this keeps the key so the card
- * can name the conversation, but nothing else a model might have put there.
- */
+/** Only a session key's shape is kept: the card names the conversation, nothing else the model put there. */
 const sessionKey = (value: unknown): string | undefined => {
   const key = line(value);
   return key && /^(?:dm|telegram|imessage|web|task):[^\s]{1,150}$/.test(key) && scrubSecretValues(key) === key ? key : undefined;
 };
 
-/**
- * Where a send_message goes, as the page can name it: the owner (a `dm:` key,
- * or their name / "owner", which is how the tool takes them), or a
- * conversation by the id the page lists it under (WebSession.id).
- */
+/** The owner (a `dm:` key, or a name as the tool takes it), or a conversation by its WebSession.id. */
 function destination(target: string): { toOwner: true } | { targetId: string } | Record<string, never> {
   if (target.startsWith("dm:") || !target.includes(":")) return { toOwner: true };
   return /^[a-z]+:\S+$/.test(target) ? { targetId: webSessionId(target) } : {};
@@ -262,13 +233,7 @@ const jsonArray = (text: string): unknown[] | undefined => {
 };
 const TASK_ID = "s[1-9]\\d{0,8}";
 const TODO_ID = "t-\\d+";
-/**
- * A to-do's line as todo_add / todo_resolve print it (src/todos/format.ts, the
- * English catalog): `t-41 Title · next: … · waiting on owner · review Nov 17 · snoozed 1/3 · ref`.
- * `title` ends at the first " · next: ": a card names the to-do, not its next
- * step. (A title that itself holds those words is cut there.) A line in
- * another shape gives nothing.
- */
+/** As src/todos/format.ts prints it; `title` ends at " · next: ". Another shape gives nothing. */
 const TODO_LINE = new RegExp(`^${TODO_ID} (.+?)(?: · next: .*)? · waiting on (?:me|owner|external) · (due|review) ([^·]+?)(?: · snoozed (\\d+)(?:/(\\d+))?)?(?: · .*)?$`);
 function todoLine(line: string): Partial<ToolOutcome> {
   const [, title, kind, when, snoozes, maxSnoozes] = TODO_LINE.exec(line) ?? [];
@@ -299,12 +264,7 @@ function reactedTarget(text: string): ToolOutcome["reacted"] {
   } catch { return undefined; }
 }
 
-/**
- * What a successful call's result says happened, or undefined when the text
- * is not in a shape this knows (an older or newer wording). `noop`: the tool
- * returned normally but nothing happened (a note held for the owner's word, a
- * job not found, a pet asleep); its value is the tool's own sentence.
- */
+/** Undefined for an unknown wording. `noop`: returned normally but nothing happened; the tool's own sentence. */
 export function toolOutcome(name: string, output: string): ToolOutcome | undefined {
   const tool = internalToolName(name);
   if (!tool) return undefined;

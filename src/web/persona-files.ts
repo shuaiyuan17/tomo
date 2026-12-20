@@ -7,14 +7,10 @@ import type { WebPersonaFile, WebPersonaList, WebPersonaName } from "./protocol.
 import { WebError } from "./protocol.js";
 
 /**
- * The workspace's persona files (SOUL.md, AGENT.md, IDENTITY.md,
- * CONTINUITY.md: `PROMPT_FILES`), read and written by the web process for the
- * Memory page's Core self section (`docs/web-ui.md`). Only these four names,
- * only at the workspace root, never through a link. A write is a whole file:
- * written beside it and renamed over it, and only when the file is still the
- * version the page loaded (`rev`), so an edit the agent made meanwhile is never
- * overwritten. The daemon notices the change itself (the system-prompt hash,
- * `live-session-manager.ts`); nothing here talks to it.
+ * The persona files (`PROMPT_FILES`) for the Memory page: only these names, at
+ * the workspace root, never through a link. A write is whole (beside, then
+ * renamed) and only at the loaded `rev`, so an agent edit is never
+ * overwritten. The daemon notices the change itself.
  */
 
 const PERSONA_NAMES = PROMPT_FILES as readonly WebPersonaName[];
@@ -65,11 +61,7 @@ export class PersonaFiles {
     return { files: PERSONA_NAMES.map((name) => view(name, readPersona(join(this.workspaceDir, name)))) };
   }
 
-  /**
-   * Replace `name` with `content`. `rev`: the version the page loaded, or null
-   * for a file that was missing (created only if it still is). Synchronous from
-   * the read to the rename, so two saves from this process cannot interleave.
-   */
+  /** `rev` null: created only if still missing. Synchronous read to rename, so saves cannot interleave. */
   write(name: string, content: string, rev: string | null): WebPersonaFile {
     if (!isPersonaName(name)) throw new WebError(404, "persona_not_found");
     const bytes = Buffer.from(content, "utf8");

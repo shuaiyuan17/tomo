@@ -20,19 +20,10 @@ function addMarks(into: { marks?: WebMemoryMarks } | undefined, marks: PublicPat
 }
 
 /**
- * The Study's Memory page, sorted into sections (`docs/web-ui.md`, Memory):
- * the owner (`MEMORY.md` and the owner's own people record), people, groups,
- * topics, folders, journals, and the rest. Everything goes through
- * {@link MemoryReader}, so `memory/private/` is never listed, read or counted
- * here either, and a private path reads as not found.
- *
- * The rules, first match wins (`categoryOf`): MEMORY.md and the owner's
- * record are "you"; `groups/<dir>/…` a group; `people/<file>.md` with a name a
- * person; under any `journal/` a journal, any `archive/` the archive; a
- * top-level file a topic; a file in any other top-level folder that folder's
- * (one with no README description is still a folder, flagged); the rest
- * "other". A rule that cannot decide (a people file with no name) lets the
- * file fall through, never fails the page.
+ * The Study's Memory page, in sections (`docs/web-ui.md`). Everything goes
+ * through {@link MemoryReader}, so `memory/private/` is never listed, read or
+ * counted. `categoryOf` decides, first match wins; one that cannot decide lets
+ * the file fall through, never fails the page.
  */
 
 /** Who the owner is, and which conversation saves into which group folder. */
@@ -105,11 +96,7 @@ function personCard(record: PersonRecord, path: string, modifiedAt: number): Web
   };
 }
 
-/**
- * A file as a list shows it, described by its head when that could be read.
- * No size: a file's size on disk would tell how long the lines into private/
- * it withholds are.
- */
+/** No size: it would tell how long the lines withheld into private/ are. */
 function fileCard(file: MemoryScan["files"][number], read: { content: string } | undefined): WebMemoryFileCard {
   if (!read) return { path: file.path, modifiedAt: file.modifiedAt };
   const description = parseDescription(read.content);
@@ -136,10 +123,7 @@ function isDated(names: string[]): boolean {
 const isReadme = (path: string) => lower(basename(path)) === "readme.md";
 
 export class MemoryView {
-  /**
-   * `marks`: the memory loop as the page may see it (`src/memory/public-marks.ts`, the web's only way to the loop's
-   * tables): no text from them, nothing about private/. Without it the page has no marks.
-   */
+  /** `marks`: the loop's only way to the web, with no text and nothing about private/. */
   constructor(private readonly reader: MemoryReader, private readonly context: () => MemoryViewContext, private readonly limits = OVERVIEW_LIMITS,
     private readonly marks?: PublicMemoryMarks) {}
 
@@ -368,10 +352,7 @@ export class MemoryView {
     return { ...file, ...(description ? { description } : {}), category, ...(person ? { person } : {}), ...(marks ? { marks } : {}) };
   }
 
-  /**
-   * Whether the memory folder's disk ignores case (`memory` and `MEMORY` are the same folder): only then may a
-   * ledger path name a listed file spelled in another case. Asked once; unknown counts as no.
-   */
+  /** Only then may a ledger path name a listed file in another case. Unknown counts as no. */
   private async ignoresCase(): Promise<boolean> {
     this.caseless ??= (async () => {
       try {

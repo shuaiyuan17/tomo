@@ -11,18 +11,11 @@ import type { CallItem, SessionTools, SubagentItem } from "./protocol.js";
 import { failureReason, toolOutcome } from "./activity.js";
 
 /**
- * The tool calls of a conversation's current SDK transcript
- * (`<sdkSessionsDir>/<sdkSessionId>.jsonl`), for the main chat to show
- * inline between its messages. It reuses the subagent view's line parser
- * and clipping, and applies the secret redaction of redact-command.ts to every
- * input and output. Calls LCM compacted out of the transcript (an earlier SDK
- * session) are not shown.
- *
- * Two reads: `from` (ms epoch) scans back from the end until the calls
- * reach that time, at most MAX_SCAN_BYTES; `after` (a byte offset from an
- * earlier answer, with its `transcript` token) reads only the lines appended
- * since. A token that no longer names the current transcript, or an offset
- * past its end, is a reset: read again with `from`.
+ * Tool calls of a conversation's current SDK transcript for the chat to show
+ * inline, every input and output redacted. `from` scans back until that time
+ * (at most MAX_SCAN_BYTES); `after` reads lines appended since an earlier
+ * answer's offset, and a stale `transcript` token or offset means read again
+ * with `from`.
  */
 const MAX_SCAN_BYTES = 16 * 1024 * 1024;
 /** Tool and result items in one answer; the newest are kept. */
@@ -32,12 +25,7 @@ const PAIR_LOOKBACK_BYTES = 2 * 1024 * 1024;
 export const PRIVATE_HIDDEN = "[private memory content hidden]";
 export const UNPAIRED_HIDDEN = "(output hidden — call not in view)";
 
-/**
- * Where memory/private is, for isPrivateMemoryAccess, and whose conversation
- * this is. `owner`: the owner's own DM, whose private memory is the reader's
- * own, so nothing is withheld from its calls (the secret redaction still
- * applies). Every other conversation (a group) keeps the withholding.
- */
+/** `owner`: the owner's DM, nothing withheld (secrets still redacted). Every other conversation keeps the withholding. */
 export interface PrivateScope { workspaceDir?: string; owner?: boolean }
 function redaction(scope: PrivateScope): ToolRedaction {
   // The memory check's two tools are withheld even in the owner's own chat:
@@ -63,10 +51,7 @@ function redaction(scope: PrivateScope): ToolRedaction {
     // and so no body in its summary either.
     input: (input, name) => PATH_TOOLS[name] && reaches(name, input) ? keptFields(input, name) : redactToolInput(input),
     output: redactText,
-    // Bash is judged by bashTouchesMemory on the command's words: best effort,
-    // not a security boundary (an alias, a variable or a symlink can reach
-    // private/ unseen). The web UI is the owner's alone (token + tailnet);
-    // this is defence in depth, like the secret redaction.
+    // Bash by its words: best effort, defence in depth for an owner-only UI.
     reachesPrivate: reaches,
     activities: true,
   };
@@ -92,12 +77,9 @@ const PATH_TOOLS: Record<string, readonly string[]> = {
 };
 
 /**
- * In a group's conversation every memory call is treated as reaching private
- * memory: its input keeps only its path(s), its output is withheld, it has no
- * card. Whether a path reaches private/ can hinge on a link on disk, which can
- * change after the call (and the store refuses links anyway); judging it at
- * read time could later show what a group call wrote. A group's own memory
- * writes are few and stay in its folder; the owner's chat shows them all.
+ * In a group, every memory call counts as reaching private: whether a path did
+ * can hinge on a link that changes later, and judging at read time could show
+ * what a group call wrote.
  */
 const isMemoryTool = (name: string) => /^mcp__tomo-internal__memory_/.test(name);
 
@@ -115,10 +97,7 @@ export function toolItemsFromLine(text: string, offset: number, scope: PrivateSc
   return toolLine(text, offset, scope).items;
 }
 
-/**
- * As toolItemsFromLine, plus what the parser did not recognise. Only lines
- * that can hold a tool block are parsed (the scan covers up to 16 MiB).
- */
+/** Plus what the parser did not recognise; only lines that can hold a tool block are parsed. */
 function toolLine(text: string, offset: number, scope: PrivateScope): { items: SubagentItem[]; problems: Problem[] } {
   if (!mayHoldToolBlocks(text) || isSidechainLine(text)) return { items: [], problems: [] };
   const { items, problems } = readLine(text, offset, redaction(scope));
@@ -133,13 +112,10 @@ export interface KnownCall { private: boolean; name: string }
 const knownCall = (item: CallItem): KnownCall => ({ private: item.kind === "tool" && item.privateOutput === true, name: item.kind === "tool" ? item.name : "TodoWrite" });
 
 /**
- * Pair every result with its call, on the server, before anything is sent:
- * the output of a call that reached memory/private is replaced whole (its
- * input stays, redacted); a result whose call is not known is hidden too.
- * `owner` (the owner's DM): nothing is withheld, every output is kept.
- * `known`: calls from outside this page (an `after` read's look-back).
- * A result of one of Tomo's own tools whose output is shown also gets what
- * it says happened (`outcome`) or, failed, why (`reason`): activity.ts.
+ * On the server, before sending: a call that reached memory/private has its
+ * output replaced whole; a result with no known call is hidden. `owner`:
+ * nothing withheld. `known`: calls from an `after` read's look-back. Tomo's
+ * own tools also get `outcome` or `reason` (activity.ts).
  */
 export function pairOutputs(items: SubagentItem[], known: ReadonlyMap<string, KnownCall> = new Map(), owner = false): SubagentItem[] {
   const calls = new Map(known);

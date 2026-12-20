@@ -1,10 +1,4 @@
-/**
- * What a page says about itself in its head: Open Graph and Twitter card
- * tags, and its <title>. Read from the first bytes of the page only (the
- * fetch stops at `</head>`); a regular-expression reading, not a parser,
- * since only these few tags are wanted and nothing found here is ever
- * rendered as HTML.
- */
+/** Open Graph, Twitter card and <title> from the head only; regexes suffice since nothing here is rendered as HTML. */
 
 export interface PageMeta {
   title?: string;

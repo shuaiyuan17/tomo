@@ -57,26 +57,13 @@ export interface HttpDependencies {
 
 /** Idle socket timeout; every RPC deadline (e.g. USAGE_RPC_TIMEOUT_MS) stays under it. */
 export const SOCKET_TIMEOUT_MS = 30_000;
-/**
- * How long a request may take to arrive whole. Timed per request here, not by
- * node's `requestTimeout`, which has one value for every request and is only
- * checked every 30 s.
- */
+/** Timed per request: node's `requestTimeout` is one value for all and checked only every 30 s. */
 const BODY_TIMEOUT_MS = 10_000;
 /** The same once the request has shown a login session. */
 const SESSION_BODY_TIMEOUT_MS = 30_000;
-/**
- * The same for an upload, once it has passed every check, plus the time its
- * size takes at UPLOAD_MIN_BYTES_PER_MS: a large file on a slow connection.
- * The idle timeout still applies, so one that stalls goes long before.
- */
+/** Plus the size's time at UPLOAD_MIN_BYTES_PER_MS; the idle timeout still ends a stalled one sooner. */
 const UPLOAD_TIMEOUT_MS = 10 * 60_000;
-/**
- * What all the RPCs of one HTTP request may wait together (an epoch check
- * then the write, say): under the socket timeout, so waiting on a stalled
- * daemon ends in 503 daemon_timeout rather than a connection dropped
- * mid-request. It bounds the RPC waits only, not local work around them.
- */
+/** All of one request's RPC waits, under the socket timeout, so a stalled daemon ends in 503 daemon_timeout. */
 export const REQUEST_RPC_BUDGET_MS = SOCKET_TIMEOUT_MS - 4_000;
 
 /** What the front door needs beyond what a route's handler sees. */
@@ -163,34 +150,24 @@ function webServer(deps: HttpDependencies): { server: WebServer; externalOrigin?
 }
 
 /**
- * Every request passes here, in this order: Host and exact Origin, the API
- * header or a Fetch Metadata exemption, pairing (before any login), the login
- * cookie, the streams, the bundle, the request limits, then its route's gate.
+ * In this order: Host and exact Origin, the API header or a Fetch Metadata
+ * exemption, pairing, the login cookie, streams, bundle, limits, the route's gate.
  */
 async function handle(front: FrontDoor, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const { server } = front;
   const { deps, load } = server;
   const started = performance.now();
   const api = req.url?.startsWith("/api/") ?? false;
-  // An <img> cannot send our x-tomo-request header, so the media endpoint
-  // (GET, read-only, cookie-authenticated like every API) instead requires
-  // a same-origin image fetch: a hostile page's <img> is cross-site. The
-  // same holds for a picture the agent sent (`/outgoing/<id>`) and a home
-  // picture (`/home/assets/<name>`, loaded by the renderer's image loader).
+  // An <img> cannot send our header, so media, outgoing pictures and home
+  // pictures need a same-origin image fetch instead (a hostile <img> is cross-site).
   const mediaRequest = req.method === "GET" && (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}$)/.test(req.url ?? "")
     // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
     || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(req.url ?? "")
     // A link card's picture, sound or map tile (link-preview/service.ts), fetched by the server for the page.
     || /^\/api\/v1\/link-(?:assets\/[a-f0-9]{32}|tiles\/\d{1,2}\/\d{1,6}\/\d{1,6})$/.test(req.url ?? ""));
-  // A Shelf page loads in the page's iframe, a navigation that cannot carry
-  // our header either: allowed only as a same-origin iframe navigation of
-  // the shelf file route (a sandboxed page navigating itself is cross-site),
-  // and served only for an .html name, with shelfPageCsp. A shelf PDF loads
-  // the same way from its own route (`/api/v1/shelf/pdf`, shelfPdfCsp); a
-  // fetch of that route only learns whether there is one. A browser that
-  // sends no Sec-Fetch-Dest (no current one: Safari has it since 16.4) is not
-  // exempt: its iframe request is an ordinary API read without the header,
-  // refused.
+  // A Shelf page cannot send our header either: exempt only as a same-origin
+  // iframe navigation of the shelf file or PDF route, served under its CSP.
+  // A browser sending no Sec-Fetch-Dest is not exempt.
   const shelfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(req.url ?? "");
   // A PDF in a chat (a file card's preview) loads the same way, from the
   // session's PDF route: the same gates as its file and outgoing routes,
@@ -246,11 +223,9 @@ function requestContext(at: FrontContext, session: string, params: string[], fra
     if (left <= 0) return Promise.reject(new WebError(503, "daemon_timeout"));
     return deps.rpc(input, Math.min(rpcTimeoutMs(input.method), left));
   };
-  // The gate of every write, behind the exact Origin (checkRequest) and the
-  // login cookie (access.require). The login is the owner's, so a write also
-  // needs an owner conversation, whose id is returned. The routes differ in
-  // what they check first, and so in which refusal a request that is wrong
-  // twice gets: hence the parts beside `ownerWrite`.
+  // A write also needs an owner conversation. Routes differ in what they check
+  // first (so in which refusal a doubly wrong request gets): hence the parts
+  // beside `ownerWrite`.
   const requireOwner = (): string => {
     const { ownerId } = deps.data.catalog();
     if (!ownerId) throw new WebError(409, "owner_setup_required");

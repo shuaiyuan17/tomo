@@ -4,18 +4,10 @@ import { scrubSecretValues } from "../redact.js";
 export const MASK = "•••";
 
 /**
- * Redact a shell command line before it reaches the browser (the task panel
- * shows background commands). Best effort, defence in depth, not a
- * security boundary: the web UI is the owner's alone (token + tailnet), and
- * the task view shows tool inputs as they are. Applied on the server (the
- * task tracker before clipping, the board before any send, the
- * full-command endpoint):
- * - environment assignments (`FOO=bar`, `export TOKEN=…`): the value;
- * - secret-ish flags (`--token x`, `--password=x`, `--api-key x`, …): the value;
- * - `Authorization: …` headers and `Bearer …` values;
- * - credential shapes (sk-…, ghp_…, github_pat_…, tomo_web_…, xox…-, AKIA…),
- *   plus everything the log scrubber knows;
- * - any path into memory/private → `<private>`.
+ * Best effort, defence in depth for an owner-only UI. Masks env assignment
+ * values, secret-ish flag values, Authorization and Bearer values, credential
+ * shapes and what the log scrubber knows; memory/private paths become
+ * `<private>`.
  */
 export function redactCommand(command: string): string {
   let out = redactText(command);
@@ -27,12 +19,7 @@ export function redactCommand(command: string): string {
   return out;
 }
 
-/**
- * The parts of redactCommand that hold for any text, not only a command
- * line: the log scrubber, memory/private paths, Authorization / Bearer
- * values, secret URL parameters and credential shapes. Shell-only rules
- * (VAR=value, --token x) are left out so ordinary output keeps its shape.
- */
+/** The rules that hold for any text; shell-only rules are left out so output keeps its shape. */
 export function redactText(text: string): string {
   // The log scrubber masks with "***"; use one mask everywhere in the UI.
   let out = scrubSecretValues(text).replace(/\*\*\*/g, MASK);
@@ -48,12 +35,9 @@ export function redactText(text: string): string {
 const SECRET_KEY = /password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth|authorization|credential|cookie|session|private[_-]?key/i;
 
 /**
- * A tool call's input for the browser: a field whose name is secret-ish
- * (SECRET_KEY) is replaced by the mask whole (string, number or object);
- * a `command` string (Bash, Monitor…) goes through redactCommand; every
- * other string through redactText (the shape-based rules), at any depth.
- * Keys are kept; the shape is unchanged. Past MAX_DEPTH a nested value is
- * masked rather than shown unread.
+ * A secret-ish field name masks its value whole; `command` strings go through
+ * redactCommand, others redactText, at any depth. Keys and shape kept; past
+ * MAX_DEPTH a value is masked.
  */
 export function redactToolInput(input: Record<string, unknown>): Record<string, unknown> {
   const MAX_DEPTH = 8;

@@ -19,20 +19,11 @@ export interface WebServer {
   maxFileBytes: number;
   maxUploadBytes: number;
   uploadMs: number;
-  /**
-   * `active`: API requests being served (at most 8). Uploads whose body is
-   * still arriving and file downloads being read are counted apart, so slow
-   * ones do not hold up the page for minutes. `inspecting`: the one bounded
-   * disk inspection (TODOs, memory, context) running across clients.
-   */
+  /** Uploads and downloads counted apart, so slow ones do not hold up the page. `inspecting`: the one bounded disk inspection. */
   load: { active: number; uploading: number; downloading: number; inspecting: boolean };
   streams: Set<ServerResponse>;
   screenStreams: Set<ServerResponse>;
-  /**
-   * The `rev` of an mcpServers entry the page sees: keyed with a secret of
-   * this process, so it identifies a version without revealing anything
-   * about the entry (the plain digest stays here and in the daemon).
-   */
+  /** Keyed with this process's secret: identifies a version, reveals nothing of the entry. */
   mcpRev(name: string, digest: string): string;
   /** Drop the connection if `req` has not arrived whole in `ms` (replaces its earlier limit). */
   arriveWithin(req: IncomingMessage, ms: number): void;
@@ -69,11 +60,7 @@ type Path = string | RegExp;
 type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 type Handler = (ctx: RequestContext) => Promise<void> | void;
 
-/**
- * One route and the gate it passes after the front door. A route cannot be
- * listed without one, and a write cannot name a read's gate. What each gate
- * checks is in `runGate` (http.ts).
- */
+/** A route cannot be listed without a gate, and a write cannot name a read's. Gates are checked in `runGate` (http.ts). */
 export type Route =
   | { gate: "pair"; method: "*"; path: Path; handle: (ctx: FrontContext) => Promise<void> }
   | { gate: "bootstrap" | "stream" | "read" | "owner-read"; method: "GET"; path: Path; handle: Handler }
@@ -129,12 +116,7 @@ export function cursorParam(url: URL, name: string): number | undefined {
   return Number(raw);
 }
 
-/**
- * `attachment` (or `inline`) with the name as given (RFC 6266 / 5987: a UTF-8
- * `filename*`) and an ASCII stand-in for old clients. The stand-in replaces
- * every character outside a safe set, so any name (a shelf name may hold a
- * quote) is safe in it.
- */
+/** RFC 6266/5987 `filename*`, with an ASCII stand-in safe for any name. */
 export function contentDisposition(name: string, type: "attachment" | "inline" = "attachment"): string {
   const ascii = name.replace(/[^A-Za-z0-9 ._()+,@!~#&-]/g, "_");
   const encoded = encodeURIComponent(name).replace(/['()*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);

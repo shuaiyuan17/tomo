@@ -13,30 +13,19 @@ import * as study from "./study.js";
 import * as tasks from "./tasks.js";
 
 const SUBSESSION = SUBSESSION_ID.source.slice(1, -1);
-/**
- * The task routes take a task id as `SUBAGENT_ID` (no `.` or `:`), narrower
- * than the board's `BOARD_TASK_ID` (protocol.ts): a listed task whose id held
- * either would answer 404 here.
- */
+/** Narrower than `BOARD_TASK_ID` (protocol.ts): a listed task holding `.` or `:` answers 404 here. */
 const TASK = SUBAGENT_ID.source.slice(1, -1);
 
 /**
- * Every route the web process serves under `/api/`, and the gate each passes
- * after the front door (http.ts: Host, exact Origin, the API header or a
- * Fetch Metadata exemption, then the login cookie). What each gate checks:
- *
+ * Every route under `/api/` and the gate it passes after the front door:
  * - `pair`: nothing more, before the login (tailnet-pairing.ts).
- * - `bootstrap`: the access token or the login cookie (WebAccess.bootstrap).
- * - `stream`: the login cookie; outside the request limit, each stream counts itself.
- * - `read`: the login cookie.
- * - `owner-read`: and an owner conversation (409 owner_setup_required).
- * - `owner`: CSRF and JSON, the current epoch, the owner (`ownerWrite`), then
- *   the handler with the epoch. The gate for a new write.
- * - `csrf`: CSRF and the body's type; the handler checks the epoch (or only
- *   its shape) and the owner itself, in an order its route has always had.
- *
- * The first entry that matches a request's method and path serves it; no two
- * entries match the same request. Every write here needs its row in
+ * - `bootstrap`: the access token or the login cookie.
+ * - `stream`: the login cookie; each stream counts itself.
+ * - `read`: the login cookie. `owner-read`: and an owner conversation.
+ * - `owner`: CSRF and JSON, the current epoch, the owner (`ownerWrite`). The
+ *   gate for a new write.
+ * - `csrf`: CSRF and body type; the handler checks epoch and owner itself.
+ * First match serves; no two match one request. Every write needs its row in
  * tests/web-write-gate.test.ts. Anything else under `/api/` is 404.
  */
 export const ROUTES: readonly Route[] = [

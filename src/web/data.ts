@@ -70,22 +70,14 @@ export interface WebDataOptions {
   backupDir?: string;
   /** The todo limits in force (config `todos`), passed by the daemon; absent: the defaults. */
   todoLimits?: Pick<TodoConfig, "maxOpen" | "maxSnoozes">;
-  /**
-   * The groups whose links get cards: the owner's equals (`groupFullAccess`,
-   * preset `owner`), decided at the start like that access. Anyone in a group
-   * can post a link, and a card is a fetch from the owner's machine; every
-   * other group keeps its links as links.
-   */
+  /** Groups whose links get cards: owner-equal ones only, since anyone in a group can make the owner's machine fetch. */
   linkPreviewGroups?: readonly string[];
 }
 
 /**
- * Which session key the browser shows as the owner conversation: the
- * canonical `dm:<owner>` key when it exists; otherwise a single legacy
- * per-channel DM key bound to the owner; none when several legacy keys match
- * (ambiguous). Everything that exposes owner-session data to the browser (the
- * catalog here, the task panel in channels/web.ts) must use this one rule, or
- * a session the catalog hides could leak through another path.
+ * `dm:<owner>` when it exists, else the single legacy DM key bound to the
+ * owner, none when several match. Everything exposing owner-session data to
+ * the browser must use this one rule, or a hidden session leaks another way.
  */
 export function selectOwnerSessionKey(owner: OwnerConfig | undefined, keys: readonly string[]): string | undefined {
   if (!owner) return undefined;
@@ -98,14 +90,10 @@ export function selectOwnerSessionKey(owner: OwnerConfig | undefined, keys: read
 }
 
 /**
- * The active registry keys, re-read only when the registry file changed. The
- * web task gate asks for the owner key once a second while a DM task is on
- * the board, and each `readSnapshot` reads and parses `_sessions.json` whole.
- * Keyed on inode, size, mtime and ctime (ns): the registry is published by
- * atomic rename (a new inode per write) and a permission change moves ctime,
- * so the very next call sees any change, as with no cache. Only a successful
- * read is remembered; a missing or unreadable file is read uncached every
- * time (fails closed).
+ * Re-read only when the registry changed (asked once a second while a DM task
+ * is on the board). Keyed on inode, size, mtime and ctime: the registry is
+ * replaced by rename, so any change is seen at once. Only a successful read is
+ * cached; a missing or unreadable file is read every time (fails closed).
  */
 function registryKeysReader(options: WebDataOptions): () => string[] {
   const file = SessionStore.registryFile(options.sessionsDir);
@@ -124,11 +112,7 @@ function registryKeysReader(options: WebDataOptions): () => string[] {
   };
 }
 
-/**
- * The owner key, from the session registry on every call (parsed again only
- * when the file changed, see registryKeysReader), so the very next task event
- * honours a registry change (fails closed).
- */
+/** Per call, so the next task event honours a registry change (fails closed). */
 export function ownerSessionKeyReader(options: WebDataOptions): () => string | undefined {
   const keys = registryKeysReader(options);
   return () => {
@@ -169,21 +153,13 @@ export const WEB_IMAGE_KEY = "web_owner";
 /** Most images taken from one message (the UI shows "+N more" past this). */
 export const MAX_MESSAGE_IMAGES = 20;
 
-/**
- * The meta.sessionKey values the channels file a session's inbound images
- * under (telegram.ts: `telegram_<chatId>`; imsg: `imessage_<chatGuid>`).
- * The owner's DM spans their bound chats: a Telegram id, or an iMessage
- * handle inside a `<service>;-;<handle>` chat GUID.
- */
+/** As the channels file inbound images (`telegram_<chatId>`, `imessage_<chatGuid>`); the owner's DM spans their bound chats. */
 export function imageSessionKeys(key: string, owner: OwnerConfig | undefined, isOwnerSession: boolean): string[] {
   const raw = parseRawSessionKey(key);
   const keys = raw ? [`${raw.channelName}_${raw.chatId}`] : [];
   if (isOwnerSession && owner) {
     for (const id of ownerBindings(owner, "telegram")) keys.push(`telegram_${id}`);
-    // A chat GUID can carry the handle in any of its written forms; the
-    // binding is reduced with the shared normaliser and each form it stands
-    // for is tried: +E.164, bare digits, tel: URI; emails as written and
-    // lowercased.
+    // A chat GUID can carry the handle in any written form: each is tried.
     for (const handle of ownerBindings(owner, "imessage")) {
       const normal = normalizeImessageHandle(handle);
       const forms = new Set([handle, normal, ...(normal.startsWith("+") ? [normal.slice(1), `tel:${normal}`] : [])]);
@@ -193,11 +169,7 @@ export function imageSessionKeys(key: string, owner: OwnerConfig | undefined, is
   return keys;
 }
 
-/**
- * Paths named by the image/sticker markers at the start of a message, where
- * the channel layer puts them (other markers may come first), capped at
- * MAX_MESSAGE_IMAGES. See channels/imageStore.ts.
- */
+/** From the image/sticker markers at the start of a message (channels/imageStore.ts), capped at MAX_MESSAGE_IMAGES. */
 export function imagePaths(content: string): string[] {
   const out: string[] = [];
   const lead = /^(?:\s*\[[^\]]*\])*/.exec(content)?.[0] ?? "";
@@ -215,12 +187,9 @@ export const MAX_ATTACHMENT_BYTES = MAX_STORED_FILE_BYTES;
 const ATTACHMENT_ROOTS = ["incoming-files", "incoming-documents"];
 
 /**
- * Paths named by the file and document markers at the start of a message
- * (see channels/fileStore.ts `formatFileMarker`, documentStore.ts
- * `formatDocumentMarker`), capped at MAX_MESSAGE_FILES. A file notice reads
- * `<name> (<type>, <size>) saved to <path>`, notices joined by "; " and the
- * marker closed by ". Contents not attached…"; a document marker lists its
- * paths like an image marker.
+ * From the file and document markers at the start of a message (fileStore.ts,
+ * documentStore.ts), capped at MAX_MESSAGE_FILES. A file notice reads
+ * `<name> (<type>, <size>) saved to <path>`, joined by "; ".
  */
 export function attachmentPaths(content: string): string[] {
   const out: string[] = [];
@@ -235,11 +204,7 @@ export function attachmentPaths(content: string): string[] {
   return out;
 }
 
-/**
- * Whether an inbound file's or document's name was filed for one of
- * `sessionKeys`: `HHMMSS_<session>_<rest>` (buildFilePath, buildDocumentPath),
- * the session part whole, compared case-insensitively.
- */
+/** `HHMMSS_<session>_<rest>`, the session part whole, case-insensitive. */
 export function isAttachmentFiledFor(filename: string, sessionKeys: readonly string[]): boolean {
   const rest = /^\d{6}_(.+)$/.exec(filename.toLowerCase())?.[1];
   if (rest === undefined) return false;
@@ -277,11 +242,7 @@ export class WebData {
 
   private ledger?: LedgerReader;
 
-  /**
-   * Who the owner is and which group conversation saves into which folder
-   * under memory/groups/ (`groupMemoryDir`), for the Memory page. Every group
-   * the registry holds: the sidebar already lists them by these titles.
-   */
+  /** Every group in the registry and its memory folder, for the Memory page. */
   private memoryContext(): MemoryViewContext {
     const owner = this.options.owner;
     return {
@@ -302,10 +263,9 @@ export class WebData {
   }
 
   /**
-   * The owner's clock, whose midnights split the Cost page's days: the
-   * owner's people record (public memory only: the web process never reads
-   * memory/private), else this machine's zone. Read per request, so a record
-   * edited after a trip moves the days at once.
+   * The owner's zone from their public people record (the web process never
+   * reads memory/private), else this machine's. Per request, so an edit after
+   * a trip applies at once.
    */
   ownerTimeZone(): string {
     return ownerTimeZone(this.options.owner, this.options.workspaceDir);
@@ -320,11 +280,7 @@ export class WebData {
     } catch { /* the first request reads instead */ }
   }
 
-  /**
-   * The Study Cost page for local dates `from`–`to` (inclusive; default the
-   * last 30 days). Reads the usage ledger through a per-file cache (see
-   * LedgerReader), so a repeat request reads only rows appended since.
-   */
+  /** Inclusive local dates, default the last 30 days; the ledger cache reads only rows appended since. */
   async cost(query: { from?: string | null; to?: string | null; top?: string | null }, now = Date.now()): Promise<WebCost> {
     if (!this.options.tomoHome) throw new WebError(503, "cost_unavailable");
     const timeZone = this.ownerTimeZone();
@@ -405,10 +361,7 @@ export class WebData {
     return budgets;
   }
 
-  /**
-   * The Study Todos page: the todo store, read and never written. Scoped to
-   * what the owner's own conversation sees (see `readWebTodos`).
-   */
+  /** Read, never written; scoped to what the owner's conversation sees. */
   todos(): Promise<WebTodos> {
     const { tomoHome, owner, todoLimits } = this.options;
     if (!tomoHome) return Promise.reject(new WebError(503, "todos_unavailable"));
@@ -420,10 +373,7 @@ export class WebData {
     });
   }
 
-  /**
-   * What the Machine page calls the conversations with these SDK session ids:
-   * the titles the sidebar and the Cost page already show. Unreadable: none.
-   */
+  /** The titles the sidebar already shows. Unreadable: none. */
   machineSessions(ids: ReadonlySet<string>): Map<string, WebMachineSession> {
     const found = new Map<string, WebMachineSession>();
     const { owner, sessionsDir, sdkSessionsDir, cronDbPath, tomoHome } = this.options;
@@ -484,11 +434,7 @@ export class WebData {
     return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: ownerKey ? false : owner ? "ambiguous" : "owner" };
   }
 
-  /**
-   * A page of a subagent's transcript. `sessionKey` comes from the daemon's
-   * task gate (the task is on the board the browser was shown); the SDK
-   * session is the key's current one in the registry.
-   */
+  /** `sessionKey` comes from the daemon's task gate; the SDK session is the key's current one. */
   async subagent(sessionKey: string, taskId: string, cursor: { before?: number; after?: number }): Promise<SubagentPage> {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir)
       .find((e) => e.channelKey === sessionKey && claudeSessionId(e));
@@ -501,20 +447,15 @@ export class WebData {
     }
   }
 
-  /**
-   * Images the browser may load, per session: only paths named by an image
-   * marker in a history page this process served for that session.
-   */
+  /** Per session: only paths named by an image marker in a history page served for it. */
   private media = new Map<string, Set<string>>();
   /** The same for inbound files and documents (attachmentFile). */
   private files = new Map<string, Set<string>>();
 
   /**
-   * An inbound image for display, by the absolute path its marker names.
-   * Allowed only if (1) the session is visible, (2) a served history page of
-   * that session named the path, (3) its real path (symlinks resolved) is
-   * under <workspace>/memory/incoming-images and not under memory/private,
-   * (4) it is an image type the browser renders, at most MAX_MEDIA_BYTES.
+   * Only if the session is visible, a served history page named the path, its
+   * real path is under memory/incoming-images (not memory/private), and it is
+   * a renderable image of at most MAX_MEDIA_BYTES.
    */
   async mediaFile(id: string, path: string): Promise<{ type: string; bytes: Buffer }> {
     const refuse = () => new WebError(404, "media_not_found");
@@ -543,13 +484,7 @@ export class WebData {
     finally { await file?.close(); }
   }
 
-  /**
-   * A picture of Tomo's home, by name: only `home/assets/<name>` with a name
-   * ASSET_NAME accepts, the real directory exactly there (no symlinked
-   * `home` or `assets`), an ordinary single-link file of at most 512 KiB
-   * whose bytes are the type its extension says (src/home/files.ts). Every
-   * refusal is the same 404, so nothing about other files leaks.
-   */
+  /** The checks of src/home/files.ts; every refusal the same 404, so nothing about other files leaks. */
   homeAsset(name: string): { type: string; bytes: Buffer } {
     let decoded: string;
     try { decoded = decodeURIComponent(name); } catch { throw new WebError(404, "asset_not_found"); }
@@ -558,12 +493,7 @@ export class WebData {
     return file;
   }
 
-  /**
-   * The workspace skills folder's skills, from their SKILL.md front matter
-   * (src/workspace/skills-dir.ts: bounded, never through a link), for when no
-   * live session can say what it loaded. Unreadable is "unavailable", never
-   * an empty list.
-   */
+  /** For when no live session can say what it loaded. Unreadable is "unavailable", never an empty list. */
   async skills(live: WebSkillsLive): Promise<WebSkillsView> {
     const { workspaceDir } = this.options;
     const folder = workspaceDir ? tildePath(workspaceSkillsDir(workspaceDir)) + "/" : null;
@@ -573,11 +503,7 @@ export class WebData {
     return list ? { source: "disk", ...list, folder, noLive } : { source: "unavailable", skills: [], truncated: false, folder, noLive };
   }
 
-  /**
-   * What is on the Shelf (src/shelf/files.ts), newest first. A shelf folder
-   * that is there but cannot be read is an error (503 shelf_unreadable),
-   * never an empty shelf.
-   */
+  /** A shelf that exists but cannot be read is a 503, never an empty shelf. */
   async shelf(): Promise<WebShelf> {
     if (!this.options.workspaceDir) throw new WebError(503, "shelf_unreadable");
     try { return await readShelf(this.options.workspaceDir); }
@@ -587,13 +513,7 @@ export class WebData {
     }
   }
 
-  /**
-   * One shelf file's bytes, by its path (`<name>` or `<folder>/<name>`): the
-   * checks of src/shelf/files.ts (closed name pattern per part, the real
-   * `shelf` directory exactly there, a folder that is a real directory in it, an ordinary
-   * single-link file opened without following links and re-checked after
-   * the open, at most 50 MB). Every refusal is the same 404.
-   */
+  /** The checks of src/shelf/files.ts (at most 50 MB); every refusal the same 404. */
   shelfFile(name: string): { bytes: Buffer; name: string } {
     const refuse = () => new WebError(404, "shelf_file_not_found");
     const file = this.options.workspaceDir ? openShelfFile(this.options.workspaceDir, name) : undefined;
@@ -603,11 +523,7 @@ export class WebData {
     return { bytes, name: file.name };
   }
 
-  /**
-   * A shelf PDF to be shown by the browser's own viewer: shelfFile's checks,
-   * a `.pdf` name, and bytes that start with `%PDF-` (the name alone is never
-   * trusted: an HTML file named `.pdf` is refused). The same 404 otherwise.
-   */
+  /** Also `%PDF-` bytes: the name alone is never trusted. */
   shelfPdf(name: string): { bytes: Buffer; name: string } {
     if (shelfKind(name) !== "pdf") throw new WebError(404, "shelf_file_not_found");
     const file = this.shelfFile(name);
@@ -616,15 +532,9 @@ export class WebData {
   }
 
   /**
-   * An inbound file or document (not a picture), by the absolute path its
-   * marker names, as a download: the same gates as mediaFile, under
-   * memory/incoming-files or memory/incoming-documents, at most
-   * MAX_ATTACHMENT_BYTES, any type (the browser never renders it as served).
-   * The caller reads or destroys `stream`, which closes the file.
-   *
-   * `pdf`: for the browser's own viewer (the session PDF route): the same
-   * gates, and also a `.pdf` name on disk and bytes that start with `%PDF-`
-   * (isPdfBytes), or the same 404.
+   * The same gates as mediaFile, under incoming-files or incoming-documents,
+   * any type (never rendered as served). The caller reads or destroys
+   * `stream`. `pdf`: also a `.pdf` name and `%PDF-` bytes.
    */
   async attachmentFile(id: string, path: string, options: { pdf?: boolean } = {}): Promise<{ stream: Readable; size: number; name: string }> {
     const refuse = () => new WebError(404, "file_not_found");
@@ -671,21 +581,14 @@ export class WebData {
     return file;
   }
 
-  /**
-   * A PDF the agent sent, for the browser's own viewer (the session PDF
-   * route): outgoingFile's gate, a file (not a picture) with a `.pdf` name,
-   * and bytes that start with `%PDF-`. The same 404 otherwise.
-   */
+  /** outgoingFile's gate, a `.pdf` name and `%PDF-` bytes. */
   outgoingPdf(id: string, mediaId: string): { bytes: Buffer; name: string } {
     const file = this.outgoingFile(id, mediaId);
     if (file.name === undefined || extname(file.name).toLowerCase() !== ".pdf" || !isPdfBytes(file.bytes)) throw new WebError(404, "media_not_found");
     return { bytes: file.bytes, name: file.name };
   }
 
-  /**
-   * Tool calls of a session the catalog shows (the same gate as its history),
-   * read from that session's current SDK transcript.
-   */
+  /** The same gate as its history. */
   async tools(id: string, query: { from?: number; after?: number; transcript?: string }): Promise<SessionTools> {
     const catalog = this.catalog();
     const key = catalog.keys.get(id);
@@ -717,11 +620,9 @@ export class WebData {
     const owner = id === catalog.ownerId;
     try {
       const page = await readHistoryPage(this.options, key, cursor);
-      // Transcripts keep no structured attachment record, only the channel
-      // layer's text marker; a message the owner typed could contain a
-      // look-alike. So only images named at the start of an inbound user
-      // message from a messaging channel count, and only files filed under
-      // this session's own channel chats (the image store's own naming).
+      // Transcripts keep only the text marker, which a typed message could
+      // imitate: so only markers at the start of an inbound channel message
+      // count, and only files filed under this session's own chats.
       const allowed = this.media.get(id) ?? new Set<string>();
       const files = this.files.get(id) ?? new Set<string>();
       const filedAs = imageSessionKeys(key, this.options.owner, owner);

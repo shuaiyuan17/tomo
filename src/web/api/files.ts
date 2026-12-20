@@ -19,11 +19,7 @@ export async function media({ deps, res, url, params }: RequestContext): Promise
   res.end(file.bytes);
 }
 
-/**
- * A file or document the owner sent from a messaging channel or this page: an
- * ordinary API read (cookie + x-tomo-request), fetched by the page and shown
- * by it. As served, only ever a download.
- */
+/** An ordinary API read; as served, only ever a download. */
 export async function inboundFile({ server: { load }, deps, res, url, params }: RequestContext): Promise<void> {
   const sessionId = capture(params, 0);
   const path = url.searchParams.get("path") ?? "";
@@ -38,11 +34,9 @@ export async function inboundFile({ server: { load }, deps, res, url, params }: 
 }
 
 /**
- * A PDF in a chat, for the browser's own viewer in the page's preview iframe:
- * `?path=` a file the owner sent (the file route's gates), or `?sent=` one the
- * agent sent (the outgoing route's), only when its bytes are a PDF. A fetch
- * (with the API header) only asks whether there is one to frame: 204 or the
- * 404, never the bytes.
+ * `?path=` (the owner's, file gates) or `?sent=` (the agent's, outgoing
+ * gates), PDFs by their bytes only. A fetch only asks whether one exists:
+ * 204 or 404, never the bytes.
  */
 export async function sessionPdf({ server: { load }, deps, res, url, origin, frame, params }: RequestContext): Promise<void> {
   const sessionId = capture(params, 0);
@@ -88,12 +82,7 @@ export function stagedUpload({ deps, res, params }: RequestContext): void {
   res.end(upload.bytes);
 }
 
-/**
- * An image or file for the owner's next message: a raw body of at most
- * MAX_UPLOAD_BYTES for an image or MAX_UPLOAD_FILE_BYTES for any other file,
- * its kind decided by its leading bytes. A file goes to disk as it arrives
- * (receiveUpload).
- */
+/** Kind by leading bytes; a file streams to disk as it arrives. */
 export async function upload({ server, deps, req, res, url, requireOwner, currentEpoch }: RequestContext): Promise<void> {
   const { uploadKinds, load } = server;
   const ownerId = requireOwner();

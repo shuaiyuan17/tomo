@@ -80,12 +80,9 @@ export async function events({ server, deps, req, res, url, origin, session, rpc
 }
 
 /**
- * GET /api/v1/screen: a read-only view of the desktop. An SSE stream (read
- * with fetch, so it carries the same custom header, cookie and same-origin
- * checks as every other API) of base64 JPEG frames from the one shared
- * capture loop. The loop runs only while a stream is open. A frame is skipped
- * for a client that has not drained the previous one, so a slow browser never
- * queues pictures. Nothing here accepts input.
+ * A read-only SSE stream of desktop frames from the shared loop, which runs
+ * only while a stream is open. A client that has not drained the last frame
+ * skips the next. Nothing here accepts input.
  */
 export async function screen({ server, deps, req, res, url, origin, rpc }: RequestContext): Promise<void> {
   const { screenStreams, access } = server;
@@ -94,10 +91,8 @@ export async function screen({ server, deps, req, res, url, origin, rpc }: Reque
   const rate = Number(url.searchParams.get("fps") ?? "1") as ScreenRate;
   if (!SCREEN_RATES.includes(rate)) throw new WebError(400, "invalid_rate");
   const epoch = url.searchParams.get("epoch");
-  // The slot is taken before the snapshot RPC and held until it settles,
-  // as /events does, even if the client goes: requests waiting on a stalled
-  // daemon must not pile up past the stream limit and use up the web
-  // process's RPC slots (8 + 16 + 4 stays under its 32).
+    // Taken before the snapshot RPC and held until it settles, so waits on a
+    // stalled daemon cannot use up the RPC slots (8 + 16 + 4 under 32).
   if (screenStreams.size >= 4) throw new WebError(429, "stream_limit");
   screenStreams.add(res);
   try {
@@ -108,10 +103,7 @@ export async function screen({ server, deps, req, res, url, origin, rpc }: Reque
   req.socket.setTimeout(0);
   res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no", "cache-control": "no-store" });
   res.flushHeaders();
-  // Heartbeats in a row that found the client still not done with what was
-  // last written. A slow client that finishes a frame gets the next one,
-  // which starts the count again; one that takes a minute over a single
-  // frame has stopped reading, and would hold its slot and the capture loop.
+  // A client a minute over one frame has stopped reading, and would hold its slot and the loop.
   let stalled = 0;
   const unsubscribe = loop.subscribe(rate, (frame) => {
     if (res.destroyed || res.writableLength > 0) return;

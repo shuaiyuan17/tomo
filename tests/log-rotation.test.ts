@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, utimesSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, utimesSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -153,6 +153,24 @@ describe("RotatingLogFile", () => {
     await flushed(dest, s);
     expect(listRotated(path).map((r) => r.name)).toEqual(["tomo.log.1"]);
     expect(existsSync(`${path}.rotate-lock`)).toBe(false);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("does not rotate onto a .1 it could not see: a folder it cannot list stops the rotation", () => {
+    writeFileSync(`${path}.1`, "the previous rotation\n");
+    writeFileSync(path, Array.from({ length: 50 }, (_, i) => line(i)).join(""));
+    const reports: string[] = [];
+    const { s } = stream({ report: (l) => reports.push(l) });
+    chmodSync(dir, 0o300); // write and search, no read: readdir fails, rename would not
+    try {
+      expect(() => listRotated(path)).toThrow();
+      s.configure({ maxBytes: 1_000, keep: 5 });
+      s.write(line(50));
+      s.check();
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+    expect(readFileSync(`${path}.1`, "utf8")).toBe("the previous rotation\n");
+    expect(reports.join("")).toMatch(/rotat/);
   });
 
   it("reports a failure once on stderr, not on every write", () => {

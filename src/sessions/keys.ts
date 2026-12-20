@@ -133,7 +133,8 @@ export function matchesChannelBinding(channelName: string, chatId: string, bound
   return false;
 }
 
-function isImessageGroupGuid(id: string): boolean {
+/** An iMessage group chat GUID (`<svc>;+;<id>`), by the GUID alone: what admission (OwnerRouter.isAllowed) goes by. */
+export function isImessageGroupGuid(id: string): boolean {
   return id.includes(";+;");
 }
 
@@ -219,6 +220,6 @@ export function isGroupSessionKey(key: string): boolean {
   const parsed = parseRawSessionKey(key);
   if (!parsed) return false;
   if (parsed.channelName === "telegram" && parsed.chatId.startsWith("-")) return true;
-  if (parsed.channelName === "imessage" && parsed.chatId.includes(";+;")) return true;
+  if (parsed.channelName === "imessage" && isImessageGroupGuid(parsed.chatId)) return true;
   return false;
 }

@@ -60,7 +60,7 @@ import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
 import type { CredentialBroker } from "./credentials/broker.js";
 import type { LiveSessionManager, PromptVariantNeed } from "./agent/live-session-manager.js";
 import type { ProactiveSendService, SendResult, SessionCatalog } from "./agent/proactive-send.js";
-import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
+import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate, neutralizeTomoEventTags } from "./tomo-event.js";
 import { UsageLedger } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
 import { ownerTimeZone } from "./usage/owner-zone.js";
@@ -424,7 +424,7 @@ export class Agent {
       if (notice.kind !== "imsgMessageSkipped") return false;
       const owner = this.router.ownerSessionKey();
       // No owner set up: there is nobody to tell, so nothing to wait for.
-      return owner === undefined || this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${text}`)));
+      return owner === undefined || this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${neutralizeTomoEventTags(text)}`)));
     });
     channel.onCommand((cmd, chatId, senderName, args, senderId) => {
       const run = this.commands.handle(channel, cmd, chatId, senderName, args, senderId);
@@ -1026,7 +1026,7 @@ export class Agent {
     if (restart) {
       const { reason, sessionKey } = restart;
       log.info({ reason, sessionKey }, "Restart reason found, notifying agent");
-      const prompt = formatTomoEvent("restart", `Restarted. Reason: ${reason} ${CONTINUITY_DELIVERY_NOTE}`);
+      const prompt = formatTomoEvent("restart", `Restarted. Reason: ${neutralizeTomoEventTags(reason)} ${CONTINUITY_DELIVERY_NOTE}`);
       const delivery = sessionKey
         ? this.handleRestartForSession(prompt, sessionKey)
         : this.handleContinuity(prompt);

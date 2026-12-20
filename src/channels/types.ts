@@ -389,6 +389,8 @@ export type ChannelFaultNotice =
   | { kind: "imsgLaneBlocked"; restarts: number; windowMs: number }
   /** One iMessage kept failing to be handled and was skipped, so the ones after it get through. */
   | { kind: "imsgMessageSkipped"; sender: string; at: number }
+  /** chat.db cannot be opened (Full Disk Access, usually), so no inbound iMessage can be admitted. */
+  | { kind: "imsgChatDbUnreadable" }
   /** Telegram did not answer at start, and still does not: the channel keeps trying. */
   | { kind: "telegramUnreachable" }
   /** Telegram refused the bot token while polling (revoked): the channel keeps trying, but only a new token helps. */

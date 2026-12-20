@@ -10,7 +10,7 @@ import { PermissionBroker, PermissionLedger, permissionLedgerPath, type Permissi
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "../permissions/config-grants.js";
 import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import { isGroupSessionKey, replyTargetFromRawSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import type { TurnAudienceRegistry } from "./audience.js";
 
@@ -43,7 +43,7 @@ export function createCredentialBroker(deps: CredentialBrokerWiringDeps): Creden
       // A request asked on the web card has no chat to pin: it is the app already.
       // With the doorbell off nothing is pinned.
       const pinned = config.proactiveDelivery !== "chat" && origin.channel !== "web" ? { deliveryTarget: { channelName: origin.channel, chatId: origin.chatId } } : {};
-      deps.handleCronMessage(formatTomoEvent("credential", body, { name: "result" }), sessionKey, { showTyping: false, ...pinned })
+      deps.handleCronMessage(formatTomoEvent("credential", neutralizeTomoEventTags(body), { name: "result" }), sessionKey, { showTyping: false, ...pinned })
         .catch((err) => log.error({ err, sessionKey }, "Credential result turn failed to queue"));
     },
     // Deferred: the first load runs in Agent's constructor, before any channel
@@ -115,7 +115,8 @@ export function createPermissionBroker(deps: PermissionBrokerWiringDeps): Permis
       // Registered with the group as its audience, so a summoned group's
       // answer turn stays scoped to that group; its turn id is handed back
       // so an Allow once binds to this one turn (PermissionBroker.withOnceGrants).
-      deps.handleCronMessage(formatTomoEvent("permission", body, { name: outcome }), sessionKey,
+      // The body carries what the group's agent asked for and what the allowed call returned.
+      deps.handleCronMessage(formatTomoEvent("permission", neutralizeTomoEventTags(body), { name: outcome }), sessionKey,
         { showTyping: false, audiences: [groupKey], ...(onTurnBegin ? { onTurnBegin } : {}) })
         .catch((err) => log.error({ err, sessionKey }, "Permission result turn failed to queue"));
     },

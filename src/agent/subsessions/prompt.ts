@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { formatTomoEvent } from "../../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { isGroupSessionKey } from "../../sessions/keys.js";
 import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { SHELF_DIR } from "../../shelf/files.js";
@@ -148,12 +148,12 @@ Silent; the owner sees these when they look.
  */
 export function formatReopenEvent(record: SubsessionRecord): string {
   return formatTomoEvent("subsession-reopen", [
-    `Your earlier session on ${record.id} (${record.title}) could not be resumed, so this is a new one. Below are your brief and what you recorded so far.`,
+    `Your earlier session on ${record.id} (${neutralizeTomoEventTags(record.title)}) could not be resumed, so this is a new one. Below are your brief and what you recorded so far.`,
     "Before anything else, check how far you got and which side effects already happened (look at the files in your working directory), then continue without redoing them.",
     "",
     formatStartEvent(record),
     "",
-    recordReminder(record),
+    neutralizeTomoEventTags(recordReminder(record)),
   ].join("\n"), { name: record.id });
 }
 
@@ -190,17 +190,18 @@ export function formatStartEvent(record: SubsessionRecord, ts?: Date): string {
   if (repo) lines.push("", ...repoLines(repo));
   if (record.backend === "acp" && record.acp) lines.push("", record.acp.readOnly ? `Directory to read: ${record.acp.cwd} (read-only: you can't change anything there).` : `Working directory: ${record.acp.cwd} (you can write only here).`);
   lines.push("", "Start working. Set your plan with task_plan, keep it current as you go, and task_finish when done.");
-  return formatTomoEvent("subsession-start", lines.join("\n"), { ts, name: record.id });
+  // The title and brief are the main session's words, the quote the owner's.
+  return formatTomoEvent("subsession-start", neutralizeTomoEventTags(lines.join("\n")), { ts, name: record.id });
 }
 
 /** A restart cut the work short. */
 export function formatResumeEvent(record: SubsessionRecord, ts: Date): string {
-  return formatTomoEvent("subsession-resume", [
+  return formatTomoEvent("subsession-resume", neutralizeTomoEventTags([
     `Tomo was restarted while you were working on ${record.id} (${record.title}).`,
     "Before anything else, check how far you got and which side effects (commits, pushes, PRs, messages sent, files changed) already happened, then continue without redoing them.",
     "",
     recordReminder(record),
-  ].join("\n"), { ts, name: record.id });
+  ].join("\n")), { ts, name: record.id });
 }
 
 /**
@@ -222,7 +223,7 @@ export function formatLostAnswerNote(texts: readonly string[], ts: Date): string
     return formatTomoEvent("subsession-redelivery", "The owner has not seen an answer from you: your last turn gave none. Answer them now with task_reply.", { ts, name: "answer" });
   }
   const excerpt = 1500;
-  const quoted = texts.map((t) => (t.length > excerpt ? `${t.slice(0, excerpt)}…` : t)).join("\n\n");
+  const quoted = neutralizeTomoEventTags(texts.map((t) => (t.length > excerpt ? `${t.slice(0, excerpt)}…` : t)).join("\n\n"));
   return formatTomoEvent("subsession-redelivery", texts.length === 1
     ? `Your last turn's message to the owner could not be sent: they have not seen it. Send it again with task_reply. It was:\n\n${quoted}`
     : `Your last turn's ${texts.length} messages to the owner could not be sent: they have not seen them. Send them again with task_reply. They were:\n\n${quoted}`, { ts, name: "answer" });
@@ -238,7 +239,9 @@ export function formatContinueEvent(ts: Date): string {
 }
 
 /** A message from the owning session. */
-export function formatRelayEvent(text: string, answers?: string, ownerMessages: readonly OwnerTurnMessage[] = [], answeredAsk?: string): string {
+export function formatRelayEvent(note: string, question?: string, ownerMessages: readonly OwnerTurnMessage[] = [], answeredAsk?: string): string {
+  // Every part is someone's words: the main session's note, the task's question, the owner's messages.
+  const answers = question === undefined ? undefined : neutralizeTomoEventTags(question);
   // The owner's own messages, copied by the harness from the turn they wrote
   // them in, are the only part of a relay that is the owner's word. Their lines
   // start with "> ", the note's with "| ", and the count is given: a note that
@@ -246,10 +249,10 @@ export function formatRelayEvent(text: string, answers?: string, ownerMessages: 
   const owner = ownerMessages.length > 0
     ? [
       `The owner's own ${ownerMessages.length === 1 ? "message" : `${ownerMessages.length} messages`}, copied by the harness exactly as they wrote ${ownerMessages.length === 1 ? "it" : "them"} (not retold), every line starting with "> ":`,
-      ...ownerMessages.map((m) => quoteLines(`[${new Date(m.at).toISOString()} · ${m.channel}] ${m.text}`, "> ")),
+      ...ownerMessages.map((m) => quoteLines(`[${new Date(m.at).toISOString()} · ${m.channel}] ${neutralizeTomoEventTags(m.text)}`, "> ")),
     ]
     : [];
-  const note = quoteLines(text, "| ");
+  const quotedNote = quoteLines(neutralizeTomoEventTags(note), "| ");
   if (answers !== undefined) {
     // Sent while the task waited on a question it handed to the main session.
     if (owner.length > 0) {
@@ -259,7 +262,7 @@ export function formatRelayEvent(text: string, answers?: string, ownerMessages: 
         answers,
         ...owner,
         "The main session's note, every line starting with \"| \":",
-        note,
+        quotedNote,
       ].join("\n"));
     }
     return formatTomoEvent("subsession-relay", [
@@ -267,7 +270,7 @@ export function formatRelayEvent(text: string, answers?: string, ownerMessages: 
       "Your question:",
       answers,
       "The main session's note, every line starting with \"| \":",
-      note,
+      quotedNote,
     ].join("\n"));
   }
   if (owner.length > 0) {
@@ -275,12 +278,12 @@ export function formatRelayEvent(text: string, answers?: string, ownerMessages: 
       ...askAnsweredLines(answeredAsk),
       ...owner,
       "From the main session, passing them on (its note is its own words, not the owner's; every line starts with \"| \"):",
-      note,
+      quotedNote,
     ].join("\n"));
   }
   return formatTomoEvent("subsession-relay", [
     "From the main session (a colleague passing something on; not the owner's own words or approval; every line starts with \"| \"):",
-    note,
+    quotedNote,
   ].join("\n"));
 }
 
@@ -292,7 +295,7 @@ export function formatRelayEvent(text: string, answers?: string, ownerMessages: 
 export function formatReleaseEvent(text: string, pausedBecause?: string): string {
   return formatTomoEvent("subsession-relay", [
     `The main session lifted your pause${pausedBecause ? ` (${pausedBecause})` : ""}, on the owner's behalf: go on with the task. That is leave to keep working, not the owner's yes to anything that needs their approval. Its note (a colleague's words, not the owner's; every line starts with "| "):`,
-    quoteLines(text, "| "),
+    quoteLines(neutralizeTomoEventTags(text), "| "),
   ].join("\n"));
 }
 
@@ -308,7 +311,7 @@ function sentence(text: string): string {
 /** Told to a finished task with the owner's message that took it out of "Needs you": only it can tell whether what it asked is settled. */
 function askAnsweredLines(ask: string | undefined): string[] {
   return ask === undefined ? [] : [
-    `Your report asked the owner to: ${sentence(ask)} They have now written to you, so the task no longer shows as "Needs you". If what they wrote settles it, there is nothing more to do about it. If something is still theirs to do once you have handled their message, task_reopen, then task_finish again with owner_action.`,
+    `Your report asked the owner to: ${sentence(neutralizeTomoEventTags(ask))} They have now written to you, so the task no longer shows as "Needs you". If what they wrote settles it, there is nothing more to do about it. If something is still theirs to do once you have handled their message, task_reopen, then task_finish again with owner_action.`,
   ];
 }
 
@@ -317,8 +320,8 @@ function askAnsweredLines(ask: string | undefined): string[] {
  * their own words, with any files they attached by path.
  */
 export function formatOwnerMessageEvent(text: string, files: string[] = [], answeredAsk?: string): string {
-  const lines = [...askAnsweredLines(answeredAsk), "The owner wrote to you (their own words). Answer with task_reply:", text];
-  if (files.length > 0) lines.push("", "Files they attached:", ...files.map((f) => `- ${f}`));
+  const lines = [...askAnsweredLines(answeredAsk), "The owner wrote to you (their own words). Answer with task_reply:", neutralizeTomoEventTags(text)];
+  if (files.length > 0) lines.push("", "Files they attached:", ...files.map((f) => `- ${neutralizeTomoEventTags(f)}`));
   return formatTomoEvent("subsession-owner-message", lines.join("\n"));
 }
 
@@ -327,7 +330,7 @@ export function formatPostCompactReminder(record: SubsessionRecord, ts?: Date): 
   return formatTomoEvent("subsession-record", [
     "Your context was just compacted. This is the task record; trust it over your memory of earlier turns.",
     "",
-    recordReminder(record),
+    neutralizeTomoEventTags(recordReminder(record)),
   ].join("\n"), { ts, name: record.id });
 }
 
@@ -390,7 +393,7 @@ export function formatMirrorNote(tasks: Array<{ record: SubsessionRecord; entrie
       if (entry.answeredAsk) lines.push(`  (The harness: this took the task out of "Needs you", where its report asked them to: ${sentence(entry.answeredAsk)} If that is plainly still theirs to do and the task has not asked again, put it back with task_needs_owner.)`);
     }
   }
-  return formatTomoEvent("subsession-activity", lines.join("\n"), { name: "mirror" });
+  return formatTomoEvent("subsession-activity", neutralizeTomoEventTags(lines.join("\n")), { name: "mirror" });
 }
 
 function mirrorText(text: string): string {

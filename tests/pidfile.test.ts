@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  acquirePidFile, releasePidFile, isPidAlive, processIdentity, readPidFileRecord,
+  acquirePidFile, pidClaimRefusal, releasePidFile, isPidAlive, processIdentity, readPidFileRecord,
   isRecordedProcessLive, readLivePidFileRecord, stopRecordedDaemon, waitForExit, DAEMON_STOP_TIMEOUT_MS,
 } from "../src/cli/pidfile.js";
 import { getRunningPid } from "../src/cli/status-info.js";
@@ -60,13 +60,22 @@ describe("acquirePidFile", () => {
     writeFileSync(pidFile, `${process.pid}\n`);
     chmodSync(pidFile, 0o000);
     try {
-      expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: false, holder: null });
+      expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: false, holder: null, unreadable: true });
       expect(readLivePidFileRecord(pidFile)).toBeNull();
       expect(existsSync(pidFile)).toBe(true);
     } finally {
       chmodSync(pidFile, 0o600);
     }
     expect(readFileSync(pidFile, "utf-8")).toBe(`${process.pid}\n`);
+  });
+
+  it("tells the person to fix or remove an unreadable pid file, not to retry", () => {
+    const unreadable = pidClaimRefusal({ holder: null, unreadable: true }, "/x/tomo.pid");
+    expect(unreadable).toContain("/x/tomo.pid could not be read");
+    expect(unreadable).toMatch(/Fix its permissions or remove it/);
+    expect(unreadable).not.toMatch(/retry/);
+    expect(pidClaimRefusal({ holder: null }, "/x/tomo.pid")).toMatch(/stayed busy.*retry/);
+    expect(pidClaimRefusal({ holder: 42 }, "/x/tomo.pid")).toBe("Tomo is already running (PID 42). Refusing to start a second instance.");
   });
 
   it("refuses when a LIVE process already holds the file", () => {

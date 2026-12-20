@@ -67,9 +67,8 @@ describe("the memory ledger's privacy boundary", () => {
       return IMPORTS_LEDGER_FROM_OUTSIDE.test(text) || (f.startsWith("src/memory/") && IMPORTS_LEDGER.test(text));
     });
     expect(importing.sort()).toEqual([
-      "src/agent.ts",
+      "src/agent/agent-parts.ts",
       "src/agent/maintenance.ts",
-      "src/agent/turn-wiring.ts",
       "src/cli/memory-verify.ts",
       "src/cli/memory.ts",
       "src/cli/start.ts",
@@ -113,7 +112,7 @@ describe("the memory ledger's privacy boundary", () => {
     // memory_checks is read by the CLI's owner-only commands and status, the
     // owner DM's memory_check_list and memory_check_resolve and the loop (memory/close.ts), never by the web process.
     const checksReaders = files("src").filter((f) => /from\s+["'][^"']*memory\/checks\.js["']/.test(readFileSync(join(REPO, f), "utf8")));
-    expect(checksReaders.sort()).toEqual(["src/agent.ts", "src/agent/maintenance.ts", "src/cli/memory.ts", "src/mcp/memory-check-tools.ts"]);
+    expect(checksReaders.sort()).toEqual(["src/agent/agent-parts.ts", "src/agent/maintenance.ts", "src/cli/memory.ts", "src/mcp/memory-check-tools.ts"]);
     // The loop (memory/close.ts) serves the rollup runner (a count), the
     // owner DM's tools (the only finding text) and the daemon's urgent note (a count).
     const closeUsers = files("src").filter((f) => /(?:from\s+|import\(\s*)["'][^"']*memory\/close\.js["']/.test(readFileSync(join(REPO, f), "utf8")));

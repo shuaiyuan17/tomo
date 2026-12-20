@@ -19,6 +19,7 @@ import {
   Agent,
   MockChannel,
   agentEnv,
+  agentInternals,
   drainQueue,
   expectNoChangeFor,
   installAgentTestHooks,
@@ -165,13 +166,9 @@ describe("cron message delivery", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const internals = agent as unknown as {
-      runWithRetry: (req: unknown) => Promise<string>;
-    };
-    const originalRunWithRetry = internals.runWithRetry.bind(agent);
-    internals.runWithRetry = vi.fn().mockRejectedValueOnce(
+    vi.spyOn(agentInternals(agent).liveSessionManager, "runWithRetry").mockRejectedValueOnce(
       new Error("You've hit your session limit · resets 3:10pm (America/Los_Angeles)"),
-    ) as unknown as typeof internals.runWithRetry;
+    );
 
     await agent.handleCronMessage("Check something", "telegram:12345");
 
@@ -179,7 +176,6 @@ describe("cron message delivery", () => {
       "[error] cron failed: You've hit your session limit · resets 3:10pm (America/Los_Angeles)",
     );
 
-    internals.runWithRetry = originalRunWithRetry;
     const prompts: string[] = [];
     mockSdk.responseFn = (text) => {
       prompts.push(text);
@@ -280,12 +276,9 @@ describe("cron message delivery", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const internals = agent as unknown as {
-      runWithRetry: (req: unknown) => Promise<string>;
-    };
-    internals.runWithRetry = vi.fn().mockRejectedValueOnce(
+    vi.spyOn(agentInternals(agent).liveSessionManager, "runWithRetry").mockRejectedValueOnce(
       new Error("Failed to authenticate. API Error: 401 Invalid authentication credentials"),
-    ) as unknown as typeof internals.runWithRetry;
+    );
 
     await agent.handleCronMessage("Scheduled group task", "telegram:-100123");
 
@@ -567,8 +560,9 @@ describe("compact nudges", () => {
     // branch, a narrower predicate on that catch would leave the latch on
     // for the rest of the session's life, with the compact never asked for
     // again. Force the rejection directly.
-    const real = agent.handleCronMessage.bind(agent);
-    const spy = vi.spyOn(agent, "handleCronMessage").mockImplementation(
+    const background = agentInternals(agent).backgroundTurns;
+    const real = background.handleCronMessage.bind(background);
+    const spy = vi.spyOn(background, "handleCronMessage").mockImplementation(
       async (text, key, options) => {
         if (text.includes("Context usage is at")) throw new Error("session queue exploded");
         return real(text, key, options);

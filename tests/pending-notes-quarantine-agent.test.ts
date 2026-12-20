@@ -8,6 +8,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, mockConfig, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { OwnerNotices } from "../src/agent/owner-notices.js";
 
 installAgentTestHooks();
 
@@ -36,7 +37,7 @@ type Internals = { pendingNotesQueue: { queueNote(k: string, n: string): boolean
 
 describe("a pending notes file that will not read", () => {
   it("is moved aside, the owner is told where it is once, and the marker goes only after the notice was sent", async () => {
-    const ownerNotice = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(true);
+    const ownerNotice = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
     writeFileSync(notesFile(), "{not json");
     const agent = await boot();
     // The first read (here a note queued for some session) finds it.
@@ -53,7 +54,7 @@ describe("a pending notes file that will not read", () => {
   });
 
   it("a run that went away before telling the owner leaves the marker, and the next start tells them", async () => {
-    const ownerNotice = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(true);
+    const ownerNotice = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
     const aside = join(mockConfig.sessionsDir, "_pending_notes.json.corrupt-99");
     writeFileSync(aside, "{not json");
     writeFileSync(marker(), JSON.stringify({ asides: [aside] }));
@@ -65,7 +66,7 @@ describe("a pending notes file that will not read", () => {
   });
 
   it("a notice that could not be sent keeps the marker and is tried again", async () => {
-    const ownerNotice = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValueOnce(false).mockResolvedValue(true);
+    const ownerNotice = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValueOnce(false).mockResolvedValue(true);
     const aside = join(mockConfig.sessionsDir, "_pending_notes.json.corrupt-1");
     writeFileSync(aside, "{not json");
     writeFileSync(marker(), JSON.stringify({ asides: [aside] }));
@@ -83,7 +84,7 @@ describe("a pending notes file that will not read", () => {
   });
 
   it("a marker naming a file whose move never happened sends no notice and is cleared", async () => {
-    const ownerNotice = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(true);
+    const ownerNotice = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
     writeFileSync(marker(), JSON.stringify({ asides: [join(mockConfig.sessionsDir, "_pending_notes.json.corrupt-7")] }));
     const agent = await boot();
     await waitFor(() => expect(existsSync(marker())).toBe(false));
@@ -92,7 +93,7 @@ describe("a pending notes file that will not read", () => {
   });
 
   it("with no owner to tell, the marker stays for a later start and nothing is retried", async () => {
-    const ownerNotice = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(false);
+    const ownerNotice = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(false);
     writeFileSync(marker(), "{garbled");
     const agent = await boot({});
     await waitFor(() => expect(ownerNotice).toHaveBeenCalledTimes(1));
@@ -104,7 +105,7 @@ describe("a pending notes file that will not read", () => {
 
 describe("Tomo's database at start", () => {
   it("a damaged tomo.db is found at boot, left as it is, and the owner told how to repair it", async () => {
-    const ownerNotice = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(true);
+    const ownerNotice = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
     mkdirSync(join(mockConfig.tomoHome, "data"), { recursive: true });
     write(mockConfig.dbPath, "not a database ".repeat(300));
     const agent = await boot();
@@ -118,7 +119,7 @@ describe("Tomo's database at start", () => {
   });
 
   it("an old _pending_notes.json is imported at boot and its notes reach the next turn", async () => {
-    vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(true);
+    vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
     writeFileSync(notesFile(), JSON.stringify({ version: 1, notes: { "imessage:700": ["carried over from the file"] } }));
     const agent = await boot();
     expect(existsSync(notesFile())).toBe(false);

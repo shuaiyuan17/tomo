@@ -42,8 +42,7 @@ type AgentInstance = InstanceType<typeof Agent>;
 
 interface Internals {
   router: { summonGroup(channel: string, chatId: string): void };
-  liveSessionManager: { variantSwitchBlocker(...args: unknown[]): string | undefined };
-  runWithRetry(req: { key: string; prompt: string }): Promise<string>;
+  liveSessionManager: { variantSwitchBlocker(...args: unknown[]): string | undefined; runWithRetry(req: { key: string; prompt: string }): Promise<string> };
   promptVariantFor(key: string): { required: boolean };
   deferredTurns: { poll(): void; has(key: string): boolean; now: () => number; keys: Map<string, { turns: DeferredTurn[] }> };
   pendingNotesQueue: { queueNote(key: string, note: string): boolean };
@@ -75,8 +74,8 @@ const count = (text: string, part: string) => text.split(part).length - 1;
 function busy(agent: AgentInstance): { busy: boolean } {
   const state = { busy: true };
   const it = internals(agent);
-  const real = it.runWithRetry.bind(agent);
-  it.runWithRetry = (req) => (state.busy && it.promptVariantFor(req.key).required
+  const real = it.liveSessionManager.runWithRetry.bind(it.liveSessionManager);
+  it.liveSessionManager.runWithRetry = (req) => (state.busy && it.promptVariantFor(req.key).required
     ? Promise.reject(new SharedPromptUnavailableError("background tasks are running"))
     : real(req));
   const blocker = it.liveSessionManager.variantSwitchBlocker.bind(it.liveSessionManager);
@@ -361,7 +360,7 @@ describe("waiting too long", () => {
     const { agent, tg, poll } = await busyWithSummon();
     await tg.simulateMessage(groupMsg("@tomo SLOW-ASK"));
     await drainQueue(agent);
-    const notify = vi.spyOn(agent, "notifyOwner").mockResolvedValue(false);
+    const notify = vi.spyOn(agent["ownerNotices"], "notifyOwner").mockResolvedValue(false);
     let at = Date.now() + WAITING_NOTICE_MS + 1;
     internals(agent).deferredTurns.now = () => at;
     for (let i = 0; i < 5; i++) await poll();
@@ -426,7 +425,7 @@ describe("a group's background turn while the owner's session is busy", () => {
 
   it("is on disk from the moment it is queued: a restart during its first attempt does not lose it", async () => {
     const first = await busyWithSummon();
-    internals(first.agent).runWithRetry = () => new Promise(() => {});
+    internals(first.agent).liveSessionManager.runWithRetry = () => new Promise(() => {});
     await first.agent.delegateToSession("shuai", "FIRST-ATTEMPT", GROUP);
     await first.agent.delegateToSession("shuai", "QUEUED-BEHIND", GROUP);
     await waitFor(() => expect(rows().map((r) => JSON.parse(r.turn).prompt).join()).toMatch(/FIRST-ATTEMPT.*QUEUED-BEHIND/s));
@@ -509,7 +508,7 @@ describe("a group's background turn while the owner's session is busy", () => {
     await tg.simulateMessage(ownerMsg("seed hello"));
     await drainQueue(agent);
     tg.clearDelivered();
-    internals(agent).runWithRetry = () => Promise.reject(new SharedPromptUnavailableError("x"));
+    internals(agent).liveSessionManager.runWithRetry = () => Promise.reject(new SharedPromptUnavailableError("x"));
     expect(await agent.handleCronMessage("OWNER-CRON", OWNER)).toBe(false);
     expect(tg.delivered.some((d) => d.text.includes("[error]"))).toBe(true);
     await agent.stop();

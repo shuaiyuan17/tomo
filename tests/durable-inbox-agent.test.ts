@@ -28,6 +28,7 @@ import { InboxPersistError } from "../src/agent/inbound-dispatcher.js";
 import { ChannelStartRetrying } from "../src/channels/types.js";
 import { transcriptFileStem } from "../src/sessions/transcript-names.js";
 import { sharedTomoDb } from "../src/db/index.js";
+import { OwnerNotices } from "../src/agent/owner-notices.js";
 
 installAgentTestHooks();
 
@@ -57,7 +58,7 @@ function openInbox(): DurableInbox {
  * (the real one would also lose its timers and promise chains).
  */
 function crash(agent: Agent): void {
-  (agent as unknown as { batcher: { drainForShutdown(): unknown } }).batcher.drainForShutdown();
+  agent["inboundDispatcher"].batcher.drainForShutdown();
   (agent as unknown as { inbox?: DurableInbox }).inbox?.close();
 }
 
@@ -340,7 +341,7 @@ describe("durable inbox: a message whose turn keeps taking Tomo down", () => {
       crash(again.agent);
     }
 
-    const notify = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(true);
+    const notify = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
     try {
       const last = await boot();
       await expectNoChangeFor(() => expect(mockSdk.promptsBySession.some((p) => p.text.includes("this one breaks things"))).toBe(false), 30);
@@ -439,7 +440,7 @@ describe("durable inbox: a write that fails at ingress", () => {
 
   it("telegram: already acknowledged, so it is answered in memory and the owner is told", async () => {
     const { agent, channel } = await bootWith("telegram", failingWrite);
-    const notify = vi.spyOn(agent, "notifyOwner").mockResolvedValue(true);
+    const notify = vi.spyOn(agent["ownerNotices"], "notifyOwner").mockResolvedValue(true);
     mockSdk.responseFn = async () => "answered anyway";
 
     expect(await channel.simulateMessage(makeMsg({ id: "t1", chatId: "571", text: "hello" }))).toBe(true);

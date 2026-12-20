@@ -54,7 +54,6 @@ interface Internals {
   };
   promptVariantFor(key: string): { shared: boolean; required: boolean };
   inboundDispatcher: { steerNeedsSharedPrompt(key: string, items: unknown[]): boolean };
-  runWithRetry(req: { prompt: string }): Promise<string>;
 }
 const internals = (agent: AgentInstance) => agent as unknown as Internals;
 
@@ -322,7 +321,7 @@ describe("steering and the prompt variant", () => {
       expect(ran("GROUP-MIDTURN")).toEqual([]);
     });
     // While it waits behind the owner's turn, shutdown can still find it.
-    const queued = [...agent["queuedInbound"].values()];
+    const queued = [...agent["inboundDispatcher"].queuedInbound.values()];
     expect(queued.some((work) => work.items.some((item) => item.message.text === "GROUP-MIDTURN"))).toBe(true);
 
     release();

@@ -11,6 +11,7 @@ import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, makeMsg, 
 import { watchBus } from "../src/watch/bus.js";
 import { MAX_AUTO_RESUMES, type RunningAgentsLedger } from "../src/agent/running-agents-ledger.js";
 import type { WatchTask } from "../src/watch/protocol.js";
+import { OwnerNotices } from "../src/agent/owner-notices.js";
 
 installAgentTestHooks();
 
@@ -230,7 +231,7 @@ describe("auto-resume of interrupted subagents", () => {
   });
 
   it(`a subagent cut off again after ${MAX_AUTO_RESUMES} resumes is refused by the gate and reported to the owner`, async () => {
-    const owner = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(true);
+    const owner = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
     let run = await boot();
     await haveSession(run.channel, "712");
     watchBus.publish({ type: "tasks", sessionKey: "imessage:712", tasks: [task("loop712")] });
@@ -266,7 +267,7 @@ describe("auto-resume of interrupted subagents", () => {
   });
 
   it("a failure notice that could not be sent is sent on the next start", async () => {
-    const owner = vi.spyOn(Agent.prototype, "notifyOwner").mockResolvedValue(false);
+    const owner = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(false);
     let run = await boot();
     await haveSession(run.channel, "719");
     watchBus.publish({ type: "tasks", sessionKey: "imessage:719", tasks: [task("lost719")] });

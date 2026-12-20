@@ -108,7 +108,7 @@ function configure(s: Settings): void {
   });
 }
 
-const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
 const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as SessionOptions;
 

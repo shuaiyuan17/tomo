@@ -77,9 +77,8 @@ describe("memory change note on a live session", () => {
       restoreInterruptedPendingNotes(key: string, drained: string): void;
     };
     type Internals = {
-      queuePendingNote(key: string, note: string): boolean;
       turnRunner: { deps: Deps };
-      pendingNotesQueue: { peekNotes(key: string): string[]; inflight: Map<string, unknown[]> };
+      pendingNotesQueue: { queueNote(key: string, note: string): boolean; peekNotes(key: string): string[]; inflight: Map<string, unknown[]> };
     };
 
     async function liveAgent() {
@@ -98,7 +97,7 @@ describe("memory change note on a live session", () => {
     it("a steered turn carries no second note; both settle cleanly", async () => {
       const { agent, key, a, deps } = await liveAgent();
       mockWorkspace.promptContext = { memory: ["- [Travel](travel.md)", "- [Coffee](coffee.md)"], people: [] };
-      a.queuePendingNote(key, "durable note");
+      a.pendingNotesQueue.queueNote(key, "durable note");
       const drained = deps.drainPendingNotes(key);
       const first = deps.takePromptContextNote(key)!;
       expect(first.prefix).toContain("+ - [Coffee](coffee.md)");
@@ -120,7 +119,7 @@ describe("memory change note on a live session", () => {
     it("a first turn that did not complete puts back only its durable note, and both changes are told again", async () => {
       const { agent, key, a, deps } = await liveAgent();
       mockWorkspace.promptContext = { memory: ["- [Travel](travel.md)", "- [Coffee](coffee.md)"], people: [] };
-      a.queuePendingNote(key, "durable note");
+      a.pendingNotesQueue.queueNote(key, "durable note");
       const drained = deps.drainPendingNotes(key);
       const first = deps.takePromptContextNote(key)!;
       mockWorkspace.promptContext = { memory: ["- [Travel](travel.md)", "- [Coffee](coffee.md)", "- [Tea](tea.md)"], people: [] };

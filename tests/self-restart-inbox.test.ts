@@ -71,7 +71,7 @@ async function boot(): Promise<{ agent: AgentInstance; channel: InstanceType<typ
   resetConfig({ inbox: true, imessageInboundSettleMs: 0, tomoHome: mockConfig.tomoHome });
   const agent = new Agent();
   const ownerNotices: string[] = [];
-  vi.spyOn(agent, "notifyOwner").mockImplementation(async (text) => { ownerNotices.push(JSON.stringify(text)); return true; });
+  vi.spyOn(agent["ownerNotices"], "notifyOwner").mockImplementation(async (text) => { ownerNotices.push(JSON.stringify(text)); return true; });
   const channel = new MockChannel("imessage");
   agent.addChannel(channel);
   await agent.start();

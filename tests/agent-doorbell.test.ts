@@ -14,6 +14,7 @@ import {
   MockChannel,
   SessionStore,
   agentEnv,
+  agentInternals,
   drainQueue,
   installAgentTestHooks,
   makeMsg,
@@ -479,12 +480,11 @@ describe("proactiveDelivery: app", () => {
     const { agent } = await setup("app");
     const calls: Array<{ deliveryTarget?: unknown }> = [];
     const internals = agent as unknown as {
-      handleCronMessage: (m: string, k: string, o: { deliveryTarget?: unknown }) => Promise<boolean>;
-      backgroundTurns: { restateUndeliveredReply: (k: string, t: unknown) => void };
+      backgroundTurns: { restateUndeliveredReply: (k: string, t: unknown) => void; handleCronMessage: (m: string, k: string, o: { deliveryTarget?: unknown }) => Promise<boolean> };
       doorbell: { route(t: unknown): { channel: unknown; chatId: string } };
     };
-    // The restate turn goes through the agent's own entry, as every other scheduled turn does.
-    internals.handleCronMessage = async (_m, _k, o) => { calls.push(o); return true; };
+    // The restate turn goes through the scheduled-turn entry, as every other scheduled turn does.
+    internals.backgroundTurns.handleCronMessage = async (_m, _k, o) => { calls.push(o); return true; };
     const tg = new MockChannel("telegram");
     internals.backgroundTurns.restateUndeliveredReply(OWNER_KEY, internals.doorbell.route({ channel: tg, chatId: "12345" }));
     internals.backgroundTurns.restateUndeliveredReply(OWNER_KEY, { channel: tg, chatId: "12345" });
@@ -496,7 +496,7 @@ describe("proactiveDelivery: app", () => {
 
   it("sends nothing, records nothing and rings nothing for a send_message that is only NO_REPLY", async () => {
     const { agent, tg, web } = await setup("app");
-    const pendingNotes = vi.spyOn(agent as unknown as { queuePendingNote(key: string, note: string): void }, "queuePendingNote");
+    const pendingNotes = vi.spyOn(agentInternals(agent).pendingNotesQueue, "queueNote");
     const before = lastAssistant();
 
     const result = await agent.sendToSession("owner", "  NO_REPLY\n");

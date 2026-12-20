@@ -66,7 +66,7 @@ function setup(enabled = true) {
   const tg = new DeletingChannel("telegram");
   agent.addChannel(im);
   agent.addChannel(tg);
-  const registry = agent["turnAudiences"];
+  const registry = agent["turnScope"].turnAudiences;
   const tools = (sessionKey: string) =>
     (createTomoInternalMcpServer(agent, sessionKey) as unknown as { tools: ToolHandle[] }).tools;
   const call = (sessionKey: string, name: string, args: Record<string, unknown>) =>

@@ -62,7 +62,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
 const call = async (agent: AgentInstance, key: string, name: string, args: Record<string, unknown>) => toolsOf(agent, key).find((t) => t.name === name)!.handler(args, {});
 

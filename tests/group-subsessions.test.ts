@@ -57,7 +57,7 @@ async function boot(policies: Record<string, GroupPolicyEntry>): Promise<AgentIn
   return agent;
 }
 
-const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
 
 /** One tool call on `key`, on a turn of these audiences. */

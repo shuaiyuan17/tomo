@@ -50,7 +50,7 @@ export function createCredentialBroker(parts: BrokerParts & { ownerNotices: Pick
       backgroundTurns.handleCronMessage(formatTomoEvent("credential", neutralizeTomoEventTags(body), { name: "result" }), sessionKey, { showTyping: false, ...pinned })
         .catch((err) => log.error({ err, sessionKey }, "Credential result turn failed to queue"));
     },
-    // Deferred: the first load runs in Agent's constructor, before any channel
+    // Deferred: the first load runs while the Agent is built, before any channel
     // is added, and the notice would have nowhere to go.
     notifyOwner: (text) => {
       setTimeout(() => {

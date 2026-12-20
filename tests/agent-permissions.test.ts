@@ -309,7 +309,7 @@ function ownerReply(im: MockChannel, text: string, replyToId: string) {
 describe("groupFullAccess through the Agent", () => {
   beforeEach(() => { vi.clearAllMocks(); mockSdk.responseFn = () => "ok"; });
   const OTHER_GROUP_KEY = "imessage:any;+;group2";
-  const registry = (agent: InstanceType<typeof Agent>) => agent["turnAudiences"];
+  const registry = (agent: InstanceType<typeof Agent>) => agent["turnScope"].turnAudiences;
   const topic = "---\ndescription: x\n---\n- a fact\n";
   const tool = (tools: ToolHandle[], name: string) => tools.find((t) => t.name === name);
   const mem = (...p: string[]) => join(mockConfig.workspaceDir, "memory", ...p);

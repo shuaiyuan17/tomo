@@ -2,7 +2,7 @@ import { Command } from "commander";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { defaultRuntimePaths } from "../runtime-paths.js";
-import { acquirePidFile, readPidFileRecord, releasePidFile } from "./pidfile.js";
+import { acquirePidFile, pidClaimRefusal, readPidFileRecord, releasePidFile } from "./pidfile.js";
 import { SHUTDOWN_DEADLINE_MS } from "./service.js";
 import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } from "../db/lock.js";
 import { getRunningPid } from "./status-info.js";
@@ -199,11 +199,7 @@ async function startForeground(): Promise<void> {
 function claimDaemon(): void {
   const acquired = acquirePidFile(PID_FILE);
   if (!acquired.ok) {
-    console.error(
-      acquired.holder === null
-        ? `Could not make sure no other Tomo is running: ${PID_FILE} could not be read, or its lock (${PID_FILE}.lock) stayed busy. Another tomo process may be starting or stopping; refusing to start a second instance. Check \`tomo status\` and retry.`
-        : `Tomo is already running (PID ${acquired.holder}). Refusing to start a second instance.`,
-    );
+    console.error(pidClaimRefusal(acquired, PID_FILE));
     process.exit(1);
   }
   if (acquired.tookOverStale !== null) {

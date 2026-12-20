@@ -345,10 +345,19 @@ export type PidFileAcquisition =
   | { ok: true; tookOverStale: number | null }
   /**
    * Another live daemon holds it; `holder` is its pid. Null when no holder
-   * could be identified: the takeover lock stayed busy for the whole wait
-   * budget, or the file was being churned by something outside this module.
+   * could be identified: the file could not be read (`unreadable`), the
+   * takeover lock stayed busy for the whole wait budget, or the file was
+   * being churned by something outside this module.
    */
-  | { ok: false; holder: number | null };
+  | { ok: false; holder: number | null; unreadable?: true };
+
+/** What `tomo start` says when it refuses to claim the pid file. */
+export function pidClaimRefusal(refused: { holder: number | null; unreadable?: true }, pidFile: string): string {
+  if (refused.holder !== null) return `Tomo is already running (PID ${refused.holder}). Refusing to start a second instance.`;
+  // Waiting does not help an unreadable file: it stays so until someone fixes it.
+  if (refused.unreadable) return `Could not make sure no other Tomo is running: ${pidFile} could not be read. Refusing to start a second instance. Fix its permissions or remove it (after checking no tomo process is running, e.g. with \`pgrep -fl tomo\`), then start again.`;
+  return `Could not make sure no other Tomo is running: the lock on ${pidFile} (${pidFile}.lock) stayed busy, or the file kept changing. Another tomo process may be starting or stopping; refusing to start a second instance. Check \`tomo status\` and retry.`;
+}
 
 /**
  * Claim the daemon pid file, atomically. A check-then-act here would let two
@@ -393,7 +402,7 @@ export function acquirePidFile(
           record = readPidFileToReplace(pidFile);
         } catch {
           // Whoever it names cannot be told: not proven alone.
-          return { ok: false, holder: null };
+          return { ok: false, holder: null, unreadable: true };
         }
         // `record.pid === pid` is us (or a recycled pid that happens to be
         // ours): not a second daemon, so take it over, without reporting a

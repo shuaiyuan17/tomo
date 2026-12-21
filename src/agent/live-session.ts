@@ -790,7 +790,9 @@ export class LiveSession implements RuntimeSession {
     // progress, typed error, model, suggestion) goes to the watch bus for the
     // web UI. Observability only: it never touches turn state.
     const signal = sdkSignalOf(event);
-    if (signal) this.publishSignal(signal);
+    // A suggestion follows its turn's result. If another turn has started or
+    // is queued by the time it lands, it predicts a message already sent.
+    if (signal && !(signal.kind === "suggestion" && this.isBusy())) this.publishSignal(signal);
 
     // Subagent events never reach the channel callbacks or `parts`; the main
     // agent folds the result into its reply.

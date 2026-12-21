@@ -1886,6 +1886,28 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
     expect(session.isBusy()).toBe(false);
     off();
   });
+
+  it("drops a suggestion that lands after the next message was sent", async () => {
+    const { session, harness } = makeSession();
+    const { seen, off } = await signals();
+    const first = session.send({ text: "hello", onBlock: () => {} });
+    await flushMicrotasks();
+    harness.pushEvent(assistantEvent("Hi."));
+    harness.pushEvent(resultEvent());
+    await expect(first).resolves.toBe("Hi.");
+    const second = session.send({ text: "and tomorrow?", onBlock: () => {} });
+    await flushMicrotasks();
+    harness.pushEvent({ type: "prompt_suggestion", suggestion: "and tomorrow?" });
+    await flushMicrotasks();
+    expect(seen.filter((s) => (s as { kind: string }).kind === "suggestion")).toEqual([]);
+    harness.pushEvent(assistantEvent("Sunny."));
+    harness.pushEvent(resultEvent());
+    await expect(second).resolves.toBe("Sunny.");
+    harness.pushEvent({ type: "prompt_suggestion", suggestion: "and Friday?" });
+    await flushMicrotasks();
+    expect(seen.filter((s) => (s as { kind: string }).kind === "suggestion")).toEqual([{ kind: "suggestion", text: "and Friday?" }]);
+    off();
+  });
 });
 
 describe("LiveSession: read receipts (user_message_uuids)", () => {

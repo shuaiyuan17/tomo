@@ -76,7 +76,53 @@ export function cleanSuggestion(value: unknown): string | undefined {
   const raw = text(value, SUGGESTION_LIMIT * 2);
   if (!raw) return undefined;
   const cleaned = raw.replace(/^(?:\[[^\]\n]{1,200}\]\s*)+/, "").replace(/\s+/g, " ").trim();
-  return cleaned ? cleaned.slice(0, SUGGESTION_LIMIT) : undefined;
+  if (!cleaned || isMetaSuggestion(cleaned)) return undefined;
+  return cleaned.slice(0, SUGGESTION_LIMIT);
+}
+
+/**
+ * The CLI asks the predictor for the owner's next words "or nothing", and
+ * drops a few ways of saying "nothing" itself ("no obvious next", "stay
+ * silent"). Others get through ("Not sure there's an obvious next step to
+ * suggest here."): a hedge or refusal about the suggestion itself, never
+ * something the owner would send.
+ */
+const META_SUGGESTION: readonly RegExp[] = [
+  /^\W*(?:none|nothing|n\/a|no suggestion|empty|silence|\.\.\.|…)\W*$/i,
+  /\bas an ai\b/i,
+  /\bstay(?:s|ing)? silent\b|\bsilence\b/i,
+  /\b(?:obvious|clear) next step\b/i,
+  /\b(?:not sure|unsure|unclear|no|nothing|none|isn't|is not|don't|do not|can't|cannot|hard to)\b[^.!?]{0,40}\b(?:suggest\w*|predict\w*|next step|follow[- ]?up)\b/i,
+  /(?:不确定|不太确定|没有|暂无|无法|想不到|不清楚|不好说).{0,12}(?:建议|下一步|后续)/u,
+  /作为\s*(?:一个)?\s*AI|保持沉默/iu,
+];
+
+function isMetaSuggestion(suggestion: string): boolean {
+  const s = suggestion.replace(/[\u2018\u2019]/g, "'");
+  return META_SUGGESTION.some((re) => re.test(s));
+}
+
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const LATIN_WORD = /[A-Za-z]+(?:'[A-Za-z]+)?/g;
+
+/** True for text with CJK in it, false for text with letters and none, undefined for neither (an emoji, a number). */
+export function writtenInCjk(value: string): boolean | undefined {
+  if (CJK.test(value)) return true;
+  return /\p{L}/u.test(value) ? false : undefined;
+}
+
+/**
+ * A predicted message must be in the owner's language. `recentCjk`: whether
+ * each of his last few messages (oldest first) was written in CJK. When most
+ * were, an English sentence (three words or more, no CJK) is not his; a short
+ * "ok" or "go ahead" still is.
+ */
+export function suggestionFitsLanguage(suggestion: string, recentCjk: readonly boolean[]): boolean {
+  if (recentCjk.length === 0) return true;
+  const cjk = recentCjk.filter(Boolean).length;
+  if (cjk * 2 <= recentCjk.length) return true;
+  if (CJK.test(suggestion)) return true;
+  return (suggestion.match(LATIN_WORD)?.length ?? 0) < 3;
 }
 
 /** The signal an SDK event carries, if any. Subagent events (parent_tool_use_id) carry none. */

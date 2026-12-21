@@ -135,6 +135,9 @@ export const notices = {
     recovered: "{{name}} 恢复过来了",
     unhappy: "{{name}} 看起来很不开心",
   },
+  takeover: {
+    ring: "Tomo 需要你接管浏览器：{{site}}。原因（agent 写的）：{{reason}}\n打开网页端接管，10 分钟内有效。",
+  },
   update: "Tomo v{{latest}} 已发布（当前：v{{current}}）。\n运行：tomo update",
   group: {
     activated: "Tomo 已在这个群启用。",

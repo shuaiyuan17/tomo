@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TAKEOVER_ENDINGS, type WebTakeover } from "./takeover-protocol.js";
 import type { ContextCategory, SessionMessage, SessionStats } from "../sessions/types.js";
 import type { CronRunStatus, CronSchedule } from "../cron/types.js";
 import type { HomeScene } from "../home/scene.js";
@@ -667,6 +668,8 @@ export type WebEvent =
   | { type: "credential-request"; request: WebCredentialRequest | null }
   /** Every open permission request; empty: none. Replaces the page's copy. */
   | { type: "permission-requests"; requests: WebPermissionRequest[] }
+  /** The open browser takeover (at most one); empty: none. Replaces the page's copy. */
+  | { type: "takeovers"; takeovers: WebTakeover[] }
   /** All tasks of one session, live and recently ended. Replaces the page's copy for that session. */
   | { type: "tasks"; sessionId: string; tasks: WebTask[] }
   /** Tomo reacted to (null: took back its reaction on) one of the owner's web messages. */
@@ -681,7 +684,7 @@ export interface WebBootstrap extends WebCatalog {
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
   /** Absent on older daemons. `homePage`: SHA-256 of the embedded room page, GET /home/page. */
-  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean };
+  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; takeover?: boolean };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   /** `externalOrigin`: `web.externalOrigin` (the Tailscale Serve address) when set, where a copied link points; absent on older daemons. */
@@ -698,6 +701,8 @@ export interface WebBootstrap extends WebCatalog {
   credentialRequest?: WebCredentialRequest | null;
   /** The open permission requests, so a reload still shows their cards (absent: none, or an older daemon). */
   permissionRequests?: WebPermissionRequest[];
+  /** The open browser takeover's card, so a reload still shows it (absent: none, or an older daemon). */
+  takeovers?: WebTakeover[];
 }
 /** One tick of the read-only screen view: a JPEG when live, otherwise why there is none. */
 export interface WebScreenFrame { status: "live" | "locked" | "away" | "unconfirmed" | "unavailable" | "too_large"; capturedAt: number; jpeg?: string }
@@ -850,49 +855,7 @@ export interface WebTodos {
 }
 /** Finished todos one `/todos` response carries. */
 export const MAX_WEB_TODO_RESOLUTIONS = 20;
-/** A figure this machine does not give is `null`, never zero. Bytes, epoch ms; labels are the client's to write. */
-export interface WebMachine {
-  sampledAt: number;
-  platform: "macos" | "linux" | "other";
-  /** `percent` of the whole machine (0–100, every core busy = 100). */
-  cpu: { percent: number | null; cores: number | null };
-  /** `usedBytes`: what cannot simply be given back (file caches are not counted). */
-  memory: { totalBytes: number | null; usedBytes: number | null; pressure: "normal" | "warning" | "critical" | null };
-  /** `totalBytes` 0: none set up (Linux), or none in use right now (macOS makes it as needed). */
-  swap: { totalBytes: number; usedBytes: number } | null;
-  /** 1, 5 and 15 minute load averages. */
-  load: [number, number, number] | null;
-  uptimeSeconds: number | null;
-  volumes: WebMachineVolume[];
-  /** The processes using the most CPU and the most memory (the union, by CPU); null: the process list could not be read. */
-  processes: WebMachineProcess[] | null;
-  /** Everything Tomo started, itself included, added up. */
-  tomo: { cpuPercent: number; memoryBytes: number; count: number } | null;
-  /** The last hour, oldest first, one point per `stepMs`; kept in memory, so it starts over with Tomo. */
-  history: { stepMs: number; spanMs: number; points: WebMachinePoint[] };
-}
-export interface WebMachinePoint { at: number; cpuPercent: number | null; memoryPercent: number | null }
-/** What a volume is to Tomo: the system's own, or where it keeps its data, its workspace or its backups. */
-export type WebMachineVolumeRole = "system" | "data" | "workspace" | "backup";
-/** One disk volume. Sizes are null when it could not be read (an external disk that is not mounted). */
-export interface WebMachineVolume {
-  /** The mount point's own name ("Claw"), null for the system volume or one that could not be read. */
-  name: string | null;
-  roles: WebMachineVolumeRole[];
-  totalBytes: number | null; usedBytes: number | null; freeBytes: number | null;
-}
-/** One process: its name and what it is to Tomo, never its command line or path. */
-export interface WebMachineProcess {
-  pid: number; name: string;
-  /** Share of the whole machine (0–100), like `cpu.percent`; times `cpu.cores` is the per-core figure `top` shows. */
-  cpuPercent: number;
-  memoryBytes: number;
-  /** null: not Tomo's. `helper`: anything else one of these started (a tool, a build, an MCP server). */
-  kind: "daemon" | "web" | "claude" | "codex" | "channel" | "helper" | null;
-  /** The conversation it works for, when that is known. `taskId` ("s12"): a sub-session. */
-  session: WebMachineSession | null;
-}
-export interface WebMachineSession { kind: "owner" | "group" | "task" | "other"; title: string | null; taskId: string | null }
+export type { WebMachine, WebMachinePoint, WebMachineProcess, WebMachineSession, WebMachineVolume, WebMachineVolumeRole } from "./machine-protocol.js";
 export interface WebMemorySearch { results: Array<{ path: string; line: number; text: string }>; truncated: boolean; unreadable: number; missing: boolean }
 export interface WebCronJob {
   /** Hash of the job's intent; a confirmed change must name the revision it reviewed. */
@@ -1203,6 +1166,11 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("subsession-done"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionDoneSchema, groups: z.literal(true).optional() }).strict(),
   /** Revoke a group's Always allow, for the permission broker. */
   z.object({ method: z.literal("permission-revoke"), epoch: z.uuid(), grantId: permissionRevokeSchema.shape.grantId }).strict(),
+  /** The owner pressed Take over on the card: which space and tab the web process's bridge binds. */
+  z.object({ method: z.literal("takeover-accept"), epoch: z.uuid(), id: z.uuid() }).strict(),
+  /** A takeover ended (handed back, given up, or its time ran out), with the tab's address then. */
+  z.object({ method: z.literal("takeover-finish"), epoch: z.uuid(), id: z.uuid(), result: z.enum(TAKEOVER_ENDINGS),
+    url: z.string().max(8_192).optional(), label: z.string().regex(/^p\d{1,4}$/).optional() }).strict(),
 ]);
 export type Rpc = z.infer<typeof rpcSchema>;
 /**
@@ -1216,7 +1184,7 @@ export function rpcTimeoutMs(method: Rpc["method"]): number {
   return method === "usage" ? USAGE_RPC_TIMEOUT_MS
     : method === "mcp-reconnect" || method === "mcp-login" || method === "mcp-login-complete" ? MCP_RECONNECT_RPC_TIMEOUT_MS : RPC_TIMEOUT_MS;
 }
-export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests">;
+export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests" | "takeovers">;
 export type WebStreamSnapshot = WebSnapshot & { resync: boolean };
 export interface WebSync { snapshot: WebSnapshot; replay: EventEnvelope[] | null }
 /** Daemon answer to the `task` RPC. `sessionKey` stays inside the web process. */

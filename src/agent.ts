@@ -407,6 +407,12 @@ export class Agent extends AgentParts {
     } catch (err) {
       log.warn({ err }, "Could not reconcile the permission ledger");
     }
+    try {
+      // A takeover the last run left open ended with it: its session is told.
+      this.browserTakeover.recoverAtStartup();
+    } catch (err) {
+      log.warn({ err }, "Could not close the browser takeovers the last run left open");
+    }
     this.sessionAccess.tellWithheldDirectories();
     this.sessionAccess.tellGroupMcpOff(mcpServersSeen).catch((err) => log.warn({ err }, "Could not tell the owner about the groups' MCP servers; tried again at the next start"));
     this.maintenance.start(this.sessions, this.mcpOAuthManager, (id) => this.liveSessionManager.keyForSdkSession(id) !== undefined);
@@ -478,6 +484,7 @@ export class Agent extends AgentParts {
     await boundedShutdownStep("task backends", ACP_SHUTDOWN_TIMEOUT_MS, () => this.subsessionWiring.stopBackends());
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
+    this.browserTakeover.shutdown();
     const sweep = this.maintenance.stop();
     this.pendingNotesNotice.stop();
     this.commands.stop();

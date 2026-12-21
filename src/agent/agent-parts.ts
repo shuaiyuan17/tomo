@@ -39,6 +39,7 @@ import { MIXED_AUDIENCE_KEY } from "./audience.js";
 import { BackgroundTurns, type BackgroundTurnsDeps } from "./background-turns.js";
 import { BlockedInboundLog } from "./blocked-inbound-log.js";
 import { createCredentialBroker, createPermissionBroker } from "./broker-wiring.js";
+import { createTakeoverService } from "./takeover-wiring.js";
 import { ChatCommandHandler, type ChatCommandDeps } from "./commands.js";
 import { ContextNudger } from "./context-nudger.js";
 import { subagentTranscriptExists } from "./cross-session-guard.js";
@@ -627,6 +628,10 @@ export class AgentParts {
     router: this.router, backgroundTurns: this.backgroundTurns, ownerNotices: this.ownerNotices, getChannel: (name) => this.getChannel(name),
     sessionAccess: this.sessionAccess, sandboxReload: this.sandboxReload, turnScope: this.turnScope, sessions: this.sessions,
   });
+  /** `browser_takeover`: the owner operates one ego tab from the web UI. Read by the internal MCP server and the web channel. */
+  readonly browserTakeover = createTakeoverService({
+    backgroundTurns: this.backgroundTurns, ownerNotices: this.ownerNotices, getChannel: (name) => this.getChannel(name),
+  });
   /** Sub-sessions: the service, its backends and the web Tasks rail (agent/subsessions/wiring.ts). */
   protected readonly subsessionWiring: SubsessionWiring = new SubsessionWiring({
     sessions: this.sessions,
@@ -654,6 +659,7 @@ export class AgentParts {
   readonly toolPorts: TomoToolPorts = {
     access: this.sessionAccess, turns: this.turnScope, send: this.proactive, sessions: this.sessions, compact: this.liveSessionManager,
     subsessions: this.subsessions, permissionBroker: this.permissionBroker, credentialBroker: this.credentialBroker,
+    takeover: config.web.enabled ? this.browserTakeover : undefined,
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
     ownerFullPromptTurn: (key) => !!config.owner && key === ownerSessionKey(config.owner) && !this.promptVariantFor(key).shared && this.liveSessionManager.hasSharedPrompt(key) === false,
     memoryOriginFor: (key) => this.turnScope.memoryOriginFor(key, this.hasBackgroundWork(key)),

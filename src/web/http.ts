@@ -5,6 +5,7 @@ import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES, type ReceiveOptions } from "./
 import type { WebData } from "./data.js";
 import type { MachineMonitor } from "../machine/monitor.js";
 import type { ScreenLoop } from "./screen.js";
+import type { TakeoverHost } from "./takeover.js";
 import { MemoryReadError } from "../workspace/memory-reader.js";
 import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
 import { CompressedAssets } from "./static-assets.js";
@@ -36,6 +37,8 @@ export interface HttpDependencies {
   machine?: Pick<MachineMonitor, "view">;
   /** The shared desktop capture loop; absent where the screen cannot be captured. */
   screen?: ScreenLoop;
+  /** Browser takeover: the bridge and the one view (takeover.ts); absent: takeover is unavailable. */
+  takeover?: TakeoverHost;
   /** Where uploads wait to be sent (uploads.ts); absent: uploads are unavailable. */
   uploadsDir?: string;
   /** Which uploads `uploadsDir` takes (default: images only). Images follow
@@ -103,18 +106,19 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   // Bad header syntax is never allowed to escape as a process error.
   http.on("clientError", (_err, socket) => socket.destroy());
 
-  const { streams, screenStreams } = server;
+  const { streams, screenStreams, takeoverStreams } = server;
   await new Promise<void>((resolve, reject) => {
     http.once("error", reject);
     http.listen(port, "127.0.0.1", () => { http.off("error", reject); resolve(); });
   });
   // Keep runtime listener errors local even after the startup promise settles.
-  http.on("error", () => { for (const stream of [...streams, ...screenStreams]) stream.destroy(); });
+  http.on("error", () => { for (const stream of [...streams, ...screenStreams, ...takeoverStreams]) stream.destroy(); });
   front.port = (http.address() as { port: number }).port;
   // The bundle's brotli copies, made now rather than on the first page load.
   void realpath(deps.assetsDir).then((root) => server.compressed.warm(root), () => undefined);
   return { port: front.port, async close() {
-    for (const stream of [...streams, ...screenStreams]) stream.destroy();
+    for (const stream of [...streams, ...screenStreams, ...takeoverStreams]) stream.destroy();
+    deps.takeover?.close();
     http.closeAllConnections();
     await new Promise<void>((resolve) => http.close(() => resolve()));
   } };
@@ -136,7 +140,7 @@ function webServer(deps: HttpDependencies): { server: WebServer; externalOrigin?
     maxUploadBytes: uploadKinds.files ? Math.max(MAX_UPLOAD_BYTES, maxFileBytes) : MAX_UPLOAD_BYTES,
     uploadMs: deps.limits?.uploadMs ?? UPLOAD_TIMEOUT_MS,
     load: { active: 0, uploading: 0, downloading: 0, inspecting: false },
-    streams: new Set(), screenStreams: new Set(),
+    streams: new Set(), screenStreams: new Set(), takeoverStreams: new Set(),
     mcpRev: (name, digest) => createHmac("sha256", mcpRevKey).update(`${name}\0${digest}`).digest("hex").slice(0, 32),
     arriveWithin: (req, ms) => {
       clearTimeout(arrival.get(req));

@@ -1,0 +1,112 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
+
+import { installAgentTestHooks, mockConfig, SessionStore } from "../helpers/agent-harness.js";
+import { WebChannel } from "../../src/channels/web.js";
+import { WebSupervisor } from "../../src/web/supervisor.js";
+import { watchBus } from "../../src/watch/bus.js";
+import { TakeoverService } from "../../src/browser-takeover/service.js";
+import { TakeoverLog, takeoverLogPath } from "../../src/browser-takeover/log.js";
+
+/**
+ * The browser takeover as the owner meets it: the card in the chat, Take over,
+ * the live tab in the viewer, a click and typing reaching the tab, and Give
+ * back telling the asking session. The bridge is the real script, run by a
+ * fake `ego-browser nodejs` (tests/fixtures/fake-ego-browser.mjs).
+ */
+const FAKE = fileURLToPath(new URL("../fixtures/fake-ego-browser.mjs", import.meta.url));
+installAgentTestHooks();
+let channel: WebChannel;
+let supervisor: WebSupervisor;
+let service: TakeoverService;
+let browser: Browser;
+let page: Page;
+let delivered: Array<{ result: string; body: string }>;
+let egoLog: string;
+beforeAll(async () => { browser = await chromium.launch(); });
+afterAll(async () => { await browser?.close(); });
+beforeEach(async () => {
+  watchBus.reset();
+  mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
+  new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath })
+    .append("dm:owner", { role: "assistant", channel: "telegram", content: "Signing in for you.", timestamp: Date.now() - 60_000 });
+  egoLog = join(mockConfig.tomoHome, "ego.log");
+  delivered = [];
+  channel = new WebChannel(mockConfig.owner, undefined, {
+    takeovers: { current: () => service.views(), accept: (id) => service.accept(id), finish: (id, result, url, label) => service.finish(id, result, url, label) },
+  });
+  service = new TakeoverService({
+    lookup: async () => ({ ok: true, url: "http://example.test/login" }),
+    surfaceReady: () => channel.takeoverSurfaceReady(),
+    publish: (views) => channel.publishTakeovers(views),
+    ring: () => {},
+    deliver: (_key, result, body) => { delivered.push({ result, body }); },
+    log: new TakeoverLog(takeoverLogPath(mockConfig.tomoHome)),
+  });
+  supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 }, { takeoverBridge: [process.execPath, FAKE, egoLog] });
+  channel.attach(supervisor);
+  await channel.start();
+  page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
+});
+afterEach(async () => {
+  await Promise.all(browser?.contexts().map((context) => context.close()) ?? []);
+  await supervisor?.stop();
+  await channel?.stop();
+});
+
+const calls = () => (existsSync(egoLog) ? readFileSync(egoLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> }) : []);
+
+it("card, Take over, a live tab that takes clicks and typing, Give back", async () => {
+  const asked = await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p1", reason: "solve the CAPTCHA" });
+  expect(asked.status).toBe("pending");
+  const card = page.getByTestId("takeover-card");
+  await browserExpect(card).toBeVisible();
+  await browserExpect(card.getByTestId("takeover-site")).toHaveText("example.test");
+  await browserExpect(card).toContainText("solve the CAPTCHA");
+  // Nothing runs in the browser until Take over.
+  expect(calls()).toEqual([]);
+
+  await card.getByRole("button", { name: "Take over" }).click();
+  const viewer = page.getByRole("dialog", { name: "Browser takeover" });
+  await browserExpect(viewer).toBeVisible();
+  await browserExpect(viewer.getByTestId("takeover-url")).toHaveText("http://example.test/login");
+  const picture = viewer.getByTestId("takeover-picture");
+  await browserExpect(picture).toBeVisible();
+  await browserExpect(card).toContainText("Taken over");
+
+  // A click at the picture's centre lands at the tab's centre (800×600 frames).
+  const box = (await picture.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await vi.waitFor(() => {
+    const press = calls().find((c) => c.method === "Input.dispatchMouseEvent" && c.params?.type === "mousePressed");
+    expect(press?.params).toMatchObject({ button: "left", clickCount: 1 });
+    expect(Math.abs(Number(press!.params!.x) - 400)).toBeLessThanOrEqual(2);
+    expect(Math.abs(Number(press!.params!.y) - 300)).toBeLessThanOrEqual(2);
+  });
+  await page.keyboard.type("hi");
+  await vi.waitFor(() => expect(calls().filter((c) => c.method === "Input.dispatchKeyEvent" && c.params?.type === "keyDown").map((c) => c.params!.text)).toEqual(["h", "i"]));
+
+  await viewer.getByRole("button", { name: /^Give back to / }).click();
+  await browserExpect(viewer).toBeHidden();
+  await browserExpect(card).toBeHidden();
+  await vi.waitFor(() => expect(delivered).toEqual([{ result: "done", body: expect.stringContaining("Current URL: http://example.test/login.") }]));
+});
+
+it("Can't do it on the card answers without opening the tab", async () => {
+  await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p1", reason: "2FA code" });
+  const card = page.getByTestId("takeover-card");
+  await card.getByRole("button", { name: "Can't do it" }).click();
+  await browserExpect(card).toBeHidden();
+  expect(delivered).toEqual([{ result: "failed", body: expect.stringContaining("declined") }]);
+  expect(calls()).toEqual([]);
+});

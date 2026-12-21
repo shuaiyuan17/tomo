@@ -527,6 +527,12 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
         return done === null ? "unknown" : done.ok ? "revoked" : "unwritable";
       },
     },
+    // An agent asks the owner to operate one browser tab (browser_takeover).
+    takeovers: {
+      current: () => agent.browserTakeover.views(),
+      accept: (id) => agent.browserTakeover.accept(id),
+      finish: (id, result, url, label) => agent.browserTakeover.finish(id, result, url, label),
+    },
     // The credential broker's password card: only while the broker is on.
     ...(agent.credentialBroker ? { credentials: {
       current: () => agent.credentialBroker?.formRequest("web") ?? null,

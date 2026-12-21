@@ -150,6 +150,9 @@ export const notices = {
     recovered: "{{name}} is out of recovery",
     unhappy: "{{name}} seems very unhappy",
   },
+  takeover: {
+    ring: "Tomo needs you to take over the browser: {{site}}. Reason (written by the agent): {{reason}}\nOpen the web UI to take over. The request expires in 10 minutes.",
+  },
   update: "Tomo v{{latest}} is available (current: v{{current}}).\nRun: tomo update",
   group: {
     activated: "Tomo activated in this group.",

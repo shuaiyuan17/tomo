@@ -6,6 +6,7 @@ import { deflateSync, crc32 } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { HttpDependencies } from "../src/web/http.js";
 import type { WebData } from "../src/web/data.js";
+import type { TakeoverHost } from "../src/web/takeover.js";
 import { ROUTES as ROUTE_TABLE } from "../src/web/api/routes.js";
 import type { Route as TableRoute } from "../src/web/api/route.js";
 import { startWebService, type Headers, type WebService } from "./helpers/web-http.js";
@@ -64,6 +65,10 @@ const ROUTES: Record<string, Route> = {
   "answer a credential card": { method: "POST", path: `/credentials/${ID}`, body: { cancel: true }, checks: FULL },
   "take back a permission": { method: "POST", path: "/permissions/revoke", body: { grantId: "G-ABCDEF" }, checks: FULL },
   "answer a permission card": { method: "POST", path: `/permissions/${ID}`, body: { decision: "deny" }, checks: FULL },
+  "take over the browser": { method: "POST", path: `/takeovers/${ID}/accept`, body: {}, checks: FULL },
+  "a new takeover ticket": { method: "POST", path: `/takeovers/${ID}/token`, body: {}, checks: FULL },
+  "drive the taken-over tab": { method: "POST", path: `/takeovers/${ID}/input`, body: { viewer: "v".repeat(22), events: [{ t: "release" }] }, checks: FULL },
+  "end a takeover": { method: "POST", path: `/takeovers/${ID}/finish`, body: { result: "failed" }, checks: FULL },
   "switch the model": { method: "POST", path: "/models", body: { sessionId: OWNER, model: "opus", from: "sonnet", confirm }, checks: ["csrf", "epoch", "body", "owner"] },
   "compact": { method: "POST", path: "/compact-request", body: {}, checks: LIKE_A_MESSAGE },
   "stop the turn": { method: "POST", path: "/stop", body: {}, checks: LIKE_A_MESSAGE },
@@ -109,7 +114,16 @@ beforeEach(async () => {
     shelfRestore: async () => { reached.push("shelf"); return { name: "a.md" }; },
     shelfPin: () => { reached.push("shelf"); return ["a.md"]; },
   } as unknown as WebData;
-  web = await startWebService({ data, rpc, assetsDir: join(root, "assets"), uploadsDir: join(root, "uploads"), uploadKinds: { images: true, files: true } });
+  // Stands in for the web process's takeover host: anything it is asked counts as reaching past the gate.
+  const takeover = {
+    runningId: undefined,
+    start: async () => { reached.push("takeover"); return { token: "t", expiresAt: 0 }; },
+    ticket: () => { reached.push("takeover"); return { token: "t", expiresAt: 0 }; },
+    input: () => { reached.push("takeover"); },
+    finish: async () => false,
+    close: () => {},
+  } as unknown as TakeoverHost;
+  web = await startWebService({ data, rpc, takeover, assetsDir: join(root, "assets"), uploadsDir: join(root, "uploads"), uploadKinds: { images: true, files: true } });
 });
 afterEach(async () => { await web.close(); rmSync(root, { recursive: true, force: true }); });
 

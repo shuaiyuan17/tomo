@@ -30,6 +30,7 @@ import { Conversation } from "./conversation.js";
 import { useHistory } from "./use-history.js";
 import { BESIDE_ROOM_QUERY, OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalLayer, useStoredFlag } from "./layers.js";
 import { useTheme } from "./theme.js";
+import { useOpenTakeover } from "./takeover-open.js";
 
 // Secondary views stay off the chat's first paint: their own chunks, through chunk() (web/AGENTS.md).
 const loadStudy = chunk(() => import("./study.js"));
@@ -41,6 +42,8 @@ const loadCommand = chunk(() => import("./command-palette.js"));
 const Study = lazy(() => loadStudy().then((m) => ({ default: m.Study })));
 const ShelfPage = lazy(() => loadShelf().then((m) => ({ default: m.ShelfPage })));
 const ScreenWindow = lazy(() => loadScreen().then((m) => ({ default: m.ScreenWindow })));
+const loadTakeover = chunk(() => import("./takeover-viewer.js"));
+const TakeoverViewer = lazy(() => loadTakeover().then((m) => ({ default: m.TakeoverViewer })));
 /** So the first Tasks or ⌘K opens at once. A failure is silent; opening the view tries again. */
 const PRELOAD_AFTER_MS = 1_500;
 const preload = () => { for (const load of [loadTasks, loadCommand, loadHome]) load().catch(() => {}); };
@@ -139,6 +142,9 @@ export function App() {
 
   const overlay = useMediaQuery(OVERLAY_QUERY);
   const phone = useMediaQuery(PHONE_QUERY);
+  const coarse = useMediaQuery("(pointer: coarse)");
+  const takeoverOpen = useOpenTakeover();
+  const takeovers = useWebSelector(store, (s) => s.takeovers);
   const header = useRef<HTMLElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const rail = useRef<HTMLElement>(null);
@@ -358,6 +364,9 @@ export function App() {
       {railSize.separator && <div ref={railSize.guide} hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
     </div>
     {screenMotion.mounted && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={bootstrap} refresh={store.refreshBootstrap} live={connection === "live"} compact={phone} shown={screenMotion.shown} onClose={closeScreen} /></ChunkBoundary>}
+    {takeoverOpen && <ChunkBoundary what={t("chunk.takeover")} className="fixed right-4 bottom-4 z-50 rounded-xl border bg-card shadow-md">
+      <TakeoverViewer key={takeoverOpen.ticket.token} open={takeoverOpen} bootstrap={bootstrap} refresh={store.refreshBootstrap} touch={coarse}
+        closed={connection === "live" && !takeovers.some((takeover) => takeover.id === takeoverOpen.id)} /></ChunkBoundary>}
     {commandMounted && <ChunkBoundary what={t("command.trigger")} className={commandOpen ? "fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md" : "hidden"}>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} view={view} study={study} sessions={sessions} ownerId={ownerId} selectedSessionId={selectedId} theme={theme}
         onNavigate={navigate} onStudyPage={onStudyPage} onSelectSession={setSelected} onTheme={setTheme} onToggleTasks={toggleTasks} />

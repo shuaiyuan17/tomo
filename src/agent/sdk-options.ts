@@ -37,6 +37,7 @@ import { SDK_SETTING_SOURCES } from "./setting-sources.js";
 import { stampSessionIdentity, withoutDaemonOnlyEnv } from "./session-env.js";
 import { CREDENTIAL_TOOL_NAMES } from "../credentials/names.js";
 import { PERMISSION_TOOL_NAMES } from "../mcp/permission-tools.js";
+import { TAKEOVER_TOOL_NAMES } from "../mcp/takeover-tools.js";
 import { waitForRedaction, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, withholdDeep } from "../credentials/redactor.js";
 
 /** A `groupFullAccess` group's own session (permissions/group-policy.ts): set at session start, from config. */
@@ -258,6 +259,8 @@ export function sdkOptions(
       // Registered only on the owner's DM session (internal-server.ts).
       `mcp__${TOMO_INTERNAL_MCP_NAME}__home_check`,
       ...PERMISSION_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
+      // The owner's DM and the owner's own tasks, while the web UI is on (internal-server.ts).
+      ...TAKEOVER_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       ...(config.credentialBroker?.enabled ? CREDENTIAL_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`) : []),
       ...externalMcpAllowedTools,
     ],

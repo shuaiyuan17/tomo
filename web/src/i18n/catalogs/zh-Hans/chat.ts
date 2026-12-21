@@ -122,6 +122,16 @@ export const chat = {
     hint: "“允许一次”只覆盖文件读写；shell 访问需要“始终允许”。",
     granted: "已始终允许", grantedId: "已始终允许 · ID <id>{{id}}</id>", copyId: "复制授权 ID",
   },
+  takeover: {
+    title: "{{agent}} 需要你接管浏览器", unverified: "（{{agent}} 写的，未核实）",
+    byTask: "任务 {{id}} 发起", byTaskTitle: "任务 {{id}} 发起 · {{title}}",
+    takeOver: "接管", resume: "打开", decline: "搞不定", active: "接管中",
+    hint: "你会看到这一个标签页的实时画面，可以点击和输入。全程不录屏。",
+    error: {
+      closed: "这个请求已经结束：已处理或已过期。", busy: "已经有一个接管在进行。",
+      unavailable: "连不上那个标签页。ego 开着吗？", restarted: "Tomo 重启过，这个请求没了。", other: "发送失败，再试一次。",
+    },
+  },
   credential: {
     error: {
       expired: "这个请求已过期。如果还需要，在聊天里再要一次。", unknown: "这个请求已经不在了。",

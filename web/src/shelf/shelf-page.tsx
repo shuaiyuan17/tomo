@@ -1,8 +1,9 @@
-import { memo, useMemo, useCallback, useEffect, useId, useRef, useState, type ComponentType, type Ref } from "react";
+import { createContext, memo, useContext, useMemo, useCallback, useEffect, useId, useRef, useState, type ComponentType, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, AppWindow, ArrowLeft, Download, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Film, Folder as FolderIcon, Image as ImageIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText, Search, SearchX, X } from "lucide-react";
+import { AlertCircle, AppWindow, ArrowLeft, Download, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Film, Folder as FolderIcon, Image as ImageIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText, Search, SearchX, Trash2, X, Ellipsis, Link2 } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
-import type { WebShelf, WebShelfFolder, WebShelfItem } from "../../../src/web/protocol.js";
+import type { WebBootstrap, WebShelf, WebShelfFolder, WebShelfItem, WebShelfTrashed } from "../../../src/web/protocol.js";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -16,6 +17,7 @@ import { shelf as enShelf } from "../i18n/catalogs/en/shelf.js";
 import { shelf as zhShelf } from "../i18n/catalogs/zh-Hans/shelf.js";
 import { formatDate, formatRelativeUnit } from "../i18n/format.js";
 import { useAgentName } from "../agent-name.js";
+import { ApiError, mutate } from "../api.js";
 import { Lightbox, saveBlob, useFileOpener } from "../message-body.js";
 import { Text } from "../markdown.js";
 import { PREVIEW_LIMIT, previewText } from "../attachments.js";
@@ -108,8 +110,9 @@ export const SHELF_SPLIT_PX = 1100;
  * folder's file opened from the top list (Today, a filter) keeps the top list
  * under it (`shelfTopList` in history.state).
  */
-export function ShelfPage({ folder, name, inert }: { folder: string | null; name: string | null; inert: boolean }) {
+export function ShelfPage({ folder, name, inert, mutator }: { folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator }) {
   const { t } = useTranslation("shelf");
+  const agent = useAgentName();
   const [reload, setReload] = useState(0);
   useEffect(() => onResume(() => setReload((n) => n + 1)), []);
   const [resource, refresh] = useResource<WebShelf>("/shelf", reload);
@@ -123,7 +126,34 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
   const [sort, setSort] = useStoredChoice(SORT_KEY, SORTS, "recent");
   const [measure, wide] = useWiderThan(SHELF_SPLIT_PX);
   const today = useToday();
-  const listing = resource.state === "ready" ? resource.value : undefined;
+  const read = resource.state === "ready" ? resource.value : undefined;
+  // Deleted here and not yet gone from a fresh read: left out meanwhile.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => { setHidden(new Set()); }, [read]);
+  const listing = useMemo(() => read && (hidden.size ? withoutPaths(read, hidden) : read), [read, hidden]);
+  const [toast, setToast] = useState<{ key: number; text: string; undo?: () => void } | null>(null);
+  const notify = useCallback((text: string, undo?: () => void) => setToast({ key: Date.now(), text, ...(undo ? { undo } : {}) }), []);
+  const endToast = useCallback(() => setToast(null), []);
+  const [deleting, setDeleting] = useState<WebShelfItem | null>(null);
+  const canDelete = mutator?.bootstrap?.capabilities?.shelfDelete === true;
+  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify }), [canDelete, notify]);
+  const restore = useCallback(async (id: string, title: string) => {
+    if (!mutator?.bootstrap) return;
+    try {
+      await mutate("/shelf/restore", "POST", { id }, mutator.bootstrap, mutator.refresh);
+      notify(t("toast.restored", { title }));
+    } catch (error) { notify(error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore")); }
+    refresh();
+  }, [mutator, notify, refresh, t, agent]);
+  const remove = useCallback(async (target: WebShelfItem) => {
+    if (!mutator?.bootstrap) throw new ApiError(0, "unavailable");
+    const { trashed } = await mutate<{ trashed: WebShelfTrashed }>("/shelf/file", "DELETE", { name: shelfPath(target), updatedAt: target.updatedAt, confirm: true }, mutator.bootstrap, mutator.refresh);
+    setHidden((current) => new Set(current).add(shelfPath(target)));
+    // What the address names closes with it.
+    if (name === target.name && folder === (target.folder ?? null)) closeToList();
+    notify(t("toast.deleted", { title: target.title }), () => void restore(trashed.id, target.title));
+    refresh();
+  }, [mutator, name, folder, notify, restore, refresh, t]);
   // A server from before folders sends none.
   const folders = useMemo(() => listing?.folders ?? [], [listing]);
   const inFolder = folder && listing ? folders.find((f) => f.name === folder) : undefined;
@@ -202,7 +232,57 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
       {header}{body}
     </main>;
   }
-  return <div ref={measure} className="flex min-h-0 min-w-0 flex-1">{page}</div>;
+  return <ShelfActionsContext.Provider value={actions}><div ref={measure} className="flex min-h-0 min-w-0 flex-1">{page}</div>
+    <DeleteDialog item={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
+    <ShelfToast toast={toast} onDone={endToast} />
+  </ShelfActionsContext.Provider>;
+}
+
+/** The page's way to write: the session's bootstrap (with its capabilities) and how to renew it (Study's Mutator). */
+interface ShelfMutator { bootstrap?: WebBootstrap; refresh: () => Promise<WebBootstrap> }
+
+/** The listing without these paths (`<name>` or `<folder>/<name>`); a folder's count goes down with them. */
+function withoutPaths(listing: WebShelf, paths: ReadonlySet<string>): WebShelf {
+  const keep = (item: WebShelfItem) => !paths.has(shelfPath(item));
+  return { ...listing, items: listing.items.filter(keep), folders: listing.folders.map((f) => {
+    const items = f.items.filter(keep);
+    return items.length === f.items.length ? f : { ...f, items, count: f.count - (f.items.length - items.length) };
+  }) };
+}
+
+/** "Delete “title”?" with what happens to it; a refusal is said in place, and the list read again. */
+function DeleteDialog({ item, onClose, onDelete, onGone }: { item: WebShelfItem | null; onClose: () => void; onDelete: (item: WebShelfItem) => Promise<void>; onGone: () => void }) {
+  const { t } = useTranslation("shelf");
+  const { t: common } = useTranslation("common");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The last item shown, so the card keeps its words while it fades out.
+  const [shown, setShown] = useState(item);
+  if (item && item !== shown) { setShown(item); setError(null); }
+  const confirm = async () => {
+    if (!item) return;
+    setBusy(true);
+    try { await onDelete(item); onClose(); }
+    catch (e) {
+      const code = e instanceof ApiError ? e.code : "";
+      setError(code === "shelf_file_changed" ? t("error.changed") : code === "shelf_file_not_found" ? t("error.gone") : t("error.delete"));
+      if (code === "shelf_file_changed" || code === "shelf_file_not_found") onGone();
+    } finally { setBusy(false); }
+  };
+  return <AlertDialog open={!!item} busy={busy} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+    <AlertDialogContent data-shelf-delete-dialog="">
+      <AlertDialogHeader>
+        <AlertDialogTitle>{t("deleteDialog.title", { title: shown?.title ?? "" })}</AlertDialogTitle>
+        <AlertDialogDescription>{t("deleteDialog.body")}</AlertDialogDescription>
+      </AlertDialogHeader>
+      {error !== null && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{error}</AlertDescription></Alert>}
+      <AlertDialogFooter>
+        <AlertDialogCancel>{common("action.cancel")}</AlertDialogCancel>
+        <AlertDialogAction disabled={busy || error !== null} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">
+          {busy ? t("deleteDialog.working") : t("deleteDialog.action")}</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
 }
 
 type ShelfView = "list" | "grid";
@@ -535,6 +615,92 @@ const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }
   </button>;
 });
 
+/** What an item's menu does beyond the item itself: delete (with the page's confirmation), and a short notice. */
+interface ShelfActions { canDelete: boolean; askDelete: (item: WebShelfItem) => void; notify: (text: string) => void }
+const ShelfActionsContext = createContext<ShelfActions>({ canDelete: false, askDelete: () => {}, notify: () => {} });
+
+/**
+ * Touch and hold (a finger, half a second, not moving) or a right click opens
+ * the item's menu, as a long press does on iOS; the tap that ends the hold
+ * opens nothing.
+ */
+function useLongPress(onLong: () => void) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const fired = useRef(false);
+  const cancel = () => { clearTimeout(timer.current); start.current = null; };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      fired.current = false;
+      start.current = { x: e.clientX, y: e.clientY };
+      timer.current = setTimeout(() => { fired.current = true; start.current = null; onLong(); }, LONG_PRESS_MS);
+    },
+    onPointerMove: (e: React.PointerEvent) => { if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 8) cancel(); },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onClickCapture: (e: React.MouseEvent) => { if (fired.current) { fired.current = false; e.preventDefault(); e.stopPropagation(); } },
+    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); cancel(); onLong(); },
+  };
+}
+const LONG_PRESS_MS = 450;
+
+/**
+ * An item's menu: Download, Copy link (to this item in the app; it opens only
+ * where the owner is signed in), then Delete when the server can. Its button
+ * shows on hover and keyboard focus; on a touch screen a long press opens it
+ * (the button stays for assistive technology).
+ */
+function ShelfItemMenu({ item, open, onOpen, onDownload, className }: { item: WebShelfItem; open: boolean; onOpen: (open: boolean) => void; onDownload: () => void; className: string }) {
+  const { t } = useTranslation("shelf");
+  const actions = useContext(ShelfActionsContext);
+  const copyLink = async () => {
+    const url = `${window.location.origin}${window.location.pathname}${shelfHash(item.name, item.folder ?? null)}`;
+    try { await navigator.clipboard.writeText(url); actions.notify(t("toast.copied")); } catch { actions.notify(t("toast.copyFailed")); }
+  };
+  const row = "rounded-lg py-1.5 text-[13px]";
+  return <DropdownMenu modal={false} open={open} onOpenChange={onOpen}>
+    <DropdownMenuTrigger asChild>
+      <button type="button" data-press="icon" aria-label={t("actions.more", { title: item.title })} data-shelf-more=""
+        className={cn("absolute grid size-7 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,scale] group-hover:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:opacity-0",
+          className)}>
+        <Ellipsis className="size-4" strokeWidth={1.75} /></button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end" className="w-48 rounded-xl p-1" onCloseAutoFocus={(e) => { if (!document.activeElement || document.activeElement === document.body) return; e.preventDefault(); }}>
+      <DropdownMenuItem className={row} onSelect={onDownload}><Download strokeWidth={1.75} />{t("actions.download")}</DropdownMenuItem>
+      <DropdownMenuItem className={row} onSelect={() => void copyLink()}><Link2 strokeWidth={1.75} />{t("actions.copyLink")}</DropdownMenuItem>
+      {actions.canDelete && <>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem className={row} variant="destructive" data-shelf-delete="" onSelect={() => actions.askDelete(item)}><Trash2 strokeWidth={1.75} />{t("actions.delete")}</DropdownMenuItem>
+      </>}
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
+/**
+ * A short notice at the bottom (deleted, put back, copied), with Undo when it
+ * can be undone. Gone after six seconds, unless the pointer or focus is on it.
+ */
+function ShelfToast({ toast, onDone }: { toast: { key: number; text: string; undo?: () => void } | null; onDone: () => void }) {
+  const { t } = useTranslation("shelf");
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!toast || held) return;
+    const timer = setTimeout(onDone, TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [toast, held, onDone]);
+  return createPortal(<div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4 max-phone:bottom-4">
+    {toast && <div key={toast.key} data-shelf-toast="" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}
+      className="motion-enter pointer-events-auto flex max-w-full min-w-0 items-center gap-3 rounded-full bg-foreground py-2 pr-2 pl-4 text-[13px] text-background shadow-lg">
+      <span className="min-w-0 truncate">{toast.text}</span>
+      {toast.undo && <button type="button" data-press="control" onClick={() => { const undo = toast.undo; onDone(); undo?.(); }}
+        className="shrink-0 rounded-full px-2.5 py-1 font-semibold text-background transition-[background-color,scale] outline-none hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-background/60">{t("toast.undo")}</button>}
+    </div>}
+  </div>, document.body);
+}
+const TOAST_MS = 6000;
+
 /**
  * One item, a row (list) or a card (grid). A page opens at its own address
  * (`#shelf/<name>`); Markdown, text, PDF and pictures open in place; the rest
@@ -589,15 +755,19 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
     else if (file.kind === "markdown" || file.kind === "text") void file.open();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the address names this item
   }, [autoOpen]);
-  const downloadLabel = t("download", { name: item.name });
+  const actions = useContext(ShelfActionsContext);
+  const [menu, setMenu] = useState(false);
+  const press = useLongPress(() => setMenu(true));
   const meta = file.failed ? <span className="text-destructive">{t("failed")}</span> : <ShelfMeta item={item} kind={view === "list"} folder={!inFolder && !!item.folder} />;
   const grid = view === "grid";
-  return <div data-shelf-item={item.name} data-shelf-path={shelfPath(item)} data-kind={item.kind} data-press={grid ? "card" : "row"}
-    className={cn("group relative flex min-w-0 flex-1 items-stretch",
+  return <div data-shelf-item={item.name} data-shelf-path={shelfPath(item)} data-kind={item.kind} data-press={grid ? "card" : "row"} {...press}
+    className={cn("group relative flex min-w-0 flex-1 items-stretch select-none [-webkit-touch-callout:none]",
       grid ? cn(card, "overflow-hidden transition-[translate,scale,box-shadow,border-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm", selected && "border-foreground/30")
         : "transition-colors hover:bg-foreground/[0.03]",
       selected && "bg-accent hover:bg-accent")}>
     <button type="button" onClick={open} aria-label={t("open", { title: item.title })} aria-current={selected || undefined}
+      aria-keyshortcuts={actions.canDelete ? "Delete Meta+Backspace" : undefined}
+      onKeyDown={(e) => { if (actions.canDelete && (e.key === "Delete" || (e.key === "Backspace" && e.metaKey))) { e.preventDefault(); actions.askDelete(item); } }}
       className={cn("flex min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset", grid ? "flex-col rounded-xl" : "items-center gap-3 px-3 py-2.5")}>
       {grid
         ? <span className="grid aspect-[4/3] w-full place-items-center border-b bg-muted/40" aria-hidden="true">
@@ -610,12 +780,8 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
           <span className="truncate">{meta}</span></span>
       </span>
     </button>
-    <Tip label={downloadLabel} side="bottom">
-      <button type="button" data-press="icon" aria-label={downloadLabel} onClick={() => void file.download()}
-        className={cn("absolute grid size-7 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,scale] group-hover:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100",
-          grid ? "top-2 right-2 bg-card/90" : "top-1/2 right-2 -translate-y-1/2")}>
-        <Download className="size-3.5" strokeWidth={1.75} /></button>
-    </Tip>
+    <ShelfItemMenu item={item} open={menu} onOpen={setMenu} onDownload={() => void file.download()}
+      className={grid ? "top-2 right-2 bg-card/90" : "top-1/2 right-2 -translate-y-1/2"} />
     {/* Overlays go to <body>: the card moves (hover lift, entrance), and a transformed ancestor would trap a fixed overlay inside it. */}
     {createPortal(<>{file.overlay}
       {item.kind === "image" && <Lightbox src={picture} pictures={picture ? [picture] : []} onShow={() => {}} onClose={closePicture} />}</>, document.body)}

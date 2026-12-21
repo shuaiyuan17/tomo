@@ -11,7 +11,7 @@ import type { WebEvent } from "../src/web/protocol.js";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 let root: string;
 let store: OutgoingMediaStore;
-const isPrivate = (path: string) => path.includes("/memory/private/") || path.includes("/data/");
+const isPrivate = (_key: string, path: string) => path.includes("/memory/private/") || path.includes("/data/");
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "tomo-outgoing-"));
   store = new OutgoingMediaStore(join(root, "store"), { isPrivate });

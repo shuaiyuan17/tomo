@@ -533,6 +533,20 @@ export function attachmentBarredFor(
 }
 
 /**
+ * Must the web view refuse to copy `path` into its store? A barred turn is
+ * judged by the default group policy ({@link isPrivateAttachmentPath}). The
+ * owner's own turn may file the Shelf and the workspace, but never private
+ * memory (the store is outside `memory/private/`), Tomo's state or a credential.
+ */
+export function webAttachmentRefused(path: string, barred: boolean): boolean {
+  if (barred) return isPrivateAttachmentPath(path);
+  const expanded = expandTilde(path);
+  if (landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR })) return true;
+  if (harnessDataDirs().some((dir) => landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: dir, privateDir: dir }))) return true;
+  return credentialAttachmentPath(expanded);
+}
+
+/**
  * For a group whose file tools reach every path: is `path` one it may still not
  * attach? Its shell reads sign-ins, but a file in a group's chat is one message
  * away from anyone in it. Every permanent deny but the Shelf (`secrets/`, the

@@ -207,6 +207,11 @@ export class Agent extends AgentParts {
     return this.liveSessionManager.toolCommand(sessionKey, toolUseId);
   }
 
+  /** Is `memory/private/` closed to the session's turn in flight (SessionAccess.isPrivateMemoryBarred)? */
+  isPrivateMemoryBarred(sessionKey: string): boolean {
+    return this.sessionAccess.isPrivateMemoryBarred(sessionKey);
+  }
+
   /** Stop the session's running turn at the owner's request (web Stop). False when nothing runs. */
   stopTurn(sessionKey: string): Promise<boolean> {
     return this.liveSessionManager.stopTurn(sessionKey);

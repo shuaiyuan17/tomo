@@ -43,7 +43,8 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { attachmentBarredFor, attachmentRefusalReason, privateMemoryGate, SHELL_OFF_DENIAL } = await import("../src/agent/private-memory-guard.js");
+const { attachmentBarredFor, attachmentRefusalReason, privateMemoryGate, SHELL_OFF_DENIAL, webAttachmentRefused } = await import("../src/agent/private-memory-guard.js");
+const { OutgoingMediaStore } = await import("../src/web/outgoing-media.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
@@ -298,6 +299,49 @@ describe("attachments follow the preset's reach", () => {
       expect(barred(entry, PRIVATE), entry.preset).toBe(true);
     }
     expect(barred(WORK, join(PROJECT, "plan.txt"))).toBe(false);
+  });
+});
+
+// The web view copies what Tomo sends into its store, judged by the turn's
+// session: the owner's own turn files the Shelf and the workspace; a group's
+// keeps the default group denies.
+describe("the web view's store", () => {
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const OWNER = "dm:owner";
+  const store = () => new OutgoingMediaStore(join(fx.root, "web-store"), { isPrivate: (key, path) => webAttachmentRefused(path, key !== OWNER) });
+  const files = (key: string, path: string, opts?: { harnessMade?: boolean }) => {
+    try { store().file(key, ["r"], path, opts); return true; } catch (err) { if ((err as { code?: string }).code === "private") return false; throw err; }
+  };
+  afterEach(() => rmSync(join(fx.root, "web-store"), { recursive: true, force: true }));
+
+  it("the owner's turn files a Shelf picture and a workspace file", () => {
+    const shelf = put(join(fx.ws, "shelf", "look.png"), PNG.toString("latin1"));
+    writeFileSync(shelf, PNG);
+    expect(files(OWNER, shelf)).toBe(true);
+    expect(files(OWNER, put(join(fx.ws, "out", "report.md"), "# r\n"))).toBe(true);
+  });
+
+  it("the owner's turn still may not file private memory, Tomo's state or a credential, as named or through a link", () => {
+    const link = join(fx.ws, "out", "id.txt");
+    mkdirSync(dirname(link), { recursive: true });
+    rmSync(link, { force: true });
+    symlinkSync(join(fx.home, ".ssh", "id"), link);
+    const paths = [PRIVATE, put(join(fx.tomoHome, "data", "usage.ndjson")), join(fx.tomoHome, "config.json"),
+      join(fx.home, ".ssh", "id"), put(join(fx.home, ".aws", "credentials")), put(join(fx.ws, "secrets", "token.txt")), link];
+    for (const path of paths) expect(files(OWNER, path), path).toBe(false);
+  });
+
+  it("a group's turn keeps the Shelf and credentials closed", () => {
+    const shelf = put(join(fx.ws, "shelf", "look.png"));
+    expect(files(GROUP, shelf)).toBe(false);
+    expect(files(GROUP, join(fx.home, ".ssh", "id"))).toBe(false);
+  });
+
+  it("a file Tomo made for the reply is filed from data/ on any session", () => {
+    const voice = put(join(fx.tomoHome, "data", "voice-replies", "r.m4a"), "AUDIO");
+    expect(files(GROUP, voice)).toBe(false);
+    expect(files(GROUP, voice, { harnessMade: true })).toBe(true);
+    expect(files(OWNER, voice, { harnessMade: true })).toBe(true);
   });
 });
 

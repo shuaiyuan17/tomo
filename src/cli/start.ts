@@ -469,6 +469,19 @@ async function recordQuota(agent: Agent, config: TomoConfig) {
 }
 
 /** The local web UI: its channel, the supervised web process, and what the home and the agent read from them. */
+/** The web view's copies of what Tomo sent, each judged by the session's turn in flight. */
+export async function webOutgoingMedia(agent: Pick<Agent, "isPrivateMemoryBarred">, workspaceDir: string | undefined, log: Pick<Log, "error">) {
+  if (!workspaceDir) return undefined;
+  const { OutgoingMediaStore, outgoingImagesDir } = await import("../web/outgoing-media.js");
+  // No private-memory guard, no copying (fail closed: pictures are then refused, not filed).
+  const guard = await import("../agent/private-memory-guard.js").catch((err: unknown) => {
+    log.error({ err }, "The private-memory guard did not load; the web UI refuses the pictures Tomo sends");
+    return undefined;
+  });
+  if (!guard) return undefined;
+  return new OutgoingMediaStore(outgoingImagesDir(workspaceDir), { isPrivate: (key, path) => guard.webAttachmentRefused(path, agent.isPrivateMemoryBarred(key)), workspaceDir });
+}
+
 async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; inbound: Inbound; home: Home; quota: Quota }): Promise<void> {
   const { agent, cfg: { config, mcpConfigFingerprints, mcpMissingEnvVars }, log, inbound, home, quota: { profiles, limitsLog } } = deps;
   const { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, speechEngine, createVoiceSettings, createWebSettings } = inbound;
@@ -483,18 +496,11 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
     onData: (data) => { void limitsLog.recordOAuthUsage(data); } }));
   const { WebRequestJournal } = await import("../web/request-journal.js");
   const { WEB_CHAT_ID } = await import("../web/protocol.js");
-  const { OutgoingMediaStore, outgoingImagesDir } = await import("../web/outgoing-media.js");
-  // No private-memory guard, no copying (fail closed: pictures are then refused, not filed).
-  const guard = await import("../agent/private-memory-guard.js").catch((err: unknown) => {
-    log.error({ err }, "The private-memory guard did not load; the web UI refuses the pictures Tomo sends");
-    return undefined;
-  });
   const { uploadsDir } = await import("../web/uploads.js");
   const web = new WebChannel(config.owner, undefined, {
     uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },
     transcribeVoice,
-    outgoingMedia: config.workspaceDir && guard
-      ? new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), { isPrivate: guard.isPrivateAttachmentPath, workspaceDir: config.workspaceDir }) : undefined,
+    outgoingMedia: await webOutgoingMedia(agent, config.workspaceDir, log),
     journal: new WebRequestJournal(join(config.tomoHome, "data", "web", "requests.jsonl")),
     reactionsPath: join(config.tomoHome, "data", "web", "reactions.json"),
     ownerKey: ownerSessionKeyReader({

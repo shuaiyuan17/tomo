@@ -1,8 +1,9 @@
 import { closeSync, createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
+import { z } from "zod";
 import { WebError } from "../protocol.js";
 import { byteRange, rangeHeaders } from "./byte-range.js";
-import { contentDisposition, json, type RequestContext } from "./route.js";
+import { body, contentDisposition, json, type RequestContext } from "./route.js";
 
 /**
  * Sandboxed without allow-same-origin (an opaque origin: no cookie, nothing of
@@ -22,6 +23,8 @@ function shelfPageCsp(origin: string): string {
 export function shelfPdfCsp(origin: string, sandboxed = true): string {
   return `${sandboxed ? "sandbox; " : ""}default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${origin}`;
 }
+const shelfDeleteSchema = z.strictObject({ name: z.string().min(1).max(512), updatedAt: z.number().int().nonnegative(), confirm: z.literal(true) });
+const shelfRestoreSchema = z.strictObject({ id: z.string().regex(/^\d{13}-[0-9a-f]{16}$/) });
 /** A shelf file fetched as bytes is only ever a download. */
 const DOWNLOAD_CSP = "sandbox; default-src 'none'";
 
@@ -74,4 +77,18 @@ export async function shelfVideo({ server: { load }, deps, req, res, url }: Requ
   load.downloading++; load.active--;
   try { await pipeline(createReadStream("", { fd: file.fd, start: span.start, end: span.end }), res).catch(() => { res.destroy(); }); }
   finally { load.downloading--; load.active++; }
+}
+
+/** Moves a shelf file to the shelf's trash (owner gate): `{ trashed }`, 404 for any refusal, 409 `shelf_file_changed` for a newer version. */
+export async function shelfDelete({ deps, req, res }: RequestContext): Promise<void> {
+  const parsed = shelfDeleteSchema.safeParse(await body(req));
+  if (!parsed.success) throw new WebError(400, "invalid_shelf_delete");
+  json(res, 200, { trashed: deps.data.shelfDelete(parsed.data.name, parsed.data.updatedAt) });
+}
+
+/** Puts a trashed shelf file back (owner gate): `{ item }`, 404 when gone or expired, 409 `shelf_name_taken`. */
+export async function shelfRestore({ deps, req, res }: RequestContext): Promise<void> {
+  const parsed = shelfRestoreSchema.safeParse(await body(req));
+  if (!parsed.success) throw new WebError(400, "invalid_shelf_restore");
+  json(res, 200, { item: await deps.data.shelfRestore(parsed.data.id) });
 }

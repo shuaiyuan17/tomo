@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanSuggestion, sdkSignalOf } from "../src/agent/sdk-signals.js";
+import { cleanSuggestion, sdkSignalOf, suggestionFitsLanguage } from "../src/agent/sdk-signals.js";
 
 describe("sdkSignalOf", () => {
   it("reads nothing from content, unknown or malformed events", () => {
@@ -54,5 +54,45 @@ describe("cleanSuggestion", () => {
     expect(cleanSuggestion("[web · now]")).toBeUndefined();
     expect(cleanSuggestion(42)).toBeUndefined();
     expect(cleanSuggestion("x".repeat(900))).toHaveLength(300);
+  });
+});
+
+describe("cleanSuggestion: talk about the suggestion is not a suggestion", () => {
+  it.each([
+    "Not sure there's an obvious next step to suggest here.",
+    "Not sure there\u2019s an obvious next step to suggest here.",
+    "No obvious follow-up to suggest.",
+    "Nothing to suggest right now",
+    "I don't have a suggestion for this one",
+    "I can't predict what you'll type next",
+    "(no suggestion)",
+    "None",
+    "...",
+    "Staying silent here.",
+    "As an AI, I can't guess that",
+    "不确定下一步该建议什么",
+    "暂无建议",
+    "作为AI我无法预测",
+  ])("%s", (text) => {
+    expect(cleanSuggestion(text)).toBeUndefined();
+    expect(sdkSignalOf({ type: "prompt_suggestion", suggestion: text })).toBeUndefined();
+  });
+
+  it.each([
+    "run the tests", "commit this", "and tomorrow?", "no, use the other branch", "don't push yet",
+    "suggest a few restaurants near me", "what's the next step for the visa?", "好的，继续", "下一步做什么", "没问题",
+  ])("keeps %s", (text) => {
+    expect(cleanSuggestion(text)).toBe(text);
+  });
+});
+
+describe("suggestionFitsLanguage", () => {
+  it("refuses an English sentence only when most of his recent messages were CJK", () => {
+    expect(suggestionFitsLanguage("open the pull request", [true, true, false])).toBe(false);
+    expect(suggestionFitsLanguage("open the pull request", [true])).toBe(false);
+    expect(suggestionFitsLanguage("open the pull request", [true, false])).toBe(true);
+    expect(suggestionFitsLanguage("open the pull request", [])).toBe(true);
+    expect(suggestionFitsLanguage("go ahead", [true, true, true])).toBe(true);
+    expect(suggestionFitsLanguage("开 the pull request", [true, true, true])).toBe(true);
   });
 });

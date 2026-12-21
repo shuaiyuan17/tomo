@@ -76,7 +76,8 @@ export interface WebPermissionAccess {
 /** The browser takeover service as the card and viewer reach it (src/browser-takeover/service.ts). */
 export interface WebTakeoverAccess {
   current(): WebTakeover[];
-  accept(id: string): ({ ok: true } & WebTakeoverTarget) | { ok: false; status: number; code: string };
+  /** `force`: start though other browser commands are running. */
+  accept(id: string, force: boolean): Promise<({ ok: true } & WebTakeoverTarget) | { ok: false; status: number; code: string }>;
   finish(id: string, result: WebTakeoverEnding, url?: string, label?: string): { ok: true } | { ok: false; status: number; code: string };
 }
 
@@ -599,11 +600,11 @@ export class WebChannel implements Channel {
   }
 
   /** Take over pressed: the web process starts its bridge on what this returns. */
-  acceptTakeover(id: string): WebTakeoverTarget {
+  async acceptTakeover(id: string, force = false): Promise<WebTakeoverTarget> {
     if (!this.takeovers || this.tornDown) throw new WebError(409, "takeover_closed");
-    const result = this.takeovers.accept(id);
+    const result = await this.takeovers.accept(id, force);
     if (!result.ok) throw new WebError(result.status, result.code);
-    return { space: result.space, tab: result.tab, spaceId: result.spaceId, targetId: result.targetId, site: result.site };
+    return { space: result.space, tab: result.tab, spaceId: result.spaceId, targetId: result.targetId, origin: result.origin, site: result.site };
   }
 
   finishTakeover(id: string, result: WebTakeoverEnding, url?: string, label?: string): { ok: true } {

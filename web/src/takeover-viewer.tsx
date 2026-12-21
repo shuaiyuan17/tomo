@@ -47,6 +47,8 @@ function useTakeoverStream(open: OpenTakeover, refresh: () => Promise<WebBootstr
   const [hold, setHold] = useState<Hold>();
   const [ended, setEnded] = useState<Ended>();
   const viewer = useRef<string | undefined>(undefined);
+  /** The newest page `v` shown: what input is meant for (the bridge drops input for an older page). */
+  const nav = useRef(0);
   const frameSize = useRef<{ width: number; height: number } | undefined>(undefined);
   const end = useCallback((why: Ended) => { viewer.current = undefined; setEnded(why); setStatus("ended"); }, []);
   const id = open.id;
@@ -62,12 +64,12 @@ function useTakeoverStream(open: OpenTakeover, refresh: () => Promise<WebBootstr
           frameSize.current = { width: event.width, height: event.height };
           setFrame({ src: `data:image/jpeg;base64,${event.jpeg}`, width: event.width, height: event.height });
           return;
-        case "page": setPage({ url: event.url, label: event.label }); if (event.opened) setNewTab(event.label); return;
+        case "page": nav.current = Math.max(nav.current, event.v); setPage({ url: event.url, label: event.label }); if (event.opened) setNewTab(event.label); return;
         case "visible": setHidden(!event.visible); return;
         case "dialog": setDialog(event); return;
         case "dialog-closed": setDialog(undefined); return;
-        case "hold": setHold(event); return;
-        case "resumed": setHold(undefined); return;
+        case "hold": nav.current = Math.max(nav.current, event.v); setHold(event); return;
+        case "resumed": nav.current = Math.max(nav.current, event.v); setHold(undefined); return;
         case "ended": stop = true; end(event.reason === "finished" ? "done" : "expired"); return;
         case "replaced": stop = true; end("replaced"); return;
       }
@@ -89,7 +91,7 @@ function useTakeoverStream(open: OpenTakeover, refresh: () => Promise<WebBootstr
     return () => { controller.abort(); };
   }, [id, open.ticket.token, refresh, boot, end]);
 
-  return { status, frame, page, newTab, hidden, dialog, setDialog, hold, ended, end, viewer, frameSize };
+  return { status, frame, page, newTab, hidden, dialog, setDialog, hold, ended, end, viewer, nav, frameSize };
 }
 
 /**
@@ -227,11 +229,11 @@ function TypeBar({ send }: { send: Send }) {
   </form>;
 }
 
-/** Input is held: the page went to another site, or the view to another tab. Nothing reaches it until the owner says go on. */
+/** Input is held (another site, a tab the page opened, a frame from elsewhere, a page changed since asked or since the owner last saw it). Nothing reaches it until the owner goes on from this hold. */
 function HoldDialog({ hold, resume }: { hold: Hold; resume: () => void }) {
   const { t } = useTranslation("takeover");
-  return <div className="absolute inset-x-0 top-6 mx-auto w-[min(440px,calc(100%-2rem))] rounded-2xl border bg-card px-4 py-3 shadow-lg" role="alertdialog" aria-label={t(`hold.${hold.reason}`)} data-testid="takeover-hold">
-    <p className="m-0 text-[12px] font-medium text-muted-foreground">{t(`hold.${hold.reason}`)}</p>
+  return <div className="absolute inset-x-0 top-6 mx-auto w-[min(440px,calc(100%-2rem))] rounded-2xl border bg-card px-4 py-3 shadow-lg" role="alertdialog" aria-label={t(`hold.${hold.reason}`, { from: hold.from ?? "" })} data-testid="takeover-hold">
+    <p className="m-0 text-[12px] font-medium text-muted-foreground">{t(`hold.${hold.reason}`, { from: hold.from ?? "" })}</p>
     <p className="m-0 mt-1 font-mono text-[12.5px] [overflow-wrap:anywhere]">{hold.url}</p>
     <p className="m-0 mt-1 text-[12px] text-muted-foreground">{t("hold.ask")}</p>
     <div className="mt-3 flex justify-end">
@@ -271,7 +273,7 @@ export function TakeoverViewer({ open, bootstrap, refresh, touch, closed }: {
   const boot = useRef(bootstrap);
   boot.current = bootstrap;
   const stream = useTakeoverStream(open, refresh, boot);
-  const { status, frame, page, newTab, hidden, dialog, hold, ended, viewer, frameSize } = stream;
+  const { status, frame, page, newTab, hidden, dialog, hold, ended, viewer, nav, frameSize } = stream;
   const [error, setError] = useState<"input" | "finish">();
   const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
@@ -283,7 +285,7 @@ export function TakeoverViewer({ open, bootstrap, refresh, touch, closed }: {
   const [queue] = useState(() => new InputQueue(inputSender(id, () => viewer.current, () => boot.current, refresh), (err) => {
     if (!(err instanceof ApiError && (err.code === "takeover_closed" || err.code === "takeover_viewer"))) setError("input");
   }));
-  const send = useCallback<Send>((event) => { if (viewer.current) queue.push(event); }, [queue, viewer]);
+  const send = useCallback<Send>((event) => { if (viewer.current) queue.push(event, nav.current); }, [queue, viewer, nav]);
   const at = useCallback<At>((x, y) => {
     const box = picture.current?.getBoundingClientRect(), size = frameSize.current;
     return box && size ? pagePoint(x, y, box, size) : undefined;
@@ -359,7 +361,7 @@ export function TakeoverViewer({ open, bootstrap, refresh, touch, closed }: {
       {!touch && <KeyCatcher field={keys} live={live} send={send} />}
       {zoom.scale > 1 && <Button type="button" variant="secondary" size="icon" className="absolute right-3 bottom-3 size-9 rounded-full shadow" aria-label={t("fit")} title={t("fit")}
         onClick={() => setZoom(NO_ZOOM)}><Minimize2 className="size-4" /></Button>}
-      {hold ? <HoldDialog hold={hold} resume={() => { send({ t: "resume" }); focusKeys(); }} />
+      {hold ? <HoldDialog hold={hold} resume={() => { send({ t: "resume", v: hold.v, origin: hold.origin }); focusKeys(); }} />
         : dialog && <PageDialog key={dialog.message} dialog={dialog} answer={answer} />}
     </div>
     {touch && status === "live" && !hold && <TypeBar send={send} />}

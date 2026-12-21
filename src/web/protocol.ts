@@ -1167,7 +1167,7 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** Revoke a group's Always allow, for the permission broker. */
   z.object({ method: z.literal("permission-revoke"), epoch: z.uuid(), grantId: permissionRevokeSchema.shape.grantId }).strict(),
   /** The owner pressed Take over on the card: which space and tab the web process's bridge binds. */
-  z.object({ method: z.literal("takeover-accept"), epoch: z.uuid(), id: z.uuid() }).strict(),
+  z.object({ method: z.literal("takeover-accept"), epoch: z.uuid(), id: z.uuid(), force: z.literal(true).optional() }).strict(),
   /** A takeover ended (handed back, given up, or its time ran out), with the tab's address then. */
   z.object({ method: z.literal("takeover-finish"), epoch: z.uuid(), id: z.uuid(), result: z.enum(TAKEOVER_ENDINGS),
     url: z.string().max(8_192).optional(), label: z.string().regex(/^p\d{1,4}$/).optional() }).strict(),

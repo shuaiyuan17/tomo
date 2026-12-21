@@ -9,6 +9,7 @@ export const takeover = {
   type: { label: "输入到页面", placeholder: "在这里打字，再点发送", send: "发送", enter: "回车", backspace: "删除" },
   ended: { done: "已交还。", failed: "已结束。", expired: "接管已结束。", closed: "接管已结束。", replaced: "已在别的屏幕上打开。" },
   error: { input: "输入没送到标签页。", finish: "结束失败，再试一次。" },
-  hold: { origin: "页面跳到了别的网站", tab: "切到了页面新开的标签页", ask: "在你确认之前，输入不会送过去。先看一眼地址。", go: "继续" },
+  hold: { origin: "页面跳到了别的网站", tab: "切到了页面新开的标签页", frame: "页面里加载了别的网站的内容",
+    start: "页面已经从 {{from}} 变成了这个地址", stale: "页面刚变了，你刚才的操作没有送过去", ask: "在你确认之前，输入不会送过去。先看一眼地址。", go: "继续" },
   fit: "适应屏幕", close: "关闭",
 } satisfies Translation<typeof en>;

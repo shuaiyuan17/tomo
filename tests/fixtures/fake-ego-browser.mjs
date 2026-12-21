@@ -9,10 +9,14 @@
 // ownership (default "agent"); then "dup" for a second space named "shop". Arguments, not env: the web process runs it
 // with a bare environment.
 // A left press on p1 at x >= 700: y < 100 opens p2 (a popup p1 opened),
-// 100 <= y < 200 opens p3 (a tab nothing shown opened), y >= 200 sends p1 to
-// another origin; at x < 700 and y >= 500, to another path on its own origin.
+// 100 <= y < 200 opens p3 (a tab nothing shown opened), 200 <= y < 300 sends
+// p1 to another origin, y >= 300 to another origin and 300 ms later to a
+// third. At x < 700: 300 <= y < 400 loads a frame from p1's own origin,
+// 400 <= y < 500 a frame from another site (its own target, as Chrome reports
+// one), y >= 500 sends p1 to another path on its own origin. A left press on
+// p2 at x >= 700, y < 100 opens p4, whose opener is p1 (not the tab shown).
 import process from "node:process";
-import { clearInterval, setInterval } from "node:timers";
+import { clearInterval, setInterval, setTimeout } from "node:timers";
 import { appendFileSync } from "node:fs";
 
 const JPEG = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
@@ -41,15 +45,22 @@ function page(label) {
       else if (method === "Page.screencastFrameAck") { state.unacked = false; }
       else if (method === "Page.captureScreenshot") return { data: JPEG };
       else if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
+      else if (method === "Page.getFrameTree") return { frameTree: { frame: { id: `F-${label}`, url: tabs.find((t) => t.label === label)?.url ?? "" } } };
       else if (method === "Target.getTargetInfo") {
         const tab = tabs.find((t) => t.label === label);
         return { targetInfo: { targetId: tab?.targetId, ...(tab?.opener ? { openerId: tab.opener } : {}) } };
       } else if (method === "Input.dispatchMouseEvent" && label === "p1" && params.type === "mousePressed") {
-        const go = (url) => { tabs.find((t) => t.label === "p1").url = url; state.queue.push({ method: "Page.frameNavigated", params: { frame: { id: "F1", url } } }); };
-        if (params.x >= 700 && params.y < 100 && !tabs.some((t) => t.label === "p2")) tabs.push({ label: "p2", targetId: "T2", url: "http://example.test/popup", title: "Popup", opener: "T1" });
-        else if (params.x >= 700 && params.y >= 100 && params.y < 200 && !tabs.some((t) => t.label === "p3")) tabs.push({ label: "p3", targetId: "T3", url: "http://example.test/unrelated", title: "Unrelated" });
-        else if (params.x >= 700 && params.y >= 200) go("http://other.test/next?code=secret");
-        else if (params.x < 700 && params.y >= 500) go("http://example.test/after");
+        const go = (url) => { tabs.find((t) => t.label === "p1").url = url; state.queue.push({ method: "Page.frameNavigated", params: { frame: { id: "F-p1", url } } }); };
+        const { x, y } = params;
+        if (x >= 700 && y < 100 && !tabs.some((t) => t.label === "p2")) tabs.push({ label: "p2", targetId: "T2", url: "http://example.test/popup", title: "Popup", opener: "T1" });
+        else if (x >= 700 && y >= 100 && y < 200 && !tabs.some((t) => t.label === "p3")) tabs.push({ label: "p3", targetId: "T3", url: "http://example.test/unrelated", title: "Unrelated" });
+        else if (x >= 700 && y >= 200 && y < 300) go("http://other.test/next?code=secret");
+        else if (x >= 700 && y >= 300) { go("http://other.test/next"); setTimeout(() => go("http://third.test/c"), 300); }
+        else if (y >= 300 && y < 400) state.queue.push({ method: "Page.frameNavigated", params: { frame: { id: "F-own", parentId: "F-p1", url: "http://example.test/frame" } } });
+        else if (y >= 400 && y < 500) state.queue.push({ method: "Target.targetInfoChanged", params: { targetInfo: { targetId: "F-widget", type: "iframe", url: "http://widget.test/c?k=1" } } });
+        else if (y >= 500) go("http://example.test/after");
+      } else if (method === "Input.dispatchMouseEvent" && label === "p2" && params.type === "mousePressed" && params.x >= 700 && params.y < 100 && !tabs.some((t) => t.label === "p4")) {
+        tabs.push({ label: "p4", targetId: "T4", url: "http://example.test/p4", title: "Opened by p1", opener: "T1" });
       }
       return {};
     },

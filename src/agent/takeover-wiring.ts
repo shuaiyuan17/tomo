@@ -3,7 +3,7 @@ import type { Channel } from "../channels/types.js";
 import { config } from "../config.js";
 import { ownerT } from "../i18n/index.js";
 import { log } from "../logger.js";
-import { egoLookup } from "../browser-takeover/ego.js";
+import { egoCommandsRunning, egoLookup } from "../browser-takeover/ego.js";
 import { TakeoverLog, takeoverLogPath } from "../browser-takeover/log.js";
 import { TakeoverService, type TakeoverDeps, type TakeoverView } from "../browser-takeover/service.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
@@ -29,6 +29,7 @@ export function createTakeoverService(parts: {
   takeoverLog.trim();
   return new TakeoverService({
     lookup: egoLookup(),
+    commandsRunning: () => egoCommandsRunning(),
     surfaceReady: () => surface()?.takeoverSurfaceReady?.() === true,
     publish: (views) => surface()?.publishTakeovers?.(views),
     ring: (record) => {

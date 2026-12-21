@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { shownUrl, siteOf, TAKEOVER_ACTIVE_BACKSTOP_MS, TAKEOVER_PENDING_MS, TakeoverService, type TabLookup, type TakeoverDeps, type TakeoverView } from "../src/browser-takeover/service.js";
+import { shownOrigin, shownUrl, siteOf, TAKEOVER_ACTIVE_BACKSTOP_MS, TAKEOVER_PENDING_MS, TAKEOVER_STOP_WAIT_MS, TakeoverService, type TabLookup, type TakeoverDeps, type TakeoverView } from "../src/browser-takeover/service.js";
 import { TakeoverLog, takeoverLogPath } from "../src/browser-takeover/log.js";
-import { egoLookup } from "../src/browser-takeover/ego.js";
+import { egoCommandsRunning, egoLookup } from "../src/browser-takeover/ego.js";
 import { takeoverHoldDenial } from "../src/browser-takeover/hold.js";
 
 let root: string;
@@ -20,9 +20,13 @@ function harness(overrides: Partial<TakeoverDeps> = {}) {
   const rings: string[] = [];
   const delivered: Array<{ sessionKey: string; result: string; body: string }> = [];
   let lookup: TabLookup = { ok: true, url: "https://example.com/login?token=secret", targetId: "T1", spaceId: "7" };
+  let running = 0;
+  /** Whether the browser was already held when the running commands were counted. */
+  const heldWhileCounting: boolean[] = [];
   const log = new TakeoverLog(takeoverLogPath(root));
   const service = new TakeoverService({
     lookup: async () => lookup,
+    commandsRunning: async () => { heldWhileCounting.push(takeoverHoldDenial() !== null); return running; },
     surfaceReady: () => true,
     publish: (views) => { published.push(views); },
     ring: (record) => { rings.push(record.id); },
@@ -38,7 +42,7 @@ function harness(overrides: Partial<TakeoverDeps> = {}) {
     for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); }
   };
   const logLines = () => readFileSync(takeoverLogPath(root), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
-  return { service, published, rings, delivered, advance, log, logLines, setLookup: (l: TabLookup) => { lookup = l; }, timers };
+  return { service, published, rings, delivered, advance, log, logLines, setLookup: (l: TabLookup) => { lookup = l; }, setRunning: (n: number) => { running = n; }, heldWhileCounting, timers };
 }
 
 const ask = { sessionKey: "dm:owner", requester: { kind: "owner" } as const, space: "shop", tab: "p1", reason: "solve the CAPTCHA" };
@@ -106,30 +110,69 @@ describe("TakeoverService", () => {
     const h = harness();
     const r = await h.service.request(ask);
     if (r.status !== "pending") throw new Error("not pending");
-    expect(h.service.accept("00000000-0000-4000-8000-000000000000")).toEqual({ ok: false, status: 404, code: "takeover_closed" });
+    expect(await h.service.accept("00000000-0000-4000-8000-000000000000")).toEqual({ ok: false, status: 404, code: "takeover_closed" });
     expect(takeoverHoldDenial()).toBeNull();
-    expect(h.service.accept(r.id)).toEqual({ ok: true, space: "shop", tab: "p1", spaceId: "7", targetId: "T1", site: "example.com" });
+    expect(await h.service.accept(r.id)).toEqual({ ok: true, space: "shop", tab: "p1", spaceId: "7", targetId: "T1", origin: "https://example.com", site: "example.com" });
     // Live: every session's browser commands are refused until it ends.
     expect(takeoverHoldDenial()).toContain('task space "shop"');
-    expect(h.service.accept(r.id)).toEqual({ ok: false, status: 409, code: "takeover_active" });
+    expect(await h.service.accept(r.id)).toEqual({ ok: false, status: 409, code: "takeover_active" });
     expect(h.published.at(-1)?.[0]?.state).toBe("active");
     h.advance(TAKEOVER_PENDING_MS + 1);
     expect(h.delivered).toEqual([]);
+    // The backstop closes the card, so the web process stops the bridge; nothing is told, and nothing released, until it says the bridge is gone.
     h.advance(TAKEOVER_ACTIVE_BACKSTOP_MS);
+    expect(h.published.at(-1)).toEqual([]);
+    expect(h.delivered).toEqual([]);
+    expect(takeoverHoldDenial()).not.toBeNull();
+    expect((await h.service.request({ ...ask, sessionKey: "task:s4" })).status).toBe("refused");
+    expect(h.service.finish(r.id, "stopped", "https://example.com/next?x=1", "p1")).toEqual({ ok: true });
     expect(h.delivered[0]).toMatchObject({ result: "expired", body: expect.stringContaining("ran out of time") });
+    expect(h.delivered[0]!.body).toContain("The tab is now on https://example.com.");
     expect(takeoverHoldDenial()).toBeNull();
+    expect(h.timers.size).toBe(0);
+  });
+
+  it("closed from this side with no word from the web process, it ends anyway after the stop wait", async () => {
+    const h = harness();
+    const r = await h.service.request(ask);
+    if (r.status !== "pending") throw new Error("not pending");
+    await h.service.accept(r.id);
+    h.advance(TAKEOVER_ACTIVE_BACKSTOP_MS);
+    h.advance(TAKEOVER_STOP_WAIT_MS - 1);
+    expect(h.delivered).toEqual([]);
+    expect(takeoverHoldDenial()).not.toBeNull();
+    h.advance(1);
+    expect(h.delivered).toEqual([expect.objectContaining({ result: "expired" })]);
+    expect(takeoverHoldDenial()).toBeNull();
+  });
+
+  it("does not start while other browser commands run, unless the owner starts anyway; the browser is held while they are counted", async () => {
+    const h = harness();
+    const r = await h.service.request(ask);
+    if (r.status !== "pending") throw new Error("not pending");
+    h.setRunning(2);
+    expect(await h.service.accept(r.id)).toEqual({ ok: false, status: 409, code: "takeover_browser_busy" });
+    // No command could start between the count and the answer; refused, the browser is let go and the card still waits.
+    expect(h.heldWhileCounting).toEqual([true]);
+    expect(takeoverHoldDenial()).toBeNull();
+    expect(h.service.views()).toEqual([expect.objectContaining({ state: "pending" })]);
+    expect(await h.service.accept(r.id, true)).toMatchObject({ ok: true });
+    expect(h.heldWhileCounting).toEqual([true]);
+    expect(takeoverHoldDenial()).not.toBeNull();
+    expect(h.logLines().at(-1)).toMatchObject({ event: "accepted", note: "forced" });
   });
 
   it("finish delivers the result with the current URL to the asking session, once", async () => {
     const h = harness();
     const r = await h.service.request({ ...ask, sessionKey: "task:s9", requester: { kind: "task", taskId: "s9" } });
     if (r.status !== "pending") throw new Error("not pending");
-    h.service.accept(r.id);
+    await h.service.accept(r.id);
     h.advance(30_000);
     expect(h.service.finish(r.id, "done", "https://example.com/account/cb?code=one-time#frag", "p3")).toEqual({ ok: true });
-    // Origin and path only: a sign-in callback's code never reaches the transcript.
-    expect(h.delivered).toEqual([{ sessionKey: "task:s9", result: "done", body: expect.stringContaining("Current URL: https://example.com/account/cb.") }]);
+    // The origin only: neither a sign-in callback's code nor its path reaches the transcript.
+    expect(h.delivered).toEqual([{ sessionKey: "task:s9", result: "done", body: expect.stringContaining("The tab is now on https://example.com.") }]);
     expect(h.delivered[0]!.body).not.toContain("one-time");
+    expect(h.delivered[0]!.body).not.toContain("/account");
     expect(h.delivered[0]!.body).toContain("ended on tab p3");
     expect(h.delivered[0]!.body).toContain('useTaskSpace("shop")');
     expect(h.service.finish(r.id, "failed")).toEqual({ ok: false, status: 404, code: "takeover_closed" });
@@ -146,12 +189,12 @@ describe("TakeoverService", () => {
     expect(h.delivered[0]).toMatchObject({ result: "failed", body: expect.stringContaining("declined") });
     const again = await h.service.request(ask);
     if (again.status !== "pending") throw new Error("not pending");
-    h.service.accept(again.id);
+    await h.service.accept(again.id);
     h.service.finish(again.id, "unreachable");
     expect(h.delivered[1]).toMatchObject({ result: "failed", body: expect.stringContaining("could not start") });
     const third = await h.service.request(ask);
     if (third.status !== "pending") throw new Error("not pending");
-    h.service.accept(third.id);
+    await h.service.accept(third.id);
     h.service.finish(third.id, "changed");
     expect(h.delivered[2]).toMatchObject({ result: "failed", body: expect.stringContaining("no longer the tab you asked about") });
   });
@@ -194,6 +237,23 @@ describe("shownUrl", () => {
     expect(shownUrl("https://accounts.example.com/oauth/cb?code=abc&state=x#t=1")).toBe("https://accounts.example.com/oauth/cb");
     expect(shownUrl("about:blank")).toBe("about:blank");
     expect(shownUrl("nonsense")).toBe("");
+  });
+});
+
+describe("shownOrigin", () => {
+  it("keeps the origin only", () => {
+    expect(shownOrigin("https://accounts.example.com:8443/oauth/cb?code=abc#t")).toBe("https://accounts.example.com:8443");
+    expect(shownOrigin("about:blank")).toBe("about:");
+    expect(shownOrigin("nonsense")).toBe("");
+  });
+});
+
+describe("egoCommandsRunning", () => {
+  it("counts the ego-browser processes in the process table, and 0 when it cannot be read", async () => {
+    const ps = join(root, "ps");
+    writeFileSync(ps, "#!/bin/sh\nprintf '/sbin/launchd\\n/Users/x/.local/bin/ego-browser\\n/opt/ego-browser-helper\\nego-browser\\n'\n", { mode: 0o755 });
+    expect(await egoCommandsRunning({ ps })).toBe(2);
+    expect(await egoCommandsRunning({ ps: join(root, "missing") })).toBe(0);
   });
 });
 

@@ -18,6 +18,12 @@ import { setTakeoverHold } from "./hold.js";
 export const TAKEOVER_PENDING_MS = 10 * 60_000;
 /** An accepted takeover ends after this long whatever the web side does (it ends its own sooner: TAKEOVER_ACTIVE_MAX_MS). */
 export const TAKEOVER_ACTIVE_BACKSTOP_MS = 16 * 60_000;
+/**
+ * Closed from this side (the backstop), a takeover ends once the web process
+ * says its bridge is gone, or after this long whatever it says (that process
+ * died: the bridge ends itself when its socket closes).
+ */
+export const TAKEOVER_STOP_WAIT_MS = 30_000;
 export const MAX_TAKEOVER_REASON = 300;
 
 export type TakeoverResult = "done" | "failed" | "expired";
@@ -39,8 +45,12 @@ export interface TakeoverRecord {
   site: string;
   requestedAt: number;
   expiresAt: number;
-  state: "pending" | "active";
+  /** `stopping`: closed here, waiting for the web process to say the bridge is gone (`ending`: how it is then told). */
+  state: "pending" | "active" | "stopping";
   acceptedAt?: number;
+  ending?: TakeoverResult;
+  /** An accept is checking for running browser commands. */
+  accepting?: boolean;
 }
 
 /** What the card shows: never the full address. */
@@ -61,6 +71,8 @@ export type TabLookup = { ok: true; url: string; targetId: string; spaceId: stri
 export interface TakeoverDeps {
   /** Looks the tab up in ego (src/browser-takeover/ego.ts). */
   lookup(space: string, tab: string): Promise<TabLookup>;
+  /** How many ego-browser commands are running (an agent's, a task's, whatever the backend). */
+  commandsRunning(): Promise<number>;
   /** Whether the web UI is serving the owner's conversation now (the card's only home). */
   surfaceReady(): boolean;
   /** Replaces the cards' list in the web UI. */
@@ -79,7 +91,7 @@ export type TakeoverRequestResult =
   | { status: "pending"; id: string; site: string; expiresAt: number }
   | { status: "refused"; reason: string };
 
-export type TakeoverAcceptResult = { ok: true; space: string; tab: string; spaceId: string; targetId: string; site: string } | { ok: false; status: number; code: string };
+export type TakeoverAcceptResult = { ok: true; space: string; tab: string; spaceId: string; targetId: string; origin: string; site: string } | { ok: false; status: number; code: string };
 export type TakeoverFinishResult = { ok: true } | { ok: false; status: number; code: string };
 
 /** Host only: the path and query can carry tokens. */
@@ -87,6 +99,14 @@ export function siteOf(url: string): string {
   try {
     const parsed = new URL(url);
     return parsed.host || parsed.protocol.replace(/:$/, "");
+  } catch { return ""; }
+}
+
+/** Origin only: what the asking session is told of an address (it goes into a transcript). */
+export function shownOrigin(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.origin !== "null" ? parsed.origin : parsed.protocol;
   } catch { return ""; }
 }
 
@@ -111,9 +131,10 @@ export class TakeoverService {
     this.clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle as NodeJS.Timeout));
   }
 
+  /** The cards: a takeover being stopped has none (the web process stops its bridge when its card goes). */
   views(): TakeoverView[] {
     const r = this.record;
-    return r ? [{ id: r.id, site: r.site, space: r.space, reason: r.reason, state: r.state, expiresAt: r.expiresAt, requester: r.requester }] : [];
+    return r && r.state !== "stopping" ? [{ id: r.id, site: r.site, space: r.space, reason: r.reason, state: r.state, expiresAt: r.expiresAt, requester: r.requester }] : [];
   }
 
   /** The open takeover, for the web process (which space and tab its bridge binds). */
@@ -147,19 +168,31 @@ export class TakeoverService {
     return { status: "pending", id: record.id, site: record.site, expiresAt: record.expiresAt };
   }
 
-  /** The owner pressed Take over: the web process may start its bridge. */
-  accept(id: string): TakeoverAcceptResult {
+  /**
+   * The owner pressed Take over: the web process may start its bridge. While
+   * other ego-browser commands run (an agent mid-script) it is refused with
+   * `takeover_browser_busy`, unless the owner chose to start anyway (`force`).
+   */
+  async accept(id: string, force = false): Promise<TakeoverAcceptResult> {
     const r = this.record;
     if (!r || r.id !== id) return { ok: false, status: 404, code: "takeover_closed" };
-    if (r.state !== "pending") return { ok: false, status: 409, code: "takeover_active" };
+    if (r.state !== "pending" || r.accepting) return { ok: false, status: 409, code: "takeover_active" };
+    // From here no conversation's shell reaches ego (src/agent/browser-takeover-guard.ts), so none starts while the running ones are counted.
+    setTakeoverHold(r.space);
+    r.accepting = true;
+    const running = force ? 0 : await this.deps.commandsRunning().catch(() => 0);
+    r.accepting = false;
+    if (this.record !== r || r.state !== "pending") return { ok: false, status: 404, code: "takeover_closed" };
+    if (running > 0) {
+      setTakeoverHold(undefined);
+      return { ok: false, status: 409, code: "takeover_browser_busy" };
+    }
     r.state = "active";
     r.acceptedAt = this.now();
     this.arm(TAKEOVER_ACTIVE_BACKSTOP_MS, id);
-    this.deps.log.write({ event: "accepted", id, at: r.acceptedAt });
-    // Until it ends, no conversation's shell reaches ego (src/agent/browser-takeover-guard.ts).
-    setTakeoverHold(r.space);
+    this.deps.log.write({ event: "accepted", id, at: r.acceptedAt, ...(force ? { note: "forced" } : {}) });
     this.publish();
-    return { ok: true, space: r.space, tab: r.tab, spaceId: r.spaceId, targetId: r.targetId, site: r.site };
+    return { ok: true, space: r.space, tab: r.tab, spaceId: r.spaceId, targetId: r.targetId, origin: shownOrigin(r.url), site: r.site };
   }
 
   /**
@@ -167,12 +200,16 @@ export class TakeoverService {
    * from the card without taking over), or the web side's time ran out
    * (`expired`), or the web side could not reach the tab (`unreachable`, told
    * as failed) or found another tab or space under the names (`changed`, told
-   * as failed). `url`: the tab's address at the end, when known.
+   * as failed). The web process says so only once its bridge is gone; for a
+   * takeover closed here, whatever it says (`stopped`) confirms that, and the
+   * session is told what closed it. `url`: the tab's address at the end, when known.
    */
-  finish(id: string, result: TakeoverResult | "unreachable" | "changed", url?: string, label?: string): TakeoverFinishResult {
+  finish(id: string, result: TakeoverResult | "unreachable" | "changed" | "stopped", url?: string, label?: string): TakeoverFinishResult {
     const r = this.record;
     if (!r || r.id !== id) return { ok: false, status: 404, code: "takeover_closed" };
-    if (result === "changed") this.end(r, "failed", undefined, undefined, `The browser takeover did not start: task space "${r.space}", tab ${r.tab} is no longer the tab you asked about (it was closed or replaced, or the space was recreated). The owner saw that the page had changed. Look at the space; if the step still needs the owner, ask again.`);
+    if (r.state === "stopping") this.end(r, r.ending ?? "expired", url, label);
+    else if (result === "stopped") this.end(r, "expired", url, label);
+    else if (result === "changed") this.end(r, "failed", undefined, undefined, `The browser takeover did not start: task space "${r.space}", tab ${r.tab} is no longer the tab you asked about (it was closed or replaced, or the space was recreated). The owner saw that the page had changed. Look at the space; if the step still needs the owner, ask again.`);
     else if (result === "unreachable") this.end(r, "failed", undefined, undefined, `The browser takeover could not start (task space "${r.space}", tab ${r.tab}): the web UI could not reach that tab in ego (ego not running, or the tab or space is gone). Check the space; if the step still needs the owner, ask in words.`);
     else this.end(r, result, url, label);
     return { ok: true };
@@ -197,8 +234,21 @@ export class TakeoverService {
     this.clearTimer(this.timer);
     this.timer = this.setTimer(() => {
       const r = this.record;
-      if (r && r.id === id) this.end(r, "expired");
+      if (!r || r.id !== id) return;
+      if (r.state === "active") this.stop(r, "expired");
+      else {
+        if (r.state === "stopping") log.warn({ id }, "Browser takeover: the web process never said its bridge stopped; ending it anyway");
+        this.end(r, r.ending ?? "expired");
+      }
     }, ms);
+  }
+
+  /** Closed from this side while the bridge may run: the card goes (the web process stops the bridge), and it ends when that is confirmed or TAKEOVER_STOP_WAIT_MS passes. */
+  private stop(r: TakeoverRecord, result: TakeoverResult): void {
+    r.state = "stopping";
+    r.ending = result;
+    this.arm(TAKEOVER_STOP_WAIT_MS, r.id);
+    this.publish();
   }
 
   private end(r: TakeoverRecord, result: TakeoverResult, url?: string, label?: string, text?: string): void {
@@ -207,7 +257,7 @@ export class TakeoverService {
     this.record = undefined;
     setTakeoverHold(undefined);
     const at = this.now();
-    const wasActive = r.state === "active";
+    const wasActive = r.acceptedAt !== undefined;
     const endUrl = url ?? r.url;
     this.deps.log.write({
       event: "ended", id: r.id, result, at, site: siteOf(endUrl) || r.site,
@@ -215,7 +265,7 @@ export class TakeoverService {
     });
     log.info({ id: r.id, result, accepted: wasActive }, "Browser takeover ended");
     this.publish();
-    this.deps.deliver(r.sessionKey, result, text ?? outcomeText(r, result, wasActive, shownUrl(endUrl) || "unknown", label));
+    this.deps.deliver(r.sessionKey, result, text ?? outcomeText(r, result, wasActive, shownOrigin(endUrl) || "unknown", label));
   }
 
   private publish(): void {
@@ -228,13 +278,13 @@ function outcomeText(r: TakeoverRecord, result: TakeoverResult, wasActive: boole
   const where = `task space "${r.space}", tab ${r.tab}`;
   const tabNote = label && label !== r.tab ? ` The owner ended on tab ${label} (opened during the takeover, in the same space).` : "";
   const resume = ` The space stayed yours the whole time: continue with useTaskSpace("${r.space}"), not takeOverTaskSpace(). Look at the page before acting; it may have moved on.`;
-  if (result === "done") return `The owner finished the browser takeover you asked for (${where}) and handed it back. Current URL: ${url}.${tabNote}${resume}`;
+  if (result === "done") return `The owner finished the browser takeover you asked for (${where}) and handed it back. The tab is now on ${url}.${tabNote}${resume}`;
   if (result === "failed") {
     return wasActive
-      ? `The owner took over the browser (${where}) but could not get past it and gave up. Current URL: ${url}.${tabNote}${resume} Do not ask for another takeover for the same step; tell the owner what is blocked and let them decide.`
+      ? `The owner took over the browser (${where}) but could not get past it and gave up. The tab is now on ${url}.${tabNote}${resume} Do not ask for another takeover for the same step; tell the owner what is blocked and let them decide.`
       : `The owner declined the browser takeover you asked for (${where}). Do not ask again for the same step; tell the owner what is blocked and let them decide.`;
   }
   return wasActive
-    ? `The browser takeover (${where}) ran out of time before the owner handed it back. Current URL: ${url}.${tabNote}${resume}`
+    ? `The browser takeover (${where}) ran out of time before the owner handed it back. The tab is now on ${url}.${tabNote}${resume}`
     : `Nobody took over the browser within ${TAKEOVER_PENDING_MS / 60_000} minutes (${where}). Tell the owner this step needs them at the computer (or a takeover later), and stop there.`;
 }

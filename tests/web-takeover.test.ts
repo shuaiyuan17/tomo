@@ -28,6 +28,8 @@ let child: WebProcess;
 let service: TakeoverService;
 let delivered: Array<{ sessionKey: string; result: string; body: string }>;
 let daemonSaw: string[];
+/** ego-browser commands the fake process table shows. */
+let running = 0;
 const EGO_LOG = () => join(root, "ego.log");
 
 beforeAll(async () => {
@@ -37,12 +39,13 @@ beforeAll(async () => {
   web = new WebChannel(owner, undefined, {
     takeovers: {
       current: () => service.views(),
-      accept: (id) => service.accept(id),
+      accept: (id, force) => service.accept(id, force),
       finish: (id, result, url, label) => service.finish(id, result, url, label),
     },
   });
   service = new TakeoverService({
     lookup: async (_space, tab) => ({ ok: true, url: "http://example.test/login", targetId: tab === "p1" ? "T1" : "T-gone", spaceId: "7" }),
+    commandsRunning: async () => running,
     surfaceReady: () => web.takeoverSurfaceReady(),
     publish: (views) => web.publishTakeovers(views),
     ring: () => {},
@@ -110,7 +113,7 @@ describe("browser takeover through the web process", () => {
     expect((await stream(id, token, () => true)).status).toBe(403);
 
     const viewer = viewerOf(first.text);
-    const input = (key: string, list: unknown[]) => child.post(`/api/v1/takeovers/${id}/input`, { viewer: key, events: list });
+    const input = (key: string, list: unknown[]) => child.post(`/api/v1/takeovers/${id}/input`, { viewer: key, nav: 0, events: list });
     expect((await input(viewer, [{ t: "text", text: "typed-secret-7c1" }])).status).toBe(204);
 
     // Another device: a fresh ticket replaces the first view, whose input is refused.
@@ -124,7 +127,7 @@ describe("browser takeover through the web process", () => {
     expect(done.status).toBe(200);
     await second.more!((t) => t.includes("event: ended"));
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
-    expect(delivered[0]).toMatchObject({ sessionKey: "dm:owner", result: "done", body: expect.stringContaining("Current URL: http://example.test/login.") });
+    expect(delivered[0]).toMatchObject({ sessionKey: "dm:owner", result: "done", body: expect.stringContaining("The tab is now on http://example.test.") });
     expect(service.views()).toEqual([]);
     first.stop(); second.stop();
     expect(takeoverHoldDenial()).toBeNull();
@@ -157,5 +160,23 @@ describe("browser takeover through the web process", () => {
     expect(JSON.parse(accepted.body)).toMatchObject({ error: "takeover_changed" });
     await vi.waitFor(() => expect(delivered).toEqual([expect.objectContaining({ result: "failed", body: expect.stringContaining("no longer the tab you asked about") })]));
     expect(service.views()).toEqual([]);
+  });
+
+  it("does not start over a running browser command unless the owner starts anyway", async () => {
+    delivered.length = 0;
+    const asked = await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p1", reason: "x" });
+    if (asked.status !== "pending") throw new Error(JSON.stringify(asked));
+    running = 1;
+    const refused = await child.post(`/api/v1/takeovers/${asked.id}/accept`, {});
+    expect(refused.status).toBe(409);
+    expect(JSON.parse(refused.body)).toMatchObject({ error: "takeover_browser_busy" });
+    expect(takeoverHoldDenial()).toBeNull();
+    expect((await child.post(`/api/v1/takeovers/${asked.id}/accept`, { force: false })).status).toBe(400);
+    expect((await child.post(`/api/v1/takeovers/${asked.id}/accept`, { force: true })).status).toBe(200);
+    expect(takeoverHoldDenial()).not.toBeNull();
+    running = 0;
+    expect((await child.post(`/api/v1/takeovers/${asked.id}/finish`, { result: "failed" })).status).toBe(200);
+    await vi.waitFor(() => expect(delivered).toEqual([expect.objectContaining({ result: "failed" })]));
+    expect(takeoverHoldDenial()).toBeNull();
   });
 });

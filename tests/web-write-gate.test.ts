@@ -67,7 +67,7 @@ const ROUTES: Record<string, Route> = {
   "answer a permission card": { method: "POST", path: `/permissions/${ID}`, body: { decision: "deny" }, checks: FULL },
   "take over the browser": { method: "POST", path: `/takeovers/${ID}/accept`, body: {}, checks: FULL },
   "a new takeover ticket": { method: "POST", path: `/takeovers/${ID}/token`, body: {}, checks: FULL },
-  "drive the taken-over tab": { method: "POST", path: `/takeovers/${ID}/input`, body: { viewer: "v".repeat(22), events: [{ t: "release" }] }, checks: FULL },
+  "drive the taken-over tab": { method: "POST", path: `/takeovers/${ID}/input`, body: { viewer: "v".repeat(22), nav: 0, events: [{ t: "release" }] }, checks: FULL },
   "end a takeover": { method: "POST", path: `/takeovers/${ID}/finish`, body: { result: "failed" }, checks: FULL },
   "switch the model": { method: "POST", path: "/models", body: { sessionId: OWNER, model: "opus", from: "sonnet", confirm }, checks: ["csrf", "epoch", "body", "owner"] },
   "compact": { method: "POST", path: "/compact-request", body: {}, checks: LIKE_A_MESSAGE },

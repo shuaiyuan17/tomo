@@ -10,12 +10,13 @@ import { Button } from "@/components/ui/button";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /** What the card says when the server refuses (fixed codes only). */
-function takeoverError(code: string): string {
+function takeoverError(code: string, agent: string): string {
   if (code === "takeover_closed" || code === "takeover_not_running") return i18n.t("chat:takeover.error.closed");
   if (code === "takeover_busy" || code === "takeover_active") return i18n.t("chat:takeover.error.busy");
   if (code === "browser_unavailable" || code === "takeover_unavailable") return i18n.t("chat:takeover.error.unavailable");
   if (code === "epoch_changed") return i18n.t("chat:takeover.error.restarted");
   if (code === "takeover_changed") return i18n.t("chat:takeover.error.changed");
+  if (code === "takeover_browser_busy") return i18n.t("chat:takeover.error.running", { agent });
   return i18n.t("chat:takeover.error.other");
 }
 
@@ -36,7 +37,7 @@ export function TakeoverCard({ takeover, bootstrap, refresh }: { takeover: WebTa
   const active = takeover.state === "active";
   const requester = takeover.requester.kind === "task"
     ? (takeover.requester.title ? t("takeover.byTaskTitle", { id: takeover.requester.taskId, title: takeover.requester.title }) : t("takeover.byTask", { id: takeover.requester.taskId }))
-    : undefined;
+    : t("takeover.byOwner", { agent });
 
   const run = async (work: () => Promise<void>) => {
     if (!bootstrap || busy) return;
@@ -50,8 +51,8 @@ export function TakeoverCard({ takeover, bootstrap, refresh }: { takeover: WebTa
     }
     finally { setBusy(false); }
   };
-  const take = () => run(async () => {
-    const ticket = active ? await takeoverTicket(takeover.id, bootstrap!, refresh) : await acceptTakeover(takeover.id, bootstrap!, refresh);
+  const take = (force = false) => run(async () => {
+    const ticket = active ? await takeoverTicket(takeover.id, bootstrap!, refresh) : await acceptTakeover(takeover.id, bootstrap!, refresh, force);
     openTakeover({ id: takeover.id, ticket });
   });
   const decline = () => run(async () => { await finishTakeover(takeover.id, "failed", bootstrap!, refresh); });
@@ -68,13 +69,15 @@ export function TakeoverCard({ takeover, bootstrap, refresh }: { takeover: WebTa
     <p className="m-0 mt-0.5 text-[11.5px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="takeover-space">{t("takeover.space", { space: takeover.space })}</p>
     <p className="mt-1 mb-0 text-[12.5px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
       <span className="text-foreground/80">{takeover.reason}</span> <span className="whitespace-nowrap">{t("takeover.unverified", { agent })}</span></p>
-    {requester && <p className="m-0 mt-1 truncate text-[11.5px] text-muted-foreground">{requester}</p>}
+    <p className="m-0 mt-1 truncate text-[11.5px] text-muted-foreground" data-testid="takeover-requester">{requester}</p>
     <div className="mt-3 flex gap-2">
       <Button type="button" size="sm" className="h-8 rounded-lg" disabled={busy} onClick={() => void take()}>{active ? t("takeover.resume") : t("takeover.takeOver")}</Button>
+      {error === "takeover_browser_busy" && <Button type="button" size="sm" variant="outline" className="h-8 rounded-lg" disabled={busy}
+        data-testid="takeover-force" onClick={() => void take(true)}>{t("takeover.force")}</Button>}
       <Button type="button" size="sm" variant="ghost" className="ml-auto h-8 rounded-lg text-muted-foreground hover:text-foreground" disabled={busy} onClick={() => void decline()}>{t("takeover.decline")}</Button>
     </div>
-    <p className="m-0 mt-2 text-[11.5px] leading-snug text-muted-foreground">{t("takeover.hint")}</p>
-    {error !== null && <p role="status" className="m-0 mt-2 text-[12px] text-destructive">{takeoverError(error)}</p>}
+    <p className="m-0 mt-2 text-[11.5px] leading-snug text-muted-foreground">{t("takeover.hint", { agent })}</p>
+    {error !== null && <p role="status" className="m-0 mt-2 text-[12px] text-destructive">{takeoverError(error, agent)}</p>}
   </section>;
 }
 

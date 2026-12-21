@@ -24,6 +24,7 @@ import type { AcpTaskState, SubsessionRecord } from "../subsessions/types.js";
 import { AcpClosedError, AcpConnection, AcpRpcError, type AcpAgentInfo, type AcpConfigOption, type AcpHandlers, type AcpPermissionOutcome, type AcpPermissionRequest, type AcpSessionUpdate, type AcpSpawnSpec } from "./client.js";
 import type { OpenTaskBridge } from "./task-bridge-server.js";
 import { errorMessage } from "../../error-text.js";
+import { takeoverHoldDenial, takeoverReleased } from "../../browser-takeover/hold.js";
 
 /** How long a stop waits after SIGTERM before SIGKILL. */
 const KILL_GRACE_MS = 3000;
@@ -116,6 +117,8 @@ export class AcpBackend implements TaskBackend {
   private readonly opening = new Map<string, Opening>();
   /** Tasks whose agent is being ended (its process group not yet gone): the ends in progress. */
   private readonly ending = new Map<string, Set<Promise<void>>>();
+  /** Turns waiting for a browser takeover to end, by task: a stop or an interrupt lets them go. */
+  private readonly afterTakeover = new Map<string, (reason: EndReason) => void>();
 
   constructor(private readonly deps: AcpBackendDeps) {}
 
@@ -130,6 +133,9 @@ export class AcpBackend implements TaskBackend {
     if (state.readOnly && !kind) return fail(`Tomo knows no read-only mode for the agent "${state.agent}"`);
     if (kind === "antigravity" && !state.readOnly) return fail("Antigravity runs only read-only tasks, and this one was started with write access; start a new one");
     const agent = state.readOnly && kind === "codex" ? { ...configured, sessionOptions: { ...configured.sessionOptions, mode: "read-only" } } : configured;
+    // While the owner operates the browser no agent CLI turn starts: its shell is not gated as a Claude or OpenCode session's is.
+    const stopped = await this.waitForTakeover(record.id);
+    if (stopped) return ended(stopped);
     let live: Live;
     try {
       live = await this.ensureReady(current, state, agent, turn);
@@ -207,6 +213,8 @@ export class AcpBackend implements TaskBackend {
    * the next turn starts the agent again and resumes the same session.
    */
   async interruptTurn(record: BackendRecord): Promise<boolean> {
+    const waiting = this.afterTakeover.get(record.id);
+    if (waiting) { waiting("stopped"); return true; }
     const live = this.live.get(record.id);
     if (!live) {
       // The turn is still starting its agent (waiting for the last one to be gone, or opening the bridge): it ends stopped.
@@ -628,8 +636,22 @@ export class AcpBackend implements TaskBackend {
     }
   }
 
+  /** Undefined once no browser takeover holds the browser; how the turn ended if it was stopped meanwhile. */
+  private async waitForTakeover(id: string): Promise<EndReason | undefined> {
+    if (takeoverHoldDenial() === null) return undefined;
+    let stop!: (reason: EndReason) => void;
+    const stopped = new Promise<EndReason>((resolve) => { stop = resolve; });
+    this.afterTakeover.set(id, stop);
+    try {
+      return await Promise.race([takeoverReleased().then(() => undefined), stopped]);
+    } finally {
+      if (this.afterTakeover.get(id) === stop) this.afterTakeover.delete(id);
+    }
+  }
+
   /** Cancel the turn in flight, end the process group, close the bridge. */
   private async end(id: string, graceMs: number, reason: EndReason = "stopped"): Promise<void> {
+    this.afterTakeover.get(id)?.(reason);
     const opening = this.opening.get(id);
     if (opening) opening.ended ??= reason;
     const live = this.live.get(id);

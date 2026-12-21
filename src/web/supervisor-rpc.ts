@@ -128,7 +128,7 @@ export async function answerRpc(channel: WebChannel, options: WebSupervisorOptio
   if (input.method === "takeover-accept") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
     if (!channel.ownerId) throw new WebError(409, "owner_setup_required");
-    return channel.acceptTakeover(input.id);
+    return channel.acceptTakeover(input.id, input.force === true);
   }
   if (input.method === "takeover-finish") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");

@@ -8,8 +8,9 @@ import { ApiError, mutate, type WebBootstrap } from "./api.js";
 
 type Refresh = () => Promise<WebBootstrap>;
 
-export function acceptTakeover(id: string, bootstrap: WebBootstrap, refresh: Refresh): Promise<WebTakeoverTicket> {
-  return mutate<WebTakeoverTicket>(`/takeovers/${encodeURIComponent(id)}/accept`, "POST", {}, bootstrap, refresh);
+/** `force`: start though other browser commands are running (the owner chose to). */
+export function acceptTakeover(id: string, bootstrap: WebBootstrap, refresh: Refresh, force = false): Promise<WebTakeoverTicket> {
+  return mutate<WebTakeoverTicket>(`/takeovers/${encodeURIComponent(id)}/accept`, "POST", force ? { force: true } : {}, bootstrap, refresh);
 }
 export function takeoverTicket(id: string, bootstrap: WebBootstrap, refresh: Refresh): Promise<WebTakeoverTicket> {
   return mutate<WebTakeoverTicket>(`/takeovers/${encodeURIComponent(id)}/token`, "POST", {}, bootstrap, refresh);
@@ -19,11 +20,11 @@ export function finishTakeover(id: string, result: "done" | "failed", bootstrap:
 }
 
 /** One batch of input (answered 204). */
-async function postInput(id: string, viewer: string, events: WebTakeoverInputEvent[], bootstrap: WebBootstrap): Promise<void> {
+async function postInput(id: string, viewer: string, nav: number, events: WebTakeoverInputEvent[], bootstrap: WebBootstrap): Promise<void> {
   const response = await fetch(`/api/v1/takeovers/${encodeURIComponent(id)}/input`, {
     method: "POST", credentials: "same-origin",
     headers: { "x-tomo-request": "1", "content-type": "application/json", "x-tomo-csrf": bootstrap.csrfToken, "x-tomo-epoch": bootstrap.epoch },
-    body: JSON.stringify({ viewer, events }),
+    body: JSON.stringify({ viewer, nav, events }),
   });
   if (!response.ok) {
     const value = await response.json().catch(() => ({})) as { error?: string };
@@ -85,23 +86,28 @@ function parseTakeoverEvent(block: string): WebTakeoverEvent | null {
  * not every step).
  */
 export class InputQueue {
-  private queue: WebTakeoverInputEvent[] = [];
+  /** Each event with the page it was meant for (`nav`: the newest page `v` shown when it happened). */
+  private queue: Array<{ event: WebTakeoverInputEvent; nav: number }> = [];
   private sending = false;
 
-  constructor(private readonly deliver: (events: WebTakeoverInputEvent[]) => Promise<void>, private readonly onError: (error: unknown) => void) {}
+  constructor(private readonly deliver: (events: WebTakeoverInputEvent[], nav: number) => Promise<void>, private readonly onError: (error: unknown) => void) {}
 
-  push(event: WebTakeoverInputEvent): void {
+  push(event: WebTakeoverInputEvent, nav: number): void {
     const last = this.queue.at(-1);
-    if (event.t === "mouse" && event.type === "move" && last?.t === "mouse" && last.type === "move") this.queue[this.queue.length - 1] = event;
-    else this.queue.push(event);
+    if (event.t === "mouse" && event.type === "move" && last?.event.t === "mouse" && last.event.type === "move" && last.nav === nav) this.queue[this.queue.length - 1] = { event, nav };
+    else this.queue.push({ event, nav });
     void this.flush();
   }
 
   private async flush(): Promise<void> {
     if (this.sending || !this.queue.length) return;
     this.sending = true;
-    const batch = this.queue.splice(0, 64);
-    try { await this.deliver(batch); }
+    // One batch, one page: input meant for different pages never shares a `nav`.
+    const nav = this.queue[0]!.nav;
+    let count = 0;
+    while (count < this.queue.length && count < 64 && this.queue[count]!.nav === nav) count++;
+    const batch = this.queue.splice(0, count).map((entry) => entry.event);
+    try { await this.deliver(batch, nav); }
     catch (error) { this.queue = []; this.onError(error); }
     finally { this.sending = false; }
     void this.flush();
@@ -110,15 +116,15 @@ export class InputQueue {
 
 /** Sends a batch; a CSRF token that has run out is renewed once (an input batch is safe to send again). */
 export function inputSender(id: string, viewer: () => string | undefined, bootstrap: () => WebBootstrap | undefined, refresh: Refresh) {
-  return async (events: WebTakeoverInputEvent[]) => {
+  return async (events: WebTakeoverInputEvent[], nav: number) => {
     const key = viewer(), boot = bootstrap();
     if (!key || !boot) return;
-    try { await postInput(id, key, events, boot); }
+    try { await postInput(id, key, nav, events, boot); }
     catch (error) {
       if (!(error instanceof ApiError) || error.status !== 403 || error.code !== "invalid_csrf") throw error;
       const fresh = await refresh();
       if (fresh.epoch !== boot.epoch) throw new ApiError(409, "epoch_changed");
-      await postInput(id, key, events, fresh);
+      await postInput(id, key, nav, events, fresh);
     }
   };
 }

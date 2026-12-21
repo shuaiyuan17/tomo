@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { WebError, MAX_BUFFER_BYTES } from "../protocol.js";
-import { takeoverFinishSchema, takeoverInputSchema, type WebTakeoverEvent, type WebTakeoverTarget } from "../takeover-protocol.js";
+import { takeoverAcceptSchema, takeoverFinishSchema, takeoverInputSchema, type WebTakeoverEvent, type WebTakeoverTarget } from "../takeover-protocol.js";
 import type { TakeoverHost } from "../takeover.js";
 import { body, capture, json, type RequestContext } from "./route.js";
 
@@ -10,7 +10,7 @@ const STALLED_HEARTBEATS = 4;
 /** Input arrives in small batches, one request at a time. */
 const MAX_INPUT_BYTES = 64 * 1024;
 
-/** Accept and token take no fields, but a JSON body all the same (a write's body is always checked). */
+/** Token takes no fields, but a JSON body all the same (a write's body is always checked). */
 const emptyBody = z.object({}).strict();
 
 function host({ deps }: RequestContext): TakeoverHost {
@@ -18,13 +18,17 @@ function host({ deps }: RequestContext): TakeoverHost {
   return deps.takeover;
 }
 
-/** Take over pressed on the card: the daemon marks it accepted, this process starts the bridge. */
+/**
+ * Take over pressed on the card: the daemon marks it accepted (refused while
+ * other browser commands run, unless `force`), this process starts the bridge.
+ */
 export async function acceptTakeover(ctx: RequestContext, epoch: string): Promise<void> {
   const takeovers = host(ctx);
   const id = capture(ctx.params, 0);
-  if (!emptyBody.safeParse(await body(ctx.req)).success) throw new WebError(400, "invalid_body");
+  const parsed = takeoverAcceptSchema.safeParse(await body(ctx.req));
+  if (!parsed.success) throw new WebError(400, "invalid_body");
   if (takeovers.runningId === id) { json(ctx.res, 200, takeovers.ticket(id)); return; }
-  const target = await ctx.rpc({ method: "takeover-accept", epoch, id }) as WebTakeoverTarget;
+  const target = await ctx.rpc({ method: "takeover-accept", epoch, id, ...(parsed.data.force ? { force: true } : {}) }) as WebTakeoverTarget;
   json(ctx.res, 200, await takeovers.start(id, target));
 }
 
@@ -50,7 +54,7 @@ export async function takeoverInput(ctx: RequestContext): Promise<void> {
   const id = capture(ctx.params, 0);
   const parsed = takeoverInputSchema.safeParse(await body(ctx.req, MAX_INPUT_BYTES));
   if (!parsed.success) throw new WebError(400, "invalid_takeover_input");
-  host(ctx).input(id, parsed.data.viewer, parsed.data.events);
+  host(ctx).input(id, parsed.data.viewer, parsed.data.nav, parsed.data.events);
   ctx.res.writeHead(204).end();
 }
 

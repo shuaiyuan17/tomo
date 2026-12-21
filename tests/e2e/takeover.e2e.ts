@@ -33,6 +33,10 @@ let delivered: Array<{ result: string; body: string }>;
 let egoLog: string;
 /** What the lookup says p1 is; another id plays a tab replaced after the request. */
 let targetId = "T1";
+/** The tab's address when the agent asked (another origin plays a tab that moved on since). */
+let askedUrl = "http://example.test/login";
+/** ego-browser commands running when Take over is pressed. */
+let running = 0;
 beforeAll(async () => { browser = await chromium.launch(); });
 afterAll(async () => { await browser?.close(); });
 beforeEach(async () => {
@@ -43,11 +47,14 @@ beforeEach(async () => {
   egoLog = join(mockConfig.tomoHome, "ego.log");
   delivered = [];
   targetId = "T1";
+  askedUrl = "http://example.test/login";
+  running = 0;
   channel = new WebChannel(mockConfig.owner, undefined, {
-    takeovers: { current: () => service.views(), accept: (id) => service.accept(id), finish: (id, result, url, label) => service.finish(id, result, url, label) },
+    takeovers: { current: () => service.views(), accept: (id, force) => service.accept(id, force), finish: (id, result, url, label) => service.finish(id, result, url, label) },
   });
   service = new TakeoverService({
-    lookup: async () => ({ ok: true, url: "http://example.test/login", targetId, spaceId: "7" }),
+    lookup: async () => ({ ok: true, url: askedUrl, targetId, spaceId: "7" }),
+    commandsRunning: async () => running,
     surfaceReady: () => channel.takeoverSurfaceReady(),
     publish: (views) => channel.publishTakeovers(views),
     ring: () => {},
@@ -77,6 +84,7 @@ it("card, Take over, a live tab that takes clicks and typing, Give back", async 
   await browserExpect(card.getByTestId("takeover-site")).toHaveText("example.test");
   await browserExpect(card).toContainText("solve the CAPTCHA");
   await browserExpect(card.getByTestId("takeover-space")).toHaveText("Space: shop");
+  await browserExpect(card.getByTestId("takeover-requester")).toContainText("Asked in your chat with");
   // Nothing runs in the browser until Take over.
   expect(calls()).toEqual([]);
 
@@ -103,7 +111,7 @@ it("card, Take over, a live tab that takes clicks and typing, Give back", async 
   await viewer.getByRole("button", { name: /^Give back to / }).click();
   await browserExpect(viewer).toBeHidden();
   await browserExpect(card).toBeHidden();
-  await vi.waitFor(() => expect(delivered).toEqual([{ result: "done", body: expect.stringContaining("Current URL: http://example.test/login.") }]));
+  await vi.waitFor(() => expect(delivered).toEqual([{ result: "done", body: expect.stringContaining("The tab is now on http://example.test.") }]));
 });
 
 it("Can't do it on the card answers without opening the tab", async () => {
@@ -122,8 +130,8 @@ it("the page going to another site holds input until the owner goes on", async (
   const picture = viewer.getByTestId("takeover-picture");
   await browserExpect(picture).toBeVisible();
   const box = (await picture.boundingBox())!;
-  // The fake sends p1 to another origin on a press at (750, 300) in the page.
-  await page.mouse.click(box.x + (750 / 800) * box.width, box.y + (300 / 600) * box.height);
+  // The fake sends p1 to another origin on a press at (750, 250) in the page.
+  await page.mouse.click(box.x + (750 / 800) * box.width, box.y + (250 / 600) * box.height);
   const hold = viewer.getByRole("alertdialog", { name: "The page went to another site" });
   await browserExpect(hold).toBeVisible();
   await browserExpect(hold).toContainText("http://other.test/next");
@@ -145,4 +153,31 @@ it("a page that changed since the request: nothing opens, and the owner is told"
   expect(delivered).toEqual([{ result: "failed", body: expect.stringContaining("no longer the tab you asked about") }]);
   await page.getByTestId("takeover-notice").getByRole("button", { name: "Dismiss" }).click();
   await browserExpect(page.getByTestId("takeover-notice")).toBeHidden();
+});
+
+it("other browser commands running: the card says so, and the owner can start anyway", async () => {
+  running = 1;
+  await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p1", reason: "sign in" });
+  const card = page.getByTestId("takeover-card");
+  await card.getByRole("button", { name: "Take over" }).click();
+  await browserExpect(card.getByRole("status")).toContainText("still has browser commands running");
+  await browserExpect(page.getByRole("dialog", { name: "Browser takeover" })).toBeHidden();
+  expect(calls()).toEqual([]);
+  await card.getByTestId("takeover-force").click();
+  await browserExpect(page.getByRole("dialog", { name: "Browser takeover" }).getByTestId("takeover-picture")).toBeVisible();
+});
+
+it("a tab that moved to another site since the request opens held, showing from where to where", async () => {
+  askedUrl = "http://old.test/start";
+  await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p1", reason: "sign in" });
+  await page.getByTestId("takeover-card").getByRole("button", { name: "Take over" }).click();
+  const viewer = page.getByRole("dialog", { name: "Browser takeover" });
+  const hold = viewer.getByRole("alertdialog", { name: "The page went from http://old.test to this address" });
+  await browserExpect(hold).toBeVisible();
+  await browserExpect(hold).toContainText("http://example.test/login");
+  await page.keyboard.type("x");
+  await hold.getByRole("button", { name: "Go on here" }).click();
+  await browserExpect(hold).toBeHidden();
+  await page.keyboard.type("y");
+  await vi.waitFor(() => expect(calls().filter((c) => c.method === "Input.dispatchKeyEvent" && c.params?.type === "keyDown").map((c) => c.params!.text)).toEqual(["y"]));
 });

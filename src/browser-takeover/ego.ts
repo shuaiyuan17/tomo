@@ -5,7 +5,7 @@
  */
 import { execFile } from "node:child_process";
 import { accessSync, constants } from "node:fs";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { inheritedEnv } from "../child-env.js";
 import type { TabLookup } from "./service.js";
 
@@ -78,5 +78,19 @@ export function egoLookup(options: { binary?: () => string | undefined; timeoutM
       resolve(parseLookup(out, space, tab));
     });
     child.stdin?.end(lookupScript(space, tab));
+  });
+}
+
+/**
+ * How many `ego-browser` commands are running now (an agent's script, a
+ * task's): a takeover does not start over one unless the owner says so.
+ * Counted from the process table; 0 when it cannot be read.
+ */
+export function egoCommandsRunning(options: { ps?: string } = {}): Promise<number> {
+  return new Promise((resolve) => {
+    execFile(options.ps ?? "/bin/ps", ["-A", "-o", "comm="], { timeout: 5_000, maxBuffer: 4 * 1024 * 1024, env: inheritedEnv() }, (error, stdout) => {
+      if (error) { resolve(0); return; }
+      resolve(String(stdout).split("\n").filter((line) => basename(line.trim()) === "ego-browser").length);
+    });
   });
 }

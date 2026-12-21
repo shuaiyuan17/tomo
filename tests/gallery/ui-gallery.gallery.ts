@@ -1216,7 +1216,9 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
   await s("shelf", "pinned", async (snap) => {
     const pins = join(mockConfig.workspaceDir, "shelf", ".pins.json");
     writeFileSync(pins, JSON.stringify({ v: 1, pins: ["Reading notes/", "winter-reading-list.pdf", "Kyoto trip/itinerary.md"] }));
+    // From a page already on #shelf, going to it again only changes the hash: reload so the list is read with the pins.
     await reset(page, "#shelf");
+    await page.reload();
     await page.locator('[data-shelf-section="pinned"]').waitFor();
     await snap();
     rmSync(pins);

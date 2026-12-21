@@ -124,6 +124,8 @@ export interface WebSubsession {
   working: boolean;
   /** Waiting, but its own background work still runs and will wake it: shown as working. */
   background?: true;
+  /** Finished, and a turn is reading what the owner wrote after its report. `status` stays finished until the task reopens itself. */
+  answering?: true;
   /** The model id its turns run on (its own, else the configured default), resolved: e.g. claude-sonnet-5-6. */
   model?: string;
   /** `managed`: Anthropic's cloud (Claude Managed Agents); `acp`: another vendor's agent CLI here (see `agent`). */
@@ -213,8 +215,17 @@ export interface WebSubsessionDetail extends WebSubsession {
   checkpoint?: string;
   /** Reports a later one replaced before they were read, oldest first (the newest few). */
   earlierReports?: Array<{ seq: number; text: string; truncated?: true }>;
+  /**
+   * The reports later ones replaced, read or not, oldest first (the newest 5 since Tomo keeps
+   * them). `round`: 1 for the task's first report, one more each time it was reopened and finished again.
+   * `at`: when it was made, absent when an older record does not say.
+   */
+  pastReports?: Array<{ round: number; at?: number; text: string; truncated?: true }>;
   report?: string;
   reportTruncated?: boolean;
+  /** The latest report's round and time, with `report`. */
+  reportRound?: number;
+  reportAt?: number;
   /** The times its conversation was compacted (failed tries left out), oldest first. Absent when none. */
   compactions?: WebSubsessionCompaction[];
 }

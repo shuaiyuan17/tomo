@@ -1,4 +1,5 @@
-import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, standingPlan, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PAST_REPORT_MAX, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, standingPlan, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { owesOwnerAnswer, reportTime } from "../agent/subsessions/record-helpers.js";
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
@@ -97,6 +98,7 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
     // Only an open task has a turn worth showing as running.
     working: working && OPEN.has(status),
     ...(live.background && status === "waiting" && record.waitingOn === "external" ? { background: true as const } : {}),
+    ...(working && owesOwnerAnswer(record) ? { answering: true as const } : {}),
     ...(live.model ? { model: live.model } : {}),
     ...(record.backend === "managed" ? {
       backend: "managed" as const,
@@ -217,6 +219,11 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
   const earlierReports = (Array.isArray(record.earlierReports) ? record.earlierReports : [])
     .filter((e) => !!e && typeof e.seq === "number" && typeof e.text === "string").slice(-EARLIER_REPORTS_LIMIT)
     .map((e) => { const c = clip(e.text, BRIEF_LIMIT); return { seq: e.seq, text: c.text, ...(c.cut ? { truncated: true as const } : {}) }; });
+  const pastReports = (record.pastReports ?? []).map((p) => {
+    const c = clip(p.text, PAST_REPORT_MAX);
+    return { round: p.seq, ...(p.at !== undefined ? { at: p.at } : {}), text: c.text, ...(p.cut || c.cut ? { truncated: true as const } : {}) };
+  });
+  const reportAt = report ? reportTime(record) : undefined;
   const compactions = (Array.isArray(record.compactions) ? record.compactions : []).filter((c) => !!c && c.ok === true && isTimestamp(c.at))
     .map((c): WebSubsessionCompaction => ({ at: c.at, by: c.by, ...(tokenCount(c.before) ? { before: Math.round(c.before) } : {}), ...(tokenCount(c.after) ? { after: Math.round(c.after) } : {}) }));
   // Not a cancelled or failed task's: it stopped, and says so.
@@ -236,7 +243,8 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
     ...(updates.length > 0 ? { updates } : {}),
     ...(typeof record.checkpoint === "string" && record.checkpoint.trim() ? { checkpoint: clip(record.checkpoint, CHECKPOINT_MAX).text } : {}),
     ...(earlierReports.length > 0 ? { earlierReports } : {}),
-    ...(report ? { report: report.text, ...(report.cut ? { reportTruncated: true } : {}) } : {}),
+    ...(report ? { report: report.text, ...(report.cut ? { reportTruncated: true } : {}), reportRound: reportNumber(record), ...(reportAt !== undefined ? { reportAt } : {}) } : {}),
+    ...(pastReports.length > 0 ? { pastReports } : {}),
     ...(compactions.length > 0 ? { compactions } : {}),
   };
 }

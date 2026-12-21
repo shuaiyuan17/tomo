@@ -727,6 +727,40 @@ it("pins a file and a folder to the top from their menus, kept by the server acr
   await browserExpect(page.locator('[data-shelf-section="earlier"] [data-shelf-item="old-notes.md"]')).toHaveCount(1);
 });
 
+it("pins from the keyboard: focus stays on the row and the tag as they move; Shift+F10 opens a tag's menu", async () => {
+  put("a.md", "# Alpha\n", 10);
+  put("b.md", "# Bravo\n", 20 * 86_400);
+  put("Trip/plan.md", "# Plan\n", 40 * 86_400);
+  put("Alpha/notes.md", "# Notes\n", 50);
+  await goShelf();
+  const menu = page.getByRole("menu");
+  const more = page.getByRole("button", { name: "More for Bravo" });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(menu).toBeVisible();
+  // Ask about this, Download, Copy link, Pin to top.
+  for (const next of ["Download", "Copy link", "Pin to top"]) {
+    await page.keyboard.press("ArrowDown");
+    await browserExpect(menu.getByRole("menuitem", { name: next })).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
+  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item="b.md"]')).toHaveCount(1);
+  await browserExpect(more).toBeFocused();
+  const trip = page.locator('[data-shelf-folder="Trip"]');
+  await trip.focus();
+  await page.keyboard.press("Shift+F10");
+  await browserExpect(menu.getByRole("menuitem", { name: "Pin to top" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await browserExpect(page.locator("[data-shelf-folder]")).toHaveText([/Trip/, /Alpha/]);
+  await browserExpect(trip).toBeFocused();
+  // Escape from the tag's menu gives focus back to the tag too.
+  await page.keyboard.press("Shift+F10");
+  await browserExpect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await browserExpect(menu).toHaveCount(0);
+  await browserExpect(trip).toBeFocused();
+});
+
 it("Ask about this takes the file to the owner's conversation: a strip over the composer, the agent told where it is, a card that opens it again", async () => {
   put("Trip/plan.md", "# Kyoto plan\n", 60);
   const seen: string[] = [];

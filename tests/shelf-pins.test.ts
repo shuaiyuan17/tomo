@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readShelf } from "../src/shelf/files.js";
+import { MAX_SHELF_FILE_BYTES, readShelf } from "../src/shelf/files.js";
 import { livePins, readShelfPins, setShelfPin } from "../src/shelf/pins.js";
 import { WebData } from "../src/web/data.js";
 import { WebChannel } from "../src/channels/web.js";
@@ -86,6 +86,27 @@ describe("pins", () => {
     expect(readShelfPins(workspace)).toEqual(["a.md"]);
     writeFileSync(join(shelf, ".pins.json"), JSON.stringify({ v: 2, pins: ["a.md"] }));
     expect(readShelfPins(workspace)).toEqual([]);
+  });
+
+  it("keeps a damaged pins file aside rather than writing over it", () => {
+    put("a.md");
+    writeFileSync(join(shelf, ".pins.json"), "{not json");
+    expect(setShelfPin(workspace, "a.md", true)).toEqual({ pins: ["a.md"] });
+    expect(pinsOnDisk()).toEqual({ v: 1, pins: ["a.md"] });
+    const aside = readdirSync(shelf).filter((name) => name.startsWith(".pins.json.damaged-"));
+    expect(aside).toHaveLength(1);
+    expect(readFileSync(join(shelf, aside[0]!), "utf8")).toBe("{not json");
+    // A good file is written over as always, nothing set aside.
+    expect(setShelfPin(workspace, "a.md", false)).toEqual({ pins: [] });
+    expect(readdirSync(shelf).filter((name) => name.startsWith(".pins.json.damaged-"))).toHaveLength(1);
+  });
+
+  it("pins a file only as the listing serves it: not one with a second link, not one over the size limit", () => {
+    put("a.md"); put("b.md");
+    linkSync(join(shelf, "a.md"), join(shelf, "a-again.md"));
+    expect(setShelfPin(workspace, "a.md", true)).toEqual({ refused: "not_found" });
+    truncateSync(join(shelf, "b.md"), MAX_SHELF_FILE_BYTES + 1);
+    expect(setShelfPin(workspace, "b.md", true)).toEqual({ refused: "not_found" });
   });
 
   it("holds at most 100", () => {

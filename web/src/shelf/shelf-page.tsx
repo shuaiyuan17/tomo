@@ -124,12 +124,18 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
   const [pinsNow, setPinsNow] = useState<string[] | null>(null);
   useEffect(() => { setPinsNow(null); }, [read]);
   const canPin = mutator?.bootstrap?.capabilities?.shelfPin === true;
+  const refocusAfterPin = useRefocusAfterPin(pinsNow);
   const pinned = useMemo(() => new Set(pinsNow ?? read?.pins ?? []), [pinsNow, read]);
   const pin = useCallback(async (path: string, on: boolean) => {
     if (!mutator?.bootstrap) return;
     try { setPinsNow((await mutate<{ pins: string[] }>("/shelf/pin", "PUT", { path, pinned: on }, mutator.bootstrap, mutator.refresh)).pins); }
-    catch { notify(t("error.pin")); refresh(); }
-  }, [mutator, notify, refresh, t]);
+    catch (error) {
+      const code = error instanceof ApiError ? error.code : "";
+      notify(code === "shelf_pins_full" ? t("error.pinsFull") : code === "shelf_file_not_found" ? t("error.pinGone") : t("error.pin"));
+      refresh();
+    }
+    refocusAfterPin(path);
+  }, [mutator, notify, refresh, t, refocusAfterPin]);
   const linkOrigin = mutator?.bootstrap?.externalOrigin;
   const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin, ask: onAsk, ...(linkOrigin ? { linkOrigin } : {}) }),
     [canDelete, notify, canPin, pinned, pin, onAsk, linkOrigin]);
@@ -264,6 +270,22 @@ function useFocusPastRow(listing: unknown): (path: string) => void {
     const at = rows.indexOf(path);
     if (at >= 0) setTarget(rows[at + 1] ?? rows[at - 1] ?? null);
   }, []);
+}
+
+/**
+ * A pinned or unpinned row (or tag) moves to another place in the list and loses focus on the way:
+ * once the list has rendered with the new pins, it gets it back (when focus was left nowhere).
+ */
+function useRefocusAfterPin(pins: unknown): (path: string) => void {
+  const [path, setPath] = useState<string | null>(null);
+  useEffect(() => {
+    if (path === null) return;
+    setPath(null);
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const selector = path.endsWith("/") ? `[data-shelf-folder="${CSS.escape(path.slice(0, -1))}"]` : `[data-shelf-path="${CSS.escape(path)}"] [data-shelf-more]`;
+    document.querySelector<HTMLElement>(selector)?.focus();
+  }, [path, pins]);
+  return setPath;
 }
 
 /** The page's way to write: the session's bootstrap (with its capabilities) and how to renew it (Study's Mutator). */
@@ -611,11 +633,10 @@ function ShelfMeta({ item, kind = true, folder = false, sandboxed }: { item: Web
   return [kind ? t(`kind.${item.kind}`) : undefined, folder ? item.folder : undefined, time].filter(Boolean).join(" · ");
 }
 
-/** A folder: a small tag, its name and how many files. Opens at its own address. */
 /**
  * A folder as a small tag. A pinned one shows a pin for its icon. A right
- * click, the context-menu key or a long press opens its menu (Pin or Unpin)
- * when the server keeps pins.
+ * click, the context-menu key, Shift+F10 (a Mac keyboard has no context-menu
+ * key) or a long press opens its menu (Pin or Unpin) when the server keeps pins.
  */
 const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }) {
   const { t } = useTranslation("shelf");
@@ -626,6 +647,8 @@ const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }
   const Icon = pinned ? Pin : FolderIcon;
   return <div className="relative flex min-w-0 max-w-full" {...(actions.canPin ? press : {})}>
     <button type="button" data-shelf-folder={folder.name} data-pinned={pinned || undefined} data-press="control" onClick={() => enterFolder(folder.name)}
+      aria-haspopup={actions.canPin ? "menu" : undefined} aria-keyshortcuts={actions.canPin ? "Shift+F10" : undefined}
+      onKeyDown={(e) => { if (actions.canPin && e.key === "F10" && e.shiftKey) { e.preventDefault(); setMenu(true); } }}
       aria-label={pinned ? t("folder.openPinned", { name: folder.name, count: folder.count }) : t("folder.open", { name: folder.name, count: folder.count })}
       className="flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-card px-3 text-[13px] text-foreground shadow-(--shadow-card) transition-[border-color,scale] outline-none select-none hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-9 [-webkit-touch-callout:none]">
       <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />

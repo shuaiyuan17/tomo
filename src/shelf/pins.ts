@@ -1,7 +1,7 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { folderPath, isShelfName, parseShelfPath, shelfDirectory, type ShelfListing } from "./files.js";
+import { folderPath, isShelfName, MAX_SHELF_FILE_BYTES, parseShelfPath, shelfDirectory, type ShelfListing } from "./files.js";
 
 /**
  * What the owner pinned to the top of the Shelf: `shelf/.pins.json`, a dot
@@ -14,6 +14,10 @@ import { folderPath, isShelfName, parseShelfPath, shelfDirectory, type ShelfList
  * it pinned. A renamed or deleted file is no longer listed as pinned; the
  * stale path goes the next time the pins are written, and a file put back
  * from the trash comes back unpinned.
+ *
+ * A pins file that cannot be read as pins (not JSON, another version, too
+ * big) counts as none, and is renamed aside (`.pins.json.damaged-<ms>`)
+ * before the next write, never written over.
  */
 
 const PINS_FILE = ".pins.json";
@@ -35,7 +39,7 @@ function parsePin(path: string): { folder: string } | { folder?: string; name: s
 export function readShelfPins(workspaceDir: string): string[] {
   let dir: string | null;
   try { dir = shelfDirectory(workspaceDir); } catch { return []; }
-  return dir ? readPins(dir) : [];
+  return dir ? readPins(dir).pins : [];
 }
 
 /** Only the pins naming something in `listing` (a pin of a file Tomo renamed or deleted is not shown). */
@@ -63,45 +67,64 @@ export function setShelfPin(workspaceDir: string, path: string, pinned: boolean)
   const shelf = dir;
   const exists = (pin: string) => { const p = parsePin(pin); return !!p && present(shelf, p); };
   if (pinned && !present(dir, parsed)) return { refused: "not_found" };
-  const rest = readPins(dir).filter((pin) => pin !== path && exists(pin));
+  const read = readPins(dir);
+  const rest = read.pins.filter((pin) => pin !== path && exists(pin));
   const pins = pinned ? [path, ...rest] : rest;
   if (pins.length > MAX_PINS) return { refused: "full" };
+  if (read.damaged) {
+    try { renameSync(join(dir, PINS_FILE), join(dir, `${PINS_FILE}.damaged-${Date.now()}`)); } catch { return { refused: "failed" }; }
+  }
   return writePins(dir, pins) ? { pins } : { refused: "failed" };
 }
 
+/** There as the listing and the file routes take it: a real folder, or an ordinary single-link file within the size limit, never through a link. */
 function present(dir: string, pin: { folder: string } | { folder?: string; name: string }): boolean {
   if (!("name" in pin)) return !!folderPath(dir, pin.folder);
   const parent = pin.folder === undefined ? dir : folderPath(dir, pin.folder);
   if (!parent) return false;
   const path = join(parent, pin.name);
-  try { return lstatSync(path).isFile() && realpathSync.native(path) === path; } catch { return false; }
+  try {
+    const stat = lstatSync(path);
+    return stat.isFile() && stat.nlink === 1 && stat.size <= MAX_SHELF_FILE_BYTES && realpathSync.native(path) === path;
+  } catch { return false; }
 }
 
-function readPins(dir: string): string[] {
+/** `damaged`: an ordinary file is there but holds no pins this reads (a link or nothing there is not damaged). */
+function readPins(dir: string): { pins: string[]; damaged: boolean } {
   let fd: number;
-  try { fd = openSync(join(dir, PINS_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return []; }
+  try { fd = openSync(join(dir, PINS_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return { pins: [], damaged: false }; }
+  const damaged = { pins: [], damaged: true };
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_PINS_BYTES) return [];
+    if (!stat.isFile()) return { pins: [], damaged: false };
+    if (stat.size > MAX_PINS_BYTES) return damaged;
     const bytes = Buffer.alloc(stat.size);
     let length = 0;
     while (length < bytes.length) { const n = readSync(fd, bytes, length, bytes.length - length, null); if (n === 0) break; length += n; }
-    const value = JSON.parse(bytes.subarray(0, length).toString("utf8")) as { v?: unknown; pins?: unknown };
-    if (value.v !== 1 || !Array.isArray(value.pins)) return [];
+    const value = JSON.parse(bytes.subarray(0, length).toString("utf8")) as { v?: unknown; pins?: unknown } | null;
+    if (value?.v !== 1 || !Array.isArray(value.pins)) return damaged;
     const pins = value.pins.filter((pin): pin is string => typeof pin === "string" && !!parsePin(pin));
-    return [...new Set(pins)].slice(0, MAX_PINS);
-  } catch { return []; }
+    return { pins: [...new Set(pins)].slice(0, MAX_PINS), damaged: false };
+  } catch { return damaged; }
   finally { closeSync(fd); }
 }
 
-/** Written whole beside it, then renamed over it: never half a file, and a link there is replaced, never followed. */
+/** Written whole beside it and flushed to disk, then renamed over it: never half a file, and a link there is replaced, never followed. */
 function writePins(dir: string, pins: string[]): boolean {
   const temp = join(dir, `${PINS_FILE}.${randomBytes(6).toString("hex")}`);
+  let fd: number | undefined;
   try {
-    writeFileSync(temp, JSON.stringify({ v: 1, pins }), { flag: "wx", mode: 0o600 });
+    fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+    const bytes = Buffer.from(JSON.stringify({ v: 1, pins }));
+    let written = 0;
+    while (written < bytes.length) written += writeSync(fd, bytes, written, bytes.length - written);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
     renameSync(temp, join(dir, PINS_FILE));
     return true;
   } catch {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* already closed */ }
     rmSync(temp, { force: true });
     return false;
   }

@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { type Stats, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, sep } from "node:path";
 import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, type ShelfItem } from "./files.js";
@@ -88,9 +88,10 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
     removeEntry(entry);
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? notFound : failed;
   }
-  let landed: { ino: number; dev: number } | undefined;
+  let landed: Stats | undefined;
   try { landed = lstatSync(moved); } catch { /* gone from the entry already */ }
-  if (!landed || !sameFile(landed, file)) {
+  // The type and time too: an inode number freed meanwhile can be given to the stand-in.
+  if (!landed || !landed.isFile() || !sameFile(landed, file) || landed.mtimeMs !== file.mtimeMs) {
     // Renamed out of the id pattern, so neither the purge nor a restore ever takes it; failing that, marked inside.
     try { renameSync(entry, `${entry}${SUSPECT}`); return { refused: "suspect", id: `${id}${SUSPECT}` }; }
     catch { try { writeFileSync(join(entry, SUSPECT), "", { flag: "wx", mode: 0o600 }); } catch { /* both refused: see the warning logged */ } }

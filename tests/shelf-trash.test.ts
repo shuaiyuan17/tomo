@@ -104,10 +104,11 @@ describe("deleting a shelf file", () => {
   });
 
   it("checks what landed in the trash: anything swapped in after the last check (a file, a link, a folder) is kept there, marked suspect, never purged nor put back, and nothing is moved back", async () => {
+    // The checked file is kept (moved aside) while its stand-in is made, so the stand-in cannot reuse its inode number.
     const swaps: Record<string, (path: string) => void> = {
       file: (path) => { writeFileSync(`${path}.new`, "swapped"); renameSync(`${path}.new`, path); },
-      link: (path) => { rmSync(path); symlinkSync(join(outside, "secret.md"), path); },
-      folder: (path) => { rmSync(path); mkdirSync(path); writeFileSync(join(path, "inside.md"), "inside"); },
+      link: (path) => { renameSync(path, `${path}.old`); symlinkSync(join(outside, "secret.md"), path); },
+      folder: (path) => { renameSync(path, `${path}.old`); mkdirSync(path); writeFileSync(join(path, "inside.md"), "inside"); },
     };
     for (const [kind, swap] of Object.entries(swaps)) {
       const path = join(shelf, kind, "a.md");

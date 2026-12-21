@@ -606,6 +606,7 @@ it("after a delete focus goes to the next row; ⌘Z undoes; a notice held by the
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await toast.getByRole("button", { name: "Undo" }).click();
   await browserExpect(toast).toHaveText("Put back “Alpha”");
+  await page.mouse.move(0, 0);
   await browserExpect(toast).toHaveCount(0, { timeout: 9000 });
   // Focus on the notice holds it.
   await page.getByRole("button", { name: "Open Alpha" }).focus();

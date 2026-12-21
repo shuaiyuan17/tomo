@@ -526,7 +526,8 @@ export class WebData {
     const now = Date.now();
     if (!this.options.workspaceDir || now - this.shelfPurgedAt < 3_600_000) return;
     this.shelfPurgedAt = now;
-    purgeShelfTrash(this.options.workspaceDir, now);
+    const { kept } = purgeShelfTrash(this.options.workspaceDir, now);
+    if (kept.length) log.warn({ trashIds: kept }, "Expired Shelf trash entries left whole: not as a delete leaves them");
   }
 
   /** Whether the shelf routes can delete at all: there is a workspace (bootstrap `capabilities.shelfDelete`). */
@@ -540,9 +541,11 @@ export class WebData {
     if (!this.options.workspaceDir) throw new WebError(404, "shelf_file_not_found");
     this.purgeShelfTrash();
     const result = trashShelfFile(this.options.workspaceDir, name, updatedAt);
-    if ("refused" in result && result.refused === "suspect") {
-      log.warn({ trashId: result.id }, "Shelf delete moved something other than the file it checked into the trash; kept there, marked suspect, never purged");
-      throw new WebError(409, "shelf_file_quarantined", { trashId: result.id, trashPath: `shelf/.trash/${result.id}` });
+    if ("refused" in result && (result.refused === "suspect" || result.refused === "unverified")) {
+      log.warn({ trashId: result.id, reason: result.refused }, result.refused === "suspect"
+        ? "Shelf delete moved something other than the file it checked into the trash; kept there, marked suspect, never purged"
+        : "Shelf delete moved the file into the trash but could not mark it checked; it stays there, out of the app's reach");
+      throw new WebError(409, "shelf_file_quarantined", { trashId: result.id, trashPath: `shelf/.trash/${result.id}`, reason: result.refused });
     }
     if ("refused" in result) {
       throw result.refused === "changed" ? new WebError(409, "shelf_file_changed")

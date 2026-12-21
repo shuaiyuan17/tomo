@@ -146,7 +146,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
     try { ({ trashed } = await mutate<{ trashed: WebShelfTrashed }>("/shelf/file", "DELETE", { name: shelfPath(target), updatedAt: target.updatedAt, confirm: true }, mutator.bootstrap, mutator.refresh)); }
     catch (error) {
       if (!(error instanceof ApiError) || error.code !== "shelf_file_quarantined") throw error;
-      quarantined(error.detail.trashId ?? "", error.detail.trashPath ?? "shelf/.trash");
+      quarantined(error.detail.trashId ?? "", error.detail.trashPath ?? "shelf/.trash", error.detail.reason === "unverified");
       refresh();
       return;
     }
@@ -290,7 +290,8 @@ function useRefocusAfterPin(pins: unknown): (path: string) => void {
 /**
  * Puts a trashed file back (Undo). A failure is a notice kept apart from the passing ones, one per trash id
  * (so failures of several files never replace each other), with Try again, until it works or is dismissed.
- * So is a file quarantined by a delete (its trash entry named, for a person to look at).
+ * So is a file quarantined by a delete, or one it moved but could not mark as safe to put back
+ * (its trash entry named, for a person to look at).
  */
 function useRestore(mutator: ShelfMutator | undefined, notify: (text: string) => void, refresh: () => void) {
   const { t } = useTranslation("shelf");
@@ -313,7 +314,8 @@ function useRestore(mutator: ShelfMutator | undefined, notify: (text: string) =>
     }
     refresh();
   }, [mutator, notify, refresh, t, agent, keep, dismissStuck]);
-  const quarantined = useCallback((id: string, path: string) => keep({ key: Date.now(), id, text: t("error.quarantined", { path, agent }) }), [keep, t, agent]);
+  const quarantined = useCallback((id: string, path: string, unmarked: boolean) =>
+    keep({ key: Date.now(), id, text: unmarked ? t("error.unverified", { path, agent }) : t("error.quarantined", { path, agent }) }), [keep, t, agent]);
   return { restore, quarantined, stuck, dismissStuck };
 }
 

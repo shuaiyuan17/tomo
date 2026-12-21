@@ -7,6 +7,7 @@ export const shelf = {
   error: { unreadable: "The shelf folder can't be read. Check ~/.tomo/workspace/shelf on the Mac.", other: "The shelf couldn't be loaded. Try again in a moment.",
     changed: "It changed after this list was read. Look again, then delete it if you still want to.", gone: "It isn't on the shelf any more.", delete: "Couldn't delete it. Try again.",
     restoreTaken: "Couldn't put it back: there's a new file with that name. It stays in the shelf's trash for 30 days; {{agent}} can bring it back.", restore: "Couldn't put it back. It's still in the shelf's trash; {{agent}} can bring it back.", pin: "Couldn't change the pin. Try again.",
+    unverified: "Deleted, but it can't be put back from here: it's kept in the shelf's trash at {{path}}. To get it back, ask {{agent}}.",
     quarantined: "Something other than that file was moved into the shelf's trash, and is kept there, set aside: {{path}}. Take a look, or ask {{agent}}.", pinsFull: "Couldn't pin it: 100 things are pinned already. Unpin one first.", pinGone: "Couldn't pin it: it isn't on the shelf any more." },
   truncated: "There is more on the shelf than this list shows.",
   missing: "“{{name}}” isn't on the shelf any more.",

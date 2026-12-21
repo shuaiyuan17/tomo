@@ -680,6 +680,21 @@ it("a delete the server quarantined says where it is kept, and the notice stays 
   await browserExpect(stuck).toHaveCount(0);
 });
 
+it("a delete that moved the file but could not mark it safe to undo offers no Undo, only a notice of where it is", async () => {
+  put("a.md", "# Alpha\n", 10);
+  await goShelf();
+  await page.route("**/api/v1/shelf/file", (route) => route.fulfill({ status: 409, contentType: "application/json",
+    body: JSON.stringify({ error: "shelf_file_quarantined", trashId: "1700000000000-0123456789abcdef", trashPath: "shelf/.trash/1700000000000-0123456789abcdef", reason: "unverified" }) }));
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  const stuck = page.locator("[data-shelf-toast-stuck]");
+  await browserExpect(stuck).toContainText("can't be put back from here");
+  await browserExpect(stuck).toContainText("shelf/.trash/1700000000000-0123456789abcdef");
+  await browserExpect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await browserExpect(stuck.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});
+
 it("a delete that fails for the network can be tried again; the dialog opens again without the old error; Cancel leads on a phone", async () => {
   put("a.md", "# Alpha\n", 10);
   await page.setViewportSize({ width: 390, height: 844 });

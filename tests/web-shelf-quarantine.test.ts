@@ -7,8 +7,10 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 // The race itself is shelf-trash.test.ts's; here only what the route makes of its answer.
 vi.mock("../src/shelf/trash.js", async (actual) => ({
   ...await actual<typeof import("../src/shelf/trash.js")>(),
-  trashShelfFile: () => ({ refused: "suspect", id: "1700000000000-0123456789abcdef.suspect" }),
+  trashShelfFile: () => answer,
+  purgeShelfTrash: () => ({ removed: 0, kept: ["1600000000000-0123456789abcdef"] }),
 }));
+let answer: { refused: "suspect" | "unverified"; id: string } = { refused: "suspect", id: "1700000000000-0123456789abcdef.suspect" };
 
 import { log } from "../src/logger.js";
 import { WebData } from "../src/web/data.js";
@@ -33,8 +35,23 @@ beforeEach(async () => {
 afterEach(async () => { await web?.close(); await channel?.stop(); rmSync(root, { recursive: true, force: true }); });
 
 it("a delete that moved something else into the trash answers 409 shelf_file_quarantined with where it is, and logs a warning with the id", async () => {
-  const answer = await web.send("DELETE", "/api/v1/shelf/file", { name: "a.md", updatedAt: 1, confirm: true });
-  expect(answer.status).toBe(409);
-  expect(answer.json()).toEqual({ error: "shelf_file_quarantined", trashId: "1700000000000-0123456789abcdef.suspect", trashPath: "shelf/.trash/1700000000000-0123456789abcdef.suspect" });
-  expect(vi.mocked(log.warn)).toHaveBeenCalledWith({ trashId: "1700000000000-0123456789abcdef.suspect" }, expect.stringContaining("suspect"));
+  answer = { refused: "suspect", id: "1700000000000-0123456789abcdef.suspect" };
+  const response = await web.send("DELETE", "/api/v1/shelf/file", { name: "a.md", updatedAt: 1, confirm: true });
+  expect(response.status).toBe(409);
+  expect(response.json()).toEqual({ error: "shelf_file_quarantined", trashId: "1700000000000-0123456789abcdef.suspect", trashPath: "shelf/.trash/1700000000000-0123456789abcdef.suspect", reason: "suspect" });
+  expect(vi.mocked(log.warn)).toHaveBeenCalledWith({ trashId: "1700000000000-0123456789abcdef.suspect", reason: "suspect" }, expect.stringContaining("suspect"));
+});
+
+it("a delete that moved the file but could not mark it safe to undo answers the same 409 with reason unverified, not a trashed id to undo", async () => {
+  answer = { refused: "unverified", id: "1700000000000-0123456789abcdef" };
+  const response = await web.send("DELETE", "/api/v1/shelf/file", { name: "a.md", updatedAt: 1, confirm: true });
+  expect(response.status).toBe(409);
+  expect(response.json()).toEqual({ error: "shelf_file_quarantined", trashId: "1700000000000-0123456789abcdef", trashPath: "shelf/.trash/1700000000000-0123456789abcdef", reason: "unverified" });
+  expect(vi.mocked(log.warn)).toHaveBeenCalledWith({ trashId: "1700000000000-0123456789abcdef", reason: "unverified" }, expect.any(String));
+});
+
+it("an expired trash entry the purge left whole is logged with its id", async () => {
+  const response = await web.get("/api/v1/shelf");
+  expect(response.status).toBe(200);
+  expect(vi.mocked(log.warn)).toHaveBeenCalledWith({ trashIds: ["1600000000000-0123456789abcdef"] }, expect.any(String));
 });

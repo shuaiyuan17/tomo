@@ -123,7 +123,7 @@ describe("deleting a shelf file", () => {
       expect(await restoreShelfFile(workspace, result.id, AT + 1)).toEqual({ refused: "not_found" });
       expect(await restoreShelfFile(workspace, result.id.replace(".suspect", ""), AT + 1)).toEqual({ refused: "not_found" });
     }
-    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000)).toBe(0);
+    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000).removed).toBe(0);
     expect(trashEntries()).toHaveLength(3);
   });
 
@@ -143,7 +143,7 @@ describe("deleting a shelf file", () => {
     if (!("refused" in result) || result.refused !== "suspect") throw new Error(JSON.stringify(result));
     expect(readdirSync(entry).sort()).toEqual([".item.json", "a.md"]);
     expect(await restoreShelfFile(workspace, result.id, AT + 1)).toEqual({ refused: "not_found" });
-    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000)).toBe(0);
+    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000).removed).toBe(0);
     expect(readFileSync(join(entry, "a.md"), "utf8")).toBe("swapped");
   });
 
@@ -153,8 +153,21 @@ describe("deleting a shelf file", () => {
     if (!("trashed" in result)) throw new Error("not trashed");
     rmSync(join(shelf, ".trash", result.trashed.id, ".verified"));
     expect(await restoreShelfFile(workspace, result.trashed.id, AT + 1)).toEqual({ refused: "not_found" });
-    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000)).toBe(0);
+    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000).removed).toBe(0);
     expect(trashEntries()).toEqual([result.trashed.id]);
+  });
+
+  it("a mark that cannot be written is said: the file is in the trash, out of the app's reach, and never purged", async () => {
+    const at = put("a.md", "mine");
+    let entry = "";
+    let result;
+    try {
+      result = trashShelfFile(workspace, "a.md", at, AT, { beforeMark: () => { entry = join(shelf, ".trash", trashEntries()[0]!); chmodSync(entry, 0o500); } });
+    } finally { if (entry) chmodSync(entry, 0o700); }
+    expect(result).toEqual({ refused: "unverified", id: trashEntries()[0] });
+    expect(readFileSync(join(entry, "a.md"), "utf8")).toBe("mine");
+    expect(await restoreShelfFile(workspace, trashEntries()[0]!, AT + 1)).toEqual({ refused: "not_found" });
+    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000).removed).toBe(0);
   });
 
   it("an entry marked suspect from inside (when it could not be renamed) is never purged nor put back", async () => {
@@ -163,7 +176,7 @@ describe("deleting a shelf file", () => {
     if (!("trashed" in result)) throw new Error("not trashed");
     writeFileSync(join(shelf, ".trash", result.trashed.id, ".suspect"), "");
     expect(await restoreShelfFile(workspace, result.trashed.id, AT + 1)).toEqual({ refused: "not_found" });
-    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000)).toBe(0);
+    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000).removed).toBe(0);
     expect(trashEntries()).toEqual([result.trashed.id]);
   });
 
@@ -273,17 +286,59 @@ describe("putting a trashed file back", () => {
 });
 
 describe("the trash's expiry", () => {
-  it("removes only entries older than the limit, never following a link inside one", () => {
-    const old = trashShelfFile(workspace, "old.md", put("old.md"), AT);
-    const recent = trashShelfFile(workspace, "new.md", put("new.md"), AT + 20 * 86_400_000);
-    if (!("trashed" in old) || !("trashed" in recent)) throw new Error("not trashed");
-    symlinkSync(join(outside, "secret.md"), join(shelf, ".trash", old.trashed.id, "link"));
-    // Something else in the trash, and a link named like an expired entry: left alone.
+  const expired = AT + SHELF_TRASH_DAYS * 86_400_000 + 1;
+  const entryOf = (id: string) => join(shelf, ".trash", id);
+  const trash = (name: string, at = AT) => {
+    const result = trashShelfFile(workspace, name, put(name, "mine"), at);
+    if (!("trashed" in result)) throw new Error(`not trashed: ${JSON.stringify(result)}`);
+    return result.trashed.id;
+  };
+
+  it("removes only expired entries exactly as a delete left them, name by name; anything else in the trash is left alone", () => {
+    const old = trash("old.md");
+    const recent = trash("new.md", AT + 20 * 86_400_000);
+    expect(readFileSync(join(entryOf(old), ".verified"), "utf8")).toBe(old);
     writeFileSync(join(shelf, ".trash", "note"), "x");
     symlinkSync(outside, join(shelf, ".trash", `${AT - 1}-${"b".repeat(16)}`));
-    expect(purgeShelfTrash(workspace, AT + SHELF_TRASH_DAYS * 86_400_000 + 1)).toBe(1);
-    expect(trashEntries().sort()).toEqual([`${AT - 1}-${"b".repeat(16)}`, recent.trashed.id, "note"].sort());
+    expect(purgeShelfTrash(workspace, expired)).toEqual({ removed: 1, kept: [] });
+    expect(trashEntries().sort()).toEqual([`${AT - 1}-${"b".repeat(16)}`, recent, "note"].sort());
     outsideIntact();
+  });
+
+  it("leaves an expired entry whole when anything in it is not as the delete left it: a folder or a link for the file, another file, something more", () => {
+    const changes: Record<string, (entry: string) => void> = {
+      folder: (entry) => { rmSync(join(entry, "a.md")); mkdirSync(join(entry, "a.md")); writeFileSync(join(entry, "a.md", "inside.md"), "inside"); },
+      link: (entry) => { rmSync(join(entry, "a.md")); symlinkSync(join(outside, "secret.md"), join(entry, "a.md")); },
+      other: (entry) => { renameSync(join(entry, "a.md"), join(entry, "kept.md")); writeFileSync(join(entry, "a.md"), "other"); rmSync(join(entry, "kept.md")); },
+      more: (entry) => { writeFileSync(join(entry, "extra"), "x"); },
+      second: (entry) => { linkSync(join(entry, "a.md"), join(outside, "second-link")); },
+    };
+    const ids: Record<string, string> = {};
+    for (const [kind, change] of Object.entries(changes)) {
+      mkdirSync(join(shelf, kind));
+      ids[kind] = trash(`${kind}/a.md`);
+      change(entryOf(ids[kind]));
+    }
+    const before = Object.fromEntries(Object.values(ids).map((id) => [id, readdirSync(entryOf(id)).sort()]));
+    const result = purgeShelfTrash(workspace, expired);
+    expect(result.removed).toBe(0);
+    expect(result.kept.sort()).toEqual(Object.values(ids).sort());
+    for (const id of Object.values(ids)) expect(readdirSync(entryOf(id)).sort()).toEqual(before[id]);
+    expect(readFileSync(join(entryOf(ids.folder!), "a.md", "inside.md"), "utf8")).toBe("inside");
+    outsideIntact();
+  });
+
+  it("takes an entry as verified only when its mark can be read and names it", async () => {
+    const unreadable = trash("a.md");
+    const wrong = trash("b.md");
+    chmodSync(join(entryOf(unreadable), ".verified"), 0o000);
+    writeFileSync(join(entryOf(wrong), ".verified"), "1700000000000-0000000000000000");
+    try {
+      expect(purgeShelfTrash(workspace, expired).removed).toBe(0);
+      expect(await restoreShelfFile(workspace, wrong, AT + 1)).toEqual({ refused: "not_found" });
+      if (process.getuid?.() !== 0) expect(await restoreShelfFile(workspace, unreadable, AT + 1)).toEqual({ refused: "not_found" });
+    } finally { chmodSync(join(entryOf(unreadable), ".verified"), 0o600); }
+    expect(trashEntries().sort()).toEqual([unreadable, wrong].sort());
   });
 });
 

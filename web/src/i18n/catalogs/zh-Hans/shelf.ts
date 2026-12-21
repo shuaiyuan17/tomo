@@ -9,6 +9,7 @@ export const shelf = {
   error: { unreadable: "书架文件夹读不了，去 Mac 上看看 ~/.tomo/workspace/shelf。", other: "书架没加载出来，稍后再试。",
     changed: "列表读出来之后它又改过了。再看一眼，还要删的话再删。", gone: "书架上已经没有它了。", delete: "没删成，再试一次。",
     restoreTaken: "没放回去：那里已经有同名的新文件。它在书架的回收站里留 30 天，可以让 {{agent}} 找回来。", restore: "没放回去。文件还在书架的回收站里，可以让 {{agent}} 找回来。", pin: "置顶没改成，再试一次。",
+    unverified: "已删除，但没法在这里撤销：它留在书架回收站里：{{path}}。要找回来，问 {{agent}}。",
     quarantined: "有个不是这个文件的东西被移进了书架回收站，已经隔离在那里：{{path}}。去看一下，或者问 {{agent}}。", pinsFull: "没置顶：已经置顶了 100 个，先取消一个。", pinGone: "没置顶：它已经不在书架上了。" },
   truncated: "书架上的东西比这里列出的多。",
   missing: "书架上已经没有「{{name}}」了。",

@@ -1,4 +1,4 @@
-import { type Stats, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { type Stats, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, sep } from "node:path";
 import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, type ShelfItem } from "./files.js";
@@ -24,8 +24,10 @@ import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, t
  * suspect (renamed `<id>.suspect`, or a `.suspect` file in it when that
  * fails) and refuses; a suspect entry cannot be put back from the app.
  *
- * Expiry goes by a positive mark: a `.verified` file, written only once what
- * landed is known to be the file checked. The purge removes only verified
+ * Expiry goes by a positive mark: a `.verified` file holding the entry's id,
+ * written only once what landed is known to be the file checked (when it
+ * cannot be written the delete says so: the file is safe in the trash, out
+ * of the app's reach). The purge removes only verified
  * entries, and only a verified one can be put back from the app; one without
  * the mark (suspect, a mark that could not be written, or an entry from
  * before the mark) stays, untouched, for a person to look at.
@@ -47,8 +49,11 @@ const MAX_RECORD_BYTES = 4096;
 
 interface ShelfTrashed { id: string; name: string; folder?: string; expiresAt: number }
 
-/** `suspect`: something other than the file checked was moved into the trash entry `id`, kept there and marked. */
-export type ShelfDeleteResult = { trashed: ShelfTrashed } | { refused: "not_found" | "changed" | "failed" } | { refused: "suspect"; id: string };
+/**
+ * `suspect`: something other than the file checked was moved into the trash entry `id`, kept there and marked.
+ * `unverified`: the file is in entry `id`, but its mark could not be written, so the app cannot put it back.
+ */
+export type ShelfDeleteResult = { trashed: ShelfTrashed } | { refused: "not_found" | "changed" | "failed" } | { refused: "suspect" | "unverified"; id: string };
 /** `item` absent: put back, but it could not be listed just after (Tomo moved it meanwhile). */
 export type ShelfRestoreResult = { item?: ShelfItem } | { refused: "not_found" | "taken" | "failed" };
 /**
@@ -84,7 +89,7 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
   const id = `${now}-${randomBytes(8).toString("hex")}`;
   const entry = join(trash, id);
   try { mkdirSync(entry, { mode: 0o700 }); } catch { return failed; }
-  const record: TrashRecord = { v: 1, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), deletedAt: now };
+  const record: TrashRecord = { v: 1, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), deletedAt: now, ino: file.ino };
   try { writeFileSync(join(entry, RECORD), JSON.stringify(record), { flag: "wx", mode: 0o600 }); }
   catch { removeEntry(entry); return failed; }
   hooks.beforeMove?.();
@@ -109,8 +114,9 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
     catch { try { writeFileSync(join(entry, SUSPECT), "", { flag: "wx", mode: 0o600 }); } catch { /* both refused: unverified, so never purged */ } }
     return { refused: "suspect", id };
   }
-  // Unwritten, the entry never expires nor is put back by the app: it stays for a person (the file is safe in it).
-  try { writeFileSync(join(entry, VERIFIED), "", { flag: "wx", mode: 0o600 }); } catch { /* kept for a person */ }
+  // The mark holds the id, so a mark copied from another entry is no mark. Unwritten, the file is safe in the
+  // trash but the app can neither put it back nor let it expire: said so, for a person to look at.
+  try { writeFileSync(join(entry, VERIFIED), id, { flag: "wx", mode: 0o600 }); } catch { return { refused: "unverified", id }; }
   return { trashed: { id, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), expiresAt: now + TRASH_MS } };
 }
 
@@ -129,12 +135,12 @@ export async function restoreShelfFile(workspaceDir: string, id: string, now = D
   const trash = trashDirectory(dir);
   if (!trash) return notFound;
   const entry = realDirectory(join(trash, id), trash);
-  if (!entry || isSuspect(entry) || !isVerified(entry)) return notFound;
+  if (!entry || isSuspect(entry) || !isVerified(entry, id)) return notFound;
   const record = readRecord(join(entry, RECORD));
   if (!record) return notFound;
   const trashed = join(entry, record.name);
   const file = ordinaryFile(trashed);
-  if (!file) return notFound;
+  if (!file || (record.ino !== undefined && file.ino !== record.ino)) return notFound;
   const failed = { refused: "failed" } as const;
   let parent: string | undefined = dir;
   // A folder made here for it, removed again when the file does not land in it.
@@ -195,9 +201,9 @@ function sameShelf(workspaceDir: string, dir: string): boolean {
   try { return shelfDirectory(workspaceDir) === dir; } catch { return false; }
 }
 
-/** Marked verified: an ordinary file `.verified` exactly there. Anything else (missing, unreadable, a link) is not. */
-function isVerified(entry: string): boolean {
-  try { return lstatSync(join(entry, VERIFIED)).isFile(); } catch { return false; }
+/** Marked verified: an ordinary file `.verified` exactly there holding this entry's id. Anything else (missing, unreadable, a link, other words) is not. */
+function isVerified(entry: string, id: string): boolean {
+  return readSmall(join(entry, VERIFIED), id.length + 1) === id;
 }
 
 /** Marked suspect, or not knowably not (an entry that cannot be read counts as suspect). */
@@ -208,30 +214,54 @@ function isSuspect(entry: string): boolean {
 
 /**
  * Removes trashed files older than SHELF_TRASH_DAYS (by the time in their
- * id). Only real, verified directories inside a real `.trash`, never a
- * suspect one; anything else there is left alone. Returns how many went.
+ * id), one name at a time, never a recursive delete: only a real, verified
+ * entry in a real `.trash`, holding exactly its record, its mark and the file
+ * the record names, that file an ordinary single-link file with the inode
+ * number recorded. An entry not verified, or suspect, is never touched; a
+ * verified one holding anything else (a folder or a link where the file was,
+ * another inode, anything more) is left whole and returned in `kept`.
  */
-export function purgeShelfTrash(workspaceDir: string, now = Date.now()): number {
+export function purgeShelfTrash(workspaceDir: string, now = Date.now()): { removed: number; kept: string[] } {
+  const result = { removed: 0, kept: [] as string[] };
   let dir: string | null;
-  try { dir = shelfDirectory(workspaceDir); } catch { return 0; }
-  if (!dir) return 0;
+  try { dir = shelfDirectory(workspaceDir); } catch { return result; }
+  if (!dir) return result;
   const trash = trashDirectory(dir);
-  if (!trash) return 0;
+  if (!trash) return result;
   let names: string[];
-  try { names = readdirSync(trash); } catch { return 0; }
-  let removed = 0;
+  try { names = readdirSync(trash); } catch { return result; }
   for (const name of names) {
     const match = SHELF_TRASH_ID.exec(name);
     if (!match || Number(match[1]) + TRASH_MS > now) continue;
     const entry = realDirectory(join(trash, name), trash);
-    if (!entry || isSuspect(entry) || !isVerified(entry)) continue;
-    // rm does not follow links inside the entry: a link there is removed, never what it points at.
-    try { rmSync(entry, { recursive: true, force: true }); removed++; } catch { /* left for the next pass */ }
+    if (!entry || isSuspect(entry) || !isVerified(entry, name)) continue;
+    if (removeExpired(entry)) result.removed++;
+    else result.kept.push(name);
   }
-  return removed;
+  return result;
 }
 
-interface TrashRecord { v: 1; name: string; folder?: string; deletedAt: number }
+/** An expired, verified entry, removed name by name; false (and all of it left) unless it is exactly as a delete left it. */
+function removeExpired(entry: string): boolean {
+  const record = readRecord(join(entry, RECORD));
+  if (!record || record.ino === undefined) return false;
+  let names: string[];
+  try { names = readdirSync(entry); } catch { return false; }
+  const expected = new Set([RECORD, VERIFIED, record.name]);
+  if (names.some((name) => !expected.has(name)) || !names.includes(RECORD) || !names.includes(VERIFIED)) return false;
+  if (names.includes(record.name)) {
+    try {
+      const file = lstatSync(join(entry, record.name));
+      if (!file.isFile() || file.nlink !== 1 || file.ino !== record.ino) return false;
+      unlinkSync(join(entry, record.name));
+    } catch { return false; }
+  }
+  try { unlinkSync(join(entry, RECORD)); unlinkSync(join(entry, VERIFIED)); rmdirSync(entry); return true; }
+  catch { return false; }
+}
+
+/** `ino`: the file's inode number when it was deleted (absent in an entry from before it: never purged). */
+interface TrashRecord { v: 1; name: string; folder?: string; deletedAt: number; ino?: number }
 
 /** `shelf/.trash`, a real directory exactly there. */
 function trashDirectory(dir: string): string | undefined {
@@ -261,21 +291,31 @@ function ordinaryFile(path: string): { ino: number; dev: number; mtimeMs: number
   finally { closeSync(fd); }
 }
 
-function readRecord(path: string): TrashRecord | undefined {
+/** A small ordinary file's text, read without following a link; undefined when it is anything else or longer than `max` bytes. */
+function readSmall(path: string, max: number): string | undefined {
   let fd: number;
   try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return undefined; }
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_RECORD_BYTES) return undefined;
+    if (!stat.isFile() || stat.size > max) return undefined;
     const bytes = Buffer.alloc(stat.size);
     let length = 0;
     while (length < bytes.length) { const n = readSync(fd, bytes, length, bytes.length - length, null); if (n === 0) break; length += n; }
-    const value = JSON.parse(bytes.subarray(0, length).toString("utf8")) as Partial<TrashRecord>;
-    if (value.v !== 1 || typeof value.name !== "string" || !isShelfName(value.name) || typeof value.deletedAt !== "number") return undefined;
-    if (value.folder !== undefined && (typeof value.folder !== "string" || !isShelfName(value.folder))) return undefined;
-    return { v: 1, name: value.name, ...(value.folder !== undefined ? { folder: value.folder } : {}), deletedAt: value.deletedAt };
+    return bytes.subarray(0, length).toString("utf8");
   } catch { return undefined; }
   finally { closeSync(fd); }
+}
+
+function readRecord(path: string): TrashRecord | undefined {
+  const text = readSmall(path, MAX_RECORD_BYTES);
+  if (text === undefined) return undefined;
+  try {
+    const value = JSON.parse(text) as Partial<TrashRecord>;
+    if (value.v !== 1 || typeof value.name !== "string" || !isShelfName(value.name) || typeof value.deletedAt !== "number") return undefined;
+    if (value.folder !== undefined && (typeof value.folder !== "string" || !isShelfName(value.folder))) return undefined;
+    const ino = Number.isSafeInteger(value.ino) ? value.ino : undefined;
+    return { v: 1, name: value.name, ...(value.folder !== undefined ? { folder: value.folder } : {}), deletedAt: value.deletedAt, ...(ino !== undefined ? { ino } : {}) };
+  } catch { return undefined; }
 }
 
 /** An entry's record and whatever is left in it, then the entry itself. */

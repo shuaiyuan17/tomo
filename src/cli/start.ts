@@ -11,7 +11,7 @@ import type { AllDeps } from "../all-deps.js";
 import type { TomoConfig } from "../config.js";
 import type { CronJob } from "../cron/types.js";
 import { sleep } from "../sleep.js";
-import { ownerSessionKey } from "../owner.js";
+import { isOwnerHandle, ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
@@ -364,6 +364,11 @@ async function addMessagingChannels(
   clearPartialFiles: (typeof import("../channels/inbound-storage.js"))["clearPartialFiles"],
 ) {
   const imageStoreBaseDir = config.saveInboundImages ? config.workspaceDir : undefined;
+  // Read at each use: `tomo config` may change the owner's handles.
+  const shelfLinksFor = (channelName: string) => ({
+    workspaceDir: config.workspaceDir,
+    isOwnerChat: (chatId: string) => isOwnerHandle(config.owner, channelName, chatId),
+  });
   // Path-only, so disk cost only; `undefined` turns the store off.
   const fileStoreBaseDir = config.saveInboundFiles ? config.workspaceDir : undefined;
   await clearPartialFiles(config.workspaceDir);
@@ -383,7 +388,7 @@ async function addMessagingChannels(
   agent.setVoiceReplier(createVoiceReplier(voiceSynth, () => config.voice));
 
   if (config.telegramToken) {
-    agent.addChannel(new TelegramChannel(config.telegramToken, { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice }));
+    agent.addChannel(new TelegramChannel(config.telegramToken, { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, shelfLinks: shelfLinksFor("telegram") }));
   }
 
   if (config.imessageProvider === "imsg") {
@@ -403,6 +408,7 @@ async function addMessagingChannels(
       // Read at each use: `tomo config` may change the owner's handles.
       ownerHandles: () => config.owner?.imessage ?? [],
       checksStatePath: imessageChecksPath(config.tomoHome),
+      shelfLinks: shelfLinksFor("imessage"),
     }));
   }
   return { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, speechEngine, voiceSynth, createVoiceSettings, createWebSettings };

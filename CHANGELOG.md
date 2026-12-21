@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.19.0 (2026-12-21)
+
+**License change:** Tomo is now under the PolyForm Noncommercial License 1.0.0; commercial use needs a separate license (see `LICENSING.md`). Releases up to and including 0.18.0 stay MIT. Contributions need a CLA (#1081). Includes privacy fixes; upgrading is recommended.
+
+### Features
+
+- **Spaces** (#1137, #1151): named, owner-only web conversations with their own instructions and a small memory of their own; no persona, main memory or other tools.
+- **Browser takeover** (#1148): when an automated browser task hits a CAPTCHA or verification step, you operate that tab from the web UI, then hand it back.
+- **Sub-sessions** (#1149, #1152): a message to a running task joins it at its next tool call. **Behaviour change:** `task_ask` goes to the main session, which answers or asks you; `attach_owner_message` is removed.
+- **Group policies** (#1036, #1043, #1078, #1085, #992): `groupPolicies` sets each group's files, shell, memory, tools, MCP servers, sub-sessions, model and daily budget, also from the Study's Groups page. `groupFullAccess` gives a group the owner's access.
+- **Shelf** (#1077, #1124, #1144, #1147): folders, video and PDF preview, multi-select. Files up to 2 GB are kept (#1013, #1014).
+- **Voice replies** (#1065, #1069): a private voice message is answered with voice only (`voice.replyTextToo` adds the text). **Behaviour change:** no spoken replies in groups unless `voice.replyInGroups` is on.
+- **Two Claude subscriptions** (#953): Tomo switches when one's usage window fills.
+- **Nightly memory check** (#984, #986, #989): memory writes are recorded (`tomo memory status`) and reviewed nightly by a read-only session. **On by default** (record-only, on a Sonnet model); turn off with `memory.verify.enabled: false`.
+- **Web UI**: settings and cron editing in the Study (#1105, #1109), a Machine page (#1006), persona files under Memory (#1091), cost by model (#1027). `proactiveDelivery` sends background messages to the app (#1067); Antigravity runs as a read-only agent CLI task (#1025).
+
+### Bug fixes
+
+- A one-shot cron job missed by more than its window is skipped and you are told (#1054).
+- Telegram keeps videos and GIFs (#1015); bold next to CJK punctuation renders (#1111); `/login` from chat no longer opens a browser on the host (#1031).
+- Robustness: unreadable state files are kept, not overwritten; a database from a newer Tomo is refused; a hung tool no longer holds a turn open.
+
+### Security
+
+- iMessage: a DM that did not arrive over iMessage (SMS/RCS senders can be spoofed) is no longer accepted as the owner.
+- **Behaviour change:** groups get MCP servers only when their policy lists them (#1043), and their own temp folder instead of `/tmp` (#1045).
+- More group paths to the owner's files closed (#1034, #1037–#1039); group permission details go only to the owner (#1008); five web writes gained the owner check (#1055); Claude Code's cross-session messaging is off (#1086).
+
+### Dependencies
+
+- `@anthropic-ai/claude-agent-sdk` 0.3.346 → 0.3.353 (#1046, #1090). `@types/node` pinned to 24.19.5 to match `engines.node`.
+- Minor bumps: `i18next`, `minimatch`, `@modelcontextprotocol/sdk`, `radix-ui`, `lucide-react`, `typescript-eslint`; transitive refresh. `npm audit`: 0 vulnerabilities.
+
 ## 0.18.0 (2026-12-14)
 
 **Breaking:** Tomo now needs Node.js 24 or newer (#958). After upgrading Node, run `tomo autostart reinstall`. The LiteLLM gateway is removed (#957): a leftover `litellm` config is ignored with a warning, and gateway-only models fall back to the default. Includes privacy fixes for group chats; upgrading is recommended.

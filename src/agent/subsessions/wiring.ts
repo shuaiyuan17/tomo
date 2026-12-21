@@ -123,17 +123,20 @@ export class SubsessionWiring {
   subsessionContext(key: string): SessionContext["subsession"] {
     if (!isTaskSessionKey(key)) return undefined;
     const effort = this.service?.effortFor(key);
+    const nonce = this.service?.envelopeNonce(key);
     const groupScope = this.deps.taskScopeIsGroup(key);
     const parent = groupScope ? this.deps.parentKeyOf(key) : undefined;
     return {
       staticPrompt: buildSubsessionPrompt({
         agentName: config.agentName ?? "Tomo",
         ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
+        ...(nonce ? { envelopeNonce: nonce } : {}),
       }),
       groupScope,
       ...(parent !== undefined && isGroupSessionKey(parent) ? { groupKey: parent } : {}),
       ...(effort && (EFFORT_LEVELS as readonly string[]).includes(effort) ? { effort: effort as EffortLevel } : {}),
-      midTurnInput: () => this.service?.takeMidTurnInput(key),
+      // Only with the nonce this session's prompt names.
+      ...(nonce ? { midTurnInput: () => this.service?.takeMidTurnInput(key, nonce) } : {}),
     };
   }
 

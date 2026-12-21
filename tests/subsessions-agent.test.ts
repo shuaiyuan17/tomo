@@ -133,6 +133,10 @@ describe("sub-sessions through the Agent", () => {
     expect(rest).toEqual([]);
     expect(joined).toContain('type="subsession-mid-turn"');
     expect(joined).toContain("| use the staging database");
+    // Every envelope carries the nonce this session's own system prompt names.
+    const nonce = /nonce="([0-9a-f]+)"/.exec(joined!)![1];
+    expect([...joined!.matchAll(/<tomo-event\b[^>]*>/g)].every((m) => m[0].includes(`nonce="${nonce}"`))).toBe(true);
+    expect(JSON.stringify(options)).toContain(`carries nonce=\\"${nonce}\\"`);
     expect(agent.subsessions!.unread("s1")).toBeUndefined();
     expect(await afterBatch()).toEqual([]);
     // Not sent as a turn of its own: the session still has only the first prompt.

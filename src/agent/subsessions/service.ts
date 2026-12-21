@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
 import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
@@ -397,12 +398,12 @@ export class SubsessionService {
    * leaves the record with the turn's result (I1), and a turn that does not
    * complete sends it again as possibly seen (I4). Undefined: nothing joins.
    */
-  takeMidTurnInput(key: string): string | undefined {
+  takeMidTurnInput(key: string, nonce: string): string | undefined {
     try {
       const record = this.store.byKey(key);
       if (!record || !this.traitsOf(record).midTurnInput) return undefined;
       const turn = this.inflight.get(record.id);
-      const joined = takeMidTurnInput(record, turn, new Date(this.now()));
+      const joined = takeMidTurnInput(record, turn, new Date(this.now()), nonce);
       if (!joined || !turn) return undefined;
       turn.through = joined.through;
       if (joined.fromOwner) turn.joinedFromOwner = true;
@@ -411,6 +412,24 @@ export class SubsessionService {
       return joined.text;
     } catch (err) {
       log.warn({ err, key }, "Could not read a sub-session's input at a tool boundary; it waits for the next turn");
+      return undefined;
+    }
+  }
+
+  /**
+   * The task's envelope nonce (SubsessionRecord.envelopeNonce), made on first
+   * ask. Undefined when it cannot be read or written: its session then takes
+   * no input mid-turn.
+   */
+  envelopeNonce(key: string): string | undefined {
+    try {
+      const record = this.store.byKey(key);
+      if (!record) return undefined;
+      if (record.envelopeNonce) return record.envelopeNonce;
+      const updated = this.store.update(record.id, (r) => { r.envelopeNonce ??= randomBytes(12).toString("hex"); });
+      return updated?.envelopeNonce;
+    } catch (err) {
+      log.warn({ err, key }, "Could not make a sub-session's envelope nonce; it takes no input mid-turn");
       return undefined;
     }
   }
@@ -1028,7 +1047,10 @@ export class SubsessionService {
         });
         // Stopped by an interrupt, not by the owner: it ends for the input that interrupted it.
         if (outcome.stopped && inFlight.interrupted) outcome = { ...outcome, stopped: false, interrupted: true };
-        // What joined it mid-turn is this turn's too, from here to its result.
+        // What joined it mid-turn is this turn's too, from here to its
+        // result; closed in the same step, so a hook firing while the result
+        // is still being settled cannot take input this snapshot leaves out.
+        inFlight.closed = true;
         turn = carried(turn, inFlight);
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);

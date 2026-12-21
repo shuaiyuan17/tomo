@@ -190,6 +190,16 @@ export function markOwnerAudience(note: string): string {
   return `${m[0].slice(0, -1)}${OWNER_AUDIENCE_ATTR}>${note.slice(m[0].length)}`;
 }
 
+/**
+ * The leading envelope with `nonce="…"` (a sub-session's mid-turn input):
+ * text not starting with one is wrapped as a `subsession-mid-turn` first.
+ */
+export function markNonce(note: string, nonce: string): string {
+  const enveloped = LEADING_OPEN_TAG_RE.test(note) ? note : formatTomoEvent("subsession-mid-turn", note);
+  const m = LEADING_OPEN_TAG_RE.exec(enveloped)!;
+  return `${m[0].slice(0, -1)} nonce="${escapeAttr(nonce)}">${enveloped.slice(m[0].length)}`;
+}
+
 const FULL_PROMPT_ATTR = ' prompt="full"';
 
 /** It quotes private memory: also held back from the owner's turn on the shared prompt. Implies {@link markOwnerAudience}. */

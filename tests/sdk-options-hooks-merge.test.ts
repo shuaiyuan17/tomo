@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { accessFrom } from "./helpers/group-access.js";
 import { UNDELIVERED_REPLY_NOTICE, UNDELIVERED_REPLY_TURN_END_NOTICE, buildHooksOption, mergeHooks, sessionHookArgs } from "../src/agent/sdk-options.js";
@@ -266,6 +267,20 @@ describe("a task's mid-turn input", () => {
     expect(queue).toHaveLength(1);
     expect(await hook!({})).toEqual({ hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: "<tomo-event type=\"subsession-relay\">x</tomo-event>" } });
     expect(await hook!({})).toEqual({});
+  });
+
+  it("tells the main thread's batch from a subagent's on the inputs the real CLI sends", async () => {
+    const recorded = JSON.parse(readFileSync(new URL("./fixtures/post-tool-batch-inputs.json", import.meta.url), "utf8")) as { mainThread: Record<string, unknown>; subagent: Record<string, unknown> };
+    expect(recorded.mainThread).not.toHaveProperty("agent_id");
+    expect(recorded.subagent).toHaveProperty("agent_id");
+    let takes = 0;
+    const { hooks } = buildHooksOption({ sessionKey: "task:s1", taskMidTurnInput: () => { takes++; return "joined"; } }) as { hooks: Record<string, unknown[]> };
+    const [hook] = batchHooks(hooks);
+    // A subagent's batch takes nothing: the input is neither shown to it nor counted as read.
+    expect(await hook!(recorded.subagent)).toEqual({});
+    expect(takes).toBe(0);
+    expect(await hook!(recorded.mainThread)).toEqual({ hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: "joined" } });
+    expect(takes).toBe(1);
   });
 
   it("a read that throws hands nothing (the input waits for the next turn)", async () => {

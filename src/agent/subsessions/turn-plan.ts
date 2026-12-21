@@ -12,6 +12,7 @@ import {
 } from "./prompt.js";
 import { isOwnerInput, isOwnerMessageInput } from "./record-helpers.js";
 import { lastInputSeq, TERMINAL_STATUSES, type SubsessionRecord } from "./types.js";
+import { markNonce } from "../../tomo-event.js";
 
 /** A turn whose result could not be written: how soon the task gets its next turn. */
 export const SETTLE_RETRY_MS = 60_000;
@@ -25,6 +26,8 @@ export interface TurnInFlight {
   /** Input that joined mid-turn carries the owner's own words / a message they wrote to the task (PlannedTurn.fromOwner, .ownerMessage). */
   joinedFromOwner?: boolean;
   joinedOwnerMessage?: boolean;
+  /** Its backend turn returned and what it carries is settled: nothing joins it any more, though it stays in flight until settled. */
+  closed?: boolean;
   /** The task was finished when the turn began (answering a message sent after its report). */
   startedFinished?: boolean;
   /** The turn is a retry (PlannedTurn.retry). */
@@ -170,17 +173,17 @@ export interface MidTurnInput {
 
 /** The turn in flight takes input at its next tool boundary: an active task's, or a finished one's answering a message. A task that asked or finished in this turn reads it with its next one. */
 export function joinsMidTurn(record: Readonly<SubsessionRecord>, turn: Readonly<TurnInFlight> | undefined): turn is TurnInFlight {
-  if (!turn || !turn.interruptible || turn.interrupted) return false;
+  if (!turn || !turn.interruptible || turn.interrupted || turn.closed) return false;
   return record.status === "active" || (record.status === "finished" && turn.startedFinished === true);
 }
 
 /** Input sent to a task while its own turn runs, handed to that turn at a tool boundary (see joinsMidTurn). */
-export function takeMidTurnInput(record: Readonly<SubsessionRecord>, turn: Readonly<TurnInFlight> | undefined, now: Date): MidTurnInput | undefined {
+export function takeMidTurnInput(record: Readonly<SubsessionRecord>, turn: Readonly<TurnInFlight> | undefined, now: Date, nonce: string): MidTurnInput | undefined {
   if (!joinsMidTurn(record, turn)) return undefined;
   const fresh = record.pendingInput.filter((i) => i.seq > turn.through);
   if (fresh.length === 0) return undefined;
   return {
-    text: [formatMidTurnInputNote(fresh.length, now), ...fresh.map((i) => i.text)].join("\n\n"),
+    text: [formatMidTurnInputNote(fresh.length, now), ...fresh.map((i) => i.text)].map((t) => markNonce(t, nonce)).join("\n\n"),
     through: fresh[fresh.length - 1]!.seq,
     fromOwner: fresh.some(isOwnerInput),
     ownerMessage: fresh.some(isOwnerMessageInput),

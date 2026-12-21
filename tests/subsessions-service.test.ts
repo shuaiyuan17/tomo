@@ -1322,6 +1322,18 @@ describe("progress, plan and updates", () => {
       expect(seen(h, t.id)).toEqual({ plan: ["pending: B", "in_progress: C", "pending: D"], step: "C", progress: { done: 0, total: 3 } });
     });
 
+    it("need no reason to be dropped, before the reopen or after it; the new plan's own steps do", () => {
+      for (const reopenFirst of [true, false]) {
+        const { h, t } = finished();
+        if (reopenFirst) h.service.reopen(t.sessionKey);
+        expect(h.service.setPlan(t.sessionKey, [{ step: "E", status: "in_progress" }, { step: "F" }]).ok).toBe(true);
+        if (!reopenFirst) h.service.reopen(t.sessionKey);
+        expect(seen(h, t.id)).toEqual({ plan: ["in_progress: E", "pending: F"], step: "E", progress: { done: 0, total: 2 } });
+        expect(h.store.get(t.id)!.doneSteps!.map((s) => s.text)).toEqual(["A"]);
+        expect(h.service.setPlan(t.sessionKey, [{ step: "F" }])).toEqual({ ok: false, error: "reason_required", missing: ["E"] });
+      }
+    });
+
     it("give way to a plan set between the finish and the reopen, for that reopen only", () => {
       const { h, t } = finished();
       h.service.setPlan(t.sessionKey, [{ step: "D", status: "in_progress" }], [{ step: "B" }, { step: "C" }]);

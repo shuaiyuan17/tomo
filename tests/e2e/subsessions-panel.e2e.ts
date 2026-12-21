@@ -322,9 +322,13 @@ it("greys the steps not ticked once the task finishes, and after a reopen until 
   await browserExpect(fold.getByTestId("subsession-updates")).toContainText("Reopened");
   await nothingUnderWay();
 
-  service.setPlan("task:s1", [{ step: "Answer the review", status: "in_progress" }], [], "review comments");
+  service.setPlan("task:s1", [{ step: "Answer the review", status: "in_progress" }, { step: "Push" }]);
   await browserExpect(summary).toHaveText("Answer the review");
+  // A step was done before the reopen: neither the fold nor the row counts it.
+  await browserExpect(fold.getByRole("button").first()).toContainText("0/2");
   expect(await fold.locator("[data-look=left]").count()).toBe(0);
+  await rail().getByRole("button", { name: "Back to tasks" }).click();
+  await browserExpect(row.locator("[data-progress]")).toHaveAttribute("data-progress", "0/2");
 });
 
 it("keeps the rail's content centred, gap for gap, and both input bars' placeholders on the bar's middle: desktop and phone", async () => {

@@ -4,7 +4,7 @@
  * counts as progress in the turn's tally. Nothing is kept here.
  */
 import { type SubsessionStore } from "./store.js";
-import { CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, joinedLine, oneLine, type SubsessionPlanStep, type SubsessionRecord } from "./types.js";
+import { CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, joinedLine, oneLine, standingPlan, type SubsessionPlanStep, type SubsessionRecord } from "./types.js";
 import type { PlanOutcome } from "./service-types.js";
 import { planNeedsReason } from "./record-helpers.js";
 import type { ServiceHost } from "./service-host.js";
@@ -50,7 +50,8 @@ export class TaskProgress {
    * task_plan: replace the steps ahead and file those done with results (any
    * change counts as progress). Dropping, rewording or reordering a step ahead
    * needs a `reason`, filed as a plan-change update (else `reason_required`,
-   * nothing written).
+   * nothing written); steps left when the task finished are not ahead, and
+   * give way to a new plan freely.
    */
   setPlan(key: string, steps: ReadonlyArray<{ step: string; status?: "pending" | "in_progress" }>, done: ReadonlyArray<{ step: string; result?: string }> = [], reason?: string): PlanOutcome {
     const record = this.store.byKey(key);
@@ -79,10 +80,11 @@ export class TaskProgress {
     // Checked inside the lock, against the plan on disk.
     const updated = this.store.update(record.id, (r) => {
       const planChanged = JSON.stringify(r.plan ?? []) !== JSON.stringify(next);
-      if (planChanged && !why && planNeedsReason(r.plan ?? [], next, [...finishedTexts])) {
+      const before = standingPlan(r).filter((step) => step.status !== "left");
+      if (planChanged && !why && planNeedsReason(before, next, [...finishedTexts])) {
         refused = true;
         const kept = new Set(next.map((step) => step.text));
-        missing = (r.plan ?? []).map((step) => step.text).filter((text) => !finishedTexts.has(text) && !kept.has(text));
+        missing = before.map((step) => step.text).filter((text) => !finishedTexts.has(text) && !kept.has(text));
         return;
       }
       if (r.status === "finished") r.planRenewed = true;

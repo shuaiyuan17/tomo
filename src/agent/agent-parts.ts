@@ -618,6 +618,7 @@ export class AgentParts {
     maybeNudgeCompact: (key) => this.contextNudger.maybeNudgeCompact(key, this.liveSessionManager.lastResult(key)),
     ownerNoticeTarget: (sessionKey, turnKind, groupKey) => this.ownerNotices.ownerNoticeTarget(sessionKey, turnKind, groupKey),
     reportSuppressedError: (sessionKey, target, detail) => this.ownerNotices.reportSuppressedError(sessionKey, target, detail),
+    isStopping: () => this.stopping,
   } satisfies AllDeps<BackgroundTurnsDeps>);
   /** Null unless `credentialBroker.enabled`. Read by the internal MCP server. */
   readonly credentialBroker = createCredentialBroker({

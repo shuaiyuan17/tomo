@@ -495,6 +495,8 @@ Off by default. A task can run in Anthropic's cloud: [Claude Managed Agents](htt
   "perTaskBudgetUsd": 5, "baseUrl": "https://api.anthropic.com" } }
 ```
 
+Opus 5.6 (the default `model` and `defaultModel`) needs 30-day data retention: an API organization or workspace with zero data retention gets a 400 on it. Tomo does not switch models by itself; set `claude-opus-5-5` or `sonnet` instead.
+
 - `enabled`: lets `task_spawn` take `backend: "managed"`. By convention only when you ask for a cloud task (the tool description says so; nothing checks your words).
 - `credentialName`: the keychain item with the Anthropic API key (stored with `request_credential`, service `tomo-credential-broker`). **Never put this key in `ANTHROPIC_API_KEY`**: in Tomo's environment it takes over every local session, which would then bill the API too. Tomo reads it for the cloud client alone.
 - `defaultModel`: for a cloud task naming none.

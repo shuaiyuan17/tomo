@@ -122,6 +122,20 @@ describe("model switch from the web (agent side)", () => {
     await agent.stop();
   });
 
+  it.each(["claude-opus-5-5", "claude-opus-5-5[1m]"])("keeps a config's %s on Opus 5.5: shown as such, handed to the SDK, never moved to the new default", async (stored) => {
+    resetConfig({ ...OWNER, model: stored });
+    const agent = new Agent();
+    agent.addChannel(new MockChannel("telegram"));
+    writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: stored }) + "\n");
+    const view = agent.webModelView("dm:owner");
+    expect(view.model).toEqual({ id: "claude-opus-5-5", label: "Opus 5.5" });
+    expect(view.defaultModel).toEqual({ id: "claude-opus-5-5", label: "Opus 5.5" });
+    expect(agent.switchModelFromWeb("dm:owner", "claude-opus-5-5", view.model.id)).toMatchObject({ ok: true, changed: false });
+    expect(JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8")).model).toBe(stored);
+    expect(sdkOptions(server, undefined, undefined, { sessionKey: "dm:other" }).model).toBe("claude-opus-5-5");
+    await agent.stop();
+  });
+
   it("hands the SDK tomo's id for a stored alias, and marks it current", () => {
     resetConfig({ ...OWNER, model: "opus-1m", sessionModelOverrides: { "dm:owner": "fable" } });
     expect(sdkOptions(server, undefined, undefined, { sessionKey: "dm:other" }).model).toBe("claude-opus-5-6");

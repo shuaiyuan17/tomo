@@ -97,3 +97,46 @@ describe("what stays on the left", () => {
     expect(host.textContent).toContain("Tomo");
   });
 });
+
+describe("a summoned group's line in the owner's conversation", () => {
+  const groupLine = (id: string, group: NonNullable<HistoryMessage["group"]>, head = `[group "${group.title ?? ""}"] ${group.sender}: `): HistoryMessage =>
+    ({ id, role: "user", content: `${head}${group.text}`, timestamp: 60_000, channel: "imessage", group });
+  const render = (message: HistoryMessage) => {
+    const [row] = parseHistory([message]);
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(RecordedMessage, {
+      message, parsed: row!.parsed, reactions: [], pilled: false, showTime: true, showChannel: true, flash: false, confirming: false,
+      receipts: true, agent: "Tomo", group: false, writable: true, live: true, sessionId: "dm:owner", actions,
+    }));
+    return host;
+  };
+
+  it("someone else's sits on the left under their name and the group's, without the head", () => {
+    const host = render(groupLine("g1", { title: "Book club", sender: "Kevin", text: "liner?" }));
+    expect(host.querySelector('[data-slot="owner-column"]')).toBeNull();
+    expect(host.querySelector(".own-bubble .markdown")!.className).toMatch(/\brounded-tl-md\b/);
+    expect(visibleText(host)).toContain("Kevin");
+    expect(visibleText(host)).toContain("In Book club");
+    expect(host.querySelector(".markdown")!.textContent).toBe("liner?");
+    expect(visibleText(host)).not.toContain("[group");
+  });
+
+  it("another agent's in the group is not the owner's either, and its quote is read as one", () => {
+    const host = render(groupLine("g2", { title: "Book club", sender: "claw", text: '[replying to: "liner?"] lunch and dinner' }));
+    expect(host.querySelector('[data-slot="owner-column"]')).toBeNull();
+    expect(visibleText(host)).toContain("claw");
+    expect(host.querySelector(".markdown")!.textContent).not.toContain("[replying to");
+  });
+
+  it("the owner's own stays on the right, saying which group", () => {
+    const host = render(groupLine("g3", { title: "Book club", sender: "Shuai", owner: true, text: "lunch" }));
+    expect(host.querySelector('[data-slot="owner-column"]')).not.toBeNull();
+    expect(host.querySelector('[data-slot="owner-meta"]')!.textContent).toContain("In Book club");
+    expect(host.querySelector(".markdown")!.textContent).toBe("lunch");
+  });
+
+  it("a group with no known title still says it came from a group", () => {
+    const host = render(groupLine("g4", { sender: "Alice", text: "hi" }, "[group] Alice: "));
+    expect(visibleText(host)).toContain("In a group");
+  });
+});

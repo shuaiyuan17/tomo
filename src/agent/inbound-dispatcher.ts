@@ -14,7 +14,7 @@ import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
-import type { SessionMessage } from "../sessions/types.js";
+import type { SessionMessage, SummonedGroupOrigin } from "../sessions/types.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { InboxTurnHooks, QueuedInboundWork } from "./agent-turn-types.js";
 import { turnOutcome, type BackgroundTurns } from "./background-turns.js";
@@ -427,7 +427,7 @@ export class InboundDispatcher {
     channel: Pick<Channel, "name">,
     message: IncomingMessage,
     content: string,
-    opts: { webRequestId: boolean; inboxId?: string },
+    opts: { webRequestId: boolean; inboxId?: string; groupOrigin?: SummonedGroupOrigin },
   ): number | undefined {
     const record: SessionMessage = {
       role: "user",
@@ -436,6 +436,7 @@ export class InboundDispatcher {
       ...(opts.webRequestId && channel.name === "web" ? { requestId: message.id } : {}),
       senderName: message.senderName,
       timestamp: message.timestamp,
+      ...(opts.groupOrigin ? { groupOrigin: opts.groupOrigin } : {}),
     };
     this.deps.sessions.append(key, record);
     if (opts.inboxId) this.deps.inbox()?.markRecorded(opts.inboxId, record.seq);
@@ -456,7 +457,11 @@ export class InboundDispatcher {
       }
       if (items.length === 0) continue;
       for (const { channel, message, userRecorded } of items) {
-        if (!userRecorded) this.appendInboundUser(key, channel, message, this.deps.inboundTurns().formatGroupText(channel, message, key, people), { webRequestId: true });
+        if (!userRecorded) {
+          const turns = this.deps.inboundTurns();
+          const groupOrigin = turns.summonedGroupOrigin(channel, message, key, people);
+          this.appendInboundUser(key, channel, message, turns.formatGroupText(channel, message, key, people), { webRequestId: true, ...(groupOrigin ? { groupOrigin } : {}) });
+        }
         this.deps.sessions.append(key, {
           role: "assistant",
           content: marker,

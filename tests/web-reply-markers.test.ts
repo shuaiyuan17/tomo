@@ -146,3 +146,13 @@ it("normalizes each message only once across many quotes and a prepend", () => {
   expect(reads).toBe(before);
   expect(reads).toBeLessThanOrEqual(history.length * 2);
 });
+
+it("finds a summoned group's line by the words it shows, without the head", () => {
+  const messages = [
+    { id: "q", timestamp: 1, content: '[group "Crew"] Kevin: liner?', group: { text: "liner?" } },
+    { id: "r", timestamp: 2, content: '[group "Crew"] claw: [replying to: "liner?"] lunch and dinner', group: { text: '[replying to: "liner?"] lunch and dinner' } },
+  ];
+  expect(findQuoted(messages, 1, parseReply(messages[1].group.text).reply!)?.id).toBe("q");
+  // The recorded text still matches too (a quote taken from it before).
+  expect(findQuoted(messages, 1, { verb: "replying", excerpt: '[group "Crew"] Kevin: liner?', truncated: false })?.id).toBe("q");
+});

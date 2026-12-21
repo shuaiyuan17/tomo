@@ -4,7 +4,9 @@ import { open } from "node:fs/promises";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
+import { isDmSessionKey } from "./keys.js";
 import { SessionStore } from "./store.js";
+import { summonedGroupLine, type SummonedGroupLine } from "./summoned-group-line.js";
 import type { SessionMessage } from "./types.js";
 
 /** Another `v` reads as `history_changed`, so paging restarts instead of using a mismatched tie-break. */
@@ -22,7 +24,12 @@ const FILE_ORDER_STRIDE = 2 ** 40;
 export class HistoryReadError extends Error {
   constructor(readonly code: "invalid_cursor" | "history_changed" | "history_too_large") { super(code); }
 }
-export interface HistoryRecord extends SessionMessage { id: string }
+/**
+ * `group`: a summoned group's message in the owner's conversation (summoned-group-line.ts); the record's
+ * own `groupOrigin` is not sent. `groupChat`: that group's session key, for the route to authorize the
+ * line's attachments; the route removes it before sending.
+ */
+export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: SummonedGroupLine; groupChat?: string }
 interface CandidateRecord {
   fileName: string;
   ordinal: number;
@@ -35,6 +42,8 @@ interface CandidateRecord {
   requestId?: string;
   turnId?: string;
   mediaRef?: string;
+  group?: SummonedGroupLine;
+  groupChat?: string;
 }
 const position = (m: { timestamp: number; order: number }) => ({ time: m.timestamp, order: m.order });
 const compare = (a: { time: number; order: number }, b: { time: number; order: number }) =>
@@ -52,6 +61,7 @@ export async function readHistoryPage(
       before = cursorSchema.parse(JSON.parse(Buffer.from(cursor, "base64url").toString()));
     } catch { throw new HistoryReadError("invalid_cursor"); }
   }
+  const summonsInto = isDmSessionKey(key);
   const files = SessionStore.readHistoryFiles(dirs.sessionsDir, dirs.sdkSessionsDir, key).reverse();
   if (files.length > 1024) throw new HistoryReadError("history_too_large");
   const revision = createHash("sha256").update(files.map((file) => basename(file)).join("\n")).digest("base64url");
@@ -103,6 +113,11 @@ export async function readHistoryPage(
             timestamp: m.timestamp, channel: m.channel, ...(m.requestId ? { requestId: m.requestId } : {}),
             ...(m.turnId ? { turnId: m.turnId } : {}),
             ...(typeof m.mediaRef === "string" && m.mediaRef.length <= 64 ? { mediaRef: m.mediaRef } : {}) };
+          const read = summonsInto ? summonedGroupLine(m) : undefined;
+          if (read) {
+            candidate.group = read.line;
+            if (read.chat !== undefined) candidate.groupChat = read.chat;
+          }
           const candidatePos = position(candidate);
           let low = 0; let high = tail.length;
           while (low < high) {

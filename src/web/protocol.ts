@@ -86,7 +86,14 @@ export interface WebRequest { requestId: string; state: RequestState; sessionId?
   reply?: WebReply }
 /** Code points of a reply's quoted text a request keeps for its pending bubble. */
 export const WEB_REQUEST_QUOTE_LIMIT = 200;
-export interface HistoryMessage extends SessionMessage { id: string }
+/**
+ * `group`: in the owner's conversation, a message said in a group summoned into it: the group's title
+ * (absent when unknown), who said it, `owner` when the channel verified the owner did (absent: someone
+ * else, or a record too old to say), and its words without the `[group …] <name>: ` head `content` keeps.
+ * Absent on everything else, and from an older Tomo.
+ */
+export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: WebGroupLine }
+interface WebGroupLine { title?: string; sender: string; owner?: true; text: string }
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; revision?: string }
 type WebTaskState = "running" | "completed" | "failed" | "stopped" | "ended";
 /** As the Tasks rail lists them: never archived ones; ended ones for SUBSESSION_ENDED_VISIBLE_MS. */

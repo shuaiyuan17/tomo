@@ -86,6 +86,24 @@ describe("mediaFile", () => {
     expect(await data.mediaFile(ownerId, collided)).toMatchObject({ type: "image/png" });
     await expect(data.mediaFile(webSessionId("telegram:-1"), good)).rejects.toMatchObject({ status: 404 });
   });
+  it("serves a summoned group line's picture in the owner's conversation, from the group the record names only", async () => {
+    const fromGroup = join(images, name("telegram_-100270"));
+    const fromOther = join(images, name("telegram_-100999"));
+    writeFileSync(fromGroup, PNG); writeFileSync(fromOther, PNG);
+    const summoned = (path: string, groupOrigin?: { title: string; chat: string }) => store.append("dm:owner", {
+      role: "user", channel: "telegram", senderName: "Alice", timestamp: Date.now(),
+      content: `[group "Crew"] Alice: [Sent an image, saved to: ${path}] look`, ...(groupOrigin ? { groupOrigin } : {}) });
+    summoned(fromGroup, { title: "Crew", chat: "telegram:-100270" });
+    // Named by a line of another group, or a line without the record (typed): not served.
+    summoned(fromOther, { title: "Crew", chat: "telegram:-100270" });
+    summoned(fromOther);
+    const page = await data.history(ownerId);
+    expect(page.messages[0]!.group?.text).toBe(`[Sent an image, saved to: ${fromGroup}] look`);
+    // The group's key is for this route alone.
+    expect(page.messages.some((m) => "groupChat" in m)).toBe(false);
+    expect(await data.mediaFile(ownerId, fromGroup)).toMatchObject({ type: "image/png" });
+    await expect(data.mediaFile(ownerId, fromOther)).rejects.toMatchObject({ status: 404 });
+  });
   it("serves an image as large as the web upload cap", async () => {
     // The page accepts images up to MAX_UPLOAD_BYTES and files them unchanged, so one that size must still display.
     const big = join(images, name("telegram_test-owner", "big-0001"));
@@ -149,6 +167,14 @@ describe("attachmentFile: an inbound file or document, as a download", () => {
     expect(attachmentPaths(`${formatFileMarker(notices)} hi`)).toEqual([a, b]);
     expect(attachmentPaths(`[replying to: "x"] ${formatDocumentMarker(2, ["/d/1.pdf", "/d/2.pdf"])}`)).toEqual(["/d/1.pdf", "/d/2.pdf"]);
     expect(attachmentPaths(`look ${formatFileMarker(notices)}`)).toEqual([]);
+  });
+  it("serves a summoned group line's file in the owner's conversation, from the group the record names", async () => {
+    const path = save(filePath("telegram_-100270", "notes.md"));
+    store.append("dm:owner", { role: "user", channel: "telegram", senderName: "Alice", timestamp: Date.now(),
+      content: `[group "Crew"] Alice: ${marker([path])} notes`, groupOrigin: { title: "Crew", chat: "telegram:-100270" } });
+    await data.history(ownerId);
+    const served = await data.attachmentFile(ownerId, path);
+    expect(await text(served.stream)).toBe("# Notes\n");
   });
   it("a name is filed for a session only with its whole session part", () => {
     const name = filePath("telegram_-1001234", "notes.md").split("/").pop()!;

@@ -100,7 +100,7 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
   await browserExpect(rail().getByTestId("subsessions")).toBeVisible();
 });
 
-it("lists the groups' sub-sessions folded under the owner's, named by group, with a group's question under Needs you, answerable from the rail", async () => {
+it("lists the groups' sub-sessions folded under the owner's, named by group; a group's question is its chat's to answer, yet the owner can answer it from the rail", async () => {
   const service = agent.subsessions!;
   mockConfig.subsessions = { ...mockConfig.subsessions, maxRunning: 5 };
   const sessions = (agent as unknown as { sessions: { ensureEntry: (key: string) => unknown; setChatTitle: (key: string, title: string) => void } }).sessions;
@@ -114,27 +114,27 @@ it("lists the groups' sub-sessions folded under the owner's, named by group, wit
   await browserExpect.poll(() => service.get("s3")!.status).toBe("active");
   expect(await service.ask("task:s3", "Library or café?")).toMatchObject({ ok: true });
 
-  // The group's question is the owner's to answer: the topbar says so.
-  await browserExpect(page.getByTestId("tasks-badge")).toHaveAttribute("data-badge", "asking");
-  await browserExpect(page.getByTestId("tasks-badge")).toContainText("1");
+  // The group's question goes to the group's chat, not to the owner: nothing under Needs you.
+  await browserExpect(page.getByTestId("tasks-badge")).toHaveAttribute("data-badge", "running");
   await page.getByRole("button", { name: /^Tasks/ }).click();
-  const asking = rail().getByTestId("subsessions-asking");
-  const question = asking.locator('[data-subsession-row="s3"]');
-  await browserExpect(question).toContainText("Library or café?");
-  await browserExpect(question.locator("[data-row-group]")).toHaveText("Book club");
+  await browserExpect(rail().getByTestId("subsessions-asking")).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsessions").locator('[data-subsession-row="s1"]')).toBeVisible();
   await browserExpect(rail().getByTestId("subsessions")).not.toContainText("Pick the next book");
   // The rest of the groups' work starts folded, below the owner's own.
   const groups = rail().getByTestId("subsessions-groups");
   const toggle = groups.getByTestId("subsessions-groups-toggle");
   await browserExpect(toggle).toHaveAttribute("aria-expanded", "false");
-  await browserExpect(toggle).toContainText(/Sub-sessions in groups · 1/i);
+  await browserExpect(toggle).toContainText(/Sub-sessions in groups · 2/i);
   await browserExpect(groups.locator("[data-subsession-row]")).toHaveCount(0);
   expect((await settledBox(rail().getByTestId("subsessions"))).y).toBeLessThan((await settledBox(groups)).y);
   await toggle.click();
   const other = groups.locator('[data-subsession-row="s2"]');
   await browserExpect(other).toContainText("Pick the next book");
   await browserExpect(other.locator("[data-row-group]")).toHaveText("Book club");
+  const question = groups.locator('[data-subsession-row="s3"]');
+  await browserExpect(question).toContainText("Find a venue");
+  await browserExpect(question).not.toContainText("Library or café?");
+  await browserExpect(question.locator("[data-row-group]")).toHaveText("Book club");
   await browserExpect(rail()).not.toContainText("Someone else's");
 
   // Answered from the rail: the owner's word reaches the group's task, which stays the group's.
@@ -150,7 +150,7 @@ it("lists the groups' sub-sessions folded under the owner's, named by group, wit
   await browserExpect.poll(() => service.get("s3")!.conversation.filter((e) => e.from === "owner").map((e) => e.text)).toEqual(["The library"]);
   expect(service.get("s3")).toMatchObject({ parentKey: "telegram:-1" });
   expect(service.get("s3")!.askViaMain).toBeUndefined();
-  await browserExpect(page.getByTestId("tasks-badge")).not.toHaveAttribute("data-badge", "asking");
+  await browserExpect(page.getByTestId("tasks-badge")).toHaveAttribute("data-badge", "running");
 });
 
 it("puts the owner conversation's tasks first, then sub-sessions; an ended one from an earlier day is folded away until asked for", async () => {
@@ -377,7 +377,7 @@ it("keeps the rail's content centred, gap for gap, and both input bars' placehol
   }
 }, 120_000);
 
-it("a task that asks the owner something leads the rail with what it asks, and the Tasks button counts it first", async () => {
+it("a task whose report asks the owner something leads the rail with what it asks, and the Tasks button counts it first", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Ship 1.9", brief: "b" }).ok).toBe(true);
   expect(agent.subsessions!.spawn("dm:owner", { title: "Photo grid: dropped frames", brief: "b" }).ok).toBe(true);
   const store = (agent.subsessions as unknown as { store: {
@@ -407,16 +407,16 @@ it("a task that asks the owner something leads the rail with what it asks, and t
   await browserExpect(badge).toHaveText("1");
   await page.waitForTimeout(400);
   expect(Math.max(...await page.evaluate(() => (window as typeof window & { digits: number[] }).digits))).toBe(1);
-  // s2 asks a question and waits.
-  // As task_ask leaves it: the wait's reason names the question in the harness's words, the question itself is kept beside it.
+  // s2's report asks the owner to choose.
   const question = "Decode thumbnails in the background (2 dropped frames, first paint 80 ms later), or prefetch only?";
-  expect(store.transition("s2", "ask", { reason: `asked the owner (through the main session): ${question}`, expectFrom: ["active"], patch: (r: Record<string, unknown>) => { r.askViaMain = { at: Date.now(), text: question, note: "n1" }; } }).ok).toBe(true);
+  expect(store.transition("s2", "finish", { expectFrom: ["active"] }).ok).toBe(true);
+  store.update("s2", (r) => { r.ownerAction = question; r.reportSeq = 1; });
   channel.publishSubsessionsChanged();
   const asking = rail().getByTestId("subsessions-asking");
   await browserExpect(asking).toContainText("Needs you");
   await browserExpect(asking.locator('[data-subsession-row="s1"] [data-row-detail]')).toContainText("Merge PR #3 once you have looked at the screenshots");
   await browserExpect(asking.locator('[data-subsession-row="s2"] [data-row-detail] [aria-hidden=true]')).toHaveText(question);
-  await browserExpect(asking.locator('[data-subsession-row="s2"] [data-row-state]')).toHaveText(`Waiting for you: ${question}`);
+  await browserExpect(asking.locator('[data-subsession-row="s2"] [data-row-state]')).toHaveText(`Needs you: ${question}`);
   // Its row was drawn anew in this group: the keyboard is still on it, not dropped to the page.
   await browserExpect(asking.locator('[data-subsession-row="s2"]').getByRole("button")).toBeFocused();
   // Each is listed once (its old row closes up and goes), and "Sub-sessions" has nobody left to show.

@@ -1364,7 +1364,7 @@ it("with the conversation already beside the Shelf, a PDF or a video opens in th
   page.on("popup", (popup) => popups.push(popup.url()));
   for (const [name, title] of [["Reading list.pdf", "Reading list.pdf"], ["clip.mp4", "clip.mp4"]] as const) {
     await page.getByRole("button", { name: `Open ${title}` }).click();
-    await browserExpect(page).toHaveURL(new RegExp(`#shelf/${encodeURIComponent(name).replace(/\./g, "\\.")}$`));
+    await browserExpect.poll(() => new URL(page.url()).hash).toBe(`#shelf/${encodeURIComponent(name)}`);
     await browserExpect(shelfPage).toHaveAttribute("data-layout", "item");
     await browserExpect(pane).toHaveAttribute("aria-label", title);
     await browserExpect(page.getByRole("dialog")).toHaveCount(0);

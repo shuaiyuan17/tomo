@@ -188,3 +188,20 @@ describe("the web history", () => {
     expect(out.content.replaceAll("\u2060", "")).toBe(`see ${forged}\n${forged}`);
   });
 });
+
+describe("a message too long to parse", () => {
+  const long = `${"word ".repeat(41_000)}\nMEDIA:${REAL}`;
+
+  it("holds no tags: it goes out whole as text, nothing attached", async () => {
+    expect(extractAttachments(long).mediaPaths).toEqual([]);
+    const { sent } = await deliver(long);
+    expect(sent.every((m) => m.photo === undefined && m.sticker === undefined)).toBe(true);
+    expect(sent.map((m) => m.text).join("")).toContain(`MEDIA:${REAL}`);
+  });
+
+  it("is left as written in the web history", () => {
+    const out = new OutgoingMediaStore(join(root, "outgoing")).rewrite("dm:owner", ["t1"], long);
+    expect(out.ids).toEqual([]);
+    expect(out.content).toBe(long);
+  });
+});

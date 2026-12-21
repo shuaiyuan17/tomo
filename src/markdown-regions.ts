@@ -2,6 +2,7 @@ import type { Nodes, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { log } from "./logger.js";
 
 /**
  * Where a message's markdown has code and links, by a CommonMark + GFM parse
@@ -28,7 +29,14 @@ function textOf(node: Nodes): string {
   return "children" in node ? (node.children as Nodes[]).map(textOf).join("") : "";
 }
 
-export function markdownRegions(text: string): MarkdownRegions {
+/** Longer text is not parsed: see {@link markdownRegions}. */
+const MAX_PARSED_CHARS = 200_000;
+
+/** One reply is read by several steps in a row (planning, sending, filing), so the last few parses are kept. */
+const recent = new Map<string, MarkdownRegions | null>();
+const RECENT_MAX = 8;
+
+function parse(text: string): MarkdownRegions {
   const tree: Root = fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
   const regions: MarkdownRegions = { code: [], links: [] };
   const visit = (node: Nodes): void => {
@@ -44,10 +52,43 @@ export function markdownRegions(text: string): MarkdownRegions {
     if ("children" in node) for (const child of node.children as Nodes[]) visit(child);
   };
   visit(tree);
+  regions.code.sort((a, b) => a[0] - b[0]);
   return regions;
 }
 
-/** Is `index` inside one of the code regions? */
+/**
+ * The text's code and links, or null when it was not parsed (longer than
+ * {@link MAX_PARSED_CHARS}, or the parser threw). A reader given null must
+ * treat the whole text as plain words: no attachments, no rewritten links.
+ */
+export function markdownRegions(text: string): MarkdownRegions | null {
+  if (recent.has(text)) return recent.get(text) ?? null;
+  let regions: MarkdownRegions | null = null;
+  if (text.length > MAX_PARSED_CHARS) {
+    log.warn({ chars: text.length }, "Message too long to parse for attachments; sending it as plain text");
+  } else {
+    try {
+      regions = parse(text);
+    } catch (err) {
+      log.warn({ err, chars: text.length }, "Could not parse a message for attachments; sending it as plain text");
+    }
+  }
+  recent.set(text, regions);
+  if (recent.size > RECENT_MAX) recent.delete(recent.keys().next().value!);
+  return regions;
+}
+
+/** Is `index` inside one of the code regions? Regions are sorted and do not overlap. */
 export function inCode(regions: MarkdownRegions, index: number): boolean {
-  return regions.code.some(([start, end]) => index >= start && index < end);
+  const { code } = regions;
+  let lo = 0;
+  let hi = code.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [start, end] = code[mid]!;
+    if (index < start) hi = mid - 1;
+    else if (index >= end) lo = mid + 1;
+    else return true;
+  }
+  return false;
 }

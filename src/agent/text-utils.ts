@@ -81,11 +81,13 @@ export function isExistingFile(path: string): boolean {
  * either such a path or a Telegram `file_id`. `attachable` defaults to "a file
  * is there"; a reader that must see every tag that could have been one passes
  * `() => true`. Every reader of one text must use the same check, or they
- * disagree on what is caption and what is attachment.
+ * disagree on what is caption and what is attachment. Text too long or too
+ * odd to parse holds no tags: it goes out whole, as words.
  */
 export function findAttachmentTags(text: string, attachable: AttachableCheck = isExistingFile): AttachmentTag[] {
   if (!MAY_HOLD_TAG.test(text)) return [];
   const regions = markdownRegions(text);
+  if (!regions) return [];
   const tags: AttachmentTag[] = [];
   let lineStart = 0;
   for (const line of text.split("\n")) {

@@ -1,6 +1,6 @@
 /** The app shell: header, sidebar, navigation, plan usage, compact, language and theme. */
 export const common = {
-  title: { app: "Tomo", shelf: "Shelf · Tomo", shelfItem: "{{title}} · Shelf · Tomo", home: "Home · Tomo", study: "{{page}} · The Study · Tomo", group: "{{title}} · Tomo" },
+  title: { app: "Tomo", shelf: "Shelf · Tomo", shelfItem: "{{title}} · Shelf · Tomo", home: "Home · Tomo", study: "{{page}} · The Study · Tomo", group: "{{title}} · Tomo", space: "{{title}} · Tomo" },
   skip: { shelf: "Skip to the Shelf", to: "Skip to {{target}}", home: "Skip to Home", conversation: "Skip to conversation" },
   nav: { conversation: "Conversation", home: "Home", shelf: "Shelf", study: "The Study" },
   action: { cancel: "Cancel", reload: "Reload" },
@@ -23,7 +23,22 @@ export const common = {
     label: "Conversation details", workspace: "Workspace", conversations: "Your conversations", session: "Session",
     readOnly: "Read-only", groupNote: "Shared history. Messages can be sent from the group's messaging channel.",
     groupTitle: "{{title}} · read-only", noSession: "No session available", mainSession: "Main session",
-    picker: "Conversations", mainTag: "main", readOnlyTag: "read-only",
+    picker: "Conversations", mainTag: "main", readOnlyTag: "read-only", spaceTag: "space",
+  },
+  spaces: {
+    heading: "Spaces", new: "New space", empty: "Pinned spaces show here.",
+    nameLabel: "Name", namePlaceholder: "Rewrite", create: "Create", cancel: "Cancel", close: "Close", save: "Save",
+    newNote: "A conversation of its own, with only the instructions you give it: no memory and no tools.",
+    instructions: "Instructions", instructionsLabel: "Instructions for {{title}}",
+    instructionsPlaceholder: "What this space is for, and how to answer here.",
+    instructionsNote: "Saving starts a new conversation in this space.",
+    saved: "Saved. The next message starts a new conversation.",
+    rename: "Rename", pin: "Pin", unpin: "Unpin",
+    error: {
+      space_title_invalid: "Give it a name of up to 60 characters.", space_limit: "You have as many spaces as Tomo keeps.",
+      space_changed: "The instructions changed elsewhere. Close and open them again.", space_instructions_too_large: "That is longer than a space's instructions can be.",
+      other: "Couldn't save. Try again.",
+    },
   },
   context: {
     heading: "Context window", estimated: "Estimated tokens, last recorded turn", reported: "Reported tokens, last recorded turn",

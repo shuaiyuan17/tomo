@@ -81,7 +81,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const locked = connection === "locked";
   const uploadsOn = bootstrap?.capabilities?.uploads !== false; // Off with saveInboundImages: no durable copy to keep with the message.
   const filesOn = bootstrap?.capabilities?.files === true; // Any other file: on with saveInboundFiles (filed by path, as iMessage's are).
-  const canAttach = writable && live && (uploadsOn || filesOn);
+  // A space has no tools to read a file with; the server refuses them too.
+  const canAttach = writable && live && (uploadsOn || filesOn) && session?.kind !== "space";
 
   // Gated on `panel.open`, not mount, so closing never refocuses the composer.
   const panelOpen = !!panel?.open, panelModal = !!panel?.modal;

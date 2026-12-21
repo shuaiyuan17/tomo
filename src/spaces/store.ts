@@ -12,6 +12,7 @@ import { withFileLockSync } from "../file-lock.js";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { isWellFormedSpaceId } from "../sessions/keys.js";
+import { MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACE_TITLE_CHARS, MAX_SPACES } from "./limits.js";
 
 export interface Space {
   id: string;
@@ -20,10 +21,6 @@ export interface Space {
   createdAt: number;
 }
 
-export const MAX_SPACES = 50;
-export const MAX_SPACE_TITLE_CHARS = 60;
-/** All of it goes into every turn's prompt. */
-export const MAX_SPACE_INSTRUCTIONS_BYTES = 32 * 1024;
 
 const INDEX_FILE = "spaces.json";
 const INSTRUCTIONS_FILE = "INSTRUCTIONS.md";
@@ -47,7 +44,7 @@ export function spacesDir(tomoHome: string): string {
 }
 
 /** Trimmed, one line, 1–60 characters; throws `space_title_invalid` otherwise. */
-export function normalizeSpaceTitle(title: unknown): string {
+function normalizeSpaceTitle(title: unknown): string {
   if (typeof title !== "string") throw new SpaceError("space_title_invalid");
   const clean = title.replace(/\s+/g, " ").trim();
   if (clean === "" || [...clean].length > MAX_SPACE_TITLE_CHARS) throw new SpaceError("space_title_invalid");

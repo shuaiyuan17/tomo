@@ -440,7 +440,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     if (!bootstrap || stopping) return;
     setStopping(true); setFeedback(deferred.t("chat:composer.stopping"));
     try {
-      const { stopped } = await stopTurn(bootstrap, store.refreshBootstrap);
+      const { stopped } = await stopTurn(bootstrap, store.refreshBootstrap, session?.kind === "space" ? session.id : undefined);
       if (!stopped) { setStopping(false); setFeedback(deferred.t("chat:composer.nothingToStop")); }
     } catch { setStopping(false); setFeedback(deferred.t("chat:composer.stopFailed"), true); }
   };
@@ -502,7 +502,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
           onClick={() => fileInput.current?.click()} className="size-9 shrink-0 rounded-[10px] text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-[20px]"><Plus strokeWidth={2} /></Button>
       </Tip>
       <label className="sr-only" htmlFor="message">{i18n.t("chat:composer.label", { agent })}</label>
-      <Textarea ref={input} id="message" placeholder={session?.kind === "group" ? i18n.t("chat:composer.groupPlaceholder") : i18n.t("chat:composer.placeholder")} value={draft} maxLength={16_000} rows={1} disabled={!writable}
+      <Textarea ref={input} id="message" placeholder={session?.kind === "group" ? i18n.t("chat:composer.groupPlaceholder") : session?.kind === "space" ? i18n.t("chat:composer.spacePlaceholder", { title: session.title }) : i18n.t("chat:composer.placeholder")} value={draft} maxLength={16_000} rows={1} disabled={!writable}
         className={cn(COMPOSER_FIELD, "max-h-60 pr-3 text-[15px] disabled:opacity-80 md:text-[15px]")}
         onChange={(e) => { setDraft(e.target.value);
           // Cleared: the resend ends, and so does any restore it still had running.

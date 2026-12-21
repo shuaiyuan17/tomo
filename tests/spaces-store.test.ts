@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { instructionsRevision, MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACES, SpaceError, spacesDir, SpaceStore } from "../src/spaces/store.js";
+import { instructionsRevision, SpaceError, spacesDir, SpaceStore } from "../src/spaces/store.js";
+import { MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACES } from "../src/spaces/limits.js";
 import { buildSpacePrompt } from "../src/spaces/prompt.js";
 import { spaceContextFor } from "../src/spaces/context.js";
 

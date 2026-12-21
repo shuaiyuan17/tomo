@@ -60,6 +60,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 - **The owner**: `dm:<owner.name lowercased>`, ONE session across Telegram, iMessage and web. `owner.name` IS the session id and is never rewritten; the label people see is `owner.displayName`.
 - **Groups**: `<channel>:<chatId>`, never unified (unless `/summon`ed into the owner session).
 - **Sub-sessions**: `task:<id>`. Not a DM, not a group, no chat of their own.
+- **Spaces**: `space:<id>`, the owner's own conversations from the web (`src/spaces/`). No chat, and no tools whatever their context says (`sdkOptions`, `buildOpencodeRequest`, `buildTomoInternalTools` all key on the session key).
 - A raw `<channel>:<chatId>` DM key is legacy history; none is created any more.
 
 Never parse a key or build a transcript path by hand: use `src/sessions/keys.ts` (`isDmSessionKey`, `isGroupSessionKey`, `parseRawSessionKey`, `sessionKind`) and the store or `transcriptFileStem`.

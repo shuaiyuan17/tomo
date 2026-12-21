@@ -276,7 +276,7 @@ export function App() {
   // The on-screen keyboard shrinks the app, not scrolls the page (keyboard-viewport.ts).
   useEffect(() => trackKeyboardViewport(), []);
   useEffect(() => {
-    document.title = study ? t("title.study", { page: studyLabel(study) }) : home ? t("title.home") : shelf ? (shelf.name || shelf.folder ? t("title.shelfItem", { title: shelf.name ?? shelf.folder ?? "" }) : t("title.shelf")) : session?.kind === "group" ? t("title.group", { title: session.title }) : t("title.app");
+    document.title = study ? t("title.study", { page: studyLabel(study) }) : home ? t("title.home") : shelf ? (shelf.name || shelf.folder ? t("title.shelfItem", { title: shelf.name ?? shelf.folder ?? "" }) : t("title.shelf")) : session?.kind === "group" ? t("title.group", { title: session.title }) : session?.kind === "space" ? t("title.space", { title: session.title }) : t("title.app");
   }, [study, home, shelf?.name, shelf?.folder, shelf, session?.kind, session?.title, t, i18n.language]);
 
   const [commandOpen, setCommandOpen] = useState(false);
@@ -336,7 +336,7 @@ export function App() {
   return <TooltipProvider delayDuration={350} skipDelayDuration={200}><AgentNameContext.Provider value={agent}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
     <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home && !chatMain ? t("skip.home") : shelf && !chatMain ? t("skip.shelf") : t("skip.conversation")}</a>
     <AppHeader headerRef={header} connection={connection}
-      title={study ? t("nav.study") : home ? t("nav.home") : shelf ? t("nav.shelf") : session?.kind === "group" ? session.title : t("nav.conversation")}
+      title={study ? t("nav.study") : home ? t("nav.home") : shelf ? t("nav.shelf") : session?.kind === "group" || session?.kind === "space" ? session.title : t("nav.conversation")}
       menu={menuToggle} chat={chatToggle} tasks={tasksToggle} screen={screenToggle} onCommand={openCommand}
       permissions={!study && !home && !shelf && session?.kind === "group" ? `#study/groups/${session.id}` : undefined} />
     <div data-arrive={arriving} onAnimationEnd={arriving ? onArrived : undefined} className="flex min-h-0 flex-1 min-overlay:overflow-hidden">

@@ -1,6 +1,6 @@
 # Spaces: design
 
-Status: agreed shape (review on the PR), being built in this PR.
+Status: built in this PR, as agreed in review. What the page does: `docs/web-ui.md`, "Spaces".
 
 ## What a space is
 
@@ -18,14 +18,15 @@ How a space links to the main DM (shared memory, forwarding, hand-offs) is a lat
 | Session flow | `InboundDispatcher.enqueueMessage` → `router.resolve` → `TurnRunner` → runtime | the same; the web message names the space (`router.ts` `isAllowed` / `resolve`, `inbound-dispatcher.ts`) |
 | Runtime | Claude, or OpenCode with `runtimes.opencode.groups` | Claude or OpenCode on a listed model: owner-only, so `chooseRuntime` (`runtime/select.ts`) treats it like the owner's DM |
 | Transcript, registry | `_sessions.json` entry, `transcriptFileStem(key)` | the same, nothing new |
-| Title, list | `chatTitle` on the registry entry, set from inbound | `data/spaces/spaces.json` (id, title, pinned), since a space exists before its first message; the daemon alone writes it, under `file-lock.ts` |
+| Title, list | `chatTitle` on the registry entry, set from inbound | `data/spaces/spaces.json` (id, title, pinned), since a space exists before its first message; the daemon alone writes it, under `file-lock.ts`; the web process reads it for the catalog |
 | Instructions | (none) | `data/spaces/<id>/INSTRUCTIONS.md`, written by the daemon |
 | Prompt | `buildSystemPrompt` with the shared variant | `buildSessionPrompt` (`agent/session-prompt.ts`) takes the space's instructions as its static prompt, as sub-sessions take theirs; `# SESSION` and `# RUNTIME` stay |
 | Tools | per group policy | none: `tools: []`, no `tomo-internal`, no external MCP, plugins, skills or CLAUDE.md (`sdk-options.ts`); on OpenCode `builtinTools: []`, `tools: []` (`opencode-wiring.ts`) |
 | Compaction | LCM | the runtime's own, as sub-sessions (`usesLcmCompact` false): LCM nudges call tools a space does not have |
 | Web list | session picker (`data.ts` `catalog()`, `sidebar.tsx` `SessionPicker`), read-only | the same picker, writable (`WebSession.kind` `"space"`); a pinned space also gets its own sidebar line |
 | Web writes | refused | owner only: `api/chat.ts` and `WebChannel.receiveOne` accept the owner's DM or a space |
-| Delivery | not live in the web; read back from the transcript | as the owner's web turns: block by block to the request (`WebChannel.deliver`, the receipt carries the space's session id) |
+| Delivery | not live in the web; read back from the transcript | as the owner's web turns: block by block to the request (`WebChannel.deliver`, the receipt carries the space's session id); the request journal records the space, so an interrupted request is shown and told only there |
+| Instructions change | (none) | saving starts the space's next conversation, as `/new` would: the SDK resends a conversation's first prompt on every resume |
 
 ## Security
 

@@ -38,16 +38,18 @@ export interface BackendTraits {
   readonly harnessCompact: boolean;
   /** It works on this machine's files, so a `MEDIA:` / `STICKER:` line in what it says names a real file. */
   readonly localFiles: boolean;
+  /** Input that arrives while a turn runs joins that turn after its next tool call (the SDK's PostToolBatch hook); otherwise it waits for the next turn. */
+  readonly midTurnInput: boolean;
 }
 
 /** The Claude Agent SDK session in this process. */
-export const LOCAL_TRAITS: BackendTraits = Object.freeze({ claudeQuota: true, harnessCompact: true, localFiles: true });
+export const LOCAL_TRAITS: BackendTraits = Object.freeze({ claudeQuota: true, harnessCompact: true, localFiles: true, midTurnInput: true });
 /** A session that runs elsewhere and manages itself (Claude Managed Agents). */
-export const CLOUD_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: false });
+export const CLOUD_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: false, midTurnInput: false });
 /** A local task on OpenCode: another vendor's quota, compacting itself, with the same runner, tools and files. */
-export const OPENCODE_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true });
+export const OPENCODE_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true, midTurnInput: false });
 /** Another vendor's agent CLI on this machine (src/agent/acp/): its own quota and compaction, but local files. */
-export const ACP_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true });
+export const ACP_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true, midTurnInput: false });
 
 export interface TaskBackend {
   readonly kind: TaskBackendKind;

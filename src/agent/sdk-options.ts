@@ -30,6 +30,7 @@ import type { AgentProfile } from "../config/agent-profiles.js";
 import type { EffortLevel } from "../config/models.js";
 import { subsessionMemoryGuardHooks } from "./subsessions/memory-guard.js";
 import { subagentTaskToolGuardHooks } from "./subsessions/subagent-tool-guard.js";
+import { taskMidTurnInputHooks } from "./subsessions/mid-turn-hook.js";
 import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
 import { effectiveEffort } from "./effort.js";
 import { resolvePlugins } from "./plugins.js";
@@ -129,6 +130,8 @@ export interface SessionContext {
      *  group's folder is the task's. */
     groupKey?: string;
     effort?: EffortLevel;
+    /** At each tool boundary: what was sent to the task since its turn began, which that turn now carries (SubsessionService.takeMidTurnInput). */
+    midTurnInput?: () => string | undefined;
   };
 }
 
@@ -515,6 +518,7 @@ export function sessionHookArgs(
     todosDir: () => todosDir(),
     dbPath: () => config.dbPath,
     subsessionMemoryGuard: subsession !== undefined,
+    ...(subsession?.midTurnInput ? { taskMidTurnInput: subsession.midTurnInput } : {}),
     subagentTaskToolGuard: unattended,
     memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
   };
@@ -602,6 +606,8 @@ export interface BuildHooksArgs {
   crossSession?: { own: OwnSubagents; fromBefore?: (agentId: string) => boolean };
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
   subsessionMemoryGuard?: boolean;
+  /** A sub-session: input sent during its turn joins that turn after a tool batch. */
+  taskMidTurnInput?: () => string | undefined;
   /** A sub-session: its subagents may not call its task_* tools. Also on for
    *  any task session key. */
   subagentTaskToolGuard?: boolean;
@@ -666,6 +672,9 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   if (args.memoryStoreGuard && !args.subsessionMemoryGuard) {
     const bar = args.privateMemoryBar;
     install("memory-store", memoryStoreGuardHooks(args.sessionKey, config.workspaceDir, () => config.workspaceDir, args.memoryStoreGuard, (agentId) => bar?.(agentId) != null));
+  }
+  if (args.taskMidTurnInput && args.sessionKey && isTaskSessionKey(args.sessionKey)) {
+    install("task-mid-turn-input", taskMidTurnInputHooks(args.taskMidTurnInput, args.sessionKey));
   }
   // Deny-only, like the todo guard above.
   if (args.subsessionMemoryGuard && args.sessionKey) {

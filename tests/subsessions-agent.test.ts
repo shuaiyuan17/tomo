@@ -118,6 +118,28 @@ describe("sub-sessions through the Agent", () => {
     await agent.stop();
   });
 
+  it("hands a message sent to a running task to that turn at its next tool batch, through the real wiring", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = () => new Promise(() => {});
+    agent.subsessions!.spawn("dm:alex", { title: "Long", brief: "b" });
+    await waitFor(() => expect(taskPrompts("task:s1").length).toBe(1));
+    type Hook = (input: { agent_id?: string }) => Promise<{ hookSpecificOutput?: { additionalContext?: string } } | undefined>;
+    const options = mockSdk.optionsBySession.find((o) => o.sessionKey === "task:s1")!.options;
+    const batch = ((options.hooks as Record<string, { hooks: Hook[] }[]> | undefined)?.PostToolBatch ?? []).flatMap((e) => e.hooks);
+    const afterBatch = async () => (await Promise.all(batch.map((hook) => hook({})))).map((r) => r?.hookSpecificOutput?.additionalContext).filter(Boolean);
+    expect(await afterBatch()).toEqual([]);
+    expect(agent.subsessions!.relay("s1", "use the staging database").ok).toBe(true);
+    const [joined, ...rest] = await afterBatch();
+    expect(rest).toEqual([]);
+    expect(joined).toContain('type="subsession-mid-turn"');
+    expect(joined).toContain("| use the staging database");
+    expect(agent.subsessions!.unread("s1")).toBeUndefined();
+    expect(await afterBatch()).toEqual([]);
+    // Not sent as a turn of its own: the session still has only the first prompt.
+    expect(taskPrompts("task:s1")).toHaveLength(1);
+    await agent.stop();
+  });
+
   it("follows the owning scope for privacy, failing closed for an unknown task", async () => {
     const { agent } = await boot();
     mockSdk.responseFn = () => new Promise(() => {});

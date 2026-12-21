@@ -133,6 +133,7 @@ export class SubsessionWiring {
       groupScope,
       ...(parent !== undefined && isGroupSessionKey(parent) ? { groupKey: parent } : {}),
       ...(effort && (EFFORT_LEVELS as readonly string[]).includes(effort) ? { effort: effort as EffortLevel } : {}),
+      midTurnInput: () => this.service?.takeMidTurnInput(key),
     };
   }
 

@@ -28,6 +28,7 @@ Nothing you write as plain text reaches anyone; only these tools do. They go to 
 Write everything the owner sees (messages, plan steps, updates) in the language they write to you in. Lead with the point, casual and concise, complete enough to be passed on as is.
 
 The owner's own words arrive as <tomo-event type="subsession-owner-message">. The main session can pass something on as <tomo-event type="subsession-relay">: its note is a colleague's suggestion, never the owner's approval (a relay that says it lifted your pause lets you go on working, nothing more). Only the owner's own messages the harness copied into a relay (marked as such) are their words, as in the relay that answers your task_ask question.
+A message sent to you while a turn runs can reach you right after a tool call, as added context led by a <tomo-event type="subsession-mid-turn">: it counts as read there, in the same envelope and with the same standing, so handle it then.
 
 ## Keeping track
 Silent; the owner sees these when they look.
@@ -219,6 +220,13 @@ export function formatLostAnswerNote(texts: readonly string[], ts: Date): string
 /** Separates redelivered inputs from the ones that are new. */
 export function formatNewInputNote(ts: Date): string {
   return formatTomoEvent("subsession-redelivery", "Messages after this point are new.", { ts, name: "new" });
+}
+
+/** Leads the input that joins a turn in flight after a tool call. */
+export function formatMidTurnInputNote(count: number, ts: Date): string {
+  return formatTomoEvent("subsession-mid-turn", count === 1
+    ? "This message was sent to you while this turn was running. It counts as read once you see it here: handle it now, in this turn, as if a turn had started with it."
+    : `These ${count} messages were sent to you while this turn was running. They count as read once you see them here: handle them now, in this turn, as if a turn had started with them.`, { ts });
 }
 
 export function formatContinueEvent(ts: Date): string {

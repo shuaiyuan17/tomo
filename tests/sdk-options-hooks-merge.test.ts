@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { accessFrom } from "./helpers/group-access.js";
-import { UNDELIVERED_REPLY_NOTICE, UNDELIVERED_REPLY_TURN_END_NOTICE, buildHooksOption, mergeHooks } from "../src/agent/sdk-options.js";
+import { UNDELIVERED_REPLY_NOTICE, UNDELIVERED_REPLY_TURN_END_NOTICE, buildHooksOption, mergeHooks, sessionHookArgs } from "../src/agent/sdk-options.js";
 
 describe("mergeHooks", () => {
   it("concatenates entries when two producers register the same event", () => {
@@ -244,5 +244,37 @@ describe("buildHooksOption — background launch guard (pending compact)", () =>
 
   it("is absent without the getter", () => {
     expect(buildHooksOption({ sessionKey: "dm:owner" })).toEqual({});
+  });
+});
+
+describe("a task's mid-turn input", () => {
+  type Hook = (input: { agent_id?: string }) => Promise<{ hookSpecificOutput?: { hookEventName?: string; additionalContext?: string } }>;
+  const batchHooks = (hooks: Record<string, unknown[]> | undefined): Hook[] =>
+    ((hooks?.PostToolBatch ?? []) as Array<{ hooks: Hook[] }>).flatMap((entry) => entry.hooks);
+
+  it("hands the turn what the task was sent, after each main-thread tool batch", async () => {
+    const queue = ["<tomo-event type=\"subsession-relay\">x</tomo-event>"];
+    const args = sessionHookArgs({
+      sessionKey: "task:s1",
+      subsession: { staticPrompt: "p", groupScope: false, midTurnInput: () => queue.shift() },
+    }, { isGroup: false, pluginDirs: () => [] });
+    const { hooks } = buildHooksOption(args) as { hooks: Record<string, unknown[]> };
+    const [hook] = batchHooks(hooks);
+    expect(hook).toBeDefined();
+    // A subagent's batch is not the task's conversation: nothing is taken.
+    expect(await hook!({ agent_id: "a1" })).toEqual({});
+    expect(queue).toHaveLength(1);
+    expect(await hook!({})).toEqual({ hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: "<tomo-event type=\"subsession-relay\">x</tomo-event>" } });
+    expect(await hook!({})).toEqual({});
+  });
+
+  it("a read that throws hands nothing (the input waits for the next turn)", async () => {
+    const { hooks } = buildHooksOption({ sessionKey: "task:s1", taskMidTurnInput: () => { throw new Error("db"); } }) as { hooks: Record<string, unknown[]> };
+    expect(await batchHooks(hooks)[0]!({})).toEqual({});
+  });
+
+  it("is installed only on a task session", () => {
+    const { hooks } = buildHooksOption({ sessionKey: "dm:alex", taskMidTurnInput: () => "x" }) as { hooks?: Record<string, unknown[]> };
+    expect(batchHooks(hooks)).toEqual([]);
   });
 });

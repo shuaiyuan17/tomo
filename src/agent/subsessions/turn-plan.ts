@@ -3,6 +3,7 @@ import {
   compactInstructions,
   formatContinueEvent,
   formatLostAnswerNote,
+  formatMidTurnInputNote,
   formatPostCompactReminder,
   formatNewInputNote,
   formatRedeliveryNote,
@@ -19,8 +20,13 @@ export const SETTLE_RETRY_MS = 60_000;
 export interface TurnInFlight {
   /** Which turn it is: two turns that carry the same seq still differ. */
   serial: number;
-  /** The highest input seq the turn carries (0: none). */
+  /** The highest input seq the turn carries (0: none); raised when input joins it mid-turn (takeMidTurnInput). */
   through: number;
+  /** Input that joined mid-turn carries the owner's own words / a message they wrote to the task (PlannedTurn.fromOwner, .ownerMessage). */
+  joinedFromOwner?: boolean;
+  joinedOwnerMessage?: boolean;
+  /** The task was finished when the turn began (answering a message sent after its report). */
+  startedFinished?: boolean;
   /** The turn is a retry (PlannedTurn.retry). */
   retry: boolean;
   /** An interrupt may stop it (not a compact). */
@@ -151,5 +157,32 @@ export function planNextTurn(record: Readonly<SubsessionRecord>, context: Readon
   return {
     ...common, prompt: parts.join("\n\n"), retry: retry || seen > 0,
     fromOwner: inputs.some(isOwnerInput), ownerMessage: inputs.some(isOwnerMessageInput),
+  };
+}
+
+/** What joins a turn in flight: every input it does not carry yet, in seq order, so `through` still covers a contiguous run. */
+export interface MidTurnInput {
+  text: string;
+  through: number;
+  fromOwner: boolean;
+  ownerMessage: boolean;
+}
+
+/** The turn in flight takes input at its next tool boundary: an active task's, or a finished one's answering a message. A task that asked or finished in this turn reads it with its next one. */
+export function joinsMidTurn(record: Readonly<SubsessionRecord>, turn: Readonly<TurnInFlight> | undefined): turn is TurnInFlight {
+  if (!turn || !turn.interruptible || turn.interrupted) return false;
+  return record.status === "active" || (record.status === "finished" && turn.startedFinished === true);
+}
+
+/** Input sent to a task while its own turn runs, handed to that turn at a tool boundary (see joinsMidTurn). */
+export function takeMidTurnInput(record: Readonly<SubsessionRecord>, turn: Readonly<TurnInFlight> | undefined, now: Date): MidTurnInput | undefined {
+  if (!joinsMidTurn(record, turn)) return undefined;
+  const fresh = record.pendingInput.filter((i) => i.seq > turn.through);
+  if (fresh.length === 0) return undefined;
+  return {
+    text: [formatMidTurnInputNote(fresh.length, now), ...fresh.map((i) => i.text)].join("\n\n"),
+    through: fresh[fresh.length - 1]!.seq,
+    fromOwner: fresh.some(isOwnerInput),
+    ownerMessage: fresh.some(isOwnerMessageInput),
   };
 }

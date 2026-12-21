@@ -169,6 +169,19 @@ describe("putting a trashed file back", () => {
     expect(readFileSync(join(shelf, ".trash", result.trashed.id, "a.md"), "utf8")).toBe("mine");
   });
 
+  it("checks after the link: the trashed file swapped for a symlink just before it leaves no link to the outside file in the shelf", async () => {
+    const at = put("Docs/a.md", "mine");
+    const result = trashShelfFile(workspace, "Docs/a.md", at);
+    if (!("trashed" in result)) throw new Error("not trashed");
+    const trashed = join(shelf, ".trash", result.trashed.id, "a.md");
+    const swap = () => { rmSync(trashed); symlinkSync(join(outside, "secret.md"), trashed); };
+    expect(await restoreShelfFile(workspace, result.trashed.id, Date.now(), { beforeLink: swap })).toEqual({ refused: "not_found" });
+    expect(existsSync(join(shelf, "Docs", "a.md"))).toBe(false);
+    expect(lstatSync(join(shelf, "Docs", "a.md"), { throwIfNoEntry: false })).toBeUndefined();
+    expect(statSync(join(outside, "secret.md")).nlink).toBe(1);
+    outsideIntact();
+  });
+
   it("a link that fails is `failed`, and the folder it made for the file goes again", async () => {
     const at = put("Gone/a.md");
     const result = trashShelfFile(workspace, "Gone/a.md", at);

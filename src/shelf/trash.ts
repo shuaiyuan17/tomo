@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, sep } from "node:path";
 import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, type ShelfItem } from "./files.js";
@@ -18,8 +18,9 @@ import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, t
  *
  * Known limit: between the last check and the rename (or the link), a folder
  * swapped for a link by something already writing in the shelf could aim the
- * call elsewhere. Restore checks after the link and undoes it; delete only
- * ever moves a file it opened inside the shelf into the shelf's own trash.
+ * call elsewhere. Restore checks after the link and undoes it. For delete the
+ * worst case is a file of the same name outside the shelf moved into the
+ * shelf's own trash: nothing is lost.
  */
 
 const SHELF_TRASH_DIR = ".trash";
@@ -126,7 +127,7 @@ export async function restoreShelfFile(workspaceDir: string, id: string, now = D
   // link() resolves the target's folder at the call: checked after it that the new name is this
   // file, in the very folder checked above; anything else is undone (that name is only ever this file).
   if (!landed(target, file, parent, dir, record.folder, workspaceDir)) {
-    try { if (sameFile(lstatSync(target), file)) unlinkSync(target); } catch { /* gone already */ }
+    try { if (madeByThisLink(target, file, trashed)) unlinkSync(target); } catch { /* gone already */ }
     unmake();
     return notFound;
   }
@@ -137,6 +138,18 @@ export async function restoreShelfFile(workspaceDir: string, id: string, now = D
 }
 
 const sameFile = (a: { ino: number; dev: number }, b: { ino: number; dev: number }) => a.ino === b.ino && a.dev === b.dev;
+
+/**
+ * `target` is what this restore's link() made: the trashed file, or, when the
+ * trashed name was swapped for a symlink before the link, what that symlink
+ * names (macOS link() follows it) or the symlink itself (Linux does not).
+ */
+function madeByThisLink(target: string, file: { ino: number; dev: number }, trashed: string): boolean {
+  const made = lstatSync(target);
+  if (sameFile(made, file)) return true;
+  try { if (sameFile(made, statSync(trashed))) return true; } catch { /* the symlink names nothing */ }
+  try { return sameFile(made, lstatSync(trashed)); } catch { return false; }
+}
 
 /** The new link is `file`, exactly at `target`, in the shelf folder (or the shelf) still real and where it was. */
 function landed(target: string, file: { ino: number; dev: number }, parent: string, dir: string, folder: string | undefined, workspaceDir: string): boolean {

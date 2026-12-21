@@ -606,7 +606,7 @@ export interface WebShelfFolder { name: string; count: number; updatedAt?: numbe
  */
 /** `pins`: what the owner pinned to the top, newest first: `<name>`, `<folder>/<name>`, or a folder `<folder>/` (absent from a server before pins). */
 export interface WebShelf { items: WebShelfItem[]; folders: WebShelfFolder[]; truncated?: true; pins?: string[] }
-/** A shelf file moved to the trash (DELETE /api/v1/shelf/file, `{ name, updatedAt as shown, confirm }`): `id` puts it back (POST /api/v1/shelf/restore) until `expiresAt`. */
+/** A shelf file moved to the trash (DELETE /api/v1/shelf/file, `{ name, updatedAt as shown, confirm }`): `id` puts it back (POST /api/v1/shelf/restore) until `expiresAt`; the restore answers `{ item }`, and `{ item: null }` when the file was put back but could not be listed just after. */
 export interface WebShelfTrashed { id: string; name: string; folder?: string; expiresAt: number }
 
 /** Always valid: with `problems`, `scene` is the last good one (or the starter). `revision` changes with scene or an asset. */

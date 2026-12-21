@@ -1,11 +1,11 @@
 {
  "resolveModelName": {
-  "opus": "claude-opus-5-5",
-  "Opus-1M": "claude-opus-5-5",
-  "sonnet": "claude-sonnet-5-5",
+  "opus": "claude-opus-5-6",
+  "Opus-1M": "claude-opus-5-6",
+  "sonnet": "claude-sonnet-5-6",
   "haiku": "claude-haiku-5-5",
   "fable": "claude-fable-5-2",
-  " sonnet ": "claude-sonnet-5-5",
+  " sonnet ": "claude-sonnet-5-6",
   "claude-opus-5-5": "claude-opus-5-5",
   "claude-opus-5-5[1m]": "claude-opus-5-5",
   "claude-sonnet-5[1m]": "claude-sonnet-5[1m]",
@@ -35,15 +35,15 @@
  "validateModelChoice": {
   "opus": {
    "ok": true,
-   "model": "claude-opus-5-5"
+   "model": "claude-opus-5-6"
   },
   "Opus-1M": {
    "ok": true,
-   "model": "claude-opus-5-5"
+   "model": "claude-opus-5-6"
   },
   "sonnet": {
    "ok": true,
-   "model": "claude-sonnet-5-5"
+   "model": "claude-sonnet-5-6"
   },
   "haiku": {
    "ok": true,
@@ -55,7 +55,7 @@
   },
   " sonnet ": {
    "ok": true,
-   "model": "claude-sonnet-5-5"
+   "model": "claude-sonnet-5-6"
   },
   "claude-opus-5-5": {
    "ok": true,
@@ -192,12 +192,12 @@
   "模型": "unknown model \"模型\"; use opus, sonnet or fable"
  },
  "modelPicker": {
-  "opus": "claude-opus-5-5",
-  "Opus-1M": "claude-opus-5-5",
-  "sonnet": "claude-sonnet-5-5",
+  "opus": "claude-opus-5-6",
+  "Opus-1M": "claude-opus-5-6",
+  "sonnet": "claude-sonnet-5-6",
   "haiku": "claude-haiku-5-5",
   "fable": "claude-fable-5-2",
-  " sonnet ": "claude-sonnet-5-5",
+  " sonnet ": "claude-sonnet-5-6",
   "claude-opus-5-5": "claude-opus-5-5",
   "claude-opus-5-5[1m]": "claude-opus-5-5",
   "claude-sonnet-5[1m]": "claude-sonnet-5[1m]",
@@ -358,59 +358,59 @@
    "issues": []
   },
   "openai/gpt-6.1-sol": {
-   "model": "claude-opus-5-5",
+   "model": "claude-opus-5-6",
    "sessionModelOverrides": {},
    "subsessionsDefaultModel": null,
    "forceCompactModel": "sonnet",
-   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"openai/gpt-6.1-sol\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"openai/gpt-6.1-sol\", sessionModelOverrides.telegram:-1001 \"openai/gpt-6.1-sol\", sessionModelOverrides.task:abc \"openai/gpt-6.1-sol\", lcm.forceCompactModel \"openai/gpt-6.1-sol\" (using sonnet), subsessions.defaultModel \"openai/gpt-6.1-sol\")",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"openai/gpt-6.1-sol\" (using claude-opus-5-6), sessionModelOverrides.dm:alex \"openai/gpt-6.1-sol\", sessionModelOverrides.telegram:-1001 \"openai/gpt-6.1-sol\", sessionModelOverrides.task:abc \"openai/gpt-6.1-sol\", lcm.forceCompactModel \"openai/gpt-6.1-sol\" (using sonnet), subsessions.defaultModel \"openai/gpt-6.1-sol\")",
    "issues": []
   },
   "chatgpt/gpt-5.5": {
-   "model": "claude-opus-5-5",
+   "model": "claude-opus-5-6",
    "sessionModelOverrides": {},
    "subsessionsDefaultModel": null,
    "forceCompactModel": "sonnet",
-   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"chatgpt/gpt-5.5\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"chatgpt/gpt-5.5\", sessionModelOverrides.telegram:-1001 \"chatgpt/gpt-5.5\", sessionModelOverrides.task:abc \"chatgpt/gpt-5.5\", lcm.forceCompactModel \"chatgpt/gpt-5.5\" (using sonnet), subsessions.defaultModel \"chatgpt/gpt-5.5\")",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"chatgpt/gpt-5.5\" (using claude-opus-5-6), sessionModelOverrides.dm:alex \"chatgpt/gpt-5.5\", sessionModelOverrides.telegram:-1001 \"chatgpt/gpt-5.5\", sessionModelOverrides.task:abc \"chatgpt/gpt-5.5\", lcm.forceCompactModel \"chatgpt/gpt-5.5\" (using sonnet), subsessions.defaultModel \"chatgpt/gpt-5.5\")",
    "issues": []
   },
   "openrouter/openai/gpt-4o-mini": {
-   "model": "claude-opus-5-5",
+   "model": "claude-opus-5-6",
    "sessionModelOverrides": {},
    "subsessionsDefaultModel": null,
    "forceCompactModel": "sonnet",
-   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"openrouter/openai/gpt-4o-mini\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"openrouter/openai/gpt-4o-mini\", sessionModelOverrides.telegram:-1001 \"openrouter/openai/gpt-4o-mini\", sessionModelOverrides.task:abc \"openrouter/openai/gpt-4o-mini\", lcm.forceCompactModel \"openrouter/openai/gpt-4o-mini\" (using sonnet), subsessions.defaultModel \"openrouter/openai/gpt-4o-mini\")",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"openrouter/openai/gpt-4o-mini\" (using claude-opus-5-6), sessionModelOverrides.dm:alex \"openrouter/openai/gpt-4o-mini\", sessionModelOverrides.telegram:-1001 \"openrouter/openai/gpt-4o-mini\", sessionModelOverrides.task:abc \"openrouter/openai/gpt-4o-mini\", lcm.forceCompactModel \"openrouter/openai/gpt-4o-mini\" (using sonnet), subsessions.defaultModel \"openrouter/openai/gpt-4o-mini\")",
    "issues": []
   },
   "openai/gpt-6.1-sol#high": {
-   "model": "claude-opus-5-5",
+   "model": "claude-opus-5-6",
    "sessionModelOverrides": {},
    "subsessionsDefaultModel": null,
    "forceCompactModel": "sonnet",
-   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"openai/gpt-6.1-sol#high\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"openai/gpt-6.1-sol#high\", sessionModelOverrides.telegram:-1001 \"openai/gpt-6.1-sol#high\", sessionModelOverrides.task:abc \"openai/gpt-6.1-sol#high\", lcm.forceCompactModel \"openai/gpt-6.1-sol#high\" (using sonnet), subsessions.defaultModel \"openai/gpt-6.1-sol#high\")",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"openai/gpt-6.1-sol#high\" (using claude-opus-5-6), sessionModelOverrides.dm:alex \"openai/gpt-6.1-sol#high\", sessionModelOverrides.telegram:-1001 \"openai/gpt-6.1-sol#high\", sessionModelOverrides.task:abc \"openai/gpt-6.1-sol#high\", lcm.forceCompactModel \"openai/gpt-6.1-sol#high\" (using sonnet), subsessions.defaultModel \"openai/gpt-6.1-sol#high\")",
    "issues": []
   },
   " openai/gpt-6.1-sol ": {
-   "model": "claude-opus-5-5",
+   "model": "claude-opus-5-6",
    "sessionModelOverrides": {},
    "subsessionsDefaultModel": null,
    "forceCompactModel": "sonnet",
-   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \" openai/gpt-6.1-sol \" (using claude-opus-5-5), sessionModelOverrides.dm:alex \" openai/gpt-6.1-sol \", sessionModelOverrides.telegram:-1001 \" openai/gpt-6.1-sol \", sessionModelOverrides.task:abc \" openai/gpt-6.1-sol \", lcm.forceCompactModel \" openai/gpt-6.1-sol \" (using sonnet), subsessions.defaultModel \"openai/gpt-6.1-sol\")",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \" openai/gpt-6.1-sol \" (using claude-opus-5-6), sessionModelOverrides.dm:alex \" openai/gpt-6.1-sol \", sessionModelOverrides.telegram:-1001 \" openai/gpt-6.1-sol \", sessionModelOverrides.task:abc \" openai/gpt-6.1-sol \", lcm.forceCompactModel \" openai/gpt-6.1-sol \" (using sonnet), subsessions.defaultModel \"openai/gpt-6.1-sol\")",
    "issues": []
   },
   "OpenAI/GPT": {
-   "model": "claude-opus-5-5",
+   "model": "claude-opus-5-6",
    "sessionModelOverrides": {},
    "subsessionsDefaultModel": null,
    "forceCompactModel": "sonnet",
-   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"OpenAI/GPT\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"OpenAI/GPT\", sessionModelOverrides.telegram:-1001 \"OpenAI/GPT\", sessionModelOverrides.task:abc \"OpenAI/GPT\", lcm.forceCompactModel \"OpenAI/GPT\" (using sonnet), subsessions.defaultModel \"OpenAI/GPT\")",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"OpenAI/GPT\" (using claude-opus-5-6), sessionModelOverrides.dm:alex \"OpenAI/GPT\", sessionModelOverrides.telegram:-1001 \"OpenAI/GPT\", sessionModelOverrides.task:abc \"OpenAI/GPT\", lcm.forceCompactModel \"OpenAI/GPT\" (using sonnet), subsessions.defaultModel \"OpenAI/GPT\")",
    "issues": []
   },
   "claude-foo/bar": {
-   "model": "claude-opus-5-5",
+   "model": "claude-opus-5-6",
    "sessionModelOverrides": {},
    "subsessionsDefaultModel": null,
    "forceCompactModel": "sonnet",
-   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"claude-foo/bar\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"claude-foo/bar\", sessionModelOverrides.telegram:-1001 \"claude-foo/bar\", sessionModelOverrides.task:abc \"claude-foo/bar\", lcm.forceCompactModel \"claude-foo/bar\" (using sonnet), subsessions.defaultModel \"claude-foo/bar\")",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"claude-foo/bar\" (using claude-opus-5-6), sessionModelOverrides.dm:alex \"claude-foo/bar\", sessionModelOverrides.telegram:-1001 \"claude-foo/bar\", sessionModelOverrides.task:abc \"claude-foo/bar\", lcm.forceCompactModel \"claude-foo/bar\" (using sonnet), subsessions.defaultModel \"claude-foo/bar\")",
    "issues": []
   },
   "gpt-5.5": {
@@ -426,7 +426,7 @@
    "issues": []
   },
   "": {
-   "model": "claude-opus-5-5",
+   "model": "claude-opus-5-6",
    "sessionModelOverrides": {
     "dm:alex": "",
     "telegram:-1001": "",
@@ -436,7 +436,7 @@
    "forceCompactModel": "sonnet",
    "retiredNotice": null,
    "issues": [
-    "model (CLAUDE_MODEL): expected a non-empty model name (got \"\"; using \"claude-opus-5-5\")",
+    "model (CLAUDE_MODEL): expected a non-empty model name (got \"\"; using \"claude-opus-5-6\")",
     "lcm: forceCompactModel: expected a model alias or id (got {\"forceCompactModel\":\"\"}; using defaults)",
     "subsessions.defaultModel: expected a model name (got \"\"; using null)"
    ]

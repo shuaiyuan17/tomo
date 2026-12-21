@@ -237,7 +237,7 @@ export function runningCount(tasks: WebTask[]): number {
 }
 
 /**
- * A short label for a model id: `claude-opus-5-5` → "Opus 5.5",
+ * A short label for a model id: `claude-opus-5-6` → "Opus 5.6",
  * `claude-fable-5-2` → "Fable 5.2", `claude-sonnet-4-5-20250929` → "Sonnet 4.5".
  * Anything else is shown as is, minus a `claude-` prefix.
  */

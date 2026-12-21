@@ -2,7 +2,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { tmpdir } from "node:os";
 import { profileMonitorForModel, requireAvailableProfile } from "../agent/subscription-routing.js";
 import { buildSdkEnv } from "../agent/sdk-options.js";
-import { resolveModelName } from "../models.js";
+import { adaptiveThinkingFor, resolveModelName } from "../models.js";
 import { cumulativeModelCounters, type ModelTurnUsage, type SdkResultLike } from "../agent/sdk-result.js";
 import { errorMessage } from "../error-text.js";
 import { log } from "../logger.js";
@@ -48,6 +48,7 @@ export interface ForceSummaryUsage {
 export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: StretchForSummary) => Promise<string> {
   return async (stretch) => {
     const model = resolveModelName(opts.model) ?? opts.model;
+    const thinking = adaptiveThinkingFor(model, false);
     const abortController = new AbortController();
     const timer = setTimeout(() => abortController.abort(), opts.timeoutMs ?? FORCE_SUMMARY_TIMEOUT_MS);
     const onAbort = () => abortController.abort();
@@ -60,6 +61,7 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
         prompt,
         options: {
           model,
+          ...(thinking ? { thinking } : {}),
           systemPrompt: FORCE_SUMMARY_SYSTEM_PROMPT,
           tools: [],
           allowedTools: [],

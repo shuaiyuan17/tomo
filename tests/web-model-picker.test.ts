@@ -5,7 +5,7 @@ import { effortText, modelErrorText, pickTarget, switchCopy } from "../web/src/m
 describe("Model page copy", () => {
   it("names both models in the confirm, resolves listed aliases, and words refusals", () => {
     const view = { options: modelChoices() };
-    expect(pickTarget(view, " Sonnet ")).toEqual({ id: "claude-sonnet-5-5", label: "Sonnet 5.5 (fast)" });
+    expect(pickTarget(view, " Sonnet ")).toEqual({ id: "claude-sonnet-5-6", label: "Sonnet 5.6 (fast)" });
     expect(pickTarget(view, "claude-opus-4-8")).toEqual({ id: "claude-opus-4-8", label: "claude-opus-4-8" });
     expect(pickTarget(view, "  ")).toBeNull();
     const copy = switchCopy({ id: "a", label: "Opus 5.5" }, { id: "b", label: "Haiku 5.5" });

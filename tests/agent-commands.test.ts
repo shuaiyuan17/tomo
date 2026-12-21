@@ -677,13 +677,13 @@ describe("chat commands", () => {
     await tg.simulateCommand("model", "12345", "TestUser", "sonnet-1m", "12345");
 
     expect(tg.sent).toHaveLength(1);
-    expect(tg.sent[0].text).toBe("🔄 Switched to claude-sonnet-5-5");
+    expect(tg.sent[0].text).toBe("🔄 Switched to claude-sonnet-5-6");
 
     const cfg = JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8")) as {
       sessionModelOverrides?: Record<string, string>;
     };
-    expect(cfg.sessionModelOverrides?.["dm:owner"]).toBe("claude-sonnet-5-5");
-    expect(mockConfig.sessionModelOverrides["dm:owner"]).toBe("claude-sonnet-5-5");
+    expect(cfg.sessionModelOverrides?.["dm:owner"]).toBe("claude-sonnet-5-6");
+    expect(mockConfig.sessionModelOverrides["dm:owner"]).toBe("claude-sonnet-5-6");
 
     const backup = JSON.parse(readFileSync(agentEnv.configBackupPath, "utf-8")) as { model?: string };
     expect(backup.model).toBe("claude-haiku-4-5");
@@ -704,7 +704,7 @@ describe("chat commands", () => {
 
     await tg.simulateCommand("model", "12345", "TestUser", "opus-1m", "12345");
 
-    expect(tg.sent.at(-1)?.text).toBe("🔄 Switched to claude-opus-5-5");
+    expect(tg.sent.at(-1)?.text).toBe("🔄 Switched to claude-opus-5-6");
     expect(store.getSdkSessionId("dm:owner")).toBe("mock-sdk-session-123");
 
     await agent.stop();

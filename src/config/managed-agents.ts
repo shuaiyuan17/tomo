@@ -22,7 +22,7 @@ export interface ManagedAgentsConfig {
 const DEFAULT_MANAGED_AGENTS: ManagedAgentsConfig = {
   enabled: false,
   credentialName: "anthropic-managed-agents-key",
-  defaultModel: "claude-opus-5-5",
+  defaultModel: "claude-opus-5-6",
   perTaskBudgetUsd: 5,
   baseUrl: "https://api.anthropic.com",
   repos: {},

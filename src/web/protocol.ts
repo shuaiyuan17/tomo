@@ -124,7 +124,7 @@ export interface WebSubsession {
   working: boolean;
   /** Waiting, but its own background work still runs and will wake it: shown as working. */
   background?: true;
-  /** The model id its turns run on (its own, else the configured default), resolved: e.g. claude-sonnet-5-5. */
+  /** The model id its turns run on (its own, else the configured default), resolved: e.g. claude-sonnet-5-6. */
   model?: string;
   /** `managed`: Anthropic's cloud (Claude Managed Agents); `acp`: another vendor's agent CLI here (see `agent`). */
   backend?: "managed" | "acp";
@@ -247,7 +247,7 @@ export interface WebTask {
   taskId: string;
   taskType: string;
   subagentType?: string;
-  /** Model id from the subagent's transcript, once known (e.g. claude-opus-5-5). */
+  /** Model id from the subagent's transcript, once known (e.g. claude-opus-5-6). */
   model?: string;
   description: string;
   parentTaskId?: string;

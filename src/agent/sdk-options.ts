@@ -16,7 +16,7 @@ import { subagentAudienceHooks, subagentStartHooks, type SubagentScope } from ".
 import { groupTempDir } from "./group-temp.js";
 import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./mcp-access.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
-import { canonicalModelId, resolveModelName } from "../models.js";
+import { adaptiveThinkingFor, canonicalModelId } from "../models.js";
 import { agentProfileGuardHooks } from "./agent-profile-guard.js";
 import { privateMemoryBarFor, privateMemoryGuardHooks, type PrivateMemoryBar } from "./private-memory-guard.js";
 import { skillsCanUseTool } from "./skills-guard.js";
@@ -230,7 +230,7 @@ export function sdkOptions(
     ...(isGroup && groupSteered && sessionContext ? { cliTempDir: groupTempDir(subsession?.groupKey ?? sessionContext.sessionKey) ?? undefined } : {}),
   });
   // The model-side half of `showThinking`; read at spawn.
-  const thinking = adaptiveThinkingForModel(effectiveModel, config.showThinking);
+  const thinking = adaptiveThinkingFor(effectiveModel, config.showThinking);
   // Resolved at session spawn like `thinking` (a `/model` switch restarts the
   // session). Nothing calls `applyFlagSettings({ effortLevel })` mid-session.
   const effort = subsession?.effort ?? effectiveEffort(config, sessionContext?.sessionKey).level;
@@ -397,26 +397,6 @@ function withoutTools<T extends { settings: Record<string, unknown>; plugins?: u
     plugins: [] as NonNullable<T["plugins"]>,
     settings: { ...options.settings, disableClaudeAiConnectors: true },
   };
-}
-
-/**
- * Adaptive-thinking config (Sonnet/Opus 4.6+). `display` is the only knob:
- * `"omitted"` empties thinking blocks; `"summarized"` gives the readable
- * summaries `showThinking` needs.
- */
-function adaptiveThinkingForModel(
-  model: string,
-  showThinking: boolean,
-): { type: "adaptive"; display: "summarized" | "omitted" } | undefined {
-  const resolved = resolveModelName(model) ?? model;
-  const base = resolved.replace(/\[[^\]]+\]$/, "");
-  const adaptiveThinkingModel =
-    /^claude-sonnet-(?:4-(?:[6-9]|\d{2,})|[5-9](?:-\d+)?|\d{2,}(?:-\d+)?)$/.test(base) ||
-    /^claude-opus-(?:4-(?:[6-9]|\d{2,})|[5-9](?:-\d+)?|\d{2,}(?:-\d+)?)$/.test(base);
-
-  return adaptiveThinkingModel
-    ? { type: "adaptive", display: showThinking ? "summarized" : "omitted" }
-    : undefined;
 }
 
 /** Env vars set on every SDK child. CLAUDE_CODE_DISABLE_FILE_MENTIONS: the CLI

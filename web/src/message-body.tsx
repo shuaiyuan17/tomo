@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { framesPdf, pdfFrameSrc } from "./pdf-frame.js";
 import { isVideoName, VideoPlayer } from "./video-player.js";
+import { SHELF_FRAME_SANDBOX } from "./shelf/shared.js";
 
 type SentPictures = ReadonlyArray<SentPicture | undefined>;
 
@@ -112,8 +113,12 @@ export function FileCard({ name, size, url, pdfUrl }: { name: string; size?: str
  * A video with `videoUrl` (a route that serves it in ranges) plays in that
  * overlay in the browser's own player; one the browser cannot show says
  * there is no preview, beside Download. Without `videoUrl` it is downloaded.
+ *
+ * A Shelf page (`.html`) with `pageUrl` (the Shelf's file route) runs in that
+ * overlay in the Shelf's doubly sandboxed iframe (SHELF_FRAME_SANDBOX and the
+ * route's CSP). Without `pageUrl` it is downloaded.
  */
-export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void, pdfUrl?: string, videoUrl?: string) {
+export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void, pdfUrl?: string, videoUrl?: string, pageUrl?: string) {
   const [preview, setPreview] = useState<FilePreviewState | null>(null);
   const [failed, setFailed] = useState(false);
   // Which opening a read belongs to: one that answers after its preview was closed does not open it again.
@@ -130,10 +135,11 @@ export function useFileOpener(name: string, url: string | undefined, onPreviewCl
       setFailed(false);
     } catch { setFailed(true); }
   };
-  const kind = previewKind(name) ?? (videoUrl && isVideoName(name) ? "video" : undefined);
+  const kind = pageUrl && /\.html?$/i.test(name) ? "page" : previewKind(name) ?? (videoUrl && isVideoName(name) ? "video" : undefined);
   const open = async () => {
     if (!kind) { await download(); return; }
     if (kind === "video" && videoUrl) { opening.current++; setPreview({ kind, video: videoUrl }); return; }
+    if (kind === "page" && pageUrl) { opening.current++; setPreview({ kind, page: pageUrl }); return; }
     if (kind === "pdf" && pdfUrl && framesPdf()) {
       const mine = ++opening.current;
       setPreview({ kind });
@@ -192,11 +198,13 @@ export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: s
 }
 
 interface FilePreviewState {
-  kind: "markdown" | "text" | "pdf" | "video"; blob?: Blob; text?: string; truncated?: boolean; failed?: boolean;
+  kind: "markdown" | "text" | "pdf" | "video" | "page"; blob?: Blob; text?: string; truncated?: boolean; failed?: boolean;
   /** A PDF: the PDF route's address for the frame, once it said there is one; `noPreview` when it is not a PDF (or a video the browser cannot show). */
   frame?: string; noPreview?: boolean;
   /** A video: the route it plays from. */
   video?: string;
+  /** A Shelf page: the route its sandboxed iframe loads. */
+  page?: string;
 }
 
 /**
@@ -242,10 +250,13 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
   if (!motion.mounted) return null;
   const shown = preview ?? last.current;
   const pdf = shown?.kind === "pdf";
+  const tall = pdf || !!shown?.page;
   const body = shown?.failed ? <p className="m-0 p-4 text-[13px] text-destructive">{i18n.t("chat:file.failed")}</p>
     : shown?.noPreview ? <p className="m-0 p-4 text-[13px] text-muted-foreground" data-preview-none="">{i18n.t("chat:file.noPreview")}</p>
     : shown?.video ? <div className="grid size-full place-items-center bg-black"><VideoPlayer src={shown.video} title={name} onFailed={onVideoFailed} data-preview-video=""
       className="max-h-[calc(88vh-3rem)] max-w-full" /></div>
+    // A page brings its own colours: white behind it, as a browser tab would be.
+    : shown?.page ? <iframe src={shown.page} title={name} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-preview-page="" className="block size-full border-0 bg-white" />
     : pdf && shown.frame ? <iframe src={shown.frame} title={name} referrerPolicy="no-referrer" data-preview-pdf="" className="block size-full border-0 bg-muted/30" />
     : pdf || shown?.text === undefined ? <p className="m-0 p-4 text-[13px] text-muted-foreground">{i18n.t("chat:file.loading")}</p>
     : shown.kind === "markdown" ? <div className="markdown px-6 py-5 max-phone:px-4" data-preview-markdown=""><Text>{shown.text}</Text></div>
@@ -256,7 +267,7 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
     className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
     <div onClick={(e) => e.stopPropagation()}
       className={cn("flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0",
-        pdf && "h-[88vh] max-w-[1100px]")}>
+        tall && "h-[88vh] max-w-[1100px]")}>
       <div className="flex shrink-0 items-center gap-2 border-b py-2 pr-2 pl-4">
         <FileIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</span>
@@ -265,7 +276,7 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
           className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button></div>
       {shown?.truncated && <p className="m-0 shrink-0 border-b bg-muted/40 px-4 py-1.5 text-[12px] text-muted-foreground" data-preview-truncated="">
         {i18n.t("chat:file.truncated", { shown: formatSize(PREVIEW_LIMIT), size: formatSize(shown.blob?.size ?? 0) })}</p>}
-      <div className={cn("min-h-24 flex-1", (pdf && shown.frame) || shown?.video ? "overflow-hidden" : "overflow-auto")}>{body}</div>
+      <div className={cn("min-h-24 flex-1", (pdf && shown.frame) || shown?.video || shown?.page ? "overflow-hidden" : "overflow-auto")}>{body}</div>
     </div>
   </div>;
 }

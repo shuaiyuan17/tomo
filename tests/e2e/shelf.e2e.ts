@@ -8,7 +8,7 @@ vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/ag
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -565,4 +565,36 @@ it("on a touch screen a PDF is not framed (iPadOS draws only its first page): th
   await browserExpect(pane.getByRole("button", { name: "Open Reading list.pdf in a new tab" })).toBeVisible();
   await browserExpect(pane.getByTestId("shelf-pdf")).toHaveCount(0);
   await browserExpect(pane.getByRole("button", { name: "Download Reading list.pdf" })).toBeVisible();
+});
+
+it("a shelf:// link in the chat is a card that previews the file in place; a moved or outside path is not found", async () => {
+  put("Reports/plan.md", "# Quarter plan\n\n- **ship** it\n");
+  put("deck.html", "<title>Deck</title><p id=out>x</p><script>document.getElementById('out').textContent = 'ran in ' + origin</script>");
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  store.append("dm:owner", { role: "assistant", channel: "telegram", timestamp: Date.now(),
+    content: "Here: [the plan](shelf://Reports/plan.md), [the deck](shelf://deck.html), [old](shelf://gone.md), [secret](shelf://../memory/MEMORY.md)" });
+  await page.reload();
+  const cards = page.locator("[data-shelf-link]");
+  await browserExpect(cards).toHaveCount(4);
+  await browserExpect(cards.nth(0)).toHaveAttribute("data-shelf-link", "found");
+  await browserExpect(cards.nth(0)).toContainText("MD · plan.md");
+  await browserExpect(cards.nth(2)).toHaveAttribute("data-shelf-link", "missing");
+  await browserExpect(cards.nth(2)).toContainText("Not on the Shelf");
+  await browserExpect(cards.nth(3)).toHaveAttribute("data-shelf-link", "missing");
+  await page.getByRole("button", { name: "Open the plan from the Shelf" }).click();
+  const preview = page.locator("[data-file-preview]");
+  await browserExpect(preview.locator("[data-preview-markdown] h1")).toHaveText("Quarter plan");
+  // Over the whole window, and the chat stays where it was.
+  expect(await preview.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1280, height: 820 });
+  expect(new URL(page.url()).hash).toBe("");
+  await page.keyboard.press("Escape");
+  await browserExpect(preview).toHaveCount(0);
+  await page.getByRole("button", { name: "Open the deck from the Shelf" }).click();
+  // The Shelf's own sandbox: the page runs, in an opaque origin.
+  await browserExpect(page.frameLocator("[data-preview-page]").locator("#out")).toHaveText("ran in null");
+  await page.keyboard.press("Escape");
+  rmSync(join(shelf, "Reports"), { recursive: true });
+  await page.getByRole("button", { name: "Open the plan from the Shelf" }).click();
+  await browserExpect(cards.nth(0)).toHaveAttribute("data-shelf-link", "missing");
+  await browserExpect(preview).toHaveCount(0);
 });

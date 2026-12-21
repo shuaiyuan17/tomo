@@ -48,6 +48,7 @@ export const chat = {
     truncated: "只显示了前 {{shown}}（共 {{size}}），完整内容请下载。",
     documents_other: "{{count}} 个文档", files_other: "{{count}} 个文件",
   },
+  shelfLink: { open: "打开书架里的 {{name}}", missing: "书架上找不到", missingLabel: "{{name}}，书架上找不到" },
   reply: { reacting: "回应", replying: "回复" },
   day: { today: "今天", yesterday: "昨天" },
   scroll: {

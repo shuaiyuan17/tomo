@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import type { Nodes, Parent, Root, Text as MdText } from "mdast";
-import Markdown, { type Components } from "react-markdown";
+import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
@@ -8,6 +8,7 @@ import { cjkFriendlyExtension } from "micromark-extension-cjk-friendly";
 import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gfm-strikethrough";
 import { CodeBlock, codeBlockInfo } from "./code-block.js";
 import { LINK_PROPS, safeHref } from "./links.js";
+import { isShelfHref, ShelfLink } from "./shelf-link.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /** remark-gfm's parsing half: its serializers would ship on the chat's critical path and never run. */
@@ -19,14 +20,24 @@ function remarkGfm(this: { data(): object }) {
   (data.fromMarkdownExtensions ??= []).push(gfmFromMarkdown());
 }
 
+/** A rendered node's text (a link's label). */
+function textOf(node: unknown): string {
+  const n = node as { value?: unknown; children?: unknown[] };
+  return typeof n.value === "string" ? n.value : (n.children ?? []).map(textOf).join("");
+}
+
+/** react-markdown's own URL rule (it drops unknown schemes), but a `shelf://` link survives to the `a` above. */
+const keepShelfLinks = (url: string) => isShelfHref(url) ? url : defaultUrlTransform(url);
+
 const PLUGINS = [remarkGfm];
 const PLUGINS_WITH_BREAKS = [remarkGfm, remarkBreaks];
 const markdownComponents: Components = {
   // Remote images would disclose local reading activity. Links require a
   // deliberate click and cannot take control of the local window.
   img: ({ alt }) => <span className="text-[13px] text-muted-foreground">{alt ? i18n.t("chat:markdown.image", { alt }) : i18n.t("chat:markdown.imageNotLoaded")}</span>,
-  a: ({ href, children }) => safeHref(href)
-    ? <a href={href} {...LINK_PROPS}>{children}</a> : <span>{children}</span>,
+  // A Shelf file (shelf-link.tsx) is a card that opens it in place; the scheme is kept by keepShelfLinks.
+  a: ({ href, children, node }) => isShelfHref(href) ? <ShelfLink key={href} href={href} label={textOf(node ?? {})} />
+    : safeHref(href) ? <a href={href} {...LINK_PROPS}>{children}</a> : <span>{children}</span>,
   input: ({ checked }) => <input type="checkbox" checked={checked ?? false} disabled aria-label={checked ? i18n.t("chat:markdown.done") : i18n.t("chat:markdown.open")} />,
   pre: ({ node, children }) => <CodeBlock {...codeBlockInfo(node)}>{children}</CodeBlock>,
 };
@@ -42,7 +53,7 @@ export const Text = memo(function Text({ children, breaks = false, hide }: { chi
   useTranslation();
   const base = breaks ? PLUGINS_WITH_BREAKS : PLUGINS;
   const plugins = useMemo(() => hide ? [...base, remarkHideLinks(new Set(hide.split("\n")))] : base, [base, hide]);
-  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents}>{children}</Markdown>;
+  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents} urlTransform={keepShelfLinks}>{children}</Markdown>;
 });
 
 /** What may follow a hidden link on its line: closing punctuation and space (not a bracket: its opening half would stay). */
@@ -213,5 +224,5 @@ function markLines(tree: Root, marks: readonly MemoryLineMark[], offset: number)
 export const MemoryText = memo(function MemoryText({ children, lines, offset = 0 }: { children: string; lines?: readonly MemoryLineMark[]; offset?: number }) {
   useTranslation();
   const plugins = lines?.length ? [...MEMORY_PLUGINS, () => (tree: Root) => { markLines(tree, lines, offset); }] : MEMORY_PLUGINS;
-  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents}>{children}</Markdown>;
+  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents} urlTransform={keepShelfLinks}>{children}</Markdown>;
 });

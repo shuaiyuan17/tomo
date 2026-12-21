@@ -1,0 +1,125 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { WebShelf, WebShelfItem } from "../src/web/protocol.js";
+import { MessageBody } from "../web/src/message-body.js";
+import { shelfLinkItem, shelfLinkTargets } from "../web/src/shelf-link.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const item = (name: string, kind: WebShelfItem["kind"], folder?: string): WebShelfItem =>
+  ({ name, kind, title: name, size: 10, updatedAt: 1, ...(folder ? { folder } : {}) });
+const LISTING: WebShelf = {
+  items: [item("notes.md", "markdown"), item("deck.html", "page")],
+  folders: [{ name: "年会MV", count: 1, updatedAt: 1, items: [item("年会MV_分镜方案.md", "markdown", "年会MV")] }],
+};
+
+describe("shelf:// targets", () => {
+  it("reads a top file, a file in a folder, and a percent-encoded name", () => {
+    expect(shelfLinkTargets("shelf://notes.md")).toEqual([{ name: "notes.md" }]);
+    expect(shelfLinkTargets("shelf://年会MV/年会MV_分镜方案.pdf")).toEqual([{ folder: "年会MV", name: "年会MV_分镜方案.pdf" }]);
+    expect(shelfLinkTargets("shelf://My%20Plan.pdf")).toEqual([{ name: "My%20Plan.pdf" }, { name: "My Plan.pdf" }]);
+  });
+  it("means nothing for a path that leaves the Shelf or goes deeper than a folder", () => {
+    for (const href of ["shelf://../secret.md", "shelf:///etc/passwd", "shelf://a/../../b", "shelf://a/b/c", "shelf://.env", "shelf://a\\b",
+      "shelf://%2e%2e/%2e%2e/etc/passwd", "shelf://", "shelf://a/", "shelf://%2Fetc%2Fpasswd", "file:///etc/passwd", "https://example.com/a.pdf"]) {
+      expect(shelfLinkTargets(href).filter((t) => t.name.includes("/") || t.name.startsWith(".") || t.folder?.startsWith("."))).toEqual([]);
+    }
+    expect(shelfLinkTargets("shelf://../secret.md")).toEqual([]);
+    expect(shelfLinkTargets("shelf:///etc/passwd")).toEqual([]);
+    expect(shelfLinkTargets("shelf://a/b/c")).toEqual([]);
+    expect(shelfLinkTargets("shelf://%2e%2e/%2e%2e/etc/passwd")).toEqual([]);
+    expect(shelfLinkTargets("https://example.com/a.pdf")).toEqual([]);
+  });
+  it("finds only what the listing holds; a cut listing is not proof a file is gone", () => {
+    expect(shelfLinkItem(LISTING, shelfLinkTargets("shelf://年会MV/年会MV_分镜方案.md"))).toMatchObject({ name: "年会MV_分镜方案.md", folder: "年会MV" });
+    expect(shelfLinkItem(LISTING, shelfLinkTargets("shelf://gone.md"))).toBe("missing");
+    expect(shelfLinkItem(LISTING, shelfLinkTargets("shelf://年会MV/notes.md"))).toBe("missing");
+    expect(shelfLinkItem({ ...LISTING, truncated: true }, shelfLinkTargets("shelf://gone.md"))).toBe("unknown");
+  });
+});
+
+let root: Root;
+let host: HTMLElement;
+let fetched: string[];
+let listing: WebShelf;
+let clock = Date.UTC(2026, 11, 1);
+beforeEach(() => {
+  // Each test starts past the shared listing's freshness.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(clock += 3_600_000);
+  fetched = [];
+  listing = LISTING;
+  vi.stubGlobal("fetch", async (url: string) => {
+    fetched.push(url);
+    if (url === "/api/v1/shelf") return Response.json(listing);
+    if (url.startsWith("/api/v1/shelf/file?name=")) return new Response("# Plan");
+    return new Response(null, { status: 404 });
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5)); });
+const show = async (body: string) => { await act(async () => root.render(createElement(MessageBody, { body, sessionId: "s1" }))); await settle(); };
+const card = () => host.querySelector<HTMLElement>("[data-shelf-link]");
+const preview = () => document.querySelector<HTMLElement>("[data-file-preview]");
+
+describe("a shelf:// link in a message", () => {
+  it("is a card with the file's name and type that previews the file in place through the Shelf's file route", async () => {
+    await show("The plan: [分镜方案](shelf://年会MV/年会MV_分镜方案.md) is ready.");
+    expect(card()?.dataset.shelfLink).toBe("found");
+    expect(card()?.textContent).toContain("分镜方案");
+    expect(card()?.textContent).toContain("MD · 年会MV_分镜方案.md");
+    expect(host.querySelector("a")).toBeNull();
+    await act(async () => card()!.querySelector("button")!.click());
+    await settle();
+    expect(preview()?.querySelector("[data-preview-markdown] h1")?.textContent).toBe("Plan");
+    expect(fetched).toContain(`/api/v1/shelf/file?name=${encodeURIComponent("年会MV/年会MV_分镜方案.md")}`);
+    expect(window.location.hash).not.toContain("shelf");
+  });
+  it("a Shelf page opens in the Shelf's sandboxed iframe, never with the app's origin", async () => {
+    await show("[Deck](shelf://deck.html)");
+    await act(async () => card()!.querySelector("button")!.click());
+    await settle();
+    const frame = preview()!.querySelector<HTMLIFrameElement>("iframe[data-preview-page]")!;
+    expect(frame.getAttribute("src")).toBe("/api/v1/shelf/file?name=deck.html");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-modals");
+  });
+  it("a file the Shelf does not list says it is not found and opens nothing", async () => {
+    await show("[Old plan](shelf://gone.md)");
+    expect(card()?.dataset.shelfLink).toBe("missing");
+    expect(card()?.textContent).toContain("Not on the Shelf");
+    expect(card()?.querySelector("button")).toBeNull();
+    expect(fetched.filter((url) => url !== "/api/v1/shelf")).toEqual([]);
+  });
+  it("a file moved after the card appeared says so on click instead of opening an empty preview", async () => {
+    await show("[Notes](shelf://notes.md)");
+    expect(card()?.dataset.shelfLink).toBe("found");
+    listing = { items: [], folders: [] };
+    await act(async () => card()!.querySelector("button")!.click());
+    await settle();
+    expect(card()?.dataset.shelfLink).toBe("missing");
+    expect(preview()).toBeNull();
+    expect(fetched.some((url) => url.startsWith("/api/v1/shelf/file"))).toBe(false);
+  });
+  it("a path out of the Shelf is not found and asks the server for nothing", async () => {
+    await show("[secret](shelf://../memory/MEMORY.md) and [root](shelf:///etc/passwd)");
+    const cards = host.querySelectorAll<HTMLElement>("[data-shelf-link]");
+    expect([...cards].map((c) => c.dataset.shelfLink)).toEqual(["missing", "missing"]);
+    expect(fetched).toEqual([]);
+  });
+  it("only shelf:// is a Shelf link: a path in the text or another scheme stays as it was", async () => {
+    await show("It is in shelf/notes.md or notes.md, [here](file:///notes.md), [site](https://example.com/notes.md)");
+    expect(card()).toBeNull();
+    expect(host.querySelector("a")?.getAttribute("href")).toBe("https://example.com/notes.md");
+    expect(fetched).toEqual([]);
+  });
+});

@@ -1,4 +1,4 @@
-import { memo, useContext, useMemo, useCallback, useEffect, useId, useRef, useState, type Ref } from "react";
+import { memo, useContext, useMemo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, ArrowLeft, Check, ChevronRight, Download, Layers, Trash2, ExternalLink, Folder as FolderIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, RefreshCw, Search, SearchX, X, Pin } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
@@ -117,6 +117,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
     setQuery(next);
   }, [query, category]);
   const [measure, wide] = useWiderThan(SHELF_SPLIT_PX);
+  const keepRow = useRowFocusKept(wide);
   const today = useToday();
   const read = resource.state === "ready" ? resource.value : undefined;
   // Deleted here and not yet gone from a fresh read: left out meanwhile.
@@ -254,7 +255,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
       {header}{body}
     </main>;
   }
-  return <ShelfActionsContext.Provider value={actions}><ShelfSelectionContext.Provider value={selection}><ShelfPicturesContext.Provider value={picturesIn}><div ref={measure} data-side={side || undefined}
+  return <ShelfActionsContext.Provider value={actions}><ShelfSelectionContext.Provider value={selection}><ShelfPicturesContext.Provider value={picturesIn}><div ref={measure} data-side={side || undefined} onFocus={keepRow.onFocus} onBlur={keepRow.onBlur}
     // `order`, not a move in the document, so neither the Shelf nor the conversation is rebuilt.
     className={side ? "order-1 flex min-h-0 w-[clamp(280px,28vw,420px)] shrink-0 border-l" : "flex min-h-0 min-w-0 flex-1"}>{page}</div>
     <DeleteDialog target={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
@@ -489,6 +490,23 @@ function ShelfMenu({ view, onView, category, categories, onCategory, sort, onSor
 /** Tries `focus` on each of the next few frames until it finds what it focuses. */
 function focusWhenThere(focus: () => boolean, frames = 10): void {
   if (frames > 0) requestAnimationFrame(() => { if (!focus()) focusWhenThere(focus, frames - 1); });
+}
+
+/**
+ * A row with focus keeps it when the layout flips between the split and the list alone (a panel beside the
+ * Shelf sliding in or out): the row is rebuilt then, and focus would fall to the page.
+ */
+function useRowFocusKept(layout: boolean) {
+  const kept = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const path = kept.current;
+    if (path && (!document.activeElement || document.activeElement === document.body)) document.querySelector<HTMLElement>(`[data-shelf-path="${CSS.escape(path)}"] > button`)?.focus();
+  }, [layout]);
+  return useMemo(() => ({
+    onFocus: (e: ReactFocusEvent) => { kept.current = e.target.matches("[data-shelf-path] > button") ? e.target.parentElement?.getAttribute("data-shelf-path") ?? null : null; },
+    // Removed from the page, an element has nowhere it went: only a move elsewhere lets the row go.
+    onBlur: (e: ReactFocusEvent) => { if (e.relatedTarget) kept.current = null; },
+  }), []);
 }
 
 /** Whether the element (given by the ref) is at least `px` wide, following it as it resizes; measured before the first paint. */

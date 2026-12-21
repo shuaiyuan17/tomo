@@ -13,6 +13,7 @@ import {
   type SendResult,
 } from "../channels/types.js";
 import { deliverText } from "../channels/delivery.js";
+import { ReplyFiles, inReply } from "../channels/shelf-links.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { formatVisibleError, isSafeguardError } from "./api-errors.js";
 import { isPrivateAttachmentPath } from "./private-memory-guard.js";
@@ -347,9 +348,12 @@ export class DeliveryPipeline {
     const settleReplyTo = (result: SendResult | null | void): void => {
       if (result && result.threaded !== false) pendingReplyTo = undefined;
     };
+    // The files this reply has sent, shared by its sends, so a file goes once
+    // per turn whether a Shelf link or a MEDIA: tag sends it (channels/shelf-links.ts).
+    const sentFiles = new ReplyFiles();
     /** channel.send returns nothing on the happy path; that counts as taken. */
     const send = async (message: OutgoingMessage): Promise<void> => {
-      settleReplyTo(await channel.send(message) ?? {});
+      settleReplyTo(await channel.send(inReply(message, sentFiles)) ?? {});
     };
 
     return {
@@ -362,7 +366,14 @@ export class DeliveryPipeline {
         // part-way through one block's delivery, and blocks with no tag never
         // call the getter.
         const barred = hasAttachmentTag(block) && (options.blockPrivateMedia?.() ?? false);
-        const isBarred = (path: string) => barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(path);
+        // Judged once per path: the verdict must not change between the steps below.
+        const verdicts = new Map<string, boolean>();
+        const isBarred = (path: string): boolean => {
+          if (!barred) return false;
+          let verdict = verdicts.get(path);
+          if (verdict === undefined) verdicts.set(path, verdict = (options.attachmentBarred ?? isPrivateAttachmentPath)(path));
+          return verdict;
+        };
         // On a barred turn a path it may not read is a tag (withheld) whether
         // or not a file is there: going out as text only when missing would
         // tell the turn which private files exist.
@@ -370,7 +381,7 @@ export class DeliveryPipeline {
         const { cleanText, mediaPaths, stickerIds } = extractAttachments(block, attachable);
         if (mediaPaths.length === 0 && stickerIds.length === 0) {
           // No tags stripped, so no blank line to collapse: ship it verbatim.
-          settleReplyTo(await deliverText(channel, chatId, block, offerReplyTo()));
+          settleReplyTo(await deliverText(channel, chatId, block, { ...offerReplyTo(), sentFiles }));
           return;
         }
 
@@ -398,6 +409,15 @@ export class DeliveryPipeline {
         };
         /** The pieces refused by policy: reported in the receipt. */
         const withheldPaths: string[] = [];
+        // A file an earlier block's Shelf link already sent is not sent again;
+        // its tag stands delivered, as the file is in the chat.
+        const sentForLink = new Set<string>();
+        for (const { path, segment } of media) {
+          if (isBarred(path) || !sentFiles.sentForLink(path)) continue;
+          sentForLink.add(path);
+          segment.delivered = true;
+          shipped(path);
+        }
 
         // Text and pictures as one grouped message where the channel can, only
         // with no reply target pending (a group cannot thread). A refusal proving
@@ -405,11 +425,11 @@ export class DeliveryPipeline {
         // may have delivered, so nothing is sent again.
         let grouped = false;
         const group = !pendingReplyTo && channel.sendGroup && channel.canSendGroup?.(chatId)
-          ? groupPlan(block, media, (path) => !isBarred(path) && existsSync(path), attachable)
+          ? groupPlan(block, media, (path) => !isBarred(path) && !sentForLink.has(path) && existsSync(path), attachable)
           : null;
         if (group) {
           try {
-            await channel.sendGroup!({ chatId, parts: group.parts });
+            await channel.sendGroup!(inReply({ chatId, parts: group.parts }, sentFiles));
             log.info({ chatId, parts: group.parts.length }, "Sent a grouped message");
             grouped = true;
             for (const { path, segment } of group.media) { segment.delivered = true; shipped(path); }
@@ -443,7 +463,7 @@ export class DeliveryPipeline {
             withheldPaths.push(path);
             continue;
           }
-          if (!existsSync(path)) continue;
+          if (sentForLink.has(path) || !existsSync(path)) continue;
           // The caption rides the first readable picture, once.
           const carriesCaption = captionState === "pending" && !captionOffered;
           if (carriesCaption) captionOffered = true;
@@ -487,7 +507,7 @@ export class DeliveryPipeline {
           // Either no readable picture to ride, or the one that carried it
           // was refused outright. The caption's own send speaks for it.
           try {
-            settleReplyTo(await deliverText(channel, chatId, cleanText, offerReplyTo()));
+            settleReplyTo(await deliverText(channel, chatId, cleanText, { ...offerReplyTo(), sentFiles }));
             if (captionSegment) captionSegment.delivered = true;
           } catch (err) {
             noteFailure(err, provablyUndelivered(err));

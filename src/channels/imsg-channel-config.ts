@@ -5,6 +5,7 @@ import type { HeicTargetFormat } from "./heic.js";
 import type { ImsgCapabilities } from "./imsg-rpc.js";
 import type { VoiceTranscriber } from "../voice/inbound.js";
 import type { CloneFile, InboundStoragePolicy } from "./inbound-storage.js";
+import type { ShelfLinkOptions } from "./shelf-links.js";
 
 export interface ImsgChannelConfig {
   /** Path to the imsg binary. Defaults to "imsg" (resolved via PATH). */
@@ -29,6 +30,8 @@ export interface ImsgChannelConfig {
   dedupeStorePath?: string | null;
   /** Persistent watch cursor (last seen chat.db rowid). Null/undefined keeps it in memory only. */
   cursorStorePath?: string | null;
+  /** Shelf links in what is sent become words, and the owner's private chat gets the files (shelf-links.ts). Unset: sent as written. */
+  shelfLinks?: ShelfLinkOptions;
   /** Read at each use; lets the channel see the account holds one and drop Tomo's own echoes (imsg-self-echo.ts). */
   ownerHandles?: () => readonly string[];
   /** Where those checks are written for `tomo status`. Null/undefined: not written. */

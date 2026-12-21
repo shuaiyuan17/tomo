@@ -364,6 +364,11 @@ async function addMessagingChannels(
   clearPartialFiles: (typeof import("../channels/inbound-storage.js"))["clearPartialFiles"],
 ) {
   const imageStoreBaseDir = config.saveInboundImages ? config.workspaceDir : undefined;
+  const { ownerShelfLinks, sweepShelfCopies } = await import("../channels/shelf-links.js");
+  // Under Tomo's own data, which no group turn may read.
+  const shelfCopyDir = join(config.tomoHome, "data", "shelf-outgoing");
+  sweepShelfCopies(shelfCopyDir);
+  const shelfLinksFor = (channelName: string) => ownerShelfLinks(channelName, { workspaceDir: config.workspaceDir, copyDir: shelfCopyDir, owner: () => config.owner });
   // Path-only, so disk cost only; `undefined` turns the store off.
   const fileStoreBaseDir = config.saveInboundFiles ? config.workspaceDir : undefined;
   await clearPartialFiles(config.workspaceDir);
@@ -383,7 +388,7 @@ async function addMessagingChannels(
   agent.setVoiceReplier(createVoiceReplier(voiceSynth, () => config.voice));
 
   if (config.telegramToken) {
-    agent.addChannel(new TelegramChannel(config.telegramToken, { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice }));
+    agent.addChannel(new TelegramChannel(config.telegramToken, { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, shelfLinks: shelfLinksFor("telegram") }));
   }
 
   if (config.imessageProvider === "imsg") {
@@ -403,6 +408,7 @@ async function addMessagingChannels(
       // Read at each use: `tomo config` may change the owner's handles.
       ownerHandles: () => config.owner?.imessage ?? [],
       checksStatePath: imessageChecksPath(config.tomoHome),
+      shelfLinks: shelfLinksFor("imessage"),
     }));
   }
   return { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, speechEngine, voiceSynth, createVoiceSettings, createWebSettings };

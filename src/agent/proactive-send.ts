@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Channel, IncomingMessage, MessageReaction, RecentChatMessage } from "../channels/types.js";
 import { IMESSAGE_SEND_EFFECTS } from "../channels/types.js";
+import { ReplyFiles, inReply, realPathOf } from "../channels/shelf-links.js";
 import { config } from "../config.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { log } from "../logger.js";
@@ -223,6 +224,10 @@ export class ProactiveSendService {
       }
     }
 
+    // The text goes first, so a Shelf link to a file this send also attaches
+    // names it and leaves the sending to the attachment (channels/shelf-links.ts).
+    const sentFiles = new ReplyFiles();
+    sentFiles.plan(mediaPaths.flatMap((p) => realPathOf(p) ?? []));
     if (mediaPaths.length > 0 || stickerIds.length > 0) {
       // Send text first (matches assistant response ordering). The effect
       // rides the text send: it modifies delivery of text, not attachments.
@@ -239,7 +244,7 @@ export class ProactiveSendService {
       const groupedFiles = new Set<number>();
       if (group) {
         try {
-          await channel.sendGroup!({ chatId: replyTarget.chatId, parts: group.parts });
+          await channel.sendGroup!(inReply({ chatId: replyTarget.chatId, parts: group.parts }, sentFiles));
           log.info({ sessionKey, parts: group.parts.length }, "Sent a grouped message (direct)");
           textDelivered = true;
           for (const i of group.files) groupedFiles.add(i);
@@ -256,7 +261,7 @@ export class ProactiveSendService {
       if (textDelivered) {
         // The grouped send carried the text.
       } else if (cleanText) {
-        await channel.send({ chatId: replyTarget.chatId, text: guard(cleanText), ...(replyToId ? { replyTo: replyToId } : {}), ...(effect ? { effect } : {}) })
+        await channel.send(inReply({ chatId: replyTarget.chatId, text: guard(cleanText), ...(replyToId ? { replyTo: replyToId } : {}), ...(effect ? { effect } : {}) }, sentFiles))
           .catch(logDirectSendFailure);
         textDelivered = true;
       } else if (effect) {
@@ -279,7 +284,7 @@ export class ProactiveSendService {
         }
         if (missing.has(path)) continue;
         try {
-          await channel.send({ chatId: replyTarget.chatId, photo: path, text: "" });
+          await channel.send(inReply({ chatId: replyTarget.chatId, photo: path, text: "" }, sentFiles));
           segment.delivered = true;
           mirror(path);
         } catch (err) {

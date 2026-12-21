@@ -309,6 +309,8 @@ export interface ShelfFile {
   fd: number;
   size: number;
   name: string;
+  /** Where it is: the real path, no link on the way. */
+  path: string;
 }
 
 /** Undefined for every refusal, so the route answers all with the same 404. */
@@ -328,7 +330,7 @@ export function openShelfFile(workspaceDir: string, path: string): ShelfFile | u
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SHELF_FILE_BYTES) { closeSync(fd); return undefined; }
-    return { fd, size: stat.size, name: parsed.name };
+    return { fd, size: stat.size, name: parsed.name, path: target };
   } catch { closeSync(fd); return undefined; }
 }
 

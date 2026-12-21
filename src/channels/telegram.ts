@@ -26,6 +26,7 @@ import { looksLikeTaskAddress } from "../agent/subsessions/address.js";
 import { CHAT_COMMANDS, CHAT_COMMAND_NAMES, LOCALIZED_CHAT_COMMAND_MENUS, parseTasksCommand, TASKS_COMMAND } from "./chat-commands.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { errorMessage } from "../error-text.js";
+import { realPathOf, replyFiles, shelfLinksFor, type ShelfLinkOptions } from "./shelf-links.js";
 
 /** The one error proving a message was refused for its Markdown, so a plain resend cannot duplicate it. */
 export function isMarkdownParseError(err: unknown): boolean {
@@ -100,6 +101,8 @@ export interface TelegramChannelOptions {
   storagePolicy?: InboundStoragePolicy;
   /** Transcribes a voice message on this Mac (src/voice/inbound.ts). Unset: no transcripts. */
   transcribeVoice?: VoiceTranscriber;
+  /** Shelf links in what is sent become words, and the owner's private chat gets the files (shelf-links.ts). Unset: sent as written. */
+  shelfLinks?: ShelfLinkOptions;
 }
 
 /**
@@ -154,6 +157,7 @@ export class TelegramChannel implements Channel {
   private imageStoreBaseDir: string | undefined;
   private readonly fileStoreBaseDir: string | undefined;
   private readonly transcribeVoice: VoiceTranscriber | undefined;
+  private readonly shelfLinks: ShelfLinkOptions | undefined;
   private readonly storagePolicy: InboundStoragePolicy | undefined;
   /** Closing: stops transcriptions, and downloads into the file store. */
   private readonly voiceAbort = new AbortController();
@@ -181,7 +185,7 @@ export class TelegramChannel implements Channel {
     this.imageStoreBaseDir = options.imageStoreBaseDir;
     this.fileStoreBaseDir = options.fileStoreBaseDir;
     this.storagePolicy = options.storagePolicy;
-    this.transcribeVoice = options.transcribeVoice;
+    ({ transcribeVoice: this.transcribeVoice, shelfLinks: this.shelfLinks } = options);
 
     this.bot.catch((err) => {
       // grammY echoes the failing request URL, which carries the bot token.
@@ -783,6 +787,36 @@ export class TelegramChannel implements Channel {
   }
 
   async send(message: OutgoingMessage): Promise<SendResult | void> {
+    const files = replyFiles(message);
+    const own = message.photo ? realPathOf(message.photo) : undefined;
+    const carried = own ? [own] : [];
+    const shelf = shelfLinksFor(this.shelfLinks, message, (path) => path === own || files.has(path));
+    if (!shelf) return await files.sending(carried, () => this.sendNow(message));
+    try {
+      const result = await files.sending(carried, () => this.sendNow({ ...message, text: shelf.text }));
+      for (const file of shelf.files) {
+        // After the words, each on its own: the message is out, so a file that
+        // fails is only logged (the words name it).
+        try {
+          const { InputFile } = await import("grammy");
+          await files.sending([file.realPath], async () => {
+            try {
+              await this.bot.api.sendDocument(message.chatId, new InputFile(file.path, file.name));
+            } catch (err) {
+              throw err instanceof GrammyError ? markDefiniteFailure(err) : err;
+            }
+          }, true);
+        } catch (err) {
+          log.warn({ err: this.redactToken(err), chatId: message.chatId }, "Could not send a Shelf file after its message");
+        }
+      }
+      return result;
+    } finally {
+      shelf.cleanup();
+    }
+  }
+
+  private async sendNow(message: OutgoingMessage): Promise<SendResult | void> {
     // How many provider calls of this send landed, so a failure can say
     // whether anything is already on the phone (see markNothingSent).
     const progress = { sent: 0, total: 1, ids: [] as string[] };

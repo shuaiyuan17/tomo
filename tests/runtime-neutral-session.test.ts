@@ -54,11 +54,12 @@ describe("buildSessionPrompt", () => {
   it.each(contexts)("returns the blocks sdkOptions hands the SDK (%s)", (_name, context) => {
     resetConfig();
     const given = sdkOptions(internalServer, undefined, "sonnet", context).systemPrompt;
-    const viaOptions = Array.isArray(given) ? { blocks: given, shared: false } : { blocks: given.prompt, shared: given.snapshot === false };
+    const viaOptions = Array.isArray(given) ? { blocks: given, fresh: false } : { blocks: given.prompt, fresh: given.snapshot === false };
     const prompt = buildSessionPrompt(context);
     const blocks = prompt.blocksFor(sdkOptions(internalServer, undefined, "sonnet", context).model);
     expect(blocks).toEqual(viaOptions.blocks);
-    expect(prompt.sharedVariant).toBe(viaOptions.shared);
+    // A task's prompt is sent fresh on every resume, shared variant or not.
+    expect(viaOptions.fresh).toBe(context?.subsession !== undefined || prompt.sharedVariant);
     expect(blocks).toContain(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
   });
 

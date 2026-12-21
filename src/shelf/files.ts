@@ -80,7 +80,7 @@ export class ShelfUnreadableError extends Error {
   constructor() { super("shelf unreadable"); }
 }
 
-function isShelfName(name: string): boolean {
+export function isShelfName(name: string): boolean {
   return SHELF_NAME.test(name) && Buffer.byteLength(name) <= 255;
 }
 
@@ -103,7 +103,7 @@ export function shelfKind(name: string): ShelfKind {
 }
 
 /** Null when absent; throws ShelfUnreadableError when not a real directory exactly there. */
-function shelfDirectory(workspaceDir: string): string | null {
+export function shelfDirectory(workspaceDir: string): string | null {
   let workspace: string;
   try { workspace = realpathSync.native(workspaceDir); } catch { throw new ShelfUnreadableError(); }
   const want = join(workspace, SHELF_DIR);
@@ -208,7 +208,7 @@ async function scan(path: string, budget: { scan: number; truncated: boolean }):
 }
 
 /** Only a real directory exactly there, inside the shelf. */
-function folderPath(dir: string, name: string): string | undefined {
+export function folderPath(dir: string, name: string): string | undefined {
   if (!isShelfName(name)) return undefined;
   const want = join(dir, name);
   try {
@@ -252,6 +252,15 @@ async function toItems(dir: string, found: Found[], folder?: string): Promise<Sh
     items.push({ name, ...(folder ? { folder } : {}), kind, title: title || name, size, updatedAt: Math.round(mtimeMs) });
   }
   return items;
+}
+
+/** One file as a listing shows it (title read), or undefined when it is not an ordinary single-link file there. */
+export async function shelfItemAt(dir: string, name: string, folder?: string): Promise<ShelfItem | undefined> {
+  try {
+    const stat = await lstat(join(dir, name));
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SHELF_FILE_BYTES) return undefined;
+    return (await toItems(dir, [{ name, size: stat.size, mtimeMs: stat.mtimeMs }], folder))[0];
+  } catch { return undefined; }
 }
 
 /** Opened as openNoFollow does, asynchronously. */

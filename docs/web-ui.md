@@ -338,7 +338,7 @@ An app with its own connection (the iOS app, over its built-in Tailscale) draws 
 What Tomo made for the owner to keep (a document, deck, report, small web app), one file each, directly in `<workspace>/shelf/` (`src/shelf/files.ts`).
 
 - No manifest, tool or publish step: the owner's DM prompt (`SHELF_NOTE`, `src/workspace/index.ts`) and a sub-session's prompt tell the agent about the folder; it writes with its file tools. The name is the identity (writing it again updates in place); the extension the kind; the title an HTML `<title>` or Markdown's first `# ` heading, else the name.
-- One level of folders: a real directory directly in `shelf/` is a Shelf folder (sorted with `mkdir` / `mv`). Deeper levels, dot files and folders, a linked folder and an unreadable one are not shown. Read-only in the UI: removing or renaming is asked of Tomo.
+- One level of folders: a real directory directly in `shelf/` is a Shelf folder (sorted with `mkdir` / `mv`). Deeper levels, dot files and folders, a linked folder and an unreadable one are not shown. The UI can delete a file (into the trash, below); renaming and folders are asked of Tomo.
 - Groups: `shelf/` is a permanent deny of the shared group policy (`src/agent/group-fs-policy.ts`), reads and writes, file tools and shell; an `unsandboxed` group keeps full trust.
 
 ### Routes
@@ -363,6 +363,10 @@ What Tomo made for the owner to keep (a document, deck, report, small web app), 
   - To the page's `<video>` (`Sec-Fetch-Dest: video`, `Sec-Fetch-Site: same-origin`; exempt from `x-tomo-request`, which a media element cannot send) or an ordinary API read: the type its extension names (`video/mp4`, `video/quicktime`, `video/webm`), `nosniff`, `Content-Disposition: inline`, `sandbox` CSP, `no-store`, `Accept-Ranges: bytes`. A top-level visit, a frame or an image read is refused like any API read without the header.
   - One `Range: bytes=a-b`, `a-` or `-n`: `206` with `Content-Range` (an end past the file is cut to it); a start at or past the end: `416` with `Content-Range: bytes */<size>`; no header, or anything but one byte range: `200`, the whole file (`src/web/api/byte-range.ts`, shared with link-card sounds).
   - Streamed from the open file, never read whole; counted with the downloads, not the eight API requests. The app's CSP already has `media-src 'self'`.
+
+- `DELETE /api/v1/shelf/file` `{ name, updatedAt, confirm: true }` (gate `owner`) → `{ trashed: { id, name, folder?, expiresAt } }`. Moves the file into `shelf/.trash/<id>/` (`src/shelf/trash.ts`): a rename on the same disk, never an unlink; the dot folder is never listed and no shelf path can name it. The path is checked as the read routes check theirs (shelf, folder and file real and exactly there, an ordinary single-link file opened with `O_NOFOLLOW`, checked again just before the move); a folder is never deleted. Every refusal is 404 `shelf_file_not_found`; `updatedAt` other than the file's own (Tomo wrote it since) is 409 `shelf_file_changed`.
+- `POST /api/v1/shelf/restore` `{ id }` (gate `owner`) → `{ item }`, the file back where it was with its time (its folder made again if it went). Never over a file written there since (a link, then the trashed name unlinked): 409 `shelf_name_taken`; unknown or expired: 404 `shelf_trash_not_found`.
+- The trash keeps a file 30 days (the time is in its `id`); the web process removes older entries at most once an hour as the shelf is read or a file deleted. Bootstrap `capabilities.shelfDelete` says the routes are there.
 
 ### The page
 

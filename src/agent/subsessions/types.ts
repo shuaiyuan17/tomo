@@ -181,13 +181,6 @@ export interface SubsessionRecord {
   /** Model alias or id; unset follows `subsessions.defaultModel`, then `model`. */
   model?: string;
   effort?: string;
-  /**
-   * Secret to this task's system prompt and the envelopes its PostToolBatch
-   * hook hands it: what tells a message sent mid-turn from text a tool
-   * returned (the hook's text lands inside a tool result). Never shown in
-   * task_status, a note, the web view or the workspace.
-   */
-  envelopeNonce?: string;
   createdAt: number;
   lastActivityAt: number;
   /** When it entered finished / cancelled / failed / archived. */

@@ -26,6 +26,8 @@ export interface TurnInFlight {
   /** Input that joined mid-turn carries the owner's own words / a message they wrote to the task (PlannedTurn.fromOwner, .ownerMessage). */
   joinedFromOwner?: boolean;
   joinedOwnerMessage?: boolean;
+  /** The first seq that must not join (an answer to the task's question: it is an approval, which only a turn's own prompt carries). */
+  joinsBefore?: number;
   /** Its backend turn returned and what it carries is settled: nothing joins it any more, though it stays in flight until settled. */
   closed?: boolean;
   /** The task was finished when the turn began (answering a message sent after its report). */
@@ -180,7 +182,7 @@ export function joinsMidTurn(record: Readonly<SubsessionRecord>, turn: Readonly<
 /** Input sent to a task while its own turn runs, handed to that turn at a tool boundary (see joinsMidTurn). */
 export function takeMidTurnInput(record: Readonly<SubsessionRecord>, turn: Readonly<TurnInFlight> | undefined, now: Date, nonce: string): MidTurnInput | undefined {
   if (!joinsMidTurn(record, turn)) return undefined;
-  const fresh = record.pendingInput.filter((i) => i.seq > turn.through);
+  const fresh = record.pendingInput.filter((i) => i.seq > turn.through && i.seq < (turn.joinsBefore ?? Infinity));
   if (fresh.length === 0) return undefined;
   return {
     text: [formatMidTurnInputNote(fresh.length, now), ...fresh.map((i) => i.text)].map((t) => markNonce(t, nonce)).join("\n\n"),

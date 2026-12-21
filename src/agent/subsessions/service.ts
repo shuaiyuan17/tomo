@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
 import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
@@ -74,6 +73,8 @@ export class SubsessionService {
   private turnSerial = 0;
   private externalWaitTimer?: NodeJS.Timeout;
   /** Finished tasks whose messages wait for a slot, for the log only. */
+  /** The nonce of each task session whose mid-turn hook is installed (armMidTurnInput); never persisted. */
+  private readonly midTurnNonces = new Map<string, string>();
   private readonly slotWaits = new SlotWaitLog(() => this.now());
   /** Inputs of a completed turn whose result could not be written: the next turn here says they may have been acted on. */
   private readonly unsavedSeen = new Map<string, number>();
@@ -400,6 +401,7 @@ export class SubsessionService {
    */
   takeMidTurnInput(key: string, nonce: string): string | undefined {
     try {
+      if (this.midTurnNonces.get(key) !== nonce) return undefined;
       const record = this.store.byKey(key);
       if (!record || !this.traitsOf(record).midTurnInput) return undefined;
       const turn = this.inflight.get(record.id);
@@ -417,28 +419,20 @@ export class SubsessionService {
   }
 
   /**
-   * The task's envelope nonce (SubsessionRecord.envelopeNonce), made on first
-   * ask. Undefined when it cannot be read or written: its session then takes
-   * no input mid-turn.
+   * A Claude session for the task was built with the PostToolBatch hook and
+   * this nonce in its prompt. In memory only, one per key: the newest
+   * session's. A session built since (or none, after a restart) means no
+   * input joins until its own hook is installed.
    */
-  envelopeNonce(key: string): string | undefined {
-    try {
-      const record = this.store.byKey(key);
-      if (!record) return undefined;
-      if (record.envelopeNonce) return record.envelopeNonce;
-      const updated = this.store.update(record.id, (r) => { r.envelopeNonce ??= randomBytes(12).toString("hex"); });
-      return updated?.envelopeNonce;
-    } catch (err) {
-      log.warn({ err, key }, "Could not make a sub-session's envelope nonce; it takes no input mid-turn");
-      return undefined;
-    }
+  armMidTurnInput(key: string, nonce: string): void {
+    this.midTurnNonces.set(key, nonce);
   }
 
   /** The task's turn in flight takes new input at its next tool call (see takeMidTurnInput). */
   takesMidTurnInput(id: string): boolean {
     const record = this.safeGet(id);
     const turn = this.inflight.get(id);
-    return !!record && joinsMidTurn(record, turn) && this.traitsOf(record).midTurnInput;
+    return !!record && this.midTurnNonces.has(record.sessionKey) && joinsMidTurn(record, turn) && this.traitsOf(record).midTurnInput;
   }
 
   // ---------------------------------------------------------------------

@@ -184,6 +184,7 @@ describe("what else task_status says of unread messages", () => {
     const w = await world();
     let end: () => void = () => {};
     w.h.onTurn = () => new Promise((r) => { end = () => r({ ok: true }); });
+    w.h.service.armMidTurnInput("task:s1", "nonce"); // its session has the mid-turn hook
     await w.send("first");
     await flush();
     expect(await w.detail()).not.toContain("Messages it has not read");
@@ -201,6 +202,7 @@ describe("what else task_status says of unread messages", () => {
     const busyTurn = w.h.onTurn;
     let end: () => void = () => {};
     w.h.onTurn = (turn, hh) => (turn.key === "task:s1" && turn.prompt.includes("go ahead") ? new Promise((r) => { end = () => r({ ok: true, response: "ok" }); }) : busyTurn(turn, hh));
+    w.h.service.armMidTurnInput("task:s1", "nonce"); // its session has the mid-turn hook
     w.ownerSays("go ahead");
     await w.send("he said yes", { attach_owner_message: true });
     await flush();

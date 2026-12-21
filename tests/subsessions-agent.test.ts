@@ -137,6 +137,9 @@ describe("sub-sessions through the Agent", () => {
     const nonce = /nonce="([0-9a-f]+)"/.exec(joined!)![1];
     expect([...joined!.matchAll(/<tomo-event\b[^>]*>/g)].every((m) => m[0].includes(`nonce="${nonce}"`))).toBe(true);
     expect(JSON.stringify(options)).toContain(`carries nonce=\\"${nonce}\\"`);
+    // Kept in memory only: nothing under the data folder holds it.
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
+    for (const file of files(join(mockConfig.tomoHome, "data"))) expect(readFileSync(file).includes(nonce), file).toBe(false);
     expect(agent.subsessions!.unread("s1")).toBeUndefined();
     expect(await afterBatch()).toEqual([]);
     // Not sent as a turn of its own: the session still has only the first prompt.

@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 const browserSessionId = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-/** `POST /stop`: the owner's turn, or the space's this names. */
-export const stopSchema = z.object({ sessionId: browserSessionId.optional() }).strict();
+/** `POST /stop`: the owner's turn, or the space's this names. Not strict: older clients may send other fields. */
+export const stopSchema = z.object({ sessionId: browserSessionId.optional() });
 /** A space's title as the page sends it; the store trims and checks it again. */
 const spaceTitleSchema = z.string().min(1).max(200);
 /** The store's own byte limit is checked by the daemon; this only bounds the request. */

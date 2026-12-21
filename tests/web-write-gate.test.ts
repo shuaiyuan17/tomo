@@ -196,6 +196,10 @@ it("only the owner's own conversation can be aimed at", async () => {
   expect(reached).toEqual([]);
 });
 
+it("Stop still takes a body with fields it does not know, as it did before spaces", async () => {
+  expect(await send({ ...ROUTES["stop the turn"]!, body: { reason: "user" } })).toBe("ok");
+});
+
 describe("the route table (src/web/api/routes.ts)", () => {
   const pathOf = (row: Route) => `/api/v1${row.path.split("?")[0]}`;
   const methods = (route: TableRoute) => route.method === "*" ? ["*"] : typeof route.method === "string" ? [route.method] : [...route.method];

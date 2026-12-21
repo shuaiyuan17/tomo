@@ -36,12 +36,40 @@ export function taskIdFromSessionKey(key: string): string | undefined {
   return isWellFormedTaskId(id) ? id : undefined;
 }
 
-export type SessionKind = "owner-dm" | "group" | "task" | "raw";
+/**
+ * `space:<id>`: a conversation the owner made, written only by the owner
+ * from the web. Like a task key it has no chat, so it is never a raw key.
+ */
+const SPACE_SESSION_KEY_PREFIX = "space:";
+
+export function isSpaceSessionKey(key: string): boolean {
+  return key.startsWith(SPACE_SESSION_KEY_PREFIX);
+}
+
+export function spaceSessionKey(id: string): string {
+  return `${SPACE_SESSION_KEY_PREFIX}${id}`;
+}
+
+const SPACE_ID_RE = /^c[1-9][0-9]*$/;
+
+/** The short ids the space store hands out: `c1`, `c2`, … */
+export function isWellFormedSpaceId(id: string): boolean {
+  return SPACE_ID_RE.test(id);
+}
+
+export function spaceIdFromSessionKey(key: string): string | undefined {
+  if (!isSpaceSessionKey(key)) return undefined;
+  const id = key.slice(SPACE_SESSION_KEY_PREFIX.length);
+  return isWellFormedSpaceId(id) ? id : undefined;
+}
+
+export type SessionKind = "owner-dm" | "group" | "task" | "space" | "raw";
 
 /** Switch on this rather than chain predicates, so a new kind cannot fall through to "raw DM". */
 export function sessionKind(key: string): SessionKind {
   if (isDmSessionKey(key)) return "owner-dm";
   if (isTaskSessionKey(key)) return "task";
+  if (isSpaceSessionKey(key)) return "space";
   if (isGroupSessionKey(key)) return "group";
   return "raw";
 }
@@ -66,9 +94,9 @@ export function dmSessionKeyForIdentity(identityName: string): string {
   return `dm:${identityName.toLowerCase()}`;
 }
 
-/** Parse a raw "<channel>:<chatId>" session key. Returns undefined for dm: and task: keys. */
+/** Parse a raw "<channel>:<chatId>" session key. Returns undefined for dm:, task: and space: keys. */
 export function parseRawSessionKey(key: string): ParsedSessionKey | undefined {
-  if (isDmSessionKey(key) || isTaskSessionKey(key)) return undefined;
+  if (isDmSessionKey(key) || isTaskSessionKey(key) || isSpaceSessionKey(key)) return undefined;
   const colonIdx = key.indexOf(":");
   if (colonIdx < 0) return undefined;
   const channelName = key.slice(0, colonIdx);

@@ -38,14 +38,15 @@ const TERMINAL: ReadonlySet<RequestState> = new Set(["completed", "failed", "ref
 export type Resolution = "recorded" | "dismissed";
 type JournalRecord =
   /** `images`: where the message's attached images were filed (memory/incoming-images), kept with the text. */
-  | { op: "recv"; id: string; digest: string; ts: number; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply; shelf?: ShelfRef }
+  | { op: "recv"; id: string; digest: string; ts: number; chat?: string; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply; shelf?: ShelfRef }
   | { op: "state"; id: string; state: RequestState }
   | { op: "resolve"; id: string; how: Resolution }
   /** The owner's session has been told about this interrupted request. */
   | { op: "notified"; id: string };
 
-/** `files`: where attached non-image files were filed. `reply`: what it replied or reacted to. */
-export interface JournalEntry { requestId: string; digest: string; timestamp: number; state: RequestState; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply; shelf?: ShelfRef }
+/** `files`: where attached non-image files were filed. `reply`: what it replied or reacted to.
+ *  `chat`: the space it was written in (its `space:` key); absent: the owner's DM. Kept after the payload goes. */
+export interface JournalEntry { requestId: string; digest: string; timestamp: number; state: RequestState; chat?: string; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply; shelf?: ShelfRef }
 export interface JournalLoad {
   /** Every retained request, oldest first. Unresolved interrupted ones carry their full text. */
   entries: JournalEntry[];
@@ -119,7 +120,9 @@ export class WebRequestJournal {
       if (record?.op === "recv" && typeof record.id === "string" && typeof record.digest === "string") {
         entries.delete(record.id);
         entries.set(record.id, { requestId: record.id, digest: record.digest, timestamp: Number(record.ts) || 0,
-          state: "queued", ...(typeof record.text === "string" ? { text: record.text } : {}),
+          // Kept as written even when it names no space now: only a record without one is the owner's DM.
+          state: "queued", ...(record.chat !== undefined ? { chat: typeof record.chat === "string" ? record.chat.slice(0, 128) : "invalid" } : {}),
+          ...(typeof record.text === "string" ? { text: record.text } : {}),
           ...(Array.isArray(record.images) && record.images.every((p: unknown) => typeof p === "string") ? { images: record.images.slice(0, 6) } : {}),
           ...(Array.isArray(record.files) && record.files.every(isFiledFile) ? { files: record.files.slice(0, 6) } : {}),
           ...(record.reply !== undefined && webReplySchema.safeParse(record.reply).success ? { reply: record.reply } : {}),
@@ -156,14 +159,14 @@ export class WebRequestJournal {
   }
 
   /** Durable before custody: throws when the record could not be fsynced. */
-  recordReceived(requestId: string, digest: string, text: string, timestamp: number, images?: string[], files?: WebFiledFile[], reply?: WebReply, shelf?: ShelfRef): void {
+  recordReceived(requestId: string, digest: string, text: string, timestamp: number, images?: string[], files?: WebFiledFile[], reply?: WebReply, shelf?: ShelfRef, chat?: string): void {
     // In the map before the append: an append can trigger compaction, which
     // rewrites the file from the map and would otherwise drop this record.
     const previous = this.entries.get(requestId);
     this.entries.delete(requestId);
     const attached = { ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(reply ? { reply } : {}), ...(shelf ? { shelf } : {}) };
-    this.entries.set(requestId, { requestId, digest, timestamp, state: "queued", text, ...attached });
-    try { this.append({ op: "recv", id: requestId, digest, ts: timestamp, text, ...attached }); } catch (err) {
+    this.entries.set(requestId, { requestId, digest, timestamp, state: "queued", ...(chat ? { chat } : {}), text, ...attached });
+    try { this.append({ op: "recv", id: requestId, digest, ts: timestamp, ...(chat ? { chat } : {}), text, ...attached }); } catch (err) {
       this.entries.delete(requestId);
       if (previous) this.entries.set(requestId, previous);
       throw err;
@@ -207,7 +210,7 @@ export class WebRequestJournal {
   }
 
   private view(entry: Entry): JournalEntry {
-    return { requestId: entry.requestId, digest: entry.digest, timestamp: entry.timestamp, state: entry.state, ...copyPayload(entry) };
+    return { requestId: entry.requestId, digest: entry.digest, timestamp: entry.timestamp, state: entry.state, ...(entry.chat !== undefined ? { chat: entry.chat } : {}), ...copyPayload(entry) };
   }
 
   /** Holds text the owner has not dealt with yet: never evicted. */
@@ -253,7 +256,7 @@ export class WebRequestJournal {
     const lines: string[] = [];
     for (const entry of this.entries.values()) {
       const payload = this.pinned(entry) ? copyPayload(entry) : {};
-      lines.push(JSON.stringify({ op: "recv", id: entry.requestId, digest: entry.digest, ts: entry.timestamp, ...payload }));
+      lines.push(JSON.stringify({ op: "recv", id: entry.requestId, digest: entry.digest, ts: entry.timestamp, ...(entry.chat !== undefined ? { chat: entry.chat } : {}), ...payload }));
       if (TERMINAL.has(entry.state)) lines.push(JSON.stringify({ op: "state", id: entry.requestId, state: entry.state }));
       if (entry.resolved) lines.push(JSON.stringify({ op: "resolve", id: entry.requestId, how: entry.resolved }));
       if (entry.notified) lines.push(JSON.stringify({ op: "notified", id: entry.requestId }));

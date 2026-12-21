@@ -768,14 +768,14 @@ describe("LiveSessionManager session lifecycle", () => {
     expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["existing", "docs"]));
   });
 
-  it("leaves sub-sessions out of a hot-mount, on login and on token refresh", async () => {
+  it("leaves sub-sessions and spaces out of a hot-mount, on login and on token refresh", async () => {
     const docs = (token: string) => ({
       type: "http" as const,
       url: "https://docs.example/mcp",
       headers: { Authorization: `Bearer ${token}` },
     });
     const manager = new LiveSessionManager(makeDeps({ buildExternalMcpServers: async () => ({}) }));
-    for (const key of ["task:s1", "dm:owner", "telegram:-1"]) await manager.getOrCreateLiveSession(key);
+    for (const key of ["task:s1", "space:c1", "dm:owner", "telegram:-1"]) await manager.getOrCreateLiveSession(key);
 
     for (const token of ["login", "refreshed"]) {
       mockState.mcpSetCalls.length = 0;
@@ -783,6 +783,7 @@ describe("LiveSessionManager session lifecycle", () => {
       // The owner's and the group's session, each with the new token.
       expect(mockState.mcpSetCalls.map((call) => call.servers.docs)).toEqual([docs(token), docs(token)]);
       expect(manager.mcp.mountedExternalMcpServers("task:s1")).toEqual(new Set());
+      expect(manager.mcp.mountedExternalMcpServers("space:c1")).toEqual(new Set());
     }
     expect(manager.mcp.mountedExternalMcpServers("dm:owner")).toEqual(new Set(["docs"]));
     expect(manager.mcp.mountedExternalMcpServers("telegram:-1")).toEqual(new Set(["docs"]));

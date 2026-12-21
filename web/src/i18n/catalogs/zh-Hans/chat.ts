@@ -94,7 +94,7 @@ export const chat = {
     askingAbout: "问书架上的文件", cancelAsk: "不问这个文件了",
     attachFiles: "添加文件", attachImages: "添加图片", attachFilesTitle: "添加照片或文件（也可以拖入或粘贴）",
     attachImagesTitle: "添加图片（也可以拖入或粘贴）", uploadsOff: "上传已关闭（配置里 saveInboundImages 和 saveInboundFiles 都是 false）",
-    label: "给 {{agent}} 发消息", groupPlaceholder: "这个群是只读的", placeholder: "在想什么？",
+    label: "给 {{agent}} 发消息", groupPlaceholder: "这个群是只读的", spacePlaceholder: "在 {{title}} 里写", placeholder: "在想什么？",
     stopLabel: "让 {{agent}} 停下", stop: "停止", send: "发送", check: "查看消息状态",
     keptNote: "草稿已保留。再发之前先看一下对话。", keep: "保留草稿稍后看", drop: "松开即可添加",
   },

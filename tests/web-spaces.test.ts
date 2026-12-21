@@ -1,0 +1,258 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+
+import { Agent, MockChannel, SessionStore, drainQueue, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace, useRealAdmission, waitFor } from "./helpers/agent-harness.js";
+import { ContinuityRunner } from "../src/continuity.js";
+import { formatTomoEvent } from "../src/tomo-event.js";
+import { isStorableSessionKey } from "../src/cron/scope.js";
+import { storeRecallSource } from "../src/mcp/recall-tools.js";
+import { WebChannel } from "../src/channels/web.js";
+import { watchBus } from "../src/watch/bus.js";
+import { WebData } from "../src/web/data.js";
+import { webSessionId } from "../src/web/owner.js";
+import { WebError, type WebEvent } from "../src/web/protocol.js";
+import { instructionsRevision, SpaceStore, spacesDir } from "../src/spaces/store.js";
+import { buildOpencodeRequest } from "../src/agent/opencode-wiring.js";
+import { rmSync } from "node:fs";
+
+// A space end to end: made from the web, written to as the owner, run on the
+// normal session path with only its instructions, answered in its own browser session.
+
+installAgentTestHooks();
+let agent: Agent;
+let web: WebChannel;
+let events: WebEvent[];
+const SPACE = "space:c1";
+const spaceId = webSessionId(SPACE);
+beforeEach(() => {
+  watchBus.reset();
+  rmSync(spacesDir(mockConfig.tomoHome), { recursive: true, force: true });
+  mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
+  agent = new Agent();
+  web = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces() });
+  agent.addChannel(new MockChannel("telegram")); agent.addChannel(web);
+  events = []; web.events.subscribe(({ event }) => events.push(event));
+});
+afterEach(async () => { await agent.stop(); });
+const store = () => new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+const refusal = async (work: Promise<unknown>) => work.then(() => "ok", (err: unknown) => err instanceof WebError ? `${err.status} ${err.code}` : String(err));
+
+describe("a space", () => {
+  it("is made from the web, listed as a writable space, and answers in its own session with only its instructions and no tools", async () => {
+    expect(web.createSpace("Rewrite")).toEqual({ id: spaceId });
+    web.saveSpaceInstructions(spaceId, "Rewrite drafts in my voice.", instructionsRevision(""));
+    mockSdk.responseFn = () => ["Rewritten."];
+    const requestId = randomUUID();
+    await web.receive({ requestId, text: "make this nicer", targetId: spaceId }); await drainQueue(agent);
+
+    expect(mockSdk.promptsBySession.map((p) => p.sessionKey)).toEqual([SPACE]);
+    const prompt = mockSdk.promptsBySession[0]!.systemPrompt;
+    expect(prompt).toContain("Rewrite drafts in my voice.");
+    expect(prompt).not.toContain(mockWorkspace.systemPrompt);
+    const options = mockSdk.optionsBySession.find((o) => o.sessionKey === SPACE)!.options;
+    expect(options).toMatchObject({ tools: [], allowedTools: [], mcpServers: {}, strictMcpConfig: true, settingSources: [], skills: [], plugins: [], permissionMode: "dontAsk" });
+    // A tool that arrived anyway (a server mounted later) is refused, not run.
+    expect(options.allowDangerouslySkipPermissions).toBeUndefined();
+    expect(options.canUseTool).toBeUndefined();
+    expect((options.settings as Record<string, unknown>).disableClaudeAiConnectors).toBe(true);
+
+    const blocks = events.flatMap((e) => e.type === "block" ? [e] : []);
+    expect(blocks.map((b) => [b.sessionId, b.text])).toEqual([[spaceId, "Rewritten."]]);
+    expect(web.request(requestId)).toMatchObject({ state: "completed", sessionId: spaceId });
+    expect(store().get(SPACE).messages.map((m) => m.content)).toEqual(["make this nicer", "Rewritten."]);
+    expect(store().get("dm:owner").messages).toEqual([]);
+
+    const catalog = new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog();
+    expect(catalog.sessions.find((s) => s.id === spaceId)).toMatchObject({ title: "Rewrite", kind: "space", writable: true, pinned: false });
+    expect(catalog.keys.get(spaceId)).toBe(SPACE);
+  });
+
+  it("starts a new conversation on its new instructions once they are saved", async () => {
+    web.createSpace("Rewrite");
+    const first = web.saveSpaceInstructions(spaceId, "Version one.", instructionsRevision(""));
+    mockSdk.responseFn = () => ["ok"];
+    await web.receive({ requestId: randomUUID(), text: "one", targetId: spaceId }); await drainQueue(agent);
+    expect(store().getSdkSessionId(SPACE)).toBeDefined();
+    expect(web.spaceInstructions(spaceId)).toEqual(first);
+    web.saveSpaceInstructions(spaceId, "Version two.", first.rev);
+    expect(store().getSdkSessionId(SPACE)).toBeUndefined();
+    await web.receive({ requestId: randomUUID(), text: "two", targetId: spaceId }); await drainQueue(agent);
+    const prompts = mockSdk.promptsBySession.filter((p) => p.sessionKey === SPACE).map((p) => p.systemPrompt);
+    expect(prompts.at(-1)).toContain("Version two.");
+    expect(prompts.at(-1)).not.toContain("Version one.");
+    expect(await refusal(Promise.resolve().then(() => web.saveSpaceInstructions(spaceId, "Stale.", first.rev)))).toBe("409 space_changed");
+  });
+
+  it("can be pinned and renamed; a conversation that is not one of the owner's spaces cannot be written to", async () => {
+    web.createSpace("Rewrite");
+    web.updateSpace(spaceId, { pinned: true, title: "Drafts" });
+    expect(new SpaceStore(mockConfig.tomoHome).get("c1")).toMatchObject({ title: "Drafts", pinned: true });
+    expect(events.some((e) => e.type === "invalidate")).toBe(true);
+    expect(await refusal(web.receive({ requestId: randomUUID(), text: "hi", targetId: webSessionId("space:c2") }))).toBe("403 owner_dm_only");
+    expect(await refusal(web.receive({ requestId: randomUUID(), text: "hi", targetId: webSessionId("telegram:-100") }))).toBe("403 owner_dm_only");
+    expect(await refusal(Promise.resolve().then(() => web.updateSpace(webSessionId("space:c2"), { pinned: true })))).toBe("404 session_not_found");
+    expect(mockSdk.promptsBySession).toEqual([]);
+  });
+
+  it("takes no attachment", async () => {
+    web.createSpace("Rewrite");
+    expect(await refusal(web.receive({ requestId: randomUUID(), text: "", targetId: spaceId, refiled: ["/tmp/x.pdf"] }))).toBe("400 space_attachments");
+    // Nor a Shelf file to ask about: it has no tool to open it with, and the path names the owner's files.
+    expect(await refusal(web.receive({ requestId: randomUUID(), text: "", targetId: spaceId, shelf: { path: "notes.md" } }))).toBe("400 space_attachments");
+  });
+
+  it("is not admitted by the router while the space does not exist", async () => {
+    useRealAdmission();
+    const router = (agent as unknown as { router: { isAllowed(c: string, id: string): boolean } }).router;
+    expect(router.isAllowed("web", SPACE)).toBe(false);
+    web.createSpace("Rewrite");
+    expect(router.isAllowed("web", SPACE)).toBe(true);
+    expect(router.isAllowed("web", "space:../c1")).toBe(false);
+    expect(router.isAllowed("telegram", SPACE)).toBe(false);
+  });
+
+  it("hears of its own interrupted messages; the owner's DM does not", async () => {
+    web.createSpace("Rewrite");
+    expect(agent.noteInterruptedWebRequests([{ timestamp: 1, text: "a private draft" }], SPACE)).toBe(true);
+    // A space that is not there is told nothing now, and the note is kept for the next start.
+    expect(agent.noteInterruptedWebRequests([{ timestamp: 1, text: "x" }], "space:c9")).toBe(false);
+    // Nor a chat a damaged journal line names: kept, never thrown at startup or sent to the DM.
+    expect(agent.noteInterruptedWebRequests([{ timestamp: 1, text: "x" }], "invalid")).toBe(false);
+    mockSdk.responseFn = () => ["ok"];
+    await web.receive({ requestId: randomUUID(), text: "in the DM" }); await drainQueue(agent);
+    await web.receive({ requestId: randomUUID(), text: "in the space", targetId: spaceId }); await drainQueue(agent);
+    const textOf = (key: string) => mockSdk.promptsBySession.filter((p) => p.sessionKey === key).map((p) => p.text).join("\n");
+    expect(textOf(SPACE)).toContain("a private draft");
+    expect(textOf("dm:owner")).not.toContain("a private draft");
+  });
+
+  it("stops its own turn from the web, not the owner's", async () => {
+    web.createSpace("Rewrite");
+    const stopped: string[] = [];
+    const withStop = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), stop: async (key) => { stopped.push(key); return true; } });
+    expect(await withStop.stopOwnerTurn(spaceId)).toEqual({ stopped: true });
+    expect(stopped).toEqual([SPACE]);
+    expect(await refusal(withStop.stopOwnerTurn(webSessionId("telegram:-100")))).toBe("404 session_not_found");
+  });
+
+  it("gets no tool and no instruction file on OpenCode either, whatever tools it is handed", () => {
+    const { prepare } = buildOpencodeRequest(SPACE, { providerID: "openai", modelID: "gpt-test" }, {
+      onPromptContext: () => {}, isOwnAudienceTurn: () => true, scopedCallerKey: () => SPACE, backgroundLaunchDenial: () => null, spawnDenial: () => null,
+    }, { tools: [{ name: "memory_read" } as never], barred: () => false, space: { staticPrompt: "SPACE PROMPT" } });
+    expect(prepare.builtinTools).toEqual([]);
+    expect(prepare.tools).toEqual([]);
+    expect(prepare.stripInstructions?.()).toBe(true);
+    expect(prepare.outsideWorkspace).toBe(false);
+    expect(prepare.systemPrompt().join("\n")).toContain("SPACE PROMPT");
+    expect(prepare.systemPrompt().join("\n")).not.toContain(mockWorkspace.systemPrompt);
+  });
+
+  it("conflicts when a request id is reused for another conversation, rather than answering for the first", async () => {
+    web.createSpace("Rewrite");
+    mockSdk.responseFn = () => ["ok"];
+    const requestId = randomUUID();
+    await web.receive({ requestId, text: "same text", targetId: spaceId }); await drainQueue(agent);
+    expect(await refusal(web.receive({ requestId, text: "same text" }))).toBe("409 request_id_conflict");
+    expect(await refusal(web.receive({ requestId, text: "same text", targetId: spaceId }))).toBe("ok");
+  });
+
+  it("shows its model on the Study's Model page, read-only", () => {
+    web.createSpace("Rewrite");
+    const withModels = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), models: { view: () => ({ current: "opus" }) as never, switch: () => ({ ok: true, changed: false }) as never } });
+    expect(withModels.model(spaceId)).toMatchObject({ sessionId: spaceId, writable: false });
+    expect(() => withModels.switchModel(spaceId, "sonnet", "opus")).toThrow("owner_dm_only");
+  });
+});
+
+// Once a space has a conversation, what the owner's DM is told or does afterwards stays the DM's.
+describe("a space that already has a conversation", () => {
+  const OWNER = "dm:owner";
+  const prompts = (key: string) => mockSdk.promptsBySession.filter((p) => p.sessionKey === key);
+  const seen = (key: string) => prompts(key).map((p) => `${p.systemPrompt}\n${p.text}`).join("\n");
+  async function inSpace(text: string): Promise<void> {
+    await web.receive({ requestId: randomUUID(), text, targetId: spaceId }); await drainQueue(agent);
+  }
+  async function inDm(text: string): Promise<void> {
+    await web.receive({ requestId: randomUUID(), text }); await drainQueue(agent);
+  }
+  beforeEach(async () => {
+    web.createSpace("Rewrite");
+    mockSdk.responseFn = () => ["ok"];
+    mockSdk.nextResult = { session_id: "sdk-dm" } as never;
+    await inDm("hello dm");
+    mockSdk.nextResult = { session_id: "sdk-space" } as never;
+    await inSpace("hello space");
+  });
+
+  it("is not told what is queued for the owner's DM: notes, a heartbeat, a housekeeping nudge, a sub-session's report", async () => {
+    mockSdk.responseFn = (text) => (text.includes('type="subsession-start"') ? "NO_REPLY" : ["ok"]);
+    await agent.start();
+    (agent as unknown as { pendingNotesQueue: { queueNote(k: string, n: string): boolean } }).pendingNotesQueue
+      .queueNote(OWNER, formatTomoEvent("errors", "DM-NOTE-MARK", { name: "delivery" }));
+    await (new ContinuityRunner(agent, null) as unknown as { fire(): Promise<void> }).fire();
+    await agent.handleCronMessage(formatTomoEvent("context-nudge", "NUDGE-MARK: run lcm_prune"), OWNER, { showTyping: false, suppressDelivery: true });
+    const spawned = agent.subsessions!.spawn(OWNER, { title: "Fix it", brief: "BRIEF-MARK" });
+    if (!spawned.ok) throw new Error(spawned.error);
+    const task = `task:${spawned.record.id}`;
+    await waitFor(() => expect(seen(task)).toContain("BRIEF-MARK"));
+    agent.subsessions!.finish(task, "REPORT-MARK");
+    await inSpace("after");
+    await inDm("after");
+    await waitFor(() => expect(seen(OWNER)).toContain("REPORT-MARK"));
+    // Each reached the DM, so their absence from the space is not for want of being sent.
+    for (const mark of ["DM-NOTE-MARK", 'type="heartbeat"', "NUDGE-MARK", "REPORT-MARK"]) {
+      expect(seen(OWNER), mark).toContain(mark);
+      expect(seen(SPACE), mark).not.toContain(mark);
+    }
+    expect(seen(SPACE)).not.toContain("BRIEF-MARK");
+  });
+
+  it("is not told the owner's memory or roster changed", async () => {
+    const before = mockWorkspace.promptContext;
+    mockWorkspace.promptContext = { memory: [...before.memory, "- MEMORY-CHANGE-MARK"], people: [...before.people, "- PEOPLE-CHANGE-MARK"] };
+    await inSpace("after");
+    await inDm("after");
+    expect(seen(OWNER)).toContain("MEMORY-CHANGE-MARK");
+    expect(seen(SPACE)).not.toContain("MEMORY-CHANGE-MARK");
+    expect(seen(SPACE)).not.toContain("PEOPLE-CHANGE-MARK");
+  });
+
+  it("is reached by no cron job, send_message or recall_conversation from another conversation", async () => {
+    expect(isStorableSessionKey(SPACE)).toBe(false);
+    for (const send of [
+      () => agent.toolPorts.send.sendToSession(SPACE, "SEND-MARK", OWNER),
+      () => agent.toolPorts.send.delegateToSession(SPACE, "DELEGATE-MARK", OWNER),
+      () => agent.toolPorts.send.sendToSession(SPACE, "SEND-MARK", "telegram:-100"),
+    ]) expect(await send()).toMatchObject({ ok: false });
+    await drainQueue(agent);
+    expect(seen(SPACE)).not.toContain("DELEGATE-MARK");
+    expect(store().get(SPACE).messages.map((m) => m.content)).toEqual(["hello space", "ok"]);
+    // A group's (or the owner's) scope "all" reads groups only: never the space, whose words it would find.
+    const recall = storeRecallSource(store(), "telegram:-100");
+    expect(recall.groups().map((g) => g.key)).not.toContain(SPACE);
+    expect(recall.recallGroup(SPACE, { query: "hello space" } as never).hits).toEqual([]);
+  });
+
+  it("never resumes the owner's conversation, before or after a restart", async () => {
+    const own = store().getSdkSessionId(SPACE);
+    const dm = store().getSdkSessionId(OWNER);
+    expect(own).toBeDefined();
+    expect(dm).toBeDefined();
+    expect(own).not.toBe(dm);
+    const resumed = () => mockSdk.optionsBySession.filter((o) => o.sessionKey === SPACE).map((o) => (o.options as { resume?: string }).resume);
+    expect(resumed()).not.toContain(dm);
+    await agent.stop();
+    agent = new Agent();
+    web = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces() });
+    agent.addChannel(new MockChannel("telegram")); agent.addChannel(web);
+    mockSdk.optionsBySession.length = 0;
+    await inSpace("after the restart");
+    expect(resumed()).toEqual([own]);
+    expect(store().getSdkSessionId(OWNER)).toBe(dm);
+  });
+});

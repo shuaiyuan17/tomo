@@ -208,6 +208,22 @@ describe("local HTTP boundary", () => {
     expect(result.status).toBe(401);
     expect(result.headers["set-cookie"]).toBeUndefined();
   });
+  it("sends a space's reply and typing to the signed-in owner's stream only; a second client without that login gets nothing", async () => {
+    const space = webSessionId("space:c1");
+    const owner = openStream("/api/v1/events");
+    try {
+      await owner.until((read) => read.includes("event: snapshot"));
+      for (const cookie of [undefined, "tomo_web_session=forged"]) {
+        const other = await call("/api/v1/events", { headers: { cookie } });
+        expect(other.status, String(cookie)).toBe(401);
+        expect(other.text, String(cookie)).not.toContain("SPACE-REPLY-MARK");
+      }
+      channel.events.publish({ type: "typing", sessionId: space, active: true });
+      channel.events.publish({ type: "block", sessionId: space, requestId: randomUUID(), id: "b1", text: "SPACE-REPLY-MARK" });
+      const read = await owner.until((text) => text.includes("SPACE-REPLY-MARK"));
+      expect(read).toContain(`"type":"typing","sessionId":"${space}"`);
+    } finally { owner.close(); }
+  });
   it("bootstraps a cookie session and replays transient events with one snapshot", async () => {
     expect(bootstrap.capabilities?.streamBootstrap).toBe(true);
     expect(bootstrap.externalOrigin).toBe(externalOrigin);

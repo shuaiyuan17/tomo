@@ -137,8 +137,9 @@ export class LiveSessionManager {
    */
   private dispatches = new Map<string, Set<{ interrupted: boolean }>>();
   /**
-   * Per-key generation, bumped by suspendForRewind. A build that sees it (or
-   * the SDK id it resumes) changed refuses to publish a pre-rewind session.
+   * Per-key generation, bumped by suspendForRewind, a forced compaction's
+   * hold and /new. A build that sees it (or the SDK id it resumes) changed
+   * refuses to publish a session from before.
    */
   private generations = new Map<string, number>();
   /** Release for each hold in `sessionHolds`; stop() releases them all. */
@@ -661,6 +662,7 @@ export class LiveSessionManager {
     // read could see other files than the prompt did.
     let promptContext: PromptContextLines | undefined;
     const subsession = this.deps.subsessionContext?.(key);
+    const space = this.deps.spaceContext?.(key);
     const group = this.deps.buildGroupContext(key);
     // The model the runtime's options name, for the log line below.
     let builtModel: string | undefined;
@@ -679,6 +681,7 @@ export class LiveSessionManager {
       internalMcpServer,
       resumeBaseline,
       subsession,
+      ...(space ? { space } : {}),
       sharedPrompt,
       group,
       onPromptContext: (context: PromptContextLines) => { promptContext = context; },
@@ -1005,6 +1008,8 @@ export class LiveSessionManager {
 
   /** /new: close the session and end every dispatched turn, none retried (it would run in the new conversation). */
   closeForNewSession(key: string): void {
+    // A build under way (its prompt already read) must not publish into the new conversation.
+    this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
     this.links.discardUnwrittenSwitch(key);
     for (const token of this.dispatches.get(key) ?? []) token.interrupted = true;
     if (!this.closingWait(key)) this.liveSessions.get(key)?.interrupt(new TurnInterruptedError("Turn stopped by /new."));

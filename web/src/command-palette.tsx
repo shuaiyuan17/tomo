@@ -141,10 +141,10 @@ function CommandPaletteDialog({
       id: `session-${s.id}`,
       group: "conversations",
       label: s.title,
-      keywords: s.kind === "group" ? t("sidebar.readOnlyTag") : t("sidebar.mainTag"),
+      keywords: s.kind === "group" ? t("sidebar.readOnlyTag") : s.kind === "space" ? t("sidebar.spaceTag") : t("sidebar.mainTag"),
       icon: s.id === ownerId ? <Pin className="size-4 text-primary" strokeWidth={1.75} /> : <MessageCircle className="size-4" strokeWidth={1.75} />,
       active: view === "conversation" && selectedSessionId === s.id,
-      badge: s.id === ownerId ? t("sidebar.mainTag") : s.kind === "group" ? t("sidebar.readOnlyTag") : undefined,
+      badge: s.id === ownerId ? t("sidebar.mainTag") : s.kind === "group" ? t("sidebar.readOnlyTag") : s.kind === "space" ? t("sidebar.spaceTag") : undefined,
       onSelect: run(() => { onSelectSession(s.id); onNavigate("conversation"); }),
     }));
     const actionItems: CommandItem[] = [

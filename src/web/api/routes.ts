@@ -8,6 +8,7 @@ import * as home from "./home.js";
 import * as login from "./login.js";
 import * as mcp from "./mcp.js";
 import * as shelf from "./shelf.js";
+import * as spaces from "./spaces.js";
 import * as streams from "./streams.js";
 import * as study from "./study.js";
 import * as tasks from "./tasks.js";
@@ -59,6 +60,12 @@ export const ROUTES: readonly Route[] = [
   { method: "POST", path: "/api/v1/permissions/revoke", gate: "owner", handle: chat.revokePermission },
   { method: "POST", path: /^\/api\/v1\/permissions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/, gate: "owner", handle: chat.answerPermission },
   { method: "GET", path: /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/link-preview$/, gate: "read", handle: chat.linkPreview },
+
+  // Spaces
+  { method: "POST", path: "/api/v1/spaces", gate: "owner", handle: spaces.createSpace },
+  { method: "PATCH", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})$/, gate: "owner", handle: spaces.updateSpace },
+  { method: "GET", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})\/instructions$/, gate: "owner-read", handle: spaces.spaceInstructions },
+  { method: "PUT", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})\/instructions$/, gate: "owner", handle: spaces.saveSpaceInstructions },
   { method: "GET", path: /^\/api\/v1\/link-assets\/([a-f0-9]{32})$/, gate: "read", handle: chat.linkAsset },
   { method: "GET", path: /^\/api\/v1\/link-tiles\/(\d{1,2})\/(\d{1,6})\/(\d{1,6})$/, gate: "read", handle: chat.linkTile },
 

@@ -22,7 +22,7 @@ export interface TaskRow { task: WebTask; depth: number; folded?: WebTask[];
   childrenRunning?: true;
   /** A task that ended before work it started: when the last of that ended (its row's time runs until then). */
   settledAt?: number }
-export interface TaskGroup { sessionId: string; title: string; kind: "dm" | "group"; rows: TaskRow[] }
+export interface TaskGroup { sessionId: string; title: string; kind: WebSession["kind"]; rows: TaskRow[] }
 export interface TaskView { groups: TaskGroup[]; running: number; hiddenAmbient: number }
 
 /** Nesting deeper than this is drawn at this depth (narrow screens). */

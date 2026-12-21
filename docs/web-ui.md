@@ -176,6 +176,16 @@ Scrolling never moves you against your intent.
   - 80% or more in warn. Failures are named (no login, expired login, network, timeout, endpoint error, unreadable); the last good numbers stay.
   - The SDK's live `rate_limit_event` shows at once ("5-hour limit almost reached · 91% · resets in 2h 00m" or "… reached") and re-reads the bars; nothing while usage is allowed.
 
+### Spaces
+
+A space is a conversation the owner makes and names, apart from the DM: its own session (`space:<id>`), whose prompt is only the instructions written for it. No persona files, memory or tools; nothing moves between it and the DM. Design: `docs/spaces-design.md`.
+
+- **Sidebar**: "Spaces" with **+** (New space: a name, 60 characters at most), the pinned ones as places to go, and for the space on screen **Instructions**, rename and pin. Every space is also in the conversation picker and the command palette, tagged "space".
+- **Instructions**: the whole of the space's prompt, edited in place (32 KiB). Saving starts the space's next conversation, as `/new` would (a running turn is stopped): the SDK resends a conversation's first prompt on every resume. A save over instructions changed elsewhere is refused (409 `space_changed`).
+- **Writing**: as in the DM (requests, replies block by block, typing, Stop), each in the space's own browser session. No attachments (400 `space_attachments`; the + is disabled), no link cards. A request a restart cut off is shown and told only in its own space.
+- **Routes** (owner gate): `POST /api/v1/spaces`, `PATCH /api/v1/spaces/:id` (title, pinned), `GET` (owner-read) and `PUT /api/v1/spaces/:id/instructions`; `POST /api/v1/messages` and `POST /api/v1/stop` take a space's id. The daemon writes `data/spaces/` (`src/spaces/store.ts`); the web process only reads it for the catalog.
+- 50 spaces at most; none can be deleted yet.
+
 ### Link cards
 
 `web/src/link-cards.tsx`; server `src/web/link-preview/`.

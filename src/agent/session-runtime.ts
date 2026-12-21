@@ -7,7 +7,7 @@ import { isListedProviderModel, isProviderModelId } from "../runtime/model-ref.j
 import { chooseRuntime } from "../runtime/select.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import type { SessionStore } from "../sessions/index.js";
-import { isGroupSessionKey, isTaskSessionKey, taskSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, taskSessionKey } from "../sessions/keys.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import type { LiveSessionManagerDeps, OpencodeSessionDeps } from "./live-session-manager-deps.js";
 import { policyModel, type ProviderModelRules } from "./model-switch.js";
@@ -25,6 +25,7 @@ export interface SessionRuntimeDeps {
   // The task service is constructed after the session manager.
   subsessions(): SubsessionService | undefined;
   subsessionContext(key: string): SessionContext["subsession"];
+  spaceContext(key: string): SessionContext["space"];
   tools(key: string): RuntimeTool[];
   barred(key: string): boolean;
   handleCronMessage(message: string, key: string, options: CronTurnOptions): Promise<boolean>;
@@ -62,7 +63,7 @@ export function createSessionRuntime(deps: SessionRuntimeDeps) {
     log.warn({ key, model, reason }, "Session model is a provider/model id that cannot be used; running on the default model");
   }
 
-  const eligible = (key: string) => key === router.ownerSessionKey() || (config.runtimes.opencode.groups === true && isGroupSessionKey(key));
+  const eligible = (key: string) => key === router.ownerSessionKey() || isSpaceSessionKey(key) || (config.runtimes.opencode.groups === true && isGroupSessionKey(key));
   const providerModels = {
     accept: (key, model) => eligible(key) && isListedProviderModel(model, config.runtimes.opencode),
     listed: (key) => config.runtimes.opencode.enabled && eligible(key) ? config.runtimes.opencode.models : [],
@@ -105,12 +106,14 @@ export function createSessionRuntime(deps: SessionRuntimeDeps) {
     runtime: (key) => host.runtime().catch((err: unknown) => { throw sessionError(key, err); }),
     buildRequest(key, model, hooks) {
       const subsession = deps.subsessionContext(key);
+      const space = deps.spaceContext(key);
       try {
         return buildOpencodeRequest(key, model, hooks, {
           tools: deps.tools(key),
           barred: () => deps.barred(key),
           context: () => host.contextFor(key),
           ...(subsession ? { subsession } : {}),
+          ...(space ? { space } : {}),
         });
       } catch (err) {
         throw sessionError(key, err);
@@ -138,6 +141,7 @@ export function createSessionRuntime(deps: SessionRuntimeDeps) {
   const live = {
     opencode,
     subsessionContext: deps.subsessionContext,
+    spaceContext: deps.spaceContext,
     getSdkSessionId: (key) => sessions.getSdkSessionId(key),
     setSdkSessionId: (key, id, replaces, runtime) => sessions.setSdkSessionId(key, id, replaces, runtime),
     clearSdkSessionId: (key) => sessions.clearSdkSessionId(key),
@@ -150,7 +154,7 @@ export function createSessionRuntime(deps: SessionRuntimeDeps) {
       return undefined;
     },
   } satisfies AllDeps<Pick<LiveSessionManagerDeps,
-    "opencode" | "subsessionContext" | "getSdkSessionId" | "setSdkSessionId" | "clearSdkSessionId" | "getSessionMessages" | "getModelOverride"
+    "opencode" | "subsessionContext" | "spaceContext" | "getSdkSessionId" | "setSdkSessionId" | "clearSdkSessionId" | "getSessionMessages" | "getModelOverride"
   >>;
 
   return { live, providerModels, tasks };

@@ -20,6 +20,7 @@ import { startWebService, type Headers, type WebService } from "./helpers/web-ht
  */
 const OWNER = "o".repeat(43);
 const GROUP = "g".repeat(43);
+const SPACE = "c".repeat(43);
 const EPOCH = randomUUID();
 const ID = randomUUID();
 const REV = "a".repeat(32);
@@ -71,6 +72,9 @@ const ROUTES: Record<string, Route> = {
   "a new takeover ticket": { method: "POST", path: `/takeovers/${ID}/token`, body: {}, checks: FULL },
   "drive the taken-over tab": { method: "POST", path: `/takeovers/${ID}/input`, body: { viewer: "v".repeat(22), nav: 0, events: [{ t: "release" }] }, checks: FULL },
   "end a takeover": { method: "POST", path: `/takeovers/${ID}/finish`, body: { result: "failed" }, checks: FULL },
+  "make a space": { method: "POST", path: "/spaces", body: { title: "Rewrite" }, checks: FULL },
+  "rename or pin a space": { method: "PATCH", path: `/spaces/${SPACE}`, body: { pinned: true }, checks: FULL },
+  "save a space's instructions": { method: "PUT", path: `/spaces/${SPACE}/instructions`, body: { text: "Be brief.", rev: "a".repeat(16) }, checks: FULL },
   "switch the model": { method: "POST", path: "/models", body: { sessionId: OWNER, model: "opus", from: "sonnet", confirm }, checks: ["csrf", "epoch", "body", "owner"] },
   "compact": { method: "POST", path: "/compact-request", body: {}, checks: LIKE_A_MESSAGE },
   "stop the turn": { method: "POST", path: "/stop", body: {}, checks: LIKE_A_MESSAGE },
@@ -183,10 +187,17 @@ it("only the owner's own conversation can be aimed at", async () => {
     { ...ROUTES["switch the model"]!, body: { sessionId: GROUP, model: "opus", from: "sonnet", confirm } },
     { ...ROUTES["stop a task"]!, path: `/sessions/${GROUP}/tasks/a1/stop` },
     { ...ROUTES["send a message"]!, body: { requestId: ID, text: "hi", targetId: GROUP } },
+    // Not one of the owner's spaces (the catalog lists none here).
+    { ...ROUTES["send a message"]!, body: { requestId: ID, text: "hi", targetId: SPACE } },
+    { ...ROUTES["stop the turn"]!, body: { sessionId: GROUP } },
     { ...ROUTES["upload"]!, path: `/uploads?targetId=${GROUP}` },
   ];
   for (const route of foreign) expect(await send(route)).toBe("403 owner_dm_only");
   expect(reached).toEqual([]);
+});
+
+it("Stop still takes a body with fields it does not know, as it did before spaces", async () => {
+  expect(await send({ ...ROUTES["stop the turn"]!, body: { reason: "user" } })).toBe("ok");
 });
 
 describe("the route table (src/web/api/routes.ts)", () => {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_MODEL } from "../models.js";
-import { isGroupSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey } from "../sessions/keys.js";
 import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, type OpencodeRuntimeConfig } from "../runtime/model-ref.js";
 import { block, boolLike, envVar, validated } from "./validate.js";
 import { isRetiredGatewayModel, retireGateway } from "./retired.js";
@@ -64,7 +64,7 @@ export function parseModelSettings(file: Record<string, unknown>): ModelSettings
 /** Add the listed overrides that may stay into `sessionModelOverrides`; retire the rest. */
 export function keepListedOverrides(settings: ModelSettings, ownerKey: string | undefined): void {
   for (const [key, override] of settings.listedOverrides) {
-    if (key === ownerKey || (settings.runtimes.opencode.groups && isGroupSessionKey(key))) settings.sessionModelOverrides[key] = override;
+    if (key === ownerKey || isSpaceSessionKey(key) || (settings.runtimes.opencode.groups && isGroupSessionKey(key))) settings.sessionModelOverrides[key] = override;
     else retireGateway(`sessionModelOverrides.${key} "${override}"`);
   }
 }

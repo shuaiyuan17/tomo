@@ -11,6 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { View } from "./app-header.js";
 import { CompactButton } from "./compact-button.js";
 import { PlanUsage } from "./plan-usage.js";
+import { SpacesSection } from "./spaces.js";
 import { pinOwnerFirst } from "./session-order.js";
 import type { Theme } from "./theme.js";
 import { useWebSelector, type WebState, type WebStore } from "./use-web.js";
@@ -64,6 +65,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
       </div>
       <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
       {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
+      <SpacesSection store={store} sessions={sessions} session={session} onOpen={(id) => { onSelect(id); onNavigate("conversation"); if (drawer) closeDrawer(false); }} />
       <ConnectedContextWindow session={session} store={store} />
       <ConnectedPlanUsage store={store} />
       {/* Theme: pinned to the bottom of the sidebar (and of the phone drawer). */}
@@ -124,7 +126,8 @@ function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDraw
           <DropdownMenuRadioItem value={s.id} className="rounded-lg py-2 text-[13px]">
             <span className="min-w-0 truncate" title={s.title}>{s.title}</span>
             {s.id === ownerId ? <span className={mainTag}><Pin aria-hidden="true" className="size-3 text-primary" strokeWidth={2} />{t("sidebar.mainTag")}</span>
-              : s.kind === "group" && <span className={mainTag}>{t("sidebar.readOnlyTag")}</span>}
+              : s.kind === "group" ? <span className={mainTag}>{t("sidebar.readOnlyTag")}</span>
+              : s.kind === "space" && <span className={mainTag}>{t("sidebar.spaceTag")}</span>}
           </DropdownMenuRadioItem>
           {s.id === ownerId && i < pickerSessions.length - 1 && <DropdownMenuSeparator />}
         </Fragment>)}

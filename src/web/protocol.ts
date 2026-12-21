@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TAKEOVER_ENDINGS, type WebTakeover } from "./takeover-protocol.js";
+import { SPACE_RPCS } from "./space-protocol.js";
 import type { ContextCategory, SessionMessage, SessionStats } from "../sessions/types.js";
 import type { CronRunStatus, CronSchedule } from "../cron/types.js";
 import type { HomeScene } from "../home/scene.js";
@@ -67,7 +68,8 @@ export type MessageInput = z.infer<typeof messageInputSchema>;
 export interface WebSession {
   id: string;
   title: string;
-  kind: "dm" | "group";
+  /** `pinned`: a space the owner pinned to the sidebar. */
+  kind: "dm" | "group" | "space"; pinned?: boolean;
   writable: boolean;
   /** Links in it get cards (GET …/link-preview). Absent: they stay links. */
   linkPreviews?: boolean;
@@ -1132,8 +1134,6 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("context-events"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
   z.object({ method: z.literal("usage"), refresh: z.boolean() }).strict(),
   z.object({ method: z.literal("compact"), epoch: z.uuid() }).strict(),
-  /** Stop the owner conversation's running turn. */
-  z.object({ method: z.literal("stop"), epoch: z.uuid() }).strict(),
   /** A task the browser was shown, by its browser session: where to read it. */
   z.object({ method: z.literal("task"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     taskId: z.string().regex(BOARD_TASK_ID), output: z.boolean(), command: z.boolean().optional() }).strict(),
@@ -1164,6 +1164,7 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** The owner writes to one of their sub-sessions (task: keys only; groups stay read-only). */
   z.object({ method: z.literal("subsession-message"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionMessageSchema, groups: z.literal(true).optional() }).strict(),
   z.object({ method: z.literal("subsession-done"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionDoneSchema, groups: z.literal(true).optional() }).strict(),
+  ...SPACE_RPCS,
   /** Revoke a group's Always allow, for the permission broker. */
   z.object({ method: z.literal("permission-revoke"), epoch: z.uuid(), grantId: permissionRevokeSchema.shape.grantId }).strict(),
   /** The owner pressed Take over on the card: which space and tab the web process's bridge binds. */

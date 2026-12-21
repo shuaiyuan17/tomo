@@ -1,5 +1,6 @@
 import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsessionDoneResult, WebSubsessionMessageResult } from "../../src/web/protocol.js";
 import type { EventEnvelope, MessageInput, WebBootstrap, WebCompactResult, WebCredentialResult, WebCredentialSubmit, WebEvent, WebPermissionDecision, WebPermissionResult, WebRequest, TaskAction, WebStreamSnapshot, WebStopResult, WebTaskActionResult } from "../../src/web/protocol.js";
+import type { WebSpaceCreated, WebSpaceInstructions } from "../../src/web/space-protocol.js";
 
 /** `detail`: the answer's other string fields (WebError's detail). */
 export class ApiError extends Error {
@@ -76,8 +77,27 @@ export function submitCredential(id: string, input: WebCredentialSubmit, bootstr
   return mutate<WebCredentialResult>(`/credentials/${encodeURIComponent(id)}`, "POST", input, bootstrap, refresh);
 }
 
-export function stopTurn(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebStopResult> {
-  return mutate<WebStopResult>("/stop", "POST", {}, bootstrap, refresh);
+/** The owner conversation's turn, or the space's `sessionId` names. */
+export function stopTurn(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>, sessionId?: string): Promise<WebStopResult> {
+  return mutate<WebStopResult>("/stop", "POST", sessionId ? { sessionId } : {}, bootstrap, refresh);
+}
+
+export function createSpace(title: string, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSpaceCreated> {
+  return mutate<WebSpaceCreated>("/spaces", "POST", { title }, bootstrap, refresh);
+}
+
+/** Rename, pin or unpin a space. */
+export function updateSpace(sessionId: string, change: { title?: string; pinned?: boolean }, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<unknown> {
+  return mutate<unknown>(`/spaces/${sessionId}`, "PATCH", change, bootstrap, refresh);
+}
+
+export function spaceInstructions(sessionId: string): Promise<WebSpaceInstructions> {
+  return api<WebSpaceInstructions>(`/spaces/${sessionId}/instructions`);
+}
+
+/** `rev`: the revision shown; a save over another one is refused (409 space_changed). */
+export function saveSpaceInstructions(sessionId: string, text: string, rev: string, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSpaceInstructions> {
+  return mutate<WebSpaceInstructions>(`/spaces/${sessionId}/instructions`, "PUT", { text, rev }, bootstrap, refresh);
 }
 
 /** Stop one running task of the owner conversation, or move a foreground one to the background. */

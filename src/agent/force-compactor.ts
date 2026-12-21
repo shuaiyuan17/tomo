@@ -3,7 +3,7 @@ import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
 import { joinText, ownerT, type OwnerText } from "../i18n/index.js";
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
-import { isGroupSessionKey, isTaskSessionKey, sessionKind } from "../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind, spaceIdFromSessionKey } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
 import type { ForceCompactHold } from "./live-session-manager-deps.js";
@@ -269,6 +269,7 @@ export class ForceCompactor {
   private sessionName(key: string): string {
     const t = ownerT("notices");
     if (isTaskSessionKey(key)) return t("forceCompact.sessionTask", { id: key.slice("task:".length) });
+    if (isSpaceSessionKey(key)) return t("forceCompact.sessionSpace", { id: spaceIdFromSessionKey(key) ?? key });
     if (isGroupSessionKey(key)) return t("forceCompact.sessionGroup", { title: this.deps.groupTitle(key) ?? key });
     return t("forceCompact.sessionDm");
   }

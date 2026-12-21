@@ -93,7 +93,7 @@ export const chat = {
     askingAbout: "Asking about a Shelf file", cancelAsk: "Don't ask about this file",
     attachFiles: "Attach files", attachImages: "Attach images", attachFilesTitle: "Attach photos or files (or drop / paste them)",
     attachImagesTitle: "Attach images (or drop / paste them)", uploadsOff: "Uploads are off (saveInboundImages and saveInboundFiles are false in config)",
-    label: "Message {{agent}}", groupPlaceholder: "This group is read-only", placeholder: "What's on your mind?",
+    label: "Message {{agent}}", groupPlaceholder: "This group is read-only", spacePlaceholder: "Write in {{title}}", placeholder: "What's on your mind?",
     stopLabel: "Stop {{agent}}", stop: "Stop", send: "Send", check: "Check message status",
     keptNote: "Draft kept. Review the conversation before sending it again.", keep: "Keep draft for review", drop: "Drop to attach",
   },

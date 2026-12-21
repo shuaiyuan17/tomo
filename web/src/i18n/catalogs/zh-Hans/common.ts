@@ -2,7 +2,7 @@ import type { Translation } from "../../../../../src/i18n/catalog.js";
 import type { common as en } from "../en/common.js";
 
 export const common = {
-  title: { app: "Tomo", shelf: "书架 · Tomo", shelfItem: "{{title}} · 书架 · Tomo", home: "小屋 · Tomo", study: "{{page}} · 书房 · Tomo", group: "{{title}} · Tomo" },
+  title: { app: "Tomo", shelf: "书架 · Tomo", shelfItem: "{{title}} · 书架 · Tomo", home: "小屋 · Tomo", study: "{{page}} · 书房 · Tomo", group: "{{title}} · Tomo", space: "{{title}} · Tomo" },
   skip: { shelf: "跳到书架", to: "跳到{{target}}", home: "跳到小屋", conversation: "跳到对话" },
   nav: { conversation: "对话", home: "小屋", shelf: "书架", study: "书房" },
   action: { cancel: "取消", reload: "重新加载" },
@@ -24,7 +24,22 @@ export const common = {
     label: "对话详情", workspace: "工作区", conversations: "你的对话", session: "session",
     readOnly: "只读", groupNote: "共享的聊天记录。消息需要从群所在的聊天应用里发送。",
     groupTitle: "{{title}} · 只读", noSession: "没有可用的 session", mainSession: "主 session",
-    picker: "对话", mainTag: "主", readOnlyTag: "只读",
+    picker: "对话", mainTag: "主", readOnlyTag: "只读", spaceTag: "space",
+  },
+  spaces: {
+    heading: "Space", new: "新建 space", empty: "钉住的 space 会显示在这里。",
+    nameLabel: "名字", namePlaceholder: "改写", create: "创建", cancel: "取消", close: "关闭", save: "保存",
+    newNote: "一个独立的对话，只带你给它的指令：没有记忆，也没有工具。",
+    instructions: "指令", instructionsLabel: "{{title}} 的指令",
+    instructionsPlaceholder: "这个 space 用来做什么，在这里怎么回答。",
+    instructionsNote: "保存后，这个 space 会开始一段新对话。",
+    saved: "已保存。下一条消息会开始新对话。",
+    rename: "改名", pin: "钉住", unpin: "取消钉住",
+    error: {
+      space_title_invalid: "名字要写，最多 60 个字。", space_limit: "space 已经到上限了。",
+      space_changed: "指令在别处改过了。关掉再打开一次。", space_instructions_too_large: "指令太长了。",
+      other: "保存失败，请再试一次。",
+    },
   },
   context: {
     heading: "上下文窗口", estimated: "估算的 token 数，最近一轮", reported: "上报的 token 数，最近一轮",

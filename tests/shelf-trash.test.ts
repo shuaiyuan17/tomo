@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readShelf } from "../src/shelf/files.js";
@@ -69,7 +69,9 @@ describe("deleting a shelf file", () => {
     linkSync(join(outside, "secret.md"), join(shelf, "hard.md"));
     // A folder that is a link to outside, with a file of the same name there.
     symlinkSync(outside, join(shelf, "Linked"));
-    const refusals = ["../outside/secret.md", "..", "../../etc/passwd", "/etc/passwd", "Folder/../kept.md", "Folder/Deeper/deep.md", "Folder/Deeper",
+    // A folder name that is a link to one file outside.
+    symlinkSync(join(outside, "secret.md"), join(shelf, "Single"));
+    const refusals = ["Single", "Single/secret.md", "../outside/secret.md", "..", "../../etc/passwd", "/etc/passwd", "Folder/../kept.md", "Folder/Deeper/deep.md", "Folder/Deeper",
       "Folder", "Folder/", ".trash", ".trash/x", "link.md", "inner-link.md", "hard.md", "Linked/secret.md", "missing.md", "Folder%2f..%2fkept.md",
       "folder\\kept.md", "", " kept.md"];
     for (const path of refusals) expect([path, trashShelfFile(workspace, path, at)]).toEqual([path, { refused: "not_found" }]);
@@ -77,6 +79,36 @@ describe("deleting a shelf file", () => {
     expect(lstatSync(join(shelf, "link.md")).isSymbolicLink()).toBe(true);
     expect(existsSync(join(shelf, "Folder", "Deeper", "deep.md"))).toBe(true);
     expect(trashEntries()).toEqual([]);
+  });
+
+  it("takes a name only as it is on disk: not in another case, nor in another Unicode form", () => {
+    const at = put("kept.md");
+    const nfc = put("caf\u00e9.md");
+    // On a disk that folds case and Unicode forms (macOS), these name the same file; never taken for it.
+    expect(trashShelfFile(workspace, "KEPT.md", at)).toEqual({ refused: "not_found" });
+    expect(trashShelfFile(workspace, "cafe\u0301.md", nfc)).toEqual({ refused: "not_found" });
+    expect(existsSync(join(shelf, "kept.md")) && existsSync(join(shelf, "caf\u00e9.md"))).toBe(true);
+    expect(trashShelfFile(workspace, "caf\u00e9.md", nfc)).toMatchObject({ trashed: { name: "caf\u00e9.md" } });
+  });
+
+  it("checks again just before the move: a file swapped, or a folder swapped for a link, stays", () => {
+    const at = put("Docs/a.md", "mine");
+    expect(trashShelfFile(workspace, "Docs/a.md", at, AT, { beforeMove: () => { rmSync(join(shelf, "Docs", "a.md")); put("Docs/a.md", "new", at); } })).toEqual({ refused: "not_found" });
+    expect(readFileSync(join(shelf, "Docs", "a.md"), "utf8")).toBe("new");
+    const at2 = Math.round(statSync(join(shelf, "Docs", "a.md")).mtimeMs);
+    const moveAway = () => { renameSync(join(shelf, "Docs"), join(outside, "Docs")); symlinkSync(join(outside, "Docs"), join(shelf, "Docs")); };
+    expect(trashShelfFile(workspace, "Docs/a.md", at2, AT, { beforeMove: moveAway })).toEqual({ refused: "not_found" });
+    expect(readFileSync(join(outside, "Docs", "a.md"), "utf8")).toBe("new");
+    expect(trashEntries()).toEqual([]);
+  });
+
+  it("a failure after the checks is `failed`, never not_found, and leaves the file", () => {
+    const at = put("a.md");
+    mkdirSync(join(shelf, ".trash"));
+    chmodSync(join(shelf, ".trash"), 0o500);
+    try { expect(trashShelfFile(workspace, "a.md", at)).toEqual({ refused: "failed" }); }
+    finally { chmodSync(join(shelf, ".trash"), 0o700); }
+    expect(existsSync(join(shelf, "a.md"))).toBe(true);
   });
 
   it("never deletes through a shelf that is itself a link", () => {
@@ -124,6 +156,26 @@ describe("putting a trashed file back", () => {
     symlinkSync(outside, join(shelf, "Swap"));
     expect(await restoreShelfFile(workspace, result.trashed.id)).toEqual({ refused: "not_found" });
     expect(readdirSync(outside)).toEqual(["secret.md"]);
+  });
+
+  it("checks after the link: a folder swapped for a link just before it gets nothing outside, and the trash keeps the file", async () => {
+    const at = put("Swap/a.md", "mine");
+    const result = trashShelfFile(workspace, "Swap/a.md", at);
+    if (!("trashed" in result)) throw new Error("not trashed");
+    const swap = () => { rmSync(join(shelf, "Swap"), { recursive: true }); mkdirSync(join(outside, "Swap")); symlinkSync(join(outside, "Swap"), join(shelf, "Swap")); };
+    expect(await restoreShelfFile(workspace, result.trashed.id, Date.now(), { beforeLink: swap })).toEqual({ refused: "not_found" });
+    expect(readdirSync(join(outside, "Swap"))).toEqual([]);
+    expect(readFileSync(join(shelf, ".trash", result.trashed.id, "a.md"), "utf8")).toBe("mine");
+  });
+
+  it("a link that fails is `failed`, and the folder it made for the file goes again", async () => {
+    const at = put("Gone/a.md");
+    const result = trashShelfFile(workspace, "Gone/a.md", at);
+    if (!("trashed" in result)) throw new Error("not trashed");
+    rmSync(join(shelf, "Gone"), { recursive: true });
+    expect(await restoreShelfFile(workspace, result.trashed.id, Date.now(), { beforeLink: () => chmodSync(join(shelf, "Gone"), 0o500) })).toEqual({ refused: "failed" });
+    expect(existsSync(join(shelf, "Gone"))).toBe(false);
+    expect(trashEntries()).toEqual([result.trashed.id]);
   });
 
   it("refuses an unknown, malformed or expired id, and a record naming a path outside", async () => {
@@ -190,7 +242,39 @@ describe("the delete and restore routes", () => {
     outsideIntact();
   });
 
-  it("says in bootstrap that the shelf can delete", async () => {
+  it("answers 500 when the move fails after the checks, the file still there", async () => {
+    const at = put("a.md");
+    mkdirSync(join(shelf, ".trash"));
+    chmodSync(join(shelf, ".trash"), 0o500);
+    try {
+      const failed = await web.send("DELETE", "/api/v1/shelf/file", { name: "a.md", updatedAt: at, confirm: true });
+      expect([failed.status, failed.json().error]).toEqual([500, "shelf_delete_failed"]);
+    } finally { chmodSync(join(shelf, ".trash"), 0o700); }
+    expect(existsSync(join(shelf, "a.md"))).toBe(true);
+  });
+
+  it("empties expired trash at most once an hour", async () => {
+    const data = new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner: { name: "owner", telegram: ["1"], imessage: [] }, workspaceDir: workspace });
+    let now = AT + SHELF_TRASH_DAYS * 86_400_000 + 1;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const first = trashShelfFile(workspace, "one.md", put("one.md"), AT);
+      if (!("trashed" in first)) throw new Error("not trashed");
+      await data.shelf();
+      expect(trashEntries()).toEqual([]);
+      const second = trashShelfFile(workspace, "two.md", put("two.md"), AT);
+      if (!("trashed" in second)) throw new Error("not trashed");
+      now += 3_599_000;
+      await data.shelf();
+      expect(trashEntries()).toEqual([second.trashed.id]);
+      now += 1000;
+      await data.shelf();
+      expect(trashEntries()).toEqual([]);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("says in bootstrap that the shelf can delete, and not with no workspace", async () => {
     expect((await web.get("/api/v1/bootstrap")).json<{ capabilities: { shelfDelete?: boolean } }>().capabilities.shelfDelete).toBe(true);
+    expect(new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner: { name: "owner", telegram: ["1"], imessage: [] } }).shelfDeletable()).toBe(false);
   });
 });

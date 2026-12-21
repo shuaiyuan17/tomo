@@ -14,6 +14,7 @@
 import { join } from "node:path";
 import { config } from "../config.js";
 import { isSpaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { SPACE_MEMORY_TOOL_NAMES } from "../mcp/memory-tools.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
@@ -172,7 +173,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
   // Once per session, as the Claude hooks are built: a guard that keeps
   // state between calls keeps it. No plugin is mounted on this runtime.
   const gates = sessionToolGates(sessionHookArgs(context, { isGroup: prompt.isGroup, pluginDirs: () => [] }));
-  // As `sdkOptions` gives a space: no tool of any kind, no instruction file, keyed by the session key.
+  // As `sdkOptions` gives a space: no built-in tool and no instruction file, keyed by the session key.
   const space = isSpaceSessionKey(key);
   return {
     prepare: {
@@ -181,7 +182,8 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
       // A dm: session's audience is read per model call, as its gates read it per tool call.
       systemPrompt: shared ? () => (ownTurn() ? blocks : shared) : () => blocks,
       builtinTools: space ? [] : OWNER_BUILTIN_TOOLS,
-      tools: space ? [] : parts.context ? withOpencodeLcmTools(parts.tools, { sessionKey: key, context: parts.context }) : parts.tools,
+      // A space's tools are its memory tools (buildTomoInternalTools), by name too: nothing else it is handed.
+      tools: space ? parts.tools.filter((tool) => (SPACE_MEMORY_TOOL_NAMES as readonly string[]).includes(tool.name)) : parts.context ? withOpencodeLcmTools(parts.tools, { sessionKey: key, context: parts.context }) : parts.tools,
       gates: () => gates,
       // See BARRED TURNS above.
       barred: prompt.isGroup || shared ? () => false : parts.barred,

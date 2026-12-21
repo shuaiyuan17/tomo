@@ -18,6 +18,7 @@ import { webSessionId } from "../src/web/owner.js";
 import { WebError, type WebEvent } from "../src/web/protocol.js";
 import { instructionsRevision, SpaceStore, spacesDir } from "../src/spaces/store.js";
 import { buildOpencodeRequest } from "../src/agent/opencode-wiring.js";
+import { SPACE_MEMORY_TOOL_NAMES } from "../src/mcp/memory-tools.js";
 import { rmSync } from "node:fs";
 
 // A space end to end: made from the web, written to as the owner, run on the
@@ -43,7 +44,7 @@ const store = () => new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkS
 const refusal = async (work: Promise<unknown>) => work.then(() => "ok", (err: unknown) => err instanceof WebError ? `${err.status} ${err.code}` : String(err));
 
 describe("a space", () => {
-  it("is made from the web, listed as a writable space, and answers in its own session with only its instructions and no tools", async () => {
+  it("is made from the web, listed as a writable space, and answers in its own session with only its instructions and its memory tools", async () => {
     expect(web.createSpace("Rewrite")).toEqual({ id: spaceId });
     web.saveSpaceInstructions(spaceId, "Rewrite drafts in my voice.", instructionsRevision(""));
     mockSdk.responseFn = () => ["Rewritten."];
@@ -55,7 +56,9 @@ describe("a space", () => {
     expect(prompt).toContain("Rewrite drafts in my voice.");
     expect(prompt).not.toContain(mockWorkspace.systemPrompt);
     const options = mockSdk.optionsBySession.find((o) => o.sessionKey === SPACE)!.options;
-    expect(options).toMatchObject({ tools: [], allowedTools: [], mcpServers: {}, strictMcpConfig: true, settingSources: [], skills: [], plugins: [], permissionMode: "dontAsk" });
+    expect(options).toMatchObject({ tools: [], strictMcpConfig: true, settingSources: [], skills: [], plugins: [], permissionMode: "dontAsk" });
+    expect(options.allowedTools).toEqual(SPACE_MEMORY_TOOL_NAMES.map((name) => `mcp__tomo-internal__${name}`));
+    expect(Object.keys(options.mcpServers as Record<string, unknown>)).toEqual(["tomo-internal"]);
     // A tool that arrived anyway (a server mounted later) is refused, not run.
     expect(options.allowDangerouslySkipPermissions).toBeUndefined();
     expect(options.canUseTool).toBeUndefined();
@@ -140,12 +143,12 @@ describe("a space", () => {
     expect(await refusal(withStop.stopOwnerTurn(webSessionId("telegram:-100")))).toBe("404 session_not_found");
   });
 
-  it("gets no tool and no instruction file on OpenCode either, whatever tools it is handed", () => {
+  it("gets only its memory tools and no instruction file on OpenCode either, whatever tools it is handed", () => {
     const { prepare } = buildOpencodeRequest(SPACE, { providerID: "openai", modelID: "gpt-test" }, {
       onPromptContext: () => {}, isOwnAudienceTurn: () => true, scopedCallerKey: () => SPACE, backgroundLaunchDenial: () => null, spawnDenial: () => null,
-    }, { tools: [{ name: "memory_read" } as never], barred: () => false, space: { staticPrompt: "SPACE PROMPT" } });
+    }, { tools: [{ name: "memory_read" } as never, { name: "send_message" } as never, { name: "memory_delete" } as never], barred: () => false, space: { staticPrompt: "SPACE PROMPT" } });
     expect(prepare.builtinTools).toEqual([]);
-    expect(prepare.tools).toEqual([]);
+    expect(prepare.tools.map((tool) => tool.name)).toEqual(["memory_read"]);
     expect(prepare.stripInstructions?.()).toBe(true);
     expect(prepare.outsideWorkspace).toBe(false);
     expect(prepare.systemPrompt().join("\n")).toContain("SPACE PROMPT");

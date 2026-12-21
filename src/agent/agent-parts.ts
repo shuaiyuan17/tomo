@@ -370,7 +370,7 @@ export class AgentParts {
     overrides: this.modelOverrides,
     subsessions: () => this.subsessions,
     subsessionContext: (key) => this.subsessionWiring.subsessionContext(key),
-    spaceContext: (key) => spaceContextFor(this.spaces, key),
+    spaceContext: (key) => spaceContextFor(this.spaces, config.workspaceDir, key),
     tools: (key) => buildTomoInternalTools(this.toolPorts, key),
     barred: (key) => this.sessionAccess.isPrivateMemoryBarred(key),
     handleCronMessage: (message, key, options) => this.backgroundTurns.handleCronMessage(message, key, options),

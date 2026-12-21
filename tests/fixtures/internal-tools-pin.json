@@ -1006,6 +1006,10 @@
           "include_journal": {
             "description": "Also search journal/ folders (default false).",
             "type": "boolean"
+          },
+          "include_spaces": {
+            "description": "Also search the spaces' own memory, private/spaces/ (default false).",
+            "type": "boolean"
           }
         },
         "required": [

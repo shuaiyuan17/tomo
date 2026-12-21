@@ -18,7 +18,7 @@ import { join } from "node:path";
 import type { TomoDb } from "../db/index.js";
 import { foldPath } from "../agent/permission-paths.js";
 import { isEnoent } from "../fs-utils.js";
-import { isIncomingMemoryPath, isPeopleMemoryPath, MEMORY_PATH_MAX_DEPTH, memoryVersion, readMemoryFile } from "../workspace/memory-index.js";
+import { isIncomingMemoryPath, isPeopleMemoryPath, isSpaceMemoryPath, MEMORY_PATH_MAX_DEPTH, memoryVersion, readMemoryFile } from "../workspace/memory-index.js";
 import { OUTSIDE_ORIGIN } from "./origin.js";
 
 /** How long the nightly scan may walk the memory folder (it reads every file once). */
@@ -71,7 +71,7 @@ function* walkSteps(root: string, overBudget: () => boolean, out: MemoryScan): G
       if (overBudget()) { out.complete = false; return; }
       if (name.startsWith(".")) continue;
       const rel = relDir ? `${relDir}/${name}` : name;
-      if (isPeopleMemoryPath(rel) || isIncomingMemoryPath(rel)) continue;
+      if (isPeopleMemoryPath(rel) || isIncomingMemoryPath(rel) || isSpaceMemoryPath(rel)) continue;
       let st;
       try { st = lstatSync(join(root, rel)); } catch (err) {
         // Gone since the listing: really absent. Anything else: not known.

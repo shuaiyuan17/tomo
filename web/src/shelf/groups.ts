@@ -1,15 +1,22 @@
 import type { ShelfKind } from "../../../src/shelf/files.js";
 
-/** How the Shelf sorts: chips by kind and a week line. The iOS app (TomoKit's Shelf) keeps the same rules; change both together. */
-export type ShelfCategory = "apps" | "docs" | "slides" | "other";
+/**
+ * How the Shelf sorts: a type filter (in the page's menu), and Today, This
+ * week and Earlier. The iOS app (TomoKit's Shelf) keeps the same rules;
+ * change both together.
+ */
+export type ShelfCategory = "apps" | "docs" | "pdf" | "images" | "slides" | "other";
+export type ShelfSort = "recent" | "name" | "size";
 
-const SHELF_CATEGORIES: readonly ShelfCategory[] = ["apps", "docs", "slides", "other"];
+const SHELF_CATEGORIES: readonly ShelfCategory[] = ["apps", "docs", "pdf", "images", "slides", "other"];
 
 const CATEGORY: Record<ShelfKind, ShelfCategory> = {
   page: "apps",
-  markdown: "docs", text: "docs", pdf: "docs", document: "docs",
+  markdown: "docs", text: "docs", document: "docs",
+  pdf: "pdf",
+  image: "images",
   slides: "slides",
-  image: "other", spreadsheet: "other", file: "other",
+  spreadsheet: "other", video: "other", file: "other",
 };
 
 /** By kind alone: an .html page is an app even when it is a deck (its name or title is not read). */
@@ -17,17 +24,23 @@ export function shelfCategory(kind: ShelfKind): ShelfCategory {
   return CATEGORY[kind] ?? "other";
 }
 
-/** None when fewer than two would show: a filter that cannot narrow anything. */
-export function shelfChips(items: ReadonlyArray<{ kind: ShelfKind }>): ShelfCategory[] {
+/** The types to offer, in a fixed order: only those with something in them, none when fewer than two (nothing to narrow). */
+export function shelfCategories(items: ReadonlyArray<{ kind: ShelfKind }>): ShelfCategory[] {
   const present = new Set(items.map((item) => shelfCategory(item.kind)));
-  const chips = SHELF_CATEGORIES.filter((category) => present.has(category));
-  return chips.length >= 2 ? chips : [];
+  const categories = SHELF_CATEGORIES.filter((category) => present.has(category));
+  return categories.length >= 2 ? categories : [];
 }
 
-/** A chip no longer shown shows everything. */
-export function shelfFiltered<T extends { kind: ShelfKind }>(items: readonly T[], chip: ShelfCategory | "all"): readonly T[] {
-  if (chip === "all" || !shelfChips(items).includes(chip)) return items;
-  return items.filter((item) => shelfCategory(item.kind) === chip);
+/** A type not offered shows everything. */
+export function shelfFiltered<T extends { kind: ShelfKind }>(items: readonly T[], category: ShelfCategory | "all"): readonly T[] {
+  if (category === "all" || !shelfCategories(items).includes(category)) return items;
+  return items.filter((item) => shelfCategory(item.kind) === category);
+}
+
+/** Local midnight. */
+export function dayStart(now: number): number {
+  const day = new Date(now);
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
 }
 
 /** Local time; always Monday, whatever the locale's first day of the week. */
@@ -37,11 +50,50 @@ export function weekStart(now: number): number {
   return new Date(day.getFullYear(), day.getMonth(), day.getDate() - sinceMonday).getTime();
 }
 
-/** A date in the future counts as this week. */
-export function shelfWeeks<T extends { updatedAt: number }>(items: readonly T[], now: number): { thisWeek: T[]; earlier: T[] } {
-  const start = weekStart(now);
-  const thisWeek: T[] = [];
-  const earlier: T[] = [];
-  for (const item of items) (item.updatedAt >= start ? thisWeek : earlier).push(item);
-  return { thisWeek, earlier };
+export type ShelfWhen = "today" | "thisWeek" | "earlier";
+export const SHELF_WHENS: readonly ShelfWhen[] = ["today", "thisWeek", "earlier"];
+
+/** Which section a time falls in. A date in the future counts as today. */
+function shelfWhen(at: number, now: number): ShelfWhen {
+  return at >= dayStart(now) ? "today" : at >= weekStart(now) ? "thisWeek" : "earlier";
+}
+
+/** Newest first in each; the order given is kept within a section. */
+export function shelfSections<T extends { updatedAt: number }>(items: readonly T[], now: number): Record<ShelfWhen, T[]> {
+  const sections: Record<ShelfWhen, T[]> = { today: [], thisWeek: [], earlier: [] };
+  for (const item of items) sections[shelfWhen(item.updatedAt, now)].push(item);
+  return sections;
+}
+
+interface Listed { name: string; folder?: string; kind: ShelfKind; title: string; size: number; updatedAt: number }
+
+/**
+ * The top of the Shelf: Today holds everything changed since midnight,
+ * in a folder or not; This week and Earlier only the files at the top (a
+ * folder's older files stay in it). Each file once.
+ */
+export function shelfHome<T extends Listed>(top: readonly T[], folders: ReadonlyArray<{ items: readonly T[] }>, now: number): Record<ShelfWhen, T[]> {
+  const start = dayStart(now);
+  const sections = shelfSections(top, now);
+  const inFolders = folders.flatMap((folder) => folder.items.filter((item) => item.updatedAt >= start));
+  sections.today = byRecent([...sections.today, ...inFolders]);
+  return sections;
+}
+
+/** Every file, the top's and each folder's: what a type filter or a search looks through. */
+export function shelfEverything<T>(top: readonly T[], folders: ReadonlyArray<{ items: readonly T[] }>): T[] {
+  return [...top, ...folders.flatMap((folder) => folder.items)];
+}
+
+function byRecent<T extends Listed>(items: T[]): T[] {
+  return items.sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
+}
+
+/** Recent: newest first. Name: by title as people read it (numbers in order). Size: largest first. */
+export function shelfSorted<T extends Listed>(items: readonly T[], sort: ShelfSort): T[] {
+  const copy = [...items];
+  if (sort === "recent") return byRecent(copy);
+  if (sort === "size") return copy.sort((a, b) => b.size - a.size || a.title.localeCompare(b.title));
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  return copy.sort((a, b) => collator.compare(a.title, b.title) || collator.compare(a.folder ?? "", b.folder ?? ""));
 }

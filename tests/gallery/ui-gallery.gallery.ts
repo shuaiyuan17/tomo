@@ -1152,6 +1152,12 @@ function seedShelf(): void {
   const inFolder: Record<string, number> = { "itinerary.md": 2, "fare-splitter.html": 6, "rail-pass.pdf": 30 };
   for (const [name, hours] of Object.entries(inFolder)) { const at = (BASE - hours * 3_600_000) / 1000; utimesSync(join(dir, "Kyoto trip", name), at, at); }
   mkdirSync(join(dir, "Drafts"));
+  // A few more folders, so the tags wrap on a phone.
+  for (const [folder, hours] of [["Reading notes", 40], ["Home renovation", 70], ["Year in review", 300]] as const) {
+    mkdirSync(join(dir, folder));
+    writeFileSync(join(dir, folder, "notes.md"), `# ${folder}\n`);
+    const at = (BASE - hours * 3_600_000) / 1000; utimesSync(join(dir, folder, "notes.md"), at, at);
+  }
 }
 
 async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void> {
@@ -1162,16 +1168,34 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await page.locator("[data-shelf-item]").first().waitFor();
     await snap();
   });
+  const menu = () => page.locator("[data-shelf-menu]").click();
+  await s("shelf", "menu", async (snap) => {
+    await reset(page, "#shelf");
+    await menu();
+    await page.getByRole("menu").waitFor();
+    await snap();
+    await page.keyboard.press("Escape");
+  });
   await s("shelf", "filtered", async (snap) => {
     await reset(page, "#shelf");
-    await page.locator("[data-shelf-chip=docs]").click();
-    await page.locator('[data-shelf-chip=docs][aria-pressed="true"]').waitFor();
+    await menu();
+    await page.locator("[data-shelf-type=docs]").click();
+    await page.locator("[data-shelf-filter=docs]").waitFor();
     await snap();
-    await page.locator("[data-shelf-chip=all]").click();
+    await page.locator("[data-shelf-filter]").click();
+  });
+  await s("shelf", "grid", async (snap) => {
+    await reset(page, "#shelf");
+    await menu();
+    await page.getByRole("menuitemradio", { name: "Grid" }).click();
+    await page.locator('[data-testid="shelf"][data-view="grid"]').waitFor();
+    await snap();
+    await menu();
+    await page.getByRole("menuitemradio", { name: "List" }).click();
   });
   await s("shelf", "folder", async (snap) => {
     await reset(page, "#shelf");
-    await page.locator('[data-shelf-folder="Kyoto trip"] button').click();
+    await page.locator('[data-shelf-folder="Kyoto trip"]').click();
     await page.locator('[data-shelf-item="itinerary.md"]').waitFor();
     await snap();
   });

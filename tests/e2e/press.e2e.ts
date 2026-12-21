@@ -87,26 +87,34 @@ it("a small control gives under a press (an icon-only one a little more) and com
   await browserExpect.poll(() => scaleOf(tasks)).toBe(1);
 });
 
-it("a Shelf card settles under a press (no hover lift) and comes back", async () => {
+it("a Shelf row never scales under a press, its tint deepens; a grid card lifts on hover, settles under a press and comes back", async () => {
   const page = await open("#shelf");
+  const row = page.locator("[data-shelf-item]").first();
+  await browserExpect(row).toContainText("Pour-over calculator");
+  let release = await hold(page, row, { x: 40, y: 20 });
+  await browserExpect.poll(() => tintOf(row), { timeout: 400 }).toMatch(/gradient/);
+  expect(await scaleOf(row)).toBe(1);
+  await release();
+  await page.evaluate(() => { localStorage.setItem("tomo.shelf.view", "grid"); });
+  await page.reload();
   const card = page.locator("[data-shelf-item]").first();
-  await browserExpect(card).toContainText("Pour-over calculator");
+  await browserExpect(card).toHaveAttribute("data-press", "card");
   // Hovered, it lifts a pixel; pressed, it settles back down and a hair smaller.
   await card.hover();
   await browserExpect.poll(() => card.evaluate((node) => getComputedStyle(node).translate)).not.toBe("none");
-  const release = await hold(page, card, { x: 40, y: 30 });
+  release = await hold(page, card, { x: 40, y: 30 });
   const scale = await pressedScale(card);
   expect(scale).toBeGreaterThan(0.97);
   await browserExpect.poll(() => card.evaluate((node) => getComputedStyle(node).translate), { timeout: 400 }).toBe("none");
   await release();
   await browserExpect.poll(() => scaleOf(card)).toBe(1);
-  // Its own download button, held, presses itself, not the card round it.
-  const download = card.locator("button").nth(1);
+  // Its own button, held, presses itself, not the card round it.
+  const own = card.locator("button").nth(1);
   await card.hover();
-  const releaseDownload = await hold(page, download);
-  await pressedScale(download);
+  const releaseOwn = await hold(page, own);
+  await pressedScale(own);
   expect(await scaleOf(card)).toBe(1);
-  await releaseDownload();
+  await releaseOwn();
 });
 
 it("a sidebar row never scales: its tint deepens instead; a disabled control does nothing", async () => {

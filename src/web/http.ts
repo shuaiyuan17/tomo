@@ -92,7 +92,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       const err = error instanceof WebError ? error : error instanceof MemoryReadError
         ? new WebError(({ invalid_path: 400, not_found: 404, limit: 413, unavailable: 503 } as const)[error.code], `memory_${error.code}`)
         : new WebError(503, "service_unavailable");
-      json(res, err.status, { error: err.code });
+      json(res, err.status, { ...err.detail, error: err.code });
       req.resume();
     });
   });
@@ -129,7 +129,7 @@ function webServer(deps: HttpDependencies): { server: WebServer; externalOrigin?
   const maxFileBytes = deps.uploadLimits?.maxFileBytes ?? MAX_UPLOAD_FILE_BYTES;
   const arrival = new WeakMap<IncomingMessage, NodeJS.Timeout>();
   const server: WebServer = {
-    deps, csrf, access, uploadKinds, maxFileBytes,
+    deps, csrf, access, uploadKinds, maxFileBytes, ...(externalOrigin ? { externalOrigin } : {}),
     pairing: new TailnetPairing(deps.tailnetPairing ?? { enabled: false }, externalOrigin),
     homePage: new HomePageFile(deps.assetsDir),
     compressed: new CompressedAssets(),

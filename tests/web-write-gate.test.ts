@@ -57,6 +57,9 @@ const ROUTES: Record<string, Route> = {
   "save a group's permissions": { method: "PATCH", path: `/group-policies/${GROUP}`, body: { rev: REV, entry: {}, accepted: [], confirm }, checks: FULL },
   "move a group's permissions": { method: "POST", path: `/group-policies/${GROUP}/move`, body: { rev: REV, move: REV, confirm }, checks: FULL },
   "restart": { method: "POST", path: "/restart", body: { confirm }, checks: FULL },
+  "delete a shelf file": { method: "DELETE", path: "/shelf/file", body: { name: "a.md", updatedAt: 1, confirm }, checks: FULL },
+  "put a shelf file back": { method: "POST", path: "/shelf/restore", body: { id: `${"1".repeat(13)}-${"a".repeat(16)}` }, checks: FULL },
+  "pin a shelf file": { method: "PUT", path: "/shelf/pin", body: { path: "a.md", pinned: true }, checks: FULL },
   "save a setting": { method: "PATCH", path: "/settings/steering", body: { value: false, from: true, confirm }, checks: FULL },
   "answer a credential card": { method: "POST", path: `/credentials/${ID}`, body: { cancel: true }, checks: FULL },
   "take back a permission": { method: "POST", path: "/permissions/revoke", body: { grantId: "G-ABCDEF" }, checks: FULL },
@@ -97,11 +100,14 @@ beforeEach(async () => {
   };
   const data = {
     catalog: () => ({ sessions: [], ownerId, setupRequired: ownerId ? false : "owner" }),
-    agentName: () => "Tomo", locale: () => undefined,
+    agentName: () => "Tomo", locale: () => undefined, shelfDeletable: () => true,
     cron: { change: async () => { reached.push("cron"); return { ok: true }; }, edit: async () => { reached.push("cron"); return { ok: true }; },
       create: async () => { reached.push("cron"); return { ok: true }; } },
     config: { mcp: async () => ({ fingerprints: {} }) },
     persona: { write: () => { reached.push("persona"); return { name: "SOUL.md" }; } },
+    shelfDelete: () => { reached.push("shelf"); return { id: "x", name: "a.md", expiresAt: 0 }; },
+    shelfRestore: async () => { reached.push("shelf"); return { name: "a.md" }; },
+    shelfPin: () => { reached.push("shelf"); return ["a.md"]; },
   } as unknown as WebData;
   web = await startWebService({ data, rpc, assetsDir: join(root, "assets"), uploadsDir: join(root, "uploads"), uploadKinds: { images: true, files: true } });
 });

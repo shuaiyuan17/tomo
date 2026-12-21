@@ -3,6 +3,7 @@ import { constants, statSync } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
 import { homedir } from "node:os";
+import { log } from "../logger.js";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
 import { claudeSessionId } from "../sessions/store-support.js";
@@ -19,7 +20,7 @@ import { sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 export { sniffImageType };
-import { WebError, type SessionTools, type WebShelf, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodos } from "./protocol.js";
+import { WebError, type SessionTools, type WebShelf, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodos } from "./protocol.js";
 import { readWebTodos } from "./todos-view.js";
 import { todosDirIn } from "../todos/store.js";
 import type { TodoConfig } from "../todos/limits.js";
@@ -33,6 +34,8 @@ import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
+import { purgeShelfTrash, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
+import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError, type ShelfFile } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
@@ -506,11 +509,73 @@ export class WebData {
   /** A shelf that exists but cannot be read is a 503, never an empty shelf. */
   async shelf(): Promise<WebShelf> {
     if (!this.options.workspaceDir) throw new WebError(503, "shelf_unreadable");
-    try { return await readShelf(this.options.workspaceDir); }
+    this.purgeShelfTrash();
+    try {
+      const listing = await readShelf(this.options.workspaceDir);
+      return { ...listing, pins: livePins(readShelfPins(this.options.workspaceDir), listing) };
+    }
     catch (error) {
       if (error instanceof ShelfUnreadableError) throw new WebError(503, "shelf_unreadable");
       throw error;
     }
+  }
+
+  private shelfPurgedAt = 0;
+  /** Expired trash goes at most once an hour, as the shelf is read or written (src/shelf/trash.ts). */
+  private purgeShelfTrash(): void {
+    const now = Date.now();
+    if (!this.options.workspaceDir || now - this.shelfPurgedAt < 3_600_000) return;
+    this.shelfPurgedAt = now;
+    const { kept } = purgeShelfTrash(this.options.workspaceDir, now);
+    if (kept.length) log.warn({ trashIds: kept }, "Expired Shelf trash entries left whole: not as a delete leaves them");
+  }
+
+  /** Whether the shelf routes can delete at all: there is a workspace (bootstrap `capabilities.shelfDelete`). */
+  shelfDeletable(): boolean { return !!this.options.workspaceDir; }
+
+  /**
+   * Moves a shelf file to its trash (src/shelf/trash.ts); every refusal the same 404, a newer version 409,
+   * a failure after the checks 500 (the file is still there).
+   */
+  shelfDelete(name: string, updatedAt: number): WebShelfTrashed {
+    if (!this.options.workspaceDir) throw new WebError(404, "shelf_file_not_found");
+    this.purgeShelfTrash();
+    const result = trashShelfFile(this.options.workspaceDir, name, updatedAt);
+    if ("refused" in result && (result.refused === "suspect" || result.refused === "unverified")) {
+      log.warn({ trashId: result.id, reason: result.refused }, result.refused === "suspect"
+        ? "Shelf delete moved something other than the file it checked into the trash; kept there, marked suspect, never purged"
+        : "Shelf delete moved the file into the trash but could not mark it checked; it stays there, out of the app's reach");
+      throw new WebError(409, "shelf_file_quarantined", { trashId: result.id, trashPath: `shelf/.trash/${result.id}`, reason: result.refused });
+    }
+    if ("refused" in result) {
+      throw result.refused === "changed" ? new WebError(409, "shelf_file_changed")
+        : result.refused === "failed" ? new WebError(500, "shelf_delete_failed") : new WebError(404, "shelf_file_not_found");
+    }
+    // A deleted file is unpinned (put back, it comes back unpinned); a failure here leaves a stale pin, never shown.
+    setShelfPin(this.options.workspaceDir, name, false);
+    return result.trashed;
+  }
+
+  /** Pins or unpins a shelf file or folder (src/shelf/pins.ts): the pins after; 404 for anything not there, 409 when full. */
+  shelfPin(path: string, pinned: boolean): string[] {
+    if (!this.options.workspaceDir) throw new WebError(404, "shelf_file_not_found");
+    const result = setShelfPin(this.options.workspaceDir, path, pinned);
+    if ("refused" in result) {
+      throw result.refused === "full" ? new WebError(409, "shelf_pins_full")
+        : result.refused === "failed" ? new WebError(500, "shelf_pin_failed") : new WebError(404, "shelf_file_not_found");
+    }
+    return result.pins;
+  }
+
+  /** Puts a trashed shelf file back; 409 when its name was taken meanwhile; null when back but not listable just after. */
+  async shelfRestore(id: string): Promise<WebShelfItem | null> {
+    if (!this.options.workspaceDir) throw new WebError(404, "shelf_trash_not_found");
+    const result = await restoreShelfFile(this.options.workspaceDir, id);
+    if ("refused" in result) {
+      throw result.refused === "taken" ? new WebError(409, "shelf_name_taken")
+        : result.refused === "failed" ? new WebError(500, "shelf_restore_failed") : new WebError(404, "shelf_trash_not_found");
+    }
+    return result.item ?? null;
   }
 
   /** The checks of src/shelf/files.ts (at most 50 MB); every refusal the same 404. */

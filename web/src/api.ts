@@ -1,15 +1,21 @@
 import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsessionDoneResult, WebSubsessionMessageResult } from "../../src/web/protocol.js";
 import type { EventEnvelope, MessageInput, WebBootstrap, WebCompactResult, WebCredentialResult, WebCredentialSubmit, WebEvent, WebPermissionDecision, WebPermissionResult, WebRequest, TaskAction, WebStreamSnapshot, WebStopResult, WebTaskActionResult } from "../../src/web/protocol.js";
 
+/** `detail`: the answer's other string fields (WebError's detail). */
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string) { super(code); }
+  constructor(readonly status: number, readonly code: string, readonly detail: Readonly<Record<string, string>> = {}) { super(code); }
 }
+function stringFields(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => entry[0] !== "error" && typeof entry[1] === "string"));
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, { ...init, credentials: "same-origin",
     headers: { "x-tomo-request": "1", ...init?.headers } });
   if (!response.ok) {
     const value = await response.json().catch(() => ({}));
-    throw new ApiError(response.status, value.error ?? "unavailable");
+    throw new ApiError(response.status, value.error ?? "unavailable", stringFields(value));
   }
   return response.json() as Promise<T>;
 }

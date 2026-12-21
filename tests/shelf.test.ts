@@ -102,8 +102,8 @@ describe("listShelf", () => {
   });
 
   it("knows kinds by extension, case-insensitively", () => {
-    expect(["a.HTML", "a.htm", "a.md", "a.pdf", "a.PNG", "a.key", "a.docx", "a.csv", "a.zip", "README"].map(shelfKind))
-      .toEqual(["page", "page", "markdown", "pdf", "image", "slides", "document", "spreadsheet", "file", "file"]);
+    expect(["a.HTML", "a.htm", "a.md", "a.pdf", "a.PNG", "a.key", "a.docx", "a.csv", "a.MOV", "a.webm", "a.zip", "README"].map(shelfKind))
+      .toEqual(["page", "page", "markdown", "pdf", "image", "slides", "document", "spreadsheet", "video", "video", "file", "file"]);
   });
 
   it("decodes entities in titles and ignores headings deeper than #", () => {

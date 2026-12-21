@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -9,10 +9,11 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { mockSdk } from "../helpers/agent-mocks.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
-import { weekStart } from "../../web/src/shelf/groups.js";
+import { dayStart, weekStart } from "../../web/src/shelf/groups.js";
 
 /**
  * The Shelf page end to end: the real page against the real web process
@@ -34,7 +35,7 @@ beforeEach(async () => {
   shelf = join(mockConfig.workspaceDir, "shelf");
   rmSync(shelf, { recursive: true, force: true });
   agent = new Agent();
-  const channel = new WebChannel(mockConfig.owner);
+  const channel = new WebChannel(mockConfig.owner, undefined, { shelfWorkspace: mockConfig.workspaceDir });
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
@@ -54,6 +55,17 @@ function put(name: string, body: string | Buffer, ageS = 0) {
   utimesSync(path, at, at);
 }
 const goShelf = async (hash = "#shelf") => { await page.evaluate((h) => { window.location.hash = h; }, hash); };
+/** Opens the Shelf's one menu (view, type, order, refresh), once the last one has finished leaving. */
+const shelfMenu = async () => {
+  await browserExpect(page.getByRole("menu")).toHaveCount(0);
+  await page.getByTestId("shelf").getByRole("button", { name: "View and filter" }).click();
+  return page.getByRole("menu");
+};
+/** Picks a type in the menu ("All": every type). */
+const pickType = async (type: string) => { await (await shelfMenu()).getByRole("menuitemradio", { name: type, exact: true }).click(); };
+const refreshShelf = async () => { await (await shelfMenu()).getByRole("menuitem", { name: "Refresh" }).click(); };
+/** The tag that says a type narrows the list; none while every type shows. */
+const typeTag = () => page.locator("[data-shelf-filter]");
 
 it("lists the shelf from the sidebar and opens a note in place", async () => {
   put("weekly-notes.md", "# Week of December 7\n\n- **Done:** the reading list\n", 60);
@@ -154,30 +166,34 @@ it("a page opens full size in the Shelf's sandboxed iframe, and reaches nothing 
 it("shows folders, opens one at its own address (kept across a reload), filters inside it, and comes back", async () => {
   put("top.md", "# Top note\n", 30);
   put("top.html", "<title>Top tool</title>", 40);
-  put("Trip/plan.md", "# Kyoto plan\n", 20);
-  put("Trip/fare.html", "<title>Fare calculator</title><p id=out>fare</p>", 10);
+  put("Trip/plan.md", "# Kyoto plan\n", 10 * 86_400 + 20);
+  put("Trip/fare.html", "<title>Fare calculator</title><p id=out>fare</p>", 10 * 86_400 + 10);
   put("Trip/deeper/hidden.md", "# Too deep\n", 5);
   mkdirSync(join(shelf, "Empty"));
   await goShelf();
   const folderCards = page.locator("[data-shelf-folder]");
   await browserExpect(folderCards).toHaveCount(2);
   await browserExpect(folderCards.nth(0)).toHaveAttribute("data-shelf-folder", "Trip");
-  await browserExpect(folderCards.nth(0)).toContainText("2 files");
-  await browserExpect(folderCards.nth(1)).toContainText("Empty");
+  await browserExpect(folderCards.nth(0)).toHaveText("Trip2");
+  await browserExpect(folderCards.nth(1)).toHaveText("Empty0");
+  // Older than today, the folder's files stay in it; only the top's are listed.
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
-  // A chip hides the folders; All brings them back.
-  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  // A type folds the folders away and looks inside them too; its tag (or All) brings them back.
+  await pickType("Apps");
   await browserExpect(folderCards).toHaveCount(0);
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveText([/Top tool/, /Fare calculator/]);
+  await browserExpect(page.getByTestId("shelf").getByRole("button", { name: "View and filter" })).toHaveAttribute("data-filtered", "true");
+  await page.getByRole("button", { name: "Show everything, not only Apps" }).click();
   await browserExpect(folderCards).toHaveCount(2);
+  await browserExpect(typeTag()).toHaveCount(0);
   await page.getByRole("button", { name: "Open folder Trip" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
   await browserExpect(page.getByRole("heading", { level: 1 })).toContainText("Trip");
   const items = page.locator("[data-shelf-item]");
   await browserExpect(items).toHaveCount(2);
   await browserExpect(page.locator('[data-shelf-item="hidden.md"]')).toHaveCount(0);
-  // The chips work inside the folder too.
-  await page.getByRole("button", { name: "Docs", exact: true }).click();
+  // The types work inside the folder too.
+  await pickType("Docs");
   await browserExpect(items).toHaveCount(1);
   await browserExpect(page.locator('[data-shelf-item="plan.md"]')).toBeVisible();
   // A reload stays in the folder.
@@ -257,7 +273,7 @@ it("says there is more when a list was cut, at the top and inside that folder on
   put("Small/one.md", "# One\n");
   const more = page.getByText("There is more on the shelf than this list shows.");
   await goShelf();
-  await browserExpect(page.locator('[data-shelf-folder="Big"]')).toContainText("501 files");
+  await browserExpect(page.locator('[data-shelf-folder="Big"]')).toHaveText("Big501");
   await browserExpect(more).toBeVisible();
   await page.getByRole("button", { name: "Open folder Big" }).click();
   await browserExpect(page.getByRole("heading", { level: 1 })).toContainText("501 things");
@@ -297,26 +313,559 @@ it("filters by kind and puts this week's things apart from earlier ones", async 
   await goShelf();
   const sections = page.locator("[data-shelf-section]");
   await browserExpect(sections).toHaveCount(2);
-  await browserExpect(sections.nth(0).getByRole("heading")).toHaveText("This week");
+  // On a Monday, the first minutes of the week are today's.
+  await browserExpect(sections.nth(0).getByRole("heading")).toHaveText(dayStart(Date.now()) === weekStart(Date.now()) ? "Today" : "This week");
   await browserExpect(sections.nth(0).locator("[data-shelf-item]")).toHaveCount(2);
   await browserExpect(sections.nth(1).getByRole("heading")).toHaveText("Earlier");
   await browserExpect(sections.nth(1).locator('[data-shelf-item="old-list.pdf"]')).toBeVisible();
-  // A chip per kind present (no Slides, no Other), All first.
-  const chips = page.getByRole("group", { name: "Show" }).getByRole("button");
-  await browserExpect(chips).toHaveText(["All", "Apps", "Docs"]);
-  await page.getByRole("button", { name: "Docs", exact: true }).click();
-  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
-  await browserExpect(page.locator('[data-shelf-item="tool.html"]')).toHaveCount(0);
-  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  // A type per kind present (no Slides, no Other), All first.
+  const menu = await shelfMenu();
+  await browserExpect(menu.locator("[data-shelf-type]")).toHaveText(["All", "Apps", "Docs", "PDF"]);
+  await menu.getByRole("menuitemradio", { name: "PDF", exact: true }).click();
+  await browserExpect(typeTag()).toHaveText("PDF");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(1);
+  await browserExpect(page.locator('[data-shelf-item="old-list.pdf"]')).toBeVisible();
+  await pickType("Apps");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(1);
   await browserExpect(sections).toHaveCount(1);
-  // An address naming an item the chip hides (a link, Back) brings everything back, and opens it.
+  // An address naming an item the type hides (a link, Back) brings everything back, and opens it.
   await goShelf("#shelf/weekly-notes.md");
   await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Week of December 7");
-  await browserExpect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(typeTag()).toHaveCount(0);
   await page.keyboard.press("Escape");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
+});
+
+it("puts what changed today first, a folder's too, under folder tags that wrap; a grid is remembered; Name sorts", async () => {
+  // Today's are dated within the time since midnight, so the test holds at any hour.
+  const sinceMidnight = (Date.now() - dayStart(Date.now())) / 1000;
+  put("today.md", "# Today note\n", sinceMidnight / 4);
+  put("Trip/route.md", "# Route\n", sinceMidnight / 2);
+  put("Trip/old.md", "# Old route\n", sinceMidnight + 3 * 86_400);
+  put("older.md", "# Older note\n", sinceMidnight + 40 * 86_400);
+  await goShelf();
+  const sections = page.locator("[data-shelf-section]");
+  await browserExpect(sections).toHaveCount(3);
+  await browserExpect(sections.nth(0)).toHaveAttribute("data-shelf-section", "folders");
+  await browserExpect(sections.nth(1).getByRole("heading")).toHaveText("Today");
+  await browserExpect(sections.nth(1).locator("[data-shelf-item]")).toHaveText([/Today note/, /Route.*Trip/]);
+  await browserExpect(sections.nth(2).getByRole("heading")).toHaveText("Earlier");
+  await browserExpect(sections.nth(2).locator("[data-shelf-item]")).toHaveText([/Older note/]);
+  await browserExpect(page.locator('[data-shelf-item="old.md"]')).toHaveCount(0);
+  // A folder's file opened from Today closes back onto the top list, not into its folder.
+  await page.getByRole("button", { name: "Open Route" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/route\.md$/);
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Route");
+  await browserExpect(page.locator("#shelf h1")).toHaveText("Shelf");
+  await page.keyboard.press("Escape");
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  // Name: one list of what Recent shows (a folder's file from today too), in another order.
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Name" }).click();
+  await browserExpect(sections).toHaveCount(2);
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveText([/Older note/, /Route.*Trip/, /Today note/]);
+  await browserExpect(page.getByRole("region", { name: "By name" })).toBeVisible();
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Recent" }).click();
+  // The grid, kept across a reload.
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Grid" }).click();
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-view", "grid");
+  await page.reload();
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-view", "grid");
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "List" }).click();
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-view", "list");
+  // Many folders on a phone: every tag shows, wrapped onto more lines, nothing scrolls sideways.
+  for (let i = 0; i < 14; i++) put(`Folder with a longer name ${i}/a.md`, "# A\n", sinceMidnight + 86_400 * (i + 2));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await refreshShelf();
+  const tags = page.locator("[data-shelf-folder]");
+  await browserExpect(tags).toHaveCount(15);
+  const boxes = await tags.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, top: r.top })));
+  expect(new Set(boxes.map((b) => b.top)).size).toBeGreaterThan(3);
+  for (const box of boxes) expect(box.left >= 0 && box.right <= 390).toBe(true);
+  expect(await page.locator('[data-shelf-section="folders"] ul').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+it("on a wide screen, a folder's file opened from the top list keeps the top list under it, whatever is picked after", async () => {
+  const sinceMidnight = (Date.now() - dayStart(Date.now())) / 1000;
+  put("today.md", "# Today note\n", sinceMidnight / 4);
+  put("Trip/route.md", "# Route\n", sinceMidnight / 2);
+  put("older.html", "<title>Older app</title>", sinceMidnight + 40 * 86_400);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  await page.getByRole("button", { name: "Open Route" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/route\.md$/);
+  const title = page.getByRole("region", { name: "Shelf" }).getByRole("heading", { level: 1 });
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Route");
+  await browserExpect(title).toHaveText("Shelf");
+  // A type the file is not: the top list, narrowed, never the file's folder; the file stays beside it.
+  await pickType("Apps");
+  await browserExpect(typeTag()).toHaveText("Apps");
+  await browserExpect(page.getByRole("button", { name: "View and filter, showing only Apps" })).toBeVisible();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveText([/Older app/]);
+  await browserExpect(title).toHaveText("Shelf");
+  await browserExpect(page.locator("[data-shelf-back]")).toHaveCount(0);
+  await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Route");
+  // Another order, then the type cleared: still the top list.
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Size" }).click();
+  await browserExpect(title).toHaveText("Shelf");
+  await typeTag().click();
+  await browserExpect(typeTag()).toHaveCount(0);
+  await browserExpect(title).toHaveText("Shelf");
+  await browserExpect(page.locator('[data-shelf-item="today.md"]')).toBeVisible();
+  await browserExpect(page.getByRole("button", { name: "Open Route" })).toHaveAttribute("aria-current", "true");
+});
+
+it("the menu works from the keyboard, keeps the order across a reload, and a stored choice that is not one falls back", async () => {
+  put("b.md", "# Bravo\n", 10);
+  put("a.md", "# Alpha\n", 20);
+  await page.evaluate(() => { localStorage.setItem("tomo.shelf.view", "tiles"); localStorage.setItem("tomo.shelf.sort", "{bad"); });
+  await goShelf();
+  const items = page.locator("[data-shelf-item]");
+  await browserExpect(items).toHaveText([/Bravo/, /Alpha/]);
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-view", "list");
+  const button = page.getByTestId("shelf").getByRole("button", { name: "View and filter" });
+  const menu = page.getByRole("menu");
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(menu.getByRole("menuitemradio", { name: "List" })).toBeFocused();
+  // Radix moves focus a task after the key: each step is awaited.
+  for (const next of ["Grid", "Recent", "Name"]) {
+    await page.keyboard.press("ArrowDown");
+    await browserExpect(menu.getByRole("menuitemradio", { name: next })).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
+  await browserExpect(menu).toHaveCount(0);
+  await browserExpect(items).toHaveText([/Alpha/, /Bravo/]);
+  await browserExpect(button).toBeFocused();
+  await page.keyboard.press("Enter");
+  await browserExpect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await browserExpect(menu).toHaveCount(0);
+  await browserExpect(button).toBeFocused();
+  await page.reload();
+  await browserExpect(items).toHaveText([/Alpha/, /Bravo/]);
+});
+
+it("searches names across folders, every word, best first with the matches marked; a type narrows; / opens it, Escape clears then closes", async () => {
+  put("kyoto-map.png", "png", 30);
+  put("Trip/Kyoto plan.md", "# Kyoto plan\n", 40 * 86_400);
+  put("notes.md", "# Reading notes\n", 50);
+  put("kyoto-receipt.md", "# Receipt\n", 70);
+  put("Kyoto/hotel.html", "<title>Hotel booking</title>", 60 * 86_400);
+  await goShelf();
+  await browserExpect(page.locator("[data-shelf-item]").first()).toBeVisible();
+  // A type picked before the search carries in, and comes back when it closes.
+  await pickType("Docs");
+  await browserExpect(typeTag()).toHaveText("Docs");
+  // Not while a menu is open.
+  await shelfMenu();
+  await page.keyboard.press("/");
+  await browserExpect(page.getByRole("searchbox")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await browserExpect(page.getByRole("menu")).toHaveCount(0);
+  await page.keyboard.press("/");
+  const field = page.getByRole("searchbox", { name: "Search the shelf" });
+  await browserExpect(field).toBeFocused();
+  await field.fill("KYOTO");
+  const results = page.locator('[data-shelf-section="results"] [data-shelf-item]');
+  const types = page.getByRole("group", { name: "Type" }).getByRole("button");
+  await browserExpect(types).toHaveText(["All", "Apps", "Docs", "Images"]);
+  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(results).toHaveText([/^Kyoto plan.*Trip/, /^Receipt/]);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  // Titles that start with it, newest first; one found by its file name (shown, marked); one by its folder's name.
+  await browserExpect(results).toHaveText([/^kyoto-map\.png/, /^Kyoto plan.*Trip/, /^Receipt.*kyoto-receipt\.md/, /^Hotel booking.*Kyoto/]);
+  await browserExpect(page.getByRole("status").filter({ hasText: "4 results" })).toHaveCount(1);
+  await browserExpect(page.locator('[data-shelf-item="Kyoto plan.md"] [data-shelf-mark]')).toHaveText(["Kyoto"]);
+  await browserExpect(page.locator('[data-shelf-item="kyoto-receipt.md"] [data-shelf-file-name] [data-shelf-mark]')).toHaveText(["kyoto"]);
+  await browserExpect(page.locator('[data-shelf-item="hotel.html"] [data-shelf-mark]')).toHaveCount(0);
+  // No folder tags while searching: each result names its folder.
+  await browserExpect(page.locator("[data-shelf-folder]")).toHaveCount(0);
+  // Every word, each marked.
+  await field.fill("plan kyoto");
+  await browserExpect(results).toHaveText([/^Kyoto plan/]);
+  await browserExpect(page.locator('[data-shelf-item="Kyoto plan.md"] [data-shelf-mark]')).toHaveText(["Kyoto", "plan"]);
+  await browserExpect(page.getByRole("status").filter({ hasText: "1 result" })).toHaveCount(1);
+  await field.fill("KYOTO");
+  await page.getByRole("button", { name: "Images", exact: true }).click();
+  await browserExpect(results).toHaveText([/^kyoto-map\.png/]);
+  await page.getByRole("button", { name: "Docs", exact: true }).click();
+  // A result in a folder opens over the results, and closing comes back to them.
+  await page.getByRole("button", { name: "Open Kyoto plan" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/Kyoto%20plan\.md$/);
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Kyoto plan");
+  await page.keyboard.press("Escape");
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(field).toHaveValue("KYOTO");
+  await browserExpect(results).toHaveCount(2);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await browserExpect(results).toHaveCount(4);
+  await field.fill("nowhere");
+  await browserExpect(page.locator("[data-shelf-no-results]")).toHaveText("Nothing named “nowhere”.");
+  // Escape while an input method is composing belongs to it: the words stay.
+  await field.evaluate((el) => { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true })); });
+  await field.evaluate((el) => { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 229, bubbles: true })); });
+  await browserExpect(field).toHaveValue("nowhere");
+  await field.press("Escape");
+  await browserExpect(field).toHaveValue("");
+  await field.press("Escape");
+  await browserExpect(field).toHaveCount(0);
+  await browserExpect(page.getByRole("button", { name: "Search the shelf" })).toBeFocused();
+  await browserExpect(typeTag()).toHaveText("Docs");
+  await typeTag().click();
+  await browserExpect(page.locator("[data-shelf-folder]")).toHaveCount(2);
+});
+
+it("on a wide screen, typing on after opening a result keeps the results beside it, never the result's folder", async () => {
+  put("Trip/Kyoto plan.md", "# Kyoto plan\n", 40 * 86_400);
+  put("kyoto-map.png", "png", 30);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  await page.getByRole("button", { name: "Search the shelf" }).click();
+  const field = page.getByRole("searchbox", { name: "Search the shelf" });
+  await field.fill("kyoto");
+  await page.getByRole("button", { name: "Open Kyoto plan" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/Kyoto%20plan\.md$/);
+  await browserExpect(page.getByTestId("shelf-pane").locator("[data-preview-markdown] h1")).toHaveText("Kyoto plan");
+  await field.fill("kyoto map");
+  await browserExpect(page.locator('[data-shelf-section="results"] [data-shelf-item]')).toHaveText([/^kyoto-map\.png/]);
+  await browserExpect(field).toBeVisible();
+  await browserExpect(page.locator("[data-shelf-back]")).toHaveCount(0);
+  await field.fill("");
+  await browserExpect(page.locator("[data-shelf-back]")).toHaveCount(0);
+  await browserExpect(page.locator('[data-shelf-item="kyoto-map.png"]')).toBeVisible();
+  await browserExpect(page.getByTestId("shelf-pane").locator("[data-preview-markdown] h1")).toHaveText("Kyoto plan");
+});
+
+it("an item's menu downloads, copies its link and deletes it (asked first) with an Undo that puts it back; a right click or Delete asks too", async () => {
+  put("weekly-notes.md", "# Week of December 7\n", 60);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+  await goShelf();
+  const row = page.locator('[data-shelf-item="weekly-notes.md"]');
+  const menu = page.getByRole("menu");
+  const more = page.getByRole("button", { name: "More for Week of December 7" });
+  const toast = page.locator("[data-shelf-toast]");
+  await row.hover();
+  await more.click();
+  await menu.getByRole("menuitem", { name: "Copy link" }).click();
+  await browserExpect(toast).toHaveText("Link copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${base}/#shelf/weekly-notes.md`);
+  await browserExpect(menu).toHaveCount(0);
+  await more.click();
+  const download = page.waitForEvent("download");
+  await menu.getByRole("menuitem", { name: "Download" }).click();
+  expect((await download).suggestedFilename()).toBe("weekly-notes.md");
+  // A right click opens the same menu; Delete asks first, and Cancel keeps the file.
+  await browserExpect(menu).toHaveCount(0);
+  await row.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Delete…" }).click();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog).toContainText("Delete “Week of December 7”?");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await browserExpect(dialog).toHaveCount(0);
+  expect(existsSync(join(shelf, "weekly-notes.md"))).toBe(true);
+  // The Delete key on a row asks too; then it is gone, from the list and the disk, until Undo.
+  await page.getByRole("button", { name: "Open Week of December 7" }).focus();
+  await page.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(row).toHaveCount(0);
+  expect(existsSync(join(shelf, "weekly-notes.md"))).toBe(false);
+  await browserExpect(toast).toContainText("Deleted “Week of December 7”");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(row).toHaveCount(1);
+  expect(readFileSync(join(shelf, "weekly-notes.md"), "utf8")).toBe("# Week of December 7\n");
+  // Changed on disk since the list was read: not deleted, and the dialog says why.
+  put("weekly-notes.md", "# Week of December 14\n");
+  await browserExpect(menu).toHaveCount(0);
+  await row.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Delete…" }).click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(dialog).toContainText("It changed after this list was read.");
+  expect(readFileSync(join(shelf, "weekly-notes.md"), "utf8")).toBe("# Week of December 14\n");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+it("after a delete focus goes to the next row; ⌘Z undoes; a notice held by the pointer or focus stays, and the next one is not held", async () => {
+  put("a.md", "# Alpha\n", 10);
+  put("b.md", "# Bravo\n", 20);
+  await goShelf();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  const toast = page.locator("[data-shelf-toast]");
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(0);
+  await browserExpect(page.getByRole("button", { name: "Open Bravo" })).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
+  await browserExpect(toast).toHaveText("Put back “Alpha”");
+  // Undo pressed with the pointer on the notice: the notice that follows still goes by itself.
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(toast).toHaveText("Put back “Alpha”");
+  await page.mouse.move(0, 0);
+  await browserExpect(toast).toHaveCount(0, { timeout: 9000 });
+  // Focus on the notice holds it.
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.getByRole("button", { name: "Open Bravo" })).toBeFocused();
+  await toast.getByRole("button", { name: "Undo" }).focus();
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(7000);
+  await browserExpect(toast).toContainText("Deleted “Alpha”");
+  await page.keyboard.press("Enter");
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
+});
+
+it("an Undo that fails stays, one per file, with Try again, past its time and other notices, until it works or is dismissed", async () => {
+  put("a.md", "# Alpha\n", 10);
+  put("b.md", "# Bravo\n", 20);
+  put("c.md", "# Charlie\n", 30);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+  await goShelf();
+  const toast = page.locator("[data-shelf-toast]");
+  const stuck = page.locator("[data-shelf-toast-stuck]");
+  const deleteRow = async (title: string) => {
+    await page.getByRole("button", { name: `Open ${title}` }).focus();
+    await page.keyboard.press("Delete");
+    await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+    await browserExpect(page.getByRole("button", { name: `Open ${title}` })).toHaveCount(0);
+  };
+  await page.route("**/api/v1/shelf/restore", (route) => route.abort());
+  // Two files whose Undo fails one after the other: two notices, neither replacing the other.
+  await deleteRow("Alpha");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(stuck).toHaveCount(1);
+  await deleteRow("Bravo");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(stuck).toHaveCount(2);
+  await browserExpect(stuck.first()).toContainText("Couldn't put it back. It's still in the shelf's trash");
+  // Another notice comes and goes beside them; the time passes; they stay.
+  await page.locator('[data-shelf-item="c.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Copy link" }).click();
+  await browserExpect(toast).toHaveText("Link copied");
+  await page.mouse.move(0, 0);
+  await browserExpect(toast).toHaveCount(0, { timeout: 9000 });
+  await browserExpect(stuck).toHaveCount(2);
+  await page.unroute("**/api/v1/shelf/restore");
+  await stuck.first().getByRole("button", { name: "Try again" }).click();
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
+  await browserExpect(toast).toHaveText("Put back “Alpha”");
+  expect(readFileSync(join(shelf, "a.md"), "utf8")).toBe("# Alpha\n");
+  // Bravo's is still there, with its own Try again; dismissed by hand.
+  await browserExpect(stuck).toHaveCount(1);
+  await stuck.getByRole("button", { name: "Dismiss" }).click();
+  await browserExpect(stuck).toHaveCount(0);
+});
+
+it("a delete the server quarantined says where it is kept, and the notice stays until dismissed", async () => {
+  put("a.md", "# Alpha\n", 10);
+  await goShelf();
+  await page.route("**/api/v1/shelf/file", (route) => route.fulfill({ status: 409, contentType: "application/json",
+    body: JSON.stringify({ error: "shelf_file_quarantined", trashId: "1700000000000-0123456789abcdef.suspect", trashPath: "shelf/.trash/1700000000000-0123456789abcdef.suspect" }) }));
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-delete-dialog]")).toHaveCount(0);
+  const stuck = page.locator("[data-shelf-toast-stuck]");
+  await browserExpect(stuck).toContainText("shelf/.trash/1700000000000-0123456789abcdef.suspect");
+  await browserExpect(stuck.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await page.waitForTimeout(7000);
+  await browserExpect(stuck).toHaveCount(1);
+  await stuck.getByRole("button", { name: "Dismiss" }).click();
+  await browserExpect(stuck).toHaveCount(0);
+});
+
+it("a delete that moved the file but could not mark it safe to undo offers no Undo, only a notice of where it is", async () => {
+  put("a.md", "# Alpha\n", 10);
+  await goShelf();
+  await page.route("**/api/v1/shelf/file", (route) => route.fulfill({ status: 409, contentType: "application/json",
+    body: JSON.stringify({ error: "shelf_file_quarantined", trashId: "1700000000000-0123456789abcdef", trashPath: "shelf/.trash/1700000000000-0123456789abcdef", reason: "unverified" }) }));
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  const stuck = page.locator("[data-shelf-toast-stuck]");
+  await browserExpect(stuck).toContainText("can't be put back from here");
+  await browserExpect(stuck).toContainText("shelf/.trash/1700000000000-0123456789abcdef");
+  await browserExpect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await browserExpect(stuck.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});
+
+it("a delete that fails for the network can be tried again; the dialog opens again without the old error; Cancel leads on a phone", async () => {
+  put("a.md", "# Alpha\n", 10);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goShelf();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  const confirm = dialog.getByRole("button", { name: "Delete", exact: true });
+  await page.route("**/api/v1/shelf/file", (route) => route.abort());
+  await page.locator('[data-shelf-item="a.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete…" }).click();
+  const [cancelBox, deleteBox] = [await dialog.getByRole("button", { name: "Cancel" }).boundingBox(), await confirm.boundingBox()];
+  expect(cancelBox!.y).toBeLessThan(deleteBox!.y);
+  await confirm.click();
+  await browserExpect(dialog).toContainText("Couldn't delete it.");
+  await browserExpect(confirm).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await browserExpect(dialog).toHaveCount(0);
+  await page.unroute("**/api/v1/shelf/file");
+  await page.locator('[data-shelf-item="a.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete…" }).click();
+  await browserExpect(dialog).not.toContainText("Couldn't delete it.");
+  await confirm.click();
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(0);
+});
+
+it("a right click or a long press inside an item's open note is the note's, never the item's menu; Copy link works without the Clipboard API", async () => {
+  put("weekly-notes.md", "# Week of December 7\n\nSome words to select.\n", 60);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goShelf();
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  const note = page.locator("[data-file-preview] [data-preview-markdown] p");
+  await browserExpect(note).toHaveText("Some words to select.");
+  await note.click({ button: "right" });
+  const at = (await note.boundingBox())!;
+  const touch = { pointerType: "touch", bubbles: true, clientX: at.x + 10, clientY: at.y + 5 };
+  await note.dispatchEvent("pointerdown", touch);
+  await page.waitForTimeout(700);
+  await note.dispatchEvent("pointerup", touch);
+  await browserExpect(page.getByRole("menu")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("refused")) } }); });
+  await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Copy link" }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toHaveText("Link copied");
+});
+
+it("a finger held on an item opens its menu, and the tap that ends the hold opens nothing", async () => {
+  put("trip/plan.md", "# Kyoto plan\n", 120);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+  await goShelf();
+  const menu = page.getByRole("menu");
+  const plan = page.locator('[data-shelf-path="trip/plan.md"]');
+  const at = (await plan.boundingBox())!;
+  const touch = { pointerType: "touch", bubbles: true, clientX: at.x + 40, clientY: at.y + at.height / 2 };
+  await plan.dispatchEvent("pointerdown", touch);
+  await browserExpect(menu.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await plan.dispatchEvent("pointerup", touch);
+  await plan.getByRole("button", { name: "Open Kyoto plan" }).dispatchEvent("click");
+  await menu.getByRole("menuitem", { name: "Copy link" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${base}/#shelf/trip/plan.md`);
+  await browserExpect(page).toHaveURL(/#shelf$/);
+});
+
+it("pins a file and a folder to the top from their menus, kept by the server across a reload, and unpins", async () => {
+  put("old-notes.md", "# Old notes\n", 10 * 86_400);
+  put("fresh.md", "# Fresh\n", 60);
+  put("Trip/plan.md", "# Kyoto plan\n", 12 * 86_400);
+  put("Alpha/a.md", "# A\n", 5 * 86_400);
+  await goShelf();
+  const menu = page.getByRole("menu");
+  const pinnedSection = page.locator('[data-shelf-section="pinned"]');
+  const tags = page.locator("[data-shelf-folder]");
+  await browserExpect(tags).toHaveText([/Alpha/, /Trip/]);
+  await browserExpect(pinnedSection).toHaveCount(0);
+  // A file from Earlier goes to Pinned, above Today, and leaves Earlier.
+  await page.locator('[data-shelf-item="old-notes.md"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Pin to top" }).click();
+  await browserExpect(pinnedSection.locator("[data-shelf-item]")).toHaveText([/Old notes/]);
+  await browserExpect(pinnedSection).toHaveCount(1);
+  const order = await page.locator("[data-shelf-section]").evaluateAll((all) => all.map((el) => el.getAttribute("data-shelf-section")));
+  expect(order.slice(0, 3)).toEqual(["folders", "pinned", "today"]);
+  await browserExpect(page.locator('[data-shelf-section="earlier"] [data-shelf-item="old-notes.md"]')).toHaveCount(0);
+  // A folder's file pinned from inside it shows at the top too.
+  await page.locator('[data-shelf-folder="Trip"]').click();
+  await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Pin to top" }).click();
+  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item="plan.md"]')).toHaveCount(1);
+  await page.locator("[data-shelf-back]").click();
+  await browserExpect(pinnedSection.locator("[data-shelf-item]")).toHaveText([/Kyoto plan/, /Old notes/]);
+  // A folder, from its tag's menu: it leads the tags, with a pin for its icon.
+  await browserExpect(menu).toHaveCount(0);
+  await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Pin to top" }).click();
+  await browserExpect(tags).toHaveText([/Trip/, /Alpha/]);
+  await browserExpect(page.getByRole("button", { name: "Open folder Trip, 1 file, pinned" })).toBeVisible();
+  expect(JSON.parse(readFileSync(join(shelf, ".pins.json"), "utf8"))).toEqual({ v: 1, pins: ["Trip/", "Trip/plan.md", "old-notes.md"] });
+  // Kept by the server.
+  await page.reload();
+  await browserExpect(pinnedSection.locator("[data-shelf-item]")).toHaveText([/Kyoto plan/, /Old notes/]);
+  await browserExpect(tags).toHaveText([/Trip/, /Alpha/]);
+  // Unpin: back in its place.
+  await page.locator('[data-shelf-item="old-notes.md"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Unpin" }).click();
+  await browserExpect(pinnedSection.locator("[data-shelf-item]")).toHaveText([/Kyoto plan/]);
+  await browserExpect(page.locator('[data-shelf-section="earlier"] [data-shelf-item="old-notes.md"]')).toHaveCount(1);
+});
+
+it("pins from the keyboard: focus stays on the row and the tag as they move; Shift+F10 opens a tag's menu", async () => {
+  put("a.md", "# Alpha\n", 10);
+  put("b.md", "# Bravo\n", 20 * 86_400);
+  put("Trip/plan.md", "# Plan\n", 40 * 86_400);
+  put("Alpha/notes.md", "# Notes\n", 50);
+  await goShelf();
+  const menu = page.getByRole("menu");
+  const more = page.getByRole("button", { name: "More for Bravo" });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(menu).toBeVisible();
+  // Ask about this, Download, Copy link, Pin to top.
+  for (const next of ["Download", "Copy link", "Pin to top"]) {
+    await page.keyboard.press("ArrowDown");
+    await browserExpect(menu.getByRole("menuitem", { name: next })).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
+  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item="b.md"]')).toHaveCount(1);
+  await browserExpect(more).toBeFocused();
+  const trip = page.locator('[data-shelf-folder="Trip"]');
+  await trip.focus();
+  await page.keyboard.press("Shift+F10");
+  await browserExpect(menu.getByRole("menuitem", { name: "Pin to top" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await browserExpect(page.locator("[data-shelf-folder]")).toHaveText([/Trip/, /Alpha/]);
+  await browserExpect(trip).toBeFocused();
+  // Escape from the tag's menu gives focus back to the tag too.
+  await page.keyboard.press("Shift+F10");
+  await browserExpect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await browserExpect(menu).toHaveCount(0);
+  await browserExpect(trip).toBeFocused();
+});
+
+it("Ask about this takes the file to the owner's conversation: a strip over the composer, the agent told where it is, a card that opens it again", async () => {
+  put("Trip/plan.md", "# Kyoto plan\n", 60);
+  const seen: string[] = [];
+  mockSdk.responseFn = (text) => { seen.push(text); return "It is missing day 3."; };
+  await goShelf("#shelf/Trip/");
+  await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
+  await browserExpect(page).not.toHaveURL(/#shelf/);
+  const strip = page.getByRole("group", { name: "Asking about a Shelf file" });
+  await browserExpect(strip).toContainText("Kyoto plan");
+  const input = page.getByRole("textbox", { name: "Message Tomo" });
+  await browserExpect(input).toBeFocused();
+  // Escape lets it go; asked again, it is back.
+  await input.press("Escape");
+  await browserExpect(strip).toHaveCount(0);
+  await page.goBack();
+  await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
+  await browserExpect(strip).toContainText("Kyoto plan");
+  await input.fill("What's missing?");
+  await input.press("Enter");
+  await browserExpect(strip).toHaveCount(0);
+  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "It is missing day 3." })).toBeVisible();
+  expect(seen.join("\n")).toContain(`[Asking about a Shelf file: "Kyoto plan" (shelf:Trip/plan.md) at ${join(realpathSync(shelf), "Trip", "plan.md")}. Open it if you need its contents.] What's missing?`);
+  // The owner's bubble: the card, then the question, never the marker; the card opens the file on the Shelf.
+  const bubble = page.locator("article.message.user").filter({ hasText: "What's missing?" }).last();
+  await browserExpect(bubble).not.toContainText("Asking about");
+  await bubble.getByRole("link", { name: "Open Kyoto plan on the Shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/plan\.md$/);
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1, [data-shelf-pane] h1").first()).toHaveText("Kyoto plan");
 });
 
 it("on a wide screen shows the list and the chosen item side by side", async () => {
@@ -345,12 +894,12 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   await pane.getByRole("button", { name: "Exit full screen" }).focus();
   await page.keyboard.press("Escape");
   await browserExpect(pane).not.toHaveAttribute("data-expanded");
-  // A chip picked while an app is shown still filters; the preview stays.
-  await page.getByRole("button", { name: "Docs", exact: true }).click();
-  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  // A type picked while an app is shown still filters; the preview stays.
+  await pickType("Docs");
+  await browserExpect(typeTag()).toHaveText("Docs");
   await browserExpect(page.locator('[data-shelf-item="tool.html"]')).toHaveCount(0);
   await browserExpect(frame).toBeVisible();
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await pickType("All");
   // A note reads in the pane, not in an overlay.
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
@@ -372,15 +921,15 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   await browserExpect(shelfView).toHaveAttribute("data-layout", "list");
   await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] strong")).toHaveText("Done:");
   await page.keyboard.press("Escape");
-  // Filtered beside a preview, then narrowed: the chips go back to All, so the named note is open.
+  // Filtered beside a preview, then narrowed: the type goes back to All, so the named note is open.
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
-  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await pickType("Apps");
   await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
   await browserExpect(page.locator('[data-shelf-item="weekly-notes.md"]')).toHaveCount(0);
   await page.setViewportSize({ width: 900, height: 900 });
   await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] strong")).toHaveText("Done:");
-  await browserExpect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(typeTag()).toHaveCount(0);
   await page.keyboard.press("Escape");
   // A note opened from the narrow list is in the address too, so widening shows it in the pane.
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
@@ -473,7 +1022,7 @@ it("on a wide screen a PDF shows in the pane, in the browser's own viewer, with 
   expect((await download).suggestedFilename()).toBe("Reading list.pdf");
   // A file named .pdf that is not one is never framed: the pane says there is no preview and offers the download.
   put("not-really.pdf", "<!doctype html><p>not a pdf</p>", 5);
-  await page.getByTestId("shelf").getByRole("button", { name: "Refresh" }).click();
+  await refreshShelf();
   await page.getByRole("button", { name: "Open not-really.pdf" }).click();
   await browserExpect(pane).toContainText("No preview for this kind of file.");
   await browserExpect(pane.getByTestId("shelf-pdf")).toHaveCount(0);
@@ -529,7 +1078,7 @@ it("a video the browser cannot play gets the no-preview card and its download, n
   await browserExpect(pane.getByRole("button", { name: "Download broken.mp4" })).toHaveCount(2);
   // Another video, picked next, gets its own try.
   put("Walkthrough.webm", CLIP, 5);
-  await page.getByTestId("shelf").getByRole("button", { name: "Refresh" }).click();
+  await refreshShelf();
   await page.getByRole("button", { name: "Open Walkthrough.webm" }).click();
   await browserExpect(pane.getByTestId("shelf-video")).toBeVisible();
 });

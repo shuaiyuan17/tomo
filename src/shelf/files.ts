@@ -29,7 +29,7 @@ const MAX_TITLE_CHARS = 200;
 /** Any script, spaces, emoji; no slash, control or invisible format character, no leading dot or space. One path component. */
 const SHELF_NAME = /^[^./\\\s\p{Cc}\p{Cf}][^/\\\p{Cc}\p{Cf}]{0,199}$/u;
 
-export type ShelfKind = "page" | "markdown" | "text" | "pdf" | "image" | "slides" | "document" | "spreadsheet" | "file";
+export type ShelfKind = "page" | "markdown" | "text" | "pdf" | "image" | "slides" | "document" | "spreadsheet" | "video" | "file";
 
 const KINDS: Record<string, ShelfKind> = {
   html: "page", htm: "page",
@@ -40,6 +40,7 @@ const KINDS: Record<string, ShelfKind> = {
   pptx: "slides", ppt: "slides", key: "slides",
   docx: "document", doc: "document", pages: "document", rtf: "document",
   xlsx: "spreadsheet", xls: "spreadsheet", csv: "spreadsheet", numbers: "spreadsheet",
+  mp4: "video", m4v: "video", mov: "video", webm: "video",
 };
 
 export interface ShelfItem {
@@ -66,6 +67,9 @@ interface ShelfFolder {
   truncated?: true;
 }
 
+/** A Shelf file named elsewhere (a message asking about it): its path, and its title and kind as they were then. */
+export interface ShelfRef { path: string; title?: string; kind?: ShelfKind }
+
 export interface ShelfListing {
   /** The files at the top of the shelf. */
   items: ShelfItem[];
@@ -80,7 +84,7 @@ export class ShelfUnreadableError extends Error {
   constructor() { super("shelf unreadable"); }
 }
 
-function isShelfName(name: string): boolean {
+export function isShelfName(name: string): boolean {
   return SHELF_NAME.test(name) && Buffer.byteLength(name) <= 255;
 }
 
@@ -103,7 +107,7 @@ export function shelfKind(name: string): ShelfKind {
 }
 
 /** Null when absent; throws ShelfUnreadableError when not a real directory exactly there. */
-function shelfDirectory(workspaceDir: string): string | null {
+export function shelfDirectory(workspaceDir: string): string | null {
   let workspace: string;
   try { workspace = realpathSync.native(workspaceDir); } catch { throw new ShelfUnreadableError(); }
   const want = join(workspace, SHELF_DIR);
@@ -208,7 +212,7 @@ async function scan(path: string, budget: { scan: number; truncated: boolean }):
 }
 
 /** Only a real directory exactly there, inside the shelf. */
-function folderPath(dir: string, name: string): string | undefined {
+export function folderPath(dir: string, name: string): string | undefined {
   if (!isShelfName(name)) return undefined;
   const want = join(dir, name);
   try {
@@ -252,6 +256,15 @@ async function toItems(dir: string, found: Found[], folder?: string): Promise<Sh
     items.push({ name, ...(folder ? { folder } : {}), kind, title: title || name, size, updatedAt: Math.round(mtimeMs) });
   }
   return items;
+}
+
+/** One file as a listing shows it (title read), or undefined when it is not an ordinary single-link file there. */
+export async function shelfItemAt(dir: string, name: string, folder?: string): Promise<ShelfItem | undefined> {
+  try {
+    const stat = await lstat(join(dir, name));
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SHELF_FILE_BYTES) return undefined;
+    return (await toItems(dir, [{ name, size: stat.size, mtimeMs: stat.mtimeMs }], folder))[0];
+  } catch { return undefined; }
 }
 
 /** Opened as openNoFollow does, asynchronously. */

@@ -90,6 +90,7 @@ export const chat = {
     suggestion: "Use this as your message", resending: "Resending an interrupted message", restoring: "Restoring attachments…",
     resendNote: "The original is dismissed once this one is accepted.", notResend: "Not a resend",
     replying: "Replying", replyingTo: "Replying to {{who}}", cancelReply: "Cancel reply", cancelReplyTitle: "Cancel reply (Esc)",
+    askingAbout: "Asking about a Shelf file", cancelAsk: "Don't ask about this file",
     attachFiles: "Attach files", attachImages: "Attach images", attachFilesTitle: "Attach photos or files (or drop / paste them)",
     attachImagesTitle: "Attach images (or drop / paste them)", uploadsOff: "Uploads are off (saveInboundImages and saveInboundFiles are false in config)",
     label: "Message {{agent}}", groupPlaceholder: "This group is read-only", placeholder: "What's on your mind?",
@@ -173,5 +174,6 @@ export const chat = {
     unnamedPlace: "Pinned location",
   },
   markdown: { done: "Completed task", open: "Incomplete task", image: "[Image: {{alt}}]", imageNotLoaded: "[Image: not loaded]" },
+  shelfAsk: { open: "Open {{title}} on the Shelf", where: "On the Shelf" },
   composerWho: { earlier: "an earlier message", self: "yourself", agent: "{{agent}}" },
 } as const;

@@ -499,6 +499,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   const { uploadsDir } = await import("../web/uploads.js");
   const web = new WebChannel(config.owner, undefined, {
     uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },
+    shelfWorkspace: config.workspaceDir,
     transcribeVoice,
     outgoingMedia: await webOutgoingMedia(agent, config.workspaceDir, log),
     journal: new WebRequestJournal(join(config.tomoHome, "data", "web", "requests.jsonl")),

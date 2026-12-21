@@ -18,6 +18,8 @@ export interface WebServer {
   uploadKinds: { images: boolean; files: boolean };
   maxFileBytes: number;
   maxUploadBytes: number;
+  /** The HTTPS address Tailscale Serve gives this web UI (`web.externalOrigin`), when set. */
+  externalOrigin?: string;
   uploadMs: number;
   /** Uploads and downloads counted apart, so slow ones do not hold up the page. `inspecting`: the one bounded disk inspection. */
   load: { active: number; uploading: number; downloading: number; inspecting: boolean };

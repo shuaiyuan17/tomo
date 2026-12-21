@@ -1,6 +1,6 @@
 /**
  * Selection highlights move instead of blinking: the sidebar's current place,
- * the theme toggle's thumb and the Shelf's filter chip are each one shared
+ * the theme toggle's thumb and the Shelf search's type chip are each one shared
  * element (Motion's `layoutId`) that glides from the old choice to the new
  * one, frame by frame in a real browser. It turns mid-way without a jump,
  * stays glued to its item when nothing was picked (a reload, a resize, the
@@ -37,7 +37,6 @@ beforeEach(async () => {
   shelf = join(mockConfig.workspaceDir, "shelf");
   rmSync(shelf, { recursive: true, force: true });
   mkdirSync(shelf, { recursive: true });
-  // Three kinds, so three chips besides All.
   for (const [name, body] of [["tool.html", "<title>Pour-over calculator</title><p>hi</p>"], ["weekly-notes.md", "# Week of December 7\n"], ["reading-list.pdf", "%PDF-1.4\n"]] as const) {
     writeFileSync(join(shelf, name), body);
     const at = Date.now() / 1000 - 60;
@@ -186,18 +185,24 @@ const LABEL_CONTRAST = `
   return Math.round(low * 100) / 100;
 `;
 
-it("the Shelf's chip pill glides to the chip picked, and every label stays readable on the way", async () => {
+it("the Shelf search's type chip pill glides to the chip picked, and every label stays readable on the way", async () => {
   for (const scheme of ["light", "dark"] as const) {
     const page = await open("shelf", { colorScheme: scheme });
-    await page.locator("[data-shelf-chip=docs]").waitFor();
+    // The chips show while searching: an "e" finds all three, so three chips besides All.
+    await page.locator("[data-shelf-item]").first().waitFor();
+    await page.keyboard.press("/");
+    await page.locator("[data-shelf-search]").fill("e");
+    await browserExpect(page.locator("[data-shelf-chip]")).toHaveCount(4);
+    const last = await page.locator("[data-shelf-chip]").last().getAttribute("data-shelf-chip");
+    const lastChip = `[data-shelf-chip=${last}]`;
     // From All to the last chip: the pill passes under the chips between.
     const from = await box(page, "[data-shelf-chip=all]");
-    const to = await box(page, "[data-shelf-chip=docs]");
+    const to = await box(page, lastChip);
     // The pill covers its chip's border too.
     expectOnBox((await track(page, CHIP_PILL, async () => {}, 50)).at(-1), from, "before");
-    // The pointer rests on Docs before the click, as a hand would (its hover colour is the pill's).
-    await page.locator("[data-shelf-chip=docs]").hover();
-    const frames = await track(page, CHIP_PILL, () => page.locator("[data-shelf-chip=docs]").click(), 800, LABEL_CONTRAST);
+    // The pointer rests on the chip before the click, as a hand would (its hover colour is the pill's).
+    await page.locator(lastChip).hover();
+    const frames = await track(page, CHIP_PILL, () => page.locator(lastChip).click(), 800, LABEL_CONTRAST);
     expect(frames.every((f) => f.pills.length === 1), show(frames)).toBe(true);
     const lefts = frames.map((f) => f.pills[0]!.left);
     expect(lefts.filter((left) => left > from.left + 6 && left < to.left - 6).length, show(frames)).toBeGreaterThanOrEqual(2);
@@ -280,7 +285,7 @@ it("in the phone drawer the highlight sits on the current place, also when it ch
 it("the Shelf's header rule and the Study's tab rule are at the same height, on a desktop and a phone", async () => {
   for (const viewport of [{ width: 1280, height: 860 }, { width: 900, height: 860 }, { width: 390, height: 844 }]) {
     const page = await open("shelf", { viewport });
-    await page.locator("[data-shelf-chip=docs]").waitFor();
+    await page.locator("[data-shelf-item]").first().waitFor();
     const shelfRule = await page.locator("#shelf .border-b").first().evaluate((el) => el.getBoundingClientRect().bottom);
     await page.evaluate(() => { window.location.hash = "study/todos"; });
     await page.locator('#study [role="tablist"]').waitFor();

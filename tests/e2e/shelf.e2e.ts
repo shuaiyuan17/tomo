@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -423,6 +423,71 @@ it("searches names across folders, best first with the match marked; a type narr
   await browserExpect(field).toHaveCount(0);
   await browserExpect(page.getByRole("button", { name: "Search the shelf" })).toBeFocused();
   await browserExpect(page.locator("[data-shelf-folder]")).toHaveCount(2);
+});
+
+it("an item's menu downloads, copies its link and deletes it (asked first) with an Undo that puts it back; a right click or Delete asks too", async () => {
+  put("weekly-notes.md", "# Week of December 7\n", 60);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+  await goShelf();
+  const row = page.locator('[data-shelf-item="weekly-notes.md"]');
+  const menu = page.getByRole("menu");
+  const more = page.getByRole("button", { name: "More for Week of December 7" });
+  const toast = page.locator("[data-shelf-toast]");
+  await row.hover();
+  await more.click();
+  await menu.getByRole("menuitem", { name: "Copy link" }).click();
+  await browserExpect(toast).toHaveText("Link copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${base}/#shelf/weekly-notes.md`);
+  await browserExpect(menu).toHaveCount(0);
+  await more.click();
+  const download = page.waitForEvent("download");
+  await menu.getByRole("menuitem", { name: "Download" }).click();
+  expect((await download).suggestedFilename()).toBe("weekly-notes.md");
+  // A right click opens the same menu; Delete asks first, and Cancel keeps the file.
+  await browserExpect(menu).toHaveCount(0);
+  await row.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Delete…" }).click();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog).toContainText("Delete “Week of December 7”?");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await browserExpect(dialog).toHaveCount(0);
+  expect(existsSync(join(shelf, "weekly-notes.md"))).toBe(true);
+  // The Delete key on a row asks too; then it is gone, from the list and the disk, until Undo.
+  await page.getByRole("button", { name: "Open Week of December 7" }).focus();
+  await page.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(row).toHaveCount(0);
+  expect(existsSync(join(shelf, "weekly-notes.md"))).toBe(false);
+  await browserExpect(toast).toContainText("Deleted “Week of December 7”");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(row).toHaveCount(1);
+  expect(readFileSync(join(shelf, "weekly-notes.md"), "utf8")).toBe("# Week of December 7\n");
+  // Changed on disk since the list was read: not deleted, and the dialog says why.
+  put("weekly-notes.md", "# Week of December 14\n");
+  await browserExpect(menu).toHaveCount(0);
+  await row.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Delete…" }).click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(dialog).toContainText("It changed after this list was read.");
+  expect(readFileSync(join(shelf, "weekly-notes.md"), "utf8")).toBe("# Week of December 14\n");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+it("a finger held on an item opens its menu, and the tap that ends the hold opens nothing", async () => {
+  put("trip/plan.md", "# Kyoto plan\n", 120);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+  await goShelf();
+  const menu = page.getByRole("menu");
+  const plan = page.locator('[data-shelf-path="trip/plan.md"]');
+  const at = (await plan.boundingBox())!;
+  const touch = { pointerType: "touch", bubbles: true, clientX: at.x + 40, clientY: at.y + at.height / 2 };
+  await plan.dispatchEvent("pointerdown", touch);
+  await browserExpect(menu.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await plan.dispatchEvent("pointerup", touch);
+  await plan.getByRole("button", { name: "Open Kyoto plan" }).dispatchEvent("click");
+  await menu.getByRole("menuitem", { name: "Copy link" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${base}/#shelf/trip/plan.md`);
+  await browserExpect(page).toHaveURL(/#shelf$/);
 });
 
 it("on a wide screen shows the list and the chosen item side by side", async () => {

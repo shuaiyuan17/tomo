@@ -620,6 +620,24 @@ it("after a delete focus goes to the next row; ⌘Z undoes; a notice held by the
   await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
 });
 
+it("an Undo that fails keeps the trashed file within reach: Try again puts it back", async () => {
+  put("a.md", "# Alpha\n", 10);
+  await goShelf();
+  const toast = page.locator("[data-shelf-toast]");
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(0);
+  await page.route("**/api/v1/shelf/restore", (route) => route.abort());
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(toast).toContainText("Couldn't put it back. It's still in the shelf's trash");
+  await page.unroute("**/api/v1/shelf/restore");
+  await toast.getByRole("button", { name: "Try again" }).click();
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
+  await browserExpect(toast).toHaveText("Put back “Alpha”");
+  expect(readFileSync(join(shelf, "a.md"), "utf8")).toBe("# Alpha\n");
+});
+
 it("a delete that fails for the network can be tried again; the dialog opens again without the old error; Cancel leads on a phone", async () => {
   put("a.md", "# Alpha\n", 10);
   await page.setViewportSize({ width: 390, height: 844 });

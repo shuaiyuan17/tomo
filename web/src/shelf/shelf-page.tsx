@@ -33,7 +33,7 @@ import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
 import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
 import type { ShelfAsk } from "./ask.js";
 import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.js";
-import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions } from "./item-actions.js";
+import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice } from "./item-actions.js";
 import { shelfIndex, shelfSearch, shelfWords, type ShelfIndexed, type ShelfRange } from "./search.js";
 import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
 
@@ -115,8 +115,8 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => { setHidden(new Set()); }, [read]);
   const listing = useMemo(() => read && (hidden.size ? withoutPaths(read, hidden) : read), [read, hidden]);
-  const [toast, setToast] = useState<{ key: number; text: string; undo?: () => void } | null>(null);
-  const notify = useCallback((text: string, undo?: () => void) => setToast({ key: Date.now(), text, ...(undo ? { undo } : {}) }), []);
+  const [toast, setToast] = useState<ShelfNotice | null>(null);
+  const notify = useCallback((text: string, undo?: () => void, retry?: true) => setToast({ key: Date.now(), text, ...(undo ? { undo } : {}), ...(retry ? { retry } : {}) }), []);
   const endToast = useCallback(() => setToast(null), []);
   const [deleting, setDeleting] = useState<WebShelfItem | null>(null);
   const canDelete = mutator?.bootstrap?.capabilities?.shelfDelete === true;
@@ -145,7 +145,10 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
     try {
       await mutate("/shelf/restore", "POST", { id }, mutator.bootstrap, mutator.refresh);
       notify(t("toast.restored", { title }));
-    } catch (error) { notify(error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore", { agent })); }
+    } catch (error) {
+      // The trash id is kept with the notice: Try again asks once more.
+      notify(error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore", { agent }), () => void restore(id, title), true);
+    }
     refresh();
   }, [mutator, notify, refresh, t, agent]);
   const remove = useCallback(async (target: WebShelfItem) => {

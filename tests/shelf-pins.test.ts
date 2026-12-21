@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_SHELF_FILE_BYTES, readShelf } from "../src/shelf/files.js";
@@ -99,6 +99,20 @@ describe("pins", () => {
     // A good file is written over as always, nothing set aside.
     expect(setShelfPin(workspace, "a.md", false)).toEqual({ pins: [] });
     expect(readdirSync(shelf).filter((name) => name.startsWith(".pins.json.damaged-"))).toHaveLength(1);
+  });
+
+  // root reads a file whatever its mode.
+  it.skipIf(process.getuid?.() === 0)("refuses to change pins it cannot read, and leaves the file as it was", () => {
+    put("a.md"); put("b.md");
+    setShelfPin(workspace, "a.md", true);
+    chmodSync(join(shelf, ".pins.json"), 0o000);
+    try {
+      expect(readShelfPins(workspace)).toEqual([]);
+      expect(setShelfPin(workspace, "b.md", true)).toEqual({ refused: "failed" });
+      expect(setShelfPin(workspace, "a.md", false)).toEqual({ refused: "failed" });
+    } finally { chmodSync(join(shelf, ".pins.json"), 0o600); }
+    expect(pinsOnDisk()).toEqual({ v: 1, pins: ["a.md"] });
+    expect(readdirSync(shelf).filter((name) => name.startsWith(".pins.json."))).toEqual([]);
   });
 
   it("pins a file only as the listing serves it: not one with a second link, not one over the size limit", () => {

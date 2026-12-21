@@ -103,6 +103,18 @@ describe("deleting a shelf file", () => {
     expect(trashEntries()).toEqual([]);
   });
 
+  it("checks what landed in the trash: a folder swapped for a link after the last check sends the outside file back where it was", () => {
+    const at = put("Docs/a.md", "mine");
+    mkdirSync(join(outside, "Docs"));
+    writeFileSync(join(outside, "Docs", "a.md"), "outside");
+    const swap = () => { renameSync(join(shelf, "Docs"), join(root, "Docs-kept")); symlinkSync(join(outside, "Docs"), join(shelf, "Docs")); };
+    expect(trashShelfFile(workspace, "Docs/a.md", at, AT, { beforeRename: swap })).toEqual({ refused: "not_found" });
+    expect(readFileSync(join(outside, "Docs", "a.md"), "utf8")).toBe("outside");
+    expect(statSync(join(outside, "Docs", "a.md")).nlink).toBe(1);
+    expect(trashEntries()).toEqual([]);
+    expect(readFileSync(join(root, "Docs-kept", "a.md"), "utf8")).toBe("mine");
+  });
+
   it("a failure after the checks is `failed`, never not_found, and leaves the file", () => {
     const at = put("a.md");
     mkdirSync(join(shelf, ".trash"));

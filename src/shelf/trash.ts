@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { type Stats, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, sep } from "node:path";
 import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, type ShelfItem } from "./files.js";
@@ -16,11 +16,13 @@ import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, t
  * checks passed (the disk full, a directory that cannot be made) is `failed`,
  * so a client never takes a file still there for gone.
  *
- * Known limit: between the last check and the rename (or the link), a folder
- * swapped for a link by something already writing in the shelf could aim the
- * call elsewhere. Restore checks after the link and undoes it. For delete the
- * worst case is a file of the same name outside the shelf moved into the
- * shelf's own trash: nothing is lost.
+ * Between the last check and the rename (or the link), a folder swapped for
+ * a link by something already writing in the shelf could aim the call
+ * elsewhere. Both check after: restore undoes its link; delete looks at what
+ * landed in the trash and, when it is not the file checked, moves it back
+ * where it came from (by the same path, without replacing anything there)
+ * and refuses, so a file outside the shelf is never left to expire in the
+ * trash.
  */
 
 const SHELF_TRASH_DIR = ".trash";
@@ -38,8 +40,8 @@ interface ShelfTrashed { id: string; name: string; folder?: string; expiresAt: n
 export type ShelfDeleteResult = { trashed: ShelfTrashed } | { refused: "not_found" | "changed" | "failed" };
 /** `item` absent: put back, but it could not be listed just after (Tomo moved it meanwhile). */
 export type ShelfRestoreResult = { item?: ShelfItem } | { refused: "not_found" | "taken" | "failed" };
-/** Tests only: runs at the last moment before the move or the link, to stand in for a race. */
-export interface ShelfTrashHooks { beforeMove?: () => void; beforeLink?: () => void }
+/** Tests only: stand-ins for a race. `beforeMove`: before the last check; `beforeRename`: after it, just before the move; `beforeLink`: just before a restore's link. */
+export interface ShelfTrashHooks { beforeMove?: () => void; beforeRename?: () => void; beforeLink?: () => void }
 
 /**
  * Moves `<name>` or `<folder>/<name>` to the trash, only if it is still the
@@ -75,10 +77,24 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
   const again = ordinaryFile(source);
   const sameFolder = parsed.folder === undefined ? sameShelf(workspaceDir, dir) : folderPath(dir, parsed.folder) === parent;
   if (!again || again.ino !== file.ino || again.dev !== file.dev || !sameFolder) { removeEntry(entry); return notFound; }
-  try { renameSync(source, join(entry, parsed.name)); }
+  hooks.beforeRename?.();
+  const moved = join(entry, parsed.name);
+  try { renameSync(source, moved); }
   catch (error) {
     removeEntry(entry);
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? notFound : failed;
+  }
+  let landed: Stats | undefined;
+  try { landed = lstatSync(moved); } catch { /* gone from the trash already */ }
+  if (!landed || !sameFile(landed, file)) {
+    // Not the file checked: back where it came from, never over something there (link() refuses a taken
+    // name; it would follow a symlink, so one goes back by a rename). If that fails it stays in this entry.
+    try {
+      if (landed?.isSymbolicLink()) renameSync(moved, source);
+      else if (landed) { linkSync(moved, source); unlinkSync(moved); }
+      removeEntry(entry);
+    } catch { /* left in the trash, record and all */ }
+    return notFound;
   }
   return { trashed: { id, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), expiresAt: now + TRASH_MS } };
 }

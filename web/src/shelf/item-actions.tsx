@@ -172,7 +172,10 @@ function copyBySelection(text: string): boolean {
  * A short notice at the bottom (deleted, put back, copied), with Undo when it
  * can be undone. Gone after six seconds, unless the pointer or focus is on it.
  */
-export function ShelfToast({ toast, onDone }: { toast: { key: number; text: string; undo?: () => void } | null; onDone: () => void }) {
+/** A notice; `undo` is its button (Undo, or Try again with `retry`). */
+export interface ShelfNotice { key: number; text: string; undo?: () => void; retry?: true }
+
+export function ShelfToast({ toast, onDone }: { toast: ShelfNotice | null; onDone: () => void }) {
   const { t } = useTranslation("shelf");
   // Held for one notice only (by its key): one that leaves while held (its Undo pressed) holds no other.
   const [pointerOn, setPointerOn] = useState<number | null>(null);
@@ -202,7 +205,7 @@ export function ShelfToast({ toast, onDone }: { toast: { key: number; text: stri
       className="motion-enter pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-full bg-foreground py-1 pr-1 pl-4 text-[13px] text-background shadow-lg">
       <span className="min-w-0 truncate py-1">{toast.text}</span>
       {toast.undo && <button type="button" data-press="control" aria-keyshortcuts="Meta+Z Control+Z" onClick={undo}
-        className="min-h-11 min-w-11 shrink-0 rounded-full px-3 font-semibold text-background transition-[background-color,scale] outline-none hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-background/60">{t("toast.undo")}</button>}
+        className="min-h-11 min-w-11 shrink-0 rounded-full px-3 font-semibold text-background transition-[background-color,scale] outline-none hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-background/60">{toast.retry ? t("toast.retry") : t("toast.undo")}</button>}
     </div>}
   </div>, document.body);
 }

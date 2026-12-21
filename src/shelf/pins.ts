@@ -17,7 +17,12 @@ import { folderPath, isShelfName, MAX_SHELF_FILE_BYTES, parseShelfPath, shelfDir
  *
  * A pins file that cannot be read as pins (not JSON, another version, too
  * big) counts as none, and is renamed aside (`.pins.json.damaged-<ms>`)
- * before the next write, never written over.
+ * before the next write, never written over. One that cannot be read at all
+ * (permissions, I/O) lists no pins and refuses every change, so it is kept.
+ *
+ * The web process is the only writer (Tomo never writes this file; its
+ * prompt does not mention it), and it handles one request at a time to the
+ * end of the write: no lock is taken. A second writer would need one.
  */
 
 const PINS_FILE = ".pins.json";
@@ -68,10 +73,11 @@ export function setShelfPin(workspaceDir: string, path: string, pinned: boolean)
   const exists = (pin: string) => { const p = parsePin(pin); return !!p && present(shelf, p); };
   if (pinned && !present(dir, parsed)) return { refused: "not_found" };
   const read = readPins(dir);
+  if (read.state === "unreadable") return { refused: "failed" };
   const rest = read.pins.filter((pin) => pin !== path && exists(pin));
   const pins = pinned ? [path, ...rest] : rest;
   if (pins.length > MAX_PINS) return { refused: "full" };
-  if (read.damaged) {
+  if (read.state === "damaged") {
     try { renameSync(join(dir, PINS_FILE), join(dir, `${PINS_FILE}.damaged-${Date.now()}`)); } catch { return { refused: "failed" }; }
   }
   return writePins(dir, pins) ? { pins } : { refused: "failed" };
@@ -89,24 +95,36 @@ function present(dir: string, pin: { folder: string } | { folder?: string; name:
   } catch { return false; }
 }
 
-/** `damaged`: an ordinary file is there but holds no pins this reads (a link or nothing there is not damaged). */
-function readPins(dir: string): { pins: string[]; damaged: boolean } {
+/**
+ * `none`: nothing there (or a link, which is replaced, never followed). `damaged`: a file that holds no pins
+ * this reads, set aside before a write. `unreadable`: it could not be read (permissions, I/O): never written over.
+ */
+type PinsRead = { pins: string[]; state: "ok" | "none" | "damaged" | "unreadable" };
+
+function readPins(dir: string): PinsRead {
   let fd: number;
-  try { fd = openSync(join(dir, PINS_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return { pins: [], damaged: false }; }
-  const damaged = { pins: [], damaged: true };
+  try { fd = openSync(join(dir, PINS_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return { pins: [], state: code === "ENOENT" || code === "ELOOP" ? "none" : "unreadable" };
+  }
+  let text: string;
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile()) return { pins: [], damaged: false };
-    if (stat.size > MAX_PINS_BYTES) return damaged;
+    if (!stat.isFile()) return { pins: [], state: "unreadable" };
+    if (stat.size > MAX_PINS_BYTES) return { pins: [], state: "damaged" };
     const bytes = Buffer.alloc(stat.size);
     let length = 0;
     while (length < bytes.length) { const n = readSync(fd, bytes, length, bytes.length - length, null); if (n === 0) break; length += n; }
-    const value = JSON.parse(bytes.subarray(0, length).toString("utf8")) as { v?: unknown; pins?: unknown } | null;
-    if (value?.v !== 1 || !Array.isArray(value.pins)) return damaged;
-    const pins = value.pins.filter((pin): pin is string => typeof pin === "string" && !!parsePin(pin));
-    return { pins: [...new Set(pins)].slice(0, MAX_PINS), damaged: false };
-  } catch { return damaged; }
+    text = bytes.subarray(0, length).toString("utf8");
+  } catch { return { pins: [], state: "unreadable" }; }
   finally { closeSync(fd); }
+  try {
+    const value = JSON.parse(text) as { v?: unknown; pins?: unknown } | null;
+    if (value?.v !== 1 || !Array.isArray(value.pins)) return { pins: [], state: "damaged" };
+    const pins = value.pins.filter((pin): pin is string => typeof pin === "string" && !!parsePin(pin));
+    return { pins: [...new Set(pins)].slice(0, MAX_PINS), state: "ok" };
+  } catch { return { pins: [], state: "damaged" }; }
 }
 
 /** Written whole beside it and flushed to disk, then renamed over it: never half a file, and a link there is replaced, never followed. */

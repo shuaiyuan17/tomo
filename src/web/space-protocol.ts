@@ -16,8 +16,10 @@ export const spaceInstructionsSaveSchema = z.object({ text: spaceInstructionsSch
 export interface WebSpaceInstructions { text: string; rev: string }
 export interface WebSpaceCreated { id: string }
 
-/** The owner's spaces over the daemon RPC (`rpcSchema`): make one, rename or pin one, read or save its instructions. */
+/** The daemon RPCs (`rpcSchema`) that can name a space: stop its turn, make one, rename or pin one, read or save its instructions. */
 export const SPACE_RPCS = [
+  /** The owner conversation's running turn, or the space's `sessionId` names. */
+  z.object({ method: z.literal("stop"), epoch: z.uuid(), sessionId: browserSessionId.optional() }).strict(),
   z.object({ method: z.literal("space-create"), epoch: z.uuid(), input: spaceCreateSchema }).strict(),
   z.object({ method: z.literal("space-update"), epoch: z.uuid(), sessionId: browserSessionId, input: spaceUpdateSchema }).strict(),
   z.object({ method: z.literal("space-instructions"), sessionId: browserSessionId }).strict(),

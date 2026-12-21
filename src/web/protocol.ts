@@ -1134,8 +1134,6 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("context-events"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
   z.object({ method: z.literal("usage"), refresh: z.boolean() }).strict(),
   z.object({ method: z.literal("compact"), epoch: z.uuid() }).strict(),
-  /** Stop the running turn of the owner conversation, or of the space `sessionId` names. */
-  z.object({ method: z.literal("stop"), epoch: z.uuid(), sessionId: browserSessionId.optional() }).strict(),
   /** A task the browser was shown, by its browser session: where to read it. */
   z.object({ method: z.literal("task"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     taskId: z.string().regex(BOARD_TASK_ID), output: z.boolean(), command: z.boolean().optional() }).strict(),

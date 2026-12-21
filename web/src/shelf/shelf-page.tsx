@@ -93,9 +93,10 @@ export const SHELF_SPLIT_PX = 1100;
  * under it (`shelfTopList` in history.state).
  *
  * `side`: a column beside the conversation in the middle (main.tsx), narrow whatever the window.
+ * `crowded`: narrowed by a panel beside it (the conversation or Tasks) in a wide window.
  */
-export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
-  folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk) => void; side?: boolean }) {
+export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded = false }: {
+  folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk) => void; side?: boolean; crowded?: boolean }) {
   const { t } = useTranslation("shelf");
   const [reload, setReload] = useState(0);
   useEffect(() => onResume(() => setReload((n) => n + 1)), []);
@@ -232,13 +233,17 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
       className="mb-4 inline-flex h-7 items-center gap-1 rounded-full bg-foreground pr-2 pl-3 text-[12.5px] text-background transition-[scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8">
       {t(`filter.${picked}`)}<X className="size-3.5 opacity-70" strokeWidth={2} aria-hidden="true" /></button>}
     {list && (list.sections.length > 0 || (list.folders ?? (picked === "all" && !listFolder ? folders : [])).length > 0) && <ShelfList key={`${listFolder ?? ""}:${searching}`} sections={list.sections}
-      folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} sort={sort} folder={folder} name={name} select={wide} enter={waited && !searching} unfolded={unfolded} />}
+      folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} sort={sort} folder={folder} name={name} select={wide || crowded} enter={waited && !searching} unfolded={unfolded} />}
   </div>;
   let page;
-  if (wide) {
+  // Narrowed by the conversation or Tasks beside it, an open item takes the Shelf's place, never a dialog over it.
+  const alone = !wide && crowded && !!name && !!item;
+  if (wide || alone) {
     // The list takes the width until something is opened; the same element either way, so it keeps its scroll.
-    page = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout="split" data-pane={name ? "open" : undefined} data-view={view} className="flex min-h-0 min-w-0 flex-1 outline-none">
-      <section aria-label={t("label")} className={cn("flex min-h-0 flex-col pt-2", name ? "w-[min(440px,40%)] shrink-0 border-r px-6" : "mx-auto w-full max-w-[1040px] min-w-0 flex-1 px-10")}>{header}{body}</section>
+    // The pane stays where it is in the tree whether the list is beside it or not: a panel opening beside the
+    // Shelf rebuilds nothing in it (a video plays on, focus stays).
+    page = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout={alone ? "item" : "split"} data-pane={name ? "open" : undefined} data-view={view} className="flex min-h-0 min-w-0 flex-1 outline-none">
+      {alone ? null : <section aria-label={t("label")} className={cn("flex min-h-0 flex-col pt-2", name ? "w-[min(440px,40%)] shrink-0 border-r px-6" : "mx-auto w-full max-w-[1040px] min-w-0 flex-1 px-10")}>{header}{body}</section>}
       {name && (items && !item && !folderGone ? <div className="flex-1 p-6"><Missing name={name} /></div> : <ShelfPane key={item ? shelfPath(item) : ""} item={item} />)}
     </main>;
   } else if (name && item?.kind === "page") {
@@ -479,6 +484,11 @@ function ShelfMenu({ view, onView, category, categories, onCategory, sort, onSor
       <DropdownMenuItem className={row} onSelect={onRefresh}><RefreshCw strokeWidth={1.75} />{t("refresh")}</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>;
+}
+
+/** Tries `focus` on each of the next few frames until it finds what it focuses. */
+function focusWhenThere(focus: () => boolean, frames = 10): void {
+  if (frames > 0) requestAnimationFrame(() => { if (!focus()) focusWhenThere(focus, frames - 1); });
 }
 
 /** Whether the element (given by the ref) is at least `px` wide, following it as it resizes; measured before the first paint. */
@@ -804,11 +814,16 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
   const path = item ? shelfPath(item) : null;
   const close = useCallback(() => {
     if (path === null) return;
-    const focusRow = () => document.querySelector<HTMLElement>(`[data-shelf-path="${CSS.escape(path)}"] > button`)?.focus();
+    const focusRow = () => {
+      const row = document.querySelector<HTMLElement>(`[data-shelf-path="${CSS.escape(path)}"] > button`);
+      row?.focus();
+      return !!row;
+    };
     // Back to `#shelf` focuses the element with that id (the page) once it arrives: the row takes it after.
-    if (!onList() && fromList()) window.addEventListener("popstate", () => requestAnimationFrame(focusRow), { once: true });
+    if (!onList() && fromList()) window.addEventListener("popstate", () => focusWhenThere(focusRow), { once: true });
     closeToList();
-    focusRow();
+    // With the item alone in the Shelf's place (a panel beside it), the list comes back a render or two later.
+    if (!focusRow()) focusWhenThere(focusRow);
   }, [path]);
   useEffect(() => {
     if (expanded || path === null) return;

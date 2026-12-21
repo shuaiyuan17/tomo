@@ -1296,6 +1296,52 @@ it("the conversation opens beside the Shelf from the header and trades places wi
   await browserExpect(page.locator("#shelf").locator("xpath=..")).not.toHaveAttribute("data-side");
 });
 
+it("a file previewed beside the list takes the Shelf's place when the conversation or Tasks opens, never a dialog, and comes back beside the list when it closes", async () => {
+  put("weekly-notes.md", "# Week of December 7\n", 20);
+  put("other.md", "# Other\n", 30);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  const shelfPage = page.getByTestId("shelf");
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Week of December 7");
+  await browserExpect(shelfPage).toHaveAttribute("data-layout", "split");
+  const paneLeft = (await pane.boundingBox())!.x;
+  const opened = async () => {
+    await browserExpect(shelfPage).toHaveAttribute("data-layout", "item");
+    await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Week of December 7");
+    // Where the list was: no dialog over anything, the list gone, the preview from the Shelf's left edge.
+    await browserExpect(page.getByRole("dialog")).toHaveCount(0);
+    await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+    await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(0);
+    expect((await pane.boundingBox())!.x).toBeLessThan(paneLeft);
+    await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
+  };
+  const back = async () => {
+    await browserExpect(shelfPage).toHaveAttribute("data-layout", "split");
+    await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
+    await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Week of December 7");
+  };
+  // The conversation.
+  const chat = page.getByRole("button", { name: /^Conversation beside the shelf/ });
+  await chat.click();
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeVisible();
+  await opened();
+  await chat.click();
+  await back();
+  // Tasks.
+  const tasks = page.getByRole("button", { name: /^Tasks/ });
+  await tasks.click();
+  await opened();
+  // Closed from its own button, the list comes back with the file still beside it.
+  await page.mouse.move(5, 300);
+  await pane.getByRole("button", { name: "Close preview" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
+  await browserExpect(page.getByRole("dialog")).toHaveCount(0);
+  await tasks.click();
+});
+
 it("chooses several files as Finder does (⌘ and Shift clicks, ⌘A, Escape) and pins, downloads, deletes and puts them all back", async () => {
   for (const [i, name] of ["Alpha", "Bravo", "Charlie", "Delta"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);
   await goShelf();

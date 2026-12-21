@@ -93,9 +93,10 @@ export const SHELF_SPLIT_PX = 1100;
  * under it (`shelfTopList` in history.state).
  *
  * `side`: a column beside the conversation in the middle (main.tsx), narrow whatever the window.
+ * `crowded`: narrowed by a panel beside it (the conversation or Tasks) in a wide window.
  */
-export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
-  folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk) => void; side?: boolean }) {
+export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded = false }: {
+  folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk) => void; side?: boolean; crowded?: boolean }) {
   const { t } = useTranslation("shelf");
   const [reload, setReload] = useState(0);
   useEffect(() => onResume(() => setReload((n) => n + 1)), []);
@@ -243,6 +244,11 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
     </main>;
   } else if (name && item?.kind === "page") {
     page = <PageView item={item} inert={inert} />;
+  } else if (name && item && crowded) {
+    // Narrowed by the conversation or Tasks beside it: the item takes the Shelf's place, as a page does, never a dialog over it.
+    page = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout="item" data-view={view} className="motion-fade flex min-h-0 min-w-0 flex-1 outline-none">
+      <ShelfPane key={shelfPath(item)} item={item} />
+    </main>;
   } else {
     page = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout="list" data-view={view}
       className={cn("mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col pt-2 outline-none max-phone:pt-1", side ? "px-4" : "px-10 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4")}>

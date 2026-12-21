@@ -154,7 +154,12 @@ describe("a space", () => {
     web.saveSpaceInstructions(spaceId, "INSTRUCTIONS-MARK", instructionsRevision(""));
     mockSdk.responseFn = () => ["ok"];
     mockSdk.nextResult = { session_id: "sdk-space" } as never;
-    await web.receive({ requestId: randomUUID(), text: "TRANSCRIPT-MARK", targetId: spaceId }); await drainQueue(agent);
+    const spaceRequest = randomUUID();
+    const dmRequest = randomUUID();
+    await web.receive({ requestId: spaceRequest, text: "TRANSCRIPT-MARK", targetId: spaceId }); await drainQueue(agent);
+    await web.receive({ requestId: dmRequest, text: "in the DM" }); await drainQueue(agent);
+    const listed = () => web.snapshot().requests.map((r) => r.requestId);
+    expect(listed()).toEqual([spaceRequest, dmRequest]);
     const memory = join(mockConfig.workspaceDir, "memory", "private", "spaces", "c1");
     mkdirSync(memory, { recursive: true });
     writeFileSync(join(memory, "MEMORY.md"), "- MEMORY-MARK\n");
@@ -168,6 +173,9 @@ describe("a space", () => {
     expect(await refusal(Promise.resolve().then(() => web.spaceInstructions(spaceId)))).toBe("404 session_not_found");
     expect(await refusal(Promise.resolve().then(() => web.updateSpace(spaceId, { title: "x" })))).toBe("404 session_not_found");
     expect(await refusal(Promise.resolve().then(() => web.deleteSpace(spaceId)))).toBe("404 session_not_found");
+    // Its requests leave the list a page loads; asked for by id, one is still there.
+    expect(listed()).toEqual([dmRequest]);
+    expect(web.request(spaceRequest)).toMatchObject({ requestId: spaceRequest, sessionId: spaceId });
 
     // Nothing moved: the instructions, the transcript, the memory, and the SDK link, which stays active (no expiry).
     expect(readFileSync(join(spacesDir(mockConfig.tomoHome), "c1", "INSTRUCTIONS.md"), "utf8")).toBe("INSTRUCTIONS-MARK");

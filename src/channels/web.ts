@@ -592,7 +592,8 @@ export class WebChannel implements Channel {
     // admission); then recent settled ones and last week's interrupted ones,
     // so reloaded pages keep their labels.
     const now = this.now();
-    const all = [...this.receipts.values()];
+    const shown = this.shownRequestSessions();
+    const all = [...this.receipts.values()].filter((r) => shown(r.request.sessionId));
     const must = all.filter((r) => !r.settled || this.awaitingOwner(r));
     const recent = all.filter((r) => !must.includes(r) && ((r.request.timestamp ?? 0) > now - 15 * 60_000
       || (r.request.state === "interrupted" && (r.request.timestamp ?? 0) > now - 7 * 24 * 60 * 60_000)));
@@ -608,6 +609,14 @@ export class WebChannel implements Channel {
       ...(this.credentialRequest() ? { credentialRequest: this.credentialRequest() } : {}),
       ...(this.permissionRequests().length ? { permissionRequests: this.permissionRequests() } : {}),
       ...(this.takeoverViews().length ? { takeovers: this.takeoverViews() } : {}) };
+  }
+
+  /** A deleted space's requests stay out of the list a page loads; looked up by id, they are still there. */
+  private shownRequestSessions(): (sessionId: string | undefined) => boolean {
+    let spaces: Space[];
+    try { spaces = this.spaces?.list() ?? []; } catch { return () => true; }
+    const live = new Set(spaces.map((space) => webSessionId(spaceSessionKey(space.id))));
+    return (sessionId) => !sessionId || sessionId === this.ownerId || live.has(sessionId);
   }
 
   private takeoverViews(): WebTakeover[] {

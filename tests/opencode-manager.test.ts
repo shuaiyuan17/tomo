@@ -843,11 +843,12 @@ describe("what the session runtime decides, as the manager passes it on", () => 
 });
 
 describe("an OpenCode session that finished building after the key moved on", () => {
-  type Internals = { stopping: boolean; sessionHolds: Map<string, Promise<void>>; generations: Map<string, number>; createLiveSession(key: string): Promise<RuntimeSession> };
+  type Internals = { stopping: boolean; sessionHolds: Map<string, Promise<void>>; generations: Map<string, number>; createLiveSession(key: string): Promise<RuntimeSession>; retirePrompt(key: string): void };
   it.each<[string, (manager: Internals) => void]>([
     ["shutdown began", (manager) => { manager.stopping = true; }],
     ["a rewind holds the key", (manager) => { manager.sessionHolds.set(OWNER, Promise.resolve()); }],
     ["the key was reset (/new, a retirement)", (manager) => { manager.generations.set(OWNER, (manager.generations.get(OWNER) ?? 0) + 1); }],
+    ["the key's prompt changed (a space's instructions saved, the space deleted)", (manager) => { manager.retirePrompt(OWNER); }],
   ])("is closed, not published and not linked: %s", async (_name, moveOn) => {
     const w = world();
     const internals = w.manager as unknown as Internals;
@@ -866,6 +867,37 @@ describe("an OpenCode session that finished building after the key moved on", ()
     expect(w.manager.hasLiveSession(OWNER)).toBe(false);
     expect(w.store.getSessionLink(OWNER)).toBeUndefined();
     internals.sessionHolds.delete(OWNER);
+    await real.shutdown();
+  });
+  it("built while the key's prompt changed, is built again on the new prompt before any turn has it", async () => {
+    let prompt = "old instructions";
+    const builtWith: string[] = [];
+    const w = world({ opencodeDeps: { buildRequest: (key, model, hooks) => { builtWith.push(prompt); return buildOpencodeRequest(key, model, hooks, { tools: [note], barred: () => false }); } } });
+    const real = new OpencodeRuntime({ workspaceDir: ROOT, catalog: () => [note], startHost: async (plugin, directory) => { await runPluginSetup(plugin, { directory }); return w.host; }, readyTimeoutMs: 400 });
+    let release!: () => void;
+    const paused = new Promise<void>((resolve) => { release = resolve; });
+    const opened: { prompt: string; session: RuntimeSession }[] = [];
+    w.deps.opencode!.runtime = async () => ({
+      name: "opencode",
+      prepare: async (request) => {
+        const prepared = await real.prepare(request);
+        if (opened.length === 0) await paused;
+        return prepared;
+      },
+      open: (request) => { const session = real.open(request); opened.push({ prompt: builtWith.at(-1)!, session }); return session; },
+    });
+    const pending = w.manager.getOrCreateLiveSession(OWNER);
+    await tick();
+    expect(builtWith).toEqual(["old instructions"]);
+    prompt = "new instructions";
+    w.manager.retirePrompt(OWNER);
+    release();
+    const session = await pending;
+    expect(builtWith).toEqual(["old instructions", "new instructions"]);
+    expect(opened.map((o) => [o.prompt, o.session.isAlive()])).toEqual([["old instructions", false], ["new instructions", true]]);
+    expect(session).toBe(opened[1]!.session);
+    expect(w.manager.hasLiveSession(OWNER)).toBe(true);
+    await w.manager.stop();
     await real.shutdown();
   });
 });

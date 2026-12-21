@@ -128,17 +128,17 @@ function MenuEntry({ item, Item, Separator, onChoose }: {
   return item.key === "delete" ? <><Separator />{entry}</> : entry;
 }
 
-/** A grid of common emoji, a field for any other, and the default. `value` null: the default icon. */
-function IconPicker({ value, onChange }: { value: string | null; onChange: (icon: string | null) => void }) {
+/** A grid of common emoji, a field for any other, and the default. `value` null: the default icon. `onInvalid`: the field holds something that is not one emoji. */
+function IconPicker({ value, onChange, onInvalid }: { value: string | null; onChange: (icon: string | null) => void; onInvalid: (invalid: boolean) => void }) {
   const { t } = useTranslation();
   const [typed, setTyped] = useState(value !== null && !SPACE_ICON_CHOICES.includes(value) ? value : "");
   return <div className="flex flex-col gap-2">
     <div role="radiogroup" aria-label={t("spaces.iconLabel")} className="grid grid-cols-8 gap-0.5">
-      <IconChoice label={t("spaces.iconDefault")} selected={value === null} onSelect={() => { setTyped(""); onChange(null); }}><Shapes aria-hidden="true" strokeWidth={1.75} className="size-4" /></IconChoice>
-      {SPACE_ICON_CHOICES.map((icon) => <IconChoice key={icon} label={icon} selected={value === icon} onSelect={() => { setTyped(""); onChange(icon); }}>{icon}</IconChoice>)}
+      <IconChoice label={t("spaces.iconDefault")} selected={value === null} onSelect={() => { setTyped(""); onInvalid(false); onChange(null); }}><Shapes aria-hidden="true" strokeWidth={1.75} className="size-4" /></IconChoice>
+      {SPACE_ICON_CHOICES.map((icon) => <IconChoice key={icon} label={icon} selected={value === icon} onSelect={() => { setTyped(""); onInvalid(false); onChange(icon); }}>{icon}</IconChoice>)}
     </div>
     <Input aria-label={t("spaces.iconTyped")} placeholder={t("spaces.iconTyped")} value={typed} maxLength={32}
-      onChange={(e) => { const next = e.target.value.trim(); setTyped(e.target.value); if (isSpaceIcon(next)) onChange(next); }}
+      onChange={(e) => { const next = e.target.value.trim(); setTyped(e.target.value); onInvalid(next !== "" && !isSpaceIcon(next)); if (isSpaceIcon(next)) onChange(next); }}
       aria-invalid={typed.trim() !== "" && !isSpaceIcon(typed.trim())} className="h-8 text-[16px] md:text-[13px]" />
   </div>;
 }
@@ -154,15 +154,16 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [icon, setIcon] = useState<string | null>(null);
+  const [iconInvalid, setIconInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SpaceErrorKey | null>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!bootstrap || busy || !title.trim()) return;
+    if (!bootstrap || busy || !title.trim() || iconInvalid) return;
     setBusy(true); setError(null);
     try {
       const { id } = await createSpace(title.trim(), icon, bootstrap, store.refreshBootstrap);
-      setOpen(false); setTitle(""); setIcon(null);
+      setOpen(false); setTitle(""); setIcon(null); setIconInvalid(false);
       // The new space is in the next catalog; until it arrives the picker keeps the current one.
       await store.refreshBootstrap().catch(() => undefined);
       onCreated(id);
@@ -179,12 +180,12 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
         <Input id="space-title" autoFocus value={title} maxLength={MAX_SPACE_TITLE_CHARS} placeholder={t("spaces.namePlaceholder")}
           onChange={(e) => setTitle(e.target.value)} className="h-9 text-[16px] md:text-[13px]" />
         <p className="m-0 font-medium">{t("spaces.iconLabel")}</p>
-        <IconPicker value={icon} onChange={setIcon} />
+        <IconPicker value={icon} onChange={setIcon} onInvalid={setIconInvalid} />
         <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">{t("spaces.newNote")}</p>
         {error && <p role="alert" className="m-0 text-[12px] text-destructive">{t(`spaces.error.${error}`)}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" className={formButton} onClick={() => setOpen(false)}>{t("spaces.cancel")}</Button>
-          <Button type="submit" size="sm" className={formButton} disabled={busy || !title.trim()}>{t("spaces.create")}</Button>
+          <Button type="submit" size="sm" className={formButton} disabled={busy || !title.trim() || iconInvalid}>{t("spaces.create")}</Button>
         </div>
       </form>
     </PopoverContent>
@@ -256,21 +257,22 @@ function ChangeIcon({ store, space, onDone }: { store: WebStore; space: WebSessi
   const { t } = useTranslation();
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
   const [icon, setIcon] = useState<string | null>(space.icon ?? null);
+  const [iconInvalid, setIconInvalid] = useState(false);
   const [error, setError] = useState<SpaceErrorKey | null>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!bootstrap) return;
+    if (!bootstrap || iconInvalid) return;
     setError(null);
     try { await updateSpace(space.id, { icon }, bootstrap, store.refreshBootstrap); onDone(); }
     catch (err) { setError(errorKey(err)); }
   };
   return <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2.5">
     <p className="m-0 font-medium">{t("spaces.iconFor", { title: space.title })}</p>
-    <IconPicker value={icon} onChange={setIcon} />
+    <IconPicker value={icon} onChange={setIcon} onInvalid={setIconInvalid} />
     {error && <p role="alert" className="m-0 text-[12px] text-destructive">{t(`spaces.error.${error}`)}</p>}
     <div className="flex justify-end gap-2">
       <Button type="button" variant="ghost" size="sm" className={formButton} onClick={onDone}>{t("spaces.cancel")}</Button>
-      <Button type="submit" size="sm" className={formButton} disabled={icon === (space.icon ?? null)}>{t("spaces.save")}</Button>
+      <Button type="submit" size="sm" className={formButton} disabled={iconInvalid || icon === (space.icon ?? null)}>{t("spaces.save")}</Button>
     </div>
   </form>;
 }

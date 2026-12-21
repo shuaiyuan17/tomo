@@ -2,8 +2,8 @@
  * The owner's spaces: `spaces.json` (id, title, icon) and one
  * `<id>/INSTRUCTIONS.md` each, under `<tomoHome>/data/spaces/`. Tomo's state
  * directory, so a sandboxed group can read none of it. The daemon writes,
- * under one file lock; the web process only reads. A deleted space's folder
- * goes to `archive/`; its id is never handed out again.
+ * under one file lock; the web process only reads. Deleting marks the
+ * entry `archivedAt` and moves nothing; its id is never handed out again.
  */
 
 import { createHash } from "node:crypto";

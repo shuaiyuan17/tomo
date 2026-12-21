@@ -114,7 +114,12 @@ it("lists each space in its own section with its icon, one click away, and sets 
   await browserExpect(renamed).toBeVisible();
   await page.getByRole("button", { name: "Drafts: more" }).click();
   await page.getByRole("menuitem", { name: "Change icon…" }).click();
+  // Text that is not one emoji keeps Save off, even with a choice made before it.
   await page.getByRole("radio", { name: "🚀" }).click();
+  await page.getByLabel("Or type an emoji").fill("ok");
+  await browserExpect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+  await page.getByRole("radio", { name: "🚀" }).click();
+  await browserExpect(page.getByRole("button", { name: "Save" })).toBeEnabled();
   await page.getByRole("button", { name: "Save" }).click();
   await browserExpect(renamed).toContainText("🚀");
   await newSpace("Notes");
@@ -154,6 +159,8 @@ it("looks right in the dark", async () => {
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "New space" }).click();
   await page.getByLabel("Name").fill("Travel");
+  await page.getByLabel("Or type an emoji").fill("🧭🧭");
+  await browserExpect(page.getByRole("button", { name: "Create" })).toBeDisabled();
   await page.getByLabel("Or type an emoji").fill("🧭");
   await browserExpect(page.getByRole("radiogroup", { name: "Icon" }).getByRole("radio", { checked: true })).toHaveCount(0);
   await page.waitForTimeout(400);

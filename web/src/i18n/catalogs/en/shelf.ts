@@ -24,7 +24,7 @@ export const shelf = {
   search: { label: "Search the shelf", placeholder: "Search", cancel: "Cancel", none: "Nothing named “{{query}}”.", results_one: "{{count}} result", results_other: "{{count}} results" },
   actions: { more: "More for {{title}}", ask: "Ask about this", download: "Download", copyLink: "Copy link", pin: "Pin to top", unpin: "Unpin", delete: "Delete…" },
   deleteDialog: { title: "Delete “{{title}}”?", body: "It goes to the shelf's trash and is kept there for 30 days.", action: "Delete", working: "Deleting…" },
-  toast: { deleted: "Deleted “{{title}}”", undo: "Undo", retry: "Try again", restored: "Put back “{{title}}”", copied: "Link copied", copyFailed: "Couldn't copy the link" },
+  toast: { deleted: "Deleted “{{title}}”", undo: "Undo", retry: "Try again", dismiss: "Dismiss", restored: "Put back “{{title}}”", copied: "Link copied", copyFailed: "Couldn't copy the link" },
   folder: {
     section: "Folders",
     open_one: "Open folder {{name}}, {{count}} file", open_other: "Open folder {{name}}, {{count}} files",

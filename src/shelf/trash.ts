@@ -1,4 +1,4 @@
-import { type Stats, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, sep } from "node:path";
 import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, type ShelfItem } from "./files.js";
@@ -18,11 +18,12 @@ import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, t
  *
  * Between the last check and the rename (or the link), a folder swapped for
  * a link by something already writing in the shelf could aim the call
- * elsewhere. Both check after: restore undoes its link; delete looks at what
- * landed in the trash and, when it is not the file checked, moves it back
- * where it came from (by the same path, without replacing anything there)
- * and refuses, so a file outside the shelf is never left to expire in the
- * trash.
+ * elsewhere. Both check after. Restore undoes its link. Delete looks at what
+ * landed in the trash: when it is not the file checked, it moves nothing
+ * back (a move back could itself land somewhere unexpected), marks the entry
+ * suspect (renamed `<id>.suspect`, or a `.suspect` file in it when that
+ * fails) and refuses. A suspect entry never expires and cannot be put back
+ * from the app: a person looks at it.
  */
 
 const SHELF_TRASH_DIR = ".trash";
@@ -33,11 +34,14 @@ const TRASH_MS = SHELF_TRASH_DAYS * 86_400_000;
 export const SHELF_TRASH_ID = /^(\d{13})-([0-9a-f]{16})$/;
 /** Inside an entry, beside the file: a dot name no shelf file can have. */
 const RECORD = ".item.json";
+/** An entry's suffix, or a file in it: what was moved in is not the file that was checked. */
+const SUSPECT = ".suspect";
 const MAX_RECORD_BYTES = 4096;
 
 interface ShelfTrashed { id: string; name: string; folder?: string; expiresAt: number }
 
-export type ShelfDeleteResult = { trashed: ShelfTrashed } | { refused: "not_found" | "changed" | "failed" };
+/** `suspect`: something other than the file checked was moved into the trash entry `id`, kept there and marked. */
+export type ShelfDeleteResult = { trashed: ShelfTrashed } | { refused: "not_found" | "changed" | "failed" } | { refused: "suspect"; id: string };
 /** `item` absent: put back, but it could not be listed just after (Tomo moved it meanwhile). */
 export type ShelfRestoreResult = { item?: ShelfItem } | { refused: "not_found" | "taken" | "failed" };
 /** Tests only: stand-ins for a race. `beforeMove`: before the last check; `beforeRename`: after it, just before the move; `beforeLink`: just before a restore's link. */
@@ -84,17 +88,13 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
     removeEntry(entry);
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? notFound : failed;
   }
-  let landed: Stats | undefined;
-  try { landed = lstatSync(moved); } catch { /* gone from the trash already */ }
+  let landed: { ino: number; dev: number } | undefined;
+  try { landed = lstatSync(moved); } catch { /* gone from the entry already */ }
   if (!landed || !sameFile(landed, file)) {
-    // Not the file checked: back where it came from, never over something there (link() refuses a taken
-    // name; it would follow a symlink, so one goes back by a rename). If that fails it stays in this entry.
-    try {
-      if (landed?.isSymbolicLink()) renameSync(moved, source);
-      else if (landed) { linkSync(moved, source); unlinkSync(moved); }
-      removeEntry(entry);
-    } catch { /* left in the trash, record and all */ }
-    return notFound;
+    // Renamed out of the id pattern, so neither the purge nor a restore ever takes it; failing that, marked inside.
+    try { renameSync(entry, `${entry}${SUSPECT}`); return { refused: "suspect", id: `${id}${SUSPECT}` }; }
+    catch { try { writeFileSync(join(entry, SUSPECT), "", { flag: "wx", mode: 0o600 }); } catch { /* both refused: see the warning logged */ } }
+    return { refused: "suspect", id };
   }
   return { trashed: { id, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), expiresAt: now + TRASH_MS } };
 }
@@ -114,7 +114,7 @@ export async function restoreShelfFile(workspaceDir: string, id: string, now = D
   const trash = trashDirectory(dir);
   if (!trash) return notFound;
   const entry = realDirectory(join(trash, id), trash);
-  if (!entry) return notFound;
+  if (!entry || isSuspect(entry)) return notFound;
   const record = readRecord(join(entry, RECORD));
   if (!record) return notFound;
   const trashed = join(entry, record.name);
@@ -180,10 +180,16 @@ function sameShelf(workspaceDir: string, dir: string): boolean {
   try { return shelfDirectory(workspaceDir) === dir; } catch { return false; }
 }
 
+/** Marked suspect, or not knowably not (an entry that cannot be read counts as suspect). */
+function isSuspect(entry: string): boolean {
+  try { lstatSync(join(entry, SUSPECT)); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
+}
+
 /**
  * Removes trashed files older than SHELF_TRASH_DAYS (by the time in their
- * id). Only real directories inside a real `.trash`; anything else there is
- * left alone. Returns how many went.
+ * id). Only real directories inside a real `.trash`, never a suspect entry;
+ * anything else there is left alone. Returns how many went.
  */
 export function purgeShelfTrash(workspaceDir: string, now = Date.now()): number {
   let dir: string | null;
@@ -198,7 +204,7 @@ export function purgeShelfTrash(workspaceDir: string, now = Date.now()): number 
     const match = SHELF_TRASH_ID.exec(name);
     if (!match || Number(match[1]) + TRASH_MS > now) continue;
     const entry = realDirectory(join(trash, name), trash);
-    if (!entry) continue;
+    if (!entry || isSuspect(entry)) continue;
     // rm does not follow links inside the entry: a link there is removed, never what it points at.
     try { rmSync(entry, { recursive: true, force: true }); removed++; } catch { /* left for the next pass */ }
   }

@@ -26,7 +26,7 @@ export const shelf = {
   search: { label: "搜索书架", placeholder: "搜索", cancel: "取消", none: "没有找到“{{query}}”。", results_other: "{{count}} 个结果" },
   actions: { more: "{{title}}的更多操作", ask: "问问这个", download: "下载", copyLink: "复制链接", pin: "置顶", unpin: "取消置顶", delete: "删除…" },
   deleteDialog: { title: "删除「{{title}}」？", body: "会放进书架的回收站，保留 30 天。", action: "删除", working: "正在删除…" },
-  toast: { deleted: "已删除「{{title}}」", undo: "撤销", retry: "重试", restored: "已放回「{{title}}」", copied: "链接已复制", copyFailed: "链接没复制成功" },
+  toast: { deleted: "已删除「{{title}}」", undo: "撤销", retry: "重试", dismiss: "关闭", restored: "已放回「{{title}}」", copied: "链接已复制", copyFailed: "链接没复制成功" },
   folder: {
     section: "文件夹",
     open_other: "打开文件夹 {{name}}，{{count}} 个文件",

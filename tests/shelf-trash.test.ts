@@ -103,16 +103,37 @@ describe("deleting a shelf file", () => {
     expect(trashEntries()).toEqual([]);
   });
 
-  it("checks what landed in the trash: a folder swapped for a link after the last check sends the outside file back where it was", () => {
-    const at = put("Docs/a.md", "mine");
-    mkdirSync(join(outside, "Docs"));
-    writeFileSync(join(outside, "Docs", "a.md"), "outside");
-    const swap = () => { renameSync(join(shelf, "Docs"), join(root, "Docs-kept")); symlinkSync(join(outside, "Docs"), join(shelf, "Docs")); };
-    expect(trashShelfFile(workspace, "Docs/a.md", at, AT, { beforeRename: swap })).toEqual({ refused: "not_found" });
-    expect(readFileSync(join(outside, "Docs", "a.md"), "utf8")).toBe("outside");
-    expect(statSync(join(outside, "Docs", "a.md")).nlink).toBe(1);
-    expect(trashEntries()).toEqual([]);
-    expect(readFileSync(join(root, "Docs-kept", "a.md"), "utf8")).toBe("mine");
+  it("checks what landed in the trash: anything swapped in after the last check (a file, a link, a folder) is kept there, marked suspect, never purged nor put back, and nothing is moved back", async () => {
+    const swaps: Record<string, (path: string) => void> = {
+      file: (path) => { writeFileSync(`${path}.new`, "swapped"); renameSync(`${path}.new`, path); },
+      link: (path) => { rmSync(path); symlinkSync(join(outside, "secret.md"), path); },
+      folder: (path) => { rmSync(path); mkdirSync(path); writeFileSync(join(path, "inside.md"), "inside"); },
+    };
+    for (const [kind, swap] of Object.entries(swaps)) {
+      const path = join(shelf, kind, "a.md");
+      const at = put(`${kind}/a.md`, "mine");
+      const result = trashShelfFile(workspace, `${kind}/a.md`, at, AT, { beforeRename: () => swap(path) });
+      if (!("refused" in result) || result.refused !== "suspect") throw new Error(`${kind}: ${JSON.stringify(result)}`);
+      expect(result.id, kind).toMatch(/^\d{13}-[0-9a-f]{16}\.suspect$/);
+      // Nothing put back at the path, nothing outside touched; what was moved is in the marked entry.
+      expect(lstatSync(path, { throwIfNoEntry: false }), kind).toBeUndefined();
+      outsideIntact();
+      expect(readdirSync(join(shelf, ".trash", result.id)).sort(), kind).toEqual([".item.json", "a.md"]);
+      expect(await restoreShelfFile(workspace, result.id, AT + 1)).toEqual({ refused: "not_found" });
+      expect(await restoreShelfFile(workspace, result.id.replace(".suspect", ""), AT + 1)).toEqual({ refused: "not_found" });
+    }
+    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000)).toBe(0);
+    expect(trashEntries()).toHaveLength(3);
+  });
+
+  it("an entry marked suspect from inside (when it could not be renamed) is never purged nor put back", async () => {
+    const at = put("a.md", "mine");
+    const result = trashShelfFile(workspace, "a.md", at, AT);
+    if (!("trashed" in result)) throw new Error("not trashed");
+    writeFileSync(join(shelf, ".trash", result.trashed.id, ".suspect"), "");
+    expect(await restoreShelfFile(workspace, result.trashed.id, AT + 1)).toEqual({ refused: "not_found" });
+    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000)).toBe(0);
+    expect(trashEntries()).toEqual([result.trashed.id]);
   });
 
   it("a failure after the checks is `failed`, never not_found, and leaves the file", () => {

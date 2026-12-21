@@ -33,7 +33,7 @@ import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
 import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
 import type { ShelfAsk } from "./ask.js";
 import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.js";
-import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice } from "./item-actions.js";
+import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice, type ShelfStuckNotice } from "./item-actions.js";
 import { shelfIndex, shelfSearch, shelfWords, type ShelfIndexed, type ShelfRange } from "./search.js";
 import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
 
@@ -89,7 +89,6 @@ export const SHELF_SPLIT_PX = 1100;
  */
 export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk) => void }) {
   const { t } = useTranslation("shelf");
-  const agent = useAgentName();
   const [reload, setReload] = useState(0);
   useEffect(() => onResume(() => setReload((n) => n + 1)), []);
   const [resource, refresh] = useResource<WebShelf>("/shelf", reload);
@@ -116,7 +115,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
   useEffect(() => { setHidden(new Set()); }, [read]);
   const listing = useMemo(() => read && (hidden.size ? withoutPaths(read, hidden) : read), [read, hidden]);
   const [toast, setToast] = useState<ShelfNotice | null>(null);
-  const notify = useCallback((text: string, undo?: () => void, retry?: true) => setToast({ key: Date.now(), text, ...(undo ? { undo } : {}), ...(retry ? { retry } : {}) }), []);
+  const notify = useCallback((text: string, undo?: () => void) => setToast({ key: Date.now(), text, ...(undo ? { undo } : {}) }), []);
   const endToast = useCallback(() => setToast(null), []);
   const [deleting, setDeleting] = useState<WebShelfItem | null>(null);
   const canDelete = mutator?.bootstrap?.capabilities?.shelfDelete === true;
@@ -140,17 +139,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
   const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin, ask: onAsk, ...(linkOrigin ? { linkOrigin } : {}) }),
     [canDelete, notify, canPin, pinned, pin, onAsk, linkOrigin]);
   const focusPastRow = useFocusPastRow(listing);
-  const restore = useCallback(async (id: string, title: string) => {
-    if (!mutator?.bootstrap) return;
-    try {
-      await mutate("/shelf/restore", "POST", { id }, mutator.bootstrap, mutator.refresh);
-      notify(t("toast.restored", { title }));
-    } catch (error) {
-      // The trash id is kept with the notice: Try again asks once more.
-      notify(error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore", { agent }), () => void restore(id, title), true);
-    }
-    refresh();
-  }, [mutator, notify, refresh, t, agent]);
+  const { restore, stuck, dismissStuck } = useRestore(mutator, notify, refresh);
   const remove = useCallback(async (target: WebShelfItem) => {
     if (!mutator?.bootstrap) throw new ApiError(0, "unavailable");
     const { trashed } = await mutate<{ trashed: WebShelfTrashed }>("/shelf/file", "DELETE", { name: shelfPath(target), updatedAt: target.updatedAt, confirm: true }, mutator.bootstrap, mutator.refresh);
@@ -250,7 +239,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
   }
   return <ShelfActionsContext.Provider value={actions}><ShelfPicturesContext.Provider value={picturesIn}><div ref={measure} className="flex min-h-0 min-w-0 flex-1">{page}</div>
     <DeleteDialog item={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
-    <ShelfToast toast={toast} onDone={endToast} />
+    <ShelfToast toast={toast} onDone={endToast} stuck={stuck} onDismissStuck={dismissStuck} />
   </ShelfPicturesContext.Provider></ShelfActionsContext.Provider>;
 }
 
@@ -289,6 +278,30 @@ function useRefocusAfterPin(pins: unknown): (path: string) => void {
     document.querySelector<HTMLElement>(selector)?.focus();
   }, [path, pins]);
   return setPath;
+}
+
+/**
+ * Puts a trashed file back (Undo). A failure is kept apart from the passing notices, with Try again (which
+ * still knows the trash id), until it works or is dismissed.
+ */
+function useRestore(mutator: ShelfMutator | undefined, notify: (text: string) => void, refresh: () => void) {
+  const { t } = useTranslation("shelf");
+  const agent = useAgentName();
+  const [stuck, setStuck] = useState<(ShelfStuckNotice & { id: string }) | null>(null);
+  const restore = useCallback(async (id: string, title: string) => {
+    if (!mutator?.bootstrap) return;
+    try {
+      await mutate("/shelf/restore", "POST", { id }, mutator.bootstrap, mutator.refresh);
+      setStuck((current) => current?.id === id ? null : current);
+      notify(t("toast.restored", { title }));
+    } catch (error) {
+      const text = error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore", { agent });
+      setStuck({ key: Date.now(), id, text, retry: () => void restore(id, title) });
+    }
+    refresh();
+  }, [mutator, notify, refresh, t, agent]);
+  const dismissStuck = useCallback(() => setStuck(null), []);
+  return { restore, stuck, dismissStuck };
 }
 
 /** The page's way to write: the session's bootstrap (with its capabilities) and how to renew it (Study's Mutator). */

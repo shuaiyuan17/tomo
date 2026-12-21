@@ -3,6 +3,7 @@ import { constants, statSync } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
 import { homedir } from "node:os";
+import { log } from "../logger.js";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
 import { claudeSessionId } from "../sessions/store-support.js";
@@ -539,8 +540,11 @@ export class WebData {
     if (!this.options.workspaceDir) throw new WebError(404, "shelf_file_not_found");
     this.purgeShelfTrash();
     const result = trashShelfFile(this.options.workspaceDir, name, updatedAt);
+    if ("refused" in result && result.refused === "suspect") {
+      log.warn({ trashId: result.id }, "Shelf delete moved something other than the file it checked into the trash; kept there, marked suspect, never purged");
+    }
     if ("refused" in result) {
-      throw result.refused === "changed" ? new WebError(409, "shelf_file_changed")
+      throw result.refused === "changed" || result.refused === "suspect" ? new WebError(409, "shelf_file_changed")
         : result.refused === "failed" ? new WebError(500, "shelf_delete_failed") : new WebError(404, "shelf_file_not_found");
     }
     // A deleted file is unpinned (put back, it comes back unpinned); a failure here leaves a stale pin, never shown.

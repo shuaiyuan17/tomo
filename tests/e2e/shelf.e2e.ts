@@ -1333,14 +1333,59 @@ it("a file previewed beside the list takes the Shelf's place when the conversati
   const tasks = page.getByRole("button", { name: /^Tasks/ });
   await tasks.click();
   await opened();
-  // Closed from its own button, the list comes back with the file still beside it.
+  await tasks.click();
+  await back();
+  // The preview closed while it has the Shelf's place: the list, focus on the file's row.
+  await tasks.click();
+  await opened();
   await page.mouse.move(5, 300);
   await pane.getByRole("button", { name: "Close preview" }).click();
   await browserExpect(page).toHaveURL(/#shelf$/);
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
   await browserExpect(page.getByRole("dialog")).toHaveCount(0);
+  await browserExpect(page.getByRole("button", { name: "Open Week of December 7" })).toBeFocused();
   await tasks.click();
 });
+
+it("with the conversation already beside the Shelf, a PDF or a video opens in the Shelf's place too, and one at its address closes back to its row", async () => {
+  // Apart in time, so they are not folded into one batch.
+  put("Reading list.pdf", "%PDF-1.4\n%%EOF\n", 10);
+  put("clip.mp4", Buffer.alloc(64), 1200);
+  put("other.md", "# Other\n", 2400);
+  await page.evaluate(() => localStorage.setItem("tomo-shelf-chat-open", "1"));
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  await page.reload();
+  const shelfPage = page.getByTestId("shelf");
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeVisible();
+  await browserExpect(shelfPage).toHaveAttribute("data-layout", "list");
+  const popups: string[] = [];
+  page.on("popup", (popup) => popups.push(popup.url()));
+  for (const [name, title] of [["Reading list.pdf", "Reading list.pdf"], ["clip.mp4", "clip.mp4"]] as const) {
+    await page.getByRole("button", { name: `Open ${title}` }).click();
+    await browserExpect(page).toHaveURL(new RegExp(`#shelf/${encodeURIComponent(name).replace(/\./g, "\\.")}$`));
+    await browserExpect(shelfPage).toHaveAttribute("data-layout", "item");
+    await browserExpect(pane).toHaveAttribute("aria-label", title);
+    await browserExpect(page.getByRole("dialog")).toHaveCount(0);
+    await browserExpect(page.locator("[data-file-preview], [data-lightbox]")).toHaveCount(0);
+    await page.mouse.move(5, 300);
+    await pane.getByRole("button", { name: "Close preview" }).click();
+    await browserExpect(shelfPage).toHaveAttribute("data-layout", "list");
+    await browserExpect(page.getByRole("button", { name: `Open ${title}` })).toBeFocused();
+  }
+  expect(popups).toEqual([]);
+  // Straight to a file's address (a reload): it has the Shelf's place, and closing it lands on its row once the list is there.
+  await goShelf("#shelf/other.md");
+  await page.reload();
+  await browserExpect(shelfPage).toHaveAttribute("data-layout", "item");
+  await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Other");
+  await page.mouse.move(5, 300);
+  await pane.getByRole("button", { name: "Close preview" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.getByRole("button", { name: "Open Other" })).toBeFocused();
+});
+
 
 it("chooses several files as Finder does (⌘ and Shift clicks, ⌘A, Escape) and pins, downloads, deletes and puts them all back", async () => {
   for (const [i, name] of ["Alpha", "Bravo", "Charlie", "Delta"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);

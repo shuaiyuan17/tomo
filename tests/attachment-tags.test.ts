@@ -168,9 +168,9 @@ describe("the web history", () => {
     expect(out.content).toBe(`Write MEDIA:${REAL} on its own line, or \`MEDIA:/x.png\`.\nMEDIA:web:file:${filed.id}:3:chart.png`);
   });
 
-  it("leaves a tag whose file is not there as text (it went out as text); one there but never filed is gone", () => {
+  it("shows a line-start tag never filed as gone, whether or not its file is there: never its path", () => {
     const out = store.rewrite("dm:owner", ["t9"], `MEDIA:${MISSING}\nMEDIA:${REAL}`);
-    expect(out.content).toBe(`MEDIA:${MISSING}\nMEDIA:web:gone`);
+    expect(out.content).toBe("MEDIA:web:gone\nMEDIA:web:gone");
   });
 
   it("breaks a web token the model wrote itself, so the browser does not show it", () => {

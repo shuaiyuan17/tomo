@@ -1169,7 +1169,7 @@ function seedShelf(): void {
   for (let i = 0; i < 6; i++) {
     const name = join(dir, "Screenshots", `screen-${i + 1}.png`);
     writeFileSync(name, solidPng(64, 40, [120 + i * 20, 110, 100]));
-    const at = (BASE - (1 + i * 0.2) * 3_600_000) / 1000; utimesSync(name, at, at);
+    const at = (BASE - (1 + i * 2 / 60) * 3_600_000) / 1000; utimesSync(name, at, at);
   }
   // A few more folders, so the tags wrap on a phone.
   for (const [folder, hours] of [["Reading notes", 40], ["Home renovation", 70], ["Year in review", 300]] as const) {
@@ -1305,6 +1305,25 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
       await page.getByText("Nothing here yet", { exact: false }).first().waitFor();
       await snap();
     } finally { seedShelf(); }
+  });
+  await s("shelf", "selected", async (snap) => {
+    await reset(page, "#shelf");
+    // After the empty shelf the address is the same, so only a reload reads the list again.
+    await page.reload();
+    const rows = page.locator("[data-shelf-item]");
+    await rows.first().waitFor();
+    if (vp === "phone") {
+      // Touch: Select in a row's menu, then taps.
+      await rows.nth(0).click({ button: "right" });
+      await page.locator("[data-shelf-select]").click();
+      await rows.nth(2).click();
+    } else {
+      for (const i of [0, 2, 3]) await rows.nth(i).click({ modifiers: ["ControlOrMeta"] });
+    }
+    await page.locator("[data-shelf-selection]").waitFor();
+    await page.waitForTimeout(250);
+    await snap();
+    await page.keyboard.press("Escape");
   });
   await s("shelf", "chat", async (snap) => {
     await reset(page, "#shelf");

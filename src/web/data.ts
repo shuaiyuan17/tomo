@@ -34,7 +34,7 @@ import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
-import { purgeShelfTrash, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
+import { purgeShelfTrash, removeEmptyShelfFolder, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError, type ShelfFile } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
@@ -554,6 +554,17 @@ export class WebData {
     // A deleted file is unpinned (put back, it comes back unpinned); a failure here leaves a stale pin, never shown.
     setShelfPin(this.options.workspaceDir, name, false);
     return result.trashed;
+  }
+
+  /** Removes an empty shelf folder (its files deleted one by one first); 409 when anything is still in it. Its pin goes with it. */
+  shelfDeleteFolder(name: string): void {
+    if (!this.options.workspaceDir) throw new WebError(404, "shelf_folder_not_found");
+    const result = removeEmptyShelfFolder(this.options.workspaceDir, name);
+    if ("refused" in result) {
+      throw result.refused === "not_empty" ? new WebError(409, "shelf_folder_not_empty")
+        : result.refused === "failed" ? new WebError(500, "shelf_folder_delete_failed") : new WebError(404, "shelf_folder_not_found");
+    }
+    setShelfPin(this.options.workspaceDir, `${name}/`, false);
   }
 
   /** Pins or unpins a shelf file or folder (src/shelf/pins.ts): the pins after; 404 for anything not there, 409 when full. */

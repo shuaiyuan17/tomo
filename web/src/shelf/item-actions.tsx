@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, Download, Ellipsis, Link2, MessageCircleQuestion, Pin, PinOff, Trash2, X } from "lucide-react";
+import { AlertCircle, CircleCheck, Download, Ellipsis, Link2, MessageCircleQuestion, Pin, PinOff, Trash2, X } from "lucide-react";
 import type { ShelfAsk } from "./ask.js";
 import type { WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -9,7 +9,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { cn } from "@/lib/utils";
 import { ApiError } from "../api.js";
 import { useTranslation } from "../i18n/index.js";
+import { useAgentName } from "../agent-name.js";
 import { shelfHash, shelfPath } from "./route.js";
+import { folderDeletable, type ShelfDeleteTarget } from "./bulk.js";
 
 /**
  * What a Shelf item or folder offers beyond opening it: its menu (a button,
@@ -17,22 +19,32 @@ import { shelfHash, shelfPath } from "./route.js";
  * short notice with Undo.
  */
 
-/** "Delete “title”?" with what happens to it; a refusal is said in place, and the list read again. */
-export function DeleteDialog({ item, onClose, onDelete, onGone }: { item: WebShelfItem | null; onClose: () => void; onDelete: (item: WebShelfItem) => Promise<void>; onGone: () => void }) {
+/**
+ * "Delete “title”?" (or so many files, or a folder and its files) with what happens to them. One file's
+ * refusal is said in place, and the list read again; several are tried one by one, the count shown as they go.
+ */
+export function DeleteDialog({ target, onClose, onDelete, onGone }: {
+  target: ShelfDeleteTarget | null; onClose: () => void; onDelete: (target: ShelfDeleteTarget, progress: (done: number) => void) => Promise<void>; onGone: () => void;
+}) {
   const { t } = useTranslation("shelf");
   const { t: common } = useTranslation("common");
+  const agent = useAgentName();
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(0);
   // `stale`: the file changed or went, so deleting it again cannot work; any other failure can be tried again.
   const [error, setError] = useState<{ text: string; stale: boolean } | null>(null);
-  // The last item shown, so the card keeps its words while it fades out; each opening starts without an error.
-  const [shown, setShown] = useState(item);
-  const [last, setLast] = useState(item);
-  if (item !== last) { setLast(item); if (item) { setShown(item); setError(null); } }
+  // The last target shown, so the card keeps its words while it fades out; each opening starts without an error.
+  const [shown, setShown] = useState(target);
+  const [last, setLast] = useState(target);
+  if (target !== last) { setLast(target); if (target) { setShown(target); setError(null); setDone(0); } }
+  const count = shown?.items.length ?? 0;
+  const folder = shown?.folder;
+  const tooBig = !!folder && !folderDeletable(folder);
   const confirm = async () => {
-    if (!item) return;
+    if (!target) return;
     setBusy(true);
     setError(null);
-    try { await onDelete(item); onClose(); }
+    try { await onDelete(target, setDone); onClose(); }
     catch (e) {
       const code = e instanceof ApiError ? e.code : "";
       const stale = code === "shelf_file_changed" || code === "shelf_file_not_found";
@@ -40,24 +52,25 @@ export function DeleteDialog({ item, onClose, onDelete, onGone }: { item: WebShe
       if (stale) onGone();
     } finally { setBusy(false); }
   };
-  return <AlertDialog open={!!item} busy={busy} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+  const title = folder ? t("deleteDialog.folder", { name: folder.name }) : count === 1 ? t("deleteDialog.title", { title: shown?.items[0]?.title ?? "" }) : t("deleteDialog.many", { count });
+  const body = folder ? t("deleteDialog.folderBody", { count }) : count === 1 ? t("deleteDialog.body") : t("deleteDialog.manyBody");
+  return <AlertDialog open={!!target} busy={busy} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
     <AlertDialogContent data-shelf-delete-dialog="">
       <AlertDialogHeader>
-        <AlertDialogTitle>{t("deleteDialog.title", { title: shown?.title ?? "" })}</AlertDialogTitle>
-        <AlertDialogDescription>{t("deleteDialog.body")}</AlertDialogDescription>
+        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogDescription>{body}</AlertDialogDescription>
       </AlertDialogHeader>
-      {error !== null && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{error.text}</AlertDescription></Alert>}
+      {(error !== null || tooBig) && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{tooBig ? t("deleteDialog.folderTooBig", { agent }) : error?.text}</AlertDescription></Alert>}
       {/* Cancel is the strong one (on a phone, on top); Delete is red text in an outline, as iOS draws a destructive choice. */}
       <AlertDialogFooter className="flex-col">
         <AlertDialogCancel variant="default" data-shelf-delete-cancel="">{common("action.cancel")}</AlertDialogCancel>
-        <AlertDialogAction variant="outline" disabled={busy || !!error?.stale} onClick={() => void confirm()} data-shelf-delete-confirm=""
+        <AlertDialogAction variant="outline" disabled={busy || tooBig || !!error?.stale} onClick={() => void confirm()} data-shelf-delete-confirm=""
           className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive">
-          {busy ? t("deleteDialog.working") : t("deleteDialog.action")}</AlertDialogAction>
+          {busy ? (count > 1 || folder ? t("deleteDialog.progress", { done, count }) : t("deleteDialog.working")) : t("deleteDialog.action")}</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
 }
-
 
 /** Pin to the top, or Unpin, in an item's or a folder's menu. */
 export function PinItem({ path, className }: { path: string; className: string }) {
@@ -73,7 +86,9 @@ export function PinItem({ path, className }: { path: string; className: string }
  * and pins (`pinned`: shelf paths, a folder's ending with a slash).
  */
 export interface ShelfActions {
-  canDelete: boolean; askDelete: (item: WebShelfItem) => void; notify: (text: string) => void;
+  canDelete: boolean; askDelete: (target: ShelfDeleteTarget) => void; notify: (text: string) => void;
+  /** "Select" in an item's menu: choosing by taps begins with it (selection.tsx). */
+  select?: (path: string) => void;
   canPin: boolean; pinned: ReadonlySet<string>; pin: (path: string, pinned: boolean) => Promise<void>;
   /** "Ask about this": to the owner's conversation, the file in its composer (absent: no owner conversation). */
   ask?: (ask: ShelfAsk) => void;
@@ -144,9 +159,10 @@ export function ShelfItemMenu({ item, open, onOpen, onDownload, className }: { i
       <DropdownMenuItem className={row} onSelect={onDownload}><Download strokeWidth={1.75} />{t("actions.download")}</DropdownMenuItem>
       <DropdownMenuItem className={row} onSelect={() => void copyLink()}><Link2 strokeWidth={1.75} />{t("actions.copyLink")}</DropdownMenuItem>
       {actions.canPin && <PinItem path={shelfPath(item)} className={row} />}
+      {actions.select && <DropdownMenuItem className={row} data-shelf-select="" onSelect={() => actions.select?.(shelfPath(item))}><CircleCheck strokeWidth={1.75} />{t("select.action")}</DropdownMenuItem>}
       {actions.canDelete && <>
         <DropdownMenuSeparator />
-        <DropdownMenuItem className={row} variant="destructive" data-shelf-delete="" onSelect={() => actions.askDelete(item)}><Trash2 strokeWidth={1.75} />{t("actions.delete")}</DropdownMenuItem>
+        <DropdownMenuItem className={row} variant="destructive" data-shelf-delete="" onSelect={() => actions.askDelete({ items: [item] })}><Trash2 strokeWidth={1.75} />{t("actions.delete")}</DropdownMenuItem>
       </>}
     </DropdownMenuContent>
   </DropdownMenu>;

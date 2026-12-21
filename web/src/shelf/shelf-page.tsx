@@ -1,8 +1,8 @@
 import { memo, useContext, useMemo, useCallback, useEffect, useId, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, ArrowLeft, Download, ExternalLink, Folder as FolderIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, RefreshCw, Search, SearchX, X, Pin } from "lucide-react";
+import { AlertCircle, ArrowLeft, Check, ChevronRight, Download, Layers, Trash2, ExternalLink, Folder as FolderIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, RefreshCw, Search, SearchX, X, Pin } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
-import type { WebBootstrap, WebShelf, WebShelfFolder, WebShelfItem, WebShelfTrashed } from "../../../src/web/protocol.js";
+import type { WebShelf, WebShelfFolder, WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -29,14 +29,17 @@ import { useToday } from "../subsessions.js";
 import { trapTab, useMediaQuery } from "../layers.js";
 import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { isVideoName, VideoPlayer } from "../video-player.js";
-import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
+import { shelfPath } from "./route.js";
 import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
 import type { ShelfAsk } from "./ask.js";
 import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.js";
 import { usePdfCheck, useShelfRead } from "./reads.js";
-import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice, type ShelfStuckNotice } from "./item-actions.js";
+import { ShelfSelectionBar, ShelfSelectionContext, useShelfSelection } from "./selection.js";
+import { downloadShelfFile, useRestore, useShelfDelete, type ShelfDeleteTarget, type ShelfMutator } from "./bulk.js";
+import { closeToList, enterFolder, fromList, leaveFolder, onList, openShelfItem, topListState } from "./history.js";
+import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice } from "./item-actions.js";
 import { shelfIndex, shelfSearch, shelfWords, type ShelfIndexed, type ShelfRange } from "./search.js";
-import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldedByFolder, shelfFoldersPinnedFirst, shelfHome, isShelfFolderGroup, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfFolderGroup, type ShelfSort, type ShelfWhen } from "./groups.js";
+import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, isShelfBatch, shelfSectionsBatched, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfBatch, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
 
 registerNamespace("shelf", enShelf, zhShelf);
 
@@ -122,7 +125,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
   const [toast, setToast] = useState<ShelfNotice | null>(null);
   const notify = useCallback((text: string, undo?: () => void) => setToast({ key: Date.now(), text, ...(undo ? { undo } : {}) }), []);
   const endToast = useCallback(() => setToast(null), []);
-  const [deleting, setDeleting] = useState<WebShelfItem | null>(null);
+  const [deleting, setDeleting] = useState<ShelfDeleteTarget | null>(null);
   const canDelete = mutator?.bootstrap?.capabilities?.shelfDelete === true;
   // What the owner pinned (newest first): the last answer of a pin change, until the next read.
   const [pinsNow, setPinsNow] = useState<string[] | null>(null);
@@ -141,27 +144,16 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
     refocusAfterPin(path);
   }, [mutator, notify, refresh, t, refocusAfterPin]);
   const linkOrigin = mutator?.bootstrap?.externalOrigin;
-  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin, ask: onAsk, ...(linkOrigin ? { linkOrigin } : {}) }),
-    [canDelete, notify, canPin, pinned, pin, onAsk, linkOrigin]);
   const focusPastRow = useFocusPastRow(listing);
-  const { restore, quarantined, stuck, dismissStuck } = useRestore(mutator, notify, refresh);
-  const remove = useCallback(async (target: WebShelfItem) => {
-    if (!mutator?.bootstrap) throw new ApiError(0, "unavailable");
-    let trashed: WebShelfTrashed;
-    try { ({ trashed } = await mutate<{ trashed: WebShelfTrashed }>("/shelf/file", "DELETE", { name: shelfPath(target), updatedAt: target.updatedAt, confirm: true }, mutator.bootstrap, mutator.refresh)); }
-    catch (error) {
-      if (!(error instanceof ApiError) || error.code !== "shelf_file_quarantined") throw error;
-      quarantined(error.detail.trashId ?? "", error.detail.trashPath ?? "shelf/.trash", error.detail.reason === "unverified");
-      refresh();
-      return;
-    }
-    focusPastRow(shelfPath(target));
-    setHidden((current) => new Set(current).add(shelfPath(target)));
-    // What the address names closes with it.
-    if (name === target.name && folder === (target.folder ?? null)) closeToList();
-    notify(t("toast.deleted", { title: target.title }), () => void restore(trashed.id, target.title));
-    refresh();
-  }, [mutator, name, folder, notify, restore, refresh, t, focusPastRow, quarantined]);
+  const { restore, restoreMany, quarantined, keep, stuck, dismissStuck } = useRestore(mutator, notify, refresh);
+  const gone = useCallback((went: readonly WebShelfItem[], folderGone?: string) => {
+    if (went.length === 1) focusPastRow(shelfPath(went[0]!));
+    setHidden((current) => new Set([...current, ...went.map(shelfPath), ...folderGone ? [`${folderGone}/`] : []]));
+    // What the address names closes with it; a folder gone is left.
+    if (folderGone && folder === folderGone) leaveFolder();
+    else if (went.some((w) => name === w.name && folder === (w.folder ?? null))) closeToList();
+  }, [name, folder, focusPastRow]);
+  const remove = useShelfDelete({ mutator, notify, refresh, restore, restoreMany, quarantined, keep, gone });
   const pins = useMemo(() => pinsNow ?? listing?.pins ?? [], [pinsNow, listing]);
   // A server from before folders sends none; pinned folders lead.
   const folders = useMemo(() => shelfFoldersPinnedFirst(listing?.folders ?? [], pins), [listing, pins]);
@@ -194,8 +186,12 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- not on each pick
   }, [folder, name, !!item, wide]);
   const picked = list && category !== "all" && list.categories.includes(category) ? category : "all";
+  const order = useMemo(() => (list?.sections ?? []).flatMap((s) => s.items.flatMap((e) => isShelfBatch(e) ? e.items : [e])), [list]);
+  const selection = useShelfSelection(useMemo(() => order.map(shelfPath), [order]), !inert && !deleting);
+  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin, ask: onAsk, select: selection.start, ...(linkOrigin ? { linkOrigin } : {}) }),
+    [canDelete, notify, canPin, pinned, pin, onAsk, linkOrigin, selection.start]);
   // As tall as the Study's tab strip (a 36 px line, then 4 px to the rule): the rule stays put between the two.
-  const header = <div className="flex items-center gap-2 border-b pb-1">
+  const header = <div className="flex items-center gap-2 border-b border-transparent pb-1">
     {listFolder && <Tip label={t("back")} side="bottom">
       <Button variant="ghost" size="icon" aria-label={t("back")} onClick={leaveFolder} data-shelf-back=""
         className="-ml-1.5 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground"><ArrowLeft strokeWidth={1.75} /></Button>
@@ -207,6 +203,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
     <ShelfMenu view={view} onView={setView} category={picked} categories={list?.categories ?? []} onCategory={setCategory} sort={sort} onSort={setSort} onRefresh={refresh} />
   </div>;
   const body = <div className="min-h-0 flex-1 overflow-y-auto pt-4 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
+    <ChosenBar order={order} />
     {resource.state === "loading" && <ShelfSkeleton />}
     {resource.state === "error" && <Alert variant="destructive" className={cn(waited && "motion-fade")}><AlertCircle aria-hidden="true" />
       <AlertDescription>{resource.code === "shelf_unreadable" ? t("error.unreadable") : t("error.other")}</AlertDescription></Alert>}
@@ -217,9 +214,9 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
     {shownFolder && !shownFolder.count && <p role="status" className={cn("m-0 px-0.5 text-[13px] text-muted-foreground", waited && "motion-fade")}>{t("folder.nothing")}</p>}
     {searching && list && list.categories.length > 0 && <div role="group" aria-label={t("menu.type")} className="group/chips isolate mb-4 flex flex-wrap gap-1.5">
       {(["all", ...list.categories] as const).map((value) => <button key={value} type="button" data-press="control" data-shelf-chip={value} aria-pressed={picked === value} onClick={() => setCategory(value)}
-        className={cn("group/chip relative h-7 rounded-full border bg-card px-3 text-[12.5px] transition-[border-color,scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
-          picked !== value && "hover:border-foreground/25")}>
-        {picked === value && <SelectionPill layoutId={chipPill} selected={value} radius={999} className="-inset-px bg-foreground" />}
+        className={cn("group/chip relative h-7 rounded-full bg-card px-3 text-[12.5px] transition-[background-color,scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
+          picked !== value && "hover:bg-foreground/[0.09]")}>
+        {picked === value && <SelectionPill layoutId={chipPill} selected={value} radius={999} className="inset-0 bg-foreground" />}
         {/* Readable all the way while the pill travels: every label takes a midtone that reads on the card and on the pill
             until the pill has arrived; then the picked one turns light. */}
         <span className={cn(selectionContent, picked === value ? "text-background transition-colors" : "text-muted-foreground group-hover/chip:text-foreground",
@@ -250,12 +247,12 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
       {header}{body}
     </main>;
   }
-  return <ShelfActionsContext.Provider value={actions}><ShelfPicturesContext.Provider value={picturesIn}><div ref={measure} data-side={side || undefined}
+  return <ShelfActionsContext.Provider value={actions}><ShelfSelectionContext.Provider value={selection}><ShelfPicturesContext.Provider value={picturesIn}><div ref={measure} data-side={side || undefined}
     // `order`, not a move in the document, so neither the Shelf nor the conversation is rebuilt.
     className={side ? "order-1 flex min-h-0 w-[clamp(280px,28vw,420px)] shrink-0 border-l" : "flex min-h-0 min-w-0 flex-1"}>{page}</div>
-    <DeleteDialog item={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
+    <DeleteDialog target={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
     <ShelfToast toast={toast} onDone={endToast} stuck={stuck} onDismissStuck={dismissStuck} />
-  </ShelfPicturesContext.Provider></ShelfActionsContext.Provider>;
+  </ShelfPicturesContext.Provider></ShelfSelectionContext.Provider></ShelfActionsContext.Provider>;
 }
 
 /**
@@ -295,45 +292,24 @@ function useRefocusAfterPin(pins: unknown): (path: string) => void {
   return setPath;
 }
 
-/**
- * Puts a trashed file back (Undo). A failure is a notice kept apart from the passing ones, one per trash id
- * (so failures of several files never replace each other), with Try again, until it works or is dismissed.
- * So is a file quarantined by a delete, or one it moved but could not mark as safe to put back
- * (its trash entry named, for a person to look at).
- */
-function useRestore(mutator: ShelfMutator | undefined, notify: (text: string) => void, refresh: () => void) {
+/** The chosen files' bar (selection.tsx), with what it does to them all: one at a time, in the list's order. */
+function ChosenBar({ order }: { order: readonly WebShelfItem[] }) {
   const { t } = useTranslation("shelf");
-  const agent = useAgentName();
-  const [stuck, setStuck] = useState<ShelfStuckNotice[]>([]);
-  const keep = useCallback((notice: ShelfStuckNotice) => setStuck((current) => {
-    const at = current.findIndex((n) => n.id === notice.id);
-    return at < 0 ? [...current, notice] : current.map((n, i) => i === at ? notice : n);
-  }), []);
-  const dismissStuck = useCallback((id: string) => setStuck((current) => current.filter((n) => n.id !== id)), []);
-  const restore = useCallback(async (id: string, title: string) => {
-    if (!mutator?.bootstrap) return;
-    try {
-      await mutate("/shelf/restore", "POST", { id }, mutator.bootstrap, mutator.refresh);
-      dismissStuck(id);
-      notify(t("toast.restored", { title }));
-    } catch (error) {
-      const text = error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore", { agent });
-      keep({ key: Date.now(), id, text, retry: () => void restore(id, title) });
-    }
-    refresh();
-  }, [mutator, notify, refresh, t, agent, keep, dismissStuck]);
-  const quarantined = useCallback((id: string, path: string, unmarked: boolean) =>
-    keep({ key: Date.now(), id, text: unmarked ? t("error.unverified", { path, agent }) : t("error.quarantined", { path, agent }) }), [keep, t, agent]);
-  return { restore, quarantined, stuck, dismissStuck };
+  const selection = useContext(ShelfSelectionContext);
+  const actions = useContext(ShelfActionsContext);
+  if (!selection.selected.size && !selection.selecting) return null;
+  const chosen = order.filter((item) => selection.selected.has(shelfPath(item)));
+  const allPinned = chosen.length > 0 && chosen.every((item) => actions.pinned.has(shelfPath(item)));
+  const download = async () => { for (const item of chosen) { try { await downloadShelfFile(item); } catch { actions.notify(t("failed")); } } };
+  const pin = async () => { for (const item of chosen) if (actions.pinned.has(shelfPath(item)) === allPinned) await actions.pin(shelfPath(item), !allPinned); };
+  return <ShelfSelectionBar count={chosen.length} selecting={selection.selecting} allPinned={allPinned} onDownload={() => void download()} onDone={selection.clear}
+    {...actions.canPin ? { onPin: () => void pin() } : {}} {...actions.canDelete ? { onDelete: () => actions.askDelete({ items: chosen }) } : {}} />;
 }
 
-/** The page's way to write: the session's bootstrap (with its capabilities) and how to renew it (Study's Mutator). */
-interface ShelfMutator { bootstrap?: WebBootstrap; refresh: () => Promise<WebBootstrap> }
-
-/** The listing without these paths (`<name>` or `<folder>/<name>`); a folder's count goes down with them. */
+/** The listing without these paths (`<name>` or `<folder>/<name>`, a folder `<folder>/`); a folder's count goes down with its files. */
 function withoutPaths(listing: WebShelf, paths: ReadonlySet<string>): WebShelf {
   const keep = (item: WebShelfItem) => !paths.has(shelfPath(item));
-  return { ...listing, items: listing.items.filter(keep), folders: listing.folders.map((f) => {
+  return { ...listing, items: listing.items.filter(keep), folders: listing.folders.filter((f) => !paths.has(`${f.name}/`)).map((f) => {
     const items = f.items.filter(keep);
     return items.length === f.items.length ? f : { ...f, items, count: f.count - (f.items.length - items.length) };
   }) };
@@ -357,7 +333,7 @@ function useStoredChoice<T extends string>(key: string, values: readonly T[], fa
   return [value, set];
 }
 
-interface ShelfSection { key: ShelfWhen | "pinned" | "all" | "results"; items: Array<WebShelfItem | ShelfFolderGroup> }
+interface ShelfSection { key: ShelfWhen | "pinned" | "all" | "results"; items: Array<WebShelfItem | ShelfBatch<WebShelfItem>> }
 /**
  * What one list shows: its sections, and the types it can be narrowed to.
  * A search's also says which folders it found (in place of the tags) and
@@ -383,9 +359,10 @@ function shelfSearchList(index: readonly ShelfIndexed<WebShelfItem>[], query: st
 
 /**
  * A folder's files, or the top's. Recent: Pinned first, then, at the top
- * with every type, Today (in folders too, several files of one folder as one row for it), This week, Earlier. A type picked at the top looks through
- * every file, folders included. Another order than Recent is one list of
- * the same files.
+ * with every type, Today (in folders too), This week, Earlier, a batch of
+ * files written in one go (groups.ts shelfBatches) one row there. A type
+ * picked at the top looks through every file, folders included, unbatched.
+ * Another order than Recent is one list of the same files, unbatched.
  */
 function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolder[], folder: string | null, category: ShelfCategory | "all", sort: ShelfSort, today: number,
   pins: readonly string[]): ShelfListContent {
@@ -398,11 +375,9 @@ function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolde
   const pinned = shelfPinned(home ? everything : pool, pins);
   const once = new Set(pinned);
   const split = home ? shelfHome(top, folders, today) : shelfSections(shelfSorted(pool, "recent"), today);
-  const sections: ShelfSection[] = [{ key: "pinned", items: pinned }, ...SHELF_WHENS.map((key) => {
-    const items = split[key].filter((item) => !once.has(item));
-    return { key, items: home ? shelfFoldedByFolder(items) : items };
-  })];
-  if (sort !== "recent") return { sections: [{ key: "all" as const, items: shelfSorted(sections.flatMap((s) => s.items), sort) }].filter((s) => s.items.length > 0), categories };
+  const timed = SHELF_WHENS.map((key) => ({ key, items: split[key].filter((item) => !once.has(item)) }));
+  if (sort !== "recent") return { sections: [{ key: "all" as const, items: shelfSorted([...pinned, ...timed.flatMap((s) => s.items)], sort) }].filter((s) => s.items.length > 0), categories };
+  const sections: ShelfSection[] = [{ key: "pinned", items: pinned }, ...home ? shelfSectionsBatched(timed) : timed];
   return { sections: sections.filter((s) => s.items.length > 0), categories };
 }
 
@@ -536,142 +511,66 @@ function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, n
   folder: string | null; name: string | null; select: boolean; enter: boolean;
 }) {
   const { t } = useTranslation("shelf");
-  // A folder is kept by `/<name>`: an item's path never starts with a slash, so the two never meet.
-  const [there] = useState(() => new Set(enter ? [] : [...sections.flatMap((s) => s.items.map(entryKey)), ...folders.map((f) => `/${f.name}`)]));
+  // A folder is kept by `/<name>`, a batch by `//<newest path>`: an item's path never starts with a slash.
+  const [there] = useState(() => new Set(enter ? [] : [...sections.flatMap((s) => s.items.flatMap((e) => isShelfBatch(e) ? [`//${e.batch}`, ...e.items.map(shelfPath)] : [shelfPath(e)])), ...folders.map((f) => `/${f.name}`)]));
+  // Batches opened in place, for this list only.
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   let index = 0;
   const delay = () => ({ animationDelay: `${Math.min(index++, 12) * 24}ms` });
+  const grid = view === "grid";
+  const row = (key: string, child: React.ReactNode, inner = false) => <li key={key} className={cn("flex min-w-0", inner && !grid && "pl-5", !there.has(key) && "motion-enter")} style={there.has(key) ? undefined : delay()}>{child}</li>;
+  const itemRow = (entry: WebShelfItem, inner = false) => {
+    const path = shelfPath(entry);
+    const addressed = entry.name === name && (entry.folder ?? null) === folder;
+    return row(path, <ShelfCard item={entry} view={view} inFolder={!!listFolder} mark={marks?.get(path)} autoOpen={!select && addressed} selected={select && addressed} select={select} />, inner);
+  };
   return <>
     {folders.length > 0 && <nav aria-label={t("folder.section")} data-shelf-section="folders" className="mb-5">
-      <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
+      <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
         {folders.map((f) => <li key={f.name} className={cn("flex min-w-0", !there.has(`/${f.name}`) && "motion-enter")}><FolderTag folder={f} /></li>)}
       </ul>
     </nav>}
     {sections.map(({ key, items }) => <section key={key} aria-labelledby={key === "all" || key === "results" ? undefined : `shelf-${key}`}
       aria-label={key === "all" ? (sort === "size" ? t("section.bySize") : t("section.byName")) : key === "results" ? t("search.results", { count: items.length }) : undefined} data-shelf-section={key} className="mb-6 last:mb-0">
-      {key !== "all" && key !== "results" && <h2 id={`shelf-${key}`} className="m-0 mb-2 px-0.5 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
-      <ul className={cn("m-0 list-none p-0", view === "list" ? cn(card, "overflow-hidden") : "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2")}>
-        {items.map((entry) => {
-          const path = entryKey(entry);
-          if (isShelfFolderGroup(entry)) return <li key={path} className={cn("flex min-w-0", view === "list" && "[&+&]:border-t", !there.has(path) && "motion-enter")} style={there.has(path) ? undefined : delay()}>
-            <FolderGroupRow group={entry} view={view} /></li>;
-          const addressed = entry.name === name && (entry.folder ?? null) === folder;
-          return <li key={path} className={cn("flex min-w-0", view === "list" && "[&+&]:border-t", !there.has(path) && "motion-enter")} style={there.has(path) ? undefined : delay()}>
-            <ShelfCard item={entry} view={view} inFolder={!!listFolder} mark={marks?.get(path)} autoOpen={!select && addressed} selected={select && addressed} select={select} /></li>;
+      {key !== "all" && key !== "results" && <h2 id={`shelf-${key}`} className="m-0 mb-1.5 px-3 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
+      <ul className={cn("m-0 list-none p-0", grid ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2" : "flex flex-col gap-px")}>
+        {items.flatMap((entry) => {
+          if (!isShelfBatch(entry)) return [itemRow(entry)];
+          const shown = open.has(entry.batch);
+          const toggle = () => setOpen((current) => { const next = new Set(current); if (!next.delete(entry.batch)) next.add(entry.batch); return next; });
+          return [row(`//${entry.batch}`, <BatchRow batch={entry} view={view} open={shown} onToggle={toggle} />), ...shown ? entry.items.map((item) => itemRow(item, true)) : []];
         })}
       </ul>
     </section>)}
   </>;
 }
 
-/** A row's key, and what `there` keeps: a file's path; a folder's group `/<folder>`, as a tag's (never in the same list). */
-const entryKey = (entry: WebShelfItem | ShelfFolderGroup) => isShelfFolderGroup(entry) ? `/${entry.group}` : shelfPath(entry);
-
-/** Several files of one folder changed today (only Today takes a folder's files), as one row (or card) that opens the folder. */
-function FolderGroupRow({ group, view }: { group: ShelfFolderGroup; view: ShelfView }) {
+/** A batch (files of one place written in one go) as one row: where, how many, the newest one's time; it opens in place. */
+function BatchRow({ batch, view, open, onToggle }: { batch: ShelfBatch<WebShelfItem>; view: ShelfView; open: boolean; onToggle: () => void }) {
   const { t } = useTranslation("shelf");
-  const time = useShelfTime(group.updatedAt);
+  const time = useShelfTime(batch.updatedAt);
   const grid = view === "grid";
-  const count = t("group.today", { count: group.count });
-  return <button type="button" data-shelf-group={group.group} data-press={grid ? "card" : "row"} onClick={() => enterFolder(group.group)}
-    aria-label={t("group.open", { name: group.group, files: count })}
-    className={cn("flex min-w-0 flex-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
-      grid ? cn(card, "flex-col overflow-hidden transition-[translate,scale,box-shadow,border-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm")
-        : "items-center gap-3 px-3 py-2.5 transition-colors hover:bg-foreground/[0.03]")}>
+  const pictures = batch.items.every((item) => item.kind === "image");
+  const Icon = pictures ? SHELF_ICONS.image : Layers;
+  const count = pictures ? t("batch.pictures", { count: batch.items.length }) : t("batch.files", { count: batch.items.length });
+  return <button type="button" data-shelf-batch={batch.folder ?? ""} data-press={grid ? "card" : "row"} aria-expanded={open} onClick={onToggle}
+    className={cn("group/batch flex min-w-0 flex-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/60", grid ? gridCard : listRow)}>
     {grid
-      ? <span className="grid aspect-[4/3] w-full place-items-center border-b bg-muted/40" aria-hidden="true">
-        <span className={cn("grid size-11 place-items-center rounded-xl", NEUTRAL)}><FolderIcon className="size-5" strokeWidth={1.75} /></span></span>
-      : <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", NEUTRAL)} aria-hidden="true"><FolderIcon className="size-[18px]" strokeWidth={1.75} /></span>}
+      ? <span className="grid aspect-[4/3] w-full place-items-center" aria-hidden="true">
+        <span className={cn("grid size-11 place-items-center rounded-xl", pictures ? TINTS.image : NEUTRAL)}><Icon className="size-5" strokeWidth={1.75} /></span></span>
+      : <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", pictures ? TINTS.image : NEUTRAL)} aria-hidden="true"><Icon className="size-[18px]" strokeWidth={1.75} /></span>}
     <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", grid && "px-3 pt-2 pb-2.5")}>
-      <span className="truncate text-[14px] leading-snug font-medium text-foreground">{group.group}</span>
-      <span className="truncate text-[12px] text-muted-foreground">{[t("group.kind"), count, time].join(" · ")}</span>
+      <span className="truncate text-[14px] leading-snug font-medium text-foreground">{batch.folder ?? t("label")}</span>
+      <span className="truncate text-[12px] text-muted-foreground">{[count, time].join(" · ")}</span>
     </span>
+    {!grid && <ChevronRight aria-hidden="true" className="mr-1 size-4 shrink-0 self-center text-muted-foreground transition-transform duration-(--motion-quick) group-aria-expanded/batch:rotate-90" strokeWidth={1.75} />}
   </button>;
 }
 
-/**
- * The Shelf's history: an item opened from the list is a step over the list's
- * entry, marked in `history.state` (so it holds across a remount, a resize
- * past the split), and closing it, Back, or the page's own back button all
- * land on the list. Back never leaves the Shelf from an item opened here.
- */
-type ShelfState = { shelfFromList?: true; shelfFolderFromTop?: true; shelfFromTop?: true; shelfTopList?: true } | null;
-const stateOf = (): NonNullable<ShelfState> => (history.state as ShelfState) ?? {};
-const fromList = () => stateOf().shelfFromList === true;
-/** An item over a folder's list that was itself a step over the top list (shelfFromTop): leaving the folder from it is two steps back. */
-const folderFromTop = () => stateOf().shelfFolderFromTop === true;
-/** A folder's item opened from the top list (Today, a type): the top list stays under it. */
-const topListState = () => stateOf().shelfTopList === true;
-const onList = () => shelfRouteOf(window.location.hash)?.name == null;
-/** A folder opened from the top list is a step over it, as an item is over its list: its back button is Back. */
-const fromTop = () => stateOf().shelfFromTop === true;
-const currentFolder = () => shelfRouteOf(window.location.hash)?.folder ?? null;
-/** A history.back() asked for and not yet arrived: a second close in the meantime (a click that bubbles to two handlers) does nothing. */
-let backPending = false;
-/** What to do once that Back has arrived (leaving a folder opened from a link, from one of its items). */
-let afterBack: (() => void) | undefined;
-window.addEventListener("popstate", () => { backPending = false; const then = afterBack; afterBack = undefined; then?.(); });
-
-function setShelfHash(name: string | null, how: "push" | "replace", state: ShelfState, folder: string | null) {
-  if (how === "push") history.pushState(state, "", shelfHash(name, folder));
-  else history.replaceState(state, "", shelfHash(name, folder));
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
-}
-
-/**
- * Opens an item over the list showing it (`listFolder`: the folder whose list
- * that is; null for the top list, which can show a folder's file too). From
- * an item's own link (no list behind it), the list is put in its entry first.
- */
-function openShelfItem(name: string, folder: string | null, listFolder: string | null) {
-  const route = shelfRouteOf(window.location.hash);
-  if (route?.name === name && route.folder === folder) return;
-  const overTop = listFolder === null && folder !== null;
-  const over = (state: NonNullable<ShelfState>): ShelfState => ({ ...state, ...(overTop ? { shelfTopList: true as const } : {}) });
-  const listOf = (r: typeof route) => r && (r.name === null ? r.folder : topListState() ? null : r.folder);
-  // A change of pick: still one step, over the same list as before.
-  if (!onList() && fromList() && listOf(route) === listFolder) {
-    setShelfHash(name, "replace", over(folderFromTop() ? { shelfFromList: true, shelfFolderFromTop: true } : { shelfFromList: true }), folder);
-    return;
-  }
-  if (!onList() || listOf(route) !== listFolder) setShelfHash(null, "replace", null, listFolder);
-  setShelfHash(name, "push", over(listFolder !== null && fromTop() ? { shelfFromList: true, shelfFolderFromTop: true } : { shelfFromList: true }), folder);
-}
-
-/** Closes the open item onto its list (the folder's, inside one). */
-function closeToList() {
-  if (backPending || onList()) return;
-  if (fromList()) { backPending = true; history.back(); return; }
-  setShelfHash(null, "replace", null, currentFolder());
-}
-
-/** Opens a folder over the top list. */
-function enterFolder(folder: string) {
-  if (backPending || currentFolder() === folder) return;
-  setShelfHash(null, "push", { shelfFromTop: true }, folder);
-}
-
-/**
- * Leaves the open folder for the top list, whether its list or one of its
- * items (beside the list, on a wide screen) is showing: back over the steps
- * taken into it, so no entry of the folder is left ahead in the history; the
- * top list in its place where the folder was not opened from it (a link).
- */
-function leaveFolder() {
-  if (backPending || currentFolder() === null) return;
-  if (onList()) {
-    if (fromTop()) { backPending = true; history.back(); return; }
-    setShelfHash(null, "replace", null, null);
-    return;
-  }
-  if (fromList()) {
-    backPending = true;
-    if (folderFromTop()) { history.go(-2); return; }
-    afterBack = () => setShelfHash(null, "replace", null, null);
-    history.back();
-    return;
-  }
-  setShelfHash(null, "replace", null, null);
-}
+/** A row in the list: no box, a faint fill on hover; chosen, the accent. */
+const listRow = "items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-foreground/[0.04]";
+/** A card in the grid: a faint fill, no outline. */
+const gridCard = "flex-col overflow-hidden rounded-xl bg-foreground/[0.03] transition-[translate,scale,background-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:bg-foreground/[0.055]";
 
 function EmptyText() {
   const { t } = useTranslation("shelf");
@@ -680,8 +579,8 @@ function EmptyText() {
 }
 
 function ShelfSkeleton() {
-  return <div className={cn(card, "motion-wait overflow-hidden")} aria-hidden="true">
-    {Array.from({ length: 5 }, (_, i) => <div key={i} className="flex items-center gap-3 border-t px-3 py-2.5 first:border-t-0">
+  return <div className="motion-wait flex flex-col gap-0.5" aria-hidden="true">
+    {Array.from({ length: 5 }, (_, i) => <div key={i} className="flex items-center gap-3 px-3 py-2.5">
       <Skeleton className="size-9 rounded-lg" /><div className="flex flex-1 flex-col gap-1.5"><Skeleton className="h-3.5 w-1/2" /><Skeleton className="h-3 w-1/3" /></div></div>)}</div>;
 }
 
@@ -705,28 +604,35 @@ function ShelfMeta({ item, kind = true, folder = false, sandboxed }: { item: Web
 /**
  * A folder as a small tag. A pinned one shows a pin for its icon. A right
  * click, the context-menu key, Shift+F10 (a Mac keyboard has no context-menu
- * key) or a long press opens its menu (Pin or Unpin) when the server keeps pins.
+ * key) or a long press opens its menu (Pin or Unpin when the server keeps pins,
+ * Delete folder… when it can delete).
  */
 const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }) {
   const { t } = useTranslation("shelf");
   const actions = useContext(ShelfActionsContext);
   const [menu, setMenu] = useState(false);
-  const press = useLongPress(() => { if (actions.canPin) setMenu(true); });
+  const hasMenu = actions.canPin || actions.canDelete;
+  const press = useLongPress(() => { if (hasMenu) setMenu(true); });
   const pinned = actions.pinned.has(`${folder.name}/`);
   const Icon = pinned ? Pin : FolderIcon;
-  return <div className="relative flex min-w-0 max-w-full" {...(actions.canPin ? press : {})}>
+  return <div className="relative flex min-w-0 max-w-full" {...(hasMenu ? press : {})}>
     <button type="button" data-shelf-folder={folder.name} data-pinned={pinned || undefined} data-press="control" onClick={() => enterFolder(folder.name)}
-      aria-haspopup={actions.canPin ? "menu" : undefined} aria-keyshortcuts={actions.canPin ? "Shift+F10" : undefined}
-      onKeyDown={(e) => { if (actions.canPin && e.key === "F10" && e.shiftKey) { e.preventDefault(); setMenu(true); } }}
+      aria-haspopup={hasMenu ? "menu" : undefined} aria-keyshortcuts={hasMenu ? "Shift+F10" : undefined}
+      onKeyDown={(e) => { if (hasMenu && e.key === "F10" && e.shiftKey) { e.preventDefault(); setMenu(true); } }}
       aria-label={pinned ? t("folder.openPinned", { name: folder.name, count: folder.count }) : t("folder.open", { name: folder.name, count: folder.count })}
-      className="flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-card px-3 text-[13px] text-foreground shadow-(--shadow-card) transition-[border-color,scale] outline-none select-none hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-9 [-webkit-touch-callout:none]">
+      className="flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full bg-foreground/[0.05] px-2.5 text-[12.5px] text-foreground transition-[background-color,scale] outline-none select-none hover:bg-foreground/[0.09] focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-9 [-webkit-touch-callout:none]">
       <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
       <span className="truncate">{folder.name}</span>
-      <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">{folder.count}</span>
+      <span className="shrink-0 text-[11px] text-muted-foreground/70 tabular-nums">{folder.count}</span>
     </button>
-    {actions.canPin && <DropdownMenu modal={false} open={menu} onOpenChange={setMenu}>
+    {hasMenu && <DropdownMenu modal={false} open={menu} onOpenChange={setMenu}>
       <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0" /></DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-44 rounded-xl p-1"><PinItem path={`${folder.name}/`} className="rounded-lg py-1.5 text-[13px]" /></DropdownMenuContent>
+      <DropdownMenuContent align="start" className="w-44 rounded-xl p-1">
+        {actions.canPin && <PinItem path={`${folder.name}/`} className="rounded-lg py-1.5 text-[13px]" />}
+        {actions.canDelete && <>{actions.canPin && <DropdownMenuSeparator />}
+          <DropdownMenuItem className="rounded-lg py-1.5 text-[13px]" variant="destructive" data-shelf-delete-folder="" onSelect={() => actions.askDelete({ items: folder.items, folder })}>
+            <Trash2 strokeWidth={1.75} />{t("actions.deleteFolder")}</DropdownMenuItem></>}
+      </DropdownMenuContent>
     </DropdownMenu>}
   </div>;
 });
@@ -792,17 +698,23 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
   const press = useLongPress(() => setMenu(true));
   const meta = file.failed ? <span className="text-destructive">{t("failed")}</span> : <ShelfMeta item={item} kind={view === "list"} folder={!inFolder && !!item.folder} />;
   const grid = view === "grid";
-  return <div data-shelf-item={item.name} data-shelf-path={shelfPath(item)} data-kind={item.kind} data-press={grid ? "card" : "row"} {...press}
+  const selection = useContext(ShelfSelectionContext);
+  const chosen = selection.selected.has(shelfPath(item));
+  return <div data-shelf-item={item.name} data-shelf-path={shelfPath(item)} data-kind={item.kind} data-press={grid ? "card" : "row"} data-chosen={chosen || undefined} {...press}
     className={cn("group relative flex min-w-0 flex-1 items-stretch select-none [-webkit-touch-callout:none]",
-      grid ? cn(card, "overflow-hidden transition-[translate,scale,box-shadow,border-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm", selected && "border-foreground/30")
-        : "transition-colors hover:bg-foreground/[0.03]",
-      selected && "bg-accent hover:bg-accent")}>
-    <button type="button" onClick={open} aria-label={t("open", { title: item.title })} aria-current={selected || undefined}
+      grid ? "overflow-hidden rounded-xl bg-foreground/[0.03] transition-[translate,scale,background-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:bg-foreground/[0.055]"
+        : "rounded-lg transition-colors hover:bg-foreground/[0.04]",
+      selected && "bg-accent hover:bg-accent", chosen && "bg-primary/[0.09] hover:bg-primary/[0.12]")}>
+    <button type="button" onClick={(e) => { if (!selection.click(shelfPath(item), e)) open(); }} aria-current={selected || undefined}
+      {...selection.selecting ? { role: "checkbox", "aria-checked": chosen, "aria-label": item.title } : { "aria-label": t("open", { title: item.title }) }}
       aria-keyshortcuts={actions.canDelete ? "Delete Meta+Backspace" : undefined}
-      onKeyDown={(e) => { if (actions.canDelete && (e.key === "Delete" || (e.key === "Backspace" && e.metaKey))) { e.preventDefault(); actions.askDelete(item); } }}
-      className={cn("flex min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset", grid ? "flex-col rounded-xl" : "items-center gap-3 px-3 py-2.5")}>
+      onKeyDown={(e) => { if (actions.canDelete && (e.key === "Delete" || (e.key === "Backspace" && e.metaKey))) { e.preventDefault(); actions.askDelete({ items: [item] }); } }}
+      className={cn("flex min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset", grid ? "flex-col rounded-xl" : "items-center gap-3 rounded-lg px-3 py-2.5")}>
+      {selection.selecting && <span aria-hidden="true" data-shelf-check="" className={cn("grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] transition-colors",
+        grid && "absolute top-2 left-2 z-10 bg-card", chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50")}>
+        {chosen && <Check className="size-3" strokeWidth={3} />}</span>}
       {grid
-        ? <span className="grid aspect-[4/3] w-full place-items-center border-b bg-muted/40" aria-hidden="true">
+        ? <span className="grid aspect-[4/3] w-full place-items-center bg-foreground/[0.025]" aria-hidden="true">
           <span className={cn("grid size-11 place-items-center rounded-xl", TINTS[item.kind])}><Icon className="size-5" strokeWidth={1.75} /></span></span>
         : <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", TINTS[item.kind])} aria-hidden="true"><Icon className="size-[18px]" strokeWidth={1.75} /></span>}
       <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", grid ? "px-3 pt-2 pb-2.5" : "pr-7")}>
@@ -904,8 +816,8 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
-      // A field's Escape is its own (the search clears); so is any menu, dialog or viewer's.
-      if (target?.closest("input, textarea, [contenteditable]") || document.querySelector("[role=menu], [role=dialog], [role=alertdialog], [data-lightbox]")) return;
+      // A field's Escape is its own (the search clears); so is any menu, dialog or viewer's, and chosen files' (selection.tsx).
+      if (target?.closest("input, textarea, [contenteditable]") || document.querySelector("[role=menu], [role=dialog], [role=alertdialog], [data-lightbox], [data-shelf-selection]")) return;
       if (target && target !== document.body && !target.closest("#shelf")) return;
       e.preventDefault();
       close();

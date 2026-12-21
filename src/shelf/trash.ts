@@ -268,6 +268,21 @@ function trashDirectory(dir: string): string | undefined {
   return realDirectory(join(dir, SHELF_TRASH_DIR), dir);
 }
 
+/**
+ * An empty shelf folder removed, for a folder deleted file by file (each through trashShelfFile).
+ * Only ever `rmdir`: anything still in it (a file not listed, a dot file) keeps it, and nothing in it is removed.
+ */
+export function removeEmptyShelfFolder(workspaceDir: string, name: string): { removed: true } | { refused: "not_found" | "not_empty" | "failed" } {
+  let dir: string | null;
+  try { dir = shelfDirectory(workspaceDir); } catch { return { refused: "not_found" }; }
+  const folder = dir ? folderPath(dir, name) : undefined;
+  if (!folder) return { refused: "not_found" };
+  try { rmdirSync(folder); return { removed: true }; } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return { refused: code === "ENOTEMPTY" || code === "EEXIST" ? "not_empty" : code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "failed" };
+  }
+}
+
 /** A real directory exactly at `path`, directly inside `parent` (never through a link). */
 function realDirectory(path: string, parent: string): string | undefined {
   try {

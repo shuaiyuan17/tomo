@@ -336,30 +336,44 @@ it("filters by kind and puts this week's things apart from earlier ones", async 
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
 });
 
-it("folds several of a folder's files changed today into one row that opens the folder; one file, a pinned one and the top's stay themselves", async () => {
+it("folds a batch (three or more files of one place written within ten minutes of each other) into one row that opens in place; search and a type list every file", async () => {
   const sinceMidnight = (Date.now() - dayStart(Date.now())) / 1000;
-  put("top-a.md", "# Top A\n", sinceMidnight / 8);
-  put("top-b.md", "# Top B\n", sinceMidnight / 7);
-  for (const [i, name] of ["one", "two", "three"].entries()) put(`Pics/${name}.md`, `# Pic ${name}\n`, sinceMidnight / (6 - i));
-  put("Pics/pinned.md", "# Pinned pic\n", sinceMidnight / 9);
-  put("Pics/old.md", "# Old pic\n", sinceMidnight + 3 * 86_400);
-  put("Solo/only.md", "# Only one\n", sinceMidnight / 2);
-  writeFileSync(join(shelf, ".pins.json"), JSON.stringify({ v: 1, pins: ["Pics/pinned.md"] }));
+  // Ages in seconds, all today, the newest first; an hour of room is enough for these (a minute after midnight the test would still hold: a batch goes where its newest file is).
+  const today = (s: number) => Math.min(s, sinceMidnight * 0.9);
+  for (let i = 0; i < 8; i++) put(`Pics/shot-${i}.png`, "png", today(60 + i));
+  put("Notes/am.md", "# Morning note\n", today(4 * 3600));
+  put("Notes/pm1.md", "# Afternoon one\n", today(300));
+  put("Notes/pm2.md", "# Afternoon two\n", today(120));
+  for (const [i, place] of ["X", "Y", "Z"].entries()) put(`${place}/one.md`, `# One in ${place}\n`, today(30 + i));
+  for (const [i, age] of [400, 1000, 1600].entries()) put(`r${i}.md`, `# Root ${i}\n`, today(age));
+  writeFileSync(join(shelf, ".pins.json"), JSON.stringify({ v: 1, pins: ["Pics/shot-7.png"] }));
   await goShelf();
-  const today = page.locator('[data-shelf-section="today"]');
-  // Where its newest file would be: after the top's two, before Solo's file.
-  await browserExpect(today.locator("li")).toHaveText([/Top A/, /Top B/, /Pics.*3 files today/, /Only one.*Solo/]);
-  await browserExpect(today.locator('[data-shelf-path^="Pics/"]')).toHaveCount(0);
-  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item]')).toHaveText([/Pinned pic/]);
-  const group = today.getByRole("button", { name: "Open the folder Pics: 3 files today" });
-  // Name: the folder's row among the files, by its name.
-  await (await shelfMenu()).getByRole("menuitemradio", { name: "Name" }).click();
-  await browserExpect(page.locator('[data-shelf-section="all"] li')).toHaveText([/Only one/, /Pics.*3 files today/, /Pinned pic/, /Top A/, /Top B/]);
-  await (await shelfMenu()).getByRole("menuitemradio", { name: "Recent" }).click();
-  await group.click();
-  await browserExpect(page).toHaveURL(/#shelf\/Pics\/$/);
-  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(5);
-  await browserExpect(page.locator("[data-shelf-group]")).toHaveCount(0);
+  const todaySection = page.locator('[data-shelf-section="today"]');
+  const pics = todaySection.locator('[data-shelf-batch="Pics"]');
+  await browserExpect(pics).toHaveText(/Pics.*7 pictures/);
+  await browserExpect(todaySection.locator('[data-shelf-batch=""]')).toHaveText(/Shelf.*3 files/);
+  await browserExpect(todaySection.locator("[data-shelf-batch]")).toHaveCount(2);
+  await browserExpect(todaySection.locator('[data-shelf-path^="Pics/"]')).toHaveCount(0);
+  // Hours apart in one folder, or one in each of three: no batch.
+  for (const path of ["Notes/am.md", "Notes/pm1.md", "Notes/pm2.md", "X/one.md", "Y/one.md", "Z/one.md"]) await browserExpect(todaySection.locator(`[data-shelf-path="${path}"]`)).toHaveCount(1);
+  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item]')).toHaveCount(1);
+  // Opens in place: the address stays, its files show under it; again, they go.
+  await browserExpect(pics).toHaveAttribute("aria-expanded", "false");
+  await pics.click();
+  await browserExpect(pics).toHaveAttribute("aria-expanded", "true");
+  await browserExpect(todaySection.locator('[data-shelf-path^="Pics/"]')).toHaveCount(7);
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await pics.click();
+  await browserExpect(todaySection.locator('[data-shelf-path^="Pics/"]')).toHaveCount(0);
+  // A type, and a search: every file, no batch.
+  await pickType("Images");
+  await browserExpect(page.locator("[data-shelf-batch]")).toHaveCount(0);
+  await browserExpect(page.locator('[data-shelf-path^="Pics/"]')).toHaveCount(8);
+  await pickType("All");
+  await page.locator("[data-shelf-search-open]").click();
+  await page.getByRole("searchbox").fill("shot");
+  await browserExpect(page.locator('[data-shelf-section="results"] [data-shelf-item]')).toHaveCount(8);
+  await browserExpect(page.locator("[data-shelf-batch]")).toHaveCount(0);
 });
 
 it("puts what changed today first, a folder's too, under folder tags that wrap; a grid is remembered; Name sorts", async () => {
@@ -476,8 +490,9 @@ it("the menu works from the keyboard, keeps the order across a reload, and a sto
 it("searches names across folders, every word, best first with the matches marked; a type narrows; / opens it, Escape clears then closes", async () => {
   put("kyoto-map.png", "png", 30);
   put("Trip/Kyoto plan.md", "# Kyoto plan\n", 40 * 86_400);
-  put("notes.md", "# Reading notes\n", 50);
-  put("kyoto-receipt.md", "# Receipt\n", 70);
+  // Apart (more than ten minutes), so no batch folds them.
+  put("notes.md", "# Reading notes\n", 1200);
+  put("kyoto-receipt.md", "# Receipt\n", 2400);
   put("Kyoto/hotel.html", "<title>Hotel booking</title>", 60 * 86_400);
   await goShelf();
   await browserExpect(page.locator("[data-shelf-item]").first()).toBeVisible();
@@ -649,8 +664,8 @@ it("after a delete focus goes to the next row; ⌘Z undoes; a notice held by the
 
 it("an Undo that fails stays, one per file, with Try again, past its time and other notices, until it works or is dismissed", async () => {
   put("a.md", "# Alpha\n", 10);
-  put("b.md", "# Bravo\n", 20);
-  put("c.md", "# Charlie\n", 30);
+  put("b.md", "# Bravo\n", 1200);
+  put("c.md", "# Charlie\n", 2400);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   await goShelf();
   const toast = page.locator("[data-shelf-toast]");
@@ -1018,8 +1033,8 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
 
 it("Back from anything opened on the Shelf lands on the list, never out of the Shelf", async () => {
   put("tool.html", "<title>Pour-over calculator</title><p>hi</p>", 10);
-  put("weekly-notes.md", "# Week of December 7\n", 20);
-  put("other.md", "# Other note\n", 30);
+  put("weekly-notes.md", "# Week of December 7\n", 1200);
+  put("other.md", "# Other note\n", 2400);
   // Narrow: a page opened, left by its own back button; browser Back then does not reopen it.
   await goShelf();
   await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
@@ -1279,4 +1294,126 @@ it("the conversation opens beside the Shelf from the header and trades places wi
   await page.getByRole("button", { name: /^Conversation beside the shelf/ }).click();
   await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeHidden();
   await browserExpect(page.locator("#shelf").locator("xpath=..")).not.toHaveAttribute("data-side");
+});
+
+it("chooses several files as Finder does (⌘ and Shift clicks, ⌘A, Escape) and pins, downloads, deletes and puts them all back", async () => {
+  for (const [i, name] of ["Alpha", "Bravo", "Charlie", "Delta"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  const bar = page.getByRole("toolbar", { name: "Selected files" });
+  const row = (title: string) => page.getByRole("button", { name: `Open ${title}` });
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await browserExpect(bar).toContainText("1 selected");
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  await row("Delta").click({ modifiers: ["ControlOrMeta"] });
+  await browserExpect(bar).toContainText("2 selected");
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await browserExpect(bar).toContainText("1 selected");
+  // Shift: the run from the last one clicked (Bravo) to Alpha, Delta still chosen.
+  await row("Alpha").click({ modifiers: ["Shift"] });
+  await browserExpect(page.locator("[data-chosen]")).toHaveCount(3);
+  await page.keyboard.press("ControlOrMeta+a");
+  await browserExpect(bar).toContainText("4 selected");
+  await page.keyboard.press("Escape");
+  await browserExpect(bar).toHaveCount(0);
+  // Two chosen: pinned together, then unpinned together.
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await bar.getByRole("button", { name: "Pin selected" }).click();
+  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item]')).toHaveCount(2);
+  await bar.getByRole("button", { name: "Unpin selected" }).click();
+  await browserExpect(page.locator('[data-shelf-section="pinned"]')).toHaveCount(0);
+  // Downloaded one by one.
+  const names: string[] = [];
+  page.on("download", (d) => names.push(d.suggestedFilename()));
+  await bar.getByRole("button", { name: "Download selected" }).click();
+  await browserExpect.poll(() => names.sort()).toEqual(["alpha.md", "bravo.md"]);
+  // Deleted together; one Undo puts both back.
+  await bar.getByRole("button", { name: "Delete selected" }).click();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete 2 files?");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 2 files");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
+  await browserExpect(bar).toHaveCount(0);
+  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Put back 2 files");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(4);
+  // One refused: the rest go, and the refused one is named until dismissed.
+  await page.route("**/api/v1/shelf/file", (route) => route.request().method() === "DELETE" && route.request().postData()?.includes("charlie.md")
+    ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "shelf_file_changed" }) }) : route.fallback());
+  await row("Charlie").click({ modifiers: ["ControlOrMeta"] });
+  await row("Delta").click({ modifiers: ["ControlOrMeta"] });
+  await bar.getByRole("button", { name: "Delete selected" }).click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 1 file");
+  await browserExpect(page.locator("[data-shelf-toast-stuck]")).toContainText("Couldn't delete “Charlie”");
+  await browserExpect(page.locator('[data-shelf-item="charlie.md"]')).toHaveCount(1);
+  await browserExpect(page.locator('[data-shelf-item="delta.md"]')).toHaveCount(0);
+});
+
+it("on a touch screen, Select in an item's menu makes every row a checkbox until Done", async () => {
+  for (const [i, name] of ["Alpha", "Bravo", "Charlie"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  await page.locator('[data-shelf-item="bravo.md"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Select" }).click();
+  const boxes = page.getByRole("checkbox");
+  await browserExpect(boxes).toHaveCount(3);
+  await browserExpect(page.getByRole("checkbox", { name: "Bravo" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("checkbox", { name: "Alpha" }).click();
+  await browserExpect(page.getByRole("toolbar", { name: "Selected files" })).toContainText("2 selected");
+  await page.getByRole("checkbox", { name: "Bravo" }).click();
+  await browserExpect(page.getByRole("checkbox", { name: "Bravo" })).toHaveAttribute("aria-checked", "false");
+  // A tap chose; nothing opened.
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Done" }).click();
+  await browserExpect(boxes).toHaveCount(0);
+  await browserExpect(page.getByRole("toolbar", { name: "Selected files" })).toHaveCount(0);
+});
+
+it("deletes a whole folder file by file into the trash, then the empty folder; Undo makes it again; one holding a hidden file stays", async () => {
+  for (const [i, name] of ["one", "two", "three"].entries()) put(`Trip/${name}.md`, `# Trip ${name}\n`, 10 + i * 1200);
+  put("Other/kept.md", "# Kept\n", 4000);
+  put("Other/.hidden", "dot", 4000);
+  writeFileSync(join(shelf, ".pins.json"), JSON.stringify({ v: 1, pins: ["Trip/"] }));
+  await goShelf();
+  await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete the folder “Trip”?");
+  await browserExpect(dialog).toContainText("Its 3 files go to the shelf's trash");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted the folder “Trip”");
+  await browserExpect(page.locator('[data-shelf-folder="Trip"]')).toHaveCount(0);
+  expect(existsSync(join(shelf, "Trip"))).toBe(false);
+  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
+  await browserExpect(page.locator('[data-shelf-folder="Trip"]')).toHaveText(/Trip\s*3/);
+  expect(["one", "two", "three"].every((name) => existsSync(join(shelf, "Trip", `${name}.md`)))).toBe(true);
+  // Something the list never shows keeps the folder: its files still go, and the notice says why it stays.
+  await page.locator('[data-shelf-folder="Other"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast-stuck]")).toContainText("The folder “Other” still holds something");
+  expect(readFileSync(join(shelf, "Other", ".hidden"), "utf8")).toBe("dot");
+  expect(existsSync(join(shelf, "Other", "kept.md"))).toBe(false);
+});
+
+it("draws the shelf without boxes: folder tags filled, not outlined; rows unboxed; no rule under the title", async () => {
+  put("a.md", "# Alpha\n", 10);
+  put("b.md", "# Bravo\n", 1200);
+  put("F/c.md", "# Charlie\n", 2400);
+  await goShelf();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
+  const style = (selector: string) => page.locator(selector).first().evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { border: s.borderTopWidth + s.borderBottomWidth + s.borderLeftWidth, background: s.backgroundColor };
+  });
+  const tag = await style('[data-shelf-folder="F"]');
+  expect(tag.border).toBe("0px0px0px");
+  expect(tag.background).not.toBe("rgba(0, 0, 0, 0)");
+  for (const selector of ['[data-shelf-item="a.md"]', '[data-shelf-section="today"] ul, [data-shelf-section="thisWeek"] ul, [data-shelf-section="earlier"] ul']) {
+    expect((await style(selector)).border).toBe("0px0px0px");
+  }
+  // The title's rule keeps its pixel, so the header lines up with the Study's tabs, but is not drawn.
+  expect(await page.locator("#shelf h1 >> xpath=..").evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe("rgba(0, 0, 0, 0)");
 });

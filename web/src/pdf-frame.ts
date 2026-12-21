@@ -21,3 +21,36 @@ export const framesPdf = () => !window.matchMedia?.(NO_PDF_FRAME_QUERY).matches 
 
 /** A PDF route's address as the frame loads it: Safari's viewer asks for it unsandboxed (`viewer=webkit`). */
 export const pdfFrameSrc = (url: string, webkit = isWebKit()) => webkit ? `${url}&viewer=webkit` : url;
+
+/**
+ * Opens a framed PDF (`pdfUrl`, a PDF route served under its own PDF-friendly
+ * CSP) in a new tab, by framing it in a same-origin wrapper the way the inline
+ * preview does. A new tab cannot navigate straight to the route — that is a
+ * top-level request, and the front door admits the route only as a same-origin
+ * iframe (src/web/http.ts) — and a `blob:` PDF opens blank, since it inherits
+ * the app's `object-src 'none'` and that blocks the browser's viewer plugin.
+ * Returns false when a pop-up blocker took the tab (the caller downloads instead).
+ */
+export function openPdfFrameTab(pdfUrl: string, title: string): boolean {
+  const tab = window.open("", "_blank");
+  if (!tab) return false;
+  tab.opener = null;
+  const doc = tab.document;
+  doc.title = title;
+  const body = doc.body ?? doc.documentElement.appendChild(doc.createElement("body"));
+  // Programmatic style (the CSSOM) is not an inline style attribute: style-src 'self' does not block it.
+  doc.documentElement.style.height = "100%";
+  body.style.margin = "0";
+  body.style.height = "100%";
+  body.style.background = "#525659";
+  const frame = doc.createElement("iframe");
+  frame.src = pdfFrameSrc(pdfUrl);
+  frame.title = title;
+  frame.referrerPolicy = "no-referrer";
+  frame.style.border = "0";
+  frame.style.display = "block";
+  frame.style.width = "100%";
+  frame.style.height = "100%";
+  body.appendChild(frame);
+  return true;
+}

@@ -16,7 +16,7 @@ import { splitThinking } from "./thinking.js";
 import { Thinking } from "./tool-calls.js";
 import { cn } from "@/lib/utils";
 import { i18n, useTranslation } from "./i18n/index.js";
-import { framesPdf, pdfFrameSrc } from "./pdf-frame.js";
+import { framesPdf, openPdfFrameTab, pdfFrameSrc } from "./pdf-frame.js";
 import { isVideoName, VideoPlayer } from "./video-player.js";
 import { SHELF_FRAME_SANDBOX } from "./shelf/shared.js";
 
@@ -136,6 +136,28 @@ export function useFileOpener(name: string, url: string | undefined, onPreviewCl
       setFailed(false);
     } catch { setFailed(true); }
   };
+  // A PDF in a new tab, pointed at a blob: of the bytes once read (the browser's viewer on its own).
+  // Opened within the click so a pop-up blocker does not swallow it; no tab (blocked): downloaded instead.
+  const openPdfBlob = async () => {
+    const tab = window.open("", "_blank");
+    if (!tab) { await download(); return; }
+    try {
+      const href = URL.createObjectURL(new Blob([await read()], { type: "application/pdf" }));
+      tab.opener = null; tab.location.href = href;
+      setTimeout(() => URL.revokeObjectURL(href), 10 * 60_000);
+      setFailed(false);
+    } catch { tab.close(); setFailed(true); }
+  };
+  /**
+   * The Shelf's pane opens a framed PDF in its own tab, framing the PDF route
+   * as the inline preview does (openPdfFrameTab); a blob: would open blank
+   * (object-src 'none'). Where a PDF is not framed, or a pop-up blocker took
+   * the tab, it falls back to the blob tab (or a download).
+   */
+  const openPdfTab = async () => {
+    if (pdfUrl && framesPdf() && openPdfFrameTab(pdfUrl, name)) { setFailed(false); return; }
+    await openPdfBlob();
+  };
   const kind = pageUrl && /\.html?$/i.test(name) ? "page" : previewKind(name) ?? (videoUrl && isVideoName(name) ? "video" : undefined);
   const open = async () => {
     if (!kind) { await download(); return; }
@@ -153,19 +175,7 @@ export function useFileOpener(name: string, url: string | undefined, onPreviewCl
       if (opening.current === mine) setPreview(next);
       return;
     }
-    if (kind === "pdf") {
-      // Opened now, in the click, or a browser takes it for a pop-up; it is pointed at the file once read.
-      // No tab (a pop-up blocker): downloaded instead, never opened over the chat.
-      const tab = window.open("", "_blank");
-      if (!tab) { await download(); return; }
-      try {
-        const href = URL.createObjectURL(new Blob([await read()], { type: "application/pdf" }));
-        tab.opener = null; tab.location.href = href;
-        setTimeout(() => URL.revokeObjectURL(href), 10 * 60_000);
-        setFailed(false);
-      } catch { tab.close(); setFailed(true); }
-      return;
-    }
+    if (kind === "pdf") { await openPdfBlob(); return; }
     const mine = ++opening.current;
     setPreview({ kind });
     let next: FilePreviewState;
@@ -181,7 +191,7 @@ export function useFileOpener(name: string, url: string | undefined, onPreviewCl
   const overlay = <FilePreview name={name} preview={preview} onClose={closePreview} onDownload={(blob) => void download(blob)} onVideoFailed={videoFailed} />;
   /** Closes the preview without telling `onPreviewClosed` (the address already moved on). */
   const dismiss = () => { opening.current++; setPreview(null); };
-  return { kind, failed, setFailed, open, download, overlay, read, dismiss };
+  return { kind, failed, setFailed, open, openPdfTab, download, overlay, read, dismiss };
 }
 
 /** Hands a blob to the browser as a download named `name`. */

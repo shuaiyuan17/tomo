@@ -1099,13 +1099,18 @@ it("on a wide screen a PDF shows in the pane, in the browser's own viewer, with 
   expect((await frame.boundingBox())?.height).toBeGreaterThan(800);
   await page.keyboard.press("Escape");
   await browserExpect(pane).not.toHaveAttribute("data-expanded");
-  // A new tab (the browser's viewer on its own) and the download are one click away.
-  // (Pointed at a blob: URL of the bytes once read, as a chat file card's PDF is; this headless browser has no viewer to show it.)
+  // A new tab (the browser's viewer on its own) and the download are one click away. The new tab is a
+  // same-origin wrapper (about:blank) that frames the PDF route, as the pane does — not a blob: of the
+  // bytes, which inherits the app's object-src 'none' and so opens blank in the browser's own PDF viewer.
   const popup = page.waitForEvent("popup");
-  const bytes = page.waitForResponse((r) => r.url().includes("/api/v1/shelf/file?name=Reading%20list.pdf"));
+  // Nothing reads the raw file bytes for a new tab: that path is the blob: one this fix replaced.
+  let readBytes = false;
+  page.on("response", (r) => { if (r.url().includes("/api/v1/shelf/file?name=Reading%20list.pdf")) readBytes = true; });
   await pane.getByRole("button", { name: "Open Reading list.pdf in a new tab" }).click();
-  await popup;
-  expect((await bytes).status()).toBe(200);
+  const tab = await popup;
+  await browserExpect(tab).toHaveURL("about:blank");
+  await browserExpect(tab.locator("iframe")).toHaveAttribute("src", "/api/v1/shelf/pdf?name=Reading%20list.pdf");
+  expect(readBytes).toBe(false);
   const download = page.waitForEvent("download");
   await pane.getByRole("button", { name: "Download Reading list.pdf" }).click();
   expect((await download).suggestedFilename()).toBe("Reading list.pdf");

@@ -833,7 +833,8 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
 function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HTMLElement>; item: WebShelfItem; expanded: boolean; onExpanded: (expanded: boolean) => void; onClose: () => void }) {
   const { t } = useTranslation("shelf");
   const url = shelfFileUrl(shelfPath(item));
-  const file = useFileOpener(item.name, url);
+  // pdfUrl lets the pane's new-tab button frame the PDF route (useFileOpener openPdfTab), not open a blank blob: tab.
+  const file = useFileOpener(item.name, url, undefined, shelfPdfUrl(shelfPath(item)));
   const reads = item.kind === "markdown" || item.kind === "text" || item.kind === "image";
   const read = useShelfRead(item, reads);
   const iconLabel = expanded ? t("pane.collapse") : t("pane.expand");
@@ -893,7 +894,7 @@ function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HT
           <Button ref={toggle} variant="ghost" size="icon" aria-label={iconLabel} aria-pressed={expanded} onClick={() => onExpanded(!expanded)} data-shelf-pane-expand="" className={paneIcon}>
             {expanded ? <Minimize2 strokeWidth={1.75} /> : <Maximize2 strokeWidth={1.75} />}</Button></Tip>
         {item.kind === "pdf" && framesPdf && pdf === "pdf" && <Tip label={t("pane.newTab")} side="bottom">
-          <Button variant="ghost" size="icon" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.open()} className={paneIcon}>
+          <Button variant="ghost" size="icon" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.openPdfTab()} className={paneIcon}>
             <ExternalLink strokeWidth={1.75} /></Button></Tip>}
         <Tip label={t("pane.download")} side="bottom">
           <Button variant="ghost" size="icon" aria-label={t("download", { name: item.name })} onClick={() => void file.download()} className={paneIcon}>

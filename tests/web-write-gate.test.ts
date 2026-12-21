@@ -99,7 +99,7 @@ beforeEach(async () => {
   };
   const data = {
     catalog: () => ({ sessions: [], ownerId, setupRequired: ownerId ? false : "owner" }),
-    agentName: () => "Tomo", locale: () => undefined,
+    agentName: () => "Tomo", locale: () => undefined, shelfDeletable: () => true,
     cron: { change: async () => { reached.push("cron"); return { ok: true }; }, edit: async () => { reached.push("cron"); return { ok: true }; },
       create: async () => { reached.push("cron"); return { ok: true }; } },
     config: { mcp: async () => ({ fingerprints: {} }) },

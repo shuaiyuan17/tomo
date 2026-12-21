@@ -524,21 +524,33 @@ export class WebData {
     purgeShelfTrash(this.options.workspaceDir, now);
   }
 
-  /** Moves a shelf file to its trash (src/shelf/trash.ts); every refusal the same 404, a newer version 409. */
+  /** Whether the shelf routes can delete at all: there is a workspace (bootstrap `capabilities.shelfDelete`). */
+  shelfDeletable(): boolean { return !!this.options.workspaceDir; }
+
+  /**
+   * Moves a shelf file to its trash (src/shelf/trash.ts); every refusal the same 404, a newer version 409,
+   * a failure after the checks 500 (the file is still there).
+   */
   shelfDelete(name: string, updatedAt: number): WebShelfTrashed {
     if (!this.options.workspaceDir) throw new WebError(404, "shelf_file_not_found");
     this.purgeShelfTrash();
     const result = trashShelfFile(this.options.workspaceDir, name, updatedAt);
-    if ("refused" in result) throw result.refused === "changed" ? new WebError(409, "shelf_file_changed") : new WebError(404, "shelf_file_not_found");
+    if ("refused" in result) {
+      throw result.refused === "changed" ? new WebError(409, "shelf_file_changed")
+        : result.refused === "failed" ? new WebError(500, "shelf_delete_failed") : new WebError(404, "shelf_file_not_found");
+    }
     return result.trashed;
   }
 
-  /** Puts a trashed shelf file back; 409 when its name was taken meanwhile. */
-  async shelfRestore(id: string): Promise<WebShelfItem> {
+  /** Puts a trashed shelf file back; 409 when its name was taken meanwhile; null when back but not listable just after. */
+  async shelfRestore(id: string): Promise<WebShelfItem | null> {
     if (!this.options.workspaceDir) throw new WebError(404, "shelf_trash_not_found");
     const result = await restoreShelfFile(this.options.workspaceDir, id);
-    if ("refused" in result) throw result.refused === "taken" ? new WebError(409, "shelf_name_taken") : new WebError(404, "shelf_trash_not_found");
-    return result.item;
+    if ("refused" in result) {
+      throw result.refused === "taken" ? new WebError(409, "shelf_name_taken")
+        : result.refused === "failed" ? new WebError(500, "shelf_restore_failed") : new WebError(404, "shelf_trash_not_found");
+    }
+    return result.item ?? null;
   }
 
   /** The checks of src/shelf/files.ts (at most 50 MB); every refusal the same 404. */

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { WebError } from "../protocol.js";
 import { byteRange, rangeHeaders } from "./byte-range.js";
 import { body, contentDisposition, json, type RequestContext } from "./route.js";
+import { SHELF_TRASH_ID } from "../../shelf/trash.js";
 
 /**
  * Sandboxed without allow-same-origin (an opaque origin: no cookie, nothing of
@@ -24,7 +25,7 @@ export function shelfPdfCsp(origin: string, sandboxed = true): string {
   return `${sandboxed ? "sandbox; " : ""}default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${origin}`;
 }
 const shelfDeleteSchema = z.strictObject({ name: z.string().min(1).max(512), updatedAt: z.number().int().nonnegative(), confirm: z.literal(true) });
-const shelfRestoreSchema = z.strictObject({ id: z.string().regex(/^\d{13}-[0-9a-f]{16}$/) });
+const shelfRestoreSchema = z.strictObject({ id: z.string().regex(SHELF_TRASH_ID) });
 /** A shelf file fetched as bytes is only ever a download. */
 const DOWNLOAD_CSP = "sandbox; default-src 'none'";
 

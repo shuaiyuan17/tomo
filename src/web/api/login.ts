@@ -23,12 +23,12 @@ export async function bootstrap({ server, res, session, rpc }: RequestContext): 
 }
 
 /** What a page learns at login: GET /bootstrap, or the first frame of /events?bootstrap=1. */
-export async function bootstrapInfo({ deps, csrf, homePage, uploadKinds, maxFileBytes }: WebServer, session: string) {
+export async function bootstrapInfo({ deps, csrf, homePage, uploadKinds, maxFileBytes, externalOrigin }: WebServer, session: string) {
   const csrfToken = csrf.bootstrap(session);
   const { sessions, ownerId, setupRequired } = deps.data.catalog();
   const roomPage = await homePage.read();
   return {
-    sessions, ownerId, setupRequired, csrfToken, agentName: deps.data.agentName(), locale: deps.data.locale(),
+    sessions, ownerId, setupRequired, csrfToken, agentName: deps.data.agentName(), locale: deps.data.locale(), ...(externalOrigin ? { externalOrigin } : {}),
     capabilities: {
       streamBootstrap: true, ...(roomPage ? { homePage: roomPage.version } : {}), screen: !!deps.screen,
       uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files,

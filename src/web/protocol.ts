@@ -603,8 +603,7 @@ export interface WebShelfFolder { name: string; count: number; updatedAt?: numbe
  * Top files newest first (at most 500); folders most recently changed first
  * (at most 200 of 500 files each; older clients read `items` only).
  * `truncated`: a limit (10,000 entries looked at, 2,000 listed) cut something.
- */
-/** `pins`: what the owner pinned to the top, newest first: `<name>`, `<folder>/<name>`, or a folder `<folder>/` (absent from a server before pins). */
+ * `pins`: what the owner pinned to the top, newest first: `<name>`, `<folder>/<name>`, or a folder `<folder>/` (absent from a server before pins). */
 export interface WebShelf { items: WebShelfItem[]; folders: WebShelfFolder[]; truncated?: true; pins?: string[] }
 /** A shelf file moved to the trash (DELETE /api/v1/shelf/file, `{ name, updatedAt as shown, confirm }`): `id` puts it back (POST /api/v1/shelf/restore) until `expiresAt`; the restore answers `{ item }`, and `{ item: null }` when the file was put back but could not be listed just after. */
 export interface WebShelfTrashed { id: string; name: string; folder?: string; expiresAt: number }
@@ -685,7 +684,8 @@ export interface WebBootstrap extends WebCatalog {
   capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
-  rateLimit?: WebRateLimit;
+  /** `externalOrigin`: `web.externalOrigin` (the Tailscale Serve address) when set, where a copied link points; absent on older daemons. */
+  rateLimit?: WebRateLimit; externalOrigin?: string;
   /** The standing prompt suggestion per session. */
   suggestions?: Record<string, string>;
   /** Tomo's reactions on the owner's web messages, by request id (absent on older daemons). */

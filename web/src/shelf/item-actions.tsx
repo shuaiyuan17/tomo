@@ -22,18 +22,22 @@ export function DeleteDialog({ item, onClose, onDelete, onGone }: { item: WebShe
   const { t } = useTranslation("shelf");
   const { t: common } = useTranslation("common");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // The last item shown, so the card keeps its words while it fades out.
+  // `stale`: the file changed or went, so deleting it again cannot work; any other failure can be tried again.
+  const [error, setError] = useState<{ text: string; stale: boolean } | null>(null);
+  // The last item shown, so the card keeps its words while it fades out; each opening starts without an error.
   const [shown, setShown] = useState(item);
-  if (item && item !== shown) { setShown(item); setError(null); }
+  const [last, setLast] = useState(item);
+  if (item !== last) { setLast(item); if (item) { setShown(item); setError(null); } }
   const confirm = async () => {
     if (!item) return;
     setBusy(true);
+    setError(null);
     try { await onDelete(item); onClose(); }
     catch (e) {
       const code = e instanceof ApiError ? e.code : "";
-      setError(code === "shelf_file_changed" ? t("error.changed") : code === "shelf_file_not_found" ? t("error.gone") : t("error.delete"));
-      if (code === "shelf_file_changed" || code === "shelf_file_not_found") onGone();
+      const stale = code === "shelf_file_changed" || code === "shelf_file_not_found";
+      setError({ text: code === "shelf_file_changed" ? t("error.changed") : code === "shelf_file_not_found" ? t("error.gone") : t("error.delete"), stale });
+      if (stale) onGone();
     } finally { setBusy(false); }
   };
   return <AlertDialog open={!!item} busy={busy} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
@@ -42,10 +46,12 @@ export function DeleteDialog({ item, onClose, onDelete, onGone }: { item: WebShe
         <AlertDialogTitle>{t("deleteDialog.title", { title: shown?.title ?? "" })}</AlertDialogTitle>
         <AlertDialogDescription>{t("deleteDialog.body")}</AlertDialogDescription>
       </AlertDialogHeader>
-      {error !== null && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{error}</AlertDescription></Alert>}
-      <AlertDialogFooter>
-        <AlertDialogCancel>{common("action.cancel")}</AlertDialogCancel>
-        <AlertDialogAction disabled={busy || error !== null} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">
+      {error !== null && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{error.text}</AlertDescription></Alert>}
+      {/* Cancel is the strong one (on a phone, on top); Delete is red text in an outline, as iOS draws a destructive choice. */}
+      <AlertDialogFooter className="flex-col">
+        <AlertDialogCancel variant="default" data-shelf-delete-cancel="">{common("action.cancel")}</AlertDialogCancel>
+        <AlertDialogAction variant="outline" disabled={busy || !!error?.stale} onClick={() => void confirm()} data-shelf-delete-confirm=""
+          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive">
           {busy ? t("deleteDialog.working") : t("deleteDialog.action")}</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
@@ -71,6 +77,8 @@ export interface ShelfActions {
   canPin: boolean; pinned: ReadonlySet<string>; pin: (path: string, pinned: boolean) => Promise<void>;
   /** "Ask about this": to the owner's conversation, the file in its composer (absent: no owner conversation). */
   ask?: (ask: ShelfAsk) => void;
+  /** The origin a copied link names (the Tailscale Serve address when the server has one), else this page's. */
+  linkOrigin?: string;
 }
 export const ShelfActionsContext = createContext<ShelfActions>({ canDelete: false, askDelete: () => {}, notify: () => {}, canPin: false, pinned: new Set(), pin: async () => {} });
 
@@ -87,18 +95,24 @@ export function useLongPress(onLong: () => void) {
   useEffect(() => () => clearTimeout(timer.current), []);
   return {
     onPointerDown: (e: React.PointerEvent) => {
-      if (e.pointerType !== "touch") return;
       fired.current = false;
+      if (!inThisRow(e) || e.pointerType !== "touch") return;
       start.current = { x: e.clientX, y: e.clientY };
       timer.current = setTimeout(() => { fired.current = true; start.current = null; onLong(); }, LONG_PRESS_MS);
     },
     onPointerMove: (e: React.PointerEvent) => { if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 8) cancel(); },
     onPointerUp: cancel,
     onPointerCancel: cancel,
-    onClickCapture: (e: React.MouseEvent) => { if (fired.current) { fired.current = false; e.preventDefault(); e.stopPropagation(); } },
-    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); cancel(); onLong(); },
+    onClickCapture: (e: React.MouseEvent) => { if (fired.current && inThisRow(e)) { fired.current = false; e.preventDefault(); e.stopPropagation(); } },
+    onContextMenu: (e: React.MouseEvent) => { if (!inThisRow(e)) return; e.preventDefault(); cancel(); onLong(); },
   };
 }
+
+/**
+ * React passes events from a portal (the file overlay, the picture viewer, a menu) up through the row that
+ * rendered it: only an event from the row's own DOM is the row's.
+ */
+const inThisRow = (e: React.SyntheticEvent) => e.target instanceof Node && e.currentTarget.contains(e.target);
 const LONG_PRESS_MS = 450;
 
 /**
@@ -111,14 +125,16 @@ export function ShelfItemMenu({ item, open, onOpen, onDownload, className }: { i
   const { t } = useTranslation("shelf");
   const actions = useContext(ShelfActionsContext);
   const copyLink = async () => {
-    const url = `${window.location.origin}${window.location.pathname}${shelfHash(item.name, item.folder ?? null)}`;
-    try { await navigator.clipboard.writeText(url); actions.notify(t("toast.copied")); } catch { actions.notify(t("toast.copyFailed")); }
+    const url = `${actions.linkOrigin ?? window.location.origin}${window.location.pathname}${shelfHash(item.name, item.folder ?? null)}`;
+    let copied: boolean;
+    try { await navigator.clipboard.writeText(url); copied = true; } catch { copied = copyBySelection(url); }
+    actions.notify(copied ? t("toast.copied") : t("toast.copyFailed"));
   };
   const row = "rounded-lg py-1.5 text-[13px]";
   return <DropdownMenu modal={false} open={open} onOpenChange={onOpen}>
     <DropdownMenuTrigger asChild>
       <button type="button" data-press="icon" aria-label={t("actions.more", { title: item.title })} data-shelf-more=""
-        className={cn("absolute grid size-7 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,scale] group-hover:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:opacity-0",
+        className={cn("absolute grid size-7 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,scale] group-hover:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:opacity-0 pointer-coarse:focus-visible:opacity-100 pointer-coarse:data-[state=open]:opacity-100",
           className)}>
         <Ellipsis className="size-4" strokeWidth={1.75} /></button>
     </DropdownMenuTrigger>
@@ -136,24 +152,57 @@ export function ShelfItemMenu({ item, open, onOpen, onDownload, className }: { i
   </DropdownMenu>;
 }
 
+/** Where the Clipboard API is refused (an insecure origin, an older WebView): the old way, a selection and the copy command. */
+function copyBySelection(text: string): boolean {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.readOnly = true;
+  area.className = "fixed top-0 left-0 size-px opacity-0";
+  const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  document.body.append(area);
+  area.select();
+  let copied = false;
+  try { copied = document.execCommand("copy"); } catch { /* refused too */ }
+  area.remove();
+  before?.focus();
+  return copied;
+}
+
 /**
  * A short notice at the bottom (deleted, put back, copied), with Undo when it
  * can be undone. Gone after six seconds, unless the pointer or focus is on it.
  */
 export function ShelfToast({ toast, onDone }: { toast: { key: number; text: string; undo?: () => void } | null; onDone: () => void }) {
   const { t } = useTranslation("shelf");
-  const [held, setHeld] = useState(false);
+  // Held for one notice only (by its key): one that leaves while held (its Undo pressed) holds no other.
+  const [pointerOn, setPointerOn] = useState<number | null>(null);
+  const [focusOn, setFocusOn] = useState<number | null>(null);
+  const held = !!toast && (pointerOn === toast.key || focusOn === toast.key);
   useEffect(() => {
     if (!toast || held) return;
     const timer = setTimeout(onDone, TOAST_MS);
     return () => clearTimeout(timer);
   }, [toast, held, onDone]);
-  return createPortal(<div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4 max-phone:bottom-4">
-    {toast && <div key={toast.key} data-shelf-toast="" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}
-      className="motion-enter pointer-events-auto flex max-w-full min-w-0 items-center gap-3 rounded-full bg-foreground py-2 pr-2 pl-4 text-[13px] text-background shadow-lg">
-      <span className="min-w-0 truncate">{toast.text}</span>
-      {toast.undo && <button type="button" data-press="control" onClick={() => { const undo = toast.undo; onDone(); undo?.(); }}
-        className="shrink-0 rounded-full px-2.5 py-1 font-semibold text-background transition-[background-color,scale] outline-none hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-background/60">{t("toast.undo")}</button>}
+  const undo = () => { const run = toast?.undo; onDone(); run?.(); };
+  // ⌘Z (Ctrl+Z) undoes while the notice offers it, outside a text field.
+  useEffect(() => {
+    if (!toast?.undo) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "z" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.defaultPrevented) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      e.preventDefault();
+      undo();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  return createPortal(<div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-4 max-phone:bottom-[calc(1rem+env(safe-area-inset-bottom))]">
+    {toast && <div key={toast.key} data-shelf-toast="" onPointerEnter={() => setPointerOn(toast.key)} onPointerLeave={() => setPointerOn(null)} onFocus={() => setFocusOn(toast.key)} onBlur={() => setFocusOn(null)}
+      className="motion-enter pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-full bg-foreground py-1 pr-1 pl-4 text-[13px] text-background shadow-lg">
+      <span className="min-w-0 truncate py-1">{toast.text}</span>
+      {toast.undo && <button type="button" data-press="control" aria-keyshortcuts="Meta+Z Control+Z" onClick={undo}
+        className="min-h-11 min-w-11 shrink-0 rounded-full px-3 font-semibold text-background transition-[background-color,scale] outline-none hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-background/60">{t("toast.undo")}</button>}
     </div>}
   </div>, document.body);
 }

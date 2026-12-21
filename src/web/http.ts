@@ -129,7 +129,7 @@ function webServer(deps: HttpDependencies): { server: WebServer; externalOrigin?
   const maxFileBytes = deps.uploadLimits?.maxFileBytes ?? MAX_UPLOAD_FILE_BYTES;
   const arrival = new WeakMap<IncomingMessage, NodeJS.Timeout>();
   const server: WebServer = {
-    deps, csrf, access, uploadKinds, maxFileBytes,
+    deps, csrf, access, uploadKinds, maxFileBytes, ...(externalOrigin ? { externalOrigin } : {}),
     pairing: new TailnetPairing(deps.tailnetPairing ?? { enabled: false }, externalOrigin),
     homePage: new HomePageFile(deps.assetsDir),
     compressed: new CompressedAssets(),

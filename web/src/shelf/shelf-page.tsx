@@ -130,24 +130,28 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
     try { setPinsNow((await mutate<{ pins: string[] }>("/shelf/pin", "PUT", { path, pinned: on }, mutator.bootstrap, mutator.refresh)).pins); }
     catch { notify(t("error.pin")); refresh(); }
   }, [mutator, notify, refresh, t]);
-  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin, ask: onAsk }), [canDelete, notify, canPin, pinned, pin, onAsk]);
+  const linkOrigin = mutator?.bootstrap?.externalOrigin;
+  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin, ask: onAsk, ...(linkOrigin ? { linkOrigin } : {}) }),
+    [canDelete, notify, canPin, pinned, pin, onAsk, linkOrigin]);
+  const focusPastRow = useFocusPastRow(listing);
   const restore = useCallback(async (id: string, title: string) => {
     if (!mutator?.bootstrap) return;
     try {
       await mutate("/shelf/restore", "POST", { id }, mutator.bootstrap, mutator.refresh);
       notify(t("toast.restored", { title }));
-    } catch (error) { notify(error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore")); }
+    } catch (error) { notify(error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore", { agent })); }
     refresh();
   }, [mutator, notify, refresh, t, agent]);
   const remove = useCallback(async (target: WebShelfItem) => {
     if (!mutator?.bootstrap) throw new ApiError(0, "unavailable");
     const { trashed } = await mutate<{ trashed: WebShelfTrashed }>("/shelf/file", "DELETE", { name: shelfPath(target), updatedAt: target.updatedAt, confirm: true }, mutator.bootstrap, mutator.refresh);
+    focusPastRow(shelfPath(target));
     setHidden((current) => new Set(current).add(shelfPath(target)));
     // What the address names closes with it.
     if (name === target.name && folder === (target.folder ?? null)) closeToList();
     notify(t("toast.deleted", { title: target.title }), () => void restore(trashed.id, target.title));
     refresh();
-  }, [mutator, name, folder, notify, restore, refresh, t]);
+  }, [mutator, name, folder, notify, restore, refresh, t, focusPastRow]);
   const pins = useMemo(() => pinsNow ?? listing?.pins ?? [], [pinsNow, listing]);
   // A server from before folders sends none; pinned folders lead.
   const folders = useMemo(() => shelfFoldersPinnedFirst(listing?.folders ?? [], pins), [listing, pins]);
@@ -239,6 +243,27 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
     <DeleteDialog item={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
     <ShelfToast toast={toast} onDone={endToast} />
   </ShelfPicturesContext.Provider></ShelfActionsContext.Provider>;
+}
+
+/**
+ * Moves focus past a row about to leave the list (deleted): to the next row, or the one before it at
+ * the end, once the list without it has rendered.
+ */
+function useFocusPastRow(listing: unknown): (path: string) => void {
+  const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (target === null) return;
+    const frame = requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(`[data-shelf-path="${CSS.escape(target)}"] > button`)?.focus();
+      setTarget(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target, listing]);
+  return useCallback((path: string) => {
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-shelf-path]")].map((row) => row.dataset.shelfPath ?? "");
+    const at = rows.indexOf(path);
+    if (at >= 0) setTarget(rows[at + 1] ?? rows[at - 1] ?? null);
+  }, []);
 }
 
 /** The page's way to write: the session's bootstrap (with its capabilities) and how to renew it (Study's Mutator). */

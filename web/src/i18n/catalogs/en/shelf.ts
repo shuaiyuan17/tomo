@@ -6,7 +6,7 @@ export const shelf = {
   empty: "Nothing here yet. Ask {{agent}} for a report, a slide deck or a small tool, and it lands on the shelf.",
   error: { unreadable: "The shelf folder can't be read. Check ~/.tomo/workspace/shelf on the Mac.", other: "The shelf couldn't be loaded. Try again in a moment.",
     changed: "It changed after this list was read. Look again, then delete it if you still want to.", gone: "It isn't on the shelf any more.", delete: "Couldn't delete it. Try again.",
-    restoreTaken: "Couldn't put it back: there's a new file with that name. It stays in the shelf's trash for 30 days; {{agent}} can bring it back.", restore: "Couldn't put it back.", pin: "Couldn't change the pin. Try again." },
+    restoreTaken: "Couldn't put it back: there's a new file with that name. It stays in the shelf's trash for 30 days; {{agent}} can bring it back.", restore: "Couldn't put it back. It's still in the shelf's trash; {{agent}} can bring it back.", pin: "Couldn't change the pin. Try again." },
   truncated: "There is more on the shelf than this list shows.",
   missing: "“{{name}}” isn't on the shelf any more.",
   kind: { page: "Page", markdown: "Note", text: "Text", pdf: "PDF", image: "Picture", slides: "Slides", document: "Document", spreadsheet: "Spreadsheet", video: "Video", file: "File" },

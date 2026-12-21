@@ -210,6 +210,7 @@ describe("local HTTP boundary", () => {
   });
   it("bootstraps a cookie session and replays transient events with one snapshot", async () => {
     expect(bootstrap.capabilities?.streamBootstrap).toBe(true);
+    expect(bootstrap.externalOrigin).toBe(externalOrigin);
     const before = snapshots;
     channel.events.publish({ type: "invalidate" });
     const cursor = channel.events.cursor();

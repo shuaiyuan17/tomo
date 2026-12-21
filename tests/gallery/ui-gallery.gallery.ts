@@ -1254,6 +1254,16 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await snap();
     await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Cancel" }).click();
   });
+  await s("shelf", "toast", async (snap) => {
+    await reset(page, "#shelf");
+    await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });
+    await page.locator("[data-shelf-delete]").click();
+    await page.locator("[data-shelf-delete-confirm]").click();
+    await page.locator("[data-shelf-toast]").waitFor();
+    await snap();
+    await page.locator("[data-shelf-toast]").getByRole("button").click();
+    await page.locator('[data-shelf-item="weekly-notes.md"]').waitFor();
+  });
   await s("shelf", "folder", async (snap) => {
     await reset(page, "#shelf");
     await page.locator('[data-shelf-folder="Kyoto trip"]').click();

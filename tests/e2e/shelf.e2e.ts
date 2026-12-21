@@ -586,6 +586,86 @@ it("an item's menu downloads, copies its link and deletes it (asked first) with 
   await dialog.getByRole("button", { name: "Cancel" }).click();
 });
 
+it("after a delete focus goes to the next row; ⌘Z undoes; a notice held by the pointer or focus stays, and the next one is not held", async () => {
+  put("a.md", "# Alpha\n", 10);
+  put("b.md", "# Bravo\n", 20);
+  await goShelf();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  const toast = page.locator("[data-shelf-toast]");
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(0);
+  await browserExpect(page.getByRole("button", { name: "Open Bravo" })).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
+  await browserExpect(toast).toHaveText("Put back “Alpha”");
+  // Undo pressed with the pointer on the notice: the notice that follows still goes by itself.
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(toast).toHaveText("Put back “Alpha”");
+  await browserExpect(toast).toHaveCount(0, { timeout: 9000 });
+  // Focus on the notice holds it.
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.getByRole("button", { name: "Open Bravo" })).toBeFocused();
+  await toast.getByRole("button", { name: "Undo" }).focus();
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(7000);
+  await browserExpect(toast).toContainText("Deleted “Alpha”");
+  await page.keyboard.press("Enter");
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
+});
+
+it("a delete that fails for the network can be tried again; the dialog opens again without the old error; Cancel leads on a phone", async () => {
+  put("a.md", "# Alpha\n", 10);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goShelf();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  const confirm = dialog.getByRole("button", { name: "Delete", exact: true });
+  await page.route("**/api/v1/shelf/file", (route) => route.abort());
+  await page.locator('[data-shelf-item="a.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete…" }).click();
+  const [cancelBox, deleteBox] = [await dialog.getByRole("button", { name: "Cancel" }).boundingBox(), await confirm.boundingBox()];
+  expect(cancelBox!.y).toBeLessThan(deleteBox!.y);
+  await confirm.click();
+  await browserExpect(dialog).toContainText("Couldn't delete it.");
+  await browserExpect(confirm).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await browserExpect(dialog).toHaveCount(0);
+  await page.unroute("**/api/v1/shelf/file");
+  await page.locator('[data-shelf-item="a.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete…" }).click();
+  await browserExpect(dialog).not.toContainText("Couldn't delete it.");
+  await confirm.click();
+  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(0);
+});
+
+it("a right click or a long press inside an item's open note is the note's, never the item's menu; Copy link works without the Clipboard API", async () => {
+  put("weekly-notes.md", "# Week of December 7\n\nSome words to select.\n", 60);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goShelf();
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  const note = page.locator("[data-file-preview] [data-preview-markdown] p");
+  await browserExpect(note).toHaveText("Some words to select.");
+  await note.click({ button: "right" });
+  const at = (await note.boundingBox())!;
+  const touch = { pointerType: "touch", bubbles: true, clientX: at.x + 10, clientY: at.y + 5 };
+  await note.dispatchEvent("pointerdown", touch);
+  await page.waitForTimeout(700);
+  await note.dispatchEvent("pointerup", touch);
+  await browserExpect(page.getByRole("menu")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("refused")) } }); });
+  await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Copy link" }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toHaveText("Link copied");
+});
+
 it("a finger held on an item opens its menu, and the tap that ends the hold opens nothing", async () => {
   put("trip/plan.md", "# Kyoto plan\n", 120);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });

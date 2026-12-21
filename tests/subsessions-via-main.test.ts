@@ -1234,6 +1234,46 @@ describe("a record left by the retired ownerMessages \"direct\"", () => {
     expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
   });
 
+  it("a question it still waits on reaches the owning session once at start, and the session's task_message answers it", async () => {
+    const disk = new Map<string, string[]>();
+    const sdk = new Set<string>();
+    const h = harness({}, sayOnFirstTurn("ask", "Deploy now?"), { disk, sdk });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.stop();
+    // That mode put the question to the owner straight away: no note at the owning session.
+    disk.set("dm:owner", []);
+    asDirectLeftIt(t.id, "Deploy now?");
+
+    const restart = () => harness({}, (key, _p, hh) => { hh.service.noteToolUse(key); hh.service.finish(key, "deployed"); return { ok: true }; }, { disk, sdk });
+    const h2 = restart();
+    h2.service.start();
+    await flush();
+    const asked = messageNotes(h2, "dm:owner").filter((n) => n.includes("asks you (task_ask)"));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain("Deploy now?");
+    expect(asked[0]).toContain(`Answer it with task_message ${t.id}`);
+    expect(h2.messageWakes).toContain("dm:owner");
+    expect(h2.store.get(t.id)!.askViaMain?.note).toEqual(expect.any(String));
+    h2.service.stop();
+
+    // Once: the next start hands it over no more.
+    const h3 = restart();
+    h3.service.start();
+    await flush();
+    expect(messageNotes(h3, "dm:owner").filter((n) => n.includes("asks you (task_ask)"))).toHaveLength(1);
+
+    const tool = buildTaskOwnerTools({ service: () => h3.service, scope: () => "dm:owner" }).find((x) => x.name === "task_message")!;
+    const out = await tool.handler({ id: t.id, text: "yes, deploy" } as never, undefined as never) as { content: Array<{ text: string }>; isError?: boolean };
+    expect(out.isError).toBeUndefined();
+    await flush();
+    expect(h3.prompts.at(-1)).toContain("The main session answers your question. Your question:\nDeploy now?");
+    expect(h3.prompts.at(-1)).toContain("| yes, deploy");
+    expect(h3.store.get(t.id)).toMatchObject({ status: "finished", report: "deployed" });
+    expect(messageNotes(h3, "dm:owner").some((n) => n.includes("asks you (task_ask)"))).toBe(false);
+  });
+
   it("a question it holds that ends another way is retracted with a note, not left standing", async () => {
     const h = harness({}, sayOnFirstTurn("ask", "Deploy now?"));
     h.service.start();

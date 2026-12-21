@@ -13,7 +13,7 @@ import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
 import { defuseAttachmentTags, extractAttachments, hasAttachmentTag } from "../text-utils.js";
 import { isReportNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type SpeakKind } from "./notes.js";
-import { TERMINAL_STATUSES, type SubsessionInput, type SubsessionRecord } from "./types.js";
+import { TERMINAL_STATUSES, lastInputSeq, type SubsessionInput, type SubsessionRecord } from "./types.js";
 import type { SpeakResult } from "./service-types.js";
 import { CONVERSATION_TEXT_MAX, isOwnerInput, pushConversation } from "./record-helpers.js";
 import { truncate } from "../../truncate.js";
@@ -293,6 +293,31 @@ export class TaskSpeech {
     }
     this.wakeForMessages(record.parentKey);
     return { ok: true, via: "main" };
+  }
+
+  /**
+   * At start: a question still waited on that no note holds (asked straight
+   * of the owner under the retired `ownerMessages: "direct"`) is handed to
+   * the owning session now, as a fresh ask. The note and its name on the
+   * question commit together, so it goes once.
+   */
+  reissueQuestions(): void {
+    for (const task of this.store.list()) {
+      const ask = task.askViaMain;
+      if (task.status !== "waiting" || task.waitingOn !== "owner" || !ask || ask.note) continue;
+      const name = messageNoteName(task.id, "ask", ask.text, lastInputSeq(task));
+      const note = formatMessageNote(task, "ask", ask.text, name, false, this.host.traitsOf(task).localFiles);
+      this.host.safely(() => {
+        const saved = this.deps.queuePendingNoteWith(task.parentKey, note, () => {
+          const updated = this.store.update(task.id, (r) => { if (r.askViaMain && !r.askViaMain.note && r.askViaMain.at === ask.at) r.askViaMain.note = name; });
+          if (updated?.askViaMain?.note !== name) throw new Error("the question no longer stands");
+        });
+        if (saved) {
+          log.info({ id: task.id }, "Handed a question asked before the upgrade to the owning session");
+          this.wakeForMessages(task.parentKey);
+        }
+      }, "hand an earlier question to the owning session");
+    }
   }
 
   withdrawMessageNote(parentKey: string, match: (note: string) => boolean): boolean {

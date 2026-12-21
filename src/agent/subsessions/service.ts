@@ -444,7 +444,7 @@ export class SubsessionService {
   /** task_reply, the task's one way to speak (TaskSpeech.reply). */
   async reply(key: string, text: string): Promise<SpeakResult> { return this.speech.reply(key, text); }
 
-  /** task_ask: a question only the owner can answer (TaskSpeech.ask). */
+  /** task_ask: a question for the owning session, which answers it or asks the owner (TaskSpeech.ask). */
   async ask(key: string, question: string): Promise<SpeakResult> { return this.speech.ask(key, question); }
 
   /** Is a note the message wake is for still unread on the session (TaskSpeech.hasWakeNote)? */

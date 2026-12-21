@@ -29,8 +29,13 @@ export type InputWait =
   | { on: "message" }
   /** The session registry could not be read, or a result not written: tried again by a timer. `holders`: as for a compact. */
   | { on: "retry"; holders?: SlotHolders }
-  /** The task's next turn: after the one running, or about to start. `holders`: that one needs a slot, and every one is taken. */
-  | { on: "turn"; holders?: SlotHolders };
+  /**
+   * The task's next turn: after the one running, or about to start. `holders`:
+   * that one needs a slot, and every one is taken. `running`: a turn runs now,
+   * and they join it at its next tool call (`joins`) or wait for the next one
+   * (`next`: its backend takes no input mid-turn, or the task is not active).
+   */
+  | { on: "turn"; holders?: SlotHolders; running?: "joins" | "next" };
 
 export interface UnreadMessage {
   from: "owner" | "main";
@@ -89,7 +94,9 @@ function waitText(wait: InputWait): string {
     case "release": return "kept while it is paused; a task_message of your own lets it go on, as the owner's word does";
     case "message": return "kept after its turn with them failed or was stopped; it gets them again with the next message sent to it";
     case "retry": return `its turn could not start or be recorded, and is tried again within a minute${thenSlot}`;
-    case "turn": return thenSlot ? `waiting for its current turn to end${thenSlot}` : "it reads them with its next turn";
+    case "turn":
+      if (wait.running === "joins") return "they join its current turn at its next tool call";
+      return thenSlot ? `waiting for its current turn to end${thenSlot}` : wait.running === "next" ? "its current turn takes no message mid-turn: it reads them with its next turn" : "it reads them with its next turn";
   }
 }
 
@@ -115,6 +122,8 @@ export function waitNote(wait: InputWait | undefined, fromOwner: boolean): strin
   const skip = fromOwner ? "" : " If this is the owner's own word, send it with attach_owner_message: that does not wait for a slot.";
   if (wait?.on === "slot") return `It has not read it yet: ${slotsTaken(wait.holders)}, and your own note waits for a free one. It is delivered by itself then; don't send it again.${skip}`;
   if (wait?.on !== "compact" && wait?.on !== "retry" && wait?.on !== "turn") return undefined;
+  if (wait.on === "turn" && wait.running === "joins") return "Its turn is running: the message joins it at its next tool call.";
+  if (wait.on === "turn" && !wait.holders && wait.running === "next") return "It has not read it yet: its current turn is still running and takes no message mid-turn. It reads it with its next turn; don't send it again.";
   if (wait.on === "turn" && !wait.holders) return undefined;
   const [now, then] = wait.on === "compact" ? ["it is being compacted", "the compact is done"]
     : wait.on === "retry" ? ["its turn can't start right now (tried again within a minute)", "it can run"]

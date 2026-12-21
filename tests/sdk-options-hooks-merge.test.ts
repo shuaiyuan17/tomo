@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { accessFrom } from "./helpers/group-access.js";
-import { UNDELIVERED_REPLY_NOTICE, UNDELIVERED_REPLY_TURN_END_NOTICE, buildHooksOption, mergeHooks } from "../src/agent/sdk-options.js";
+import { sessionToolGates } from "../src/agent/tool-gates.js";
+import { UNDELIVERED_REPLY_NOTICE, UNDELIVERED_REPLY_TURN_END_NOTICE, buildHooksOption, mergeHooks, sessionHookArgs } from "../src/agent/sdk-options.js";
 
 describe("mergeHooks", () => {
   it("concatenates entries when two producers register the same event", () => {
@@ -244,5 +246,62 @@ describe("buildHooksOption — background launch guard (pending compact)", () =>
 
   it("is absent without the getter", () => {
     expect(buildHooksOption({ sessionKey: "dm:owner" })).toEqual({});
+  });
+});
+
+describe("a task's mid-turn input", () => {
+  type Hook = (input: { agent_id?: string }) => Promise<{ hookSpecificOutput?: { hookEventName?: string; additionalContext?: string } }>;
+  const batchHooks = (hooks: Record<string, unknown[]> | undefined): Hook[] =>
+    ((hooks?.PostToolBatch ?? []) as Array<{ hooks: Hook[] }>).flatMap((entry) => entry.hooks);
+
+  it("hands the turn what the task was sent, after each main-thread tool batch", async () => {
+    const queue = ["<tomo-event type=\"subsession-relay\">x</tomo-event>"];
+    const args = sessionHookArgs({
+      sessionKey: "task:s1",
+      subsession: { staticPrompt: "p", groupScope: false, midTurnInput: { take: () => queue.shift(), installed: () => {} } },
+    }, { isGroup: false, pluginDirs: () => [] });
+    const { hooks } = buildHooksOption(args) as { hooks: Record<string, unknown[]> };
+    const [hook] = batchHooks(hooks);
+    expect(hook).toBeDefined();
+    // A subagent's batch is not the task's conversation: nothing is taken.
+    expect(await hook!({ agent_id: "a1" })).toEqual({});
+    expect(queue).toHaveLength(1);
+    expect(await hook!({})).toEqual({ hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: "<tomo-event type=\"subsession-relay\">x</tomo-event>" } });
+    expect(await hook!({})).toEqual({});
+  });
+
+  it("tells the main thread's batch from a subagent's on the inputs the real CLI sends", async () => {
+    const recorded = JSON.parse(readFileSync(new URL("./fixtures/post-tool-batch-inputs.json", import.meta.url), "utf8")) as { mainThread: Record<string, unknown>; subagent: Record<string, unknown> };
+    expect(recorded.mainThread).not.toHaveProperty("agent_id");
+    expect(recorded.subagent).toHaveProperty("agent_id");
+    let takes = 0;
+    const { hooks } = buildHooksOption({ sessionKey: "task:s1", taskMidTurnInput: { take: () => { takes++; return "joined"; }, installed: () => {} } }) as { hooks: Record<string, unknown[]> };
+    const [hook] = batchHooks(hooks);
+    // A subagent's batch takes nothing: the input is neither shown to it nor counted as read.
+    expect(await hook!(recorded.subagent)).toEqual({});
+    expect(takes).toBe(0);
+    expect(await hook!(recorded.mainThread)).toEqual({ hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: "joined" } });
+    expect(takes).toBe(1);
+  });
+
+  it("a read that throws hands nothing (the input waits for the next turn)", async () => {
+    const { hooks } = buildHooksOption({ sessionKey: "task:s1", taskMidTurnInput: { take: () => { throw new Error("db"); }, installed: () => {} } }) as { hooks: Record<string, unknown[]> };
+    expect(await batchHooks(hooks)[0]!({})).toEqual({});
+  });
+
+  it("is installed only on a task session", () => {
+    let installed = 0;
+    const { hooks } = buildHooksOption({ sessionKey: "dm:alex", taskMidTurnInput: { take: () => "x", installed: () => { installed++; } } }) as { hooks?: Record<string, unknown[]> };
+    expect(batchHooks(hooks)).toEqual([]);
+    expect(installed).toBe(0);
+  });
+
+  it("says it is installed only when a Claude session's options carry it, not when OpenCode reads the gates", () => {
+    let installed = 0;
+    const args = { sessionKey: "task:s1", taskMidTurnInput: { take: () => undefined, installed: () => { installed++; } } };
+    sessionToolGates(args);
+    expect(installed).toBe(0);
+    buildHooksOption(args);
+    expect(installed).toBe(1);
   });
 });

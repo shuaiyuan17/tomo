@@ -144,6 +144,12 @@ export function buildTaskSelfTools(deps: TaskSelfDeps): RuntimeTool[] {
 interface TaskSelfDeps { service: () => SubsessionService | undefined; key: string; managed?: boolean }
 
 /** The service, or the failure a tool returns while sub-sessions are unavailable. */
+/** Input waiting for the calling task joins its turn in flight at the next tool boundary (SubsessionService.takeMidTurnInput). */
+function joinsThisTurn(s: SubsessionService, key: string): boolean {
+  const record = s.byKey(key);
+  return !!record && s.takesMidTurnInput(record.id);
+}
+
 type SelfService = (name: string) => { ok: true; s: SubsessionService } | { ok: false; error: ReturnType<typeof fail> };
 
 function taskReplyTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
@@ -175,10 +181,11 @@ function taskAskTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
       if (!r.ok) return r.error;
       const result = await r.s.ask(deps.key, question);
       if (!result.ok) return fail("task_ask", result.error ?? "the question did not go out.");
-      if (result.withdrawn) return ok("Not asked: a message is already waiting for you. End this turn and read it; ask again if you still need to.");
+      const read = joinsThisTurn(r.s, deps.key) ? "it comes to you right after this call" : "end this turn and read it";
+      if (result.withdrawn) return ok(`Not asked: a message is already waiting for you; ${read}. Ask again if you still need to.`);
       const asked = result.via === "main" ? "Handed to the main session, which puts it to the owner." : "Asked.";
       return ok(result.waiting === false
-        ? `${asked} A message is already waiting for you, so the task does not pause: end this turn and read it.`
+        ? `${asked} A message is already waiting for you, so the task does not pause: ${read}.`
         : `${asked} The task now waits for the owner; end this turn.`);
     },
     { alwaysLoad: true, searchHint: "task ask owner question decision approval" },
@@ -256,7 +263,7 @@ function taskCheckpointTool(deps: TaskSelfDeps, service: SelfService): RuntimeTo
 function taskFinishTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
   return defineTool(
     "task_finish",
-    "The task is done. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes in your next turn; handle it, then finish.",
+    "The task is done. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish.",
     {
       report: z.string().min(1).max(20000),
       owner_action: z.string().optional().describe(`One line: what the owner has to do with the result, if anything (cut at ${OWNER_ACTION_MAX} characters). Omit when nothing.`),
@@ -268,7 +275,11 @@ function taskFinishTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
       if (outcome.ok) return ok(needsOwner(outcome.record) ? "Finished. The main session has the report; the task shows as needing the owner until they do what it asks." : "Finished. The main session has the report.");
       if ("unread" in outcome) {
         const n = outcome.unread;
-        return fail("task_finish", `not finished: you still have ${n} unread message${n === 1 ? "" : "s"} (from the owner, the main session, or a check-back) that arrived after this turn started. ${n === 1 ? "It is" : "They are"} delivered to you in your next turn: end this turn, handle ${n === 1 ? "it" : "them"}, then call task_finish again.`);
+        const it = n === 1 ? "it" : "them";
+        const when = joinsThisTurn(r.s, deps.key)
+          ? `${n === 1 ? "It comes" : "They come"} to you right after this call: handle ${it}, then call task_finish again.`
+          : `${n === 1 ? "It is" : "They are"} delivered to you in your next turn: end this turn, handle ${it}, then call task_finish again.`;
+        return fail("task_finish", `not finished: you still have ${n} unread message${n === 1 ? "" : "s"} (from the owner, the main session, or a check-back) that arrived after this turn started. ${when}`);
       }
       return fail("task_finish", `this task is ${outcome.from ?? "unknown"}; it cannot finish from there.`);
     },
@@ -511,12 +522,12 @@ function taskCancelTool({ context }: OwnerToolKit): RuntimeTool {
 function taskMessageTool(deps: TaskOwnerDeps, { context }: OwnerToolKit): RuntimeTool {
   return defineTool(
     "task_message",
-    "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A finished task reads your own note once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task reads it when its current turn ends; set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
+    "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A finished task reads your own note once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task on Claude in this process gets it at its next tool call, inside the turn now running; a cloud, agent CLI or OpenCode task reads it when its current turn ends. The result says which. Set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
     {
       id: z.string().min(1),
       text: z.string().min(1).max(8000),
       attach_owner_message: z.boolean().optional().describe("Copy the owner's own message(s) from this turn into the relay, as their words. Only in a turn the owner wrote in."),
-      interrupt: z.boolean().optional().describe("Stop the task's turn in flight so it reads this at once. Only to change its direction; the default waits for the turn to end."),
+      interrupt: z.boolean().optional().describe("Stop the task's turn in flight so it reads this at once. Only to change its direction; by default it joins the turn at its next tool call, or waits for the next turn on a backend that takes no input mid-turn."),
     },
     async ({ id, text, attach_owner_message, interrupt }) => {
       const c = context("task_message");

@@ -1431,7 +1431,7 @@
         "handler",
         "searchHint"
       ],
-      "description": "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A finished task reads your own note once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task reads it when its current turn ends; set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
+      "description": "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A finished task reads your own note once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task on Claude in this process gets it at its next tool call, inside the turn now running; a cloud, agent CLI or OpenCode task reads it when its current turn ends. The result says which. Set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
       "alwaysLoad": "[unset]",
       "searchHint": "sub-session message relay answer task",
       "annotations": "[unset]",
@@ -1453,7 +1453,7 @@
             "type": "boolean"
           },
           "interrupt": {
-            "description": "Stop the task's turn in flight so it reads this at once. Only to change its direction; the default waits for the turn to end.",
+            "description": "Stop the task's turn in flight so it reads this at once. Only to change its direction; by default it joins the turn at its next tool call, or waits for the next turn on a backend that takes no input mid-turn.",
             "type": "boolean"
           }
         },
@@ -2414,7 +2414,7 @@
         "alwaysLoad",
         "searchHint"
       ],
-      "description": "The task is done. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes in your next turn; handle it, then finish.",
+      "description": "The task is done. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish.",
       "alwaysLoad": true,
       "searchHint": "task finish done report",
       "annotations": "[unset]",

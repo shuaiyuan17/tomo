@@ -438,13 +438,35 @@ describe("sub-session tools", () => {
     expect(out.content[0].text).toMatch(/Ask the owner to ask again in private/);
   });
 
+  it("task_ask with a message already waiting: read it at the end of the turn, or right after the call when it joins this turn", async () => {
+    let joins = false;
+    let result: Record<string, unknown> = { ok: true, waiting: false, via: "main" };
+    const fake = { ask: async () => result, byKey: () => ({ id: "s1" }), takesMidTurnInput: () => joins } as unknown as SubsessionService;
+    const self = buildTaskSelfTools({ service: () => fake, key: "task:s1" });
+    expect((await call(self as never, "task_ask", { question: "Which?" })).content[0].text).toContain("does not pause: end this turn and read it.");
+    joins = true;
+    expect((await call(self as never, "task_ask", { question: "Which?" })).content[0].text).toContain("does not pause: it comes to you right after this call.");
+    result = { ok: true, withdrawn: true };
+    expect((await call(self as never, "task_ask", { question: "Which?" })).content[0].text).toContain("Not asked: a message is already waiting for you; it comes to you right after this call.");
+  });
+
   it("task_finish refused for unread input says how many and that they come next turn", async () => {
-    const fake = { finish: () => ({ ok: false, from: "active", refused: "x", unread: 2 }) } as unknown as SubsessionService;
+    let joins = false;
+    const fake = {
+      finish: () => ({ ok: false, from: "active", refused: "x", unread: 2 }),
+      byKey: () => ({ id: "s1" }),
+      takesMidTurnInput: () => joins,
+    } as unknown as SubsessionService;
     const self = buildTaskSelfTools({ service: () => fake, key: "task:s1" });
     const out = await call(self as never, "task_finish", { report: "done" });
     expect(out.isError).toBe(true);
-    expect(out.content[0].text).toMatch(/still have 2 unread messages[^]*next turn[^]*task_finish again/);
-    const illegal = { finish: () => ({ ok: false, from: "cancelled" }) } as unknown as SubsessionService;
+    expect(out.content[0].text).toMatch(/still have 2 unread messages[^]*next turn: end this turn[^]*task_finish again/);
+    // Its turn takes them at the next tool boundary: no need to end the turn.
+    joins = true;
+    const now = await call(self as never, "task_finish", { report: "done" });
+    expect(now.content[0].text).toMatch(/still have 2 unread messages[^]*right after this call[^]*task_finish again/);
+    expect(now.content[0].text).not.toContain("end this turn");
+    const illegal = { finish: () => ({ ok: false, from: "cancelled" }), byKey: () => undefined } as unknown as SubsessionService;
     const other = await call(buildTaskSelfTools({ service: () => illegal, key: "task:s1" }) as never, "task_finish", { report: "done" });
     expect(other.content[0].text).toContain("this task is cancelled");
   });

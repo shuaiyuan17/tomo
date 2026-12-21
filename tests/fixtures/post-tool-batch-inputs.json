@@ -1,0 +1,66 @@
+{
+  "_comment": "PostToolBatch hook inputs recorded from the real Agent SDK CLI (2.1.353): one main-thread batch, one batch of the subagent it launched. Ids, paths and the launch notice are shortened; field names and which fields appear are as recorded.",
+  "mainThread": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "/home/user/.claude/projects/-work-project/00000000-0000-4000-8000-000000000001.jsonl",
+    "cwd": "/work/project",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "bypassPermissions",
+    "model": "claude-haiku-4-5",
+    "context_window": {
+      "context_window_size": 200000
+    },
+    "hook_event_name": "PostToolBatch",
+    "tool_calls": [
+      {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "echo main-thread",
+          "description": "Run echo main-thread command"
+        },
+        "tool_use_id": "toolu_01",
+        "tool_response": "main-thread"
+      },
+      {
+        "tool_name": "Agent",
+        "tool_input": {
+          "subagent_type": "general-purpose",
+          "description": "Run echo from-subagent command",
+          "prompt": "Run the Bash command `echo from-subagent` and reply with its output, nothing else."
+        },
+        "tool_use_id": "toolu_02",
+        "tool_response": [
+          {
+            "type": "text",
+            "text": "Async agent launched successfully.\nagentId: a0000000000000001\nThe agent is working in the background. You will be notified automatically when it completes."
+          }
+        ]
+      }
+    ]
+  },
+  "subagent": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "/home/user/.claude/projects/-work-project/00000000-0000-4000-8000-000000000001.jsonl",
+    "cwd": "/work/project",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "bypassPermissions",
+    "agent_id": "a0000000000000001",
+    "agent_type": "general-purpose",
+    "model": "claude-haiku-4-5",
+    "context_window": {
+      "context_window_size": 200000
+    },
+    "hook_event_name": "PostToolBatch",
+    "tool_calls": [
+      {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "echo from-subagent",
+          "description": "Echo test message"
+        },
+        "tool_use_id": "toolu_03",
+        "tool_response": "from-subagent"
+      }
+    ]
+  }
+}

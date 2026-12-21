@@ -184,12 +184,13 @@ describe("what else task_status says of unread messages", () => {
     const w = await world();
     let end: () => void = () => {};
     w.h.onTurn = () => new Promise((r) => { end = () => r({ ok: true }); });
+    w.h.service.armMidTurnInput("task:s1", "nonce"); // its session has the mid-turn hook
     await w.send("first");
     await flush();
     expect(await w.detail()).not.toContain("Messages it has not read");
-    expect(await w.send("second")).toBe("Passed to s1.");
+    expect(await w.send("second")).toBe("Passed to s1. Its turn is running: the message joins it at its next tool call.");
     const detail = await w.detail();
-    expect(detail).toContain("(1, oldest first; it reads them with its next turn):");
+    expect(detail).toContain("(1, oldest first; they join its current turn at its next tool call):");
     expect(detail).not.toContain("main session: first");
     end();
     await flush();
@@ -201,11 +202,14 @@ describe("what else task_status says of unread messages", () => {
     const busyTurn = w.h.onTurn;
     let end: () => void = () => {};
     w.h.onTurn = (turn, hh) => (turn.key === "task:s1" && turn.prompt.includes("go ahead") ? new Promise((r) => { end = () => r({ ok: true, response: "ok" }); }) : busyTurn(turn, hh));
+    w.h.service.armMidTurnInput("task:s1", "nonce"); // its session has the mid-turn hook
     w.ownerSays("go ahead");
     await w.send("he said yes", { attach_owner_message: true });
     await flush();
-    expect(await w.send("a note")).toContain("its current turn is still running, and every slot is taken (s2)");
-    expect(await w.detail()).toContain("waiting for its current turn to end, then for a free slot: every slot is taken (s2)");
+    // It may join the turn now running, which holds a slot already…
+    expect(await w.send("a note")).toContain("the message joins it at its next tool call");
+    expect(await w.detail()).toContain("they join its current turn at its next tool call");
+    // …but that turn reaches no tool call: it needs a turn of its own, and a slot.
     end();
     await flush();
     expect(w.read("a note")).toBe(0);

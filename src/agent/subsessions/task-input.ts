@@ -205,15 +205,22 @@ export class TaskInput {
     extra?: (record: SubsessionRecord, answeredAsk: string | undefined) => void,
   ): TransitionOutcome {
     const now = this.host.now();
+    let answerSeq: number | undefined;
+    let endsOwnerWait = false;
     const outcome = this.host.transition(id, event, {
       reason: event === "owner_message" ? "a message from the owner" : "a message from the main session",
       // A task waiting on the owner always takes their word, even past the
       // limit: only it wakes the task, which then works the queue down.
-      guard: (r) => (origin.from === "owner" && r.status === "waiting" && r.waitingOn === "owner" ? undefined : inputQueueFull(r)),
+      guard: (r) => {
+        endsOwnerWait = r.status === "waiting" && r.waitingOn === "owner";
+        return origin.from === "owner" && endsOwnerWait ? undefined : inputQueueFull(r);
+      },
       patch: (r) => {
         // Their word to a finished task answers what its report asked of them:
         // out of "Needs you", unless the task or the owning session asks again.
         const answeredAsk = origin.from === "owner" ? takeAnsweredAsk(r, origin.saidAt) : undefined;
+        // The patch sees the status after the transition; the guard saw it before.
+        if (endsOwnerWait) answerSeq = r.nextInputSeq;
         if (answeredAsk) (r.updates ??= []).push({ at: now, text: ownerT("subsessions")("askAnswered"), kind: "release" });
         appendInput(r, prompt(r, answeredAsk), origin);
         // The owner's word: the wall-clock cap counts from here again. A note
@@ -227,6 +234,11 @@ export class TaskInput {
       },
     });
     if (!outcome.ok) return outcome;
+    // The owner's word that ends a wait for them may be the yes to what the
+    // task asked: never handed over mid-turn (only steering is), it goes with
+    // the task's next turn, as does everything after it.
+    const running = answerSeq !== undefined ? this.host.inflight.get(id) : undefined;
+    if (running && answerSeq !== undefined) running.joinsBefore = Math.min(running.joinsBefore ?? Infinity, answerSeq);
     if (outcome.record.status !== "queued") {
       this.host.kick(id);
       return outcome;

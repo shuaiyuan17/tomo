@@ -19,7 +19,7 @@ import { ReportDelivery } from "./report-delivery.js";
 import { IdleReminder } from "./idle-reminder.js";
 import { SlotWaitLog, unreadMessages, type InputWait, type SlotHolders, type UnreadMessages } from "./input-wait.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
-import { SETTLE_RETRY_MS, planNextTurn, type PlannedTurn, type TurnInFlight, type TurnTally } from "./turn-plan.js";
+import { SETTLE_RETRY_MS, joinsMidTurn, planNextTurn, takeMidTurnInput, type PlannedTurn, type TurnInFlight, type TurnTally } from "./turn-plan.js";
 import { TaskBackends } from "./task-backends.js";
 import { SpawnAdmission, validateAgentModel, validateTaskModel, type SpawnInput } from "./spawn-admission.js";
 import { TaskInput } from "./task-input.js";
@@ -73,6 +73,8 @@ export class SubsessionService {
   private turnSerial = 0;
   private externalWaitTimer?: NodeJS.Timeout;
   /** Finished tasks whose messages wait for a slot, for the log only. */
+  /** The nonce of each task session whose mid-turn hook is installed (armMidTurnInput); never persisted. */
+  private readonly midTurnNonces = new Map<string, string>();
   private readonly slotWaits = new SlotWaitLog(() => this.now());
   /** Inputs of a completed turn whose result could not be written: the next turn here says they may have been acted on. */
   private readonly unsavedSeen = new Map<string, number>();
@@ -388,6 +390,49 @@ export class SubsessionService {
     if (!updated) return { ok: false, error: "unknown" };
     this.backendFor(updated).close?.(updated);
     return { ok: true, record: updated };
+  }
+
+  /**
+   * At a tool boundary of the task's session (its PostToolBatch hook): the
+   * input its turn in flight does not carry yet, which that turn now carries.
+   * Only on a backend that takes input mid-turn. Nothing is written: the input
+   * leaves the record with the turn's result (I1), and a turn that does not
+   * complete sends it again as possibly seen (I4). Undefined: nothing joins.
+   */
+  takeMidTurnInput(key: string, nonce: string): string | undefined {
+    try {
+      if (this.midTurnNonces.get(key) !== nonce) return undefined;
+      const record = this.store.byKey(key);
+      if (!record || !this.traitsOf(record).midTurnInput) return undefined;
+      const turn = this.inflight.get(record.id);
+      const joined = takeMidTurnInput(record, turn, new Date(this.now()), nonce);
+      if (!joined || !turn) return undefined;
+      turn.through = joined.through;
+      if (joined.fromOwner) turn.joinedFromOwner = true;
+      if (joined.ownerMessage) turn.joinedOwnerMessage = true;
+      log.info({ id: record.id, through: joined.through }, "Input joined a sub-session's turn in flight");
+      return joined.text;
+    } catch (err) {
+      log.warn({ err, key }, "Could not read a sub-session's input at a tool boundary; it waits for the next turn");
+      return undefined;
+    }
+  }
+
+  /**
+   * A Claude session for the task was built with the PostToolBatch hook and
+   * this nonce in its prompt. In memory only, one per key: the newest
+   * session's. A session built since (or none, after a restart) means no
+   * input joins until its own hook is installed.
+   */
+  armMidTurnInput(key: string, nonce: string): void {
+    this.midTurnNonces.set(key, nonce);
+  }
+
+  /** The task's turn in flight takes new input at its next tool call (see takeMidTurnInput). */
+  takesMidTurnInput(id: string): boolean {
+    const record = this.safeGet(id);
+    const turn = this.inflight.get(id);
+    return !!record && this.midTurnNonces.has(record.sessionKey) && joinsMidTurn(record, turn) && this.traitsOf(record).midTurnInput;
   }
 
   // ---------------------------------------------------------------------
@@ -858,7 +903,11 @@ export class SubsessionService {
     // words among them still get it past the cap.
     const ahead = this.slotHoldersAhead(record, turn?.interrupted ? 0 : through);
     const holders = ahead ? { holders: ahead } : {};
-    if (turn?.interruptible) return { on: "turn", ...holders };
+    if (turn?.interruptible) {
+      // Joining the turn that holds a slot already needs none.
+      if (this.takesMidTurnInput(id)) return { on: "turn", running: "joins" };
+      return { on: "turn", ...holders, ...(turn.interrupted ? {} : { running: "next" as const }) };
+    }
     if (turn || (this.driving.has(id) && this.compaction.compactRequested.has(id))) return { on: "compact", ...holders };
     if (this.registryHeld.has(id) || this.settleTimers.has(id)) return { on: "retry", ...holders };
     return ahead ? { on: "slot", holders: ahead } : { on: "turn" };
@@ -920,7 +969,7 @@ export class SubsessionService {
         record = this.safeGet(id);
       }
       if (!record || record.status === "queued" || TERMINAL_STATUSES.has(record.status)) return;
-      const turn = this.plan(record);
+      let turn = this.plan(record);
       if (!turn) return;
       // A note that came in during the last turn waits for a slot like any other.
       if (this.waitsForSlot(id, true)) {
@@ -973,6 +1022,7 @@ export class SubsessionService {
         retry: turn.retry === true,
         interruptible: turn.kind !== "compact",
         interrupted: false,
+        ...(record.status === "finished" ? { startedFinished: true } : {}),
         notesUsed: new Set(),
         panelRepeatsUsed: new Set(),
       };
@@ -991,6 +1041,11 @@ export class SubsessionService {
         });
         // Stopped by an interrupt, not by the owner: it ends for the input that interrupted it.
         if (outcome.stopped && inFlight.interrupted) outcome = { ...outcome, stopped: false, interrupted: true };
+        // What joined it mid-turn is this turn's too, from here to its
+        // result; closed in the same step, so a hook firing while the result
+        // is still being settled cannot take input this snapshot leaves out.
+        inFlight.closed = true;
+        turn = carried(turn, inFlight);
         if (turn.kind !== "compact") {
           if (outcome.ok) this.lastTurnFailed.delete(id);
           else this.lastTurnFailed.add(id);
@@ -1419,4 +1474,15 @@ export class SubsessionService {
   private safely(fn: () => void, what: string): void {
     try { fn(); } catch (err) { log.error({ err }, "Sub-session %s failed", what); }
   }
+}
+
+/** The planned turn with the input that joined it mid-turn (TurnInFlight.through and its owner flags). */
+function carried(turn: PlannedTurn, inFlight: TurnInFlight): PlannedTurn {
+  if (inFlight.through <= turn.throughSeq) return turn;
+  return {
+    ...turn,
+    throughSeq: inFlight.through,
+    fromOwner: turn.fromOwner || inFlight.joinedFromOwner === true,
+    ownerMessage: turn.ownerMessage || inFlight.joinedOwnerMessage === true,
+  };
 }

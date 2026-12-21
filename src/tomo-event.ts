@@ -48,6 +48,7 @@ export type TomoEventType =
   | "subsession-relay"    // the owning session passing something to a sub-session
   | "subsession-owner-message" // the owner writing to a sub-session (/s or a reply to it)
   | "subsession-record"   // the task record, injected after a /compact (name = task id)
+  | "subsession-mid-turn" // leads sub-session inputs that join its turn in flight after a tool call
   | "subsession-redelivery" // marks sub-session inputs sent again after a cut-short turn (at-least-once delivery)
   | "subsession-report"   // a sub-session finished; told to its owning session (name = task id#report seq, e.g. s3#1)
   | "subsession-unanswered" // a finished sub-session gave up on what it was sent; the messages, to its owning session (name = task id)
@@ -187,6 +188,16 @@ export function markOwnerAudience(note: string): string {
   const m = LEADING_OPEN_TAG_RE.exec(note);
   if (!m || m[0].includes(OWNER_AUDIENCE_ATTR)) return note;
   return `${m[0].slice(0, -1)}${OWNER_AUDIENCE_ATTR}>${note.slice(m[0].length)}`;
+}
+
+/**
+ * The leading envelope with `nonce="…"` (a sub-session's mid-turn input):
+ * text not starting with one is wrapped as a `subsession-mid-turn` first.
+ */
+export function markNonce(note: string, nonce: string): string {
+  const enveloped = LEADING_OPEN_TAG_RE.test(note) ? note : formatTomoEvent("subsession-mid-turn", note);
+  const m = LEADING_OPEN_TAG_RE.exec(enveloped)!;
+  return `${m[0].slice(0, -1)} nonce="${escapeAttr(nonce)}">${enveloped.slice(m[0].length)}`;
 }
 
 const FULL_PROMPT_ATTR = ' prompt="full"';

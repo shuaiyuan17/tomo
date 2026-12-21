@@ -30,6 +30,7 @@ import type { AgentProfile } from "../config/agent-profiles.js";
 import type { EffortLevel } from "../config/models.js";
 import { subsessionMemoryGuardHooks } from "./subsessions/memory-guard.js";
 import { subagentTaskToolGuardHooks } from "./subsessions/subagent-tool-guard.js";
+import { taskMidTurnInputHooks } from "./subsessions/mid-turn-hook.js";
 import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
 import { effectiveEffort } from "./effort.js";
 import { resolvePlugins } from "./plugins.js";
@@ -129,7 +130,20 @@ export interface SessionContext {
      *  group's folder is the task's. */
     groupKey?: string;
     effort?: EffortLevel;
+    /** Input sent to the task while its turn runs: see BuildHooksArgs.taskMidTurnInput. */
+    midTurnInput?: TaskMidTurnInput;
   };
+}
+
+/**
+ * A task session's mid-turn input (SubsessionService.takeMidTurnInput):
+ * `take` at each main-thread tool batch, `installed` once the hook is on a
+ * Claude session's options (OpenCode runs the gates, never this hook), so the
+ * task is not said to take input mid-turn on a session without it.
+ */
+interface TaskMidTurnInput {
+  take: () => string | undefined;
+  installed: () => void;
 }
 
 /** Does the group whose policy holds this session (its own, or the one that owns its task) say `fileWrite: false`? */
@@ -515,10 +529,13 @@ export function sessionHookArgs(
     todosDir: () => todosDir(),
     dbPath: () => config.dbPath,
     subsessionMemoryGuard: subsession !== undefined,
+    ...(subsession?.midTurnInput ? { taskMidTurnInput: subsession.midTurnInput } : {}),
     subagentTaskToolGuard: unattended,
     memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
   };
 }
+
+const TASK_MID_TURN_HOOK = "task-mid-turn-input";
 
 /** Combine the session's hooks, as {@link installedHooks} lists them in
  *  order, into a single SDK `hooks` option (merged per event: see
@@ -526,7 +543,10 @@ export function sessionHookArgs(
  *  no-op. */
 export function buildHooksOption(args: BuildHooksArgs) {
   const hooks: Record<string, unknown[]> = {};
-  for (const installed of installedHooks(args)) mergeHooks(hooks, installed.hooks);
+  for (const installed of installedHooks(args)) {
+    mergeHooks(hooks, installed.hooks);
+    if (installed.name === TASK_MID_TURN_HOOK) args.taskMidTurnInput?.installed();
+  }
   return Object.keys(hooks).length > 0 ? { hooks } : {};
 }
 
@@ -602,6 +622,8 @@ export interface BuildHooksArgs {
   crossSession?: { own: OwnSubagents; fromBefore?: (agentId: string) => boolean };
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
   subsessionMemoryGuard?: boolean;
+  /** A sub-session: input sent during its turn joins that turn after a tool batch. */
+  taskMidTurnInput?: TaskMidTurnInput;
   /** A sub-session: its subagents may not call its task_* tools. Also on for
    *  any task session key. */
   subagentTaskToolGuard?: boolean;
@@ -666,6 +688,9 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   if (args.memoryStoreGuard && !args.subsessionMemoryGuard) {
     const bar = args.privateMemoryBar;
     install("memory-store", memoryStoreGuardHooks(args.sessionKey, config.workspaceDir, () => config.workspaceDir, args.memoryStoreGuard, (agentId) => bar?.(agentId) != null));
+  }
+  if (args.taskMidTurnInput && args.sessionKey && isTaskSessionKey(args.sessionKey)) {
+    install(TASK_MID_TURN_HOOK, taskMidTurnInputHooks(args.taskMidTurnInput.take, args.sessionKey));
   }
   // Deny-only, like the todo guard above.
   if (args.subsessionMemoryGuard && args.sessionKey) {

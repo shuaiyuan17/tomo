@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { AllDeps } from "../../all-deps.js";
 import type { Channel } from "../../channels/types.js";
@@ -123,16 +124,24 @@ export class SubsessionWiring {
   subsessionContext(key: string): SessionContext["subsession"] {
     if (!isTaskSessionKey(key)) return undefined;
     const effort = this.service?.effortFor(key);
+    // Fresh for every session built: kept only in this process, never on disk.
+    const nonce = randomBytes(12).toString("hex");
+    const service = this.service;
     const groupScope = this.deps.taskScopeIsGroup(key);
     const parent = groupScope ? this.deps.parentKeyOf(key) : undefined;
     return {
       staticPrompt: buildSubsessionPrompt({
         agentName: config.agentName ?? "Tomo",
         ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
+        envelopeNonce: nonce,
       }),
       groupScope,
       ...(parent !== undefined && isGroupSessionKey(parent) ? { groupKey: parent } : {}),
       ...(effort && (EFFORT_LEVELS as readonly string[]).includes(effort) ? { effort: effort as EffortLevel } : {}),
+      ...(service ? { midTurnInput: {
+        take: () => service.takeMidTurnInput(key, nonce),
+        installed: () => service.armMidTurnInput(key, nonce),
+      } } : {}),
     };
   }
 

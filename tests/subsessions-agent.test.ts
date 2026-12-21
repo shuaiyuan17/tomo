@@ -118,6 +118,35 @@ describe("sub-sessions through the Agent", () => {
     await agent.stop();
   });
 
+  it("hands a message sent to a running task to that turn at its next tool batch, through the real wiring", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = () => new Promise(() => {});
+    agent.subsessions!.spawn("dm:alex", { title: "Long", brief: "b" });
+    await waitFor(() => expect(taskPrompts("task:s1").length).toBe(1));
+    type Hook = (input: { agent_id?: string }) => Promise<{ hookSpecificOutput?: { additionalContext?: string } } | undefined>;
+    const options = mockSdk.optionsBySession.find((o) => o.sessionKey === "task:s1")!.options;
+    const batch = ((options.hooks as Record<string, { hooks: Hook[] }[]> | undefined)?.PostToolBatch ?? []).flatMap((e) => e.hooks);
+    const afterBatch = async () => (await Promise.all(batch.map((hook) => hook({})))).map((r) => r?.hookSpecificOutput?.additionalContext).filter(Boolean);
+    expect(await afterBatch()).toEqual([]);
+    expect(agent.subsessions!.relay("s1", "use the staging database").ok).toBe(true);
+    const [joined, ...rest] = await afterBatch();
+    expect(rest).toEqual([]);
+    expect(joined).toContain('type="subsession-mid-turn"');
+    expect(joined).toContain("| use the staging database");
+    // Every envelope carries the nonce this session's own system prompt names.
+    const nonce = /nonce="([0-9a-f]+)"/.exec(joined!)![1];
+    expect([...joined!.matchAll(/<tomo-event\b[^>]*>/g)].every((m) => m[0].includes(`nonce="${nonce}"`))).toBe(true);
+    expect(JSON.stringify(options)).toContain(`carries nonce=\\"${nonce}\\"`);
+    // Kept in memory only: nothing under the data folder holds it.
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
+    for (const file of files(join(mockConfig.tomoHome, "data"))) expect(readFileSync(file).includes(nonce), file).toBe(false);
+    expect(agent.subsessions!.unread("s1")).toBeUndefined();
+    expect(await afterBatch()).toEqual([]);
+    // Not sent as a turn of its own: the session still has only the first prompt.
+    expect(taskPrompts("task:s1")).toHaveLength(1);
+    await agent.stop();
+  });
+
   it("follows the owning scope for privacy, failing closed for an unknown task", async () => {
     const { agent } = await boot();
     mockSdk.responseFn = () => new Promise(() => {});

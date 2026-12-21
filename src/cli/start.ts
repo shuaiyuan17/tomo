@@ -11,7 +11,7 @@ import type { AllDeps } from "../all-deps.js";
 import type { TomoConfig } from "../config.js";
 import type { CronJob } from "../cron/types.js";
 import { sleep } from "../sleep.js";
-import { isOwnerHandle, ownerSessionKey } from "../owner.js";
+import { ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
@@ -364,11 +364,9 @@ async function addMessagingChannels(
   clearPartialFiles: (typeof import("../channels/inbound-storage.js"))["clearPartialFiles"],
 ) {
   const imageStoreBaseDir = config.saveInboundImages ? config.workspaceDir : undefined;
-  // Read at each use: `tomo config` may change the owner's handles.
-  const shelfLinksFor = (channelName: string) => ({
-    workspaceDir: config.workspaceDir,
-    isOwnerChat: (chatId: string) => isOwnerHandle(config.owner, channelName, chatId),
-  });
+  const { ownerShelfLinks } = await import("../channels/shelf-links.js");
+  // Under Tomo's own data, which no group turn may read.
+  const shelfLinksFor = (channelName: string) => ownerShelfLinks(channelName, { workspaceDir: config.workspaceDir, copyDir: join(config.tomoHome, "data", "shelf-outgoing"), owner: () => config.owner });
   // Path-only, so disk cost only; `undefined` turns the store off.
   const fileStoreBaseDir = config.saveInboundFiles ? config.workspaceDir : undefined;
   await clearPartialFiles(config.workspaceDir);

@@ -70,6 +70,8 @@ export interface SupervisorRuntime {
   /** Test only: multiplies the web process's RPC deadlines (default 1). It scales rather
    *  than caps, so a child that ignored the deadline http.ts hands it would still show. */
   rpcDeadlineScale?: number;
+  /** Test only: the command the web process runs in place of `ego-browser nodejs` for a takeover's bridge (a fake bridge). */
+  takeoverBridge?: string[];
 }
 
 /** First retry delay; doubles per consecutive failure up to MAX_BACKOFF_MS. */
@@ -322,7 +324,8 @@ export class WebSupervisor implements WebLifecycle {
     const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups } = this.options;
     return { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups,
       assetsDir: this.options.assetsDir ?? fileURLToPath(new URL("../../dist/web-assets/", import.meta.url)),
-      ...(this.runtime.rpcDeadlineScale !== undefined ? { rpcDeadlineScale: this.runtime.rpcDeadlineScale } : {}) };
+      ...(this.runtime.rpcDeadlineScale !== undefined ? { rpcDeadlineScale: this.runtime.rpcDeadlineScale } : {}),
+      ...(this.runtime.takeoverBridge ? { takeoverBridge: this.runtime.takeoverBridge } : {}) };
   }
 
   private loadText(): string { return `load ${this.loadPerCpu().toFixed(1)} per CPU`; }

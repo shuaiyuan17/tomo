@@ -11,8 +11,10 @@ import * as shelf from "./shelf.js";
 import * as streams from "./streams.js";
 import * as study from "./study.js";
 import * as tasks from "./tasks.js";
+import * as takeover from "./takeover.js";
 
 const SUBSESSION = SUBSESSION_ID.source.slice(1, -1);
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** Narrower than `BOARD_TASK_ID` (protocol.ts): a listed task holding `.` or `:` answers 404 here. */
 const TASK = SUBAGENT_ID.source.slice(1, -1);
 
@@ -33,6 +35,13 @@ export const ROUTES: readonly Route[] = [
   { method: "GET", path: "/api/v1/bootstrap", gate: "bootstrap", handle: login.bootstrap },
   { method: "GET", path: "/api/v1/events", gate: "stream", handle: streams.events },
   { method: "GET", path: "/api/v1/screen", gate: "stream", handle: streams.screen },
+
+  // Browser takeover: the stream also needs the owner and a one-time ticket from accept or token (api/takeover.ts).
+  { method: "GET", path: new RegExp(`^/api/v1/takeovers/(${UUID})/stream$`), gate: "stream", handle: takeover.takeoverStream },
+  { method: "POST", path: new RegExp(`^/api/v1/takeovers/(${UUID})/accept$`), gate: "owner", handle: takeover.acceptTakeover },
+  { method: "POST", path: new RegExp(`^/api/v1/takeovers/(${UUID})/token$`), gate: "owner", handle: takeover.takeoverTicket },
+  { method: "POST", path: new RegExp(`^/api/v1/takeovers/(${UUID})/input$`), gate: "owner", handle: takeover.takeoverInput },
+  { method: "POST", path: new RegExp(`^/api/v1/takeovers/(${UUID})/finish$`), gate: "owner", handle: takeover.finishTakeover },
 
   // Chat
   { method: "GET", path: "/api/v1/sessions", gate: "read", handle: chat.sessions },

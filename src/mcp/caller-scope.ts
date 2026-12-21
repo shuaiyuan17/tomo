@@ -7,6 +7,7 @@ import type { SubsessionService } from "../agent/subsessions/service.js";
 import type { TurnScope } from "../agent/turn-scope.js";
 import type { CredentialBroker } from "../credentials/broker.js";
 import type { PermissionBroker } from "../permissions/broker.js";
+import type { TakeoverService } from "../browser-takeover/service.js";
 import type { SessionStore } from "../sessions/store.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
 import { ownerSessionKey } from "../owner.js";
@@ -31,6 +32,8 @@ export interface TomoToolPorts {
   subsessions: SubsessionService | undefined;
   permissionBroker: PermissionBroker;
   credentialBroker: CredentialBroker | null;
+  /** `browser_takeover`; absent where there is no web UI to take over in. */
+  takeover?: TakeoverService;
 }
 
 /**

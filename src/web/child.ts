@@ -7,6 +7,7 @@ import { MachineMonitor } from "../machine/monitor.js";
 import { systemSource } from "../machine/source.js";
 import { MachineSessions } from "./machine-sessions.js";
 import { macScreenSource, ScreenLoop } from "./screen.js";
+import { egoBridgeLauncher, TakeoverHost } from "./takeover.js";
 import { rpcTimeoutMs, WebError, type EventEnvelope, type Rpc } from "./protocol.js";
 import { loadWebToken, writeWebAccessLinks } from "./token-store.js";
 import { setUnreadableReporter } from "./sdk-transcript.js";
@@ -14,7 +15,9 @@ import { cleanLogin, pairingOptions, RepeatLimiter } from "./tailnet-pairing.js"
 
 interface Init { type: "init"; options: WebDataOptions & { port: number; assetsDir: string; tomoHome: string; externalOrigin?: string; tailnetPairing?: boolean; tailnetOwner?: string; uploadsEnabled?: boolean; fileUploadsEnabled?: boolean;
   /** Test-only seam: multiplies every RPC deadline (default 1), so a real-process stall test can run the 20 s one as 2 s. */
-  rpcDeadlineScale?: number } }
+  rpcDeadlineScale?: number;
+  /** Test-only seam: the command run in place of `ego-browser nodejs` for a takeover's bridge. */
+  takeoverBridge?: string[] } }
 type Message = Init | { type: "ping" } | { type: "event"; value: EventEnvelope }
   | { type: "result"; id: number; value?: unknown; error?: { status: number; code: string } };
 const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
@@ -81,6 +84,27 @@ process.on("message", (value: Message) => {
       sessions: (pids) => machineSessions.of(pids),
     });
     machine.start();
+    const rpc = (input: Rpc, timeoutMs = rpcTimeoutMs(input.method)): Promise<unknown> => {
+      if (pending.size >= 32) return Promise.reject(new WebError(429, "rpc_limit"));
+      return new Promise((resolve, reject) => {
+        const id = ++sequence;
+        // The daemon may still run it later (the late result is dropped above).
+        const timer = setTimeout(() => { pending.delete(id); reject(new WebError(503, "daemon_timeout")); }, timeoutMs * (value.options.rpcDeadlineScale ?? 1));
+        pending.set(id, { resolve, reject, timer });
+        try { send({ type: "rpc", id, input }); }
+        catch (err) { clearTimeout(timer); pending.delete(id); reject(err); }
+      });
+    };
+    // macOS only: ego lite, the browser it drives, is a Mac app.
+    const takeover = process.platform === "darwin" || value.options.takeoverBridge ? new TakeoverHost({
+      launch: egoBridgeLauncher(value.options.takeoverBridge ? { command: value.options.takeoverBridge } : {}),
+      report: async (id, result, url, label) => {
+        const epoch = await rpc({ method: "epoch" }) as string;
+        await rpc({ method: "takeover-finish", epoch, id, result, ...(url ? { url: url.slice(0, 8_192) } : {}), ...(label && /^p\d{1,4}$/.test(label) ? { label } : {}) });
+      },
+    }) : undefined;
+    // The daemon closed a takeover this process still runs (its own deadline, a restart): the bridge stops.
+    if (takeover) subscribers.add((event) => { if (event.event.type === "takeovers") takeover.daemonList(event.event.takeovers); });
     return startWebHttp(value.options.port, {
     accessToken,
     externalOrigin: value.options.externalOrigin,
@@ -99,19 +123,10 @@ process.on("message", (value: Message) => {
     // and the daemon thread does no image work. Same user and GUI session as
     // the daemon (this process is its child), so the same Screen Recording grant.
     ...(process.platform === "darwin" ? { screen: new ScreenLoop(macScreenSource()) } : {}),
+    ...(takeover ? { takeover } : {}),
     assetsDir: value.options.assetsDir, keptAssetsDir: keptAssetsDir(value.options.tomoHome), onNewBundle: () => { setTimeout(() => keepBundle(value.options), NEW_BUNDLE_SETTLE_MS).unref(); },
     subscribe(fn) { subscribers.add(fn); return () => { subscribers.delete(fn); }; },
-    rpc(input: Rpc, timeoutMs = rpcTimeoutMs(input.method)) {
-      if (pending.size >= 32) return Promise.reject(new WebError(429, "rpc_limit"));
-      return new Promise((resolve, reject) => {
-        const id = ++sequence;
-        // The daemon may still run it later (the late result is dropped above).
-        const timer = setTimeout(() => { pending.delete(id); reject(new WebError(503, "daemon_timeout")); }, timeoutMs * (value.options.rpcDeadlineScale ?? 1));
-        pending.set(id, { resolve, reject, timer });
-        try { send({ type: "rpc", id, input }); }
-        catch (err) { clearTimeout(timer); pending.delete(id); reject(err); }
-      });
-    },
+    rpc,
     });
   }).then((result) => {
     service = result;

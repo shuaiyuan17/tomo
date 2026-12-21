@@ -121,6 +121,19 @@ export const chat = {
     hint: "Allow once covers file reads and writes; shell access needs Always allow.",
     granted: "Always allowed", grantedId: "Always allowed · ID <id>{{id}}</id>", copyId: "Copy grant ID",
   },
+  takeover: {
+    title: "{{agent}} needs you to take over the browser", unverified: "(written by {{agent}}, not verified)",
+    byTask: "Asked by task {{id}}", byTaskTitle: "Asked by task {{id}} · {{title}}", byOwner: "Asked in your chat with {{agent}}",
+    takeOver: "Take over", force: "Start anyway", resume: "Open", decline: "Can't do it", active: "Taken over",
+    hint: "You see this one tab live and can click and type in it. Nothing is recorded. Any of {{agent}}'s spaces can be asked about: check the space and who asked before you take over.",
+    space: "Space: {{space}}", changed: "The page changed before you took over, so nothing was opened. {{agent}} will ask again if it still needs you.", dismiss: "Dismiss",
+    error: {
+      changed: "The page changed after the request, so nothing was opened.",
+      running: "{{agent}} still has browser commands running. Wait for them to finish and take over again, or start anyway.",
+      closed: "This request is over: it was answered or it expired.", busy: "Another takeover is open.",
+      unavailable: "Couldn't reach the browser tab. Is ego running?", restarted: "Tomo restarted, so this request is gone.", other: "Could not send. Try again.",
+    },
+  },
   credential: {
     error: {
       expired: "This request expired. Ask again in the chat if it is still needed.", unknown: "This request is no longer open.",

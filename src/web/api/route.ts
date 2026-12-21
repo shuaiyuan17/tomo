@@ -25,6 +25,8 @@ export interface WebServer {
   load: { active: number; uploading: number; downloading: number; inspecting: boolean };
   streams: Set<ServerResponse>;
   screenStreams: Set<ServerResponse>;
+  /** Browser takeover views (api/takeover.ts). */
+  takeoverStreams: Set<ServerResponse>;
   /** Keyed with this process's secret: identifies a version, reveals nothing of the entry. */
   mcpRev(name: string, digest: string): string;
   /** Drop the connection if `req` has not arrived whole in `ms` (replaces its earlier limit). */

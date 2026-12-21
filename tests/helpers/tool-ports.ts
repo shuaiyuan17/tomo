@@ -2,6 +2,7 @@ import type { TomoToolPorts } from "../../src/mcp/caller-scope.js";
 import type { PermissionBroker } from "../../src/permissions/broker.js";
 import type { SubsessionService } from "../../src/agent/subsessions/service.js";
 import type { CredentialBroker } from "../../src/credentials/broker.js";
+import type { TakeoverService } from "../../src/browser-takeover/service.js";
 
 /** What a test gives the tools: only the members it expects them to reach, each with its real signature. */
 export interface FakeToolParts {
@@ -15,6 +16,7 @@ export interface FakeToolParts {
   subsessions?: Partial<SubsessionService>;
   permissionBroker?: Partial<PermissionBroker>;
   credentialBroker?: Partial<CredentialBroker>;
+  takeover?: Partial<TakeoverService>;
 }
 
 /**
@@ -35,5 +37,6 @@ export function fakeToolPorts(parts: FakeToolParts = {}): TomoToolPorts {
     subsessions: parts.subsessions,
     permissionBroker: parts.permissionBroker ?? {},
     credentialBroker: parts.credentialBroker ?? null,
+    takeover: parts.takeover,
   } as TomoToolPorts;
 }

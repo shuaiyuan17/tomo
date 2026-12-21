@@ -29,6 +29,7 @@ import type { JournalEntry, Resolution, WebRequestJournal } from "../web/request
 import type { ModelSwitchOutcome, ModelSwitchRefusal } from "../agent/model-switch.js";
 import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsession, WebSubsessionDetail, WebSubsessionDoneResult, WebSubsessionList, WebSubsessionMessageResult } from "../web/protocol.js";
 import type { WebCredentialRequest, WebCredentialResult, WebCredentialSubmit, WebHome, WebModelChangeResult, WebModelView, WebPermissionDecision, WebPermissionRequest, WebPermissionResult, WebPermissionRevokeResult, WebVoiceSettings } from "../web/protocol.js";
+import type { WebTakeover, WebTakeoverEnding, WebTakeoverTarget } from "../web/takeover-protocol.js";
 import { modelLabel } from "../models.js";
 import { formatReactionMarker, formatReplyContextMarker } from "./text-utils.js";
 import { formatShelfMarker, shelfRefAt } from "../shelf/ask.js";
@@ -70,6 +71,14 @@ export interface WebPermissionAccess {
   decide(id: string, decision: WebPermissionDecision): { ok: true; outcome: WebPermissionResult["status"]; grantId?: string } | { ok: false; status: number; code: string };
   /** Take back an Always allow by grant id: "unknown" (no such grant), or whether config.json was written. */
   revoke(grantId: string): "revoked" | "unknown" | "unwritable";
+}
+
+/** The browser takeover service as the card and viewer reach it (src/browser-takeover/service.ts). */
+export interface WebTakeoverAccess {
+  current(): WebTakeover[];
+  /** `force`: start though other browser commands are running. */
+  accept(id: string, force: boolean): Promise<({ ok: true } & WebTakeoverTarget) | { ok: false; status: number; code: string }>;
+  finish(id: string, result: WebTakeoverEnding, url?: string, label?: string): { ok: true } | { ok: false; status: number; code: string };
 }
 
 /** The owner's own scope only. `message` is the owner writing to one, as `/s <id> <text>` does. */
@@ -145,6 +154,12 @@ function permissionView(r: WebPermissionRequest): WebPermissionRequest {
     ...(r.action ? { action: { tool: r.action.tool, summary: r.action.summary } } : {}) };
 }
 
+/** Exactly the card's fields, copied (never the space name or the full address). */
+function takeoverView(t: WebTakeover): WebTakeover {
+  return { id: t.id, site: t.site, space: t.space, reason: t.reason, state: t.state, expiresAt: t.expiresAt,
+    requester: t.requester.kind === "task" ? { kind: "task", taskId: t.requester.taskId, ...(t.requester.title ? { title: t.requester.title } : {}) } : { kind: "owner" } };
+}
+
 /** Only the server writes the `[Sent an image, …]` marker: a typed leading "[" gets a zero-width space the reader does not skip. */
 export function neutralizeMarker(text: string): string {
   return text.startsWith("[") ? `\u200b${text}` : text;
@@ -190,6 +205,8 @@ export interface WebChannelOptions {
   credentials?: WebCredentialAccess;
   /** The permission broker's cards; absent: 409 on an answer. */
   permissions?: WebPermissionAccess;
+  /** The browser takeover card; absent: no takeover can be asked for or answered. */
+  takeovers?: WebTakeoverAccess;
   /** The owner's sub-sessions (Tasks rail, and writing to one); absent: sub-sessions are off. */
   subsessions?: WebSubsessionAccess;
   /** Where Tomo's reactions on web messages are kept (JSON); absent: in memory only. */
@@ -263,6 +280,7 @@ export class WebChannel implements Channel {
   private readonly homeAccess: WebHomeAccess | undefined;
   private readonly credentials: WebCredentialAccess | undefined;
   private readonly permissions: WebPermissionAccess | undefined;
+  private readonly takeovers: WebTakeoverAccess | undefined;
   private readonly subsessionAccess: WebSubsessionAccess | undefined;
   private subsessionTimer: ReturnType<typeof setTimeout> | undefined;
   /** Live and recently ended subagents/background tasks, per visible session. */
@@ -288,6 +306,7 @@ export class WebChannel implements Channel {
     this.homeAccess = options.home;
     this.credentials = options.credentials;
     this.permissions = options.permissions;
+    this.takeovers = options.takeovers;
     this.subsessionAccess = options.subsessions;
     this.models = options.models;
     this.voice = options.voice;
@@ -562,7 +581,37 @@ export class WebChannel implements Channel {
       ...(this.suggestions.size ? { suggestions: Object.fromEntries(this.suggestions) } : {}),
       ...(this.reactions.size ? { reactions: Object.fromEntries(this.reactions) } : {}),
       ...(this.credentialRequest() ? { credentialRequest: this.credentialRequest() } : {}),
-      ...(this.permissionRequests().length ? { permissionRequests: this.permissionRequests() } : {}) };
+      ...(this.permissionRequests().length ? { permissionRequests: this.permissionRequests() } : {}),
+      ...(this.takeoverViews().length ? { takeovers: this.takeoverViews() } : {}) };
+  }
+
+  private takeoverViews(): WebTakeover[] {
+    try { return (this.takeovers?.current() ?? []).map(takeoverView); } catch { return []; }
+  }
+
+  /** Where a takeover card can be shown: the owner's conversation, served now. */
+  takeoverSurfaceReady(): boolean {
+    return !!this.takeovers && this.ownerConversationServing();
+  }
+
+  /** The takeover service opened, changed or closed its card. Replaces the page's copy. */
+  publishTakeovers(views: readonly WebTakeover[]): void {
+    this.events.publish({ type: "takeovers", takeovers: views.map(takeoverView) });
+  }
+
+  /** Take over pressed: the web process starts its bridge on what this returns. */
+  async acceptTakeover(id: string, force = false): Promise<WebTakeoverTarget> {
+    if (!this.takeovers || this.tornDown) throw new WebError(409, "takeover_closed");
+    const result = await this.takeovers.accept(id, force);
+    if (!result.ok) throw new WebError(result.status, result.code);
+    return { space: result.space, tab: result.tab, spaceId: result.spaceId, targetId: result.targetId, origin: result.origin, site: result.site };
+  }
+
+  finishTakeover(id: string, result: WebTakeoverEnding, url?: string, label?: string): { ok: true } {
+    if (!this.takeovers || this.tornDown) throw new WebError(409, "takeover_closed");
+    const done = this.takeovers.finish(id, result, url, label);
+    if (!done.ok) throw new WebError(done.status, done.code);
+    return { ok: true };
   }
 
   /** The open permission requests the cards show. */

@@ -20,6 +20,7 @@ import { AcpBackend, decidePermission } from "../src/agent/acp/backend.js";
 import type { AcpAgentConfig } from "../src/config/acp.js";
 import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
 import type { BackendTurn } from "../src/agent/subsessions/backend.js";
+import { setTakeoverHold } from "../src/browser-takeover/hold.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-acp-agent.mjs", import.meta.url));
 let dir = "";
@@ -417,6 +418,35 @@ describe("turn outcomes", () => {
     expect(died.ok).toBe(false);
     expect(await h.backend.runTurn(h.record, turn("after"))).toEqual({ ok: true });
     expect(h.log().some((e) => e.recv === "session/resume")).toBe(true);
+  });
+});
+
+describe("while the owner has the browser (browser takeover)", () => {
+  afterEach(() => { setTakeoverHold(undefined); });
+
+  it("starts no turn until the takeover ends, then runs it", async () => {
+    const h = harness();
+    setTakeoverHold("shop");
+    const running = h.backend.runTurn(h.record, turn("after the takeover"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(h.log()).toEqual([]);
+    setTakeoverHold(undefined);
+    expect(await running).toEqual({ ok: true });
+    expect(h.prompts().at(-1)).toContain("after the takeover");
+  });
+
+  it("an interrupt, or a stop, lets a waiting turn go as stopped, with no agent started", async () => {
+    const h = harness();
+    setTakeoverHold("shop");
+    const first = h.backend.runTurn(h.record, turn("x"));
+    await flush();
+    expect(await h.backend.interruptTurn(h.record)).toBe(true);
+    expect(await first).toEqual({ ok: false, stopped: true });
+    const second = h.backend.runTurn(h.record, turn("y"));
+    await flush();
+    await h.backend.stop(h.record, 1_000);
+    expect(await second).toEqual({ ok: false, stopped: true });
+    expect(h.log()).toEqual([]);
   });
 });
 

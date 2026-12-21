@@ -1,0 +1,250 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { egoBridgeLauncher, type BridgeHandle } from "../src/web/takeover.js";
+import type { BridgeOutput } from "../src/browser-takeover/bridge.js";
+
+// The real bridge script and launcher, over a real unix socket, run by a fake
+// `ego-browser nodejs` (tests/fixtures/fake-ego-browser.mjs).
+const FAKE = fileURLToPath(new URL("./fixtures/fake-ego-browser.mjs", import.meta.url));
+let dir: string;
+let logPath: string;
+let bridge: BridgeHandle | undefined;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tomo-takeover-bridge-"));
+  logPath = join(dir, "ego.log");
+});
+afterEach(async () => {
+  await bridge?.stop();
+  bridge = undefined;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** The space and tab as the owner was asked about them (the fake's "shop" is space 7, p1 is target T1 on example.test). */
+const P1 = { space: "shop", tab: "p1", spaceId: "7", targetId: "T1", origin: "http://example.test" };
+const launch = (target: typeof P1 = P1, ownership = "agent", extra = "") =>
+  egoBridgeLauncher({ command: [process.execPath, FAKE, logPath, ownership, extra] })(target);
+const press = (x: number, y: number, v: number) => ({ t: "mouse" as const, type: "down" as const, x, y, button: "left" as const, buttons: 1, clickCount: 1, modifiers: 0, v });
+const keyA = (v: number) => ({ t: "key" as const, type: "down" as const, key: "a", code: "KeyA", keyCode: 65, text: "a", modifiers: 0, location: 0, v });
+const text = (value: string, v: number) => ({ t: "text" as const, text: value, v });
+const egoLog = (): Array<{ label?: string; method?: string; params?: Record<string, unknown>; forbidden?: string; error?: string }> =>
+  existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+const typed = () => egoLog().filter((e) => e.method === "Input.insertText" || e.method === "Input.dispatchKeyEvent").map((e) => e.params?.text);
+
+function collect(handle: BridgeHandle) {
+  const seen: BridgeOutput[] = [];
+  const waiters: Array<{ test: (m: BridgeOutput) => boolean; done: (m: BridgeOutput) => void }> = [];
+  handle.onMessage((m) => {
+    seen.push(m);
+    for (const w of [...waiters]) if (w.test(m)) { waiters.splice(waiters.indexOf(w), 1); w.done(m); }
+  });
+  const next = (test: (m: BridgeOutput) => boolean) => {
+    const found = seen.find(test);
+    return found ? Promise.resolve(found) : new Promise<BridgeOutput>((done) => waiters.push({ test, done }));
+  };
+  /** A round trip: everything sent before it has been handled. */
+  const settle = async () => {
+    const before = seen.filter((m) => m.t === "url").length;
+    handle.send({ t: "url" });
+    await next((m) => m.t === "url" && seen.filter((x) => x.t === "url").length > before);
+  };
+  return { seen, next, settle };
+}
+
+async function started(target: typeof P1 = P1) {
+  bridge = await launch(target);
+  const out = collect(bridge);
+  await out.next((m) => m.t === "ready");
+  bridge.send({ t: "start" });
+  await out.next((m) => m.t === "frame");
+  return { bridge, out };
+}
+
+describe("the takeover bridge", () => {
+  it("binds the one tab: frames only after start, input to that tab, a popup followed, never the whole browser", async () => {
+    bridge = await launch();
+    // Once connected, the socket's directory is gone: nothing else can connect, nothing is left behind.
+    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("tomo-tk-"))).toEqual([]);
+    const out = collect(bridge);
+    expect(await out.next((m) => m.t === "ready")).toEqual({ t: "ready", url: "http://example.test/login", label: "p1", v: 0 });
+    // A round trip through the bridge: nothing was streamed before it.
+    await out.settle();
+    expect(out.seen.some((m) => m.t === "frame")).toBe(false);
+    expect(egoLog().some((e) => e.method === "Page.startScreencast")).toBe(false);
+
+    bridge.send({ t: "start" });
+    const frame = await out.next((m) => m.t === "frame");
+    expect(frame).toMatchObject({ t: "frame", meta: { deviceWidth: 800, deviceHeight: 600 } });
+    // Acked, so more frames come.
+    await out.next((m) => m.t === "frame" && m.seq >= 3);
+
+    bridge.send({ t: "mouse", type: "down", x: 10, y: 20, button: "left", buttons: 1, clickCount: 1, modifiers: 0, v: 0 });
+    bridge.send({ t: "mouse", type: "up", x: 10, y: 20, button: "left", buttons: 0, clickCount: 1, modifiers: 0, v: 0 });
+    bridge.send(keyA(0));
+    bridge.send(text("你好", 0));
+    bridge.send({ t: "compose", text: "ni", start: 2, end: 2, v: 0 });
+    // Out of range, and not a bridge message at all.
+    bridge.send({ t: "wheel", x: -5, y: 1e9, dx: 0, dy: 99_999, modifiers: 99, v: 0 });
+    bridge.send({ t: "cdp", method: "Browser.close" } as never);
+    await out.settle();
+    const calls = egoLog().filter((e) => e.method?.startsWith("Input."));
+    expect(calls.map((e) => [e.label, e.method, e.params?.type])).toEqual([
+      ["p1", "Input.dispatchMouseEvent", "mousePressed"],
+      ["p1", "Input.dispatchMouseEvent", "mouseReleased"],
+      ["p1", "Input.dispatchKeyEvent", "keyDown"],
+      ["p1", "Input.insertText", undefined],
+      ["p1", "Input.imeSetComposition", undefined],
+      ["p1", "Input.dispatchMouseEvent", "mouseWheel"],
+    ]);
+    expect(calls[5]!.params).toMatchObject({ x: 0, y: 100_000, deltaY: 10_000, modifiers: 15 });
+    expect(egoLog().some((e) => e.method === "Browser.close")).toBe(false);
+
+    // A press that opens a popup: the bridge follows it (p9, there before, is never shown).
+    bridge.send(press(750, 20, 0));
+    expect(await out.next((m) => m.t === "tab")).toEqual({ t: "tab", url: "http://example.test/popup", label: "p2", opened: true, v: 1 });
+    expect(await out.next((m) => m.t === "hold")).toEqual({ t: "hold", url: "http://example.test/popup", origin: "http://example.test", reason: "tab", v: 1 });
+    await out.next((m) => m.t === "frame" && egoLog().some((e) => e.label === "p2" && e.method === "Page.startScreencast"));
+
+    const last = await bridge.stop();
+    bridge = undefined;
+    expect(last).toEqual({ url: "http://example.test/popup", label: "p2" });
+    const log = egoLog();
+    expect(log.filter((e) => e.forbidden)).toEqual([]);
+    expect(log.some((e) => e.label === "p9")).toBe(false);
+    expect(log.filter((e) => e.label === "p2" && e.method?.startsWith("Page.")).at(-1)?.method).toBe("Page.stopScreencast");
+  });
+
+  it("refuses a space that is not under the agent's control", async () => {
+    await expect(launch(P1, "agentDelegatedToUser")).rejects.toMatchObject({ status: 503, code: "browser_unavailable" });
+    expect(egoLog()).toEqual([{ error: "that space is not under the agent's control" }]);
+  });
+
+  it("refuses a tab that is not in the space", async () => {
+    await expect(launch({ ...P1, tab: "p5" })).rejects.toMatchObject({ status: 409, code: "takeover_changed" });
+    expect(egoLog()).toEqual([{ error: "target_changed" }]);
+  });
+
+  it("refuses a tab or space that is not the one the owner was asked about, though the names match", async () => {
+    // p1 is another target now (closed and reopened under the same label).
+    await expect(launch({ ...P1, targetId: "T-old" })).rejects.toMatchObject({ status: 409, code: "takeover_changed" });
+    // A space recreated under the same name.
+    await expect(launch({ ...P1, spaceId: "6" })).rejects.toMatchObject({ status: 409, code: "takeover_changed" });
+    // Two spaces under the name: which one is meant cannot be told.
+    await expect(launch(P1, "agent", "dup")).rejects.toMatchObject({ status: 409, code: "takeover_changed" });
+    expect(egoLog()).toEqual([{ error: "target_changed" }, { error: "target_changed" }, { error: "target_changed" }]);
+  });
+
+  it("holds input when the page goes to another origin until the owner goes on; its own origin goes through", async () => {
+    const { bridge, out } = await started();
+    // Same origin (a sign-in redirect): a new page, no hold.
+    bridge.send(press(100, 600, 0));
+    expect(await out.next((m) => m.t === "url" && m.url === "http://example.test/after")).toMatchObject({ v: 1 });
+    bridge.send(press(750, 250, 1));
+    expect(await out.next((m) => m.t === "hold")).toEqual({ t: "hold", url: "http://other.test/next?code=secret", origin: "http://other.test", reason: "origin", v: 2 });
+    expect(out.seen.filter((m) => m.t === "hold")).toHaveLength(1);
+    bridge.send(keyA(2));
+    bridge.send(text("held-secret", 2));
+    bridge.send({ t: "resume", v: 2, origin: "http://other.test" });
+    await out.next((m) => m.t === "resumed");
+    bridge.send(text("after-resume", 2));
+    await out.settle();
+    expect(typed()).toEqual(["after-resume"]);
+  });
+
+  it("a hold shown is replaced by a newer one: going on from the old one lifts nothing", async () => {
+    const { bridge, out } = await started();
+    // To other.test, then (before the owner answers) on to third.test.
+    bridge.send(press(750, 350, 0));
+    await out.next((m) => m.t === "hold" && m.v === 1 && m.url === "http://other.test/next");
+    await out.next((m) => m.t === "hold" && m.v === 2 && m.url === "http://third.test/c");
+    bridge.send({ t: "resume", v: 1, origin: "http://other.test" });
+    bridge.send(text("too-early", 2));
+    await out.settle();
+    expect(out.seen.some((m) => m.t === "resumed")).toBe(false);
+    // The right origin with the old navigation, and the new navigation with the wrong origin: neither.
+    bridge.send({ t: "resume", v: 1, origin: "http://third.test" });
+    bridge.send({ t: "resume", v: 2, origin: "http://other.test" });
+    await out.settle();
+    expect(out.seen.some((m) => m.t === "resumed")).toBe(false);
+    bridge.send({ t: "resume", v: 2, origin: "http://third.test" });
+    expect(await out.next((m) => m.t === "resumed")).toEqual({ t: "resumed", v: 2 });
+    bridge.send(text("on-third", 2));
+    await out.settle();
+    expect(typed()).toEqual(["on-third"]);
+  });
+
+  it("drops input that arrives with a navigation the owner has not seen, and holds", async () => {
+    const { bridge, out } = await started();
+    // The press loads another page of the same site; the key, sent before the owner saw it, is meant for the old one.
+    bridge.send(press(100, 600, 0));
+    bridge.send(keyA(0));
+    expect(await out.next((m) => m.t === "hold")).toEqual({ t: "hold", url: "http://example.test/after", origin: "http://example.test", reason: "stale", v: 1 });
+    await out.settle();
+    expect(typed()).toEqual([]);
+    bridge.send({ t: "resume", v: 1, origin: "http://example.test" });
+    await out.next((m) => m.t === "resumed");
+    // A pointer move meant for the old page is only dropped.
+    bridge.send({ t: "mouse", type: "move", x: 5, y: 5, button: "none", buttons: 0, clickCount: 0, modifiers: 0, v: 0 });
+    bridge.send(keyA(1));
+    await out.settle();
+    expect(typed()).toEqual(["a"]);
+    expect(out.seen.filter((m) => m.t === "hold")).toHaveLength(1);
+  });
+
+  it("starts held when the tab left the origin it had when the owner was asked", async () => {
+    bridge = await launch({ ...P1, origin: "http://old.test" });
+    const out = collect(bridge);
+    await out.next((m) => m.t === "ready");
+    expect(await out.next((m) => m.t === "hold")).toEqual({ t: "hold", url: "http://example.test/login", origin: "http://example.test", reason: "start", v: 0, from: "http://old.test" });
+    bridge.send({ t: "start" });
+    await out.next((m) => m.t === "frame");
+    bridge.send(text("before", 0));
+    bridge.send({ t: "resume", v: 0, origin: "http://example.test" });
+    await out.next((m) => m.t === "resumed");
+    bridge.send(text("after", 0));
+    await out.settle();
+    expect(typed()).toEqual(["after"]);
+  });
+
+  it("holds when a frame loads from an origin not seen on the site; one gone on with, or the site's own, passes", async () => {
+    const { bridge, out } = await started();
+    bridge.send(press(100, 350, 0));
+    await out.settle();
+    expect(out.seen.some((m) => m.t === "hold")).toBe(false);
+    bridge.send(press(100, 450, 0));
+    expect(await out.next((m) => m.t === "hold")).toEqual({ t: "hold", url: "http://widget.test/c?k=1", origin: "http://widget.test", reason: "frame", v: 1 });
+    bridge.send(text("held", 1));
+    bridge.send({ t: "resume", v: 1, origin: "http://widget.test" });
+    await out.next((m) => m.t === "resumed");
+    bridge.send(press(100, 450, 1));
+    bridge.send(text("typed", 1));
+    await out.settle();
+    expect(out.seen.filter((m) => m.t === "hold")).toHaveLength(1);
+    expect(typed()).toEqual(["typed"]);
+  });
+
+  it("follows only a tab the shown page opened, never another new tab in the space", async () => {
+    const { bridge, out } = await started();
+    bridge.send(press(750, 150, 0));
+    // Its opener is checked on the next tabs poll (once a second); a second poll proves it was passed over.
+    await vi.waitFor(() => expect(egoLog().filter((e) => e.label === "p3" && e.method === "Target.getTargetInfo")).toHaveLength(1), { timeout: 5_000 });
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(out.seen.some((m) => m.t === "tab" || m.t === "hold")).toBe(false);
+    expect(egoLog().filter((e) => e.label === "p3").map((e) => e.method)).toEqual(["Target.getTargetInfo"]);
+  });
+
+  it("follows a popup only from the tab shown now, not from one shown before", async () => {
+    const { bridge, out } = await started();
+    bridge.send(press(750, 20, 0));
+    await out.next((m) => m.t === "hold" && m.reason === "tab");
+    bridge.send({ t: "resume", v: 1, origin: "http://example.test" });
+    await out.next((m) => m.t === "resumed");
+    // p2 is shown; p4 opens with p1 as its opener.
+    bridge.send(press(750, 20, 1));
+    await vi.waitFor(() => expect(egoLog().filter((e) => e.label === "p4" && e.method === "Target.getTargetInfo")).toHaveLength(1), { timeout: 5_000 });
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(out.seen.filter((m) => m.t === "tab").map((m) => m.t === "tab" && m.label)).toEqual(["p2"]);
+  });
+});

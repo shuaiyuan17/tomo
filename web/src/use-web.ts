@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { api, ApiError, readBootstrap, stream, type WebBootstrap } from "./api.js";
 import type { WebCatalog, WebCompactState, WebCredentialRequest, WebEvent, WebPermissionRequest, WebRateLimit, WebReaction, WebRequest, WebSnapshot, WebTask } from "../../src/web/protocol.js";
+import type { WebTakeover } from "../../src/web/takeover-protocol.js";
 import { replaceSessionTasks } from "./tasks.js";
 import { trimRequests } from "./pending.js";
 import { isTransient, TYPING_ACTIVITY, type TurnStatus } from "./composer-status.js";
@@ -27,6 +28,8 @@ export interface WebState {
   /** Never carries the secret value. */
   credentialRequest: WebCredentialRequest | null;
   permissionRequests: WebPermissionRequest[];
+  /** The open browser takeover (at most one). */
+  takeovers: WebTakeover[];
   turns: Record<string, TurnStatus>;
   /** On the local clock. */
   rateLimit?: WebRateLimit;
@@ -64,6 +67,7 @@ function initialState(): WebState {
     compact: undefined,
     credentialRequest: null,
     permissionRequests: [],
+    takeovers: [],
     turns: {},
     rateLimit: undefined,
     suggestions: {},
@@ -184,6 +188,7 @@ export function useWebStore(): WebStore {
       compact: value.compact,
       credentialRequest: value.credentialRequest ?? null,
       permissionRequests: value.permissionRequests ?? [],
+      takeovers: value.takeovers ?? [],
       // Turn statuses are of the moment: a (re)connect starts without them.
       turns: {},
       suggestions: value.suggestions ?? {},
@@ -275,6 +280,7 @@ export function useWebStore(): WebStore {
         case "compact": setState((old) => ({ ...old, compact: event.request })); break;
         case "credential-request": setState((old) => ({ ...old, credentialRequest: event.request })); break;
         case "permission-requests": setState((old) => ({ ...old, permissionRequests: event.requests })); break;
+        case "takeovers": setState((old) => ({ ...old, takeovers: event.takeovers })); break;
         case "tasks": setState((old) => ({ ...old, tasks: replaceSessionTasks(old.tasks, event.sessionId, event.tasks) })); break;
         case "reaction": {
           const { requestId, reaction } = event;

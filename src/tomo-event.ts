@@ -38,6 +38,7 @@ export type TomoEventType =
   | "interrupted-agents" // subagents/background commands a restart or crash cut off
   | "credential"       // how a credential request ended (never carries a value)
   | "permission"       // how a group's request_permission ended
+  | "browser-takeover" // how a browser_takeover ended (name = done|failed|expired)
   | "runtime"          // the conversation came back from another runtime: what this session did not see (name = handoff)
   | "memory"           // MEMORY.md / people roster lines changed since the session's prompt was built
   | "memory-check"     // the nightly memory check has urgent findings: fixed text and a count, owner-only on the full prompt (name = urgent)

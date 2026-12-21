@@ -10,6 +10,7 @@ import { buildCredentialTools } from "./credential-tools.js";
 import { buildPermissionTools, PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "./permission-tools.js";
 import { MIXED_AUDIENCE_KEY } from "../agent/audience.js";
 import { buildTodoTools } from "./todo-tools.js";
+import { buildTakeoverTools } from "./takeover-tools.js";
 import { buildMemoryTools } from "./memory-tools.js";
 import { buildMemoryCheckTools } from "./memory-check-tools.js";
 import { memoryLoopActs } from "../memory/close.js";
@@ -108,7 +109,17 @@ export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: s
     }) : []),
     ...credentialTools(scope),
     ...permissionTools(scope),
+    ...ownerTakeoverTools(scope),
   ], denied);
+}
+
+/** The owner's DM only, and refused on a turn a group is part of (a summoned group, full access or not). */
+function ownerTakeoverTools({ takeover, key: callerSessionKey, ownerSession, turns }: CallerScope): RuntimeTool[] {
+  return takeover && ownerSession ? buildTakeoverTools({
+    service: takeover,
+    sessionKey: callerSessionKey,
+    requester: () => (turns.isOwnAudienceTurn(callerSessionKey) ? { kind: "owner" } : undefined),
+  }) : [];
 }
 
 /** Per call: a summoned group's turn gets the group's reach, by the private-memory guard's rule. */
@@ -267,7 +278,7 @@ export function ownerTaskToolCatalog(ports: TomoToolPorts): RuntimeTool[] {
  * reads, and (owner's tasks) writes under memory/projects/. It speaks only to
  * its owning scope.
  */
-function buildSubsessionTools({ access, subsessions }: TomoToolPorts, taskKey: string, catalog?: { ownerScoped: true }): RuntimeTool[] {
+function buildSubsessionTools({ access, subsessions, takeover }: TomoToolPorts, taskKey: string, catalog?: { ownerScoped: true }): RuntimeTool[] {
   // Privacy follows the owning scope; unknown fails closed (as a group).
   const groupScope = (): boolean => (catalog ? false : access.isPrivateMemoryBarred(taskKey));
   return [
@@ -300,5 +311,16 @@ function buildSubsessionTools({ access, subsessions }: TomoToolPorts, taskKey: s
       },
       ...(groupScope() ? { readOnly: true } : { subsession: true }),
     }),
+    // The owner's own tasks; one a group started never gets it (its privacy is the group's).
+    ...(takeover && !groupScope() ? buildTakeoverTools({
+      service: takeover,
+      sessionKey: taskKey,
+      task: true,
+      requester: () => {
+        if (groupScope()) return undefined;
+        const record = subsessions?.byKey(taskKey);
+        return record ? { kind: "task", taskId: record.id, title: record.title } : undefined;
+      },
+    }) : []),
   ];
 }

@@ -125,6 +125,16 @@ export async function answerRpc(channel: WebChannel, options: WebSupervisorOptio
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
     return channel.decidePermission(input.id, input.decision);
   }
+  if (input.method === "takeover-accept") {
+    if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
+    if (!channel.ownerId) throw new WebError(409, "owner_setup_required");
+    return channel.acceptTakeover(input.id, input.force === true);
+  }
+  if (input.method === "takeover-finish") {
+    if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
+    if (!channel.ownerId) throw new WebError(409, "owner_setup_required");
+    return channel.finishTakeover(input.id, input.result, input.url, input.label);
+  }
   if (input.method === "voice-language") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
     return channel.setVoiceLanguage(input.language);

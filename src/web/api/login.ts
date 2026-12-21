@@ -30,7 +30,7 @@ export async function bootstrapInfo({ deps, csrf, homePage, uploadKinds, maxFile
   return {
     sessions, ownerId, setupRequired, csrfToken, agentName: deps.data.agentName(), locale: deps.data.locale(), ...(externalOrigin ? { externalOrigin } : {}),
     capabilities: {
-      streamBootstrap: true, ...(roomPage ? { homePage: roomPage.version } : {}), screen: !!deps.screen,
+      streamBootstrap: true, ...(roomPage ? { homePage: roomPage.version } : {}), screen: !!deps.screen, takeover: !!deps.takeover,
       uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files,
       maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes, shelfDelete: deps.data.shelfDeletable(), shelfPin: deps.data.shelfDeletable(), shelfAsk: deps.data.shelfDeletable(),
     },

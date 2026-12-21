@@ -447,29 +447,50 @@ it("the menu works from the keyboard, keeps the order across a reload, and a sto
   await browserExpect(items).toHaveText([/Alpha/, /Bravo/]);
 });
 
-it("searches names across folders, best first with the match marked; a type narrows; / opens it, Escape clears then closes", async () => {
+it("searches names across folders, every word, best first with the matches marked; a type narrows; / opens it, Escape clears then closes", async () => {
   put("kyoto-map.png", "png", 30);
   put("Trip/Kyoto plan.md", "# Kyoto plan\n", 40 * 86_400);
   put("notes.md", "# Reading notes\n", 50);
+  put("kyoto-receipt.md", "# Receipt\n", 70);
   put("Kyoto/hotel.html", "<title>Hotel booking</title>", 60 * 86_400);
   await goShelf();
   await browserExpect(page.locator("[data-shelf-item]").first()).toBeVisible();
+  // A type picked before the search carries in, and comes back when it closes.
+  await pickType("Docs");
+  await browserExpect(typeTag()).toHaveText("Docs");
+  // Not while a menu is open.
+  await shelfMenu();
+  await page.keyboard.press("/");
+  await browserExpect(page.getByRole("searchbox")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await browserExpect(page.getByRole("menu")).toHaveCount(0);
   await page.keyboard.press("/");
   const field = page.getByRole("searchbox", { name: "Search the shelf" });
   await browserExpect(field).toBeFocused();
   await field.fill("KYOTO");
   const results = page.locator('[data-shelf-section="results"] [data-shelf-item]');
-  // Titles that start with it, newest first; then one found by its folder's name. The folder itself too.
-  await browserExpect(results).toHaveText([/^kyoto-map\.png/, /^Kyoto plan.*Trip/, /^Hotel booking.*Kyoto/]);
-  await browserExpect(page.locator('[data-shelf-item="Kyoto plan.md"] [data-shelf-mark]')).toHaveText("Kyoto");
-  await browserExpect(page.locator('[data-shelf-item="hotel.html"] [data-shelf-mark]')).toHaveCount(0);
-  await browserExpect(page.locator("[data-shelf-folder]")).toHaveText(["Kyoto1"]);
-  // A row of types, only while searching, only those found.
   const types = page.getByRole("group", { name: "Type" }).getByRole("button");
   await browserExpect(types).toHaveText(["All", "Apps", "Docs", "Images"]);
+  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(results).toHaveText([/^Kyoto plan.*Trip/, /^Receipt/]);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  // Titles that start with it, newest first; one found by its file name (shown, marked); one by its folder's name.
+  await browserExpect(results).toHaveText([/^kyoto-map\.png/, /^Kyoto plan.*Trip/, /^Receipt.*kyoto-receipt\.md/, /^Hotel booking.*Kyoto/]);
+  await browserExpect(page.getByRole("status").filter({ hasText: "4 results" })).toHaveCount(1);
+  await browserExpect(page.locator('[data-shelf-item="Kyoto plan.md"] [data-shelf-mark]')).toHaveText(["Kyoto"]);
+  await browserExpect(page.locator('[data-shelf-item="kyoto-receipt.md"] [data-shelf-file-name] [data-shelf-mark]')).toHaveText(["kyoto"]);
+  await browserExpect(page.locator('[data-shelf-item="hotel.html"] [data-shelf-mark]')).toHaveCount(0);
+  // No folder tags while searching: each result names its folder.
+  await browserExpect(page.locator("[data-shelf-folder]")).toHaveCount(0);
+  // Every word, each marked.
+  await field.fill("plan kyoto");
+  await browserExpect(results).toHaveText([/^Kyoto plan/]);
+  await browserExpect(page.locator('[data-shelf-item="Kyoto plan.md"] [data-shelf-mark]')).toHaveText(["Kyoto", "plan"]);
+  await browserExpect(page.getByRole("status").filter({ hasText: "1 result" })).toHaveCount(1);
+  await field.fill("KYOTO");
   await page.getByRole("button", { name: "Images", exact: true }).click();
   await browserExpect(results).toHaveText([/^kyoto-map\.png/]);
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByRole("button", { name: "Docs", exact: true }).click();
   // A result in a folder opens over the results, and closing comes back to them.
   await page.getByRole("button", { name: "Open Kyoto plan" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/Trip\/Kyoto%20plan\.md$/);
@@ -477,16 +498,44 @@ it("searches names across folders, best first with the match marked; a type narr
   await page.keyboard.press("Escape");
   await browserExpect(page).toHaveURL(/#shelf$/);
   await browserExpect(field).toHaveValue("KYOTO");
-  await browserExpect(results).toHaveCount(3);
+  await browserExpect(results).toHaveCount(2);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await browserExpect(results).toHaveCount(4);
   await field.fill("nowhere");
   await browserExpect(page.locator("[data-shelf-no-results]")).toHaveText("Nothing named “nowhere”.");
+  // Escape while an input method is composing belongs to it: the words stay.
+  await field.evaluate((el) => { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true })); });
+  await field.evaluate((el) => { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 229, bubbles: true })); });
+  await browserExpect(field).toHaveValue("nowhere");
   await field.press("Escape");
   await browserExpect(field).toHaveValue("");
-  await browserExpect(page.locator('[data-shelf-section="today"]')).toBeVisible();
   await field.press("Escape");
   await browserExpect(field).toHaveCount(0);
   await browserExpect(page.getByRole("button", { name: "Search the shelf" })).toBeFocused();
+  await browserExpect(typeTag()).toHaveText("Docs");
+  await typeTag().click();
   await browserExpect(page.locator("[data-shelf-folder]")).toHaveCount(2);
+});
+
+it("on a wide screen, typing on after opening a result keeps the results beside it, never the result's folder", async () => {
+  put("Trip/Kyoto plan.md", "# Kyoto plan\n", 40 * 86_400);
+  put("kyoto-map.png", "png", 30);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  await page.getByRole("button", { name: "Search the shelf" }).click();
+  const field = page.getByRole("searchbox", { name: "Search the shelf" });
+  await field.fill("kyoto");
+  await page.getByRole("button", { name: "Open Kyoto plan" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/Kyoto%20plan\.md$/);
+  await browserExpect(page.getByTestId("shelf-pane").locator("[data-preview-markdown] h1")).toHaveText("Kyoto plan");
+  await field.fill("kyoto map");
+  await browserExpect(page.locator('[data-shelf-section="results"] [data-shelf-item]')).toHaveText([/^kyoto-map\.png/]);
+  await browserExpect(field).toBeVisible();
+  await browserExpect(page.locator("[data-shelf-back]")).toHaveCount(0);
+  await field.fill("");
+  await browserExpect(page.locator("[data-shelf-back]")).toHaveCount(0);
+  await browserExpect(page.locator('[data-shelf-item="kyoto-map.png"]')).toBeVisible();
+  await browserExpect(page.getByTestId("shelf-pane").locator("[data-preview-markdown] h1")).toHaveText("Kyoto plan");
 });
 
 it("an item's menu downloads, copies its link and deletes it (asked first) with an Undo that puts it back; a right click or Delete asks too", async () => {

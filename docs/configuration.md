@@ -46,7 +46,7 @@ Security-related settings (`groupPolicies`, `groupSandbox`, `credentialBroker`, 
     },
     "imessage": { "provider": "imsg", "allowlist": ["any;+;<group-chat-guid>"] }
   },
-  "model": "claude-opus-5-5",
+  "model": "claude-opus-5-6",
   "agent": { "name": "Claw" },
   "locale": "zh-Hans",
   "saveInboundImages": true,
@@ -491,9 +491,11 @@ On by default (`"subsessions": { "enabled": false }` turns them off). The owner'
 Off by default. A task can run in Anthropic's cloud: [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) (beta) hosts its loop and a fresh Linux sandbox with internet. Billed to the API account (for Max or Ultra, the plan's API credits are a natural monthly cap), not the subscription's windows.
 
 ```json
-{ "managedAgents": { "enabled": false, "credentialName": "anthropic-managed-agents-key", "defaultModel": "claude-opus-5-5",
+{ "managedAgents": { "enabled": false, "credentialName": "anthropic-managed-agents-key", "defaultModel": "claude-opus-5-6",
   "perTaskBudgetUsd": 5, "baseUrl": "https://api.anthropic.com" } }
 ```
+
+Opus 5.6 (the default `model` and `defaultModel`) needs 30-day data retention: an API organization or workspace with zero data retention gets a 400 on it. Tomo does not switch models by itself; set `claude-opus-5-5` or `sonnet` instead.
 
 - `enabled`: lets `task_spawn` take `backend: "managed"`. By convention only when you ask for a cloud task (the tool description says so; nothing checks your words).
 - `credentialName`: the keychain item with the Anthropic API key (stored with `request_credential`, service `tomo-credential-broker`). **Never put this key in `ANTHROPIC_API_KEY`**: in Tomo's environment it takes over every local session, which would then bill the API too. Tomo reads it for the cloud client alone.

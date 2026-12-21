@@ -13,7 +13,7 @@ let running: TomoConfig;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "tomo-web-settings-"));
   configPath = join(dir, "config.json");
-  running = { proactiveDelivery: "chat", model: "claude-opus-5-5", effort: null, locale: null, showThinking: false, steering: true,
+  running = { proactiveDelivery: "chat", model: "claude-opus-5-6", effort: null, locale: null, showThinking: false, steering: true,
     notifyOwnerOnSuppressedErrors: true, continuity: false, city: null } as unknown as TomoConfig;
 });
 afterEach(() => { chmodSync(dir, 0o755); rmSync(dir, { recursive: true, force: true }); });
@@ -32,7 +32,7 @@ describe("view", () => {
     expect(setting(view, "proactiveDelivery")).toMatchObject({ value: "app", running: "chat", apply: "live", pending: false });
     expect(setting(view, "showThinking")).toMatchObject({ value: true, running: false, apply: "restart", pending: true });
     expect(setting(view, "steering")).toMatchObject({ value: true, running: true, pending: false });
-    expect(setting(view, "model")).toMatchObject({ value: "claude-opus-5-5", pending: false });
+    expect(setting(view, "model")).toMatchObject({ value: "claude-opus-5-6", pending: false });
     expect(JSON.stringify(view)).not.toContain("secret");
   });
 
@@ -79,7 +79,7 @@ describe("save", () => {
 
   it("takes a model by its alias, as /model does, and stores its full id", () => {
     writeFileSync(configPath, "{}");
-    const result = make().save("model", "sonnet", "claude-opus-5-5");
+    const result = make().save("model", "sonnet", "claude-opus-5-6");
     expect(result.ok).toBe(true);
     expect(saved().model).toMatch(/^claude-sonnet-/);
   });

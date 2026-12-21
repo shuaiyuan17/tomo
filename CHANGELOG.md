@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Default models are now Claude Opus 5.6 and Sonnet 5.6**: `opus` and `sonnet` (and the unset `model`, `managedAgents.defaultModel`, the forced-compaction and memory-check models) resolve to them; a model id written in the config is kept. Opus 5.6 needs 30-day data retention: on an API organization or workspace with zero data retention it fails with a 400 (the new `managedAgents.defaultModel` too); set `claude-opus-5-5` or `sonnet` there instead. Tomo does not switch models by itself. The forced-compaction summary and the memory check now ask for adaptive thinking on those models, as conversations already did. Agent SDK 0.3.354, which knows the 5.6 models.
+
 ## 0.19.0 (2026-12-21)
 
 **License change:** Tomo is now under the PolyForm Noncommercial License 1.0.0; commercial use needs a separate license (see `LICENSING.md`). Releases up to and including 0.18.0 stay MIT. Contributions need a CLA (#1081). Includes privacy fixes; upgrading is recommended.

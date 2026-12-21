@@ -23,7 +23,7 @@ export async function promptForModel(message: string, current?: string, acceptPr
     {
       value: CUSTOM_MODEL,
       label: "Custom model ID",
-      hint: "e.g. claude-sonnet-5-5",
+      hint: "e.g. claude-sonnet-5-6",
     },
   ];
 
@@ -34,7 +34,7 @@ export async function promptForModel(message: string, current?: string, acceptPr
 
   const custom = await p.text({
     message: "Model ID",
-    placeholder: "claude-sonnet-5-5",
+    placeholder: "claude-sonnet-5-6",
     validate: (value) => (resolveModelName(String(value ?? ""), acceptProviderModel) ? undefined : "Use a Claude alias or model ID."),
   });
 

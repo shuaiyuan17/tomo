@@ -10,6 +10,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import { accessFrom } from "./helpers/group-access.js";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import { DEFAULT_MODEL } from "../src/models.js";
 import { installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
 import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
 import { buildSdkEnv, installedHooks, PRIVATE_MEMORY_GATE, sdkOptions, sessionHookArgs, usesLcmCompact } from "../src/agent/sdk-options.js";
@@ -525,7 +526,7 @@ describe("no turn cap on any session", () => {
 
 describe("sdkOptions thinking display", () => {
   // Same model, same everything else: the flag alone flips the display.
-  it.each(["claude-sonnet-5", "claude-opus-4-6"])("omits thinking blocks with showThinking off, asks for them with it on (%s)", (model) => {
+  it.each(["claude-sonnet-5", "claude-opus-4-6", "claude-opus-5-6", "claude-sonnet-5-6", "opus", "sonnet"])("omits thinking blocks with showThinking off, asks for them with it on (%s)", (model) => {
     resetConfig({ showThinking: false, model });
     const off = sdkOptions(internalServer);
     resetConfig({ showThinking: true, model });
@@ -536,6 +537,11 @@ describe("sdkOptions thinking display", () => {
     // readable reasoning (sdk.d.ts: `display?: 'summarized' | 'omitted'`).
     expect(on.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(off.model).toBe(on.model);
+  });
+
+  it("always sends adaptive thinking on the default model, which refuses a request that turns it off", () => {
+    resetConfig({ showThinking: false, model: DEFAULT_MODEL });
+    expect(sdkOptions(internalServer)).toMatchObject({ model: "claude-opus-5-6", thinking: { type: "adaptive", display: "omitted" } });
   });
 
   it("leaves models without adaptive thinking alone under either flag", () => {

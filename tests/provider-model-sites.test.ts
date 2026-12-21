@@ -120,11 +120,11 @@ describe("config with the OpenCode runtime on", () => {
     expect(loaded.config.sessionModelOverrides).toEqual({ "telegram:7": "claude-sonnet-5", "dm:alex": GPT });
     expect(loaded.config.subsessions.defaultModel).toBe(GPT);
     // The default model and the compaction model stay Claude's.
-    expect(loaded.config.model).toBe("claude-opus-5-5");
+    expect(loaded.config.model).toBe("claude-opus-5-6");
     expect(loaded.config.lcm.forceCompactModel).toBe("sonnet");
     // Each one turned down is named in the retired-config warning, in its usual wording.
     expect(loaded.retiredConfigNotice()).toBe(
-      `${NOTICE} (ignoring model "${GPT}" (using claude-opus-5-5), lcm.forceCompactModel "${GPT}" (using sonnet), `
+      `${NOTICE} (ignoring model "${GPT}" (using claude-opus-5-6), lcm.forceCompactModel "${GPT}" (using sonnet), `
       + `sessionModelOverrides.telegram:-1001 "${GPT}", sessionModelOverrides.task:abc "${GPT}", sessionModelOverrides.dm:blake "${GPT}")`,
     );
   });

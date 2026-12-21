@@ -74,6 +74,11 @@ describe("the check session", () => {
     expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({ costUsd: 0.2, subtype: "success", numTurns: 9 }));
   });
 
+  it("asks its model (Sonnet 5.6 by default, which refuses thinking off) for adaptive thinking, hidden", async () => {
+    await sdkVerifySession({ model: "sonnet" })(input);
+    expect(calls.at(-1)!.options).toMatchObject({ model: "claude-sonnet-5-6", thinking: { type: "adaptive", display: "omitted" } });
+  });
+
   it("pre-approves only its own tools and denies the rest without asking (dontAsk)", async () => {
     await sdkVerifySession({ model: "sonnet" })(input);
     const { options } = calls.at(-1)!;

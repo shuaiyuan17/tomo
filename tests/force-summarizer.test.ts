@@ -47,6 +47,13 @@ describe("force summarizer", () => {
     expect(opts.env).toMatchObject({ CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1", CLAUDE_CODE_MAX_RETRIES: "2" });
   });
 
+  // Sonnet 5.6 and Opus 5.6 refuse a request that turns thinking off; the call asks for it, hidden, rather than leave it to the CLI.
+  it.each([["sonnet", "claude-sonnet-5-6"], ["opus", "claude-opus-5-6"]])("asks %s for adaptive thinking", async (alias, id) => {
+    calls.length = 0;
+    await sdkForceSummarizer({ model: alias, boundProfile: () => undefined })({ from: "a", to: "b", events: 3, label: "whole day x", text: "conversation" });
+    expect((calls[0] as { options: Record<string, unknown> }).options).toMatchObject({ model: id, thinking: { type: "adaptive", display: "omitted" } });
+  });
+
   const stretch = { from: "a", to: "b", events: 3, label: "whole day x", text: "conversation" };
 
   it("throws on an error result, after reporting what it cost", async () => {

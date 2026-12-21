@@ -4,7 +4,7 @@ import { log } from "../logger.js";
 import { buildSdkEnv } from "../agent/sdk-options.js";
 import type { SdkResultLike } from "../agent/sdk-result.js";
 import { toClaudeMcpServer } from "../mcp/claude-server.js";
-import { resolveModelName } from "../models.js";
+import { adaptiveThinkingFor, resolveModelName } from "../models.js";
 import { sdkCallUsage, type ForceSummaryUsage } from "../lcm/force-summarizer.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
@@ -83,6 +83,7 @@ export function verifyAllowedToolNames(tools: readonly RuntimeTool[]): string[] 
 export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
   return async ({ systemPrompt, prompt, tools, signal }) => {
     const model = resolveModelName(opts.model) ?? opts.model;
+    const thinking = adaptiveThinkingFor(model, false);
     const abortController = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; abortController.abort(); }, opts.timeoutMs ?? VERIFY_SESSION_TIMEOUT_MS);
@@ -107,6 +108,7 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
         prompt: input,
         options: {
           model,
+          ...(thinking ? { thinking } : {}),
           systemPrompt,
           tools: [],
           allowedTools: allowed,

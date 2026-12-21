@@ -56,7 +56,7 @@ describe("isListedProviderModel", () => {
     expect(resolveModelName(` ${GPT} `, listed)).toBe(GPT);
     expect(resolveModelName("openai/other", listed)).toBeNull();
     // A Claude name never reaches the predicate.
-    expect(resolveModelName("opus", () => { throw new Error("asked"); })).toBe("claude-opus-5-5");
+    expect(resolveModelName("opus", () => { throw new Error("asked"); })).toBe("claude-opus-5-6");
     expect(resolveModelName("claude-opus-5-5[1m]", () => { throw new Error("asked"); })).toBe("claude-opus-5-5");
     expect(validateTaskModel(GPT)).toBe(`unknown model "${GPT}"; use opus, sonnet or fable`);
     expect(validateTaskModel(GPT, listed)).toBeNull();

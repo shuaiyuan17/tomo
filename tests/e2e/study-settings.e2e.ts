@@ -29,7 +29,7 @@ it("the Config page's Settings: a live key saved at once, a restart key confirme
   const file = () => JSON.parse(readFileSync(agentEnv.configFilePath, "utf8")) as Record<string, unknown>;
   writeFileSync(agentEnv.configFilePath, JSON.stringify({ keep: { me: 1 } }));
   const running = mockConfig as unknown as TomoConfig;
-  Object.assign(running, { model: "claude-opus-5-5", proactiveDelivery: "chat", showThinking: false, steering: true, city: null, effort: null, locale: null, continuity: false, notifyOwnerOnSuppressedErrors: true });
+  Object.assign(running, { model: "claude-opus-5-6", proactiveDelivery: "chat", showThinking: false, steering: true, city: null, effort: null, locale: null, continuity: false, notifyOwnerOnSuppressedErrors: true });
   agent = new Agent();
   const channel = new WebChannel(mockConfig.owner, undefined, { stop: (key) => agent.stopTurn(key) });
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0,

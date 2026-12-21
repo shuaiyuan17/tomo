@@ -22,7 +22,8 @@ import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, wri
  * `memory.storeGuard`: `enforce` (default), `warn` (allow and log, to find
  * direct writers), `off`. A private-memory-barred turn always denies: the
  * shared core it would write goes into the owner's prompt. So does a write
- * into the spaces' memory (`private/spaces/`), which only each space writes.
+ * into the spaces' memory (`private/spaces/`), which only each space writes:
+ * a guard against slips by literal path, not a boundary (a script can still write).
  */
 export type MemoryStoreGuardMode = "enforce" | "warn" | "off";
 

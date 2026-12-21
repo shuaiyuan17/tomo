@@ -213,10 +213,11 @@ function memoryReadTools(deps: MemoryToolDeps): RuntimeTool[] {
       "Find lines in memory files that match `query` (case-insensitive). Lines holding it as typed come first, inside a longer word too; a query without spaces returns only those when there are any. Otherwise it is scored like recall_conversation: whole words in any order, rarer words count more, Chinese and Japanese by two-character pieces. Returns up to 50 matches as path, line number and the line. Files under journal/ are left out unless `include_journal` is true. Use it before you add a fact, and to find every copy of a value you are correcting (search the exact value).",
       {
         query: z.string().min(1).max(200).describe("A few distinctive words, or the exact value to find."),
-        include_journal: z.boolean().optional().describe("Also search journal/ folders and the spaces' memory, private/spaces/ (default false)."),
+        include_journal: z.boolean().optional().describe("Also search journal/ folders (default false)."),
+        include_spaces: z.boolean().optional().describe("Also search the spaces' own memory, private/spaces/ (default false)."),
       },
-      async ({ query, include_journal }) => run("memory_search", () => {
-        const { hits, truncated } = deps.store().search(deps.access(), query, { journal: include_journal === true });
+      async ({ query, include_journal, include_spaces }) => run("memory_search", () => {
+        const { hits, truncated } = deps.store().search(deps.access(), query, { journal: include_journal === true, spaces: include_spaces === true });
         if (!hits.length) return truncated ? `No match for "${query}" in the part searched (the search stopped early).` : `No match for "${query}".`;
         const lines = hits.map((h) => `${h.path}:${h.line}: ${h.text}`);
         if (truncated) lines.push(`(showing the best ${hits.length}; more lines matched or the time limit was hit: search for something more specific)`);

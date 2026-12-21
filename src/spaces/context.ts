@@ -31,7 +31,7 @@ function spaceMemory(workspaceDir: string, id: string): string {
     let real: string;
     try { real = realpathSync(dir); } catch { return ""; }
     if (real !== dir) return "";
-    const read = readMemoryFile(join(dir, "MEMORY.md"), dir, false, undefined, SPACE_MEMORY_PROMPT_BYTES + 1);
+    const read = readMemoryFile(join(dir, "MEMORY.md"), dir, false, undefined, SPACE_MEMORY_PROMPT_BYTES + 1, true);
     if (read === null || "refused" in read) return "";
     const text = read.bytes.subarray(0, SPACE_MEMORY_PROMPT_BYTES).toString("utf8");
     return read.bytes.length > SPACE_MEMORY_PROMPT_BYTES ? `${text.replace(/\uFFFD$/, "")}\n[cut at ${SPACE_MEMORY_CORE_KB} KB]` : text;

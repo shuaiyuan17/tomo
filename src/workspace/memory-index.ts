@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { foldPath, isInside } from "../agent/permission-paths.js";
+import { foldPath, isInside, isInsideExact } from "../agent/permission-paths.js";
 import { isEnoent } from "../fs-utils.js";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { transcriptFileStem } from "../sessions/transcript-names.js";
@@ -50,7 +50,7 @@ export function isPrivateMemoryPath(rel: string): boolean {
  * Each space's own memory: `private/spaces/<id>/`. Written by that space only;
  * the memory files list, the scans and the checks leave it out, so the owner's
  * conversation carries none of it unless it asks (memory_read, memory_list
- * with the folder, memory_search with include_journal).
+ * with the folder, memory_search with include_spaces).
  */
 export const SPACES_MEMORY_DIR = `${PRIVATE_MEMORY_SUBDIR}/spaces`;
 
@@ -220,7 +220,7 @@ export type UnreadableReason = "link" | "not-plain" | "outside" | "private" | "o
  * location inside `memoryDir` (not private/ when `excludePrivate`) and the
  * file opened, so a swap for a link is refused. Null when absent.
  */
-export function readMemoryFile(abs: string, memoryDir: string, excludePrivate: boolean, ownGroupDir?: string, headBytes?: number):
+export function readMemoryFile(abs: string, memoryDir: string, excludePrivate: boolean, ownGroupDir?: string, headBytes?: number, exact = false):
   { bytes: Buffer; partial?: true } | { refused: UnreadableReason } | null {
   let fd: number;
   try {
@@ -235,7 +235,8 @@ export function readMemoryFile(abs: string, memoryDir: string, excludePrivate: b
     const st = fstatSync(fd);
     if (!st.isFile() || st.nlink !== 1) return { refused: "not-plain" };
     const real = realpathSync(abs);
-    if (!isInside(real, memoryDir)) return { refused: "outside" };
+    // `exact` for a boundary that allows (a space's folder): folding only ever widens it.
+    if (!(exact ? isInsideExact(real, memoryDir) : isInside(real, memoryDir))) return { refused: "outside" };
     if (excludePrivate && landsInPrivate(real, { cwd: memoryDir, memoryDir, privateDir: join(memoryDir, PRIVATE_MEMORY_SUBDIR) })) return { refused: "private" };
     // With private/ closed, so is every group's folder but the turn's own: by where the file really is.
     if (excludePrivate && isOtherGroupMemoryPath(relative(memoryDir, real).split(sep).join("/"), ownGroupDir)) return { refused: "other-group" };
@@ -298,6 +299,12 @@ export interface CollectOptions {
   skipJournal?: boolean;
   /** Walk into `private/spaces/` too. Without it the spaces' memory is not read at all, unless `prefix` lies in it. */
   includeSpaces?: boolean;
+  /**
+   * `memoryDir` is one space's own folder: each file must really be inside it,
+   * compared without folding case (readMemoryFile's `exact`), and memory/'s
+   * own layout (people/, incoming-*) means nothing there.
+   */
+  ownFolder?: boolean;
   /** Stop after this many files (default 5000). */
   maxFiles?: number;
   /** Stop after this long (default 500 ms). */
@@ -319,7 +326,7 @@ export function collectMemoryFiles(opts: CollectOptions): { entries: MemoryFileE
   let truncated = false;
   const skipped = (rel: string, folder: boolean): boolean => (opts.excludePrivate
       && (isPrivateMemoryPath(rel) || isOtherGroupMemoryPath(rel, opts.ownGroupDir, folder)))
-    || isPeopleMemoryPath(rel) || isIncomingMemoryPath(rel)
+    || (!opts.ownFolder && (isPeopleMemoryPath(rel) || isIncomingMemoryPath(rel)))
     || (opts.skipGroups === true && folded(rel)[0] === GROUPS_MEMORY_SUBDIR);
   const underPrefix = (rel: string): boolean => {
     if (!prefix) return true;
@@ -362,7 +369,7 @@ export function collectMemoryFiles(opts: CollectOptions): { entries: MemoryFileE
       let content: Buffer;
       let partial: boolean;
       try {
-        const read = readMemoryFile(join(opts.memoryDir, rel), opts.memoryDir, opts.excludePrivate, opts.ownGroupDir, opts.headBytes);
+        const read = readMemoryFile(join(opts.memoryDir, rel), opts.memoryDir, opts.excludePrivate, opts.ownGroupDir, opts.headBytes, opts.ownFolder);
         if (read === null || "refused" in read) continue;
         content = read.bytes;
         partial = read.partial === true;

@@ -314,7 +314,7 @@ export class MemoryStore {
   private current(r: Resolved, access: MemoryAccess): Current | null {
     // A space's file must really be in its folder: a folder swapped for a link reads nothing outside it.
     const within = access.spaceDir !== undefined ? join(this.root(), access.spaceDir) : this.root();
-    const read = readMemoryFile(r.abs, within, access.privateBarred, access.groupDir);
+    const read = readMemoryFile(r.abs, within, access.privateBarred, access.groupDir, undefined, access.spaceDir !== undefined);
     if (read === null) return null;
     if ("refused" in read) {
       if (read.refused === "private") throw new MemoryToolError(PRIVATE_BARRED_REFUSAL);
@@ -527,14 +527,44 @@ export class MemoryStore {
         if (!above) throw new MemoryToolError(HIDDEN_MEMORY_REFUSAL);
       }
     }
-    // A space lists its own folder, whatever it names in it.
-    if (access.spaceDir !== undefined) folder = folder ? `${access.spaceDir}/${folder}` : access.spaceDir;
+    if (access.spaceDir !== undefined) {
+      const own = this.spaceFiles(access.spaceDir, { folder });
+      return { entries: own.entries, truncated: own.truncated, unlisted: 0 };
+    }
     const root = this.root();
     const collected = collectMemoryFiles({ memoryDir: root, excludePrivate: access.privateBarred, ownGroupDir: access.groupDir, prefix: folder, includeUnlisted: true, now: this.now });
     const all = { ...collected, entries: this.visibleOnly(access, collected.entries) };
     // Without a folder: what the memory files list shows. With one: everything in it.
     const entries = folder ? all.entries : all.entries.filter((e) => e.listed);
     return { entries, truncated: all.truncated, unlisted: all.entries.length - entries.length };
+  }
+
+  /**
+   * A space's own files, walked from its folder (never from memory/), each
+   * checked to really be in it: a link to another space or to private/ is
+   * passed over. Paths come back relative to memory/, as everywhere else.
+   */
+  private spaceFiles(spaceDir: string, opts: { folder?: string; journal?: boolean; content?: boolean }): { entries: MemoryFileEntry[]; truncated: boolean } {
+    const dir = join(this.root(), spaceDir);
+    try {
+      if (lstatSync(dir).isSymbolicLink() || realpathSync(dir) !== dir) return { entries: [], truncated: false };
+    } catch (err) {
+      if (isEnoent(err)) return { entries: [], truncated: false };
+      throw err;
+    }
+    const found = collectMemoryFiles({
+      memoryDir: dir,
+      ownFolder: true,
+      excludePrivate: false,
+      includeUnlisted: true,
+      includeCores: true,
+      includeSpaces: true,
+      ...(opts.folder ? { prefix: opts.folder } : {}),
+      ...(opts.content ? { withContent: true, maxFiles: Number.POSITIVE_INFINITY, budgetMs: MEMORY_SCAN_BUDGET_MS } : {}),
+      skipJournal: opts.journal === false,
+      now: this.now,
+    });
+    return { entries: found.entries.map((e) => ({ ...e, path: `${spaceDir}/${e.path}`, listed: true })), truncated: found.truncated };
   }
 
   /** `entries` without what the turn's view leaves out (MemoryAccess.view). */
@@ -583,11 +613,11 @@ export class MemoryStore {
    * lines when there are any, whole-word ones first. Cores first; `journal/`
    * only with `opts.journal`.
    */
-  search(access: MemoryAccess, query: string, opts: { journal?: boolean } = {}): { hits: Array<{ path: string; line: number; text: string }>; truncated: boolean } {
+  search(access: MemoryAccess, query: string, opts: { journal?: boolean; spaces?: boolean } = {}): { hits: Array<{ path: string; line: number; text: string }>; truncated: boolean } {
     const phrase = query.trim();
     if (!phrase) throw new MemoryToolError("memory_search needs a query.");
     if (phrase.length > 200) throw new MemoryToolError("The query is too long: search for a few distinctive words.");
-    const all = collectMemoryFiles({
+    const all = access.spaceDir !== undefined ? this.spaceFiles(access.spaceDir, { journal: opts.journal === true, content: true }) : collectMemoryFiles({
       memoryDir: this.root(),
       excludePrivate: access.privateBarred,
       ownGroupDir: access.groupDir,
@@ -595,9 +625,7 @@ export class MemoryStore {
       includeCores: true,
       // Not read at all, so a big journal doesn't use up the time the other files need.
       skipJournal: !opts.journal,
-      // The spaces' memory goes with the journal; a space searches its own folder only.
-      includeSpaces: opts.journal === true,
-      ...(access.spaceDir !== undefined ? { prefix: access.spaceDir } : {}),
+      includeSpaces: opts.spaces === true,
       withContent: true,
       // Bounded by time, not by a file count, so no part of a large tree is out of reach for good.
       maxFiles: Number.POSITIVE_INFINITY,

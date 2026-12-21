@@ -1004,7 +1004,11 @@
             "description": "A few distinctive words, or the exact value to find."
           },
           "include_journal": {
-            "description": "Also search journal/ folders and the spaces' memory, private/spaces/ (default false).",
+            "description": "Also search journal/ folders (default false).",
+            "type": "boolean"
+          },
+          "include_spaces": {
+            "description": "Also search the spaces' own memory, private/spaces/ (default false).",
             "type": "boolean"
           }
         },

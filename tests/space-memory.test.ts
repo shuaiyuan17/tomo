@@ -139,6 +139,48 @@ describe("a space's memory tools", () => {
     expect(all).not.toMatch(/OWNER-|OTHER-SPACE/);
   });
 
+  it("list and search only what is really in the folder, passing over links to another space or to private/", async () => {
+    const spaces = join(MEM, "private", "spaces");
+    mkdirSync(join(spaces, "c2"), { recursive: true });
+    writeFileSync(join(spaces, "c2", "MEMORY.md"), "- OTHER-SPACE-MARK\n");
+    writeFileSync(join(spaces, "c2", "notes.md"), note("OTHER-SPACE-MARK", "- OTHER-SPACE-MARK"));
+    mkdirSync(SPACE_DIR, { recursive: true });
+    writeFileSync(join(SPACE_DIR, "MEMORY.md"), "- OWN-MARK\n");
+    symlinkSync(join(spaces, "c2"), join(SPACE_DIR, "c2"));
+    symlinkSync(join(MEM, "private"), join(SPACE_DIR, "owner"));
+    symlinkSync(join(spaces, "c2", "notes.md"), join(SPACE_DIR, "notes.md"));
+    symlinkSync(join(MEM, "private", "MEMORY.md"), join(SPACE_DIR, "private.md"));
+    const s = server("space:c1");
+    const seen = [
+      await s.call("memory_list", {}),
+      await s.call("memory_list", { prefix: "c2" }),
+      await s.call("memory_list", { prefix: "owner" }),
+      await s.call("memory_search", { query: "MARK", include_journal: true }),
+    ].map((r) => r.text).join("\n");
+    expect(seen).toContain("OWN-MARK");
+    expect(seen).not.toMatch(/OWNER-|OTHER-SPACE/);
+  });
+
+  it("see only the folder of their own exact name, not one that differs in case", async () => {
+    mkdirSync(SPACE_DIR, { recursive: true });
+    const upper = join(MEM, "private", "spaces", "C1");
+    // One folder on a filesystem that folds case: nothing to tell apart there.
+    if (existsSync(upper)) return;
+    mkdirSync(upper);
+    writeFileSync(join(upper, "MEMORY.md"), "- UPPER-MARK\n");
+    writeFileSync(join(upper, "notes.md"), note("UPPER-MARK", "- UPPER-MARK"));
+    writeFileSync(join(SPACE_DIR, "MEMORY.md"), "- OWN-MARK\n");
+    const s = server("space:c1");
+    const seen = [
+      await s.call("memory_list", {}),
+      await s.call("memory_search", { query: "MARK", include_journal: true }),
+      await s.call("memory_read", { path: "notes.md" }),
+    ].map((r) => r.text).join("\n");
+    expect(seen).toContain("OWN-MARK");
+    expect(seen).not.toContain("UPPER-MARK");
+    rmSync(upper, { recursive: true });
+  });
+
   it("keep MEMORY.md within what the prompt carries, and its writes out of the ledger", async () => {
     const s = server("space:c1");
     const big = "a".repeat(SPACE_MEMORY_CORE_KB * 1024 + 1);
@@ -161,19 +203,26 @@ describe("the spaces' memory, from the owner's conversation", () => {
     writeFileSync(join(SPACE_DIR, "tone.md"), note("Tone.", "- SPACE-TOPIC-MARK"));
   });
 
-  it("adds nothing to the owner's tools: the same tools, descriptions and schemas with or without it", async () => {
+  // The rest of the owner's tools are pinned byte for byte in tests/fixtures/internal-tools-pin.json.
+  it("adds one parameter to the owner's tools, memory_search's include_spaces, and nothing that depends on whether a space has memory", async () => {
     const { toJSONSchema, object } = await import("zod");
-    const shape = () => JSON.stringify(server("dm:alex").tools.map((t) => [t.name, t.description, toJSONSchema(object(t.inputSchema as never))]));
+    const tools = () => server("dm:alex").tools;
+    const shape = () => JSON.stringify(tools().map((t) => [t.name, t.description, toJSONSchema(object(t.inputSchema as never))]));
+    const search = toJSONSchema(object(tools().find((t) => t.name === "memory_search")!.inputSchema as never)) as { properties: Record<string, { description?: string }> };
+    expect(Object.keys(search.properties)).toEqual(["query", "include_journal", "include_spaces"]);
+    expect(search.properties.include_journal!.description).toBe("Also search journal/ folders (default false).");
     const withSpaces = shape();
     rmSync(join(MEM, "private", "spaces"), { recursive: true, force: true });
     expect(withSpaces).toBe(shape());
   });
 
-  it("is read on request: by path, by listing its folder, by searching with include_journal", async () => {
+  it("is read on request: by path, by listing its folder, by searching with include_spaces", async () => {
     const owner = server("dm:alex");
     expect((await owner.call("memory_read", { path: "private/spaces/c1/MEMORY.md" })).text).toContain("SPACE-CORE-MARK");
     expect((await owner.call("memory_list", { prefix: "private/spaces/c1" })).text).toContain("private/spaces/c1/tone.md");
-    expect((await owner.call("memory_search", { query: "SPACE-TOPIC-MARK", include_journal: true })).text).toContain("private/spaces/c1/tone.md");
+    expect((await owner.call("memory_search", { query: "SPACE-TOPIC-MARK", include_spaces: true })).text).toContain("private/spaces/c1/tone.md");
+    // include_journal is what it was: the journal, not the spaces.
+    expect((await owner.call("memory_search", { query: "SPACE-TOPIC-MARK", include_journal: true })).text).not.toContain("private/spaces/");
   });
 
   it("is left out of what the owner sees unasked: the list, a listing of private/, a plain search", async () => {
@@ -214,7 +263,7 @@ describe("the spaces' memory, from the owner's conversation", () => {
       const seen = [
         await s.call("memory_read", { path: "private/spaces/c1/MEMORY.md" }),
         await s.call("memory_list", { prefix: "private/spaces/c1" }),
-        await s.call("memory_search", { query: "SPACE", include_journal: true }),
+        await s.call("memory_search", { query: "SPACE", include_journal: true, include_spaces: true }),
       ];
       for (const r of seen) expect(r.text, label).not.toContain("SPACE-");
       expect(seen[0]!.isError, label).toBe(true);

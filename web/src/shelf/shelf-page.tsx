@@ -1,6 +1,6 @@
-import { memo, useMemo, useCallback, useEffect, useId, useRef, useState, type ComponentType, type Ref } from "react";
+import { memo, useMemo, useCallback, useEffect, useId, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, AppWindow, ArrowLeft, Download, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Folder as FolderIcon, Image as ImageIcon, Library, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText } from "lucide-react";
+import { AlertCircle, ArrowLeft, Download, ExternalLink, Folder as FolderIcon, Library, Maximize2, Minimize2, RefreshCw } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
 import type { WebShelf, WebShelfFolder, WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -28,6 +28,7 @@ import { trapTab, useMediaQuery } from "../layers.js";
 import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { isVideoName, VideoPlayer } from "../video-player.js";
 import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
+import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
 import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, type ShelfCategory } from "./groups.js";
 
 registerNamespace("shelf", enShelf, zhShelf);
@@ -39,30 +40,6 @@ const card = "rounded-xl border bg-card shadow-(--shadow-card)";
 // i18n-dynamic: shelf:filter.*
 // i18n-dynamic: shelf:week.*
 
-/** The route that serves a shelf file: bytes to a fetch, a sandboxed page to the iframe below. */
-export const shelfFileUrl = (name: string) => `/api/v1/shelf/file?name=${encodeURIComponent(name)}`;
-/**
- * The route that shows a shelf PDF in the pane's iframe with the browser's
- * own viewer (src/web/api/shelf.ts shelfPdfCsp): only for a file whose bytes are a
- * PDF, only to an iframe of this page. Sandboxed, but for Safari (`webkit`),
- * whose viewer shows nothing in a sandboxed document. Fetched (with the API
- * header) it only says whether there is a PDF to frame: 204 or 404.
- */
-export const shelfPdfUrl = (name: string, webkit = false) => `/api/v1/shelf/pdf?name=${encodeURIComponent(name)}${webkit ? "&viewer=webkit" : ""}`;
-/** The route a shelf video plays from in the page's `<video>`, in ranges (src/web/api/shelf.ts shelfVideo). */
-export const shelfVideoUrl = (name: string) => `/api/v1/shelf/video?name=${encodeURIComponent(name)}`;
-
-/**
- * The iframe's sandbox. The response carries the same one in its CSP; never
- * allow-same-origin, which would hand the page the app's origin (its cookie,
- * every API).
- */
-export const SHELF_FRAME_SANDBOX = "allow-scripts allow-forms allow-modals";
-
-const ICONS: Record<ShelfKind, ComponentType<{ className?: string; strokeWidth?: number }>> = {
-  page: AppWindow, markdown: ScrollText, text: FileText, pdf: FileText, image: ImageIcon,
-  slides: Presentation, document: FileText, spreadsheet: FileSpreadsheet, file: FileIcon,
-};
 /** A soft tint per kind, from the palette's syntax tokens (set for both themes): kinds apart at a glance, without shouting. Literal classes: Tailwind finds them by reading this file. */
 const NEUTRAL = "bg-foreground/[0.06] text-muted-foreground";
 const TINTS: Record<ShelfKind, string> = {
@@ -76,7 +53,6 @@ const TINTS: Record<ShelfKind, string> = {
   spreadsheet: "bg-[color-mix(in_oklab,var(--tok-add)_14%,transparent)] text-(--tok-add)",
   file: NEUTRAL,
 };
-const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", heic: "image/heic" };
 
 /** The content width from which the Shelf shows its list and a preview side by side. */
 export const SHELF_SPLIT_PX = 1100;
@@ -366,7 +342,7 @@ const ShelfCard = memo(function ShelfCard({ item, autoOpen, selected, select }: 
   const backToList = closeToList;
   const file = useFileOpener(item.name, url, backToList, undefined, isVideoName(item.name) ? shelfVideoUrl(shelfPath(item)) : undefined);
   const [picture, setPicture] = useState<string | undefined>();
-  const Icon = ICONS[item.kind];
+  const Icon = SHELF_ICONS[item.kind];
   // Which opening a read belongs to: one dismissed meanwhile (Back) shows nothing when it lands.
   const pictureOpening = useRef(0);
   const openPicture = async () => {
@@ -375,7 +351,7 @@ const ShelfCard = memo(function ShelfCard({ item, autoOpen, selected, select }: 
       const blob = await file.read();
       if (pictureOpening.current !== mine) return;
       const ext = /\.([a-z0-9]+)$/i.exec(item.name)?.[1]?.toLowerCase() ?? "";
-      setPicture(URL.createObjectURL(new Blob([blob], { type: IMAGE_TYPES[ext] ?? "application/octet-stream" })));
+      setPicture(URL.createObjectURL(new Blob([blob], { type: SHELF_IMAGE_TYPES[ext] ?? "application/octet-stream" })));
       file.setFailed(false);
     } catch { if (pictureOpening.current === mine) file.setFailed(true); }
   };
@@ -540,7 +516,7 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
         : <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-[12.5px] !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{read.text}</pre>}
     </div>;
   } else {
-    const Icon = ICONS[item.kind];
+    const Icon = SHELF_ICONS[item.kind];
     content = <div className={cn(card, "flex size-full flex-col items-center justify-center gap-3 p-6 text-center")}>
       <span className={cn("grid size-12 place-items-center rounded-xl", TINTS[item.kind])} aria-hidden="true"><Icon className="size-6" strokeWidth={1.75} /></span>
       <p className="m-0 text-[13px] text-muted-foreground">{item.kind === "pdf" && !framesPdf ? item.name : t("pane.noPreview")}</p>
@@ -611,7 +587,7 @@ function useShelfRead(item: WebShelfItem, wanted: boolean): ShelfRead {
         if (!live) return;
         if (item.kind === "image") {
           const ext = /\.([a-z0-9]+)$/i.exec(item.name)?.[1]?.toLowerCase() ?? "";
-          picture = URL.createObjectURL(new Blob([blob], { type: IMAGE_TYPES[ext] ?? "application/octet-stream" }));
+          picture = URL.createObjectURL(new Blob([blob], { type: SHELF_IMAGE_TYPES[ext] ?? "application/octet-stream" }));
           setRead({ state: "ready", picture });
         } else {
           const text = previewText(new Uint8Array(await blob.arrayBuffer()));

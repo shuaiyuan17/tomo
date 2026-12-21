@@ -47,6 +47,7 @@ export const chat = {
     truncated: "Showing the first {{shown}} of {{size}}. Download the file for the rest.",
     documents_one: "Document", documents_other: "{{count}} documents", files_one: "File", files_other: "{{count}} files",
   },
+  shelfLink: { open: "Open {{name}} from the Shelf", missing: "Not on the Shelf", missingLabel: "{{name}}, not on the Shelf" },
   reply: { reacting: "Reacting to", replying: "Replying to" },
   day: { today: "Today", yesterday: "Yesterday" },
   scroll: {

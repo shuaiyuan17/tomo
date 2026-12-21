@@ -659,7 +659,7 @@ export class AgentParts {
   readonly toolPorts: TomoToolPorts = {
     access: this.sessionAccess, turns: this.turnScope, send: this.proactive, sessions: this.sessions, compact: this.liveSessionManager,
     subsessions: this.subsessions, permissionBroker: this.permissionBroker, credentialBroker: this.credentialBroker,
-    takeover: config.web.enabled ? this.browserTakeover : undefined,
+    takeover: config.web?.enabled ? this.browserTakeover : undefined,
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
     ownerFullPromptTurn: (key) => !!config.owner && key === ownerSessionKey(config.owner) && !this.promptVariantFor(key).shared && this.liveSessionManager.hasSharedPrompt(key) === false,
     memoryOriginFor: (key) => this.turnScope.memoryOriginFor(key, this.hasBackgroundWork(key)),

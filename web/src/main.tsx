@@ -25,7 +25,7 @@ import { chunk } from "./chunk.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { AppHeader, type View } from "./app-header.js";
 import { Sidebar } from "./sidebar.js";
-import { askAboutShelf, type ShelfAsk } from "./shelf/ask.js";
+import { askAboutShelf, focusShelfRow, type ShelfAsk } from "./shelf/ask.js";
 import { Conversation } from "./conversation.js";
 import { useHistory } from "./use-history.js";
 import { BESIDE_ROOM_QUERY, OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalLayer, useStoredFlag } from "./layers.js";
@@ -242,7 +242,16 @@ export function App() {
   const chatMotion = useMountedFor(chatPanel);
   const chatPanelMounted = beside && chatMotion.mounted;
   const chatModal = chatPanel && overlay;
-  const closeChat = useCallback(() => { setPageChatOpen(false); chatButton.current?.focus(); }, [setPageChatOpen]);
+  // Opened by "Ask about this": closing it gives focus back to the file asked about, while its row is there.
+  const askedFrom = useRef<string | null>(null);
+  const closeChat = useCallback(() => {
+    setPageChatOpen(false);
+    const path = askedFrom.current;
+    askedFrom.current = null;
+    if (!path) { chatButton.current?.focus(); return; }
+    // A frame on: a drawer's Shelf is inert until it has closed.
+    requestAnimationFrame(() => { if (!focusShelfRow(path)) chatButton.current?.focus(); });
+  }, [setPageChatOpen]);
   const modal = tasksModal || drawer || chatModal;
   // Wide only, the owner can swap the conversation into the middle (remembered); narrow, the choice waits.
   const chatMain = chatPanelMounted && !overlay && chatMainStored;
@@ -308,12 +317,19 @@ export function App() {
     else setStudy(target === "conversation" ? null : studyNow.current ?? "todos");
   }, [setStudy]);
   const onStudyPage = useCallback((page: StudyPage) => setStudy(page), [setStudy]);
-  // "Ask about this" on the Shelf: the owner's conversation, its composer holding the file.
-  const askShelf = useCallback((ask: ShelfAsk) => { if (ownerId) setSelected(ownerId); askAboutShelf(ask); setStudy(null); }, [ownerId, setSelected, setStudy]);
+  // "Ask about this" on the Shelf: the owner's conversation in the panel beside it (over it, narrow), its composer holding the file.
+  const askShelf = useCallback((ask: ShelfAsk) => {
+    if (ownerId) setSelected(ownerId);
+    askedFrom.current = ask.path;
+    askAboutShelf(ask);
+    setMenuOpen(false);
+    if (overlayNow.current) setTasksOpen(false);
+    setShelfChatOpen(true);
+  }, [ownerId, setSelected, setTasksOpen, setShelfChatOpen]);
   const onScheduledNavigate = useCallback(() => { if (overlayNow.current) setTasksOpen(false); }, [setTasksOpen]);
 
   const toggleMenu = useCallback(() => { setTasksOpen(false); closeChats(); setMenuOpen((open) => !open); }, [setTasksOpen, closeChats]);
-  const toggleChat = useCallback(() => { setMenuOpen(false); if (overlayNow.current) setTasksOpen(false); setPageChatOpen((open) => !open); }, [setTasksOpen, setPageChatOpen]);
+  const toggleChat = useCallback(() => { askedFrom.current = null; setMenuOpen(false); if (overlayNow.current) setTasksOpen(false); setPageChatOpen((open) => !open); }, [setTasksOpen, setPageChatOpen]);
   // Crowded beside Home or the Shelf, whichever opened last shows: pressing Tasks while the rail is kept away brings it back, not closes it unseen.
   const toggleTasks = useCallback(() => {
     setMenuOpen(false);

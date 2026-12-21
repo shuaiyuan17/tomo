@@ -28,6 +28,13 @@ export function onShelfAsk(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
+/** Focuses the Shelf's row for the file, if it is on screen; whether it was. */
+export function focusShelfRow(path: string): boolean {
+  const row = document.querySelector<HTMLElement>(`[data-shelf-path="${CSS.escape(path)}"] > button`);
+  row?.focus();
+  return !!row && document.activeElement === row;
+}
+
 /** `<name>` or `<folder>/<name>` to the Shelf's address for it. */
 function shelfAddress(path: string): string {
   const [first, second] = path.split("/");

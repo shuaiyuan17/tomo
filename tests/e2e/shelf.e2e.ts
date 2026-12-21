@@ -877,36 +877,109 @@ it("pins from the keyboard: focus stays on the row and the tag as they move; Shi
   await browserExpect(trip).toBeFocused();
 });
 
-it("Ask about this takes the file to the owner's conversation: a strip over the composer, the agent told where it is, a card that opens it again", async () => {
+it("Ask about this opens the owner's conversation beside the Shelf: a strip over its composer, the agent told where it is, a card that opens it again", async () => {
   put("Trip/plan.md", "# Kyoto plan\n", 60);
   const seen: string[] = [];
   mockSdk.responseFn = (text) => { seen.push(text); return "It is missing day 3."; };
+  await page.setViewportSize({ width: 1600, height: 900 });
   await goShelf("#shelf/Trip/");
+  const panel = page.getByRole("main", { name: "Conversation" });
+  await browserExpect(panel).toBeHidden();
   await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
-  await browserExpect(page).not.toHaveURL(/#shelf/);
-  const strip = page.getByRole("group", { name: "Asking about a Shelf file" });
+  // The Shelf stays; the conversation opens beside it, remembered as open.
+  await browserExpect(panel).toBeVisible();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
+  // Once it has slid in, the Shelf is too narrow to split: its list alone (a row's menu opened before then goes with the old layout).
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-layout", "list");
+  expect(await page.evaluate(() => localStorage.getItem("tomo-shelf-chat-open"))).toBe("1");
+  const strip = panel.getByRole("group", { name: "Asking about a Shelf file" });
   await browserExpect(strip).toContainText("Kyoto plan");
-  const input = page.getByRole("textbox", { name: "Message Tomo" });
+  const input = panel.getByRole("textbox", { name: "Message Tomo" });
   await browserExpect(input).toBeFocused();
-  // Escape lets it go; asked again, it is back.
+  // Escape lets it go; asked again (the conversation already open), it is back.
   await input.press("Escape");
   await browserExpect(strip).toHaveCount(0);
-  await page.goBack();
   await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
   await browserExpect(strip).toContainText("Kyoto plan");
+  await browserExpect(input).toBeFocused();
   await input.fill("What's missing?");
   await input.press("Enter");
   await browserExpect(strip).toHaveCount(0);
-  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "It is missing day 3." })).toBeVisible();
+  await browserExpect(panel.locator("article.message.assistant").filter({ hasText: "It is missing day 3." })).toBeVisible();
   expect(seen.join("\n")).toContain(`[Asking about a Shelf file: "Kyoto plan" (shelf:Trip/plan.md) at ${join(realpathSync(shelf), "Trip", "plan.md")}. Open it if you need its contents.] What's missing?`);
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
   // The owner's bubble: the card, then the question, never the marker; the card opens the file on the Shelf.
-  const bubble = page.locator("article.message.user").filter({ hasText: "What's missing?" }).last();
+  const bubble = panel.locator("article.message.user").filter({ hasText: "What's missing?" }).last();
   await browserExpect(bubble).not.toContainText("Asking about");
   await bubble.getByRole("link", { name: "Open Kyoto plan on the Shelf" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/Trip\/plan\.md$/);
-  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1, [data-shelf-pane] h1").first()).toHaveText("Kyoto plan");
+  // The conversation still beside it, the file takes the Shelf's place.
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-layout", "item");
+  await browserExpect(page.getByTestId("shelf-pane").locator("[data-preview-markdown] h1")).toHaveText("Kyoto plan");
+});
+
+it("on a phone, Ask about this opens the conversation's drawer over the Shelf, the file in its composer", async () => {
+  put("Trip/plan.md", "# Kyoto plan\n", 60);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goShelf("#shelf/Trip/");
+  const panel = page.getByRole("dialog", { name: "Conversation" });
+  await browserExpect(panel).toBeHidden();
+  await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
+  await browserExpect(panel).toBeVisible();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
+  await browserExpect(panel.getByRole("group", { name: "Asking about a Shelf file" })).toContainText("Kyoto plan");
+  const input = panel.getByRole("textbox", { name: "Message Tomo" });
+  await browserExpect(input).toBeFocused();
+  // Closed, the Shelf is there under it, focus back on the file asked about.
+  await panel.locator("[data-chat-close]").click();
+  await browserExpect(panel).toBeHidden();
+  await browserExpect(page.locator('[data-shelf-item="plan.md"]')).toBeVisible();
+  await browserExpect(page.getByRole("button", { name: "Open Kyoto plan" })).toBeFocused();
+});
+
+it("Ask about this from the keyboard while a group shows: the owner's own conversation takes the file, and closing it gives focus back to the file", async () => {
+  new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }).setChatTitle("telegram:-1", "Test group");
+  new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }).append("telegram:-1", { role: "user", content: "A shared group note.", channel: "telegram", timestamp: Date.now() });
+  put("Trip/plan.md", "# Kyoto plan\n", 60);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.reload();
+  await page.getByRole("button", { name: /^Session/ }).click();
+  await page.getByRole("menuitemradio", { name: /Test group/ }).click();
+  await browserExpect(page.getByText("A shared group note.", { exact: true })).toBeVisible();
+  await goShelf("#shelf/Trip/");
+  const more = page.getByRole("button", { name: "More for Kyoto plan" });
+  await page.getByRole("button", { name: "Open Kyoto plan" }).focus();
+  await more.focus();
+  await page.keyboard.press("Enter");
+  const ask = page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" });
+  await browserExpect(ask).toBeVisible();
+  await ask.focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("main", { name: "Conversation" });
+  await browserExpect(panel).toBeVisible();
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-layout", "list");
+  // The owner's own conversation, not the group's: the field writable, the file in it, the group's note gone.
+  const input = panel.getByRole("textbox", { name: "Message Tomo" });
+  await browserExpect(input).toBeEnabled();
+  await browserExpect(panel.getByRole("group", { name: "Asking about a Shelf file" })).toContainText("Kyoto plan");
+  await browserExpect(panel.getByText("A shared group note.", { exact: true })).toHaveCount(0);
+  await browserExpect(input).toBeFocused();
+  await page.keyboard.press("Escape");
+  await panel.locator("[data-chat-close]").focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(panel).toBeHidden();
+  // Kept there once the Shelf is wide enough to split again (its rows rebuilt).
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-layout", "split");
+  await browserExpect(page.getByRole("button", { name: "Open Kyoto plan" })).toBeFocused();
+  // Opened from the header instead, closing it leaves focus on the header's button.
+  const toggle = page.getByRole("button", { name: /^Conversation beside the shelf/ });
+  await toggle.click();
+  await browserExpect(panel).toBeVisible();
+  await panel.locator("[data-chat-close]").click();
+  await browserExpect(toggle).toBeFocused();
 });
 
 it("on a wide screen the list takes the width until something opens; the preview has icon buttons, and Escape leaves full screen, then closes it", async () => {

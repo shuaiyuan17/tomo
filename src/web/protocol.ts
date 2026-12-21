@@ -3,7 +3,7 @@ import type { ContextCategory, SessionMessage, SessionStats } from "../sessions/
 import type { CronRunStatus, CronSchedule } from "../cron/types.js";
 import type { HomeScene } from "../home/scene.js";
 import type { HomeStatus } from "../home/status.js";
-import type { ShelfKind } from "../shelf/files.js";
+import type { ShelfKind, ShelfRef } from "../shelf/files.js";
 import type { Locale } from "../i18n/locales.js";
 import type { ContextSection } from "../lcm/stats.js";
 import type { SummaryBlock } from "../lcm/summary-reader.js";
@@ -49,13 +49,14 @@ export const messageInputSchema = z.object({
    *  its request lists them), attached again from where they are. Never a path
    *  the daemon did not file for an interrupted request. */
   refiled: z.array(z.string().min(1).max(4096)).min(1).max(6).optional(),
-  /** Replying to (or, with `reaction`, reacting to) an earlier message. */
-  reply: webReplySchema.optional(),
+  /** `reply`: replying to (or, with `reaction`, reacting to) an earlier message. `shelf`: asking about a
+   *  Shelf file (`<name>` or `<folder>/<name>`): the message names it to the agent and shows its card. */
+  reply: webReplySchema.optional(), shelf: z.object({ path: z.string().min(1).max(512) }).strict().optional(),
   /** The client it came from, when not the browser: set by the HTTP layer from
    *  `X-Tomo-Client` only (a body's own value is dropped), for the inbound stamp. */
   client: z.literal("ios").optional(),
 }).strict().refine((input) => {
-  const content = input.text.length > 0 || (input.images?.length ?? 0) > 0 || (input.files?.length ?? 0) > 0 || (input.refiled?.length ?? 0) > 0;
+  const content = input.text.length > 0 || (input.images?.length ?? 0) > 0 || (input.files?.length ?? 0) > 0 || (input.refiled?.length ?? 0) > 0 || !!input.shelf;
   // A reaction is the whole message; anything else needs content of its own.
   return input.reply?.reaction ? !content : content;
 }, { message: "empty message" });
@@ -83,7 +84,8 @@ export interface WebRequest { requestId: string; state: RequestState; sessionId?
   /** The agent has read (the SDK consumed) this message. In memory only; restored completed requests count as read. */
   read?: boolean; text?: string; timestamp?: number; images?: string[]; files?: WebFiledFile[];
   /** What this message replied or reacted to; its text cut to {@link WEB_REQUEST_QUOTE_LIMIT} code points. Kept while `text` is. */
-  reply?: WebReply }
+  /** The Shelf file it asked about (ShelfRef: its title and kind as they were, for its card). Kept while `text` is. */
+  reply?: WebReply; shelf?: ShelfRef }
 /** Code points of a reply's quoted text a request keeps for its pending bubble. */
 export const WEB_REQUEST_QUOTE_LIMIT = 200;
 /**
@@ -680,7 +682,7 @@ export interface WebBootstrap extends WebCatalog {
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
   /** Absent on older daemons. `homePage`: SHA-256 of the embedded room page, GET /home/page. */
-  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean };
+  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   rateLimit?: WebRateLimit;

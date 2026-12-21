@@ -25,6 +25,7 @@ import { chunk } from "./chunk.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { AppHeader, type View } from "./app-header.js";
 import { Sidebar } from "./sidebar.js";
+import { askAboutShelf, type ShelfAsk } from "./shelf/ask.js";
 import { Conversation } from "./conversation.js";
 import { useHistory } from "./use-history.js";
 import { BESIDE_ROOM_QUERY, OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalLayer, useStoredFlag } from "./layers.js";
@@ -292,6 +293,8 @@ export function App() {
     else setStudy(target === "conversation" ? null : studyNow.current ?? "todos");
   }, [setStudy]);
   const onStudyPage = useCallback((page: StudyPage) => setStudy(page), [setStudy]);
+  // "Ask about this" on the Shelf: the owner's conversation, its composer holding the file.
+  const askShelf = useCallback((ask: ShelfAsk) => { if (ownerId) setSelected(ownerId); askAboutShelf(ask); setStudy(null); }, [ownerId, setSelected, setStudy]);
   const onScheduledNavigate = useCallback(() => { if (overlayNow.current) setTasksOpen(false); }, [setTasksOpen]);
 
   const toggleMenu = useCallback(() => { setTasksOpen(false); setHomeChatOpen(false); setMenuOpen((open) => !open); }, [setTasksOpen, setHomeChatOpen]);
@@ -328,7 +331,7 @@ export function App() {
         sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
       {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
       {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} side={chatMain} />}
-      {shelf && <ChunkBoundary what={t("nav.shelf")} className="min-h-0 min-w-0 flex-1"><ShelfPage folder={shelf.folder} name={shelf.name} inert={modal} mutator={shelfMutator} /></ChunkBoundary>}
+      {shelf && <ChunkBoundary what={t("nav.shelf")} className="min-h-0 min-w-0 flex-1"><ShelfPage folder={shelf.folder} name={shelf.name} inert={modal} mutator={shelfMutator} onAsk={ownerId ? askShelf : undefined} /></ChunkBoundary>}
       {home && overlay && chatMotion.mounted && <div aria-hidden="true" data-slot="scrim" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { mockSdk } from "../helpers/agent-mocks.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -34,7 +35,7 @@ beforeEach(async () => {
   shelf = join(mockConfig.workspaceDir, "shelf");
   rmSync(shelf, { recursive: true, force: true });
   agent = new Agent();
-  const channel = new WebChannel(mockConfig.owner);
+  const channel = new WebChannel(mockConfig.owner, undefined, { shelfWorkspace: mockConfig.workspaceDir });
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
@@ -532,6 +533,38 @@ it("pins a file and a folder to the top from their menus, kept by the server acr
   await menu.getByRole("menuitem", { name: "Unpin" }).click();
   await browserExpect(pinnedSection.locator("[data-shelf-item]")).toHaveText([/Kyoto plan/]);
   await browserExpect(page.locator('[data-shelf-section="earlier"] [data-shelf-item="old-notes.md"]')).toHaveCount(1);
+});
+
+it("Ask about this takes the file to the owner's conversation: a strip over the composer, the agent told where it is, a card that opens it again", async () => {
+  put("Trip/plan.md", "# Kyoto plan\n", 60);
+  const seen: string[] = [];
+  mockSdk.responseFn = (text) => { seen.push(text); return "It is missing day 3."; };
+  await goShelf("#shelf/Trip/");
+  await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
+  await browserExpect(page).not.toHaveURL(/#shelf/);
+  const strip = page.getByRole("group", { name: "Asking about a Shelf file" });
+  await browserExpect(strip).toContainText("Kyoto plan");
+  const input = page.getByRole("textbox", { name: "Message Tomo" });
+  await browserExpect(input).toBeFocused();
+  // Escape lets it go; asked again, it is back.
+  await input.press("Escape");
+  await browserExpect(strip).toHaveCount(0);
+  await page.goBack();
+  await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
+  await browserExpect(strip).toContainText("Kyoto plan");
+  await input.fill("What's missing?");
+  await input.press("Enter");
+  await browserExpect(strip).toHaveCount(0);
+  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "It is missing day 3." })).toBeVisible();
+  expect(seen.join("\n")).toContain(`[Asking about a Shelf file: "Kyoto plan" (shelf:Trip/plan.md) at ${join(realpathSync(shelf), "Trip", "plan.md")}. Open it if you need its contents.] What's missing?`);
+  // The owner's bubble: the card, then the question, never the marker; the card opens the file on the Shelf.
+  const bubble = page.locator("article.message.user").filter({ hasText: "What's missing?" }).last();
+  await browserExpect(bubble).not.toContainText("Asking about");
+  await bubble.getByRole("link", { name: "Open Kyoto plan on the Shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/plan\.md$/);
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1, [data-shelf-pane] h1").first()).toHaveText("Kyoto plan");
 });
 
 it("on a wide screen shows the list and the chosen item side by side", async () => {

@@ -67,6 +67,9 @@ interface ShelfFolder {
   truncated?: true;
 }
 
+/** A Shelf file named elsewhere (a message asking about it): its path, and its title and kind as they were then. */
+export interface ShelfRef { path: string; title?: string; kind?: ShelfKind }
+
 export interface ShelfListing {
   /** The files at the top of the shelf. */
   items: ShelfItem[];

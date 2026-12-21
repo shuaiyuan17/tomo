@@ -11,7 +11,9 @@ export type MessagePart =
   | { kind: "attachment"; label: string; names: string[]; files?: InboundFile[] }
   /** Pictures the agent sent, by outgoing-store id; null: no longer available. */
   | { kind: "sent"; ids: (string | null)[] }
-  | { kind: "sentFiles"; files: SentFile[] };
+  | { kind: "sentFiles"; files: SentFile[] }
+  /** The Shelf file a message asked about (src/shelf/ask.ts formatShelfMarker): opened on the Shelf. */
+  | { kind: "shelf"; path: string; title: string };
 export interface SentFile { id: string; name: string; size: number }
 interface InboundFile { name: string; size?: string; path?: string }
 
@@ -32,7 +34,21 @@ export function documentName(stored: string): string {
   return /^\d{6}_telegram_-?[A-Za-z0-9-]+_[A-Za-z0-9]{1,8}_(.+\.[A-Za-z0-9]+)$/.exec(stored)?.[1] ?? stored;
 }
 
+/** `[Asking about a Shelf file: "<title>" (shelf:<encoded path>) at …]`, leading the message. */
+const SHELF_MARKER = /^\s*\[Asking about a Shelf file: "([^"\]]*)" \(shelf:([^)\s\]]+)\)[^\]]*\]\s*/;
+const FULLWIDTH: Record<string, string> = { "［": "[", "］": "]", "＜": "<", "＞": ">" };
+
+function shelfPart(content: string): { part: MessagePart; rest: string } | undefined {
+  const match = SHELF_MARKER.exec(content);
+  if (!match) return undefined;
+  let path: string;
+  try { path = match[2]!.split("/").map(decodeURIComponent).join("/"); } catch { return undefined; }
+  return { part: { kind: "shelf", path, title: match[1]!.replace(/[［］＜＞]/g, (c) => FULLWIDTH[c] ?? c) }, rest: content.slice(match[0].length) };
+}
+
 export function splitAttachments(content: string): MessagePart[] {
+  const asked = shelfPart(content);
+  if (asked) return [asked.part, ...(asked.rest.trim() ? splitAttachments(asked.rest) : [])];
   const parts: MessagePart[] = [];
   let last = 0;
   let shown = 0;

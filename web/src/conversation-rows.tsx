@@ -12,6 +12,7 @@ import { awaitingOwner, historyBadge, pendingLabel, readReceipt, type ReadReceip
 import { parseTapback, quoteFor, reactionKind, type ShownReaction } from "./reactions.js";
 import { ReadReceiptMark } from "./read-receipt.js";
 import { sentPictures } from "./sent-pictures.js";
+import { ShelfAskCard } from "./shelf/ask.js";
 import { findQuoted, messageText, parseReply, type ReplyContext } from "./reply.js";
 import { parseSendMarker, sendMarkerLabel, type SendMarker } from "./send-marker.js";
 import { formatSize } from "./uploads.js";
@@ -238,11 +239,12 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
     {files.length > 0 && <div className="my-1.5 flex flex-wrap gap-2">
       {files.map((file, i) => <FileCard key={i} name={file.name} size={file.size === undefined ? undefined : formatSize(file.size)} />)}</div>}
   </>;
-  const hasMedia = !!(sent?.images?.length || request.images?.length || files.length);
+  const hasMedia = !!(sent?.images?.length || request.images?.length || files.length || request.shelf);
   // This tab's sends are the owner's, in their own conversation (groups are read-only): on the right.
   return <article className="message user mx-auto mb-4 max-w-[740px]" data-request-id={request.requestId}>
     <OwnerColumn bubble={<OwnBubble receipts={receipts} receipt={readReceipt(request.requestId, [request])} agent={agent} className="max-w-full">{request.text || hasMedia ? <div className={cn("markdown", ownerBubble)}>
       {request.reply && <ReplyQuote reply={{ verb: "replying", excerpt: quote, truncated: false }} />}
+      {request.shelf && <div><ShelfAskCard ask={{ path: request.shelf.path, title: request.shelf.title ?? request.shelf.path }} /></div>}
       {media}
       {request.text && <><Text breaks hide={hide}>{request.text}</Text><LinkCards text={request.text} /></>}</div> : null}</OwnBubble>}
       pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 max-w-[calc(100%-0.75rem)] self-start" />}

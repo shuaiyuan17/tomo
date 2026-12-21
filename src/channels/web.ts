@@ -31,6 +31,7 @@ import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsession, WebSub
 import type { WebCredentialRequest, WebCredentialResult, WebCredentialSubmit, WebHome, WebModelChangeResult, WebModelView, WebPermissionDecision, WebPermissionRequest, WebPermissionResult, WebPermissionRevokeResult, WebVoiceSettings } from "../web/protocol.js";
 import { modelLabel } from "../models.js";
 import { formatReactionMarker, formatReplyContextMarker } from "./text-utils.js";
+import { formatShelfMarker, shelfRefAt } from "../shelf/ask.js";
 import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_REQUEST_QUOTE_LIMIT, WebError, type WebReaction, type WebReply, type MessageInput, type TaskOutput, type WebCompaction, type WebCompactResult, type WebCompactState, type WebEvent, type WebRateLimit, type TaskAction, type WebStopResult, type WebTaskActionResult, type WebTurnStatus, type WebUsage, type WebRequest, type WebTaskAccess, type WebFiledFile, type WebSentFile } from "../web/protocol.js";
 
 /** A running tool's progress reaches the browser at most this often; the page counts in between. */
@@ -167,6 +168,8 @@ export interface WebChannelOptions {
   /** Staged browser uploads (`uploadsDir`), the workspace whose inbound image store files them,
    *  and the one whose inbound file store files other files (absent: saveInboundFiles is off). */
   uploads?: { dir: string; workspaceDir: string | undefined; fileDir?: string | undefined };
+  /** The workspace whose `shelf/` a message may ask about ("Ask about this"); absent: none can. */
+  shelfWorkspace?: string;
   /** Transcribes an attached audio file on this Mac (src/voice/inbound.ts). Unset: no transcripts. */
   transcribeVoice?: VoiceTranscriber;
   /** Durable receipts; loaded here, before any request is accepted. */
@@ -231,6 +234,7 @@ export class WebChannel implements Channel {
   private readonly now: () => number;
   private readonly outgoing: OutgoingMediaStore | undefined;
   private readonly uploads: { dir: string; workspaceDir: string | undefined; fileDir?: string | undefined } | undefined;
+  private readonly shelfWorkspace: string | undefined;
   private readonly transcribeVoice: VoiceTranscriber | undefined;
   /** Aborted when ingestion closes: a message mid-transcription goes on without its transcript. */
   private readonly voiceAbort = new AbortController();
@@ -297,6 +301,7 @@ export class WebChannel implements Channel {
     this.taskModel = options.taskModel;
     this.outgoing = options.outgoingMedia;
     this.uploads = options.uploads;
+    this.shelfWorkspace = options.shelfWorkspace;
     this.transcribeVoice = options.transcribeVoice;
     const now = options.now ?? Date.now;
     this.now = now;
@@ -333,6 +338,7 @@ export class WebChannel implements Channel {
         ...(entry.images?.length ? { images: entry.images } : {}),
         ...(entry.files?.length ? { files: entry.files } : {}),
         ...(entry.reply ? { reply: entry.reply } : {}),
+        ...(entry.shelf ? { shelf: entry.shelf } : {}),
         // History: a request whose turn completed was read, whatever the last run saw.
         ...(entry.state === "completed" ? { read: true } : {}) };
       if (entry.text !== undefined) this.pendingTextBytes += heldBytes(request);
@@ -370,7 +376,7 @@ export class WebChannel implements Channel {
     if (this.journalUnavailable) throw new WebError(503, "journal_unavailable");
     const attached = [...(input.images ?? []), ...(input.files ?? []).map((file) => `${file.id}:${file.type}:${file.name}`), ...(input.refiled ?? []).map((path) => `refiled:${path}`)];
     // What it replies to is part of the message (absent: the digest older receipts were recorded with).
-    const replied = input.reply ? `\0reply:${input.reply.reaction ?? ""}:${input.reply.text}` : "";
+    const replied = (input.reply ? `\0reply:${input.reply.reaction ?? ""}:${input.reply.text}` : "") + (input.shelf ? `\0shelf:${input.shelf.path}` : "");
     const digest = createHash("sha256").update((attached.length ? `${input.text}\0${attached.join(",")}` : input.text) + replied).digest("hex");
     const previous = this.receipts.get(input.requestId);
     if (previous) {
@@ -401,7 +407,11 @@ export class WebChannel implements Channel {
     let refiled: WebFiledFile[];
     let voice: boolean;
     let voiceMarker: string;
+    let shelf: Awaited<ReturnType<typeof shelfRefAt>>;
     try {
+      // A Shelf file asked about must be there (and only there: the file routes' checks).
+      shelf = input.shelf ? await shelfRefAt(this.shelfWorkspace, input.shelf.path) : undefined;
+      if (input.shelf && !shelf) throw new WebError(409, "shelf_file_missing");
       // Checked first: nothing is claimed or filed for a message that names a file it may not.
       refiled = this.refiledFiles(input.refiled ?? []);
       uploads = input.images?.length || input.files?.length ? await this.fileUploads(input.images ?? [], input.files ?? [], input.requestId) : undefined;
@@ -418,12 +428,13 @@ export class WebChannel implements Channel {
     const filedFiles: WebFiledFile[] = [...refiled, ...(uploads?.notices ?? []).flatMap((notice) => notice.savedPath
       ? [{ path: notice.savedPath, name: notice.filename, type: notice.mimeType, size: notice.byteSize ?? 0, ...(notice.mimeUnknown ? { typeUnknown: true } : {}) }] : [])];
     const request: WebRequest = { requestId: input.requestId, state: "queued", sessionId: this.ownerId, text: input.text, timestamp: this.now(), responseTurnId: input.requestId,
-      ...(filed.length ? { images: filed } : {}), ...(filedFiles.length ? { files: filedFiles } : {}), ...(reply ? { reply } : {}) };
+      ...(filed.length ? { images: filed } : {}), ...(filedFiles.length ? { files: filedFiles } : {}), ...(reply ? { reply } : {}),
+      ...(shelf ? { shelf: shelf.ref } : {}) };
     this.receipts.set(input.requestId, { digest, request, settled: false });
     this.pendingTextBytes += textBytes;
     // Durable before custody: a crash after the 202 must leave a record. Only
     // then do the staged copies go, so a failure lets the page retry the ids.
-    try { this.journal?.recordReceived(input.requestId, digest, input.text, request.timestamp!, filed, filedFiles, reply); } catch (err) {
+    try { this.journal?.recordReceived(input.requestId, digest, input.text, request.timestamp!, filed, filedFiles, reply, shelf?.ref); } catch (err) {
       log.warn({ err, requestId: input.requestId }, "Web request could not be recorded; refused");
       uploads?.undo();
       this.clearRequestText(this.receipts.get(input.requestId)!);
@@ -437,7 +448,7 @@ export class WebChannel implements Channel {
     // A reply's quote leads, as on iMessage; a reaction is the whole message.
     // The quote is the full original the page sent.
     const marker = input.reply?.reaction ? formatReactionMarker(input.reply.reaction, input.reply.text)
-      : [input.reply ? formatReplyContextMarker(input.reply.text) : "", images ? formatImageMarker(images.list.length, filed, images.unconverted) : "", formatFileMarker(notices), voiceMarker].filter(Boolean).join(" ");
+      : [input.reply ? formatReplyContextMarker(input.reply.text) : "", shelf ? formatShelfMarker(shelf.ref, shelf.absolute) : "", images ? formatImageMarker(images.list.length, filed, images.unconverted) : "", formatFileMarker(notices), voiceMarker].filter(Boolean).join(" ");
     const message: IncomingMessage = { id: input.requestId, chatId: WEB_CHAT_ID, senderName: "Owner",
       text: marker ? (input.text ? `${marker} ${neutralizeMarker(input.text)}` : marker) : neutralizeMarker(input.text), timestamp: Date.now(), isGroup: false,
       ...(input.reply?.reaction ? { isReaction: true } : {}),

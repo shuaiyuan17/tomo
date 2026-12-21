@@ -4,6 +4,7 @@ import { AnimatePresence, m, useIsPresent, useMotionValue, type MotionValue } fr
 import { ChevronLeft, ChevronRight, Download, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
 import { LinkCards, useHiddenLinks } from "./link-cards.js";
+import { ShelfAskCard } from "./shelf/ask.js";
 import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
 import { formatSize } from "./uploads.js";
 import { trapTab } from "./layers.js";
@@ -48,6 +49,7 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
         {part.ids.map((id, i) => id ? <Thumbnail key={`${id}:${i}`} src={sentUrl(sessionId, id)} sticker={false} onOpen={() => setViewing(sentUrl(sessionId, id))} />
           : <Placeholder key={`gone${i}`} label={i18n.t("chat:image.gone")} />)}
       </div>;
+      if (part.kind === "shelf") return <div key={index}><ShelfAskCard ask={part} /></div>;
       if (part.kind === "sentFiles") return <div key={index} className="my-1.5 flex flex-wrap gap-2">
         {part.files.map((file, i) => <SentFileCard key={`${file.id}:${i}`} file={file} sessionId={sessionId} />)}</div>;
       if (part.kind === "images") return <div key={index} className="my-1.5 flex flex-wrap gap-2">

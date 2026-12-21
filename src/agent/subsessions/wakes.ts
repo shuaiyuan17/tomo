@@ -1,8 +1,7 @@
 import { ownerT, type OwnerText } from "../../i18n/index.js";
 import { log } from "../../logger.js";
 import { isTaskSessionKey } from "../../sessions/keys.js";
-import { appendToTomoEventBody, formatTomoEvent } from "../../tomo-event.js";
-import { CONTINUITY_DELIVERY_NOTE } from "../../continuity-defaults.js";
+import { formatTomoEvent } from "../../tomo-event.js";
 import { CoalescedWake } from "../coalesced-wake.js";
 import { KeyedBackoff } from "../keyed-backoff.js";
 import type { MirrorTicket } from "../turn-runner.js";
@@ -65,9 +64,9 @@ export class SubsessionWakes {
   /** Mirror "turn": one queued per session, carrying all unseen rounds, skipped if another turn showed them. */
   mirror(parentKey: string): void {
     if (this.mirrorWakes.isQueued(parentKey)) return;
-    const prompt = appendToTomoEventBody(formatTomoEvent("subsession-activity",
+    const prompt = formatTomoEvent("subsession-activity",
       "A sub-session conversation is shown above. Take it in; nothing you write here is sent. If nothing needs doing, end with NO_REPLY.",
-      { name: "check" }), CONTINUITY_DELIVERY_NOTE);
+      { name: "check" });
     this.mirrorWakes.schedule(parentKey, async () => {
       // Only for words the owner wrote (another turn may have shown them meanwhile).
       if (this.deps.isStopping() || !this.subsessions?.hasUnseenOwnerWords(parentKey)) return;
@@ -87,9 +86,9 @@ export class SubsessionWakes {
    */
   message(parentKey: string): void {
     if (this.messageWakes.isQueued(parentKey)) return;
-    const prompt = appendToTomoEventBody(formatTomoEvent("subsession-message",
+    const prompt = formatTomoEvent("subsession-message",
       "A sub-session (or the harness, about one) handed you something; it is in a note above. Act on it as that note says. A message for the owner: pass it on (send_message), hold it for a better moment, or fold it into other news. A question waits for the owner's answer: put it to them, and pass their answer back with task_message and attach_owner_message, in the turn of their answer. A task the harness paused at a limit goes on with a task_message of your own once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact). If nothing needs doing, end with NO_REPLY.",
-      { name: "check" }), CONTINUITY_DELIVERY_NOTE);
+      { name: "check" });
     let ran = false;
     this.messageWakes.schedule(parentKey, async () => {
       ran = true;

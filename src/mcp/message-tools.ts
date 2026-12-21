@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { config } from "../config.js";
 import { isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import { noteSendAttempt } from "../agent/send-attempts.js";
 import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import type { CallerScope } from "./caller-scope.js";
@@ -79,6 +80,7 @@ function sendMessageTool({ send, key: callerSessionKey }: CallerScope): RuntimeT
       ),
     },
     async ({ target, message, mode, reply_to, effect }) => {
+      noteSendAttempt(callerSessionKey);
       if (reply_to !== undefined && mode !== "direct") {
         return textResult("send_message failed: reply_to requires mode \"direct\"", true);
       }

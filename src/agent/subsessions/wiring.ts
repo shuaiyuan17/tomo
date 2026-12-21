@@ -4,7 +4,6 @@ import type { Channel } from "../../channels/types.js";
 import type { WebSubsessionAccess } from "../../channels/web.js";
 import { config } from "../../config.js";
 import { EFFORT_LEVELS, type EffortLevel } from "../../config/models.js";
-import { CONTINUITY_DELIVERY_NOTE } from "../../continuity-defaults.js";
 import { redactionReady } from "../../credentials/redactor.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
 import { log } from "../../logger.js";
@@ -13,7 +12,7 @@ import { resolveGroupPolicy } from "../../permissions/group-policy.js";
 import type { OwnerRouter } from "../../router.js";
 import type { SessionStore } from "../../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
-import { appendToTomoEventBody, markOwnerAudience } from "../../tomo-event.js";
+import { markOwnerAudience } from "../../tomo-event.js";
 import type { UsageLedger } from "../../usage/ledger.js";
 import type { QuotaGateReader } from "../../usage/limits-log.js";
 import { watchBus } from "../../watch/bus.js";
@@ -280,8 +279,7 @@ export class SubsessionWiring {
       hasPendingNote: (key, predicate) => this.deps.pendingNotesQueue.hasNote(key, predicate),
       persistPendingNotes: (key) => this.deps.pendingNotesQueue.persistNow(key),
       wakeScope: (parentKey, prompt, taskId) => {
-        const body = appendToTomoEventBody(prompt, CONTINUITY_DELIVERY_NOTE);
-        this.deps.enqueueForSession(parentKey, () => this.deps.runRelayTurn(body, parentKey, ownerT("notices")("suppressed.turn.subsessionReport"), taskId))
+        this.deps.enqueueForSession(parentKey, () => this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionReport"), taskId))
           .catch((err) => log.error({ err, sessionKey: parentKey }, "Sub-session report turn failed in queue"));
       },
       contextUsage: (key) => {

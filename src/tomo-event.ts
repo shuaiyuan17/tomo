@@ -254,19 +254,36 @@ export function parseTomoEvent(text: string): ParsedTomoEvent | null {
  * user's words (it would take a warm-tail slot and persist as typed). The
  * attributes, leading whitespace and anything after stay as they are. With no
  * envelope, the line gets its own `note` envelope. Idempotent, so a prompt
- * passing through twice does not gain duplicate lines.
+ * passing through twice does not gain duplicate lines: only the line where
+ * this function puts it counts as already there, never the same words quoted
+ * elsewhere in the body (a script's output, a task's report).
  */
 export function appendToTomoEventBody(text: string, extra: string): string {
   const prefix = text.slice(0, text.length - text.trimStart().length);
   const rest = text.slice(prefix.length);
   const [envelope, rawAttrs, rawBody] = LEADING_ENVELOPE_RE.exec(rest) ?? [];
   if (envelope === undefined || rawAttrs === undefined || rawBody === undefined) {
-    return text.includes(extra) ? text : `${text}\n${formatTomoEvent("note", extra)}`;
+    return endsWithNoteOf(text, extra) ? text : `${text}\n${formatTomoEvent("note", extra)}`;
   }
   const tail = rest.slice(envelope.length);
   const body = unescapeBody(rawBody);
-  if (body.includes(extra)) return text;
+  if (lastLine(body) === extra) return text;
   return `${prefix}<tomo-event${rawAttrs}>\n${escapeBody(`${body}\n${extra}`)}\n</tomo-event>${tail}`;
+}
+
+function lastLine(text: string): string {
+  return text.slice(text.lastIndexOf("\n") + 1);
+}
+
+/** `text` ends with the `note` envelope appendToTomoEventBody's fallback adds for `extra`. */
+function endsWithNoteOf(text: string, extra: string): boolean {
+  const trimmed = text.trimEnd();
+  const closer = "\n</tomo-event>";
+  if (!trimmed.endsWith(closer)) return false;
+  const open = trimmed.lastIndexOf(`${TOMO_EVENT_OPEN_TAG} type="note"`);
+  if (open < 0) return false;
+  const event = parseTomoEvent(trimmed.slice(open));
+  return event?.type === "note" && event.body === extra;
 }
 
 /** Repeatedly, so a classifier can see whether real conversation follows. */

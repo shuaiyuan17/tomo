@@ -1,11 +1,13 @@
-import { memo, useMemo, useCallback, useEffect, useRef, useState, type ComponentType, type Ref } from "react";
+import { memo, useMemo, useCallback, useEffect, useId, useRef, useState, type ComponentType, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, AppWindow, ArrowLeft, Download, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Film, Folder as FolderIcon, Image as ImageIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText, X } from "lucide-react";
+import { AlertCircle, AppWindow, ArrowLeft, Download, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Film, Folder as FolderIcon, Image as ImageIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText, Search, SearchX, X } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
 import type { WebShelf, WebShelfFolder, WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { SelectionPill, selectionContent } from "@/components/ui/selection-pill";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -28,6 +30,7 @@ import { trapTab, useMediaQuery } from "../layers.js";
 import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { isVideoName, VideoPlayer } from "../video-player.js";
 import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
+import { shelfFolderSearch, shelfQuery, shelfSearch } from "./search.js";
 import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfHome, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
 
 registerNamespace("shelf", enShelf, zhShelf);
@@ -112,6 +115,10 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
   const [resource, refresh] = useResource<WebShelf>("/shelf", reload);
   const waited = useWaitShown(resource.state === "loading");
   const [category, setCategory] = useState<ShelfCategory | "all">("all");
+  // The search field, open (with its words, kept while an item it found is open) or not.
+  const [query, setQuery] = useState<string | null>(null);
+  const searching = query !== null && shelfQuery(query) !== "";
+  const chipPill = useId();
   const [view, setView] = useStoredChoice(VIEW_KEY, VIEWS, "list");
   const [sort, setSort] = useStoredChoice(SORT_KEY, SORTS, "recent");
   const [measure, wide] = useWiderThan(SHELF_SPLIT_PX);
@@ -124,12 +131,13 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
   const items = listing ? (folder ? inFolder?.items ?? [] : listing.items) : undefined;
   const item = name && items ? items.find((i) => i.name === name) : undefined;
   // The top list stays under a folder's file opened from it, while it still shows that file.
-  const topList = useMemo(() => listing && shelfList(listing.items, folders, null, category, sort, today), [listing, folders, category, sort, today]);
+  const topList = useMemo(() => listing && (searching ? shelfSearchList(shelfEverything(listing.items, folders), folders, query, category)
+    : shelfList(listing.items, folders, null, category, sort, today)), [listing, folders, category, sort, today, searching, query]);
   const overTop = !!item && !!folder && topListState() && !!topList?.sections.some((s) => s.items.includes(item));
   const listFolder = overTop ? null : folder;
   const shownFolder = listFolder ? inFolder : undefined;
-  const list = useMemo(() => !listing ? undefined : listFolder ? shownFolder && shelfList(shownFolder.items, [], listFolder, category, sort, today) : topList,
-    [listing, listFolder, shownFolder, category, sort, today, topList]);
+  const list = useMemo(() => !listing ? undefined : !listFolder ? topList : shownFolder && (searching ? shelfSearchList(shownFolder.items, [], query, category)
+    : shelfList(shownFolder.items, [], listFolder, category, sort, today)), [listing, listFolder, shownFolder, category, sort, today, topList, searching, query]);
   // Each list starts on every type: one picked at the top is not carried into a folder, nor back.
   useEffect(() => { setCategory("all"); }, [listFolder]);
   // The item the address names is never filtered out of sight (a link, Back): the filter goes back to every type.
@@ -146,9 +154,10 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
       <Button variant="ghost" size="icon" aria-label={t("back")} onClick={leaveFolder} data-shelf-back=""
         className="-ml-1.5 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground"><ArrowLeft strokeWidth={1.75} /></Button>
     </Tip>}
-    <h1 className="m-0 flex min-w-0 flex-1 items-baseline gap-2 px-0.5 leading-9">
+    <h1 className={cn("m-0 flex min-w-0 flex-1 items-baseline gap-2 px-0.5 leading-9", query !== null && "sr-only")}>
       <span className="truncate text-[15px] font-semibold text-foreground">{listFolder ?? t("label")}</span>
       {shownFolder && <span className="shrink-0 text-[12px] text-muted-foreground">{t("count", { count: shownFolder.count })}</span>}</h1>
+    <ShelfSearch query={query} onQuery={setQuery} disabled={!listing} inert={inert} />
     <ShelfMenu view={view} onView={setView} category={picked} categories={list?.categories ?? []} onCategory={setCategory} sort={sort} onSort={setSort} onRefresh={refresh} />
   </div>;
   const body = <div className="min-h-0 flex-1 overflow-y-auto pt-4 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
@@ -160,11 +169,24 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
     {!wide && items && name && !item && !folderGone && <Missing name={name} />}
     {listing && !listFolder && !listing.items.length && !folders.length && <Empty className={cn(card, waited && "motion-fade")}><EmptyHeader><EmptyMedia variant="icon"><Library strokeWidth={1.75} /></EmptyMedia><EmptyDescription><EmptyText /></EmptyDescription></EmptyHeader></Empty>}
     {shownFolder && !shownFolder.count && <p role="status" className={cn("m-0 px-0.5 text-[13px] text-muted-foreground", waited && "motion-fade")}>{t("folder.nothing")}</p>}
-    {picked !== "all" && <button type="button" data-press="control" data-shelf-filter={picked} aria-label={t("filter.clear", { type: t(`filter.${picked}`) })} onClick={() => setCategory("all")}
+    {searching && list && list.categories.length > 0 && <div role="group" aria-label={t("menu.type")} className="group/chips isolate mb-4 flex flex-wrap gap-1.5">
+      {(["all", ...list.categories] as const).map((value) => <button key={value} type="button" data-press="control" data-shelf-chip={value} aria-pressed={picked === value} onClick={() => setCategory(value)}
+        className={cn("group/chip relative h-7 rounded-full border bg-card px-3 text-[12.5px] transition-[border-color,scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
+          picked !== value && "hover:border-foreground/25")}>
+        {picked === value && <SelectionPill layoutId={chipPill} selected={value} radius={999} className="-inset-px bg-foreground" />}
+        {/* Readable all the way while the pill travels: every label takes a midtone that reads on the card and on the pill
+            until the pill has arrived; then the picked one turns light. */}
+        <span className={cn(selectionContent, picked === value ? "text-background transition-colors" : "text-muted-foreground group-hover/chip:text-foreground",
+          "group-has-[[data-gliding]]/chips:text-(--foreground-mid) group-has-[[data-gliding]]/chips:transition-none")}>{t(`filter.${value}`)}</span></button>)}
+    </div>}
+    {searching && list && !list.sections.length && !list.folders?.length && <div role="status" data-shelf-no-results="" className={cn(card, "flex flex-col items-center gap-2 px-6 py-10 text-center")}>
+      <SearchX className="size-6 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+      <p className="m-0 text-[13px] text-muted-foreground">{t("search.none", { query: query?.trim() ?? "" })}</p></div>}
+    {!searching && picked !== "all" && <button type="button" data-press="control" data-shelf-filter={picked} aria-label={t("filter.clear", { type: t(`filter.${picked}`) })} onClick={() => setCategory("all")}
       className="mb-4 inline-flex h-7 items-center gap-1 rounded-full bg-foreground pr-2 pl-3 text-[12.5px] text-background transition-[scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8">
       {t(`filter.${picked}`)}<X className="size-3.5 opacity-70" strokeWidth={2} aria-hidden="true" /></button>}
-    {list && (list.sections.length > 0 || (picked === "all" && !listFolder && folders.length > 0)) && <ShelfList key={listFolder ?? ""} sections={list.sections}
-      folders={listFolder || picked !== "all" ? [] : folders} listFolder={listFolder} view={view} folder={folder} name={name} select={wide} enter={waited} />}
+    {list && (list.sections.length > 0 || (list.folders ?? (picked === "all" && !listFolder ? folders : [])).length > 0) && <ShelfList key={`${listFolder ?? ""}:${searching}`} sections={list.sections}
+      folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} folder={folder} name={name} select={wide} enter={waited && !searching} />}
   </div>;
   let page;
   if (wide) {
@@ -201,9 +223,25 @@ function useStoredChoice<T extends string>(key: string, values: readonly T[], fa
   return [value, set];
 }
 
-interface ShelfSection { key: ShelfWhen | "all"; items: WebShelfItem[] }
-/** What one list shows: its sections, and the types it can be narrowed to. */
-interface ShelfListContent { sections: ShelfSection[]; categories: ShelfCategory[] }
+interface ShelfSection { key: ShelfWhen | "all" | "results"; items: WebShelfItem[] }
+/**
+ * What one list shows: its sections, and the types it can be narrowed to.
+ * A search's also says which folders it found (in place of the tags) and
+ * where each title matched (by path).
+ */
+interface ShelfListContent { sections: ShelfSection[]; categories: ShelfCategory[]; folders?: WebShelfFolder[]; marks?: ReadonlyMap<string, readonly [number, number]> }
+
+/** A search's results (search.ts), best first, one list; narrowed by a type when one is picked. */
+function shelfSearchList(everything: readonly WebShelfItem[], folders: readonly WebShelfFolder[], query: string | null, category: ShelfCategory | "all"): ShelfListContent {
+  const hits = shelfSearch(everything, query ?? "");
+  const found = hits.map((hit) => hit.item);
+  const categories = shelfCategories(found);
+  const shown = new Set(shelfFiltered(found, category !== "all" && categories.includes(category) ? category : "all"));
+  const marks = new Map<string, readonly [number, number]>();
+  for (const hit of hits) if (hit.title) marks.set(shelfPath(hit.item), hit.title);
+  return { sections: shown.size ? [{ key: "results", items: hits.map((hit) => hit.item).filter((item) => shown.has(item)) }] : [], categories, marks,
+    folders: shelfFolderSearch(folders, query ?? "") };
+}
 
 /**
  * A folder's files, or the top's. At the top with every type: Today (in
@@ -223,6 +261,53 @@ function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolde
     sections = SHELF_WHENS.map((key) => ({ key, items: split[key] }));
   }
   return { sections: sections.filter((s) => s.items.length > 0), categories };
+}
+
+/** The title with what a search matched in it marked: the accent, bolder, no fill. */
+function Marked({ text, at: [start, length] }: { text: string; at: readonly [number, number] }) {
+  return <>{text.slice(0, start)}<mark data-shelf-mark="" className="bg-transparent font-semibold text-primary">{text.slice(start, start + length)}</mark>{text.slice(start + length)}</>;
+}
+
+/**
+ * Search by name: a button that opens a field in the header (or `/` anywhere
+ * on the page but a text field). Escape clears the words, then closes; closing
+ * gives focus back to the button.
+ */
+function ShelfSearch({ query, onQuery, disabled, inert }: { query: string | null; onQuery: (query: string | null) => void; disabled: boolean; inert: boolean }) {
+  const { t } = useTranslation("shelf");
+  const field = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const open = query !== null;
+  useEffect(() => { if (open) field.current?.focus(); }, [open]);
+  useEffect(() => {
+    if (open || disabled || inert) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (document.querySelector("[data-file-preview], [role=dialog]")) return;
+      e.preventDefault();
+      onQuery("");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, disabled, inert, onQuery]);
+  const close = () => { onQuery(null); requestAnimationFrame(() => button.current?.focus()); };
+  if (!open) return <Tip label={t("search.label")} side="bottom">
+    <Button ref={button} variant="ghost" size="icon" aria-label={t("search.label")} aria-keyshortcuts="/" disabled={disabled} onClick={() => onQuery("")} data-shelf-search-open=""
+      className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4">
+      <Search strokeWidth={1.75} /></Button>
+  </Tip>;
+  return <div role="search" className="motion-fade flex min-w-0 flex-1 items-center gap-1.5">
+    <div className="relative flex min-w-0 flex-1 items-center">
+      <Search className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+      <Input ref={field} type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t("search.placeholder")} aria-label={t("search.label")} data-shelf-search=""
+        enterKeyHint="search" autoComplete="off" spellCheck={false}
+        onKeyDown={(e) => { if (e.key !== "Escape") return; e.preventDefault(); e.stopPropagation(); if (query) onQuery(""); else close(); }}
+        className="h-8 rounded-lg bg-card pl-8 text-[14px] shadow-none max-phone:h-9 pointer-coarse:h-9 [&::-webkit-search-cancel-button]:hidden" />
+    </div>
+    <Button variant="ghost" size="sm" onClick={close} data-shelf-search-close="" className="h-8 shrink-0 rounded-lg px-2 text-[13px] text-muted-foreground hover:text-foreground max-phone:h-9">{t("search.cancel")}</Button>
+  </div>;
 }
 
 /** The one menu: view, type, order, and a refresh. Filled while a type narrows the list. */
@@ -294,8 +379,8 @@ function Missing({ name }: { name: string }) {
  * after another. Arrived at once, the items it opened with are simply there;
  * one shown later (another type, a new item) still rises in.
  */
-function ShelfList({ sections, folders, listFolder, view, folder, name, select, enter }: {
-  sections: readonly ShelfSection[]; folders: readonly WebShelfFolder[]; listFolder: string | null; view: ShelfView;
+function ShelfList({ sections, folders, marks, listFolder, view, folder, name, select, enter }: {
+  sections: readonly ShelfSection[]; folders: readonly WebShelfFolder[]; marks?: ReadonlyMap<string, readonly [number, number]>; listFolder: string | null; view: ShelfView;
   folder: string | null; name: string | null; select: boolean; enter: boolean;
 }) {
   const { t } = useTranslation("shelf");
@@ -309,14 +394,15 @@ function ShelfList({ sections, folders, listFolder, view, folder, name, select, 
         {folders.map((f) => <li key={f.name} className={cn("flex min-w-0", !there.has(`/${f.name}`) && "motion-enter")}><FolderTag folder={f} /></li>)}
       </ul>
     </nav>}
-    {sections.map(({ key, items }) => <section key={key} aria-labelledby={key === "all" ? undefined : `shelf-${key}`} aria-label={key === "all" ? t("label") : undefined} data-shelf-section={key} className="mb-6 last:mb-0">
-      {key !== "all" && <h2 id={`shelf-${key}`} className="m-0 mb-2 px-0.5 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
+    {sections.map(({ key, items }) => <section key={key} aria-labelledby={key === "all" || key === "results" ? undefined : `shelf-${key}`}
+      aria-label={key === "all" ? t("label") : key === "results" ? t("search.results", { count: items.length }) : undefined} data-shelf-section={key} className="mb-6 last:mb-0">
+      {key !== "all" && key !== "results" && <h2 id={`shelf-${key}`} className="m-0 mb-2 px-0.5 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
       <ul className={cn("m-0 list-none p-0", view === "list" ? cn(card, "overflow-hidden") : "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2")}>
         {items.map((entry) => {
           const path = shelfPath(entry);
           const addressed = entry.name === name && (entry.folder ?? null) === folder;
           return <li key={path} className={cn("flex min-w-0", view === "list" && "[&+&]:border-t", !there.has(path) && "motion-enter")} style={there.has(path) ? undefined : delay()}>
-            <ShelfCard item={entry} view={view} inFolder={!!listFolder} autoOpen={!select && addressed} selected={select && addressed} select={select} /></li>;
+            <ShelfCard item={entry} view={view} inFolder={!!listFolder} mark={marks?.get(path)} autoOpen={!select && addressed} selected={select && addressed} select={select} /></li>;
         })}
       </ul>
     </section>)}
@@ -455,7 +541,9 @@ const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }
  * downloads. `autoOpen`: the address named it, so a preview opens as the list
  * arrives. `inFolder`: the list is its folder's, so the folder goes unsaid.
  */
-const ShelfCard = memo(function ShelfCard({ item, view, inFolder, autoOpen, selected, select }: { item: WebShelfItem; view: ShelfView; inFolder: boolean; autoOpen: boolean; selected: boolean; select: boolean }) {
+const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen, selected, select }: {
+  item: WebShelfItem; view: ShelfView; inFolder: boolean; mark?: readonly [number, number]; autoOpen: boolean; selected: boolean; select: boolean;
+}) {
   const { t } = useTranslation("shelf");
   const url = shelfFileUrl(shelfPath(item));
   const backToList = closeToList;
@@ -516,7 +604,7 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, autoOpen, sele
           <span className={cn("grid size-11 place-items-center rounded-xl", TINTS[item.kind])}><Icon className="size-5" strokeWidth={1.75} /></span></span>
         : <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", TINTS[item.kind])} aria-hidden="true"><Icon className="size-[18px]" strokeWidth={1.75} /></span>}
       <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", grid ? "px-3 pt-2 pb-2.5" : "pr-7")}>
-        <span className="truncate text-[14px] leading-snug font-medium text-foreground">{item.title}</span>
+        <span className="truncate text-[14px] leading-snug font-medium text-foreground">{mark ? <Marked text={item.title} at={mark} /> : item.title}</span>
         <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
           {grid && <Icon className={cn("size-3.5 shrink-0", tintText(item.kind))} strokeWidth={1.75} aria-hidden="true" />}
           <span className="truncate">{meta}</span></span>

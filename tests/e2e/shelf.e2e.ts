@@ -383,6 +383,48 @@ it("puts what changed today first, a folder's too, under folder tags that wrap; 
   expect(await page.locator('[data-shelf-section="folders"] ul').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
+it("searches names across folders, best first with the match marked; a type narrows; / opens it, Escape clears then closes", async () => {
+  put("kyoto-map.png", "png", 30);
+  put("Trip/Kyoto plan.md", "# Kyoto plan\n", 40 * 86_400);
+  put("notes.md", "# Reading notes\n", 50);
+  put("Kyoto/hotel.html", "<title>Hotel booking</title>", 60 * 86_400);
+  await goShelf();
+  await browserExpect(page.locator("[data-shelf-item]").first()).toBeVisible();
+  await page.keyboard.press("/");
+  const field = page.getByRole("searchbox", { name: "Search the shelf" });
+  await browserExpect(field).toBeFocused();
+  await field.fill("KYOTO");
+  const results = page.locator('[data-shelf-section="results"] [data-shelf-item]');
+  // Titles that start with it, newest first; then one found by its folder's name. The folder itself too.
+  await browserExpect(results).toHaveText([/^kyoto-map\.png/, /^Kyoto plan.*Trip/, /^Hotel booking.*Kyoto/]);
+  await browserExpect(page.locator('[data-shelf-item="Kyoto plan.md"] [data-shelf-mark]')).toHaveText("Kyoto");
+  await browserExpect(page.locator('[data-shelf-item="hotel.html"] [data-shelf-mark]')).toHaveCount(0);
+  await browserExpect(page.locator("[data-shelf-folder]")).toHaveText(["Kyoto1"]);
+  // A row of types, only while searching, only those found.
+  const types = page.getByRole("group", { name: "Type" }).getByRole("button");
+  await browserExpect(types).toHaveText(["All", "Apps", "Docs", "Images"]);
+  await page.getByRole("button", { name: "Images", exact: true }).click();
+  await browserExpect(results).toHaveText([/^kyoto-map\.png/]);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  // A result in a folder opens over the results, and closing comes back to them.
+  await page.getByRole("button", { name: "Open Kyoto plan" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/Kyoto%20plan\.md$/);
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Kyoto plan");
+  await page.keyboard.press("Escape");
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(field).toHaveValue("KYOTO");
+  await browserExpect(results).toHaveCount(3);
+  await field.fill("nowhere");
+  await browserExpect(page.locator("[data-shelf-no-results]")).toHaveText("Nothing named “nowhere”.");
+  await field.press("Escape");
+  await browserExpect(field).toHaveValue("");
+  await browserExpect(page.locator('[data-shelf-section="today"]')).toBeVisible();
+  await field.press("Escape");
+  await browserExpect(field).toHaveCount(0);
+  await browserExpect(page.getByRole("button", { name: "Search the shelf" })).toBeFocused();
+  await browserExpect(page.locator("[data-shelf-folder]")).toHaveCount(2);
+});
+
 it("on a wide screen shows the list and the chosen item side by side", async () => {
   put("tool.html", "<title>Pour-over calculator</title><body><p id=out>running</p><script>document.getElementById('out').textContent = 'ran in ' + self.origin</script></body>", 10);
   put("weekly-notes.md", "# Week of December 7\n\n- **Done:** the reading list\n", 20);

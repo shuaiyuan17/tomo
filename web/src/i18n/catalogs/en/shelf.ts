@@ -18,6 +18,7 @@ export const shelf = {
   sort: { recent: "Recent", name: "Name", size: "Size" },
   filter: { all: "All", apps: "Apps", docs: "Docs", pdf: "PDF", images: "Images", slides: "Slides", other: "Other", clear: "Show everything, not only {{type}}" },
   week: { today: "Today", thisWeek: "This week", earlier: "Earlier" },
+  search: { label: "Search the shelf", placeholder: "Search", cancel: "Cancel", none: "Nothing named “{{query}}”.", results_one: "{{count}} result", results_other: "{{count}} results" },
   folder: {
     section: "Folders",
     open: "Open folder {{name}}",

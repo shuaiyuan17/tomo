@@ -1,6 +1,6 @@
 /**
- * Selection highlights move instead of blinking: the sidebar's current place
- * and the theme toggle's thumb are each one shared
+ * Selection highlights move instead of blinking: the sidebar's current place,
+ * the theme toggle's thumb and the Shelf search's type chip are each one shared
  * element (Motion's `layoutId`) that glides from the old choice to the new
  * one, frame by frame in a real browser. It turns mid-way without a jump,
  * stays glued to its item when nothing was picked (a reload, a resize, the
@@ -67,6 +67,7 @@ async function open(hash = "", options: BrowserContextOptions = {}, before?: (pa
 
 const NAV_PILL = '#sidebar nav [data-slot="selection-pill"]';
 const THEME_PILL = '#sidebar [data-slot="toggle-group"] [data-slot="selection-pill"]';
+const CHIP_PILL = '[data-shelf-chip] [data-slot="selection-pill"]';
 
 interface Box { top: number; left: number; width: number; height: number }
 /** One frame: every pill matching (normally exactly one), and an optional extra reading. */
@@ -162,6 +163,56 @@ it("the theme toggle's thumb glides sideways to the theme picked", async () => {
   // Focused (it was clicked), the item is not lifted into a stacking context of its own: its pill would
   // travel over the other items' icons.
   expect(await page.getByRole("radio", { name: "Dark theme" }).evaluate((el) => [document.activeElement === el, getComputedStyle(el).zIndex])).toEqual([true, "auto"]);
+});
+
+/** The lowest contrast of any chip's label against what is under its middle (the pill, or its own chip's card). */
+const LABEL_CONTRAST = `
+  const pill = document.querySelector('[data-shelf-chip] [data-slot="selection-pill"]');
+  if (!pill) return null;
+  // Any CSS colour (a color-mix() computes to oklab) as sRGB, through a canvas.
+  const ctx = (window.glideCtx$ ??= Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true }));
+  const rgb = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const p = pill.getBoundingClientRect();
+  let low = Infinity;
+  for (const chip of document.querySelectorAll('[data-shelf-chip]')) {
+    const label = chip.querySelector('span:not([data-slot])');
+    const l = label.getBoundingClientRect(), x = l.left + l.width / 2, y = l.top + l.height / 2;
+    const covered = p.left <= x && x <= p.right && p.top <= y && y <= p.bottom;
+    const a = lum(getComputedStyle(label).color), b = lum(getComputedStyle(covered ? pill : chip).backgroundColor);
+    low = Math.min(low, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05));
+  }
+  return Math.round(low * 100) / 100;
+`;
+
+it("the Shelf search's type chip pill glides to the chip picked, and every label stays readable on the way", async () => {
+  for (const scheme of ["light", "dark"] as const) {
+    const page = await open("shelf", { colorScheme: scheme });
+    // The chips show while searching: an "e" finds all three, so three chips besides All.
+    await page.locator("[data-shelf-item]").first().waitFor();
+    await page.keyboard.press("/");
+    await page.locator("[data-shelf-search]").fill("e");
+    await browserExpect(page.locator("[data-shelf-chip]")).toHaveCount(4);
+    const last = await page.locator("[data-shelf-chip]").last().getAttribute("data-shelf-chip");
+    const lastChip = `[data-shelf-chip=${last}]`;
+    // From All to the last chip: the pill passes under the chips between.
+    const from = await box(page, "[data-shelf-chip=all]");
+    const to = await box(page, lastChip);
+    // The pill covers its chip's border too.
+    expectOnBox((await track(page, CHIP_PILL, async () => {}, 50)).at(-1), from, "before");
+    // The pointer rests on the chip before the click, as a hand would (its hover colour is the pill's).
+    await page.locator(lastChip).hover();
+    const frames = await track(page, CHIP_PILL, () => page.locator(lastChip).click(), 800, LABEL_CONTRAST);
+    expect(frames.every((f) => f.pills.length === 1), show(frames)).toBe(true);
+    const lefts = frames.map((f) => f.pills[0]!.left);
+    expect(lefts.filter((left) => left > from.left + 6 && left < to.left - 6).length, show(frames)).toBeGreaterThanOrEqual(2);
+    // Chips differ in width: the pill ends at the new chip's own width.
+    expectOnBox(frames.at(-1), to, show(frames));
+    // Never a frame where a label is near the colour of what is under it (the pill passing, or its own card).
+    const contrast = frames.map((f) => f.extra as number | null).filter((c): c is number => c !== null);
+    expect(Math.min(...contrast), contrast.join(",")).toBeGreaterThanOrEqual(3);
+    await page.close();
+  }
 });
 
 it("nothing glides on a reload, on a resize across the breakpoints, or while Motion's features are still loading", async () => {

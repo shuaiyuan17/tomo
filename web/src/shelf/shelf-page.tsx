@@ -1,9 +1,8 @@
-import { createContext, memo, useContext, useMemo, useCallback, useEffect, useId, useRef, useState, type Ref } from "react";
+import { memo, useContext, useMemo, useCallback, useEffect, useId, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, ArrowLeft, Download, ExternalLink, Folder as FolderIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, RefreshCw, Search, SearchX, Trash2, X, Ellipsis, Link2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Download, ExternalLink, Folder as FolderIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, RefreshCw, Search, SearchX, X, Pin } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
 import type { WebBootstrap, WebShelf, WebShelfFolder, WebShelfItem, WebShelfTrashed } from "../../../src/web/protocol.js";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -33,8 +32,9 @@ import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { isVideoName, VideoPlayer } from "../video-player.js";
 import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
 import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
+import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions } from "./item-actions.js";
 import { shelfFolderSearch, shelfQuery, shelfSearch } from "./search.js";
-import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfHome, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
+import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
 
 registerNamespace("shelf", enShelf, zhShelf);
 
@@ -112,7 +112,17 @@ export function ShelfPage({ folder, name, inert, mutator }: { folder: string | n
   const endToast = useCallback(() => setToast(null), []);
   const [deleting, setDeleting] = useState<WebShelfItem | null>(null);
   const canDelete = mutator?.bootstrap?.capabilities?.shelfDelete === true;
-  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify }), [canDelete, notify]);
+  // What the owner pinned (newest first): the last answer of a pin change, until the next read.
+  const [pinsNow, setPinsNow] = useState<string[] | null>(null);
+  useEffect(() => { setPinsNow(null); }, [read]);
+  const canPin = mutator?.bootstrap?.capabilities?.shelfPin === true;
+  const pinned = useMemo(() => new Set(pinsNow ?? read?.pins ?? []), [pinsNow, read]);
+  const pin = useCallback(async (path: string, on: boolean) => {
+    if (!mutator?.bootstrap) return;
+    try { setPinsNow((await mutate<{ pins: string[] }>("/shelf/pin", "PUT", { path, pinned: on }, mutator.bootstrap, mutator.refresh)).pins); }
+    catch { notify(t("error.pin")); refresh(); }
+  }, [mutator, notify, refresh, t]);
+  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin }), [canDelete, notify, canPin, pinned, pin]);
   const restore = useCallback(async (id: string, title: string) => {
     if (!mutator?.bootstrap) return;
     try {
@@ -130,20 +140,21 @@ export function ShelfPage({ folder, name, inert, mutator }: { folder: string | n
     notify(t("toast.deleted", { title: target.title }), () => void restore(trashed.id, target.title));
     refresh();
   }, [mutator, name, folder, notify, restore, refresh, t]);
-  // A server from before folders sends none.
-  const folders = useMemo(() => listing?.folders ?? [], [listing]);
+  const pins = useMemo(() => pinsNow ?? listing?.pins ?? [], [pinsNow, listing]);
+  // A server from before folders sends none; pinned folders lead.
+  const folders = useMemo(() => shelfFoldersPinnedFirst(listing?.folders ?? [], pins), [listing, pins]);
   const inFolder = folder && listing ? folders.find((f) => f.name === folder) : undefined;
   const folderGone = !!folder && !!listing && !inFolder;
   const items = listing ? (folder ? inFolder?.items ?? [] : listing.items) : undefined;
   const item = name && items ? items.find((i) => i.name === name) : undefined;
   // The top list stays under a folder's file opened from it, while it still shows that file.
   const topList = useMemo(() => listing && (searching ? shelfSearchList(shelfEverything(listing.items, folders), folders, query, category)
-    : shelfList(listing.items, folders, null, category, sort, today)), [listing, folders, category, sort, today, searching, query]);
+    : shelfList(listing.items, folders, null, category, sort, today, pins)), [listing, folders, category, sort, today, searching, query, pins]);
   const overTop = !!item && !!folder && topListState() && !!topList?.sections.some((s) => s.items.includes(item));
   const listFolder = overTop ? null : folder;
   const shownFolder = listFolder ? inFolder : undefined;
   const list = useMemo(() => !listing ? undefined : !listFolder ? topList : shownFolder && (searching ? shelfSearchList(shownFolder.items, [], query, category)
-    : shelfList(shownFolder.items, [], listFolder, category, sort, today)), [listing, listFolder, shownFolder, category, sort, today, topList, searching, query]);
+    : shelfList(shownFolder.items, [], listFolder, category, sort, today, pins)), [listing, listFolder, shownFolder, category, sort, today, topList, searching, query, pins]);
   // Each list starts on every type: one picked at the top is not carried into a folder, nor back.
   useEffect(() => { setCategory("all"); }, [listFolder]);
   // The item the address names is never filtered out of sight (a link, Back): the filter goes back to every type.
@@ -226,41 +237,6 @@ function withoutPaths(listing: WebShelf, paths: ReadonlySet<string>): WebShelf {
   }) };
 }
 
-/** "Delete “title”?" with what happens to it; a refusal is said in place, and the list read again. */
-function DeleteDialog({ item, onClose, onDelete, onGone }: { item: WebShelfItem | null; onClose: () => void; onDelete: (item: WebShelfItem) => Promise<void>; onGone: () => void }) {
-  const { t } = useTranslation("shelf");
-  const { t: common } = useTranslation("common");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // The last item shown, so the card keeps its words while it fades out.
-  const [shown, setShown] = useState(item);
-  if (item && item !== shown) { setShown(item); setError(null); }
-  const confirm = async () => {
-    if (!item) return;
-    setBusy(true);
-    try { await onDelete(item); onClose(); }
-    catch (e) {
-      const code = e instanceof ApiError ? e.code : "";
-      setError(code === "shelf_file_changed" ? t("error.changed") : code === "shelf_file_not_found" ? t("error.gone") : t("error.delete"));
-      if (code === "shelf_file_changed" || code === "shelf_file_not_found") onGone();
-    } finally { setBusy(false); }
-  };
-  return <AlertDialog open={!!item} busy={busy} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
-    <AlertDialogContent data-shelf-delete-dialog="">
-      <AlertDialogHeader>
-        <AlertDialogTitle>{t("deleteDialog.title", { title: shown?.title ?? "" })}</AlertDialogTitle>
-        <AlertDialogDescription>{t("deleteDialog.body")}</AlertDialogDescription>
-      </AlertDialogHeader>
-      {error !== null && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{error}</AlertDescription></Alert>}
-      <AlertDialogFooter>
-        <AlertDialogCancel>{common("action.cancel")}</AlertDialogCancel>
-        <AlertDialogAction disabled={busy || error !== null} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">
-          {busy ? t("deleteDialog.working") : t("deleteDialog.action")}</AlertDialogAction>
-      </AlertDialogFooter>
-    </AlertDialogContent>
-  </AlertDialog>;
-}
-
 type ShelfView = "list" | "grid";
 const VIEWS: readonly ShelfView[] = ["list", "grid"];
 const SORTS: readonly ShelfSort[] = ["recent", "name", "size"];
@@ -279,7 +255,7 @@ function useStoredChoice<T extends string>(key: string, values: readonly T[], fa
   return [value, set];
 }
 
-interface ShelfSection { key: ShelfWhen | "all" | "results"; items: WebShelfItem[] }
+interface ShelfSection { key: ShelfWhen | "pinned" | "all" | "results"; items: WebShelfItem[] }
 /**
  * What one list shows: its sections, and the types it can be narrowed to.
  * A search's also says which folders it found (in place of the tags) and
@@ -300,12 +276,13 @@ function shelfSearchList(everything: readonly WebShelfItem[], folders: readonly 
 }
 
 /**
- * A folder's files, or the top's. At the top with every type: Today (in
- * folders too), This week, Earlier. A type picked at the top looks through
+ * A folder's files, or the top's. Recent: Pinned first, then, at the top
+ * with every type, Today (in folders too), This week, Earlier. A type picked at the top looks through
  * every file, folders included. Another order than Recent is one list (at
  * the top with every type, the top's files: a folder's stay in it).
  */
-function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolder[], folder: string | null, category: ShelfCategory | "all", sort: ShelfSort, today: number): ShelfListContent {
+function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolder[], folder: string | null, category: ShelfCategory | "all", sort: ShelfSort, today: number,
+  pins: readonly string[]): ShelfListContent {
   const everything = folder ? [...top] : shelfEverything(top, folders);
   const categories = shelfCategories(everything);
   const picked = category !== "all" && categories.includes(category) ? category : "all";
@@ -313,8 +290,12 @@ function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolde
   let sections: ShelfSection[];
   if (sort !== "recent") sections = [{ key: "all", items: shelfSorted(pool, sort) }];
   else {
-    const split = picked === "all" && !folder ? shelfHome(top, folders, today) : shelfSections(shelfSorted(pool, "recent"), today);
-    sections = SHELF_WHENS.map((key) => ({ key, items: split[key] }));
+    const home = picked === "all" && !folder;
+    // Pinned first (at the top with every type, a folder's pinned files too), each file once.
+    const pinned = shelfPinned(home ? everything : pool, pins);
+    const once = new Set(pinned);
+    const split = home ? shelfHome(top, folders, today) : shelfSections(shelfSorted(pool, "recent"), today);
+    sections = [{ key: "pinned", items: pinned }, ...SHELF_WHENS.map((key) => ({ key, items: split[key].filter((item) => !once.has(item)) }))];
   }
   return { sections: sections.filter((s) => s.items.length > 0), categories };
 }
@@ -581,101 +562,33 @@ function ShelfMeta({ item, kind = true, folder = false, sandboxed }: { item: Web
 }
 
 /** A folder: a small tag, its name and how many files. Opens at its own address. */
+/**
+ * A folder as a small tag. A pinned one shows a pin for its icon. A right
+ * click, the context-menu key or a long press opens its menu (Pin or Unpin)
+ * when the server keeps pins.
+ */
 const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }) {
   const { t } = useTranslation("shelf");
-  return <button type="button" data-shelf-folder={folder.name} data-press="control" onClick={() => enterFolder(folder.name)} aria-label={t("folder.open", { name: folder.name })}
-    className="flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-card px-3 text-[13px] text-foreground shadow-(--shadow-card) transition-[border-color,scale] outline-none hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-9">
-    <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-    <span className="truncate">{folder.name}</span>
-    <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">{folder.count}</span>
-  </button>;
+  const actions = useContext(ShelfActionsContext);
+  const [menu, setMenu] = useState(false);
+  const press = useLongPress(() => { if (actions.canPin) setMenu(true); });
+  const pinned = actions.pinned.has(`${folder.name}/`);
+  const Icon = pinned ? Pin : FolderIcon;
+  return <div className="relative flex min-w-0 max-w-full" {...(actions.canPin ? press : {})}>
+    <button type="button" data-shelf-folder={folder.name} data-pinned={pinned || undefined} data-press="control" onClick={() => enterFolder(folder.name)}
+      aria-label={pinned ? t("folder.openPinned", { name: folder.name }) : t("folder.open", { name: folder.name })}
+      className="flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-card px-3 text-[13px] text-foreground shadow-(--shadow-card) transition-[border-color,scale] outline-none select-none hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-9 [-webkit-touch-callout:none]">
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+      <span className="truncate">{folder.name}</span>
+      <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">{folder.count}</span>
+    </button>
+    {actions.canPin && <DropdownMenu modal={false} open={menu} onOpenChange={setMenu}>
+      <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0" /></DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-44 rounded-xl p-1"><PinItem path={`${folder.name}/`} className="rounded-lg py-1.5 text-[13px]" /></DropdownMenuContent>
+    </DropdownMenu>}
+  </div>;
 });
 
-/** What an item's menu does beyond the item itself: delete (with the page's confirmation), and a short notice. */
-interface ShelfActions { canDelete: boolean; askDelete: (item: WebShelfItem) => void; notify: (text: string) => void }
-const ShelfActionsContext = createContext<ShelfActions>({ canDelete: false, askDelete: () => {}, notify: () => {} });
-
-/**
- * Touch and hold (a finger, half a second, not moving) or a right click opens
- * the item's menu, as a long press does on iOS; the tap that ends the hold
- * opens nothing.
- */
-function useLongPress(onLong: () => void) {
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const start = useRef<{ x: number; y: number } | null>(null);
-  const fired = useRef(false);
-  const cancel = () => { clearTimeout(timer.current); start.current = null; };
-  useEffect(() => () => clearTimeout(timer.current), []);
-  return {
-    onPointerDown: (e: React.PointerEvent) => {
-      if (e.pointerType !== "touch") return;
-      fired.current = false;
-      start.current = { x: e.clientX, y: e.clientY };
-      timer.current = setTimeout(() => { fired.current = true; start.current = null; onLong(); }, LONG_PRESS_MS);
-    },
-    onPointerMove: (e: React.PointerEvent) => { if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 8) cancel(); },
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
-    onClickCapture: (e: React.MouseEvent) => { if (fired.current) { fired.current = false; e.preventDefault(); e.stopPropagation(); } },
-    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); cancel(); onLong(); },
-  };
-}
-const LONG_PRESS_MS = 450;
-
-/**
- * An item's menu: Download, Copy link (to this item in the app; it opens only
- * where the owner is signed in), then Delete when the server can. Its button
- * shows on hover and keyboard focus; on a touch screen a long press opens it
- * (the button stays for assistive technology).
- */
-function ShelfItemMenu({ item, open, onOpen, onDownload, className }: { item: WebShelfItem; open: boolean; onOpen: (open: boolean) => void; onDownload: () => void; className: string }) {
-  const { t } = useTranslation("shelf");
-  const actions = useContext(ShelfActionsContext);
-  const copyLink = async () => {
-    const url = `${window.location.origin}${window.location.pathname}${shelfHash(item.name, item.folder ?? null)}`;
-    try { await navigator.clipboard.writeText(url); actions.notify(t("toast.copied")); } catch { actions.notify(t("toast.copyFailed")); }
-  };
-  const row = "rounded-lg py-1.5 text-[13px]";
-  return <DropdownMenu modal={false} open={open} onOpenChange={onOpen}>
-    <DropdownMenuTrigger asChild>
-      <button type="button" data-press="icon" aria-label={t("actions.more", { title: item.title })} data-shelf-more=""
-        className={cn("absolute grid size-7 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,scale] group-hover:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:opacity-0",
-          className)}>
-        <Ellipsis className="size-4" strokeWidth={1.75} /></button>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="w-48 rounded-xl p-1" onCloseAutoFocus={(e) => { if (!document.activeElement || document.activeElement === document.body) return; e.preventDefault(); }}>
-      <DropdownMenuItem className={row} onSelect={onDownload}><Download strokeWidth={1.75} />{t("actions.download")}</DropdownMenuItem>
-      <DropdownMenuItem className={row} onSelect={() => void copyLink()}><Link2 strokeWidth={1.75} />{t("actions.copyLink")}</DropdownMenuItem>
-      {actions.canDelete && <>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem className={row} variant="destructive" data-shelf-delete="" onSelect={() => actions.askDelete(item)}><Trash2 strokeWidth={1.75} />{t("actions.delete")}</DropdownMenuItem>
-      </>}
-    </DropdownMenuContent>
-  </DropdownMenu>;
-}
-
-/**
- * A short notice at the bottom (deleted, put back, copied), with Undo when it
- * can be undone. Gone after six seconds, unless the pointer or focus is on it.
- */
-function ShelfToast({ toast, onDone }: { toast: { key: number; text: string; undo?: () => void } | null; onDone: () => void }) {
-  const { t } = useTranslation("shelf");
-  const [held, setHeld] = useState(false);
-  useEffect(() => {
-    if (!toast || held) return;
-    const timer = setTimeout(onDone, TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [toast, held, onDone]);
-  return createPortal(<div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4 max-phone:bottom-4">
-    {toast && <div key={toast.key} data-shelf-toast="" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}
-      className="motion-enter pointer-events-auto flex max-w-full min-w-0 items-center gap-3 rounded-full bg-foreground py-2 pr-2 pl-4 text-[13px] text-background shadow-lg">
-      <span className="min-w-0 truncate">{toast.text}</span>
-      {toast.undo && <button type="button" data-press="control" onClick={() => { const undo = toast.undo; onDone(); undo?.(); }}
-        className="shrink-0 rounded-full px-2.5 py-1 font-semibold text-background transition-[background-color,scale] outline-none hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-background/60">{t("toast.undo")}</button>}
-    </div>}
-  </div>, document.body);
-}
-const TOAST_MS = 6000;
 
 /**
  * One item, a row (list) or a card (grid). A page opens at its own address

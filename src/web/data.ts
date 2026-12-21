@@ -34,6 +34,7 @@ import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadErr
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
 import { purgeShelfTrash, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
+import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError, type ShelfFile } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
@@ -508,7 +509,10 @@ export class WebData {
   async shelf(): Promise<WebShelf> {
     if (!this.options.workspaceDir) throw new WebError(503, "shelf_unreadable");
     this.purgeShelfTrash();
-    try { return await readShelf(this.options.workspaceDir); }
+    try {
+      const listing = await readShelf(this.options.workspaceDir);
+      return { ...listing, pins: livePins(readShelfPins(this.options.workspaceDir), listing) };
+    }
     catch (error) {
       if (error instanceof ShelfUnreadableError) throw new WebError(503, "shelf_unreadable");
       throw error;
@@ -539,7 +543,20 @@ export class WebData {
       throw result.refused === "changed" ? new WebError(409, "shelf_file_changed")
         : result.refused === "failed" ? new WebError(500, "shelf_delete_failed") : new WebError(404, "shelf_file_not_found");
     }
+    // A deleted file is unpinned (put back, it comes back unpinned); a failure here leaves a stale pin, never shown.
+    setShelfPin(this.options.workspaceDir, name, false);
     return result.trashed;
+  }
+
+  /** Pins or unpins a shelf file or folder (src/shelf/pins.ts): the pins after; 404 for anything not there, 409 when full. */
+  shelfPin(path: string, pinned: boolean): string[] {
+    if (!this.options.workspaceDir) throw new WebError(404, "shelf_file_not_found");
+    const result = setShelfPin(this.options.workspaceDir, path, pinned);
+    if ("refused" in result) {
+      throw result.refused === "full" ? new WebError(409, "shelf_pins_full")
+        : result.refused === "failed" ? new WebError(500, "shelf_pin_failed") : new WebError(404, "shelf_file_not_found");
+    }
+    return result.pins;
   }
 
   /** Puts a trashed shelf file back; 409 when its name was taken meanwhile; null when back but not listable just after. */

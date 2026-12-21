@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ShelfKind } from "../src/shelf/files.js";
-import { dayStart, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfHome, shelfSections, shelfSorted, weekStart } from "../web/src/shelf/groups.js";
+import { dayStart, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart } from "../web/src/shelf/groups.js";
 
 // The day and week lines are local time; pin a zone that is not UTC (and has a DST change) so a UTC slip shows.
 const zone = process.env.TZ;
@@ -88,5 +88,19 @@ describe("shelf sorting", () => {
     expect(shelfSorted(items, "recent").map((i) => i.name)).toEqual(["a", "b", "c"]);
     expect(shelfSorted(items, "name").map((i) => i.title)).toEqual(["Älpha", "report 9", "Report 10"]);
     expect(shelfSorted(items, "size").map((i) => i.size)).toEqual([50, 5, 1]);
+  });
+});
+
+describe("shelf pins", () => {
+  it("takes the pinned files in pin order, a folder's by its path, skipping pins of nothing listed", () => {
+    const a = file("a.md", 1), b = file("b.md", 2), plan = file("plan.md", 3, { folder: "Trip" });
+    expect(shelfPinned([a, b, plan], ["Trip/plan.md", "gone.md", "a.md", "Trip/"])).toEqual([plan, a]);
+    expect(shelfPinned([a, b], [])).toEqual([]);
+  });
+
+  it("puts pinned folders first, in pin order, the rest as they were", () => {
+    const folders = [{ name: "A" }, { name: "B" }, { name: "C" }, { name: "D" }];
+    expect(shelfFoldersPinnedFirst(folders, ["C/", "a.md", "A/"]).map((f) => f.name)).toEqual(["C", "A", "B", "D"]);
+    expect(shelfFoldersPinnedFirst(folders, ["A"]).map((f) => f.name)).toEqual(["A", "B", "C", "D"]);
   });
 });

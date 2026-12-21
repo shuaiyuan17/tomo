@@ -490,6 +490,50 @@ it("a finger held on an item opens its menu, and the tap that ends the hold open
   await browserExpect(page).toHaveURL(/#shelf$/);
 });
 
+it("pins a file and a folder to the top from their menus, kept by the server across a reload, and unpins", async () => {
+  put("old-notes.md", "# Old notes\n", 10 * 86_400);
+  put("fresh.md", "# Fresh\n", 60);
+  put("Trip/plan.md", "# Kyoto plan\n", 12 * 86_400);
+  put("Alpha/a.md", "# A\n", 5 * 86_400);
+  await goShelf();
+  const menu = page.getByRole("menu");
+  const pinnedSection = page.locator('[data-shelf-section="pinned"]');
+  const tags = page.locator("[data-shelf-folder]");
+  await browserExpect(tags).toHaveText([/Alpha/, /Trip/]);
+  await browserExpect(pinnedSection).toHaveCount(0);
+  // A file from Earlier goes to Pinned, above Today, and leaves Earlier.
+  await page.locator('[data-shelf-item="old-notes.md"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Pin to top" }).click();
+  await browserExpect(pinnedSection.locator("[data-shelf-item]")).toHaveText([/Old notes/]);
+  await browserExpect(pinnedSection).toHaveCount(1);
+  const order = await page.locator("[data-shelf-section]").evaluateAll((all) => all.map((el) => el.getAttribute("data-shelf-section")));
+  expect(order.slice(0, 3)).toEqual(["folders", "pinned", "today"]);
+  await browserExpect(page.locator('[data-shelf-section="earlier"] [data-shelf-item="old-notes.md"]')).toHaveCount(0);
+  // A folder's file pinned from inside it shows at the top too.
+  await page.locator('[data-shelf-folder="Trip"]').click();
+  await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Pin to top" }).click();
+  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item="plan.md"]')).toHaveCount(1);
+  await page.locator("[data-shelf-back]").click();
+  await browserExpect(pinnedSection.locator("[data-shelf-item]")).toHaveText([/Kyoto plan/, /Old notes/]);
+  // A folder, from its tag's menu: it leads the tags, with a pin for its icon.
+  await browserExpect(menu).toHaveCount(0);
+  await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Pin to top" }).click();
+  await browserExpect(tags).toHaveText([/Trip/, /Alpha/]);
+  await browserExpect(page.getByRole("button", { name: "Open folder Trip, pinned" })).toBeVisible();
+  expect(JSON.parse(readFileSync(join(shelf, ".pins.json"), "utf8"))).toEqual({ v: 1, pins: ["Trip/", "Trip/plan.md", "old-notes.md"] });
+  // Kept by the server.
+  await page.reload();
+  await browserExpect(pinnedSection.locator("[data-shelf-item]")).toHaveText([/Kyoto plan/, /Old notes/]);
+  await browserExpect(tags).toHaveText([/Trip/, /Alpha/]);
+  // Unpin: back in its place.
+  await page.locator('[data-shelf-item="old-notes.md"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Unpin" }).click();
+  await browserExpect(pinnedSection.locator("[data-shelf-item]")).toHaveText([/Kyoto plan/]);
+  await browserExpect(page.locator('[data-shelf-section="earlier"] [data-shelf-item="old-notes.md"]')).toHaveCount(1);
+});
+
 it("on a wide screen shows the list and the chosen item side by side", async () => {
   put("tool.html", "<title>Pour-over calculator</title><body><p id=out>running</p><script>document.getElementById('out').textContent = 'ran in ' + self.origin</script></body>", 10);
   put("weekly-notes.md", "# Week of December 7\n\n- **Done:** the reading list\n", 20);

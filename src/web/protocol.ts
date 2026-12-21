@@ -602,7 +602,8 @@ export interface WebShelfFolder { name: string; count: number; updatedAt?: numbe
  * (at most 200 of 500 files each; older clients read `items` only).
  * `truncated`: a limit (10,000 entries looked at, 2,000 listed) cut something.
  */
-export interface WebShelf { items: WebShelfItem[]; folders: WebShelfFolder[]; truncated?: true }
+/** `pins`: what the owner pinned to the top, newest first: `<name>`, `<folder>/<name>`, or a folder `<folder>/` (absent from a server before pins). */
+export interface WebShelf { items: WebShelfItem[]; folders: WebShelfFolder[]; truncated?: true; pins?: string[] }
 /** A shelf file moved to the trash (DELETE /api/v1/shelf/file, `{ name, updatedAt as shown, confirm }`): `id` puts it back (POST /api/v1/shelf/restore) until `expiresAt`. */
 export interface WebShelfTrashed { id: string; name: string; folder?: string; expiresAt: number }
 
@@ -679,7 +680,7 @@ export interface WebBootstrap extends WebCatalog {
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
   /** Absent on older daemons. `homePage`: SHA-256 of the embedded room page, GET /home/page. */
-  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean };
+  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   rateLimit?: WebRateLimit;

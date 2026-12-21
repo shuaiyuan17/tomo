@@ -1212,6 +1212,14 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await snap();
     await page.locator("[data-shelf-search-close]").click();
   });
+  await s("shelf", "pinned", async (snap) => {
+    const pins = join(mockConfig.workspaceDir, "shelf", ".pins.json");
+    writeFileSync(pins, JSON.stringify({ v: 1, pins: ["Reading notes/", "winter-reading-list.pdf", "Kyoto trip/itinerary.md"] }));
+    await reset(page, "#shelf");
+    await page.locator('[data-shelf-section="pinned"]').waitFor();
+    await snap();
+    rmSync(pins);
+  });
   await s("shelf", "item-menu", async (snap) => {
     await reset(page, "#shelf");
     await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });

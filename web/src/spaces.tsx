@@ -107,7 +107,8 @@ function Instructions({ store, space }: { store: WebStore; space: WebSession }) 
   useEffect(() => {
     if (!open) return;
     let live = true;
-    setStatus(null);
+    // Nothing to type into until this opening's read arrives: it would overwrite what was typed.
+    setStatus(null); setLoaded(null);
     spaceInstructions(space.id).then((value) => { if (live) { setLoaded(value); setText(value.text); } })
       .catch((err: unknown) => { if (live) setStatus(errorKey(err)); });
     return () => { live = false; };
@@ -128,7 +129,7 @@ function Instructions({ store, space }: { store: WebStore; space: WebSession }) 
     <PopoverContent align="start" className="w-[min(26rem,calc(100vw-2rem))] rounded-xl p-3 text-[13px]">
       <div className="flex flex-col gap-2.5">
         <label htmlFor="space-instructions" className="font-medium">{t("spaces.instructionsLabel", { title: space.title })}</label>
-        <Textarea id="space-instructions" value={text} disabled={loaded === null} rows={10} placeholder={t("spaces.instructionsPlaceholder")}
+        <Textarea id="space-instructions" value={text} disabled={loaded === null} readOnly={busy} rows={10} placeholder={t("spaces.instructionsPlaceholder")}
           onChange={(e) => { setText(e.target.value); setStatus(null); }} className="max-h-[50vh] min-h-40 text-[16px] leading-relaxed md:text-[13px]" />
         <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">{t("spaces.instructionsNote")}</p>
         {status && <p role={status === "saved" ? "status" : "alert"} className={cn("m-0 text-[12px]", status === "saved" ? "text-muted-foreground" : "text-destructive")}>

@@ -369,7 +369,7 @@ export class WebChannel implements Channel {
       return;
     }
     for (const entry of loaded.entries) {
-      const sessionId = entry.chat ? webSessionId(entry.chat) : this.ownerId;
+      const sessionId = entry.chat !== undefined ? webSessionId(entry.chat) : this.ownerId;
       const request: WebRequest = { requestId: entry.requestId, state: entry.state, timestamp: entry.timestamp,
         ...(sessionId ? { sessionId } : {}), ...(entry.text !== undefined ? { text: entry.text } : {}),
         ...(entry.images?.length ? { images: entry.images } : {}),
@@ -379,7 +379,7 @@ export class WebChannel implements Channel {
         // History: a request whose turn completed was read, whatever the last run saw.
         ...(entry.state === "completed" ? { read: true } : {}) };
       if (entry.text !== undefined) this.pendingTextBytes += heldBytes(request);
-      this.receipts.set(entry.requestId, { digest: entry.digest, request, settled: true, ...(entry.chat ? { chat: entry.chat } : {}) });
+      this.receipts.set(entry.requestId, { digest: entry.digest, request, settled: true, ...(entry.chat !== undefined ? { chat: entry.chat } : {}) });
     }
     this.interruptedAtStart.push(...loaded.interrupted);
     this.unnotifiedAtStart.push(...loaded.unnotified);
@@ -416,7 +416,9 @@ export class WebChannel implements Channel {
     const attached = [...(input.images ?? []), ...(input.files ?? []).map((file) => `${file.id}:${file.type}:${file.name}`), ...(input.refiled ?? []).map((path) => `refiled:${path}`)];
     // What it replies to is part of the message (absent: the digest older receipts were recorded with).
     const replied = (input.reply ? `\0reply:${input.reply.reaction ?? ""}:${input.reply.text}` : "") + (input.shelf ? `\0shelf:${input.shelf.path}` : "");
-    const digest = createHash("sha256").update((attached.length ? `${input.text}\0${attached.join(",")}` : input.text) + replied).digest("hex");
+    // Where it goes is part of it too, so a request id reused in another space conflicts (the DM's digest is as before).
+    const where = space ? `\0to:${space}` : "";
+    const digest = createHash("sha256").update((attached.length ? `${input.text}\0${attached.join(",")}` : input.text) + replied + where).digest("hex");
     const previous = this.receipts.get(input.requestId);
     if (previous) {
       if (previous.digest !== digest) throw new WebError(409, "request_id_conflict");
@@ -862,7 +864,7 @@ export class WebChannel implements Channel {
     return spaceCall(() => this.requiredSpaces().instructions(space.id));
   }
 
-  saveSpaceInstructions(sessionId: string, text: string, rev: string | null): WebSpaceInstructions {
+  saveSpaceInstructions(sessionId: string, text: string, rev: string): WebSpaceInstructions {
     const space = this.knownSpace(sessionId);
     return spaceCall(() => this.requiredSpaces().saveInstructions(space.id, text, rev));
   }
@@ -882,13 +884,15 @@ export class WebChannel implements Channel {
     return this.receipts.get(requestId)?.request.sessionId ?? this.ownerId ?? undefined;
   }
 
-  /** The owner conversation or a registry group: what the browser catalog shows. Anything else is not found. */
+  /** The owner conversation, a registry group or a space: what the browser catalog shows. Anything else is not found. Only the first is `owner`. */
   private visibleKey(sessionId: string): { key: string; owner: boolean } {
     if (this.ownerId && sessionId === this.ownerId) {
       const key = this.ownerKey();
       if (!key) throw new WebError(409, "owner_setup_required");
       return { key, owner: true };
     }
+    const space = this.ownerId ? this.spaceFor(sessionId) : undefined;
+    if (space) return { key: spaceSessionKey(space.id), owner: false };
     let keys: readonly string[] = [];
     try { keys = this.sessionKeys?.() ?? []; } catch { /* unreadable registry: not found */ }
     const key = keys.find((k) => isGroupSessionKey(k) && webSessionId(k) === sessionId);
@@ -1178,12 +1182,15 @@ export class WebChannel implements Channel {
     return { ...receipt.request };
   }
   /** At least once: a crash before the record repeats the notice on the next start. */
-  announceInterrupted(note: (items: JournalEntry[]) => boolean): void {
-    const items = this.unnotifiedAtStart.splice(0);
-    if (items.length === 0) return;
-    // Only once the notice is durably queued; otherwise the next start announces it again.
-    if (!note(items)) return;
-    try { this.journal?.markNotified(items.map((e) => e.requestId)); } catch { /* Not recorded: the next start repeats it. */ }
+  /** Once per conversation (`chat`: `WEB_CHAT_ID` or a space's key), so each hears only of its own and one that cannot be told holds back no other. */
+  announceInterrupted(note: (items: JournalEntry[], chat: string) => boolean): void {
+    const byChat = new Map<string, JournalEntry[]>();
+    for (const item of this.unnotifiedAtStart.splice(0)) byChat.set(item.chat ?? WEB_CHAT_ID, [...(byChat.get(item.chat ?? WEB_CHAT_ID) ?? []), item]);
+    for (const [chat, items] of byChat) {
+      // Only once the notice is durably queued; otherwise the next start announces it again.
+      if (!note(items, chat)) continue;
+      try { this.journal?.markNotified(items.map((e) => e.requestId)); } catch { /* Not recorded: the next start repeats it. */ }
+    }
   }
   /** Interrupted requests (this run's restart or earlier ones) still awaiting the owner. */
   interruptedAwaiting(): string[] {

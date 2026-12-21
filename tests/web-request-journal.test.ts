@@ -319,4 +319,32 @@ describe("a request written in a space", () => {
     expect(second.unnotifiedAtStart.find((e) => e.requestId === requestId)?.chat).toBe("space:c1");
     expect(second.unnotifiedAtStart.find((e) => e.requestId === ownRequest)?.chat).toBeUndefined();
   });
+
+  it("keeps a request whose space it can no longer read out of the owner's DM", async () => {
+    const requestId = randomUUID();
+    const first = spaceRun();
+    await first.receive({ requestId, text: "a private draft", targetId: webSessionId("space:c1") });
+    writeFileSync(path, readFileSync(path, "utf8").replace('"chat":"space:c1"', '"chat":"space:c0"'));
+    const second = spaceRun();
+    expect(second.request(requestId).sessionId).not.toBe(second.ownerId);
+    expect(second.interruptedAwaitingByChat().get("owner")).toBeUndefined();
+    const told: string[] = [];
+    second.announceInterrupted((items, chat) => { told.push(`${chat}:${items.length}`); return chat !== "space:c0"; });
+    expect(told).toEqual(["space:c0:1"]);
+    // Not told, so the next start tries again.
+    expect(spaceRun().unnotifiedAtStart.map((e) => e.requestId)).toEqual([requestId]);
+  });
+
+  it("tells each conversation of its own, and one that cannot be told holds back no other", async () => {
+    const inSpace = randomUUID();
+    const inDm = randomUUID();
+    const first = spaceRun();
+    await first.receive({ requestId: inSpace, text: "draft", targetId: webSessionId("space:c1") });
+    await first.receive({ requestId: inDm, text: "hello" });
+    const second = spaceRun();
+    const told: string[] = [];
+    second.announceInterrupted((items, chat) => { told.push(`${chat}:${items.map((e) => e.requestId).join()}`); return chat === "owner"; });
+    expect(told.sort()).toEqual([`owner:${inDm}`, `space:c1:${inSpace}`].sort());
+    expect(spaceRun().unnotifiedAtStart.map((e) => e.requestId)).toEqual([inSpace]);
+  });
 });

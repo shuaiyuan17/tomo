@@ -12,7 +12,7 @@ import { watchBus } from "../src/watch/bus.js";
 import { WebData } from "../src/web/data.js";
 import { webSessionId } from "../src/web/owner.js";
 import { WebError, type WebEvent } from "../src/web/protocol.js";
-import { SpaceStore, spacesDir } from "../src/spaces/store.js";
+import { instructionsRevision, SpaceStore, spacesDir } from "../src/spaces/store.js";
 import { buildOpencodeRequest } from "../src/agent/opencode-wiring.js";
 import { rmSync } from "node:fs";
 
@@ -41,7 +41,7 @@ const refusal = async (work: Promise<unknown>) => work.then(() => "ok", (err: un
 describe("a space", () => {
   it("is made from the web, listed as a writable space, and answers in its own session with only its instructions and no tools", async () => {
     expect(web.createSpace("Rewrite")).toEqual({ id: spaceId });
-    web.saveSpaceInstructions(spaceId, "Rewrite drafts in my voice.", null);
+    web.saveSpaceInstructions(spaceId, "Rewrite drafts in my voice.", instructionsRevision(""));
     mockSdk.responseFn = () => ["Rewritten."];
     const requestId = randomUUID();
     await web.receive({ requestId, text: "make this nicer", targetId: spaceId }); await drainQueue(agent);
@@ -51,7 +51,10 @@ describe("a space", () => {
     expect(prompt).toContain("Rewrite drafts in my voice.");
     expect(prompt).not.toContain(mockWorkspace.systemPrompt);
     const options = mockSdk.optionsBySession.find((o) => o.sessionKey === SPACE)!.options;
-    expect(options).toMatchObject({ tools: [], allowedTools: [], mcpServers: {}, strictMcpConfig: true, settingSources: [], skills: [], plugins: [] });
+    expect(options).toMatchObject({ tools: [], allowedTools: [], mcpServers: {}, strictMcpConfig: true, settingSources: [], skills: [], plugins: [], permissionMode: "dontAsk" });
+    // A tool that arrived anyway (a server mounted later) is refused, not run.
+    expect(options.allowDangerouslySkipPermissions).toBeUndefined();
+    expect(options.canUseTool).toBeUndefined();
     expect((options.settings as Record<string, unknown>).disableClaudeAiConnectors).toBe(true);
 
     const blocks = events.flatMap((e) => e.type === "block" ? [e] : []);
@@ -67,7 +70,7 @@ describe("a space", () => {
 
   it("starts a new conversation on its new instructions once they are saved", async () => {
     web.createSpace("Rewrite");
-    const first = web.saveSpaceInstructions(spaceId, "Version one.", null);
+    const first = web.saveSpaceInstructions(spaceId, "Version one.", instructionsRevision(""));
     mockSdk.responseFn = () => ["ok"];
     await web.receive({ requestId: randomUUID(), text: "one", targetId: spaceId }); await drainQueue(agent);
     expect(store().getSdkSessionId(SPACE)).toBeDefined();
@@ -139,5 +142,21 @@ describe("a space", () => {
     expect(prepare.outsideWorkspace).toBe(false);
     expect(prepare.systemPrompt().join("\n")).toContain("SPACE PROMPT");
     expect(prepare.systemPrompt().join("\n")).not.toContain(mockWorkspace.systemPrompt);
+  });
+
+  it("conflicts when a request id is reused for another conversation, rather than answering for the first", async () => {
+    web.createSpace("Rewrite");
+    mockSdk.responseFn = () => ["ok"];
+    const requestId = randomUUID();
+    await web.receive({ requestId, text: "same text", targetId: spaceId }); await drainQueue(agent);
+    expect(await refusal(web.receive({ requestId, text: "same text" }))).toBe("409 request_id_conflict");
+    expect(await refusal(web.receive({ requestId, text: "same text", targetId: spaceId }))).toBe("ok");
+  });
+
+  it("shows its model on the Study's Model page, read-only", () => {
+    web.createSpace("Rewrite");
+    const withModels = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), models: { view: () => ({ current: "opus" }) as never, switch: () => ({ ok: true, changed: false }) as never } });
+    expect(withModels.model(spaceId)).toMatchObject({ sessionId: spaceId, writable: false });
+    expect(() => withModels.switchModel(spaceId, "sonnet", "opus")).toThrow("owner_dm_only");
   });
 });

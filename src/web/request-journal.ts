@@ -2,7 +2,6 @@ import { closeSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, re
 import { dirname } from "node:path";
 import { isEnoent, writeAllSync, writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
-import { spaceIdFromSessionKey } from "../sessions/keys.js";
 import { webReplySchema, type RequestState, type WebFiledFile, type WebReply } from "./protocol.js";
 import { parseShelfPath, type ShelfRef } from "../shelf/files.js";
 
@@ -121,7 +120,8 @@ export class WebRequestJournal {
       if (record?.op === "recv" && typeof record.id === "string" && typeof record.digest === "string") {
         entries.delete(record.id);
         entries.set(record.id, { requestId: record.id, digest: record.digest, timestamp: Number(record.ts) || 0,
-          state: "queued", ...(typeof record.chat === "string" && spaceIdFromSessionKey(record.chat) !== undefined ? { chat: record.chat } : {}),
+          // Kept as written even when it names no space now: only a record without one is the owner's DM.
+          state: "queued", ...(record.chat !== undefined ? { chat: typeof record.chat === "string" ? record.chat.slice(0, 128) : "invalid" } : {}),
           ...(typeof record.text === "string" ? { text: record.text } : {}),
           ...(Array.isArray(record.images) && record.images.every((p: unknown) => typeof p === "string") ? { images: record.images.slice(0, 6) } : {}),
           ...(Array.isArray(record.files) && record.files.every(isFiledFile) ? { files: record.files.slice(0, 6) } : {}),
@@ -210,7 +210,7 @@ export class WebRequestJournal {
   }
 
   private view(entry: Entry): JournalEntry {
-    return { requestId: entry.requestId, digest: entry.digest, timestamp: entry.timestamp, state: entry.state, ...(entry.chat ? { chat: entry.chat } : {}), ...copyPayload(entry) };
+    return { requestId: entry.requestId, digest: entry.digest, timestamp: entry.timestamp, state: entry.state, ...(entry.chat !== undefined ? { chat: entry.chat } : {}), ...copyPayload(entry) };
   }
 
   /** Holds text the owner has not dealt with yet: never evicted. */
@@ -256,7 +256,7 @@ export class WebRequestJournal {
     const lines: string[] = [];
     for (const entry of this.entries.values()) {
       const payload = this.pinned(entry) ? copyPayload(entry) : {};
-      lines.push(JSON.stringify({ op: "recv", id: entry.requestId, digest: entry.digest, ts: entry.timestamp, ...(entry.chat ? { chat: entry.chat } : {}), ...payload }));
+      lines.push(JSON.stringify({ op: "recv", id: entry.requestId, digest: entry.digest, ts: entry.timestamp, ...(entry.chat !== undefined ? { chat: entry.chat } : {}), ...payload }));
       if (TERMINAL.has(entry.state)) lines.push(JSON.stringify({ op: "state", id: entry.requestId, state: entry.state }));
       if (entry.resolved) lines.push(JSON.stringify({ op: "resolve", id: entry.requestId, how: entry.resolved }));
       if (entry.notified) lines.push(JSON.stringify({ op: "notified", id: entry.requestId }));

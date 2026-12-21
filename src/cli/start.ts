@@ -567,12 +567,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   const awaiting = web.interruptedAwaitingByChat();
   web.markRecorded(agent.recordedWebRequests(awaiting.get(WEB_CHAT_ID) ?? [], WEB_CHAT_ID));
   for (const [chat, ids] of awaiting) if (chat !== WEB_CHAT_ID) web.markRecorded(agent.recordedWebRequests(ids, chat));
-  // Each conversation hears only of its own: a space's text never reaches the owner's DM.
-  web.announceInterrupted((items) => {
-    const byChat = new Map<string, typeof items>();
-    for (const item of items) byChat.set(item.chat ?? WEB_CHAT_ID, [...(byChat.get(item.chat ?? WEB_CHAT_ID) ?? []), item]);
-    return [...byChat].every(([chat, list]) => agent.noteInterruptedWebRequests(list, chat));
-  });
+  web.announceInterrupted((items, chat) => agent.noteInterruptedWebRequests(items, chat));
 }
 
 /** The cron store (the same database the web process is given), how it is reported, and the home started on it. */

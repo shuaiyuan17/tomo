@@ -13,7 +13,7 @@
  */
 import { realpathSync } from "node:fs";
 import { log } from "../../logger.js";
-import { isTaskSessionKey } from "../../sessions/keys.js";
+import { isSpaceSessionKey, isTaskSessionKey } from "../../sessions/keys.js";
 import type { ReplyContext } from "../../agent/turn-request.js";
 import { SdkResultError } from "../../agent/sdk-result.js";
 import type { UsageRecorder } from "../../usage/ledger.js";
@@ -300,8 +300,8 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
       sessionID,
       storedMessages: () => host.sessions.context({ sessionID }),
       summarize: (stretch, signal) => this.summarize(request.model, stretch, signal),
-      // An owner's task has no recall_conversation: a stretch it could not summarize is not archived out of its sight.
-      archive: !isTaskSessionKey(request.key),
+      // An owner's task and a space have no recall_conversation: a stretch they could not summarize is not archived out of their sight.
+      archive: !isTaskSessionKey(request.key) && !isSpaceSessionKey(request.key),
     });
     if (context) binding.view = (messages, call) => context.view(messages, call);
     const unbindSession = started.bindings.bind(sessionID, binding);

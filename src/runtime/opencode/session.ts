@@ -27,7 +27,7 @@ import { EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, SdkResultError, SteerDeclinedErr
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError } from "../../agent/turn-timeouts.js";
 import type { ReplyContext } from "../../agent/turn-request.js";
 import { log } from "../../logger.js";
-import { isTaskSessionKey } from "../../sessions/keys.js";
+import { isSpaceSessionKey, isTaskSessionKey } from "../../sessions/keys.js";
 import { USAGE_LEDGER_VERSION, type UsageLedgerRow, type UsageRecorder } from "../../usage/ledger.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { ForceCompactOutcome } from "./context.js";
@@ -602,7 +602,7 @@ export class OpencodeSession implements RuntimeSession {
     const changed = !!outcome && (outcome.pruned !== null || outcome.summarized.length > 0 || outcome.archived.length > 0);
     if (!changed) return false;
     this.executing = true;
-    const admitted = this.sendPrompt(turn, overflowNote(outcome!, !isTaskSessionKey(this.deps.key)));
+    const admitted = this.sendPrompt(turn, overflowNote(outcome!, !isTaskSessionKey(this.deps.key) && !isSpaceSessionKey(this.deps.key)));
     try {
       await admitted;
     } catch (err) {

@@ -96,7 +96,7 @@ export function spaceInstructions(sessionId: string): Promise<WebSpaceInstructio
 }
 
 /** `rev`: the revision shown; a save over another one is refused (409 space_changed). */
-export function saveSpaceInstructions(sessionId: string, text: string, rev: string | null, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSpaceInstructions> {
+export function saveSpaceInstructions(sessionId: string, text: string, rev: string, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSpaceInstructions> {
   return mutate<WebSpaceInstructions>(`/spaces/${sessionId}/instructions`, "PUT", { text, rev }, bootstrap, refresh);
 }
 

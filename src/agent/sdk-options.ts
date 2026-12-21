@@ -374,10 +374,16 @@ export function sdkOptions(
  * A space's options: no built-in tool, no MCP server (Tomo's own included),
  * plugin, skill or setting source, and no claude.ai connector. Keyed by the
  * session key, so a space never gets a tool whatever its context says.
+ * `dontAsk` with nothing allowed refuses a tool that arrived anyway (a
+ * server mounted later), where `bypassPermissions` would run it.
  */
 function withoutTools<T extends { settings: Record<string, unknown>; plugins?: unknown[] }>(options: T) {
+  const rest: T & { canUseTool?: unknown; allowDangerouslySkipPermissions?: unknown } = { ...options };
+  delete rest.canUseTool;
+  delete rest.allowDangerouslySkipPermissions;
   return {
-    ...options,
+    ...rest,
+    permissionMode: "dontAsk" as const,
     tools: [] as string[],
     allowedTools: [] as string[],
     mcpServers: {},

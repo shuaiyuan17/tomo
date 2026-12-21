@@ -10,7 +10,8 @@ const spaceInstructionsSchema = z.string().max(64 * 1024);
 export const spaceCreateSchema = z.object({ title: spaceTitleSchema }).strict();
 export const spaceUpdateSchema = z.object({ title: spaceTitleSchema.optional(), pinned: z.boolean().optional() }).strict()
   .refine((input) => input.title !== undefined || input.pinned !== undefined, { message: "nothing to change" });
-export const spaceInstructionsSaveSchema = z.object({ text: spaceInstructionsSchema, rev: z.string().regex(/^[a-f0-9]{16}$/).nullable() }).strict();
+/** `rev` always: an empty space's is the revision of "". */
+export const spaceInstructionsSaveSchema = z.object({ text: spaceInstructionsSchema, rev: z.string().regex(/^[a-f0-9]{16}$/) }).strict();
 /** A space's instructions and their revision (a save names the one it edited). */
 export interface WebSpaceInstructions { text: string; rev: string }
 export interface WebSpaceCreated { id: string }

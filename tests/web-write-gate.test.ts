@@ -74,7 +74,7 @@ const ROUTES: Record<string, Route> = {
   "end a takeover": { method: "POST", path: `/takeovers/${ID}/finish`, body: { result: "failed" }, checks: FULL },
   "make a space": { method: "POST", path: "/spaces", body: { title: "Rewrite" }, checks: FULL },
   "rename or pin a space": { method: "PATCH", path: `/spaces/${SPACE}`, body: { pinned: true }, checks: FULL },
-  "save a space's instructions": { method: "PUT", path: `/spaces/${SPACE}/instructions`, body: { text: "Be brief.", rev: null }, checks: FULL },
+  "save a space's instructions": { method: "PUT", path: `/spaces/${SPACE}/instructions`, body: { text: "Be brief.", rev: "a".repeat(16) }, checks: FULL },
   "switch the model": { method: "POST", path: "/models", body: { sessionId: OWNER, model: "opus", from: "sonnet", confirm }, checks: ["csrf", "epoch", "body", "owner"] },
   "compact": { method: "POST", path: "/compact-request", body: {}, checks: LIKE_A_MESSAGE },
   "stop the turn": { method: "POST", path: "/stop", body: {}, checks: LIKE_A_MESSAGE },

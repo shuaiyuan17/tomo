@@ -5,7 +5,7 @@ import { log } from "../logger.js";
 import type { McpConnection } from "../mcp/live-status.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import type { RuntimeSession, ToolServersUpdate } from "../runtime/session.js";
-import { isTaskSessionKey } from "../sessions/keys.js";
+import { isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { getCurrentVersion } from "../version.js";
 import type { LiveSessionManagerDeps } from "./live-session-manager-deps.js";
 import { McpHealthMonitor, MCP_PRE_TURN_WAIT_MS } from "./mcp-health.js";
@@ -265,8 +265,9 @@ export class SessionMcp {
 
     for (const [key, session] of [...this.host.liveSessions]) {
       // A sub-session runs with no external MCP server (see sdk-options.ts),
-      // and a login or token refresh while it is live must not add one.
-      if (isTaskSessionKey(key)) continue;
+      // and a space with no tool at all: a login or token refresh while one
+      // is live must not add one.
+      if (isTaskSessionKey(key) || isSpaceSessionKey(key)) continue;
       // Nor one a group was not given.
       if (this.deps.groupMcpServers?.(key)?.includes(serverName) === false) continue;
       if (!session.isAlive()) continue;

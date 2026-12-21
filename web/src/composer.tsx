@@ -137,11 +137,21 @@ export const Composer = memo(function Composer({ handle, store, session, session
   useEffect(clearHandedDraft, []);
   /** The message the next send replies to (its quote, as the agent will read it). */
   const [replyingTo, setReplyingTo] = useState<{ id: string; who: Message; text: string } | null>(null);
-  // Another conversation: the reply strip is gone with the one it was for (at once: nothing plays on a switch).
+  // Another conversation: the reply strip is gone with the one it was for (at once: nothing plays on a switch),
+  // and each conversation keeps its own draft, so text written in a space is never sent to another.
   const [replySession, setReplySession] = useState(sessionId);
   /** The Shelf file the next send asks about ("Ask about this" on the Shelf): the owner's own conversation only. */
   const [asking, setAsking] = useState<ShelfAsk | null>(null);
-  if (replySession !== sessionId) { setReplySession(sessionId); setReplyingTo(null); setAsking(null); }
+  const drafts = useRef(new Map<string, string>());
+  if (replySession !== sessionId) {
+    setReplySession(sessionId); setReplyingTo(null); setAsking(null);
+    // From no conversation yet (the catalog loading) is not a switch: a draft handed over by a reload stays.
+    if (replySession) {
+      drafts.current.set(replySession, draft);
+      setDraft(drafts.current.get(sessionId) ?? "");
+      drafts.current.delete(sessionId);
+    }
+  }
   const ownConversation = !!session && session.kind === "dm" && session.writable && session.id === bootstrap?.ownerId;
   useEffect(() => {
     if (!ownConversation || away) return;
@@ -195,7 +205,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
   /** The request last checked on with "Check message status". */
   const [checked, setChecked] = useState<string | null>(null);
   // Another conversation: the reply and a one-off note belonged to the last one.
-  useEffect(() => { setReplyingTo(null); setNote({ text: null, at: "" }); }, [sessionId]);
+  useEffect(() => { setReplyingTo(null); setNote({ text: null, at: "" }); endResend(); }, [sessionId]);
   /** Interrupted request being resent from the composer (dismissed once the resend is accepted). */
   const [resending, setResending] = useState<Resend | null>(null);
   /** The current restore; bumped whenever the resend is replaced or ends, so a late result is dropped. */
@@ -237,11 +247,13 @@ export const Composer = memo(function Composer({ handle, store, session, session
 
   // What a reload would lose (the draft itself is handed over, finished uploads are kept by their ids;
   // after a reload those come back as tray items still "uploading", and canSendWith waits for them).
-  const unsafe = sending || !!resending || !!replyingTo;
+  // A reload hands over the owner conversation's draft only (the page opens there): one kept for a space holds it back.
+  const unsafe = sending || !!resending || !!replyingTo || (session?.kind === "space" && draft !== "") || [...drafts.current.values()].some(Boolean);
   const { survivesReload } = attachments;
-  const reloadState = useRef({ unsafe, draft });
-  useEffect(() => { reloadState.current = { unsafe, draft }; });
-  useEffect(() => keepDraft({ busy: () => reloadState.current.unsafe || !survivesReload(), draft: () => reloadState.current.draft }), [survivesReload]);
+  const space = session?.kind === "space";
+  const reloadState = useRef({ unsafe, draft, space });
+  useEffect(() => { reloadState.current = { unsafe, draft, space }; });
+  useEffect(() => keepDraft({ busy: () => reloadState.current.unsafe || !survivesReload(), draft: () => reloadState.current.space ? "" : reloadState.current.draft }), [survivesReload]);
   const canSend = writable && canSendWith(draft, attachments.items) && !sending && !restoring && !uncertain && live;
 
   /** Takes the sent text out of the draft, keeping whatever was typed since; never mid-composition. */

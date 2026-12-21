@@ -70,13 +70,16 @@ it("is made, given instructions, written to and pinned from the sidebar; its rep
   await browserExpect(pinned).toBeVisible();
   await page.screenshot({ path: "test-results/spaces-desktop.png" });
 
-  // The owner's DM is still the owner's: picking it shows none of the space's messages.
+  // The owner's DM is still the owner's: picking it shows none of the space's messages, nor a draft left in the space.
+  await field.fill("a draft for the space only");
   await page.getByRole("button", { name: /Conversations|Session/ }).first().click();
   await page.getByRole("menuitemradio").first().click();
-  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveAttribute("placeholder", "What's on your mind?");
+  await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
+  await browserExpect(field).toHaveValue("");
   await browserExpect(page.locator(".message.assistant").getByText("A better draft.")).toHaveCount(0);
   await pinned.click();
   await browserExpect(page.locator(".message.assistant").getByText("A better draft.")).toBeVisible();
+  await browserExpect(field).toHaveValue("a draft for the space only");
 });
 
 it("fits a phone: the drawer shows the spaces, and nothing runs off the side", async () => {

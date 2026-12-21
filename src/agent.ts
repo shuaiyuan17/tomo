@@ -154,15 +154,16 @@ export class Agent extends AgentParts {
         return { text, rev: instructionsRevision(text) };
       },
       saveInstructions: (id, text, rev) => {
-        const next = store.writeInstructions(id, text, rev);
+        store.checkInstructions(id, text, rev);
+        // The conversation ends before the new text is written: a save cut off
+        // between the two leaves a new conversation on the old instructions,
+        // never an old one resumed with new text shown.
         const key = spaceSessionKey(id);
         this.liveSessionManager.closeForNewSession(key);
         this.sessions.clearSdkSessionId(key);
-        // As /new: where the new conversation begins, for the runtime hand-off.
-        if (config.runtimes.opencode.enabled) {
-          try { this.sessions.markConversationStart(key); } catch (err) { log.warn({ err, key }, "Could not record where the space's new conversation begins"); }
-        }
-        return { text, rev: next };
+        // Also with OpenCode off: a later switch must hand over nothing from before.
+        try { this.sessions.markConversationStart(key); } catch (err) { log.warn({ err, key }, "Could not record where the space's new conversation begins"); }
+        return { text, rev: store.writeInstructions(id, text, rev) };
       },
     };
   }

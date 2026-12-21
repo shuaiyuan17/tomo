@@ -63,6 +63,14 @@ describe("SpaceStore", () => {
     writeFileSync(join(spacesDir(home), "spaces.json"), JSON.stringify({ nextId: 2, spaces: [{ id: "c1", title: "A", createdAt: 1 }, { id: "../x", title: "B", createdAt: 1 }] }));
     expect(code(() => store.list())).toBe("space_store_unreadable");
     expect(readFileSync(join(spacesDir(home), "spaces.json"), "utf8")).toContain("../x");
+    for (const index of [
+      { nextId: 2, spaces: [{ id: "c1", title: "A", createdAt: 1 }, { id: "c1", title: "B", createdAt: 1 }] },
+      { nextId: 1, spaces: [{ id: "c1", title: "A", createdAt: 1 }] },
+      { nextId: 1.5, spaces: [] },
+    ]) {
+      writeFileSync(join(spacesDir(home), "spaces.json"), JSON.stringify(index));
+      expect(code(() => store.create("C")), JSON.stringify(index)).toBe("space_store_unreadable");
+    }
   });
 });
 

@@ -115,16 +115,26 @@ export class SpaceStore {
     }
   }
 
+  /** Throws what `writeInstructions` would refuse now, writing nothing. */
+  checkInstructions(id: string, text: string, rev: string | null): void {
+    checkInstructionsSize(text);
+    this.checkCurrent(id, rev);
+  }
+
   /** `rev`: the revision the page last read; null to skip the check. */
   writeInstructions(id: string, text: string, rev: string | null): string {
     checkInstructionsSize(text);
     return this.locked(() => {
-      if (!this.readIndex().spaces.some((s) => s.id === id)) throw new SpaceError("space_not_found");
-      if (rev !== null && instructionsRevision(this.readInstructions(id)) !== rev) throw new SpaceError("space_changed");
+      this.checkCurrent(id, rev);
       mkdirSync(join(this.dir, id), { recursive: true, mode: 0o700 });
       writeFileAtomicSync(join(this.dir, id, INSTRUCTIONS_FILE), text, { mode: 0o600 });
       return instructionsRevision(text);
     });
+  }
+
+  private checkCurrent(id: string, rev: string | null): void {
+    if (!this.readIndex().spaces.some((s) => s.id === id)) throw new SpaceError("space_not_found");
+    if (rev !== null && instructionsRevision(this.readInstructions(id)) !== rev) throw new SpaceError("space_changed");
   }
 
   private locked<T>(fn: () => T): T {
@@ -147,13 +157,17 @@ export class SpaceStore {
     } catch {
       throw new SpaceError("space_store_unreadable");
     }
-    if (!isRecord(parsed) || !Array.isArray(parsed.spaces) || typeof parsed.nextId !== "number" || !Number.isInteger(parsed.nextId) || parsed.nextId < 1) {
+    if (!isRecord(parsed) || !Array.isArray(parsed.spaces) || !Number.isSafeInteger(parsed.nextId) || (parsed.nextId as number) < 1) {
       throw new SpaceError("space_store_unreadable");
     }
+    const nextId = parsed.nextId as number;
     const spaces = parsed.spaces.map(parseSpace);
     // A rewrite would drop the entry it cannot read.
     if (spaces.some((s) => s === undefined)) throw new SpaceError("space_store_unreadable");
-    return { nextId: parsed.nextId, spaces: spaces as Space[] };
+    const ids = (spaces as Space[]).map((s) => Number(s.id.slice(1)));
+    // Two entries for one id, or an id still to be handed out, would put two spaces on one conversation.
+    if (new Set(ids).size !== ids.length || ids.some((n) => n >= nextId)) throw new SpaceError("space_store_unreadable");
+    return { nextId, spaces: spaces as Space[] };
   }
 
   private writeIndex(index: SpaceIndex): void {

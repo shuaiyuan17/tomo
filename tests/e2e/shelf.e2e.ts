@@ -360,10 +360,11 @@ it("puts what changed today first, a folder's too, under folder tags that wrap; 
   await page.keyboard.press("Escape");
   await browserExpect(page).toHaveURL(/#shelf$/);
   await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
-  // Name: one list, the top's files only.
+  // Name: one list of what Recent shows (a folder's file from today too), in another order.
   await (await shelfMenu()).getByRole("menuitemradio", { name: "Name" }).click();
   await browserExpect(sections).toHaveCount(2);
-  await browserExpect(page.locator("[data-shelf-item]")).toHaveText([/Older note/, /Today note/]);
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveText([/Older note/, /Route.*Trip/, /Today note/]);
+  await browserExpect(page.getByRole("region", { name: "By name" })).toBeVisible();
   await (await shelfMenu()).getByRole("menuitemradio", { name: "Recent" }).click();
   // The grid, kept across a reload.
   await (await shelfMenu()).getByRole("menuitemradio", { name: "Grid" }).click();
@@ -382,6 +383,68 @@ it("puts what changed today first, a folder's too, under folder tags that wrap; 
   expect(new Set(boxes.map((b) => b.top)).size).toBeGreaterThan(3);
   for (const box of boxes) expect(box.left >= 0 && box.right <= 390).toBe(true);
   expect(await page.locator('[data-shelf-section="folders"] ul').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+it("on a wide screen, a folder's file opened from the top list keeps the top list under it, whatever is picked after", async () => {
+  const sinceMidnight = (Date.now() - dayStart(Date.now())) / 1000;
+  put("today.md", "# Today note\n", sinceMidnight / 4);
+  put("Trip/route.md", "# Route\n", sinceMidnight / 2);
+  put("older.html", "<title>Older app</title>", sinceMidnight + 40 * 86_400);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  await page.getByRole("button", { name: "Open Route" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/route\.md$/);
+  const title = page.getByRole("region", { name: "Shelf" }).getByRole("heading", { level: 1 });
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Route");
+  await browserExpect(title).toHaveText("Shelf");
+  // A type the file is not: the top list, narrowed, never the file's folder; the file stays beside it.
+  await pickType("Apps");
+  await browserExpect(typeTag()).toHaveText("Apps");
+  await browserExpect(page.getByRole("button", { name: "View and filter, showing only Apps" })).toBeVisible();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveText([/Older app/]);
+  await browserExpect(title).toHaveText("Shelf");
+  await browserExpect(page.locator("[data-shelf-back]")).toHaveCount(0);
+  await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Route");
+  // Another order, then the type cleared: still the top list.
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Size" }).click();
+  await browserExpect(title).toHaveText("Shelf");
+  await typeTag().click();
+  await browserExpect(typeTag()).toHaveCount(0);
+  await browserExpect(title).toHaveText("Shelf");
+  await browserExpect(page.locator('[data-shelf-item="today.md"]')).toBeVisible();
+  await browserExpect(page.getByRole("button", { name: "Open Route" })).toHaveAttribute("aria-current", "true");
+});
+
+it("the menu works from the keyboard, keeps the order across a reload, and a stored choice that is not one falls back", async () => {
+  put("b.md", "# Bravo\n", 10);
+  put("a.md", "# Alpha\n", 20);
+  await page.evaluate(() => { localStorage.setItem("tomo.shelf.view", "tiles"); localStorage.setItem("tomo.shelf.sort", "{bad"); });
+  await goShelf();
+  const items = page.locator("[data-shelf-item]");
+  await browserExpect(items).toHaveText([/Bravo/, /Alpha/]);
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-view", "list");
+  const button = page.getByTestId("shelf").getByRole("button", { name: "View and filter" });
+  const menu = page.getByRole("menu");
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(menu.getByRole("menuitemradio", { name: "List" })).toBeFocused();
+  // Radix moves focus a task after the key: each step is awaited.
+  for (const next of ["Grid", "Recent", "Name"]) {
+    await page.keyboard.press("ArrowDown");
+    await browserExpect(menu.getByRole("menuitemradio", { name: next })).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
+  await browserExpect(menu).toHaveCount(0);
+  await browserExpect(items).toHaveText([/Alpha/, /Bravo/]);
+  await browserExpect(button).toBeFocused();
+  await page.keyboard.press("Enter");
+  await browserExpect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await browserExpect(menu).toHaveCount(0);
+  await browserExpect(button).toBeFocused();
+  await page.reload();
+  await browserExpect(items).toHaveText([/Alpha/, /Bravo/]);
 });
 
 it("searches names across folders, best first with the match marked; a type narrows; / opens it, Escape clears then closes", async () => {
@@ -522,7 +585,7 @@ it("pins a file and a folder to the top from their menus, kept by the server acr
   await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Pin to top" }).click();
   await browserExpect(tags).toHaveText([/Trip/, /Alpha/]);
-  await browserExpect(page.getByRole("button", { name: "Open folder Trip, pinned" })).toBeVisible();
+  await browserExpect(page.getByRole("button", { name: "Open folder Trip, 1 file, pinned" })).toBeVisible();
   expect(JSON.parse(readFileSync(join(shelf, ".pins.json"), "utf8"))).toEqual({ v: 1, pins: ["Trip/", "Trip/plan.md", "old-notes.md"] });
   // Kept by the server.
   await page.reload();

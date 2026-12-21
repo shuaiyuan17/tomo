@@ -1,7 +1,6 @@
 /**
  * Searching the Shelf by name, in the browser: titles, file names and folder
- * names, every folder included. The iOS app keeps the same rules; change both
- * together.
+ * names, every folder included. The iOS app has yet to follow these rules.
  *
  * Case, width and accents are ignored (NFKD, combining marks dropped, then
  * lower case), and each character keeps its place, so a match can be marked

@@ -2,8 +2,8 @@ import type { ShelfKind } from "../../../src/shelf/files.js";
 
 /**
  * How the Shelf sorts: a type filter (in the page's menu), Pinned, and
- * Today, This week and Earlier. The iOS app (TomoKit's Shelf) keeps the same rules;
- * change both together.
+ * Today, This week and Earlier. The iOS app (TomoKit's Shelf) has yet to
+ * follow these rules.
  */
 export type ShelfCategory = "apps" | "docs" | "pdf" | "images" | "slides" | "other";
 export type ShelfSort = "recent" | "name" | "size";
@@ -85,8 +85,15 @@ export function shelfEverything<T>(top: readonly T[], folders: ReadonlyArray<{ i
   return [...top, ...folders.flatMap((folder) => folder.items)];
 }
 
+const pathOf = (item: { name: string; folder?: string }) => item.folder ? `${item.folder}/${item.name}` : item.name;
+
+const byPath = (a: { name: string; folder?: string }, b: { name: string; folder?: string }) => {
+  const [x, y] = [pathOf(a), pathOf(b)];
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
 function byRecent<T extends Listed>(items: T[]): T[] {
-  return items.sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
+  return items.sort((a, b) => b.updatedAt - a.updatedAt || byPath(a, b));
 }
 
 /** Recent: newest first. Name: by title as people read it (numbers in order). Size: largest first. */
@@ -98,12 +105,10 @@ export function shelfSorted<T extends Listed>(items: readonly T[], sort: ShelfSo
   return copy.sort((a, b) => collator.compare(a.title, b.title) || collator.compare(a.folder ?? "", b.folder ?? ""));
 }
 
-const pathOf = (item: { name: string; folder?: string }) => item.folder ? `${item.folder}/${item.name}` : item.name;
-
 /** The pinned files among `items`, in pin order (`pins`: shelf paths, newest pin first; a folder's ends with a slash). */
 export function shelfPinned<T extends Listed>(items: readonly T[], pins: readonly string[]): T[] {
-  const byPath = new Map(items.map((item) => [pathOf(item), item]));
-  return pins.flatMap((pin) => byPath.get(pin) ?? []);
+  const atPath = new Map(items.map((item) => [pathOf(item), item]));
+  return pins.flatMap((pin) => atPath.get(pin) ?? []);
 }
 
 /** Folders, the pinned ones first in pin order, then the rest as they were. */

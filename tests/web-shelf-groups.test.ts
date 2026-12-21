@@ -89,6 +89,12 @@ describe("shelf sorting", () => {
     expect(shelfSorted(items, "name").map((i) => i.title)).toEqual(["Älpha", "report 9", "Report 10"]);
     expect(shelfSorted(items, "size").map((i) => i.size)).toEqual([50, 5, 1]);
   });
+
+  it("by recent, the same time ordered by path, so a folder's file and a top one never swap between reads", () => {
+    const same = [file("a.md", 5, { folder: "x" }), file("b.md", 5)];
+    expect(shelfSorted(same, "recent").map((i) => i.folder ? `${i.folder}/${i.name}` : i.name)).toEqual(["b.md", "x/a.md"]);
+    expect(shelfSorted([...same].reverse(), "recent").map((i) => i.name)).toEqual(["b.md", "a.md"]);
+  });
 });
 
 describe("shelf pins", () => {

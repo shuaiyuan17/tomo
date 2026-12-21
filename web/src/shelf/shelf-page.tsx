@@ -26,7 +26,6 @@ import { useResource } from "../study-data.js";
 import { useWaitShown } from "../motion.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { useToday } from "../subsessions.js";
-import { useItemTime } from "../use-now.js";
 import { trapTab, useMediaQuery } from "../layers.js";
 import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { isVideoName, VideoPlayer } from "../video-player.js";
@@ -154,10 +153,11 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
   const folderGone = !!folder && !!listing && !inFolder;
   const items = listing ? (folder ? inFolder?.items ?? [] : listing.items) : undefined;
   const item = name && items ? items.find((i) => i.name === name) : undefined;
-  // The top list stays under a folder's file opened from it, while it still shows that file.
+  // The top list stays under a folder's file opened from it (Today, a type, a search), whatever is picked
+  // or typed afterwards: the list never jumps into the file's folder.
   const topList = useMemo(() => listing && (searching ? shelfSearchList(shelfEverything(listing.items, folders), folders, query, category)
     : shelfList(listing.items, folders, null, category, sort, today, pins)), [listing, folders, category, sort, today, searching, query, pins]);
-  const overTop = !!item && !!folder && topListState() && !!topList?.sections.some((s) => s.items.includes(item));
+  const overTop = !!name && !!folder && topListState();
   const listFolder = overTop ? null : folder;
   const shownFolder = listFolder ? inFolder : undefined;
   const list = useMemo(() => !listing ? undefined : !listFolder ? topList : shownFolder && (searching ? shelfSearchList(shownFolder.items, [], query, category)
@@ -210,7 +210,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
       className="mb-4 inline-flex h-7 items-center gap-1 rounded-full bg-foreground pr-2 pl-3 text-[12.5px] text-background transition-[scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8">
       {t(`filter.${picked}`)}<X className="size-3.5 opacity-70" strokeWidth={2} aria-hidden="true" /></button>}
     {list && (list.sections.length > 0 || (list.folders ?? (picked === "all" && !listFolder ? folders : [])).length > 0) && <ShelfList key={`${listFolder ?? ""}:${searching}`} sections={list.sections}
-      folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} folder={folder} name={name} select={wide} enter={waited && !searching} />}
+      folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} sort={sort} folder={folder} name={name} select={wide} enter={waited && !searching} />}
   </div>;
   let page;
   if (wide) {
@@ -285,25 +285,22 @@ function shelfSearchList(everything: readonly WebShelfItem[], folders: readonly 
 /**
  * A folder's files, or the top's. Recent: Pinned first, then, at the top
  * with every type, Today (in folders too), This week, Earlier. A type picked at the top looks through
- * every file, folders included. Another order than Recent is one list (at
- * the top with every type, the top's files: a folder's stay in it).
+ * every file, folders included. Another order than Recent is one list of
+ * the same files.
  */
 function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolder[], folder: string | null, category: ShelfCategory | "all", sort: ShelfSort, today: number,
   pins: readonly string[]): ShelfListContent {
   const everything = folder ? [...top] : shelfEverything(top, folders);
   const categories = shelfCategories(everything);
   const picked = category !== "all" && categories.includes(category) ? category : "all";
-  const pool = picked === "all" && !folder ? [...top] : [...shelfFiltered(everything, picked)];
-  let sections: ShelfSection[];
-  if (sort !== "recent") sections = [{ key: "all", items: shelfSorted(pool, sort) }];
-  else {
-    const home = picked === "all" && !folder;
-    // Pinned first (at the top with every type, a folder's pinned files too), each file once.
-    const pinned = shelfPinned(home ? everything : pool, pins);
-    const once = new Set(pinned);
-    const split = home ? shelfHome(top, folders, today) : shelfSections(shelfSorted(pool, "recent"), today);
-    sections = [{ key: "pinned", items: pinned }, ...SHELF_WHENS.map((key) => ({ key, items: split[key].filter((item) => !once.has(item)) }))];
-  }
+  const home = picked === "all" && !folder;
+  const pool = home ? [...top] : [...shelfFiltered(everything, picked)];
+  // Pinned first (at the top with every type, a folder's pinned files too), each file once.
+  const pinned = shelfPinned(home ? everything : pool, pins);
+  const once = new Set(pinned);
+  const split = home ? shelfHome(top, folders, today) : shelfSections(shelfSorted(pool, "recent"), today);
+  const sections: ShelfSection[] = [{ key: "pinned", items: pinned }, ...SHELF_WHENS.map((key) => ({ key, items: split[key].filter((item) => !once.has(item)) }))];
+  if (sort !== "recent") return { sections: [{ key: "all" as const, items: shelfSorted(sections.flatMap((s) => s.items), sort) }].filter((s) => s.items.length > 0), categories };
   return { sections: sections.filter((s) => s.items.length > 0), categories };
 }
 
@@ -366,7 +363,7 @@ function ShelfMenu({ view, onView, category, categories, onCategory, sort, onSor
   return <DropdownMenu modal={false}>
     <Tip label={t("menu.label")} side="bottom">
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={t("menu.label")} data-shelf-menu="" data-filtered={filtered || undefined}
+        <Button variant="ghost" size="icon" aria-label={filtered ? t("menu.labelFiltered", { type: t(`filter.${category}`) }) : t("menu.label")} data-shelf-menu="" data-filtered={filtered || undefined}
           className={cn("size-8 shrink-0 rounded-lg max-phone:size-9 pointer-coarse:size-9 [&_svg:not([class*='size-'])]:size-4",
             filtered ? "bg-foreground text-background hover:bg-foreground/85 hover:text-background" : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground")}>
           <ListFilter strokeWidth={1.75} /></Button>
@@ -423,8 +420,8 @@ function Missing({ name }: { name: string }) {
  * after another. Arrived at once, the items it opened with are simply there;
  * one shown later (another type, a new item) still rises in.
  */
-function ShelfList({ sections, folders, marks, listFolder, view, folder, name, select, enter }: {
-  sections: readonly ShelfSection[]; folders: readonly WebShelfFolder[]; marks?: ReadonlyMap<string, readonly [number, number]>; listFolder: string | null; view: ShelfView;
+function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, name, select, enter }: {
+  sections: readonly ShelfSection[]; folders: readonly WebShelfFolder[]; marks?: ReadonlyMap<string, readonly [number, number]>; listFolder: string | null; view: ShelfView; sort: ShelfSort;
   folder: string | null; name: string | null; select: boolean; enter: boolean;
 }) {
   const { t } = useTranslation("shelf");
@@ -439,7 +436,7 @@ function ShelfList({ sections, folders, marks, listFolder, view, folder, name, s
       </ul>
     </nav>}
     {sections.map(({ key, items }) => <section key={key} aria-labelledby={key === "all" || key === "results" ? undefined : `shelf-${key}`}
-      aria-label={key === "all" ? t("label") : key === "results" ? t("search.results", { count: items.length }) : undefined} data-shelf-section={key} className="mb-6 last:mb-0">
+      aria-label={key === "all" ? (sort === "size" ? t("section.bySize") : t("section.byName")) : key === "results" ? t("search.results", { count: items.length }) : undefined} data-shelf-section={key} className="mb-6 last:mb-0">
       {key !== "all" && key !== "results" && <h2 id={`shelf-${key}`} className="m-0 mb-2 px-0.5 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
       <ul className={cn("m-0 list-none p-0", view === "list" ? cn(card, "overflow-hidden") : "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2")}>
         {items.map((entry) => {
@@ -553,11 +550,10 @@ function ShelfSkeleton() {
 /** Today: the time. Yesterday, then the weekday within this week. Earlier: the date (with the year when another). */
 function useShelfTime(at: number): string {
   const today = useToday();
-  const now = useItemTime(at);
   if (at >= today) return formatDate(at, { hour: "numeric", minute: "2-digit" });
   if (at >= dayStart(today - 1)) { const day = formatRelativeUnit(-1, "day"); return day.charAt(0).toLocaleUpperCase() + day.slice(1); }
   if (at >= weekStart(today)) return formatDate(at, { weekday: "long" });
-  return formatDate(at, { month: "short", day: "numeric", ...(new Date(at).getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}) });
+  return formatDate(at, { month: "short", day: "numeric", ...(new Date(at).getFullYear() !== new Date(today).getFullYear() ? { year: "numeric" } : {}) });
 }
 
 /** Kind (in a list), folder (outside it), time; "Updated … · runs sandboxed, offline" above a page. */
@@ -583,7 +579,7 @@ const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }
   const Icon = pinned ? Pin : FolderIcon;
   return <div className="relative flex min-w-0 max-w-full" {...(actions.canPin ? press : {})}>
     <button type="button" data-shelf-folder={folder.name} data-pinned={pinned || undefined} data-press="control" onClick={() => enterFolder(folder.name)}
-      aria-label={pinned ? t("folder.openPinned", { name: folder.name }) : t("folder.open", { name: folder.name })}
+      aria-label={pinned ? t("folder.openPinned", { name: folder.name, count: folder.count }) : t("folder.open", { name: folder.name, count: folder.count })}
       className="flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-card px-3 text-[13px] text-foreground shadow-(--shadow-card) transition-[border-color,scale] outline-none select-none hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-9 [-webkit-touch-callout:none]">
       <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
       <span className="truncate">{folder.name}</span>

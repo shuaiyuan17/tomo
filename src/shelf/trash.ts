@@ -12,7 +12,14 @@ import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, t
  * Every path is checked as the file routes check theirs (files.ts): the
  * shelf a real directory exactly there, a folder a real directory in it, the
  * file an ordinary single-link file, never through a link. A refusal of any
- * kind is the one `not_found`, as the read routes answer.
+ * kind is the one `not_found`, as the read routes answer; a failure after the
+ * checks passed (the disk full, a directory that cannot be made) is `failed`,
+ * so a client never takes a file still there for gone.
+ *
+ * Known limit: between the last check and the rename (or the link), a folder
+ * swapped for a link by something already writing in the shelf could aim the
+ * call elsewhere. Restore checks after the link and undoes it; delete only
+ * ever moves a file it opened inside the shelf into the shelf's own trash.
  */
 
 const SHELF_TRASH_DIR = ".trash";
@@ -20,22 +27,25 @@ const SHELF_TRASH_DIR = ".trash";
 export const SHELF_TRASH_DAYS = 30;
 const TRASH_MS = SHELF_TRASH_DAYS * 86_400_000;
 /** `<deletedAt ms>-<16 hex>`: the time it expires from is in the id, so a lost record still expires. */
-const TRASH_ID = /^(\d{13})-([0-9a-f]{16})$/;
+export const SHELF_TRASH_ID = /^(\d{13})-([0-9a-f]{16})$/;
 /** Inside an entry, beside the file: a dot name no shelf file can have. */
 const RECORD = ".item.json";
 const MAX_RECORD_BYTES = 4096;
 
 interface ShelfTrashed { id: string; name: string; folder?: string; expiresAt: number }
 
-export type ShelfDeleteResult = { trashed: ShelfTrashed } | { refused: "not_found" | "changed" };
-export type ShelfRestoreResult = { item: ShelfItem } | { refused: "not_found" | "taken" };
+export type ShelfDeleteResult = { trashed: ShelfTrashed } | { refused: "not_found" | "changed" | "failed" };
+/** `item` absent: put back, but it could not be listed just after (Tomo moved it meanwhile). */
+export type ShelfRestoreResult = { item?: ShelfItem } | { refused: "not_found" | "taken" | "failed" };
+/** Tests only: runs at the last moment before the move or the link, to stand in for a race. */
+export interface ShelfTrashHooks { beforeMove?: () => void; beforeLink?: () => void }
 
 /**
  * Moves `<name>` or `<folder>/<name>` to the trash, only if it is still the
  * version the page showed (`updatedAt`, epoch ms as listed): Tomo may be
  * writing it again. Only a file, never a folder.
  */
-export function trashShelfFile(workspaceDir: string, path: string, updatedAt: number, now = Date.now()): ShelfDeleteResult {
+export function trashShelfFile(workspaceDir: string, path: string, updatedAt: number, now = Date.now(), hooks: ShelfTrashHooks = {}): ShelfDeleteResult {
   const notFound = { refused: "not_found" } as const;
   const parsed = parseShelfPath(path);
   if (!parsed) return notFound;
@@ -49,22 +59,25 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
   const file = ordinaryFile(source);
   if (!file) return notFound;
   if (Math.round(file.mtimeMs) !== updatedAt) return { refused: "changed" };
-  const trash = trashDirectory(dir, true);
+  const failed = { refused: "failed" } as const;
+  try { mkdirSync(join(dir, SHELF_TRASH_DIR), { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") return failed; }
+  const trash = trashDirectory(dir);
   if (!trash) return notFound;
   const id = `${now}-${randomBytes(8).toString("hex")}`;
   const entry = join(trash, id);
-  try { mkdirSync(entry, { mode: 0o700 }); } catch { return notFound; }
+  try { mkdirSync(entry, { mode: 0o700 }); } catch { return failed; }
   const record: TrashRecord = { v: 1, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), deletedAt: now };
-  try {
-    writeFileSync(join(entry, RECORD), JSON.stringify(record), { flag: "wx", mode: 0o600 });
-    // Checked again just before the move: still the same file, its folder still the real one.
-    const again = ordinaryFile(source);
-    if (!again || again.ino !== file.ino || again.dev !== file.dev) throw new Error("changed");
-    if (parsed.folder !== undefined && folderPath(dir, parsed.folder) !== parent) throw new Error("moved");
-    renameSync(source, join(entry, parsed.name));
-  } catch {
+  try { writeFileSync(join(entry, RECORD), JSON.stringify(record), { flag: "wx", mode: 0o600 }); }
+  catch { removeEntry(entry); return failed; }
+  hooks.beforeMove?.();
+  // Checked again just before the move: still the same file, its folder still the real one.
+  const again = ordinaryFile(source);
+  const sameFolder = parsed.folder === undefined ? sameShelf(workspaceDir, dir) : folderPath(dir, parsed.folder) === parent;
+  if (!again || again.ino !== file.ino || again.dev !== file.dev || !sameFolder) { removeEntry(entry); return notFound; }
+  try { renameSync(source, join(entry, parsed.name)); }
+  catch (error) {
     removeEntry(entry);
-    return notFound;
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? notFound : failed;
   }
   return { trashed: { id, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), expiresAt: now + TRASH_MS } };
 }
@@ -74,14 +87,14 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
  * then an unlink, which fails on a name taken meanwhile); its folder is made
  * again when it is gone.
  */
-export async function restoreShelfFile(workspaceDir: string, id: string, now = Date.now()): Promise<ShelfRestoreResult> {
+export async function restoreShelfFile(workspaceDir: string, id: string, now = Date.now(), hooks: ShelfTrashHooks = {}): Promise<ShelfRestoreResult> {
   const notFound = { refused: "not_found" } as const;
-  const match = TRASH_ID.exec(id);
+  const match = SHELF_TRASH_ID.exec(id);
   if (!match || Number(match[1]) + TRASH_MS <= now) return notFound;
   let dir: string | null;
   try { dir = shelfDirectory(workspaceDir); } catch { return notFound; }
   if (!dir) return notFound;
-  const trash = trashDirectory(dir, false);
+  const trash = trashDirectory(dir);
   if (!trash) return notFound;
   const entry = realDirectory(join(trash, id), trash);
   if (!entry) return notFound;
@@ -90,23 +103,52 @@ export async function restoreShelfFile(workspaceDir: string, id: string, now = D
   const trashed = join(entry, record.name);
   const file = ordinaryFile(trashed);
   if (!file) return notFound;
+  const failed = { refused: "failed" } as const;
   let parent: string | undefined = dir;
+  // A folder made here for it, removed again when the file does not land in it.
+  let made: string | undefined;
   if (record.folder !== undefined) {
     parent = folderPath(dir, record.folder);
     if (!parent) {
-      try { mkdirSync(join(dir, record.folder)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") return notFound; }
+      try { mkdirSync(join(dir, record.folder)); made = join(dir, record.folder); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") return failed; }
       parent = folderPath(dir, record.folder);
       if (!parent) return notFound;
     }
   }
+  const unmake = () => { if (made) try { rmdirSync(made); } catch { /* not empty: something else is in it now */ } };
   const target = join(parent, record.name);
+  hooks.beforeLink?.();
   try { linkSync(trashed, target); } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EEXIST" ? { refused: "taken" } : notFound;
+    unmake();
+    return (error as NodeJS.ErrnoException).code === "EEXIST" ? { refused: "taken" } : failed;
+  }
+  // link() resolves the target's folder at the call: checked after it that the new name is this
+  // file, in the very folder checked above; anything else is undone (that name is only ever this file).
+  if (!landed(target, file, parent, dir, record.folder, workspaceDir)) {
+    try { if (sameFile(lstatSync(target), file)) unlinkSync(target); } catch { /* gone already */ }
+    unmake();
+    return notFound;
   }
   try { unlinkSync(trashed); } catch { /* the trashed name stays a second link; removed with its entry below */ }
   removeEntry(entry);
   const item = await shelfItemAt(parent, record.name, record.folder);
-  return item ? { item } : notFound;
+  return item ? { item } : {};
+}
+
+const sameFile = (a: { ino: number; dev: number }, b: { ino: number; dev: number }) => a.ino === b.ino && a.dev === b.dev;
+
+/** The new link is `file`, exactly at `target`, in the shelf folder (or the shelf) still real and where it was. */
+function landed(target: string, file: { ino: number; dev: number }, parent: string, dir: string, folder: string | undefined, workspaceDir: string): boolean {
+  try {
+    if (!sameFile(lstatSync(target), file) || realpathSync.native(target) !== target) return false;
+    return folder === undefined ? sameShelf(workspaceDir, dir) : folderPath(dir, folder) === parent;
+  } catch { return false; }
+}
+
+/** The shelf still the real directory `dir`. */
+function sameShelf(workspaceDir: string, dir: string): boolean {
+  try { return shelfDirectory(workspaceDir) === dir; } catch { return false; }
 }
 
 /**
@@ -118,13 +160,13 @@ export function purgeShelfTrash(workspaceDir: string, now = Date.now()): number 
   let dir: string | null;
   try { dir = shelfDirectory(workspaceDir); } catch { return 0; }
   if (!dir) return 0;
-  const trash = trashDirectory(dir, false);
+  const trash = trashDirectory(dir);
   if (!trash) return 0;
   let names: string[];
   try { names = readdirSync(trash); } catch { return 0; }
   let removed = 0;
   for (const name of names) {
-    const match = TRASH_ID.exec(name);
+    const match = SHELF_TRASH_ID.exec(name);
     if (!match || Number(match[1]) + TRASH_MS > now) continue;
     const entry = realDirectory(join(trash, name), trash);
     if (!entry) continue;
@@ -136,13 +178,9 @@ export function purgeShelfTrash(workspaceDir: string, now = Date.now()): number 
 
 interface TrashRecord { v: 1; name: string; folder?: string; deletedAt: number }
 
-/** `shelf/.trash`, a real directory exactly there; made when `create` and absent. */
-function trashDirectory(dir: string, create: boolean): string | undefined {
-  const want = join(dir, SHELF_TRASH_DIR);
-  if (create) {
-    try { mkdirSync(want, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") return undefined; }
-  }
-  return realDirectory(want, dir);
+/** `shelf/.trash`, a real directory exactly there. */
+function trashDirectory(dir: string): string | undefined {
+  return realDirectory(join(dir, SHELF_TRASH_DIR), dir);
 }
 
 /** A real directory exactly at `path`, directly inside `parent` (never through a link). */

@@ -32,7 +32,7 @@ export async function bootstrapInfo({ deps, csrf, homePage, uploadKinds, maxFile
     capabilities: {
       streamBootstrap: true, ...(roomPage ? { homePage: roomPage.version } : {}), screen: !!deps.screen,
       uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files,
-      maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes, shelfDelete: true,
+      maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes, shelfDelete: deps.data.shelfDeletable(),
     },
   };
 }

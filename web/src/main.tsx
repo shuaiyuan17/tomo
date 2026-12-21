@@ -308,8 +308,14 @@ export function App() {
     else setStudy(target === "conversation" ? null : studyNow.current ?? "todos");
   }, [setStudy]);
   const onStudyPage = useCallback((page: StudyPage) => setStudy(page), [setStudy]);
-  // "Ask about this" on the Shelf: the owner's conversation, its composer holding the file.
-  const askShelf = useCallback((ask: ShelfAsk) => { if (ownerId) setSelected(ownerId); askAboutShelf(ask); setStudy(null); }, [ownerId, setSelected, setStudy]);
+  // "Ask about this" on the Shelf: the owner's conversation in the panel beside it (over it, narrow), its composer holding the file.
+  const askShelf = useCallback((ask: ShelfAsk) => {
+    if (ownerId) setSelected(ownerId);
+    askAboutShelf(ask);
+    setMenuOpen(false);
+    if (overlayNow.current) setTasksOpen(false);
+    setShelfChatOpen(true);
+  }, [ownerId, setSelected, setTasksOpen, setShelfChatOpen]);
   const onScheduledNavigate = useCallback(() => { if (overlayNow.current) setTasksOpen(false); }, [setTasksOpen]);
 
   const toggleMenu = useCallback(() => { setTasksOpen(false); closeChats(); setMenuOpen((open) => !open); }, [setTasksOpen, closeChats]);

@@ -19,7 +19,7 @@ import { useAgentName } from "../agent-name.js";
 import { ApiError, mutate } from "../api.js";
 import { Lightbox, saveBlob, useFileOpener } from "../message-body.js";
 import { Text } from "../markdown.js";
-import { PREVIEW_LIMIT, previewText } from "../attachments.js";
+import { PREVIEW_LIMIT } from "../attachments.js";
 import { formatSize } from "../uploads.js";
 import { onResume } from "../resume.js";
 import { useResource } from "../study-data.js";
@@ -33,9 +33,10 @@ import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
 import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
 import type { ShelfAsk } from "./ask.js";
 import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.js";
+import { usePdfCheck, useShelfRead } from "./reads.js";
 import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice, type ShelfStuckNotice } from "./item-actions.js";
 import { shelfIndex, shelfSearch, shelfWords, type ShelfIndexed, type ShelfRange } from "./search.js";
-import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
+import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldedByFolder, shelfFoldersPinnedFirst, shelfHome, isShelfFolderGroup, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfFolderGroup, type ShelfSort, type ShelfWhen } from "./groups.js";
 
 registerNamespace("shelf", enShelf, zhShelf);
 
@@ -79,15 +80,19 @@ export const SHELF_SPLIT_PX = 1100;
  * Narrower than SHELF_SPLIT_PX, the list alone. A page (.html) fills the view
  * in a sandboxed iframe (`#shelf/<name>`); Markdown, text and PDF open as chat
  * attachments do; a picture in the Lightbox; anything else (Word, PowerPoint,
- * Excel) is downloaded. Wider, the list on the left and the item the address
- * names previewed on the right (ShelfPane).
+ * Excel) is downloaded. Wider, the list takes the width; with an item open
+ * (the address names it), the list goes left and the item is previewed on
+ * the right (ShelfPane).
  *
  * A folder (one level, src/shelf/files.ts) opens at its own address
  * (`#shelf/<folder>/`), and its back button (or Back) returns to the top. A
  * folder's file opened from the top list (Today, a filter) keeps the top list
  * under it (`shelfTopList` in history.state).
+ *
+ * `side`: a column beside the conversation in the middle (main.tsx), narrow whatever the window.
  */
-export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk) => void }) {
+export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
+  folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk) => void; side?: boolean }) {
   const { t } = useTranslation("shelf");
   const [reload, setReload] = useState(0);
   useEffect(() => onResume(() => setReload((n) => n + 1)), []);
@@ -232,19 +237,22 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
   </div>;
   let page;
   if (wide) {
-    page = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout="split" data-view={view} className="flex min-h-0 min-w-0 flex-1 outline-none">
-      <section aria-label={t("label")} className="flex min-h-0 w-[min(440px,40%)] shrink-0 flex-col border-r px-6 pt-2">{header}{body}</section>
-      {items && name && !item && !folderGone ? <div className="flex-1 p-6"><Missing name={name} /></div> : <ShelfPane key={item ? shelfPath(item) : ""} item={item} />}
+    // The list takes the width until something is opened; the same element either way, so it keeps its scroll.
+    page = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout="split" data-pane={name ? "open" : undefined} data-view={view} className="flex min-h-0 min-w-0 flex-1 outline-none">
+      <section aria-label={t("label")} className={cn("flex min-h-0 flex-col pt-2", name ? "w-[min(440px,40%)] shrink-0 border-r px-6" : "mx-auto w-full max-w-[1040px] min-w-0 flex-1 px-10")}>{header}{body}</section>
+      {name && (items && !item && !folderGone ? <div className="flex-1 p-6"><Missing name={name} /></div> : <ShelfPane key={item ? shelfPath(item) : ""} item={item} />)}
     </main>;
   } else if (name && item?.kind === "page") {
     page = <PageView item={item} inert={inert} />;
   } else {
     page = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout="list" data-view={view}
-      className="mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col px-10 pt-2 outline-none max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
+      className={cn("mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col pt-2 outline-none max-phone:pt-1", side ? "px-4" : "px-10 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4")}>
       {header}{body}
     </main>;
   }
-  return <ShelfActionsContext.Provider value={actions}><ShelfPicturesContext.Provider value={picturesIn}><div ref={measure} className="flex min-h-0 min-w-0 flex-1">{page}</div>
+  return <ShelfActionsContext.Provider value={actions}><ShelfPicturesContext.Provider value={picturesIn}><div ref={measure} data-side={side || undefined}
+    // `order`, not a move in the document, so neither the Shelf nor the conversation is rebuilt.
+    className={side ? "order-1 flex min-h-0 w-[clamp(280px,28vw,420px)] shrink-0 border-l" : "flex min-h-0 min-w-0 flex-1"}>{page}</div>
     <DeleteDialog item={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
     <ShelfToast toast={toast} onDone={endToast} stuck={stuck} onDismissStuck={dismissStuck} />
   </ShelfPicturesContext.Provider></ShelfActionsContext.Provider>;
@@ -349,7 +357,7 @@ function useStoredChoice<T extends string>(key: string, values: readonly T[], fa
   return [value, set];
 }
 
-interface ShelfSection { key: ShelfWhen | "pinned" | "all" | "results"; items: WebShelfItem[] }
+interface ShelfSection { key: ShelfWhen | "pinned" | "all" | "results"; items: Array<WebShelfItem | ShelfFolderGroup> }
 /**
  * What one list shows: its sections, and the types it can be narrowed to.
  * A search's also says which folders it found (in place of the tags) and
@@ -375,7 +383,7 @@ function shelfSearchList(index: readonly ShelfIndexed<WebShelfItem>[], query: st
 
 /**
  * A folder's files, or the top's. Recent: Pinned first, then, at the top
- * with every type, Today (in folders too), This week, Earlier. A type picked at the top looks through
+ * with every type, Today (in folders too, several files of one folder as one row for it), This week, Earlier. A type picked at the top looks through
  * every file, folders included. Another order than Recent is one list of
  * the same files.
  */
@@ -390,7 +398,10 @@ function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolde
   const pinned = shelfPinned(home ? everything : pool, pins);
   const once = new Set(pinned);
   const split = home ? shelfHome(top, folders, today) : shelfSections(shelfSorted(pool, "recent"), today);
-  const sections: ShelfSection[] = [{ key: "pinned", items: pinned }, ...SHELF_WHENS.map((key) => ({ key, items: split[key].filter((item) => !once.has(item)) }))];
+  const sections: ShelfSection[] = [{ key: "pinned", items: pinned }, ...SHELF_WHENS.map((key) => {
+    const items = split[key].filter((item) => !once.has(item));
+    return { key, items: home ? shelfFoldedByFolder(items) : items };
+  })];
   if (sort !== "recent") return { sections: [{ key: "all" as const, items: shelfSorted(sections.flatMap((s) => s.items), sort) }].filter((s) => s.items.length > 0), categories };
   return { sections: sections.filter((s) => s.items.length > 0), categories };
 }
@@ -526,7 +537,7 @@ function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, n
 }) {
   const { t } = useTranslation("shelf");
   // A folder is kept by `/<name>`: an item's path never starts with a slash, so the two never meet.
-  const [there] = useState(() => new Set(enter ? [] : [...sections.flatMap((s) => s.items.map(shelfPath)), ...folders.map((f) => `/${f.name}`)]));
+  const [there] = useState(() => new Set(enter ? [] : [...sections.flatMap((s) => s.items.map(entryKey)), ...folders.map((f) => `/${f.name}`)]));
   let index = 0;
   const delay = () => ({ animationDelay: `${Math.min(index++, 12) * 24}ms` });
   return <>
@@ -540,7 +551,9 @@ function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, n
       {key !== "all" && key !== "results" && <h2 id={`shelf-${key}`} className="m-0 mb-2 px-0.5 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
       <ul className={cn("m-0 list-none p-0", view === "list" ? cn(card, "overflow-hidden") : "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2")}>
         {items.map((entry) => {
-          const path = shelfPath(entry);
+          const path = entryKey(entry);
+          if (isShelfFolderGroup(entry)) return <li key={path} className={cn("flex min-w-0", view === "list" && "[&+&]:border-t", !there.has(path) && "motion-enter")} style={there.has(path) ? undefined : delay()}>
+            <FolderGroupRow group={entry} view={view} /></li>;
           const addressed = entry.name === name && (entry.folder ?? null) === folder;
           return <li key={path} className={cn("flex min-w-0", view === "list" && "[&+&]:border-t", !there.has(path) && "motion-enter")} style={there.has(path) ? undefined : delay()}>
             <ShelfCard item={entry} view={view} inFolder={!!listFolder} mark={marks?.get(path)} autoOpen={!select && addressed} selected={select && addressed} select={select} /></li>;
@@ -548,6 +561,31 @@ function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, n
       </ul>
     </section>)}
   </>;
+}
+
+/** A row's key, and what `there` keeps: a file's path; a folder's group `/<folder>`, as a tag's (never in the same list). */
+const entryKey = (entry: WebShelfItem | ShelfFolderGroup) => isShelfFolderGroup(entry) ? `/${entry.group}` : shelfPath(entry);
+
+/** Several files of one folder changed today (only Today takes a folder's files), as one row (or card) that opens the folder. */
+function FolderGroupRow({ group, view }: { group: ShelfFolderGroup; view: ShelfView }) {
+  const { t } = useTranslation("shelf");
+  const time = useShelfTime(group.updatedAt);
+  const grid = view === "grid";
+  const count = t("group.today", { count: group.count });
+  return <button type="button" data-shelf-group={group.group} data-press={grid ? "card" : "row"} onClick={() => enterFolder(group.group)}
+    aria-label={t("group.open", { name: group.group, files: count })}
+    className={cn("flex min-w-0 flex-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
+      grid ? cn(card, "flex-col overflow-hidden transition-[translate,scale,box-shadow,border-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm")
+        : "items-center gap-3 px-3 py-2.5 transition-colors hover:bg-foreground/[0.03]")}>
+    {grid
+      ? <span className="grid aspect-[4/3] w-full place-items-center border-b bg-muted/40" aria-hidden="true">
+        <span className={cn("grid size-11 place-items-center rounded-xl", NEUTRAL)}><FolderIcon className="size-5" strokeWidth={1.75} /></span></span>
+      : <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", NEUTRAL)} aria-hidden="true"><FolderIcon className="size-[18px]" strokeWidth={1.75} /></span>}
+    <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", grid && "px-3 pt-2 pb-2.5")}>
+      <span className="truncate text-[14px] leading-snug font-medium text-foreground">{group.group}</span>
+      <span className="truncate text-[12px] text-muted-foreground">{[t("group.kind"), count, time].join(" · ")}</span>
+    </span>
+  </button>;
 }
 
 /**
@@ -826,10 +864,11 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
  * same doubly sandboxed iframe as PageView, Markdown and text read in place,
  * a picture shown, a PDF in the browser's own viewer (with a way to open it
  * in a new tab), and the rest offer their download. Full screen covers the
- * window with it; Escape or the button leaves.
+ * window with it; Escape or the button leaves. Out of full screen, Escape
+ * (from the Shelf, nothing else open) or the close button closes the preview,
+ * and focus goes back to the item's row.
  */
 function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
-  const { t } = useTranslation("shelf");
   const [expanded, setExpanded] = useState(false);
   const pane = useRef<HTMLElement>(null);
   // Full screen is modal: focus stays inside (the page's frame included, so its controls can be reached),
@@ -851,12 +890,36 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
     document.addEventListener("focusin", onFocus);
     return () => { window.removeEventListener("keydown", onKey); document.removeEventListener("focusin", onFocus); };
   }, [expanded]);
-  if (!item) return <section data-testid="shelf-pane" className="grid min-w-0 flex-1 place-items-center p-6">
-    <p className="m-0 text-[13px] text-muted-foreground">{t("pane.pick")}</p></section>;
-  return <PaneContent ref={pane} item={item} expanded={expanded} onExpanded={setExpanded} />;
+  const path = item ? shelfPath(item) : null;
+  const close = useCallback(() => {
+    if (path === null) return;
+    const focusRow = () => document.querySelector<HTMLElement>(`[data-shelf-path="${CSS.escape(path)}"] > button`)?.focus();
+    // Back to `#shelf` focuses the element with that id (the page) once it arrives: the row takes it after.
+    if (!onList() && fromList()) window.addEventListener("popstate", () => requestAnimationFrame(focusRow), { once: true });
+    closeToList();
+    focusRow();
+  }, [path]);
+  useEffect(() => {
+    if (expanded || path === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      // A field's Escape is its own (the search clears); so is any menu, dialog or viewer's.
+      if (target?.closest("input, textarea, [contenteditable]") || document.querySelector("[role=menu], [role=dialog], [role=alertdialog], [data-lightbox]")) return;
+      if (target && target !== document.body && !target.closest("#shelf")) return;
+      e.preventDefault();
+      close();
+    };
+    // Capturing, before a tooltip's own Escape and the conversation's beside the Shelf (both on the document).
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [expanded, path, close]);
+  // Not there (yet): the list is still on its way, or the folder went.
+  if (!item) return <section data-testid="shelf-pane" aria-busy="true" className="min-w-0 flex-1" />;
+  return <PaneContent ref={pane} item={item} expanded={expanded} onExpanded={setExpanded} onClose={close} />;
 }
 
-function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement>; item: WebShelfItem; expanded: boolean; onExpanded: (expanded: boolean) => void }) {
+function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HTMLElement>; item: WebShelfItem; expanded: boolean; onExpanded: (expanded: boolean) => void; onClose: () => void }) {
   const { t } = useTranslation("shelf");
   const url = shelfFileUrl(shelfPath(item));
   const file = useFileOpener(item.name, url);
@@ -914,68 +977,25 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
         <span className="truncate text-[11.5px] text-muted-foreground">{file.failed ? <span className="text-destructive">{t("failed")}</span>
           : <ShelfMeta item={item} sandboxed={item.kind === "page"} />}</span>
       </div>
-      <Button ref={toggle} variant="outline" size="sm" aria-pressed={expanded} onClick={() => onExpanded(!expanded)}>
-        {expanded ? <Minimize2 strokeWidth={1.75} /> : <Maximize2 strokeWidth={1.75} />}{iconLabel}</Button>
-      {item.kind === "pdf" && framesPdf && pdf === "pdf" && <Button variant="outline" size="sm" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.open()}>
-        <ExternalLink strokeWidth={1.75} />{t("pane.newTab")}</Button>}
-      <Button variant="outline" size="sm" aria-label={t("download", { name: item.name })} onClick={() => void file.download()}>
-        <Download strokeWidth={1.75} />{t("pane.download")}</Button>
+      <div className="flex shrink-0 items-center gap-0.5">
+        <Tip label={iconLabel} side="bottom">
+          <Button ref={toggle} variant="ghost" size="icon" aria-label={iconLabel} aria-pressed={expanded} onClick={() => onExpanded(!expanded)} data-shelf-pane-expand="" className={paneIcon}>
+            {expanded ? <Minimize2 strokeWidth={1.75} /> : <Maximize2 strokeWidth={1.75} />}</Button></Tip>
+        {item.kind === "pdf" && framesPdf && pdf === "pdf" && <Tip label={t("pane.newTab")} side="bottom">
+          <Button variant="ghost" size="icon" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.open()} className={paneIcon}>
+            <ExternalLink strokeWidth={1.75} /></Button></Tip>}
+        <Tip label={t("pane.download")} side="bottom">
+          <Button variant="ghost" size="icon" aria-label={t("download", { name: item.name })} onClick={() => void file.download()} className={paneIcon}>
+            <Download strokeWidth={1.75} /></Button></Tip>
+        <Tip label={t("pane.close")} side="bottom">
+          <Button variant="ghost" size="icon" aria-label={t("pane.close")} aria-keyshortcuts="Escape" onClick={onClose} data-shelf-pane-close="" className={paneIcon}>
+            <X strokeWidth={1.75} /></Button></Tip>
+      </div>
     </div>
     <div className="min-h-0 flex-1">{content}</div>
     {!expanded && <p className="m-0 truncate text-[11.5px] text-muted-foreground">shelf/{shelfPath(item)} · {formatSize(item.size)}</p>}
   </section>;
 }
 
-/**
- * Whether the PDF route has a PDF to frame for this item (it asks before the frame does, so a file named
- * .pdf that is not one, or one gone since the list, gets the no-preview card and not a browser error page).
- */
-function usePdfCheck(item: WebShelfItem, wanted: boolean): "checking" | "pdf" | "other" | "failed" {
-  const [state, setState] = useState<"checking" | "pdf" | "other" | "failed">("checking");
-  const path = shelfPath(item);
-  useEffect(() => {
-    if (!wanted) return;
-    let live = true;
-    setState("checking");
-    void (async () => {
-      try {
-        const response = await fetch(shelfPdfUrl(path), { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
-        if (live) setState(response.status === 204 ? "pdf" : response.status === 404 ? "other" : "failed");
-      } catch { if (live) setState("failed"); }
-    })();
-    return () => { live = false; };
-  }, [path, item.updatedAt, wanted]);
-  return state;
-}
+const paneIcon = "size-8 rounded-lg text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground aria-pressed:text-foreground";
 
-type ShelfRead = { state: "loading" | "failed" } | { state: "ready"; text?: string; truncated?: boolean; picture?: string };
-
-/** A Markdown or text file's beginning, or a picture as a blob URL (revoked when the item changes); nothing for other kinds. */
-function useShelfRead(item: WebShelfItem, wanted: boolean): ShelfRead {
-  const [read, setRead] = useState<ShelfRead>({ state: "loading" });
-  const path = shelfPath(item);
-  useEffect(() => {
-    if (!wanted) return;
-    let live = true;
-    let picture: string | undefined;
-    setRead({ state: "loading" });
-    void (async () => {
-      try {
-        const response = await fetch(shelfFileUrl(path), { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
-        if (!response.ok) throw new Error(String(response.status));
-        const blob = await response.blob();
-        if (!live) return;
-        if (item.kind === "image") {
-          const ext = /\.([a-z0-9]+)$/i.exec(item.name)?.[1]?.toLowerCase() ?? "";
-          picture = URL.createObjectURL(new Blob([blob], { type: SHELF_IMAGE_TYPES[ext] ?? "application/octet-stream" }));
-          setRead({ state: "ready", picture });
-        } else {
-          const text = previewText(new Uint8Array(await blob.arrayBuffer()));
-          if (live) setRead({ state: "ready", ...text });
-        }
-      } catch { if (live) setRead({ state: "failed" }); }
-    })();
-    return () => { live = false; if (picture) URL.revokeObjectURL(picture); };
-  }, [path, item.name, item.kind, item.updatedAt, wanted]);
-  return read;
-}

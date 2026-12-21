@@ -118,3 +118,31 @@ export function shelfFoldersPinnedFirst<F extends { name: string }>(folders: rea
   const pinned = folders.filter((f) => order.has(f.name)).sort((a, b) => order.get(a.name)! - order.get(b.name)!);
   return [...pinned, ...folders.filter((f) => !order.has(f.name))];
 }
+
+/** Several of one folder's files in a section, standing as one row for the folder (`name` and `title` are the folder's). */
+export interface ShelfFolderGroup { group: string; count: number; name: string; title: string; kind: ShelfKind; size: number; updatedAt: number }
+
+export function isShelfFolderGroup<T>(entry: T | ShelfFolderGroup): entry is ShelfFolderGroup {
+  return typeof (entry as Partial<ShelfFolderGroup>).group === "string";
+}
+
+/**
+ * Two or more files of one folder in a section become one row for the folder, where its newest file
+ * was (a day's batch of pictures would fill the section otherwise); one file stays itself, and so
+ * does every file at the top. Its size is theirs added up, for the order by size.
+ */
+export function shelfFoldedByFolder<T extends Listed>(items: readonly T[]): Array<T | ShelfFolderGroup> {
+  const byFolder = new Map<string, T[]>();
+  for (const item of items) if (item.folder !== undefined) byFolder.set(item.folder, [...byFolder.get(item.folder) ?? [], item]);
+  const out: Array<T | ShelfFolderGroup> = [];
+  const placed = new Set<string>();
+  for (const item of items) {
+    const together = item.folder !== undefined ? byFolder.get(item.folder)! : [];
+    if (together.length < 2) { out.push(item); continue; }
+    if (placed.has(item.folder!)) continue;
+    placed.add(item.folder!);
+    out.push({ group: item.folder!, count: together.length, name: item.folder!, title: item.folder!, kind: "file",
+      size: together.reduce((sum, file) => sum + file.size, 0), updatedAt: Math.max(...together.map((file) => file.updatedAt)) });
+  }
+  return out;
+}

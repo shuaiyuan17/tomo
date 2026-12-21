@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ShelfKind } from "../src/shelf/files.js";
-import { dayStart, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart } from "../web/src/shelf/groups.js";
+import { dayStart, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldedByFolder, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart } from "../web/src/shelf/groups.js";
 
 // The day and week lines are local time; pin a zone that is not UTC (and has a DST change) so a UTC slip shows.
 const zone = process.env.TZ;
@@ -108,5 +108,20 @@ describe("shelf pins", () => {
     const folders = [{ name: "A" }, { name: "B" }, { name: "C" }, { name: "D" }];
     expect(shelfFoldersPinnedFirst(folders, ["C/", "a.md", "A/"]).map((f) => f.name)).toEqual(["C", "A", "B", "D"]);
     expect(shelfFoldersPinnedFirst(folders, ["A"]).map((f) => f.name)).toEqual(["A", "B", "C", "D"]);
+  });
+});
+
+describe("shelf folder groups", () => {
+  it("folds two or more files of one folder into one row where the newest was, its size theirs added up; one file and the top's stay", () => {
+    const listed = [
+      file("top.md", 90), file("a.png", 80, { folder: "Pics", size: 5 }), file("solo.md", 70, { folder: "Solo" }),
+      file("b.png", 60, { folder: "Pics", size: 7 }), file("c.png", 50, { folder: "Pics", size: 1 }),
+    ];
+    expect(shelfFoldedByFolder(listed)).toEqual([
+      listed[0],
+      { group: "Pics", count: 3, name: "Pics", title: "Pics", kind: "file", size: 13, updatedAt: 80 },
+      listed[2],
+    ]);
+    expect(shelfFoldedByFolder([listed[1]!, listed[2]!])).toEqual([listed[1], listed[2]]);
   });
 });

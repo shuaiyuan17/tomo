@@ -22,6 +22,7 @@ export const shelf = {
   sort: { recent: "Recent", name: "Name", size: "Size" },
   section: { byName: "By name", bySize: "By size" },
   filter: { all: "All", apps: "Apps", docs: "Docs", pdf: "PDF", images: "Images", slides: "Slides", other: "Other", clear: "Show everything, not only {{type}}" },
+  group: { kind: "Folder", today_one: "{{count}} file today", today_other: "{{count}} files today", open: "Open the folder {{name}}: {{files}}" },
   week: { pinned: "Pinned", today: "Today", thisWeek: "This week", earlier: "Earlier" },
   search: { label: "Search the shelf", placeholder: "Search", cancel: "Cancel", none: "Nothing named “{{query}}”.", results_one: "{{count}} result", results_other: "{{count}} results" },
   actions: { more: "More for {{title}}", ask: "Ask about this", download: "Download", copyLink: "Copy link", pin: "Pin to top", unpin: "Unpin", delete: "Delete…" },
@@ -35,7 +36,7 @@ export const shelf = {
     missing: "There's no folder “{{name}}” on the shelf any more.",
   },
   pane: {
-    pick: "Pick something on the left to see it here.",
+    close: "Close preview",
     expand: "Full screen", collapse: "Exit full screen",
     viewPicture: "View {{title}}",
     noPreview: "No preview for this kind of file.",

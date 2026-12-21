@@ -45,7 +45,7 @@ function revokeSentImages(requestId: string, entry?: SentAttachments) {
 const PREVIEW_GRACE_MS = 10_000;
 const HOLD_MS = 400;
 
-/** `panel`: open beside Home's room, pinned when wide, modal when narrow. */
+/** `panel`: open beside Home's room or the Shelf, pinned when wide, modal when narrow. */
 export const Conversation = memo(function Conversation({ store, agent, session, sessionId, ownerConversation, history: loaded, hidden, inert, panel }: {
   store: WebStore; agent: string; session?: WebSession; sessionId: string;
   ownerConversation: boolean;
@@ -54,7 +54,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   inert: boolean;
   panel?: { open: boolean; modal: boolean; shown: boolean; /** Opened or closed since the page loaded: it slides in when shown. */ slide?: boolean; onClose: () => void;
     /** Wide only. `main`: the conversation is the middle column. */
-    swap?: { main: boolean; onToggle: () => void } };
+    swap?: { main: boolean; /** What trades places with it. */ page: "home" | "shelf"; onToggle: () => void } };
 }) {
   const { i18n: activeI18n } = useTranslation(["chat", "common", "home"]);
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
@@ -293,7 +293,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     {panel && <div className="flex shrink-0 items-center justify-between pb-2">
       <h2 className="m-0 text-[13px] font-medium text-muted-foreground">{group ? session!.title : i18n.t("common:nav.conversation")}</h2>
       <div className="flex items-center gap-0.5">
-      {panel.swap && <Tip label={panel.swap.main ? i18n.t("chat:panel.roomMiddle") : i18n.t("chat:panel.chatMiddle")} side="bottom">
+      {panel.swap && <Tip label={!panel.swap.main ? i18n.t("chat:panel.chatMiddle") : panel.swap.page === "shelf" ? i18n.t("chat:panel.shelfMiddle") : i18n.t("chat:panel.roomMiddle")} side="bottom">
         <Button variant="ghost" size="icon" data-chat-swap aria-pressed={panel.swap.main} aria-label={i18n.t("chat:panel.swap")} onClick={panel.swap.onToggle}
           className="size-8 rounded-lg text-muted-foreground hover:text-foreground aria-pressed:text-foreground"><ArrowLeftRight className="size-4" strokeWidth={1.75} /></Button></Tip>}
       <Button variant="ghost" size="icon" data-chat-close aria-label={i18n.t("chat:panel.close")} title={i18n.t("chat:panel.closeTitle")} onClick={panel.onClose}

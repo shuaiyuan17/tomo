@@ -41,7 +41,8 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   title: string;
   menu: Toggle;
   /** Home only. */
-  chat?: Toggle & { unread: boolean };
+  /** `shelf`: beside the Shelf, not Home's room. */
+  chat?: Toggle & { unread: boolean; shelf?: boolean };
   tasks: Toggle & { running: number; asking: number };
   /** Offered with the owner conversation only. */
   screen?: Toggle;
@@ -72,7 +73,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
           <Kbd className="h-auto min-w-0 border-0 bg-transparent p-0 text-[11px] font-normal text-muted-foreground/80 shadow-none max-phone:hidden pointer-coarse:hidden">{COMMAND_SHORTCUT}</Kbd>
         </Button>
       </Tip>}
-      {chat && <ToggleButton toggle={chat} controls="conversation" title={t("nav.conversation")} label={chat.unread ? t("header.chatUnread") : t("header.chat")}>
+      {chat && <ToggleButton toggle={chat} controls="conversation" title={t("nav.conversation")} label={chat.shelf ? (chat.unread ? t("header.chatShelfUnread") : t("header.chatShelf")) : chat.unread ? t("header.chatUnread") : t("header.chat")}>
         <MessageCircle strokeWidth={1.75} />
         {chat.unread && <span aria-hidden="true" data-testid="chat-unread" className="absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-background" />}
       </ToggleButton>}

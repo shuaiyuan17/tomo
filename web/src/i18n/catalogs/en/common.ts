@@ -12,6 +12,7 @@ export const common = {
     permissions: "This group's permissions",
     menu: "Menu", menuLabel: "Menu: conversations, the Study, usage and theme", homeLink: "Tomo home",
     chat: "Conversation beside the room", chatUnread: "Conversation beside the room, new message",
+    chatShelf: "Conversation beside the shelf", chatShelfUnread: "Conversation beside the shelf, new message",
     tasks: "Tasks", tasksRunning_one: "Tasks, {{count}} running", tasksRunning_other: "Tasks, {{count}} running",
     tasksAsking_one: "Tasks, {{count}} needs you", tasksAsking_other: "Tasks, {{count}} need you",
     tasksAskingRunning_one: "Tasks, {{count}} needs you, {{running}} running", tasksAskingRunning_other: "Tasks, {{count}} need you, {{running}} running",

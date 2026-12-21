@@ -240,7 +240,7 @@ it("on a wide screen, leaving a folder with one of its items open leaves no step
   await page.getByRole("button", { name: "Back to the shelf" }).click();
   await browserExpect(page).toHaveURL(/#shelf$/);
   await browserExpect(page.locator('[data-shelf-folder="F"]')).toBeVisible();
-  await browserExpect(page.getByTestId("shelf-pane")).toContainText("Pick something on the left");
+  await browserExpect(page.getByTestId("shelf-pane")).toHaveCount(0);
   // Back from the top list leaves the Shelf: nothing of the folder is left in between.
   await page.goBack();
   await browserExpect(page).not.toHaveURL(/#shelf/);
@@ -334,6 +334,32 @@ it("filters by kind and puts this week's things apart from earlier ones", async 
   await browserExpect(typeTag()).toHaveCount(0);
   await page.keyboard.press("Escape");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
+});
+
+it("folds several of a folder's files changed today into one row that opens the folder; one file, a pinned one and the top's stay themselves", async () => {
+  const sinceMidnight = (Date.now() - dayStart(Date.now())) / 1000;
+  put("top-a.md", "# Top A\n", sinceMidnight / 8);
+  put("top-b.md", "# Top B\n", sinceMidnight / 7);
+  for (const [i, name] of ["one", "two", "three"].entries()) put(`Pics/${name}.md`, `# Pic ${name}\n`, sinceMidnight / (6 - i));
+  put("Pics/pinned.md", "# Pinned pic\n", sinceMidnight / 9);
+  put("Pics/old.md", "# Old pic\n", sinceMidnight + 3 * 86_400);
+  put("Solo/only.md", "# Only one\n", sinceMidnight / 2);
+  writeFileSync(join(shelf, ".pins.json"), JSON.stringify({ v: 1, pins: ["Pics/pinned.md"] }));
+  await goShelf();
+  const today = page.locator('[data-shelf-section="today"]');
+  // Where its newest file would be: after the top's two, before Solo's file.
+  await browserExpect(today.locator("li")).toHaveText([/Top A/, /Top B/, /Pics.*3 files today/, /Only one.*Solo/]);
+  await browserExpect(today.locator('[data-shelf-path^="Pics/"]')).toHaveCount(0);
+  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item]')).toHaveText([/Pinned pic/]);
+  const group = today.getByRole("button", { name: "Open the folder Pics: 3 files today" });
+  // Name: the folder's row among the files, by its name.
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Name" }).click();
+  await browserExpect(page.locator('[data-shelf-section="all"] li')).toHaveText([/Only one/, /Pics.*3 files today/, /Pinned pic/, /Top A/, /Top B/]);
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Recent" }).click();
+  await group.click();
+  await browserExpect(page).toHaveURL(/#shelf\/Pics\/$/);
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(5);
+  await browserExpect(page.locator("[data-shelf-group]")).toHaveCount(0);
 });
 
 it("puts what changed today first, a folder's too, under folder tags that wrap; a grid is remembered; Name sorts", async () => {
@@ -868,6 +894,54 @@ it("Ask about this takes the file to the owner's conversation: a strip over the 
   await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1, [data-shelf-pane] h1").first()).toHaveText("Kyoto plan");
 });
 
+it("on a wide screen the list takes the width until something opens; the preview has icon buttons, and Escape leaves full screen, then closes it", async () => {
+  put("weekly-notes.md", "# Week of December 7\n", 20);
+  put("other.md", "# Other\n", 30);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  const list = page.getByRole("region", { name: "Shelf" });
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
+  await browserExpect(pane).toHaveCount(0);
+  const wideList = (await list.boundingBox())!.width;
+  expect(wideList).toBeGreaterThan(900);
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Week of December 7");
+  expect((await list.boundingBox())!.width).toBeLessThan(500);
+  // Icons only, each named and with a tooltip.
+  const buttons = pane.getByRole("button");
+  await browserExpect(buttons).toHaveCount(3);
+  for (const button of await buttons.all()) {
+    await browserExpect(button).toHaveText("");
+    expect(await button.getAttribute("aria-label")).toBeTruthy();
+  }
+  const close = pane.getByRole("button", { name: "Close preview" });
+  await close.hover();
+  await browserExpect(page.getByRole("tooltip")).toHaveText("Close preview");
+  // The close button: the list takes the width again, focus on the row.
+  await close.click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(pane).toHaveCount(0);
+  await browserExpect(page.getByRole("button", { name: "Open Week of December 7" })).toBeFocused();
+  expect((await list.boundingBox())!.width).toBe(wideList);
+  // Escape in full screen leaves it; once more closes the preview.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  await browserExpect(pane).toHaveAttribute("data-expanded", "true");
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).not.toHaveAttribute("data-expanded");
+  await browserExpect(pane).toBeVisible();
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).toHaveCount(0);
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.getByRole("button", { name: "Open Week of December 7" })).toBeFocused();
+  // Escape in the search field is the field's: the preview stays.
+  await page.getByRole("button", { name: "Open Other" }).click();
+  await page.keyboard.press("/");
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).toBeVisible();
+});
+
 it("on a wide screen shows the list and the chosen item side by side", async () => {
   put("tool.html", "<title>Pour-over calculator</title><body><p id=out>running</p><script>document.getElementById('out').textContent = 'ran in ' + self.origin</script></body>", 10);
   put("weekly-notes.md", "# Week of December 7\n\n- **Done:** the reading list\n", 20);
@@ -876,7 +950,7 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   const shelfView = page.getByTestId("shelf");
   await browserExpect(shelfView).toHaveAttribute("data-layout", "split");
   const pane = page.getByTestId("shelf-pane");
-  await browserExpect(pane).toContainText("Pick something on the left");
+  await browserExpect(pane).toHaveCount(0);
   await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/tool\.html$/);
   // In the same doubly sandboxed frame as the full page, beside a list that stays.
@@ -906,7 +980,7 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   // Back from a pick (however many picks) is the list, still on the Shelf.
   await page.goBack();
   await browserExpect(page).toHaveURL(/#shelf$/);
-  await browserExpect(pane).toContainText("Pick something on the left");
+  await browserExpect(pane).toHaveCount(0);
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
   await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
   await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
@@ -963,7 +1037,7 @@ it("Back from anything opened on the Shelf lands on the list, never out of the S
   await browserExpect(page).toHaveURL(/#shelf\/tool\.html$/);
   await page.goBack();
   await browserExpect(page).toHaveURL(/#shelf$/);
-  await browserExpect(page.getByTestId("shelf-pane")).toContainText("Pick something on the left");
+  await browserExpect(page.getByTestId("shelf-pane")).toHaveCount(0);
   // Picked wide, closed narrow: still one step, so closing then Back leaves the list rather than standing still.
   await page.getByRole("button", { name: "Open Other note" }).click();
   await page.setViewportSize({ width: 900, height: 900 });
@@ -1146,4 +1220,63 @@ it("a shelf:// link in the chat is a card that previews the file in place; a mov
   await page.getByRole("button", { name: "Open the plan from the Shelf" }).click();
   await browserExpect(cards.nth(0)).toHaveAttribute("data-shelf-link", "missing");
   await browserExpect(preview).toHaveCount(0);
+});
+
+it("the conversation opens beside the Shelf from the header and trades places with it, each remembered apart from Home's", async () => {
+  put("weekly-notes.md", "# Week of December 7\n", 20);
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await goShelf();
+  const toggle = page.getByRole("button", { name: /^Conversation beside the shelf/ });
+  await browserExpect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+  const panel = page.getByRole("main", { name: "Conversation" });
+  await browserExpect(panel).toBeVisible();
+  await browserExpect(toggle).toHaveAttribute("aria-pressed", "true");
+  const columns = () => page.evaluate(() => {
+    const shelfColumn = document.querySelector<HTMLElement>("#shelf")?.parentElement, main = document.querySelector("main#conversation");
+    if (!shelfColumn || !main) return null;
+    const box = shelfColumn.getBoundingClientRect(), chat = main.getBoundingClientRect();
+    return { chatFirst: chat.left < box.left, shelf: Math.round(box.width), chat: Math.round(chat.width), side: shelfColumn.dataset.side === "true" };
+  });
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: false, side: false });
+  expect(await page.evaluate(() => [localStorage.getItem("tomo-shelf-chat-open"), localStorage.getItem("tomo-home-chat-open")])).toEqual(["1", "0"]);
+  // Escape beside the conversation is the Shelf's first: full screen goes, then the preview; the conversation stays.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  const pane = page.getByTestId("shelf-pane");
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  // No tooltip to take the Escape.
+  await page.mouse.move(5, 300);
+  await browserExpect(page.getByRole("tooltip")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).not.toHaveAttribute("data-expanded");
+  await browserExpect(panel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).toHaveCount(0);
+  await browserExpect(panel).toBeVisible();
+  // Traded: the conversation in the middle, the Shelf a side column on the right with its list alone.
+  const swap = page.getByRole("button", { name: "Conversation in the middle" });
+  await swap.hover();
+  await browserExpect(page.getByRole("tooltip")).toHaveText("Put the conversation in the middle");
+  await swap.click();
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: true, side: true });
+  const traded = (await columns())!;
+  expect(traded.shelf).toBeGreaterThanOrEqual(280); expect(traded.shelf).toBeLessThanOrEqual(420);
+  expect(traded.chat).toBeGreaterThan(traded.shelf);
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-layout", "list");
+  await page.mouse.move(0, 0);
+  await swap.hover();
+  await browserExpect(page.getByRole("tooltip")).toHaveText("Put the shelf back in the middle");
+  expect(await page.evaluate(() => [localStorage.getItem("tomo-shelf-chat-main"), localStorage.getItem("tomo-home-chat-main")])).toEqual(["1", "0"]);
+  await page.reload();
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: true, side: true });
+  // Home keeps its own: the conversation is not open there.
+  await page.evaluate(() => { window.location.hash = "home"; });
+  await browserExpect(page.getByRole("button", { name: /^Conversation beside the room/ })).toHaveAttribute("aria-pressed", "false");
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeHidden();
+  await goShelf();
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeVisible();
+  // Closed, the Shelf takes the page back.
+  await page.getByRole("button", { name: /^Conversation beside the shelf/ }).click();
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeHidden();
+  await browserExpect(page.locator("#shelf").locator("xpath=..")).not.toHaveAttribute("data-side");
 });

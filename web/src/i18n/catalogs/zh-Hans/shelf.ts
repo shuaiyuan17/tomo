@@ -24,6 +24,7 @@ export const shelf = {
   sort: { recent: "最近修改", name: "名称", size: "大小" },
   section: { byName: "按名称", bySize: "按大小" },
   filter: { all: "全部", apps: "应用", docs: "文档", pdf: "PDF", images: "图片", slides: "幻灯片", other: "其他", clear: "显示全部，不只{{type}}" },
+  group: { kind: "文件夹", today_other: "今天 {{count}} 个文件", open: "打开文件夹 {{name}}：{{files}}" },
   week: { pinned: "置顶", today: "今天", thisWeek: "本周", earlier: "更早" },
   search: { label: "搜索书架", placeholder: "搜索", cancel: "取消", none: "没有找到“{{query}}”。", results_other: "{{count}} 个结果" },
   actions: { more: "{{title}}的更多操作", ask: "问问这个", download: "下载", copyLink: "复制链接", pin: "置顶", unpin: "取消置顶", delete: "删除…" },
@@ -37,7 +38,7 @@ export const shelf = {
     missing: "书架上已经没有「{{name}}」这个文件夹了。",
   },
   pane: {
-    pick: "在左边选一项，在这里预览。",
+    close: "关闭预览",
     expand: "全屏", collapse: "退出全屏",
     viewPicture: "查看 {{title}}",
     noPreview: "这种文件没法预览。",

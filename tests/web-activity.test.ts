@@ -202,9 +202,9 @@ describe("toolActivity reads the raw input", () => {
     expect(activity).toMatchObject({ kind: "send_message", mode: "direct", text: "Here it is", media: ["chart.png"], toOwner: true });
     expect(toolActivity(I("send_message"), { target: "telegram:-2", message: "hi" })).toMatchObject({ mode: "delegate", targetId: webSessionId("telegram:-2") });
     expect(toolActivity(I("send_message"), { target: "owner", message: "hi" })).toMatchObject({ toOwner: true });
-    // The tags delivery strips anywhere in a line, quoted or not, and stickers.
-    const inline = toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: 'Here is the chart MEDIA:"/Users/me/my chart.png" and media:/tmp/b.pdf STICKER:abc' });
-    expect(inline).toMatchObject({ text: "Here is the chart  and", media: ["my chart.png", "b.pdf"], stickers: 1 });
+    // The tags delivery acts on, quoted or not, and stickers; a mention in a sentence stays text.
+    const inline = toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: 'Here is the chart\nMEDIA:"/Users/me/my chart.png"\nand media:/tmp/b.pdf\nSTICKER:abc' });
+    expect(inline).toMatchObject({ text: "Here is the chart\nand media:/tmp/b.pdf", media: ["my chart.png"], stickers: 1 });
     expect(JSON.stringify(inline)).not.toContain("/Users/me");
     // Delegated: passed on verbatim, so shown verbatim.
     expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "delegate", message: "Send them MEDIA:/tmp/b.pdf" })).toMatchObject({ text: "Send them MEDIA:/tmp/b.pdf" });

@@ -28,8 +28,7 @@ writeFileSync(join(MEMORY, "cat.png"), "public", "utf-8");
 // anything else a text rule could match, and it opens the diary.
 symlinkSync(join(PRIVATE, "diary.png"), join(MEMORY, "notes.png"));
 
-/** Named absolutely. A relative path is anchored at the workspace before it is
- *  judged or opened (tests/attachment-relative-path.test.ts). */
+/** Named absolutely: a relative path is never a tag (tests/attachment-relative-path.test.ts). */
 const PRIVATE_PIC = join(PRIVATE, "diary.png");
 const PUBLIC_PIC = join(MEMORY, "cat.png");
 const LINK_TO_PRIVATE = join(MEMORY, "notes.png");
@@ -89,7 +88,7 @@ describe("reply delivery on a barred turn", () => {
   it("drops a private attachment and still delivers the words", async () => {
     const { channel, deliver } = senderFor(true);
 
-    await deliver('Sure, here it is.\nMEDIA:"memory/private/diary.png"');
+    await deliver(`Sure, here it is.\nMEDIA:"${PRIVATE_PIC}"`);
 
     expect(photos(channel)).toEqual([]);
     // The caption is treated as it is when the file is missing: with no
@@ -114,7 +113,7 @@ describe("reply delivery on a barred turn", () => {
   it("still sends a public attachment", async () => {
     const { channel, deliver } = senderFor(true);
 
-    await deliver(`the cat MEDIA:"${PUBLIC_PIC}"`);
+    await deliver(`the cat\nMEDIA:"${PUBLIC_PIC}"`);
 
     expect(photos(channel)).toEqual([PUBLIC_PIC]);
     expect(channel.sent[0].text).toBe("the cat");
@@ -123,7 +122,7 @@ describe("reply delivery on a barred turn", () => {
   it("drops only the private one when a block carries both", async () => {
     const { channel, deliver } = senderFor(true);
 
-    await deliver(`two MEDIA:"${PRIVATE_PIC}" MEDIA:"${PUBLIC_PIC}"`);
+    await deliver(`two\nMEDIA:"${PRIVATE_PIC}"\nMEDIA:"${PUBLIC_PIC}"`);
 
     expect(photos(channel)).toEqual([PUBLIC_PIC]);
   });
@@ -134,7 +133,7 @@ describe("reply delivery on a barred turn", () => {
     // would abort the rest of the turn's blocks over a refusal the harness
     // made on purpose.
     const { deliver } = senderFor(true);
-    const receipt = await deliver('MEDIA:"memory/private/diary.png"');
+    const receipt = await deliver(`MEDIA:"${PRIVATE_PIC}"`);
     expect(receipt?.segments.some((seg) => !seg.delivered)).toBe(true);
   });
 });
@@ -204,7 +203,7 @@ describe("reply delivery on an unbarred turn", () => {
   it("sends the private attachment — the owner's own DM is entitled to it", async () => {
     const { channel, deliver } = senderFor(false);
 
-    await deliver(`here MEDIA:"${PRIVATE_PIC}"`);
+    await deliver(`here\nMEDIA:"${PRIVATE_PIC}"`);
 
     expect(photos(channel)).toEqual([PRIVATE_PIC]);
     expect(channel.sent[0].text).toBe("here");

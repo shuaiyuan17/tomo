@@ -1,3 +1,7 @@
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { inCode, markdownRegions } from "../markdown-regions.js";
+
 export function isSilentReply(text: string): boolean {
   return /^\s*NO_REPLY\s*$/i.test(text);
 }
@@ -35,17 +39,92 @@ export function endsWithTrailingNoReply(text: string): boolean {
   return stripTrailingNoReply(text).hadTrailingNoReply;
 }
 
-export const MEDIA_RE = /\bMEDIA:\s*(?:"([^"\n]+)"|([^\s\n"]+))/gi;
-export const STICKER_RE = /\bSTICKER:\s*(?:"([^"\n]+)"|([^\s\n"]+))/gi;
-
-/** Does the text hold a tag that attaches a file or sends a sticker? One with nothing after it counts: words added later would be its value. */
-export function hasAttachmentTag(text: string): boolean {
-  return /\b(?:MEDIA|STICKER):/i.test(text);
+/**
+ * A `MEDIA:` / `STICKER:` tag the senders act on. Only one in capitals that
+ * opens a line (at most three spaces before it: four make a code block),
+ * outside code by a CommonMark parse (markdownRegions), counts: anything else is prose about the
+ * tags and goes out as written. One per line: its value is quoted or runs to
+ * the next whitespace, and the rest of the line, a second tag included, is text.
+ */
+export interface AttachmentTag {
+  kind: "media" | "sticker";
+  /** Offset of the tag's `M`/`S` in the text. */
+  index: number;
+  /** The tag as written, from its name to the end of its value. */
+  text: string;
+  /** The path (a leading `~/` expanded) or the sticker id. */
+  value: string;
 }
 
-/** The same words with no attachment tag left in them ("MEDIA:/a.png" → "MEDIA - /a.png"). Nothing is dropped: "social media: …" is prose. */
+/** Is `path` (absolute) to be sent as an attachment? */
+export type AttachableCheck = (path: string) => boolean;
+
+const TAG_LINE = /^( {0,3})(MEDIA|STICKER):[ \t]*(?:"([^"\n]+)"|([^\s"]+))/;
+const MAY_HOLD_TAG = /^ {0,3}(?:MEDIA|STICKER):/m;
+/** A Telegram sticker `file_id`. */
+const STICKER_FILE_ID = /^[A-Za-z0-9_-]+$/;
+const ABSOLUTE = /^(?:\/|~\/)/;
+
+/** A leading `~/` as the home directory. */
+function expandHome(path: string): string {
+  return path.startsWith("~/") ? `${homedir().replace(/\/+$/, "")}${path.slice(1)}` : path;
+}
+
+/** A regular file there now (links followed). */
+export function isExistingFile(path: string): boolean {
+  try { return statSync(expandHome(path)).isFile(); } catch { return false; }
+}
+
+/**
+ * Every tag the senders act on, in order: see {@link AttachmentTag}. A `MEDIA:`
+ * value must be absolute (or `~/`) and pass `attachable`; a `STICKER:` value is
+ * either such a path or a Telegram `file_id`. `attachable` defaults to "a file
+ * is there"; a reader that must see every tag that could have been one passes
+ * `() => true`. Every reader of one text must use the same check, or they
+ * disagree on what is caption and what is attachment. Text too long or too
+ * odd to parse holds no tags: it goes out whole, as words.
+ */
+export function findAttachmentTags(text: string, attachable: AttachableCheck = isExistingFile): AttachmentTag[] {
+  if (!MAY_HOLD_TAG.test(text)) return [];
+  const regions = markdownRegions(text);
+  if (!regions) return [];
+  const tags: AttachmentTag[] = [];
+  let lineStart = 0;
+  for (const line of text.split("\n")) {
+    const start = lineStart;
+    lineStart += line.length + 1;
+    const m = TAG_LINE.exec(line);
+    if (!m) continue;
+    const index = start + m[1]!.length;
+    if (inCode(regions, index)) continue;
+    const written = String(m[3] ?? m[4]).trim();
+    const kind = m[2] === "MEDIA" ? "media" : "sticker";
+    const value = ABSOLUTE.test(written) ? expandHome(written) : written;
+    const ok = ABSOLUTE.test(written) ? attachable(value) : kind === "sticker" && STICKER_FILE_ID.test(written);
+    if (!ok) continue;
+    tags.push({ kind, index, text: m[0].slice(m[1]!.length), value });
+  }
+  return tags;
+}
+
+/**
+ * Every value written after a `MEDIA:` / `STICKER:` anywhere in the text, any
+ * case, fenced or not: a superset of {@link findAttachmentTags}' values for a
+ * guard that refuses a whole call, so it never depends on where the tag sits
+ * or whether the file exists.
+ */
+export function tagShapedValues(text: string): string[] {
+  return [...text.matchAll(/\b(?:MEDIA|STICKER):\s*(?:"([^"\n]+)"|([^\s"]+))/gi)].map((m) => String(m[1] ?? m[2]).trim());
+}
+
+/** Does the text hold a tag that may attach a file or send a sticker? Wider than {@link findAttachmentTags}: any value, or none (words added later would be its value), fenced code included. */
+export function hasAttachmentTag(text: string): boolean {
+  return /^[ \t]*(?:MEDIA|STICKER):/m.test(text);
+}
+
+/** The same words with no line opening on an attachment tag ("MEDIA:/a.png" → "MEDIA - /a.png"). Nothing is dropped. */
 export function defuseAttachmentTags(text: string): string {
-  return text.replace(/\b(MEDIA|STICKER):[^\S\n]*/gi, "$1 - ");
+  return text.replace(/^([ \t]*)(MEDIA|STICKER):[^\S\n]*/gm, "$1$2 - ");
 }
 
 /**
@@ -64,27 +143,19 @@ function dropTagOnlyLines(text: string): string {
     .trim();
 }
 
-export function extractAttachments(text: string): { cleanText: string; mediaPaths: string[]; stickerIds: string[] } {
+export function extractAttachments(
+  text: string,
+  attachable: AttachableCheck = isExistingFile,
+): { cleanText: string; mediaPaths: string[]; stickerIds: string[] } {
   const mediaPaths: string[] = [];
   const stickerIds: string[] = [];
-  const withoutMedia = text.replace(MEDIA_RE, (_match, quotedPath, unquotedPath) => {
-    mediaPaths.push(String(quotedPath ?? unquotedPath).trim());
-    return TAG_PLACEHOLDER;
-  });
-  const withoutStickers = withoutMedia.replace(STICKER_RE, (_match, quotedId, unquotedId) => {
-    stickerIds.push(String(quotedId ?? unquotedId).trim());
-    return TAG_PLACEHOLDER;
-  });
-  return { cleanText: dropTagOnlyLines(withoutStickers), mediaPaths, stickerIds };
-}
-
-/**
- * The one meaning of a relative attachment path: against the workspace (the
- * agent's cwd), never the daemon's; absolute and `~` paths unchanged. Anchored
- * at extraction so the guards judge the string a channel opens. Concatenation
- * on purpose: `join`/`resolve` would fold `..` before symlinks.
- */
-export function anchorAttachmentPath(p: string, workspaceDir: string): string {
-  if (p.startsWith("/") || p.startsWith("~")) return p;
-  return `${workspaceDir.replace(/\/+$/, "")}/${p}`;
+  let clean = "";
+  let from = 0;
+  for (const tag of findAttachmentTags(text, attachable)) {
+    (tag.kind === "media" ? mediaPaths : stickerIds).push(tag.value);
+    clean += text.slice(from, tag.index) + TAG_PLACEHOLDER;
+    from = tag.index + tag.text.length;
+  }
+  if (from === 0) return { cleanText: text.trim(), mediaPaths, stickerIds };
+  return { cleanText: dropTagOnlyLines(clean + text.slice(from)), mediaPaths, stickerIds };
 }

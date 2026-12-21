@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { config } from "../config.js";
 import { log } from "../logger.js";
 import { describeError, shortErrorMessage } from "../error-text.js";
 import {
@@ -18,14 +17,14 @@ import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { formatVisibleError, isSafeguardError } from "./api-errors.js";
 import { isPrivateAttachmentPath } from "./private-memory-guard.js";
 import {
-  anchorAttachmentPath,
   endsWithTrailingNoReply,
   extractAttachments,
+  findAttachmentTags,
   hasAttachmentTag,
+  isExistingFile,
   isSilentReply,
-  MEDIA_RE,
-  STICKER_RE,
   stripTrailingNoReply,
+  type AttachableCheck,
 } from "./text-utils.js";
 
 /**
@@ -39,6 +38,8 @@ export interface DeliverySegment {
   delivered: boolean;
   /** The caption, not an attachment: its text can begin like a tag (one cut before its path). */
   caption?: boolean;
+  /** A tag's path or sticker id. */
+  value?: string;
 }
 
 /**
@@ -90,7 +91,11 @@ export function deliveredEntry(block: string, receipt: DeliveryReceipt | void): 
  * not line up, the whole block is marked rather than guessed.
  */
 function piecesEntry(block: string, wire: readonly DeliverySegment[]): string {
-  const original = planSegments(block, extractAttachments(block).cleanText.trim()).segments;
+  // The block is parsed again with the send's own verdicts, not the disk's:
+  // a file that vanished since (or a withheld one never there) was a tag.
+  const values = new Set(wire.flatMap((s) => (s.caption !== true && s.value !== undefined ? [s.value] : [])));
+  const attachable: AttachableCheck = (path) => values.has(path);
+  const original = planSegments(block, extractAttachments(block, attachable).cleanText.trim(), attachable).segments;
   // Matched by kind, not by index: the tags keep their order on the wire, but
   // the caption is placed where its first word is, and a prefixed advisory
   // moves that ahead of a tag the block opened with.
@@ -133,18 +138,13 @@ export function provablyUndelivered(err: unknown): boolean {
   return false;
 }
 
-/** A `MEDIA:` path anchored to the workspace ({@link anchorAttachmentPath}) where the tag is parsed, so every step sees one string. */
-function mediaPathOf(match: RegExpMatchArray): string {
-  return anchorAttachmentPath(String(match[1] ?? match[2]).trim(), config.workspaceDir);
-}
-
 /**
  * The block's deliverable pieces in written order, each with its tag's text,
  * so a failure entry reads like the block (the caption where the first
  * non-tag text is). Send order differs: pictures, the caption if no picture
- * carries it, stickers. Media paths anchored; sticker ids as written.
+ * carries it, stickers.
  */
-function planSegments(block: string, caption: string): {
+function planSegments(block: string, caption: string, attachable: AttachableCheck): {
   segments: DeliverySegment[];
   captionSegment: DeliverySegment | null;
   media: Array<{ path: string; segment: DeliverySegment }>;
@@ -154,21 +154,13 @@ function planSegments(block: string, caption: string): {
   const placed: Placed[] = [];
   const media: Array<{ path: string; segment: DeliverySegment }> = [];
   const stickers: Array<{ id: string; segment: DeliverySegment }> = [];
-  // Media first, then stickers over the text with the media spans blanked:
-  // the same precedence extractAttachments applies, so the two agree on
-  // which tags exist.
   let blanked = block;
-  for (const m of block.matchAll(MEDIA_RE)) {
-    const segment = { text: m[0], delivered: false };
-    media.push({ path: mediaPathOf(m), segment });
-    placed.push({ index: m.index, segment });
-    blanked = blanked.slice(0, m.index) + " ".repeat(m[0].length) + blanked.slice(m.index + m[0].length);
-  }
-  for (const m of blanked.matchAll(STICKER_RE)) {
-    const segment = { text: m[0], delivered: false };
-    stickers.push({ id: String(m[1] ?? m[2]).trim(), segment });
-    placed.push({ index: m.index, segment });
-    blanked = blanked.slice(0, m.index) + " ".repeat(m[0].length) + blanked.slice(m.index + m[0].length);
+  for (const tag of findAttachmentTags(block, attachable)) {
+    const segment = { text: tag.text, delivered: false, value: tag.value };
+    if (tag.kind === "media") media.push({ path: tag.value, segment });
+    else stickers.push({ id: tag.value, segment });
+    placed.push({ index: tag.index, segment });
+    blanked = blanked.slice(0, tag.index) + " ".repeat(tag.text.length) + blanked.slice(tag.index + tag.text.length);
   }
   let captionSegment: DeliverySegment | null = null;
   if (caption) {
@@ -180,36 +172,43 @@ function planSegments(block: string, caption: string): {
   return { segments: placed.map((p) => p.segment), captionSegment, media, stickers };
 }
 
+const STICKER_PLACEHOLDER = "\u0000";
+
 /**
  * Text and pictures as one grouped message: text runs (cleaned as a caption)
  * and usable `MEDIA:` pictures in order; stickers go on their own. Null when
  * grouping adds nothing or exceeds a group's parts. `files`: the `MEDIA:`
- * indexes held. Paths are anchored ({@link mediaPathOf}), as the separate sends see them.
+ * indexes held.
  */
 export function groupParts(
   text: string,
   usable: (path: string) => boolean,
+  attachable: AttachableCheck = isExistingFile,
 ): { parts: GroupPart[]; files: number[] } | null {
   const parts: GroupPart[] = [];
   const files: number[] = [];
   let hasText = false;
   let from = 0;
-  const addText = (slice: string) => {
-    const run = keepIndent(withoutStickerTags(slice));
-    if (run) { parts.push({ text: run }); hasText = true; }
+  let run = "";
+  const addText = () => {
+    const cleaned = keepIndent(withoutStickerLines(run));
+    run = "";
+    if (cleaned) { parts.push({ text: cleaned }); hasText = true; }
   };
   let i = 0;
-  for (const m of text.matchAll(MEDIA_RE)) {
-    addText(text.slice(from, m.index));
-    from = m.index + m[0].length;
-    const path = mediaPathOf(m);
-    if (usable(path)) {
-      parts.push({ file: path });
+  for (const tag of findAttachmentTags(text, attachable)) {
+    run += text.slice(from, tag.index);
+    from = tag.index + tag.text.length;
+    if (tag.kind === "sticker") { run += STICKER_PLACEHOLDER; continue; }
+    addText();
+    if (usable(tag.value)) {
+      parts.push({ file: tag.value });
       files.push(i);
     }
     i++;
   }
-  addText(text.slice(from));
+  run += text.slice(from);
+  addText();
   if (!hasText || files.length === 0 || parts.length > GROUP_MAX_PARTS) return null;
   return { parts, files };
 }
@@ -222,13 +221,13 @@ function keepIndent(run: string): string {
 }
 
 /** The run without its sticker tags (and lines that held only one), untrimmed. */
-function withoutStickerTags(run: string): string {
-  if (!hasAttachmentTag(run)) return run;
+function withoutStickerLines(run: string): string {
+  if (!run.includes(STICKER_PLACEHOLDER)) return run;
   return run
     .split("\n")
-    .filter((line) => !(line.replace(STICKER_RE, "") !== line && line.replace(STICKER_RE, "").trim() === ""))
+    .filter((line) => !(line.includes(STICKER_PLACEHOLDER) && line.replaceAll(STICKER_PLACEHOLDER, "").trim() === ""))
     .join("\n")
-    .replace(STICKER_RE, "");
+    .replaceAll(STICKER_PLACEHOLDER, "");
 }
 
 /** {@link groupParts} over a block's planned media pieces. */
@@ -236,8 +235,9 @@ function groupPlan(
   block: string,
   media: ReadonlyArray<{ path: string; segment: DeliverySegment }>,
   usable: (path: string) => boolean,
+  attachable: AttachableCheck,
 ): { parts: GroupPart[]; media: Array<{ path: string; segment: DeliverySegment }> } | null {
-  const plan = groupParts(block, usable);
+  const plan = groupParts(block, usable, attachable);
   if (!plan) return null;
   return { parts: plan.parts, media: plan.files.map((i) => media[i]!) };
 }
@@ -358,10 +358,16 @@ export class DeliveryPipeline {
         // but callers that hand over raw text get the drop here too.
         if (endsWithTrailingNoReply(block)) return;
 
-        // Only the caption and "is there a tag at all" come from here. The
-        // paths that are judged and sent are planSegments' (anchored at the
-        // workspace), never these, which are as the model spelled them.
-        const { cleanText, mediaPaths, stickerIds } = extractAttachments(block);
+        // Resolved once per block, not once per path: the bar cannot change
+        // part-way through one block's delivery, and blocks with no tag never
+        // call the getter.
+        const barred = hasAttachmentTag(block) && (options.blockPrivateMedia?.() ?? false);
+        const isBarred = (path: string) => barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(path);
+        // On a barred turn a path it may not read is a tag (withheld) whether
+        // or not a file is there: going out as text only when missing would
+        // tell the turn which private files exist.
+        const attachable: AttachableCheck = barred ? (path) => isBarred(path) || isExistingFile(path) : isExistingFile;
+        const { cleanText, mediaPaths, stickerIds } = extractAttachments(block, attachable);
         if (mediaPaths.length === 0 && stickerIds.length === 0) {
           // No tags stripped, so no blank line to collapse: ship it verbatim.
           settleReplyTo(await deliverText(channel, chatId, block, offerReplyTo()));
@@ -372,7 +378,7 @@ export class DeliveryPipeline {
         // Outcome per independently deliverable piece, for the transcript
         // should anything fail. A path that no longer exists at this instant
         // is never attempted, silently, and so stays not-known-delivered.
-        const { segments, captionSegment, media, stickers } = planSegments(block, caption);
+        const { segments, captionSegment, media, stickers } = planSegments(block, caption, attachable);
         // The first failure, boxed so a rejection with `null` or `undefined`
         // still counts as one; surfaced once the rest of the block has had
         // its chance. Losing the picture must not also lose the text.
@@ -387,16 +393,11 @@ export class DeliveryPipeline {
         // (provablyUndelivered) and is recorded as not known.
         let captionState: "pending" | "sent" | "unknown" = captionSegment ? "pending" : "sent";
         let captionOffered = false;
-        // Resolved once per block, not once per path: the bar cannot change
-        // part-way through one block's delivery, and blocks with no media never
-        // call the getter.
-        const barred = (media.length > 0 || stickers.length > 0) && (options.blockPrivateMedia?.() ?? false);
         const shipped = (path: string) => {
           try { options.onMediaShipped?.(path); } catch (err) { log.warn({ err, chatId }, "Could not file a delivered attachment for the web view"); }
         };
         /** The pieces refused by policy: reported in the receipt. */
         const withheldPaths: string[] = [];
-        const isBarred = (path: string) => barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(path);
 
         // Text and pictures as one grouped message where the channel can, only
         // with no reply target pending (a group cannot thread). A refusal proving
@@ -404,7 +405,7 @@ export class DeliveryPipeline {
         // may have delivered, so nothing is sent again.
         let grouped = false;
         const group = !pendingReplyTo && channel.sendGroup && channel.canSendGroup?.(chatId)
-          ? groupPlan(block, media, (path) => !isBarred(path) && existsSync(path))
+          ? groupPlan(block, media, (path) => !isBarred(path) && existsSync(path), attachable)
           : null;
         if (group) {
           try {
@@ -496,7 +497,7 @@ export class DeliveryPipeline {
         for (const { id, segment } of stickers) {
           // A sticker value is a file path on iMessage: the same read as MEDIA:,
           // the same check, dropped and recorded as not delivered.
-          if (barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(id)) {
+          if (isBarred(id)) {
             log.warn({ chatId, sticker: id }, "Dropped a sticker the turn may not read (under memory/private/, or outside what this group may read)");
             withheldPaths.push(id);
             continue;

@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage } from "../src/channels/types.js";
 import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
@@ -129,7 +132,9 @@ describe("voice instead of text in a private chat, block by block", () => {
   });
 
   it("an attachment block goes out as it is, with no voice", async () => {
-    const t = await turn({ blocks: ["The chart.\nMEDIA:/tmp/missing-chart.png"] });
+    const chart = join(mkdtempSync(join(tmpdir(), "voice-alone-")), "chart.png");
+    writeFileSync(chart, "x");
+    const t = await turn({ blocks: [`The chart.\nMEDIA:${chart}`] });
     expect(t.events.some((e) => e.startsWith("voice"))).toBe(false);
     expect(t.texts.join("\n")).toContain("The chart.");
   });

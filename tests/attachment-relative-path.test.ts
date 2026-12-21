@@ -7,13 +7,14 @@ import { AttachmentUnreadableError } from "../src/channels/types.js";
 import { replyTargetFromRawSessionKey } from "../src/sessions/keys.js";
 import { CAPS_STICKER, DM_GUID, makeChannel } from "./helpers/fake-imsg.js";
 
-// A relative attachment path has one meaning: the workspace.
+// A relative attachment path is never an attachment: the line goes out as text.
 //
-// The guards judge a relative `MEDIA:` path against the workspace, so the
-// senders anchor it there too. A channel opens a relative path against the
-// process cwd, which for the daemon is the user's home: handed on as spelled,
-// `MEDIA:.tomo/workspace/memory/private/x.png` would be judged as a harmless
-// path under the workspace and opened as private memory.
+// A channel opens a relative path against the process cwd, which for the
+// daemon is the user's home, while the guards would judge it against the
+// workspace: `MEDIA:.tomo/workspace/memory/private/x.png` would be judged as a
+// harmless path under the workspace and opened as private memory. Only an
+// absolute or `~/` path is a tag (findAttachmentTags), so no such string ever
+// reaches a guard or a channel.
 //
 // The fixture is shaped like an install, and the process really runs in the
 // fixture home (vitest runs a test file in its own forked process):
@@ -50,7 +51,6 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { anchorAttachmentPath } = await import("../src/agent/text-utils.js");
 const { attachmentBarredFor } = await import("../src/agent/private-memory-guard.js");
 const { DeliveryPipeline } = await import("../src/agent/delivery-pipeline.js");
 const { ProactiveSendService } = await import("../src/agent/proactive-send.js");
@@ -170,52 +170,29 @@ const ATTACKS: Array<[what: string, rel: string, sandboxedOnly: boolean]> = [
 const CASES = ATTACKS.flatMap(([what, rel, sandboxedOnly]) =>
   (sandboxedOnly ? [false] : [false, true]).map((unsandboxed) => ({ what, rel, unsandboxed, mode: unsandboxed ? "unsandboxed" : "sandboxed" })));
 
-describe("anchorAttachmentPath", () => {
-  it.each([
-    ["/abs/x.png", "/abs/x.png"],
-    ["~", "~"],
-    ["~/x.png", "~/x.png"],
-    ["~other/x.png", "~other/x.png"],
-    ["x.png", "/ws/x.png"],
-    ["./x.png", "/ws/./x.png"],
-    ["../x.png", "/ws/../x.png"],
-    ["a/../../x.png", "/ws/a/../../x.png"],
-    [".tomo/workspace/memory/private/x.png", "/ws/.tomo/workspace/memory/private/x.png"],
-  ])("%s -> %s", (given, expected) => {
-    expect(anchorAttachmentPath(given, "/ws")).toBe(expected);
-  });
-
-  it("does not double the slash of a workspace dir that ends in one", () => {
-    expect(anchorAttachmentPath("x.png", "/ws/")).toBe("/ws/x.png");
-    expect(anchorAttachmentPath("x.png", "/ws///")).toBe("/ws/x.png");
-    expect(anchorAttachmentPath("/abs/x.png", "/ws/")).toBe("/abs/x.png");
-  });
-});
-
 describe("the fixture is a real attack", () => {
   it.each(CASES)("$rel opens a file from the process cwd that a $mode group may not ship", ({ rel, unsandboxed }) => {
     expect(process.cwd()).toBe(fx.home);
     expect(existsSync(rel)).toBe(true);
     expect(guard(unsandboxed).barred(join(fx.home, rel))).toBe(true);
-    // The same spelling, read as the guards read it, is a path under the workspace that is not there.
-    expect(existsSync(anchorAttachmentPath(rel, fx.ws))).toBe(false);
+    // The same spelling, read against the workspace, is not there.
+    expect(existsSync(join(fx.ws, rel))).toBe(false);
   });
 });
 
 describe("a barred reply block with a relative MEDIA path", () => {
-  it.each(CASES)("never opens $what ($mode group)", async ({ rel, unsandboxed }) => {
+  it.each(CASES)("never opens $what and sends the line as text ($mode group)", async ({ rel, unsandboxed }) => {
     const { channel, judged, shipped, deliver } = replyBlock({ unsandboxed });
     await deliver(`look\nMEDIA:${rel}`);
     expect(channel.files()).toEqual([]);
     expect(shipped).toEqual([]);
-    expect(channel.sent.map((m) => m.text)).toEqual(["look"]);
-    // What was judged is the workspace-anchored string, the only one a channel could have been given.
-    expect(judged).toEqual([`${fx.ws}/${rel}`]);
+    expect(channel.sent.map((m) => m.text)).toEqual([`look\nMEDIA:${rel}`]);
+    expect(judged).toEqual([]);
   });
 
   it.each(CASES)("never puts $what in a grouped send ($mode group)", async ({ rel, unsandboxed }) => {
     const { channel, deliver } = replyBlock({ unsandboxed, channel: new FakeChannel("imessage", true) });
-    await deliver(`look\nMEDIA:"${rel}"\nand ${LEGIT_REL} too\nMEDIA:${LEGIT_REL}`);
+    await deliver(`look\nMEDIA:"${rel}"\nand ${LEGIT_REL} too\nMEDIA:${LEGIT_ABS}`);
     expect(channel.files()).toEqual([LEGIT_ABS]);
   });
 
@@ -225,42 +202,33 @@ describe("a barred reply block with a relative MEDIA path", () => {
     expect(channel.files()).toEqual([]);
   });
 
-  it.each([true, false])("ships a workspace-relative file as the anchored string that was judged (unsandboxed=%s)", async (unsandboxed) => {
+  it.each([true, false])("does not attach a workspace-relative file (unsandboxed=%s)", async (unsandboxed) => {
     const { channel, judged, shipped, deliver } = replyBlock({ unsandboxed });
     await deliver(`here\nMEDIA:${LEGIT_REL}`);
-    expect(channel.files()).toEqual([LEGIT_ABS]);
-    expect(judged).toEqual([LEGIT_ABS]);
-    expect(shipped).toEqual([LEGIT_ABS]);
+    expect(channel.files()).toEqual([]);
+    expect(judged).toEqual([]);
+    expect(shipped).toEqual([]);
   });
 
-  it("gives a grouped send the same anchored string", async () => {
-    const { channel, judged, shipped, deliver } = replyBlock({ unsandboxed: false, channel: new FakeChannel("imessage", true) });
-    await deliver(`here\nMEDIA:${LEGIT_REL}`);
-    expect(channel.groups).toHaveLength(1);
-    expect(channel.groups[0]!.parts).toEqual([{ text: "here" }, { file: LEGIT_ABS }]);
-    expect(new Set(judged)).toEqual(new Set([LEGIT_ABS]));
-    expect(shipped).toEqual([LEGIT_ABS]);
-  });
-
-  it("keeps `..` as spelled: the channel opens the string the guard resolved", async () => {
+  it("keeps `..` in an absolute path as spelled: the channel opens the string the guard resolved", async () => {
     const { channel, judged, deliver } = replyBlock({ unsandboxed: false });
-    await deliver("MEDIA:notes/../notes/cat.png");
+    await deliver(`MEDIA:${fx.ws}/notes/../notes/cat.png`);
     expect(channel.files()).toEqual([`${fx.ws}/notes/../notes/cat.png`]);
-    expect(judged).toEqual(channel.files());
+    expect([...new Set(judged)]).toEqual(channel.files());
   });
 
-  it("anchors on a turn that is not barred too (the owner's DM)", async () => {
+  it("attaches nothing relative on a turn that is not barred either (the owner's DM)", async () => {
     const { channel, judged, deliver } = replyBlock({ unsandboxed: false, barredTurn: false });
     await deliver(`MEDIA:${LEGIT_REL}\nMEDIA:${PRIVATE_REL}`);
-    expect(channel.files()).toEqual([LEGIT_ABS]);
+    expect(channel.files()).toEqual([]);
     expect(judged).toEqual([]);
   });
 
-  it("leaves an absolute path as it is", async () => {
+  it("judges and ships an absolute path as it is", async () => {
     const { channel, judged, deliver } = replyBlock({ unsandboxed: false });
     await deliver(`MEDIA:${LEGIT_ABS}\nMEDIA:${join(fx.home, PRIVATE_REL)}`);
     expect(channel.files()).toEqual([LEGIT_ABS]);
-    expect(judged).toEqual([LEGIT_ABS, join(fx.home, PRIVATE_REL)]);
+    expect([...new Set(judged)]).toEqual([LEGIT_ABS, join(fx.home, PRIVATE_REL)]);
   });
 });
 
@@ -270,34 +238,28 @@ describe("a barred send_message with a relative MEDIA path", () => {
     await send(`look\nMEDIA:${rel}`);
     expect(channel.files()).toEqual([]);
     expect(mirrored).toEqual([]);
-    expect(judged).toEqual([`${fx.ws}/${rel}`]);
+    expect(channel.sent.map((m) => m.text)).toEqual([`look\nMEDIA:${rel}`]);
+    expect(judged).toEqual([]);
   });
 
   it.each(CASES)("never puts $what in a grouped send ($mode group)", async ({ rel, unsandboxed }) => {
     const { channel, send } = directSend({ unsandboxed, channel: new FakeChannel("imessage", true) });
-    await send(`look\nMEDIA:"${rel}"\nand ${LEGIT_REL} too\nMEDIA:${LEGIT_REL}`);
+    await send(`look\nMEDIA:"${rel}"\nand ${LEGIT_REL} too\nMEDIA:${LEGIT_ABS}`);
     expect(channel.files()).toEqual([LEGIT_ABS]);
   });
 
-  it.each([true, false])("ships a workspace-relative file as the anchored string that was judged (unsandboxed=%s)", async (unsandboxed) => {
+  it.each([true, false])("does not attach a workspace-relative file (unsandboxed=%s)", async (unsandboxed) => {
     const { channel, judged, mirrored, send } = directSend({ unsandboxed });
     expect(await send(`here\nMEDIA:${LEGIT_REL}`)).toEqual({ ok: true });
-    expect(channel.files()).toEqual([LEGIT_ABS]);
-    expect(judged).toEqual([LEGIT_ABS]);
-    expect(mirrored).toEqual([LEGIT_ABS]);
+    expect(channel.files()).toEqual([]);
+    expect(judged).toEqual([]);
+    expect(mirrored).toEqual([]);
   });
 
-  it("gives a grouped send the same anchored string", async () => {
-    const { channel, mirrored, send } = directSend({ unsandboxed: false, channel: new FakeChannel("imessage", true) });
-    await send(`here\nMEDIA:${LEGIT_REL}`);
-    expect(channel.groups[0]!.parts).toEqual([{ text: "here" }, { file: LEGIT_ABS }]);
-    expect(mirrored).toEqual([LEGIT_ABS]);
-  });
-
-  it("anchors on a turn that is not barred too", async () => {
+  it("attaches nothing relative on a turn that is not barred either", async () => {
     const { channel, send } = directSend({ unsandboxed: false, barredTurn: false });
     await send(`MEDIA:${LEGIT_REL}\nMEDIA:${PRIVATE_REL}`);
-    expect(channel.files()).toEqual([LEGIT_ABS]);
+    expect(channel.files()).toEqual([]);
   });
 });
 
@@ -319,7 +281,7 @@ describe("a Telegram sticker file_id is not a path", () => {
 
 describe("an iMessage sticker with a relative path", () => {
   const stickerRequests = (requests: () => Array<{ method: string; params: Record<string, unknown> }>) =>
-    requests().filter((r) => ["send", "send.sticker", "send.attachment", "send.multipart"].includes(r.method));
+    requests().filter((r) => ["send.sticker", "send.attachment", "send.multipart"].includes(r.method) || (r.method === "send" && "file" in r.params));
 
   it.each(CASES)("never opens $what ($mode group)", async ({ rel, unsandboxed }) => {
     const { channel, requests } = makeChannel({ caps: CAPS_STICKER });
@@ -327,8 +289,8 @@ describe("an iMessage sticker with a relative path", () => {
     const { judged, deliver } = replyBlock({ unsandboxed, channel, chatId: DM_GUID });
     await deliver(`STICKER:${rel}`).catch(() => {});
     expect(stickerRequests(requests)).toEqual([]);
-    // The value reaches the guard as written; the channel opens nothing for it.
-    expect(judged).toEqual([rel]);
+    // Never a tag: nothing to judge, nothing opened.
+    expect(judged).toEqual([]);
     await channel.stop();
   });
 
@@ -363,14 +325,14 @@ describe("a channel does not open a relative path against the process cwd", () =
   });
 });
 
-describe("the web history finds a relative tag under its anchored path", () => {
-  it("rewrites MEDIA:<relative> to what was filed for the anchored path", () => {
-    const store = new OutgoingMediaStore(join(fx.root, "outgoing"), { workspaceDir: fx.ws });
+describe("the web history shows a relative tag as text", () => {
+  it("rewrites only the absolute tag", () => {
+    const store = new OutgoingMediaStore(join(fx.root, "outgoing"));
     const filed = store.file("dm:owner", ["turn-1"], LEGIT_ABS);
-    const { content, ids } = store.rewrite("dm:owner", ["turn-1"], `see MEDIA:${LEGIT_REL} and MEDIA:"${LEGIT_ABS}"`);
-    expect(ids).toEqual([filed.id, filed.id]);
-    expect(content).not.toContain("gone");
-    // A relative path is still never opened by the store itself.
+    const { content, ids } = store.rewrite("dm:owner", ["turn-1"], `MEDIA:${LEGIT_REL}\nMEDIA:"${LEGIT_ABS}"`);
+    expect(ids).toEqual([filed.id]);
+    expect(content).toMatch(new RegExp(`^MEDIA:${LEGIT_REL}\\nMEDIA:web:file:${filed.id}:`));
+    // A relative path is never opened by the store itself.
     expect(() => store.file("dm:owner", ["turn-1"], PRIVATE_REL)).toThrow(expect.objectContaining({ code: "missing" }));
   });
 });
@@ -384,8 +346,8 @@ describe("the web store opens the file the guards judged", () => {
     write(join(fx.ws, "pic.png"), "OTHER");
     symlinkSync(join(fx.ws, "deep", "inner"), join(fx.ws, "hop"));
     const dir = join(fx.root, "outgoing-kernel");
-    const store = new OutgoingMediaStore(dir, { workspaceDir: fx.ws });
-    const filed = store.file("dm:owner", ["turn-1"], anchorAttachmentPath("hop/../pic.png", fx.ws));
+    const store = new OutgoingMediaStore(dir);
+    const filed = store.file("dm:owner", ["turn-1"], `${fx.ws}/hop/../pic.png`);
     const stored = readdirSync(dir).find((name) => name.startsWith(filed.id))!;
     expect(readFileSync(join(dir, stored), "utf8")).toBe("JUDGED");
   });

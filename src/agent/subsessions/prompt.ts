@@ -5,6 +5,7 @@ import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { SHELF_DIR } from "../../shelf/files.js";
 import type { OwnerTurnMessage } from "../audience.js";
 import { truncate } from "../../truncate.js";
+import { findAttachmentTags } from "../text-utils.js";
 import type { ManagedRepoState, SubsessionConversationEntry, SubsessionRecord } from "./types.js";
 
 /** Where the owner's Shelf is (src/shelf/files.ts): the configured workspace's shelf/. */
@@ -373,7 +374,7 @@ export function formatMirrorNote(tasks: Array<{ record: SubsessionRecord; entrie
 }
 
 function mirrorText(text: string): string {
-  const clean = text.replace(/MEDIA:\S+/g, "[attachment]").trim();
+  const clean = maskAttachmentTags(text).trim();
   const cut = clean.length <= MIRROR_ENTRY_MAX ? clean : `${clean.slice(0, MIRROR_ENTRY_MAX - 1)}… (cut)`;
   // Continuation lines indented under their bullet.
   return cut.replace(/\n/g, "\n  ");
@@ -382,4 +383,15 @@ function mirrorText(text: string): string {
 function statusPhrase(record: SubsessionRecord): string {
   if (record.status === "waiting") return record.waitingOn === "owner" ? "waiting for the owner" : "waiting on something external";
   return record.status === "active" ? "working" : record.status;
+}
+
+/** Each tag that names a file or sticker, as `[attachment]`, judged without the file. */
+function maskAttachmentTags(text: string): string {
+  let out = "";
+  let from = 0;
+  for (const tag of findAttachmentTags(text, () => true)) {
+    out += `${text.slice(from, tag.index)}[attachment]`;
+    from = tag.index + tag.text.length;
+  }
+  return out + text.slice(from);
 }

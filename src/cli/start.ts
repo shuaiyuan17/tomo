@@ -479,7 +479,7 @@ export async function webOutgoingMedia(agent: Pick<Agent, "isPrivateMemoryBarred
     return undefined;
   });
   if (!guard) return undefined;
-  return new OutgoingMediaStore(outgoingImagesDir(workspaceDir), { isPrivate: (key, path) => guard.webAttachmentRefused(path, agent.isPrivateMemoryBarred(key)), workspaceDir });
+  return new OutgoingMediaStore(outgoingImagesDir(workspaceDir), { isPrivate: (key, path) => guard.webAttachmentRefused(path, agent.isPrivateMemoryBarred(key)) });
 }
 
 async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; inbound: Inbound; home: Home; quota: Quota }): Promise<void> {

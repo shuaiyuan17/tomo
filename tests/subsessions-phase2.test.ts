@@ -692,6 +692,13 @@ describe("the mirror", () => {
     expect(text).not.toContain("x".repeat(MIRROR_ENTRY_MAX));
   });
 
+  it("shows an attachment tag as [attachment], a quoted path whole, and leaves a mention in a sentence as written", () => {
+    const record = { id: "s1", title: "T", status: "active" } as SubsessionRecord;
+    const text = formatMirrorNote([{ record, entries: [{ seq: 1, at: 0, from: "task", kind: "notify", text: 'here\nMEDIA:"/home/x/my chart.png"\nSTICKER:~/s.png\nwrite MEDIA:/a.png to attach' }] }]);
+    expect(text).toContain("here\n  [attachment]\n  [attachment]\n  write MEDIA:/a.png to attach");
+    expect(text).not.toContain("chart.png");
+  });
+
   it("says nothing about whether the turn it rides on is delivered (an owner turn is)", () => {
     const record = { id: "s1", title: "T", status: "active" } as SubsessionRecord;
     const text = formatMirrorNote([{ record, entries: [{ seq: 1, at: 0, from: "task", kind: "notify", text: "hi" }] }]);

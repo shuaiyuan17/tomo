@@ -125,14 +125,14 @@ describe("attachments ship where the model put them", () => {
   const at = (text: string, photo?: string, sticker?: string): Delivery => ({ chatId: "12345", text, photo, sticker });
 
   it.each<{ name: string; response: (img: string) => MockResponse; expected: Delivery[]; ingress?: Ingress }>([
-    { name: "a MEDIA caption stays attached instead of being newline-split from the photo", response: (img) => `caption line 1\ncaption line 2 MEDIA:"${img}"`, expected: [at("caption line 1\ncaption line 2", IMG)] },
-    { name: "a cron MEDIA caption stays attached too", ingress: "cron", response: (img) => `caption line 1\ncaption line 2 MEDIA:"${img}"`, expected: [at("caption line 1\ncaption line 2", IMG)] },
+    { name: "a MEDIA caption stays attached instead of being newline-split from the photo", response: (img) => `caption line 1\ncaption line 2\nMEDIA:"${img}"`, expected: [at("caption line 1\ncaption line 2", IMG)] },
+    { name: "a cron MEDIA caption stays attached too", ingress: "cron", response: (img) => `caption line 1\ncaption line 2\nMEDIA:"${img}"`, expected: [at("caption line 1\ncaption line 2", IMG)] },
     { name: "an attachment block ships in place: A, photo, B", response: (img) => ["A", `MEDIA:${img}`, "B"], expected: [at("A"), at("", IMG), at("B")] },
-    { name: "a caption stays with the media of its OWN block", response: (img) => ["A", `here it is MEDIA:${img}`, "B"], expected: [at("A"), at("here it is", IMG), at("B")] },
+    { name: "a caption stays with the media of its OWN block", response: (img) => ["A", `here it is\nMEDIA:${img}`, "B"], expected: [at("A"), at("here it is", IMG), at("B")] },
     // A block marked not-for-the-channel ships nothing: text, media and
     // stickers alike.
     { name: "a mid-turn NO_REPLY block drops its ATTACHMENTS too, not just its text", response: (img) => ["A", `MEDIA:${img}\nNO_REPLY`, "B"], expected: [at("A"), at("B")] },
-    { name: "a STICKER tag ships as a sticker send, the tag kept out of the text", response: () => "here you go STICKER:CAACAgQAAxkBAAE123", expected: [at("here you go"), at("", undefined, "CAACAgQAAxkBAAE123")] },
+    { name: "a STICKER tag ships as a sticker send, the tag kept out of the text", response: () => "here you go\nSTICKER:CAACAgQAAxkBAAE123", expected: [at("here you go"), at("", undefined, "CAACAgQAAxkBAAE123")] },
   ])("$name", async ({ response, expected, ingress }) => {
     const imagePath = join(agentEnv.tmpDir, "photo.png");
     writeFileSync(imagePath, "fake image");

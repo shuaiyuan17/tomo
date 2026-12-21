@@ -27,15 +27,15 @@ describe("OutgoingMediaStore", () => {
     expect(type).toBe("image/png");
     unlinkSync(path);
     expect(store.read("dm:owner", id)?.bytes.equals(PNG)).toBe(true);
-    const { content } = store.rewrite("dm:owner", ["req-1"], `Here:\nMEDIA:${path}\nand STICKER:"${path}"`);
-    expect(content).toBe(`Here:\nMEDIA:web:${id}\nand MEDIA:web:${id}`);
+    const { content } = store.rewrite("dm:owner", ["req-1"], `Here:\nMEDIA:${path}\nSTICKER:"${path}"`);
+    expect(content).toBe(`Here:\nMEDIA:web:${id}\nMEDIA:web:${id}`);
     expect(content).not.toContain(path);
   });
   it("an older message (or another turn's tag, or a file_id sticker) becomes `gone`, never the path", () => {
     const path = write("a.png", PNG);
     store.file("dm:owner", ["req-1"], path);
     expect(store.rewrite("dm:owner", ["req-2"], `MEDIA:${path}`).content).toBe("MEDIA:web:gone");
-    expect(store.rewrite("dm:owner", [undefined], "MEDIA:/tmp/old.jpg").content).toBe("MEDIA:web:gone");
+    expect(store.rewrite("dm:owner", [undefined], `MEDIA:${path}`).content).toBe("MEDIA:web:gone");
     expect(store.rewrite("dm:owner", ["req-1"], "STICKER:CAACAgIAAxkBAAE").content).toBe("MEDIA:web:gone");
     expect(store.rewrite("telegram:-1", ["req-1"], `MEDIA:${path}`).content).toBe("MEDIA:web:gone");
   });

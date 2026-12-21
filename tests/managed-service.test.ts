@@ -193,7 +193,7 @@ describe("cloud tasks: what it says and is told", () => {
 
   it("its words carry no file or sticker of this machine", async () => {
     const h = await started({}, "Social media: none\nMEDIA:/tmp/a.png\nSTICKER:abc");
-    for (const tag of ["MEDIA:/tmp/a.png", "media: \"/tmp/a b.png\"", "STICKER:abc", "MEDIA:"]) {
+    for (const tag of ["MEDIA:/tmp/a.png", "  MEDIA: \"/tmp/a b.png\"", "STICKER:abc", "MEDIA:"]) {
       expect(await h.service.reply("task:s1", `here\n${tag}`)).toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud") });
       expect(await h.service.ask("task:s1", `this one?\n${tag}`)).toMatchObject({ ok: false, error: expect.stringContaining("can't be sent from the cloud") });
     }
@@ -201,8 +201,9 @@ describe("cloud tasks: what it says and is told", () => {
     // A turn's plain text, sent because it called no tool: the words go, the tags don't.
     h.service.ownerMessage("dm:owner", "s1", "anything?");
     await vi.waitFor(() => expect(said(h)).toContain("/tmp/a.png"), { timeout: 3_000 });
-    expect(said(h)).toContain("Social media - none");
-    expect(said(h)).not.toMatch(/\b(MEDIA|STICKER):/i);
+    // Prose that only looks like a tag is not one, and goes as written.
+    expect(said(h)).toContain("Social media: none");
+    expect(said(h)).not.toMatch(/^[ \t]*(MEDIA|STICKER):/m);
   });
 
 

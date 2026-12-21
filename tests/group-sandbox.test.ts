@@ -789,7 +789,7 @@ describe("attachments from a group turn", () => {
     };
     const pipeline = new DeliveryPipeline({ queuePendingErrorNote: () => {} });
     const sender = pipeline.createBlockSender(channel as never, "-100", { blockPrivateMedia: () => true, attachmentBarred: (p) => barred(p) });
-    await sender.deliver(`here MEDIA:"${outside}" MEDIA:"${inside}"`);
+    await sender.deliver(`here\nMEDIA:"${outside}"\nMEDIA:"${inside}"`);
     expect(sent.filter((m) => m.photo).map((m) => m.photo)).toEqual([inside]);
   });
 });

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readTableFile, writeTableFile } from "./helpers/subsession-table.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -479,9 +479,11 @@ describe("via-main: nothing lost, nothing twice", () => {
     expect(h.store.get(t.id)!.askViaMain?.text).toBe("Second?");
   });
 
-  it("a panel answer with a file goes to the main session, which can send the file", async () => {
+  it.each([["MEDIA", "report.pdf"], ["STICKER", "sticker.png"]])("a panel answer with a %s file goes to the main session, which can send the file", async (tag, name) => {
+    const file = join(mkdtempSync(join(tmpdir(), "panel-file-")), name);
+    writeFileSync(file, "x");
     const h = harness({}, async (key, prompt) => {
-      if (prompt.includes("subsession-owner-message")) await h.service.reply(key, "here\nMEDIA:/tmp/report.pdf");
+      if (prompt.includes("subsession-owner-message")) await h.service.reply(key, `here\n${tag}:${file}`);
       // (no tool call: three such turns park it in waiting(owner))
       return { ok: true };
     });
@@ -492,8 +494,22 @@ describe("via-main: nothing lost, nothing twice", () => {
     h.service.ownerMessage("dm:owner", t.id, "send me the report", { source: "panel" });
     await flush();
     expect(messageNotes(h, "dm:owner")).toHaveLength(1);
-    expect(messageNotes(h, "dm:owner")[0]).toContain("MEDIA:/tmp/report.pdf");
+    expect(messageNotes(h, "dm:owner")[0]).toContain(`${tag}:${file}`);
     expect(h.store.get(t.id)!.sent.at(-1)).toMatchObject({ kind: "reply", via: "main" });
+  });
+
+  it("a panel answer naming a missing file stays in the panel: it is only text", async () => {
+    const h = harness({}, async (key, prompt) => {
+      if (prompt.includes("subsession-owner-message")) await h.service.reply(key, "here\nMEDIA:/nonexistent-dir/report.pdf");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.notes.clear();
+    h.service.ownerMessage("dm:owner", t.id, "send me the report", { source: "panel" });
+    await flush();
+    expect(h.store.get(t.id)!.sent.at(-1)).toMatchObject({ kind: "reply", via: "panel" });
   });
 
   it("a retried turn hands over again only what the main session already read, marked as a possible repeat", async () => {

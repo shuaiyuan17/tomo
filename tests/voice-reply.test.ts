@@ -17,6 +17,10 @@ import {
 } from "../src/voice/reply.js";
 import type { ExecFn, ExecResult } from "../src/voice/speech.js";
 
+/** A picture that is there: a `MEDIA:` line naming a missing file is only text. */
+const PIC = join(mkdtempSync(join(tmpdir(), "voice-pic-")), "chart.png");
+writeFileSync(PIC, "x");
+
 const SAY_VOICES = `Albert              en_US    # Hello! My name is Albert.
 Daniel              en_GB    # Hello! My name is Daniel.
 Eddy (English (US)) en_US    # Hello! My name is Eddy.
@@ -41,7 +45,7 @@ describe("speakableText", () => {
       "|---|---|",
       "- one item",
       "More at https://example.com/page.",
-      "MEDIA:/tmp/chart.png",
+      `MEDIA:${PIC}`,
       "STICKER:CAACAgQ",
     ].join("\n");
     const text = speakableText(reply)!;
@@ -53,7 +57,7 @@ describe("speakableText", () => {
 
   it("has nothing to say for a reply that is only code or links", () => {
     expect(speakableText("```sh\nls -la\n```")).toBeNull();
-    expect(speakableText("https://example.com\nMEDIA:/tmp/a.png")).toBeNull();
+    expect(speakableText(`https://example.com\nMEDIA:${PIC}`)).toBeNull();
   });
 
   it("cuts a long reply at a sentence end within the cap", () => {
@@ -166,7 +170,7 @@ describe("createVoiceReplier", () => {
   it("speaks the reply into a channel that can send voice", async () => {
     const s = synth("/tmp/r.m4a");
     const sendVoice = vi.fn(async () => {});
-    const ok = await createVoiceReplier(s, () => ({ language: "zh-CN", reply: true, replyInGroups: false }))({ channel: { name: "imessage", sendVoice }, chatId: "c", isGroup: false }, "好的，马上合并。\nMEDIA:/tmp/x.png");
+    const ok = await createVoiceReplier(s, () => ({ language: "zh-CN", reply: true, replyInGroups: false }))({ channel: { name: "imessage", sendVoice }, chatId: "c", isGroup: false }, `好的，马上合并。\nMEDIA:${PIC}`);
     expect(ok).toBe("/tmp/r.m4a");
     expect(s.said).toEqual([{ text: "好的，马上合并。", locale: "zh-CN" }]);
     expect(sendVoice).toHaveBeenCalledWith("c", "/tmp/r.m4a", expect.anything());
@@ -417,7 +421,7 @@ describe("voice alone", () => {
     "Try 192.168.1.20 now",
     "Write to mailto:someone",
     "It is on example.com",
-    "Here.\nMEDIA:/tmp/x.png",
+    `Here.\nMEDIA:${PIC}`,
     "```\nonly code\n```",
     "长".repeat(400),
   ])("does not speak %j whole", (reply) => {

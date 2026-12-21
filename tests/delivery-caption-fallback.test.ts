@@ -320,7 +320,7 @@ describe("failedDeliveryEntry", () => {
     const block = `MEDIA:"/tmp/cha\nMEDIA:${mediaPath}`;
     const err = new PartialDeliveryError(new Error("photo refused"), [
       { text: `[advisory]\nMEDIA:"/tmp/cha`, delivered: true, caption: true },
-      { text: `MEDIA:${mediaPath}`, delivered: false },
+      { text: `MEDIA:${mediaPath}`, delivered: false, value: mediaPath },
     ]);
     expect(failedDeliveryEntry(block, err)).toBe(`MEDIA:"/tmp/cha\n${DELIVERY_FAILED_MARKER}MEDIA:${mediaPath}`);
   });

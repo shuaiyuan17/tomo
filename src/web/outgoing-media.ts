@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { appendLinesSync, isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { sniffImageType } from "./image-type.js";
-import { anchorAttachmentPath, MEDIA_RE, STICKER_RE } from "../agent/text-utils.js";
+import { findAttachmentTags } from "../agent/text-utils.js";
 import { MAX_FILE_BYTES, sanitizeAttachmentFilename } from "../channels/fileStore.js";
 
 /**
@@ -63,10 +63,9 @@ export class OutgoingMediaError extends Error {
 export class OutgoingMediaStore {
   private cache?: { stamp: string; entries: Entry[] };
   private lastPrune = 0;
-  /** `workspaceDir` anchors a relative `MEDIA:` path as the senders did when filing it. */
   constructor(
     private readonly dir: string | undefined,
-    private readonly options: { isPrivate?: (sessionKey: string, path: string) => boolean; workspaceDir?: string; retention?: Retention } = {},
+    private readonly options: { isPrivate?: (sessionKey: string, path: string) => boolean; retention?: Retention } = {},
   ) {}
 
   /**
@@ -186,19 +185,27 @@ export class OutgoingMediaStore {
     return undefined;
   }
 
-  /** A Telegram sticker file_id has nothing to show: "gone" too. */
+  /**
+   * Each tag the senders would have acted on becomes its token: what was
+   * filed at delivery, else "gone" (a Telegram sticker file_id, a file
+   * refused, pruned or deleted since, or one that was never there). Judged
+   * without the file: history outlives it, and a tag that may once have been
+   * sent never shows its path. Any other `MEDIA:web:` in the text is broken
+   * up, so the model cannot write a token of its own.
+   */
   rewrite(sessionKey: string, turns: readonly (string | undefined)[], content: string): { content: string; ids: string[] } {
-    if (!/MEDIA:|STICKER:/i.test(content)) return { content, ids: [] };
+    if (!/MEDIA:|STICKER:/.test(content)) return { content, ids: [] };
     const ids: string[] = [];
-    const swapAs = (filedAs: (path: string) => string) => (_whole: string, quoted?: string, bare?: string) => {
-      const filed = this.lookup(sessionKey, turns, filedAs(String(quoted ?? bare ?? "").trim()));
+    const defuse = (text: string) => text.replaceAll(WEB_MEDIA_TOKEN, "MEDIA:\u2060web:");
+    let out = "";
+    let from = 0;
+    for (const tag of findAttachmentTags(content, () => true)) {
+      const filed = this.lookup(sessionKey, turns, tag.value);
       if (filed) ids.push(filed.id);
-      return filed ? tokenFor(filed) : `${WEB_MEDIA_TOKEN}gone`;
-    };
-    // A MEDIA path was filed under its anchored form; a sticker value is never anchored by the senders.
-    const ws = this.options.workspaceDir;
-    const media = swapAs((path) => (ws ? anchorAttachmentPath(path, ws) : path));
-    return { content: content.replace(MEDIA_RE, media).replace(STICKER_RE, swapAs((path) => path)), ids };
+      out += defuse(content.slice(from, tag.index)) + (filed ? tokenFor(filed) : `${WEB_MEDIA_TOKEN}gone`);
+      from = tag.index + tag.text.length;
+    }
+    return { content: out + defuse(content.slice(from)), ids };
   }
 
   /** Only `sessionKey`'s own; a file comes with its name, for a download. */

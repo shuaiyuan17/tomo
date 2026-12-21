@@ -118,3 +118,62 @@ export function shelfFoldersPinnedFirst<F extends { name: string }>(folders: rea
   const pinned = folders.filter((f) => order.has(f.name)).sort((a, b) => order.get(a.name)! - order.get(b.name)!);
   return [...pinned, ...folders.filter((f) => !order.has(f.name))];
 }
+
+/** Files of one place written one after another at most this far apart are one batch. */
+const SHELF_BATCH_GAP_MS = 10 * 60_000;
+/** A batch is folded into one row from this many files. */
+const SHELF_BATCH_MIN = 3;
+
+/** Files of one place (a folder, or the top: `folder` absent) written in one go: one row, opened in place. */
+export interface ShelfBatch<T> { batch: string; folder?: string; items: T[]; updatedAt: number }
+
+export function isShelfBatch<T>(entry: T | ShelfBatch<T>): entry is ShelfBatch<T> {
+  return typeof (entry as Partial<ShelfBatch<T>>).batch === "string";
+}
+
+/**
+ * Batches among `items`: per place, files in time order where each is at most SHELF_BATCH_GAP_MS
+ * after the one before; SHELF_BATCH_MIN or more of them. Keyed by each file's path.
+ */
+export function shelfBatches<T extends Listed>(items: readonly T[]): Map<string, ShelfBatch<T>> {
+  const byPlace = new Map<string, T[]>();
+  for (const item of items) {
+    const place = item.folder ?? "";
+    const files = byPlace.get(place);
+    if (files) files.push(item); else byPlace.set(place, [item]);
+  }
+  const out = new Map<string, ShelfBatch<T>>();
+  for (const files of byPlace.values()) {
+    const ordered = [...files].sort((a, b) => a.updatedAt - b.updatedAt || byPath(a, b));
+    let run: T[] = [];
+    const close = () => {
+      if (run.length >= SHELF_BATCH_MIN) {
+        const newest = run[run.length - 1]!;
+        const batch: ShelfBatch<T> = { batch: `${newest.folder ?? ""}/${pathOf(newest)}`, ...(newest.folder !== undefined ? { folder: newest.folder } : {}), items: byRecent([...run]), updatedAt: newest.updatedAt };
+        for (const file of run) out.set(pathOf(file), batch);
+      }
+      run = [];
+    };
+    for (const file of ordered) {
+      const last = run[run.length - 1];
+      if (last && file.updatedAt - last.updatedAt > SHELF_BATCH_GAP_MS) close();
+      run.push(file);
+    }
+    close();
+  }
+  return out;
+}
+
+/**
+ * Sections with each batch as one entry in the section of its newest file, where that file was;
+ * the rest as they were. `sections` hold every file once, newest first in each.
+ */
+export function shelfSectionsBatched<T extends Listed, K extends string>(sections: ReadonlyArray<{ key: K; items: readonly T[] }>): Array<{ key: K; items: Array<T | ShelfBatch<T>> }> {
+  const batches = shelfBatches(sections.flatMap((section) => section.items));
+  const newestOf = new Map([...new Set(batches.values())].map((batch) => [pathOf(batch.items[0]!), batch]));
+  return sections.map(({ key, items }) => ({ key, items: items.flatMap((item): Array<T | ShelfBatch<T>> => {
+    if (!batches.has(pathOf(item))) return [item];
+    const newest = newestOf.get(pathOf(item));
+    return newest ? [newest] : [];
+  }) }));
+}

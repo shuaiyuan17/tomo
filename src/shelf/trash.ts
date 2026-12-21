@@ -268,6 +268,35 @@ function trashDirectory(dir: string): string | undefined {
   return realDirectory(join(dir, SHELF_TRASH_DIR), dir);
 }
 
+/**
+ * An empty shelf folder removed, for a folder deleted file by file (each through trashShelfFile).
+ * Only ever `rmdir`: anything still in it (a file not listed, a dot file) keeps it, and nothing in it is removed.
+ */
+export function removeEmptyShelfFolder(workspaceDir: string, name: string): { removed: true } | { refused: "not_found" | "not_empty" | "failed" } {
+  let dir: string | null;
+  try { dir = shelfDirectory(workspaceDir); } catch { return { refused: "not_found" }; }
+  const folder = dir ? folderPath(dir, name) : undefined;
+  if (!folder) return { refused: "not_found" };
+  try { rmdirSync(folder); return { removed: true }; } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return { refused: code === "ENOTEMPTY" || code === "EEXIST" ? "not_empty" : code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "failed" };
+  }
+}
+
+/**
+ * A shelf folder made again, empty: the Undo of deleting a folder that had no files. Only a plain
+ * `mkdir` of a valid name directly in the shelf; one already there (or anything else at the name) is left as it is.
+ */
+export function makeShelfFolder(workspaceDir: string, name: string): { made: true } | { refused: "invalid" | "taken" | "failed" } {
+  if (!isShelfName(name)) return { refused: "invalid" };
+  let dir: string | null;
+  try { dir = shelfDirectory(workspaceDir); } catch { return { refused: "failed" }; }
+  if (!dir) return { refused: "failed" };
+  try { mkdirSync(join(dir, name)); return { made: true }; } catch (error) {
+    return { refused: (error as NodeJS.ErrnoException).code === "EEXIST" ? "taken" : "failed" };
+  }
+}
+
 /** A real directory exactly at `path`, directly inside `parent` (never through a link). */
 function realDirectory(path: string, parent: string): string | undefined {
   try {

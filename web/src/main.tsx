@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent, type CSSProperties } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent, type CSSProperties, type SetStateAction } from "react";
 import { createRoot } from "react-dom/client";
 import type { WebSession } from "../../src/web/protocol.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -156,17 +156,24 @@ export function App() {
 
   // Pinned on wide screens, a modal layer on narrow ones; mounted through its closing transition.
   const [tasksOpen, setTasksOpen] = useStoredFlag("tomo-tasks-open");
-  // On Home without width for both columns (BESIDE_ROOM_QUERY) the open conversation keeps the rail away;
+  // Home and the Shelf open the conversation beside them, each remembering its own choice.
+  // Without width for both columns (BESIDE_ROOM_QUERY) the open conversation keeps the rail away;
   // the rail stays open and comes back when that ends.
+  const beside = home || !!shelf;
   const [homeChatOpen, setHomeChatOpen] = useStoredFlag("tomo-home-chat-open");
+  const [shelfChatOpen, setShelfChatOpen] = useStoredFlag("tomo-shelf-chat-open");
+  const pageChatOpen = home ? homeChatOpen : !!shelf && shelfChatOpen;
+  const homeNow = useRef(home); homeNow.current = home;
+  const setPageChatOpen = useCallback((open: SetStateAction<boolean>) => (homeNow.current ? setHomeChatOpen : setShelfChatOpen)(open), [setHomeChatOpen, setShelfChatOpen]);
+  const closeChats = useCallback(() => { setHomeChatOpen(false); setShelfChatOpen(false); }, [setHomeChatOpen, setShelfChatOpen]);
   const besideRoom = useMediaQuery(BESIDE_ROOM_QUERY);
-  const crowded = home && !overlay && !besideRoom;
-  const railAway = crowded && homeChatOpen;
+  const crowded = beside && !overlay && !besideRoom;
+  const railAway = crowded && pageChatOpen;
   const railOpen = tasksOpen && !railAway;
   const crowdedNow = useRef(crowded); crowdedNow.current = crowded;
   const railAwayNow = useRef(railAway); railAwayNow.current = railAway;
   const tasksOpenNow = useRef(tasksOpen); tasksOpenNow.current = tasksOpen;
-  const homeChatOpenNow = useRef(homeChatOpen); homeChatOpenNow.current = homeChatOpen;
+  const pageChatOpenNow = useRef(pageChatOpen); pageChatOpenNow.current = pageChatOpen;
   // Follows the open flag, not what is on screen: kept away, the rail is still open and mounted, so
   // narrowing into the overlay layout (where nothing keeps it away) never remounts it.
   const railMotion = useMountedFor(tasksOpen);
@@ -177,9 +184,11 @@ export function App() {
   const railMounted = railMotion.mounted;
   // Kept away by a crowded Home it slides too, hidden only once it is out.
   const railBack = useMountedFor(!railAway);
-  // The conversation in the middle of Home (below): the rail leaves room for the room's side column too.
-  const [chatMainStored, setChatMain] = useStoredFlag("tomo-home-chat-main");
-  const roomBeside = home && homeChatOpen && chatMainStored;
+  // The conversation in the middle (below): the rail leaves room for the page's side column too.
+  const [homeChatMain, setHomeChatMain] = useStoredFlag("tomo-home-chat-main");
+  const [shelfChatMain, setShelfChatMain] = useStoredFlag("tomo-shelf-chat-main");
+  const chatMainStored = home ? homeChatMain : shelfChatMain;
+  const roomBeside = beside && pageChatOpen && chatMainStored;
   const railSize = useRailWidth({ enabled: !overlay && railMounted && railBack.mounted, sidebarRef: sidebar, reserve: roomBeside ? sideRoomWidth : undefined });
   const railWidth = railSize.width ?? 300;
   // Modal only once it is on screen (back from being away, it is unhidden a render later): its focus goes in then.
@@ -203,8 +212,8 @@ export function App() {
   const activityEnv = useMemo(() => ({ sessions, sessionId: selectedId, ownerConversation,
     openTask: (id: string) => { setOpenedSub(id); setOpenSubRequest((n) => n + 1); setMenuOpen(false); setTasksOpen(true);
       // Crowded on Home, the conversation the press came from goes away: focus lands on the Tasks button, not the document.
-      if (crowdedNow.current && homeChatOpenNow.current) { setHomeChatOpen(false); requestAnimationFrame(() => tasksButton.current?.focus()); } } }),
-    [sessions, selectedId, ownerConversation, setTasksOpen, setHomeChatOpen]);
+      if (crowdedNow.current && pageChatOpenNow.current) { setPageChatOpen(false); requestAnimationFrame(() => tasksButton.current?.focus()); } } }),
+    [sessions, selectedId, ownerConversation, setTasksOpen, setPageChatOpen]);
   const running = runningTasks + activeSubsessions(subsessionList.tasks);
   const asking = askingSubsessions(subsessionList.tasks);
   // Same gate as a message.
@@ -222,24 +231,24 @@ export function App() {
     return (await taskAction(task.sessionId, task.taskId, action, bootstrap, store.refreshBootstrap)).done;
   } }), [ownerId, bootstrap, store.refreshBootstrap]);
 
-  // On Home the conversation opens beside the room (wide) or over it (narrow), mounted through its closing.
-  const chatPanel = home && homeChatOpen;
+  // On Home and the Shelf the conversation opens beside the page (wide) or over it (narrow), mounted through its closing.
+  const chatPanel = beside && pageChatOpen;
   const chatMotion = useMountedFor(chatPanel);
-  const chatPanelMounted = home && chatMotion.mounted;
+  const chatPanelMounted = beside && chatMotion.mounted;
   const chatModal = chatPanel && overlay;
-  const closeChat = useCallback(() => { setHomeChatOpen(false); chatButton.current?.focus(); }, [setHomeChatOpen]);
+  const closeChat = useCallback(() => { setPageChatOpen(false); chatButton.current?.focus(); }, [setPageChatOpen]);
   const modal = tasksModal || drawer || chatModal;
   // Wide only, the owner can swap the conversation into the middle (remembered); narrow, the choice waits.
   const chatMain = chatPanelMounted && !overlay && chatMainStored;
   const prepareSwap = useSwapGlide(chatMain, chatPanelMounted && !overlay);
-  const toggleChatMain = useCallback(() => { prepareSwap(); setChatMain((main) => !main); }, [prepareSwap, setChatMain]);
+  const toggleChatMain = useCallback(() => { prepareSwap(); (homeNow.current ? setHomeChatMain : setShelfChatMain)((main) => !main); }, [prepareSwap, setHomeChatMain, setShelfChatMain]);
 
-  // A dot on the button while the conversation is out of sight on Home and a reply has come since it was last on screen.
+  // A dot on the button while the conversation is out of sight beside Home or the Shelf and a reply has come since it was last on screen.
   const lastMessage = history.history.messages.at(-1);
   const [seenMessage, setSeenMessage] = useState<string>();
-  const chatInSight = (!study && !home && !shelf) || chatPanel;
+  const chatInSight = (!study && !beside) || chatPanel;
   useEffect(() => { if (chatInSight || seenMessage === undefined) setSeenMessage(lastMessage?.id ?? ""); }, [chatInSight, lastMessage?.id, seenMessage]);
-  const chatUnread = home && !chatPanel && !!lastMessage && seenMessage !== undefined && lastMessage.id !== seenMessage && lastMessage.role === "assistant";
+  const chatUnread = beside && !chatPanel && !!lastMessage && seenMessage !== undefined && lastMessage.id !== seenMessage && lastMessage.role === "assistant";
 
   // The screen is the owner's: offered only with the owner conversation selected.
   const [screenOpen, setScreenOpen] = useState(false);
@@ -254,10 +263,10 @@ export function App() {
   const overlayNow = useRef(overlay); overlayNow.current = overlay;
   useEffect(() => onResume(() => {
     setMenuOpen(false);
-    if (overlayNow.current) { setTasksOpen(false); setHomeChatOpen(false); }
+    if (overlayNow.current) { setTasksOpen(false); closeChats(); }
     if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
     repaint(header.current);
-  }), [setTasksOpen, setHomeChatOpen]);
+  }), [setTasksOpen, closeChats]);
   // The on-screen keyboard shrinks the app, not scrolls the page (keyboard-viewport.ts).
   useEffect(() => trackKeyboardViewport(), []);
   useEffect(() => {
@@ -297,29 +306,29 @@ export function App() {
   const askShelf = useCallback((ask: ShelfAsk) => { if (ownerId) setSelected(ownerId); askAboutShelf(ask); setStudy(null); }, [ownerId, setSelected, setStudy]);
   const onScheduledNavigate = useCallback(() => { if (overlayNow.current) setTasksOpen(false); }, [setTasksOpen]);
 
-  const toggleMenu = useCallback(() => { setTasksOpen(false); setHomeChatOpen(false); setMenuOpen((open) => !open); }, [setTasksOpen, setHomeChatOpen]);
-  const toggleChat = useCallback(() => { setMenuOpen(false); if (overlayNow.current) setTasksOpen(false); setHomeChatOpen((open) => !open); }, [setTasksOpen, setHomeChatOpen]);
-  // Crowded on Home, whichever opened last shows: pressing Tasks while the rail is kept away brings it back, not closes it unseen.
+  const toggleMenu = useCallback(() => { setTasksOpen(false); closeChats(); setMenuOpen((open) => !open); }, [setTasksOpen, closeChats]);
+  const toggleChat = useCallback(() => { setMenuOpen(false); if (overlayNow.current) setTasksOpen(false); setPageChatOpen((open) => !open); }, [setTasksOpen, setPageChatOpen]);
+  // Crowded beside Home or the Shelf, whichever opened last shows: pressing Tasks while the rail is kept away brings it back, not closes it unseen.
   const toggleTasks = useCallback(() => {
     setMenuOpen(false);
-    if (overlayNow.current) setHomeChatOpen(false);
-    if (crowdedNow.current && (!tasksOpenNow.current || railAwayNow.current)) { setHomeChatOpen(false); setTasksOpen(true); return; }
+    if (overlayNow.current) setPageChatOpen(false);
+    if (crowdedNow.current && (!tasksOpenNow.current || railAwayNow.current)) { setPageChatOpen(false); setTasksOpen(true); return; }
     setTasksOpen((open) => !open);
-  }, [setHomeChatOpen, setTasksOpen]);
+  }, [setPageChatOpen, setTasksOpen]);
   const toggleScreen = useCallback(() => { if (screen) closeScreen(); else setScreenOpen(true); }, [screen, closeScreen]);
 
   const menuToggle = useMemo(() => ({ ref: menuButton, pressed: drawer, onToggle: toggleMenu }), [drawer, toggleMenu]);
-  const chatToggle = useMemo(() => home ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, onToggle: toggleChat } : undefined, [home, chatPanel, chatUnread, toggleChat]);
+  const chatToggle = useMemo(() => beside ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, shelf: !home, onToggle: toggleChat } : undefined, [beside, home, chatPanel, chatUnread, toggleChat]);
   const tasksToggle = useMemo(() => ({ ref: tasksButton, pressed: railOpen, running, asking, onToggle: toggleTasks }), [railOpen, running, asking, toggleTasks]);
   const screenToggle = useMemo(() => screenAllowed ? { ref: screenButton, pressed: screen, onToggle: toggleScreen } : undefined, [screenAllowed, screen, toggleScreen]);
   const chatPanelProp = useMemo(() => chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, slide: chatMotion.toggled, onClose: closeChat,
-    ...(overlay ? {} : { swap: { main: chatMain, onToggle: toggleChatMain } }) } : undefined,
-  [chatPanelMounted, chatPanel, chatModal, chatMotion.shown, chatMotion.toggled, closeChat, overlay, chatMain, toggleChatMain]);
+    ...(overlay ? {} : { swap: { main: chatMain, page: home ? "home" as const : "shelf" as const, onToggle: toggleChatMain } }) } : undefined,
+  [chatPanelMounted, chatPanel, chatModal, chatMotion.shown, chatMotion.toggled, closeChat, overlay, chatMain, home, toggleChatMain]);
 
-  // With the conversation in the middle of Home, "skip to content" goes to it, the main column.
-  const skipTarget = study ? "study" : home && !chatMain ? "home" : shelf ? "shelf" : "conversation";
+  // With the conversation in the middle, "skip to content" goes to it, the main column.
+  const skipTarget = study ? "study" : home && !chatMain ? "home" : shelf && !chatMain ? "shelf" : "conversation";
   return <TooltipProvider delayDuration={350} skipDelayDuration={200}><AgentNameContext.Provider value={agent}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
-    <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home && !chatMain ? t("skip.home") : shelf ? t("skip.shelf") : t("skip.conversation")}</a>
+    <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home && !chatMain ? t("skip.home") : shelf && !chatMain ? t("skip.shelf") : t("skip.conversation")}</a>
     <AppHeader headerRef={header} connection={connection}
       title={study ? t("nav.study") : home ? t("nav.home") : shelf ? t("nav.shelf") : session?.kind === "group" ? session.title : t("nav.conversation")}
       menu={menuToggle} chat={chatToggle} tasks={tasksToggle} screen={screenToggle} onCommand={openCommand}
@@ -331,12 +340,13 @@ export function App() {
         sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
       {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
       {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} side={chatMain} />}
-      {shelf && <ChunkBoundary what={t("nav.shelf")} className="min-h-0 min-w-0 flex-1"><ShelfPage folder={shelf.folder} name={shelf.name} inert={modal} mutator={shelfMutator} onAsk={ownerId ? askShelf : undefined} /></ChunkBoundary>}
-      {home && overlay && chatMotion.mounted && <div aria-hidden="true" data-slot="scrim" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
+      {shelf && <ChunkBoundary what={t("nav.shelf")} className={chatMain ? "order-1 min-h-0 w-[clamp(280px,28vw,420px)] shrink-0" : "min-h-0 min-w-0 flex-1"}>
+        <ShelfPage folder={shelf.folder} name={shelf.name} inert={modal} mutator={shelfMutator} onAsk={ownerId ? askShelf : undefined} side={chatMain} /></ChunkBoundary>}
+      {beside && overlay && chatMotion.mounted && <div aria-hidden="true" data-slot="scrim" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>
       <Conversation store={store} agent={agent} session={session} sessionId={selectedId} ownerConversation={ownerConversation}
-        history={history} hidden={!!study || !!shelf || (home && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}
+        history={history} hidden={!!study || (beside && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}
         panel={chatPanelProp} />
       </ActivityEnvProvider>
       {/* Narrow screens: the rail slides over the chat above a dimmed backdrop

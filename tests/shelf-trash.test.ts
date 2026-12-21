@@ -375,6 +375,42 @@ describe("the delete and restore routes", () => {
     outsideIntact();
   });
 
+  it("removes a folder only once it is empty: never what is in it, never through a link, and its pin goes", async () => {
+    const at = put("Docs/plan.md", "# Plan");
+    put("Docs/.hidden", "kept");
+    mkdirSync(join(shelf, "Empty"));
+    symlinkSync(outside, join(shelf, "Linked"));
+    writeFileSync(join(shelf, ".pins.json"), JSON.stringify({ v: 1, pins: ["Empty/"] }));
+    const answer = async (name: string) => { const r = await web.send("DELETE", "/api/v1/shelf/folder", { name, confirm: true }); return [r.status, r.json().error ?? r.json().removed]; };
+    expect(await answer("Docs")).toEqual([409, "shelf_folder_not_empty"]);
+    expect(await web.send("DELETE", "/api/v1/shelf/file", { name: "Docs/plan.md", updatedAt: at, confirm: true })).toMatchObject({ status: 200 });
+    // A dot file the list never shows still keeps it.
+    expect(await answer("Docs")).toEqual([409, "shelf_folder_not_empty"]);
+    expect(readFileSync(join(shelf, "Docs", ".hidden"), "utf8")).toBe("kept");
+    for (const name of ["Linked", "../outside", "Missing", ".trash", "Docs/.hidden"]) expect(await answer(name)).toEqual([404, "shelf_folder_not_found"]);
+    expect((await web.send("DELETE", "/api/v1/shelf/folder", { name: "Empty" })).status).toBe(400);
+    expect(await answer("Empty")).toEqual([200, true]);
+    expect(existsSync(join(shelf, "Empty"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(shelf, ".pins.json"), "utf8")).pins).toEqual([]);
+    expect(existsSync(join(shelf, "Linked"))).toBe(true);
+    outsideIntact();
+  });
+
+  it("makes an empty folder again (a folder's Undo) only as a plain new folder in the shelf, never over what is there", async () => {
+    put("a.md");
+    symlinkSync(outside, join(shelf, "Linked"));
+    const answer = async (name: string) => { const r = await web.send("POST", "/api/v1/shelf/folder", { name }); return [r.status, r.json().error ?? r.json().made]; };
+    expect(await answer("Drafts")).toEqual([200, true]);
+    expect(lstatSync(join(shelf, "Drafts")).isDirectory()).toBe(true);
+    expect(await answer("Drafts")).toEqual([409, "shelf_folder_exists"]);
+    expect(await answer("a.md")).toEqual([409, "shelf_folder_exists"]);
+    expect(await answer("Linked")).toEqual([409, "shelf_folder_exists"]);
+    for (const name of ["../escape", ".trash", "a/b", ".hidden"]) expect(await answer(name)).toEqual([400, "invalid_shelf_folder"]);
+    expect(existsSync(join(shelf, "..", "escape"))).toBe(false);
+    expect(lstatSync(join(shelf, "Linked")).isSymbolicLink()).toBe(true);
+    outsideIntact();
+  });
+
   it("answers 500 when the move fails after the checks, the file still there", async () => {
     const at = put("a.md");
     mkdirSync(join(shelf, ".trash"));

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { EASE_SOFT, MOTION_MS, reducedMotion } from "../motion.js";
 
 /**
- * Home's room and conversation trading places: one layout commit, then a FLIP by `transform` with
+ * Home's room (or the Shelf) and the conversation trading places: one layout commit, then a FLIP by `transform` with
  * Motion's `animate()` (`layout` would measure the conversation every render). Sizes are final at once,
  * so the room re-fits its canvas once. Without the module or with reduced motion, no glide.
  */
@@ -10,9 +10,9 @@ import { EASE_SOFT, MOTION_MS, reducedMotion } from "../motion.js";
 type Animate = typeof import("../motion-animate.js").animate;
 let animateFn: Animate | undefined;
 const loadAnimate = () => import("../motion-animate.js").then((m) => { animateFn = m.animate; }, () => { /* No glide: the swap still happens. */ });
-/** `w-[clamp(280px,28vw,420px)]` in home-page.tsx; the Tasks rail leaves this room so the conversation is never crushed. */
+/** `w-[clamp(280px,28vw,420px)]` in home-page.tsx (and the Shelf's side column in main.tsx); the Tasks rail leaves this room so the conversation is never crushed. */
 export function sideRoomWidth(viewport: number): number { return Math.round(Math.min(420, Math.max(280, viewport * 0.28))); }
-const SWAP_COLUMNS = ["home", "conversation"] as const;
+const SWAP_COLUMNS = ["home", "shelf", "conversation"] as const;
 
 /** Call `prepare()` before the swapping state changes. `enabled` fetches the module ahead of the press. */
 export function useSwapGlide(swapped: boolean, enabled: boolean): () => void {

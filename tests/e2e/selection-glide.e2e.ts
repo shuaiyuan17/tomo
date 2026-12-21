@@ -37,9 +37,10 @@ beforeEach(async () => {
   shelf = join(mockConfig.workspaceDir, "shelf");
   rmSync(shelf, { recursive: true, force: true });
   mkdirSync(shelf, { recursive: true });
-  for (const [name, body] of [["tool.html", "<title>Pour-over calculator</title><p>hi</p>"], ["weekly-notes.md", "# Week of December 7\n"], ["reading-list.pdf", "%PDF-1.4\n"]] as const) {
+  for (const [i, [name, body]] of ([["tool.html", "<title>Pour-over calculator</title><p>hi</p>"], ["weekly-notes.md", "# Week of December 7\n"], ["reading-list.pdf", "%PDF-1.4\n"]] as const).entries()) {
     writeFileSync(join(shelf, name), body);
-    const at = Date.now() / 1000 - 60;
+    // Twenty minutes apart: three written together would fold into one batch row.
+    const at = Date.now() / 1000 - 60 - 1200 * i;
     utimesSync(join(shelf, name), at, at);
   }
   agent = new Agent();
@@ -171,7 +172,9 @@ const LABEL_CONTRAST = `
   if (!pill) return null;
   // Any CSS colour (a color-mix() computes to oklab) as sRGB, through a canvas.
   const ctx = (window.glideCtx$ ??= Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true }));
-  const rgb = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  // A translucent fill (the chips') is seen over the page, so it is drawn over the page's colour first.
+  const page = getComputedStyle(document.body).backgroundColor;
+  const rgb = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = page; ctx.fillRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
   const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const p = pill.getBoundingClientRect();
   let low = Infinity;

@@ -1164,6 +1164,13 @@ function seedShelf(): void {
   const inFolder: Record<string, number> = { "itinerary.md": 2, "fare-splitter.html": 6, "rail-pass.pdf": 30 };
   for (const [name, hours] of Object.entries(inFolder)) { const at = (BASE - hours * 3_600_000) / 1000; utimesSync(join(dir, "Kyoto trip", name), at, at); }
   mkdirSync(join(dir, "Drafts"));
+  // A morning's screenshots in one folder: one row in Today, not six.
+  mkdirSync(join(dir, "Screenshots"));
+  for (let i = 0; i < 6; i++) {
+    const name = join(dir, "Screenshots", `screen-${i + 1}.png`);
+    writeFileSync(name, solidPng(64, 40, [120 + i * 20, 110, 100]));
+    const at = (BASE - (1 + i * 2 / 60) * 3_600_000) / 1000; utimesSync(name, at, at);
+  }
   // A few more folders, so the tags wrap on a phone.
   for (const [folder, hours] of [["Reading notes", 40], ["Home renovation", 70], ["Year in review", 300]] as const) {
     mkdirSync(join(dir, folder));
@@ -1299,6 +1306,46 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
       await snap();
     } finally { seedShelf(); }
   });
+  await s("shelf", "selected", async (snap) => {
+    await reset(page, "#shelf");
+    // After the empty shelf the address is the same, so only a reload reads the list again.
+    await page.reload();
+    const rows = page.locator("[data-shelf-item]");
+    await rows.first().waitFor();
+    if (vp === "phone") {
+      // Touch: Select in a row's menu, then taps.
+      await rows.nth(0).click({ button: "right" });
+      await page.locator("[data-shelf-select]").click();
+      await rows.nth(2).click();
+    } else {
+      for (const i of [0, 2, 3]) await rows.nth(i).click({ modifiers: ["ControlOrMeta"] });
+    }
+    await page.locator("[data-shelf-selection]").waitFor();
+    await page.waitForTimeout(250);
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  await s("shelf", "chat", async (snap) => {
+    await reset(page, "#shelf");
+    await page.evaluate(() => { localStorage.setItem("tomo-shelf-chat-open", "1"); });
+    await page.reload();
+    // Narrow, the conversation is a dialog over the Shelf.
+    await page.locator('#conversation[data-state="open"]').waitFor();
+    await page.waitForTimeout(400);
+    await snap();
+    await page.evaluate(() => { localStorage.setItem("tomo-shelf-chat-open", "0"); });
+  });
+  if (vp === "desktop" || vp === "laptop") {
+    await s("shelf", "chat-swapped", async (snap) => {
+      await reset(page, "#shelf");
+      await page.evaluate(() => { localStorage.setItem("tomo-shelf-chat-open", "1"); localStorage.setItem("tomo-shelf-chat-main", "1"); });
+      await page.reload();
+      await page.locator("[data-side] [data-shelf-item]").first().waitFor();
+      await page.waitForTimeout(400);
+      await snap();
+      await page.evaluate(() => { localStorage.setItem("tomo-shelf-chat-open", "0"); localStorage.setItem("tomo-shelf-chat-main", "0"); });
+    });
+  }
   if (vp === "phone") {
     await s("shelf", "drawer", async (snap) => {
       await reset(page, "#shelf");

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -240,7 +240,7 @@ it("on a wide screen, leaving a folder with one of its items open leaves no step
   await page.getByRole("button", { name: "Back to the shelf" }).click();
   await browserExpect(page).toHaveURL(/#shelf$/);
   await browserExpect(page.locator('[data-shelf-folder="F"]')).toBeVisible();
-  await browserExpect(page.getByTestId("shelf-pane")).toContainText("Pick something on the left");
+  await browserExpect(page.getByTestId("shelf-pane")).toHaveCount(0);
   // Back from the top list leaves the Shelf: nothing of the folder is left in between.
   await page.goBack();
   await browserExpect(page).not.toHaveURL(/#shelf/);
@@ -334,6 +334,46 @@ it("filters by kind and puts this week's things apart from earlier ones", async 
   await browserExpect(typeTag()).toHaveCount(0);
   await page.keyboard.press("Escape");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
+});
+
+it("folds a batch (three or more files of one place written within ten minutes of each other) into one row that opens in place; search and a type list every file", async () => {
+  const sinceMidnight = (Date.now() - dayStart(Date.now())) / 1000;
+  // Ages in seconds, all today, the newest first; an hour of room is enough for these (a minute after midnight the test would still hold: a batch goes where its newest file is).
+  const today = (s: number) => Math.min(s, sinceMidnight * 0.9);
+  for (let i = 0; i < 8; i++) put(`Pics/shot-${i}.png`, "png", today(60 + i));
+  put("Notes/am.md", "# Morning note\n", today(4 * 3600));
+  put("Notes/pm1.md", "# Afternoon one\n", today(300));
+  put("Notes/pm2.md", "# Afternoon two\n", today(120));
+  for (const [i, place] of ["X", "Y", "Z"].entries()) put(`${place}/one.md`, `# One in ${place}\n`, today(30 + i));
+  for (const [i, age] of [400, 1000, 1600].entries()) put(`r${i}.md`, `# Root ${i}\n`, today(age));
+  writeFileSync(join(shelf, ".pins.json"), JSON.stringify({ v: 1, pins: ["Pics/shot-7.png"] }));
+  await goShelf();
+  const todaySection = page.locator('[data-shelf-section="today"]');
+  const pics = todaySection.locator('[data-shelf-batch="Pics"]');
+  await browserExpect(pics).toHaveText(/Pics.*7 pictures/);
+  await browserExpect(todaySection.locator('[data-shelf-batch=""]')).toHaveText(/Shelf.*3 files/);
+  await browserExpect(todaySection.locator("[data-shelf-batch]")).toHaveCount(2);
+  await browserExpect(todaySection.locator('[data-shelf-path^="Pics/"]')).toHaveCount(0);
+  // Hours apart in one folder, or one in each of three: no batch.
+  for (const path of ["Notes/am.md", "Notes/pm1.md", "Notes/pm2.md", "X/one.md", "Y/one.md", "Z/one.md"]) await browserExpect(todaySection.locator(`[data-shelf-path="${path}"]`)).toHaveCount(1);
+  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item]')).toHaveCount(1);
+  // Opens in place: the address stays, its files show under it; again, they go.
+  await browserExpect(pics).toHaveAttribute("aria-expanded", "false");
+  await pics.click();
+  await browserExpect(pics).toHaveAttribute("aria-expanded", "true");
+  await browserExpect(todaySection.locator('[data-shelf-path^="Pics/"]')).toHaveCount(7);
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await pics.click();
+  await browserExpect(todaySection.locator('[data-shelf-path^="Pics/"]')).toHaveCount(0);
+  // A type, and a search: every file, no batch.
+  await pickType("Images");
+  await browserExpect(page.locator("[data-shelf-batch]")).toHaveCount(0);
+  await browserExpect(page.locator('[data-shelf-path^="Pics/"]')).toHaveCount(8);
+  await pickType("All");
+  await page.locator("[data-shelf-search-open]").click();
+  await page.getByRole("searchbox").fill("shot");
+  await browserExpect(page.locator('[data-shelf-section="results"] [data-shelf-item]')).toHaveCount(8);
+  await browserExpect(page.locator("[data-shelf-batch]")).toHaveCount(0);
 });
 
 it("puts what changed today first, a folder's too, under folder tags that wrap; a grid is remembered; Name sorts", async () => {
@@ -450,8 +490,9 @@ it("the menu works from the keyboard, keeps the order across a reload, and a sto
 it("searches names across folders, every word, best first with the matches marked; a type narrows; / opens it, Escape clears then closes", async () => {
   put("kyoto-map.png", "png", 30);
   put("Trip/Kyoto plan.md", "# Kyoto plan\n", 40 * 86_400);
-  put("notes.md", "# Reading notes\n", 50);
-  put("kyoto-receipt.md", "# Receipt\n", 70);
+  // Apart (more than ten minutes), so no batch folds them.
+  put("notes.md", "# Reading notes\n", 1200);
+  put("kyoto-receipt.md", "# Receipt\n", 2400);
   put("Kyoto/hotel.html", "<title>Hotel booking</title>", 60 * 86_400);
   await goShelf();
   await browserExpect(page.locator("[data-shelf-item]").first()).toBeVisible();
@@ -623,8 +664,8 @@ it("after a delete focus goes to the next row; ⌘Z undoes; a notice held by the
 
 it("an Undo that fails stays, one per file, with Try again, past its time and other notices, until it works or is dismissed", async () => {
   put("a.md", "# Alpha\n", 10);
-  put("b.md", "# Bravo\n", 20);
-  put("c.md", "# Charlie\n", 30);
+  put("b.md", "# Bravo\n", 1200);
+  put("c.md", "# Charlie\n", 2400);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   await goShelf();
   const toast = page.locator("[data-shelf-toast]");
@@ -643,7 +684,7 @@ it("an Undo that fails stays, one per file, with Try again, past its time and ot
   await deleteRow("Bravo");
   await toast.getByRole("button", { name: "Undo" }).click();
   await browserExpect(stuck).toHaveCount(2);
-  await browserExpect(stuck.first()).toContainText("Couldn't put it back. It's still in the shelf's trash");
+  await browserExpect(stuck.first()).toContainText("Couldn't put back “a.md”. It's still in the shelf's trash");
   // Another notice comes and goes beside them; the time passes; they stay.
   await page.locator('[data-shelf-item="c.md"]').click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Copy link" }).click();
@@ -868,6 +909,54 @@ it("Ask about this takes the file to the owner's conversation: a strip over the 
   await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1, [data-shelf-pane] h1").first()).toHaveText("Kyoto plan");
 });
 
+it("on a wide screen the list takes the width until something opens; the preview has icon buttons, and Escape leaves full screen, then closes it", async () => {
+  put("weekly-notes.md", "# Week of December 7\n", 20);
+  put("other.md", "# Other\n", 30);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  const list = page.getByRole("region", { name: "Shelf" });
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
+  await browserExpect(pane).toHaveCount(0);
+  const wideList = (await list.boundingBox())!.width;
+  expect(wideList).toBeGreaterThan(900);
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await browserExpect(pane.locator("[data-preview-markdown] h1")).toHaveText("Week of December 7");
+  expect((await list.boundingBox())!.width).toBeLessThan(500);
+  // Icons only, each named and with a tooltip.
+  const buttons = pane.getByRole("button");
+  await browserExpect(buttons).toHaveCount(3);
+  for (const button of await buttons.all()) {
+    await browserExpect(button).toHaveText("");
+    expect(await button.getAttribute("aria-label")).toBeTruthy();
+  }
+  const close = pane.getByRole("button", { name: "Close preview" });
+  await close.hover();
+  await browserExpect(page.getByRole("tooltip")).toHaveText("Close preview");
+  // The close button: the list takes the width again, focus on the row.
+  await close.click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(pane).toHaveCount(0);
+  await browserExpect(page.getByRole("button", { name: "Open Week of December 7" })).toBeFocused();
+  expect((await list.boundingBox())!.width).toBe(wideList);
+  // Escape in full screen leaves it; once more closes the preview.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  await browserExpect(pane).toHaveAttribute("data-expanded", "true");
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).not.toHaveAttribute("data-expanded");
+  await browserExpect(pane).toBeVisible();
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).toHaveCount(0);
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.getByRole("button", { name: "Open Week of December 7" })).toBeFocused();
+  // Escape in the search field is the field's: the preview stays.
+  await page.getByRole("button", { name: "Open Other" }).click();
+  await page.keyboard.press("/");
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).toBeVisible();
+});
+
 it("on a wide screen shows the list and the chosen item side by side", async () => {
   put("tool.html", "<title>Pour-over calculator</title><body><p id=out>running</p><script>document.getElementById('out').textContent = 'ran in ' + self.origin</script></body>", 10);
   put("weekly-notes.md", "# Week of December 7\n\n- **Done:** the reading list\n", 20);
@@ -876,7 +965,7 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   const shelfView = page.getByTestId("shelf");
   await browserExpect(shelfView).toHaveAttribute("data-layout", "split");
   const pane = page.getByTestId("shelf-pane");
-  await browserExpect(pane).toContainText("Pick something on the left");
+  await browserExpect(pane).toHaveCount(0);
   await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/tool\.html$/);
   // In the same doubly sandboxed frame as the full page, beside a list that stays.
@@ -906,7 +995,7 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   // Back from a pick (however many picks) is the list, still on the Shelf.
   await page.goBack();
   await browserExpect(page).toHaveURL(/#shelf$/);
-  await browserExpect(pane).toContainText("Pick something on the left");
+  await browserExpect(pane).toHaveCount(0);
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
   await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
   await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
@@ -944,8 +1033,8 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
 
 it("Back from anything opened on the Shelf lands on the list, never out of the Shelf", async () => {
   put("tool.html", "<title>Pour-over calculator</title><p>hi</p>", 10);
-  put("weekly-notes.md", "# Week of December 7\n", 20);
-  put("other.md", "# Other note\n", 30);
+  put("weekly-notes.md", "# Week of December 7\n", 1200);
+  put("other.md", "# Other note\n", 2400);
   // Narrow: a page opened, left by its own back button; browser Back then does not reopen it.
   await goShelf();
   await page.getByRole("button", { name: "Open Pour-over calculator" }).click();
@@ -963,7 +1052,7 @@ it("Back from anything opened on the Shelf lands on the list, never out of the S
   await browserExpect(page).toHaveURL(/#shelf\/tool\.html$/);
   await page.goBack();
   await browserExpect(page).toHaveURL(/#shelf$/);
-  await browserExpect(page.getByTestId("shelf-pane")).toContainText("Pick something on the left");
+  await browserExpect(page.getByTestId("shelf-pane")).toHaveCount(0);
   // Picked wide, closed narrow: still one step, so closing then Back leaves the list rather than standing still.
   await page.getByRole("button", { name: "Open Other note" }).click();
   await page.setViewportSize({ width: 900, height: 900 });
@@ -1146,4 +1235,314 @@ it("a shelf:// link in the chat is a card that previews the file in place; a mov
   await page.getByRole("button", { name: "Open the plan from the Shelf" }).click();
   await browserExpect(cards.nth(0)).toHaveAttribute("data-shelf-link", "missing");
   await browserExpect(preview).toHaveCount(0);
+});
+
+it("the conversation opens beside the Shelf from the header and trades places with it, each remembered apart from Home's", async () => {
+  put("weekly-notes.md", "# Week of December 7\n", 20);
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await goShelf();
+  const toggle = page.getByRole("button", { name: /^Conversation beside the shelf/ });
+  await browserExpect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+  const panel = page.getByRole("main", { name: "Conversation" });
+  await browserExpect(panel).toBeVisible();
+  await browserExpect(toggle).toHaveAttribute("aria-pressed", "true");
+  const columns = () => page.evaluate(() => {
+    const shelfColumn = document.querySelector<HTMLElement>("#shelf")?.parentElement, main = document.querySelector("main#conversation");
+    if (!shelfColumn || !main) return null;
+    const box = shelfColumn.getBoundingClientRect(), chat = main.getBoundingClientRect();
+    return { chatFirst: chat.left < box.left, shelf: Math.round(box.width), chat: Math.round(chat.width), side: shelfColumn.dataset.side === "true" };
+  });
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: false, side: false });
+  expect(await page.evaluate(() => [localStorage.getItem("tomo-shelf-chat-open"), localStorage.getItem("tomo-home-chat-open")])).toEqual(["1", "0"]);
+  // Escape beside the conversation is the Shelf's first: full screen goes, then the preview; the conversation stays.
+  await page.getByRole("button", { name: "Open Week of December 7" }).click();
+  const pane = page.getByTestId("shelf-pane");
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  // No tooltip to take the Escape.
+  await page.mouse.move(5, 300);
+  await browserExpect(page.getByRole("tooltip")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).not.toHaveAttribute("data-expanded");
+  await browserExpect(panel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).toHaveCount(0);
+  await browserExpect(panel).toBeVisible();
+  // Traded: the conversation in the middle, the Shelf a side column on the right with its list alone.
+  const swap = page.getByRole("button", { name: "Conversation in the middle" });
+  await swap.hover();
+  await browserExpect(page.getByRole("tooltip")).toHaveText("Put the conversation in the middle");
+  await swap.click();
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: true, side: true });
+  const traded = (await columns())!;
+  expect(traded.shelf).toBeGreaterThanOrEqual(280); expect(traded.shelf).toBeLessThanOrEqual(420);
+  expect(traded.chat).toBeGreaterThan(traded.shelf);
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-layout", "list");
+  await page.mouse.move(0, 0);
+  await swap.hover();
+  await browserExpect(page.getByRole("tooltip")).toHaveText("Put the shelf back in the middle");
+  expect(await page.evaluate(() => [localStorage.getItem("tomo-shelf-chat-main"), localStorage.getItem("tomo-home-chat-main")])).toEqual(["1", "0"]);
+  await page.reload();
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: true, side: true });
+  // Home keeps its own: the conversation is not open there.
+  await page.evaluate(() => { window.location.hash = "home"; });
+  await browserExpect(page.getByRole("button", { name: /^Conversation beside the room/ })).toHaveAttribute("aria-pressed", "false");
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeHidden();
+  await goShelf();
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeVisible();
+  // Closed, the Shelf takes the page back.
+  await page.getByRole("button", { name: /^Conversation beside the shelf/ }).click();
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeHidden();
+  await browserExpect(page.locator("#shelf").locator("xpath=..")).not.toHaveAttribute("data-side");
+});
+
+it("chooses several files as Finder does (⌘ and Shift clicks, ⌘A, Escape) and pins, downloads, deletes and puts them all back", async () => {
+  for (const [i, name] of ["Alpha", "Bravo", "Charlie", "Delta"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  const bar = page.getByRole("toolbar", { name: "Selected files" });
+  const row = (title: string) => page.getByRole("button", { name: `Open ${title}` });
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await browserExpect(bar).toContainText("1 selected");
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  await row("Delta").click({ modifiers: ["ControlOrMeta"] });
+  await browserExpect(bar).toContainText("2 selected");
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await browserExpect(bar).toContainText("1 selected");
+  // Shift: the run from the last one clicked (Bravo) to Alpha, Delta still chosen.
+  await row("Alpha").click({ modifiers: ["Shift"] });
+  await browserExpect(page.locator("[data-chosen]")).toHaveCount(3);
+  await page.keyboard.press("ControlOrMeta+a");
+  await browserExpect(bar).toContainText("4 selected");
+  await page.keyboard.press("Escape");
+  await browserExpect(bar).toHaveCount(0);
+  // Two chosen: pinned together, then unpinned together.
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await bar.getByRole("button", { name: "Pin selected" }).click();
+  await browserExpect(page.locator('[data-shelf-section="pinned"] [data-shelf-item]')).toHaveCount(2);
+  await bar.getByRole("button", { name: "Unpin selected" }).click();
+  await browserExpect(page.locator('[data-shelf-section="pinned"]')).toHaveCount(0);
+  // Downloaded one by one.
+  const names: string[] = [];
+  page.on("download", (d) => names.push(d.suggestedFilename()));
+  await bar.getByRole("button", { name: "Download selected" }).click();
+  await browserExpect.poll(() => names.sort()).toEqual(["alpha.md", "bravo.md"]);
+  // Deleted together; one Undo puts both back.
+  await bar.getByRole("button", { name: "Delete selected" }).click();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete 2 files?");
+  await browserExpect(dialog.locator("[data-shelf-delete-names]")).toHaveText("“Alpha” and “Bravo”");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 2 files");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
+  await browserExpect(bar).toHaveCount(0);
+  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Put back 2 files");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(4);
+  // One refused: the rest go, and the refused one is named until dismissed.
+  await page.route("**/api/v1/shelf/file", (route) => route.request().method() === "DELETE" && route.request().postData()?.includes("charlie.md")
+    ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "shelf_file_changed" }) }) : route.fallback());
+  await row("Charlie").click({ modifiers: ["ControlOrMeta"] });
+  await row("Delta").click({ modifiers: ["ControlOrMeta"] });
+  await bar.getByRole("button", { name: "Delete selected" }).click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 1 file");
+  await browserExpect(page.locator("[data-shelf-toast-stuck]")).toContainText("Couldn't delete “Charlie”");
+  await browserExpect(page.locator('[data-shelf-item="charlie.md"]')).toHaveCount(1);
+  await browserExpect(page.locator('[data-shelf-item="delta.md"]')).toHaveCount(0);
+});
+
+it("on a touch screen, Select in an item's menu makes every row a checkbox until Done", async () => {
+  for (const [i, name] of ["Alpha", "Bravo", "Charlie"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  await page.locator('[data-shelf-item="bravo.md"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Select" }).click();
+  const boxes = page.getByRole("checkbox");
+  await browserExpect(boxes).toHaveCount(3);
+  await browserExpect(page.getByRole("checkbox", { name: "Bravo" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("checkbox", { name: "Alpha" }).click();
+  await browserExpect(page.getByRole("toolbar", { name: "Selected files" })).toContainText("2 selected");
+  await page.getByRole("checkbox", { name: "Bravo" }).click();
+  await browserExpect(page.getByRole("checkbox", { name: "Bravo" })).toHaveAttribute("aria-checked", "false");
+  // A tap chose; nothing opened.
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Done" }).click();
+  await browserExpect(boxes).toHaveCount(0);
+  await browserExpect(page.getByRole("toolbar", { name: "Selected files" })).toHaveCount(0);
+});
+
+it("deletes a whole folder file by file into the trash, then the empty folder; Undo makes it again; one holding a hidden file stays", async () => {
+  for (const [i, name] of ["one", "two", "three"].entries()) put(`Trip/${name}.md`, `# Trip ${name}\n`, 10 + i * 1200);
+  put("Other/kept.md", "# Kept\n", 4000);
+  put("Other/.hidden", "dot", 4000);
+  writeFileSync(join(shelf, ".pins.json"), JSON.stringify({ v: 1, pins: ["Trip/"] }));
+  await goShelf();
+  await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete the folder “Trip”?");
+  await browserExpect(dialog).toContainText("Its 3 files go to the shelf's trash");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted the folder “Trip”");
+  await browserExpect(page.locator('[data-shelf-folder="Trip"]')).toHaveCount(0);
+  expect(existsSync(join(shelf, "Trip"))).toBe(false);
+  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
+  await browserExpect(page.locator('[data-shelf-folder="Trip"]')).toHaveText(/Trip\s*3/);
+  expect(["one", "two", "three"].every((name) => existsSync(join(shelf, "Trip", `${name}.md`)))).toBe(true);
+  // Something the list never shows keeps the folder: its files still go, and the notice says why it stays.
+  await page.locator('[data-shelf-folder="Other"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast-stuck]")).toContainText("The folder “Other” wasn't removed: it still holds something the list doesn't show.");
+  expect(readFileSync(join(shelf, "Other", ".hidden"), "utf8")).toBe("dot");
+  expect(existsSync(join(shelf, "Other", "kept.md"))).toBe(false);
+});
+
+it("draws the shelf without boxes: folder tags filled, not outlined; rows unboxed; no rule under the title", async () => {
+  put("a.md", "# Alpha\n", 10);
+  put("b.md", "# Bravo\n", 1200);
+  put("F/c.md", "# Charlie\n", 2400);
+  await goShelf();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
+  const style = (selector: string) => page.locator(selector).first().evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { border: s.borderTopWidth + s.borderBottomWidth + s.borderLeftWidth, background: s.backgroundColor };
+  });
+  const tag = await style('[data-shelf-folder="F"]');
+  expect(tag.border).toBe("0px0px0px");
+  expect(tag.background).not.toBe("rgba(0, 0, 0, 0)");
+  for (const selector of ['[data-shelf-item="a.md"]', '[data-shelf-section="today"] ul, [data-shelf-section="thisWeek"] ul, [data-shelf-section="earlier"] ul']) {
+    expect((await style(selector)).border).toBe("0px0px0px");
+  }
+  // The title's rule keeps its pixel, so the header lines up with the Study's tabs, but is not drawn.
+  expect(await page.locator("#shelf h1 >> xpath=..").evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe("rgba(0, 0, 0, 0)");
+});
+
+it("chooses only rows that show: ⌘A and Shift pass over a folded batch, folding lets go of what was chosen in it, and the dialog names what goes", async () => {
+  put("alpha.md", "# Alpha\n", 10);
+  for (const [i, name] of ["one", "two", "three", "four"].entries()) put(`Shots/${name}.png`, Buffer.from("png"), 600 + i * 60);
+  put("bravo.md", "# Bravo\n", 3000);
+  await goShelf();
+  const bar = page.getByRole("toolbar", { name: "Selected files" });
+  const row = (title: string) => page.getByRole("button", { name: `Open ${title}` });
+  const batch = page.locator('[data-shelf-batch="Shots"]');
+  await browserExpect(batch).toHaveCount(1);
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await page.keyboard.press("ControlOrMeta+a");
+  await browserExpect(bar).toContainText("2 selected");
+  await page.keyboard.press("Escape");
+  // Shift from Alpha to Bravo: the folded batch between them is not part of the run.
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await row("Bravo").click({ modifiers: ["Shift"] });
+  await browserExpect(bar).toContainText("2 selected");
+  await page.keyboard.press("Escape");
+  // Unfolded, they can be chosen; folded again, they are let go, so a delete takes only what shows.
+  await batch.click();
+  await row("one.png").click({ modifiers: ["ControlOrMeta"] });
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await browserExpect(bar).toContainText("2 selected");
+  await batch.click();
+  await browserExpect(bar).toContainText("1 selected");
+  await bar.getByRole("button", { name: "Delete selected" }).click();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete “Alpha”?");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted “Alpha”");
+  expect(existsSync(join(shelf, "Shots", "one.png"))).toBe(true);
+  // Every row showing: the first three named, then how many in all.
+  await batch.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await browserExpect(bar).toContainText("5 selected");
+  await bar.getByRole("button", { name: "Delete selected" }).click();
+  await browserExpect(dialog.locator("[data-shelf-delete-names]")).toHaveText("“one.png”, “two.png”, “three.png” and others (5 in all)");
+});
+
+it("Delete on a row while several are chosen deletes those chosen, not the row it was pressed on", async () => {
+  for (const [i, name] of ["Alpha", "Bravo", "Charlie"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  const row = (title: string) => page.getByRole("button", { name: `Open ${title}` });
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await row("Charlie").focus();
+  await page.keyboard.press("Delete");
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete 2 files?");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  // While the dialog fades out it is still there, closed: the keys are the page's again already.
+  await page.locator('[role=alertdialog][data-state="closed"]').waitFor({ state: "attached" });
+  await page.keyboard.press("ControlOrMeta+a");
+  await browserExpect(page.getByRole("toolbar", { name: "Selected files" })).toContainText("1 selected");
+  await page.keyboard.press("Escape");
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 2 files");
+  expect(existsSync(join(shelf, "charlie.md"))).toBe(true);
+  expect(existsSync(join(shelf, "alpha.md"))).toBe(false);
+  // With none chosen, it is the focused row's again.
+  await row("Charlie").focus();
+  await page.keyboard.press("Delete");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete “Charlie”?");
+});
+
+it("an empty folder deleted comes back with Undo", async () => {
+  put("a.md", "# Alpha\n", 10);
+  mkdirSync(join(shelf, "Drafts"));
+  await goShelf();
+  await page.locator('[data-shelf-folder="Drafts"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  const toast = page.locator("[data-shelf-toast]");
+  await browserExpect(toast).toContainText("Deleted the folder “Drafts”");
+  expect(existsSync(join(shelf, "Drafts"))).toBe(false);
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(toast).toContainText("Put back the folder “Drafts”");
+  expect(lstatSync(join(shelf, "Drafts")).isDirectory()).toBe(true);
+  await browserExpect(page.locator('[data-shelf-folder="Drafts"]')).toHaveCount(1);
+});
+
+it("an Undo of several where one name was taken since puts back the rest, and names the one with its own Try again", async () => {
+  for (const [i, name] of ["Alpha", "Bravo"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  const row = (title: string) => page.getByRole("button", { name: `Open ${title}` });
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await page.getByRole("toolbar", { name: "Selected files" }).getByRole("button", { name: "Delete selected" }).click();
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  const toast = page.locator("[data-shelf-toast]");
+  await browserExpect(toast).toContainText("Deleted 2 files");
+  put("bravo.md", "# New Bravo\n", 5);
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(toast).toContainText("Put back 1 file");
+  const stuck = page.locator("[data-shelf-toast-stuck]");
+  await browserExpect(stuck).toHaveCount(1);
+  await browserExpect(stuck).toContainText("Couldn't put back “bravo.md”: there's a new file with that name.");
+  expect(readFileSync(join(shelf, "alpha.md"), "utf8")).toBe("# Alpha\n");
+  rmSync(join(shelf, "bravo.md"));
+  await stuck.getByRole("button", { name: "Try again" }).click();
+  await browserExpect(stuck).toHaveCount(0);
+  expect(readFileSync(join(shelf, "bravo.md"), "utf8")).toBe("# Bravo\n");
+});
+
+it("a folder that could not be removed for another reason says so, not that something is hidden in it, and its files can come back from the notice", async () => {
+  for (const [i, name] of ["one", "two"].entries()) put(`Trip/${name}.md`, `# Trip ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  await page.route("**/api/v1/shelf/folder", (route) => route.request().method() === "DELETE"
+    ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "shelf_folder_delete_failed" }) }) : route.fallback());
+  await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  const stuck = page.locator("[data-shelf-toast-stuck]");
+  await browserExpect(stuck).toContainText("The folder “Trip” wasn't removed: something went wrong on the Mac. Try again in a moment. Its 2 files are in the shelf's trash; Undo puts them back.");
+  await browserExpect(stuck).not.toContainText("doesn't show");
+  expect(existsSync(join(shelf, "Trip", "one.md"))).toBe(false);
+  await page.mouse.move(0, 0);
+  await browserExpect(page.locator("[data-shelf-toast]")).toHaveCount(0, { timeout: 9000 });
+  await stuck.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(stuck).toHaveCount(0);
+  await browserExpect.poll(() => ["one", "two"].every((name) => existsSync(join(shelf, "Trip", `${name}.md`)))).toBe(true);
+  // Offline: said as such.
+  await page.route("**/api/v1/shelf/folder", (route) => route.request().method() === "DELETE" ? route.abort() : route.fallback());
+  await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(stuck).toContainText("The folder “Trip” wasn't removed: not connected.");
 });

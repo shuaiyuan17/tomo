@@ -10,7 +10,7 @@ import { markDefiniteFailure } from "./types.js";
 import { watchBus, type WatchBus } from "../watch/bus.js";
 import type { WatchEvent, WatchTask } from "../watch/protocol.js";
 import type { VoiceSettingsAccess, VoiceSettingsChange } from "../voice/settings.js";
-import { suggestionFitsLanguage, writtenInCjk, type SdkSignal } from "../agent/sdk-signals.js";
+import type { SdkSignal } from "../agent/sdk-signals.js";
 import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, legacySessionKeysForBinding, spaceIdFromSessionKey, spaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { SpaceError, type Space, type SpaceErrorCode } from "../spaces/store.js";
 import { webSessionId } from "../web/owner.js";
@@ -39,8 +39,6 @@ import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_R
 
 /** A running tool's progress reaches the browser at most this often; the page counts in between. */
 export const TOOL_PROGRESS_EVERY_MS = 10_000;
-/** How many of the latest messages in a session decide the language a suggestion must be in. */
-const RECENT_SCRIPT_MESSAGES = 3;
 /** A shell task's full command is served up to this many characters. */
 const COMMAND_LIMIT = 16_000;
 /** Kept answers of "did the owner conversation start this sub-session": past this many, those of keys the board no longer has are dropped. */
@@ -282,8 +280,6 @@ export class WebChannel implements Channel {
   private rateLimit: WebRateLimit | undefined;
   /** The SDK's standing prompt suggestion per browser session. */
   private suggestions = new Map<string, string>();
-  /** Whether each of the last few messages written into a session was in CJK, oldest first: the language a suggestion must match. */
-  private writtenCjk = new Map<string, boolean[]>();
   /** Tomo's reaction on each of the owner's web messages it reacted to, oldest first (see reactToMessage). */
   private reactions = new Map<string, WebReaction>();
   /** Where they are kept across restarts; undefined: in memory only (no path, or the file was unreadable). */
@@ -752,14 +748,6 @@ export class WebChannel implements Channel {
     return { stopped: await this.stopTurn(key).catch(() => false) };
   }
 
-  private noteWrittenScript(sessionId: string, text: string): void {
-    const cjk = writtenInCjk(text);
-    if (cjk === undefined) return;
-    const recent = [...(this.writtenCjk.get(sessionId) ?? []), cjk].slice(-RECENT_SCRIPT_MESSAGES);
-    this.writtenCjk.delete(sessionId);
-    if (this.writtenCjk.size >= 256) this.writtenCjk.delete(this.writtenCjk.keys().next().value!);
-    this.writtenCjk.set(sessionId, recent);
-  }
   private setSuggestion(sessionId: string, text: string | null): void {
     if ((this.suggestions.get(sessionId) ?? null) === text) return;
     if (text === null) this.suggestions.delete(sessionId); else this.suggestions.set(sessionId, text);
@@ -789,10 +777,7 @@ export class WebChannel implements Channel {
     if (signal.kind === "compacting") return;
     const sessionId = sessionKey ? this.sessionId(sessionKey) : undefined;
     if (!sessionId) return;
-    if (signal.kind === "suggestion") {
-      if (suggestionFitsLanguage(signal.text, this.writtenCjk.get(sessionId) ?? [])) this.setSuggestion(sessionId, signal.text);
-      return;
-    }
+    if (signal.kind === "suggestion") { this.setSuggestion(sessionId, signal.text); return; }
     if (signal.kind === "tool_progress") {
       const now = this.now();
       const last = this.toolProgressAt.get(signal.toolUseId);
@@ -1404,7 +1389,6 @@ export class WebChannel implements Channel {
       this.compactions.set(sessionId, list);
       this.events.publish({ type: "invalidate", sessionId });
     } else if (event.type === "transcript" || event.type === "turn.stats") {
-      if (event.type === "transcript" && event.role === "user") this.noteWrittenScript(sessionId, event.text);
       this.events.publish({ type: "invalidate", sessionId });
     } else if (event.type === "tasks") {
       this.observeTasks(event.sessionKey, event);

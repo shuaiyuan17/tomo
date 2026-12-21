@@ -67,35 +67,6 @@ describe("SDK signals in the browser", () => {
   });
 });
 
-describe("a suggestion in the owner's language", () => {
-  const said = (bus: ReturnType<typeof setup>["bus"], text: string) =>
-    bus.publish({ type: "transcript", sessionKey: "dm:owner", role: "user", channel: "web", text });
-
-  it("an English sentence is not offered when he has been writing Chinese; a short reply or a Chinese one is", () => {
-    const { channel, bus, signal, id } = setup();
-    said(bus, "今天几点开会？"); said(bus, "好的"); said(bus, "ok");
-    signal({ kind: "suggestion", text: "Not sure what comes next" });
-    expect(channel.snapshot().suggestions).toBeUndefined();
-    signal({ kind: "suggestion", text: "go ahead" });
-    expect(channel.snapshot().suggestions).toEqual({ [id]: "go ahead" });
-    signal({ kind: "suggestion", text: "明天的呢？" });
-    expect(channel.snapshot().suggestions).toEqual({ [id]: "明天的呢？" });
-  });
-
-  it("goes by his last few messages, and by none it judges nothing", () => {
-    const { channel, bus, signal, id } = setup();
-    signal({ kind: "suggestion", text: "and what about tomorrow?" });
-    expect(channel.snapshot().suggestions).toEqual({ [id]: "and what about tomorrow?" });
-    said(bus, "今天几点开会？"); said(bus, "what time is it in Tokyo?"); said(bus, "and in London?"); said(bus, "👍");
-    signal({ kind: "suggestion", text: "and in Paris, please?" });
-    expect(channel.snapshot().suggestions).toEqual({ [id]: "and in Paris, please?" });
-    bus.publish({ type: "transcript", sessionKey: "dm:owner", role: "assistant", channel: "web", text: "东京现在是上午十点。" });
-    said(bus, "那巴黎呢"); said(bus, "柏林呢");
-    signal({ kind: "suggestion", text: "and in Rome, please?" });
-    expect(channel.snapshot().suggestions).toEqual({ [id]: "and in Paris, please?" });
-  });
-});
-
 describe("Stop from the browser", () => {
   it("stops the owner conversation's turn and reports whether one was running", async () => {
     const keys: string[] = [];

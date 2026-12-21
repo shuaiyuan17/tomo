@@ -423,17 +423,6 @@ describe("groupFullAccess through the Agent", () => {
     expect(await decisionFor(GROUP_KEY)).toBe("deny");
   });
 
-  it("in a listed group, the owner's own messages count as their words for task_message; a member's do not", async () => {
-    const { agent, im } = listed();
-    const seen: Array<Array<{ text: string }>> = [];
-    mockSdk.responseFn = () => { seen.push(agent.toolPorts.turns.turnOwnerMessages(GROUP_KEY)); return "ok"; };
-    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: "yes, go on" }));
-    await drainQueue(agent);
-    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: MEMBER, text: "yes, go on (member)" }));
-    await drainQueue(agent);
-    expect(seen.map((m) => m.map((x) => x.text))).toEqual([["yes, go on"], []]);
-  });
-
   it("an unlisted group's session keeps the group prompt", async () => {
     const { agent, im } = setup();
     await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: MEMBER, text: "hello" }));

@@ -403,7 +403,7 @@ const ACTIVITY: [string, Record<string, unknown>, string, boolean?][] = [
     brief: "Goal: design cards for Tomo's internal tool calls in the web UI, so the chat shows what Tomo did instead of raw JSON.\n\nRead web/src/tool-calls.tsx first." },
   "Started s2 (active). Its messages show as [s2 · Web UI: activity cards for internal tool calls]."],
   ["task_status", { id: "s2" }, "s2: Web UI: activity cards for internal tool calls\nStatus: active\nCreated 0m ago, last activity 0m ago"],
-  ["task_message", { id: "s2", text: "The owner picked option A: keep ordinary tools as they are. Only Tomo's own tools get cards.", attach_owner_message: true },
+  ["task_message", { id: "s2", text: "The owner picked option A: keep ordinary tools as they are. Only Tomo's own tools get cards." },
     "Passed to s2 with the owner's message."],
   ["send_message", { target: "telegram:-2", mode: "direct", message: "Reminder: Piranesi for next month. Poll for December goes out Friday." }, "OK (direct)."],
   ["todo_add", { title: "Review the activity cards design", next: "Read s2's report", waiting_on: "owner", review_in: "2026-11-13" },

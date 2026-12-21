@@ -87,7 +87,7 @@ export class SubsessionWakes {
   message(parentKey: string): void {
     if (this.messageWakes.isQueued(parentKey)) return;
     const prompt = formatTomoEvent("subsession-message",
-      "A sub-session (or the harness, about one) handed you something; it is in a note above. Act on it as that note says. A message for the owner: pass it on (send_message), hold it for a better moment, or fold it into other news. A question waits for the owner's answer: put it to them, and pass their answer back with task_message and attach_owner_message, in the turn of their answer. A task the harness paused at a limit goes on with a task_message of your own once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact). If nothing needs doing, end with NO_REPLY.",
+      "A sub-session (or the harness, about one) handed you something; it is in a note above. Act on it as that note says. A message for the owner: pass it on (send_message), hold it for a better moment, or fold it into other news. A question is for you: answer it with task_message, or ask the owner first when the call is theirs. A task the harness paused goes on with a task_message of yours once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact). If nothing needs doing, end with NO_REPLY.",
       { name: "check" });
     let ran = false;
     this.messageWakes.schedule(parentKey, async () => {

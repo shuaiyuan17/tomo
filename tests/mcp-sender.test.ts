@@ -22,22 +22,22 @@ describe("the one sender of a turn", () => {
   it("is named when one person sent every message of the live turns, in the session's own audience", () => {
     const r = new TurnAudienceRegistry();
     expect(r.soleSender(GROUP)).toBeUndefined();
-    const a = r.begin(GROUP, [GROUP, GROUP], undefined, undefined, [ANN, { ...ANN }]);
+    const a = r.begin(GROUP, [GROUP, GROUP], undefined, [ANN, { ...ANN }]);
     expect(r.soleSender(GROUP)).toEqual(ANN);
     r.end(GROUP, a);
     expect(r.soleSender(GROUP)).toBeUndefined();
-    const dm = r.begin("dm:alex", ["dm"], undefined, undefined, [{ channel: "telegram", id: "12345", person: "Alex" }]);
+    const dm = r.begin("dm:alex", ["dm"], undefined, [{ channel: "telegram", id: "12345", person: "Alex" }]);
     expect(r.soleSender("dm:alex")).toEqual({ channel: "telegram", id: "12345", person: "Alex" });
     r.end("dm:alex", dm);
   });
 
   it("is nobody on a turn of several senders, also when a second turn steers in", () => {
     const r = new TurnAudienceRegistry();
-    const both = r.begin(GROUP, [GROUP, GROUP], undefined, undefined, [ANN, BOB]);
+    const both = r.begin(GROUP, [GROUP, GROUP], undefined, [ANN, BOB]);
     expect(r.soleSender(GROUP)).toBeUndefined();
     r.end(GROUP, both);
-    const first = r.begin(GROUP, [GROUP], undefined, undefined, [ANN]);
-    const second = r.begin(GROUP, [GROUP], undefined, undefined, [BOB]);
+    const first = r.begin(GROUP, [GROUP], undefined, [ANN]);
+    const second = r.begin(GROUP, [GROUP], undefined, [BOB]);
     expect(r.soleSender(GROUP)).toBeUndefined();
     r.end(GROUP, second);
     expect(r.soleSender(GROUP)).toEqual(ANN);
@@ -46,19 +46,19 @@ describe("the one sender of a turn", () => {
 
   it("is nobody on a summoned or mixed turn, and beside a turn that names no sender", () => {
     const r = new TurnAudienceRegistry();
-    const summoned = r.begin("dm:alex", [GROUP], undefined, undefined, [ANN]);
+    const summoned = r.begin("dm:alex", [GROUP], undefined, [ANN]);
     expect(r.soleSender("dm:alex")).toBeUndefined();
     r.end("dm:alex", summoned);
-    const mixed = r.begin("dm:alex", ["dm", GROUP], undefined, undefined, [ANN, ANN]);
+    const mixed = r.begin("dm:alex", ["dm", GROUP], undefined, [ANN, ANN]);
     expect(r.soleSender("dm:alex")).toBeUndefined();
     r.end("dm:alex", mixed);
-    const named = r.begin(GROUP, [GROUP], undefined, undefined, [ANN]);
+    const named = r.begin(GROUP, [GROUP], undefined, [ANN]);
     const unnamed = r.begin(GROUP, [GROUP]);
     expect(r.soleSender(GROUP)).toBeUndefined();
     r.end(GROUP, unnamed);
     r.end(GROUP, named);
     // The same handle with another person on record is not the same sender.
-    const twoNames = r.begin(GROUP, [GROUP], undefined, undefined, [ANN, { ...ANN, person: "Someone" }]);
+    const twoNames = r.begin(GROUP, [GROUP], undefined, [ANN, { ...ANN, person: "Someone" }]);
     expect(r.soleSender(GROUP)).toBeUndefined();
     r.end(GROUP, twoNames);
   });

@@ -101,9 +101,6 @@ export async function flush(): Promise<void> {
   for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
 }
 
-/** The owner's own message, as the harness copies it into a relay (task_message's attach_owner_message). */
-export const said = (text: string) => [{ text, at: Date.now(), channel: "imessage" }];
-
 export function subsessionHarness(opts: SubsessionHarnessOptions): SubsessionHarness {
   const fixedClock = opts.clock !== undefined;
   const h = {

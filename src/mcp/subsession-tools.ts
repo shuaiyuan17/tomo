@@ -5,7 +5,6 @@ import { EFFORT_LEVELS } from "../config/models.js";
 import { type SubsessionService } from "../agent/subsessions/service.js";
 import { NOTIFY_WAKE_WINDOW_MS } from "../agent/subsessions/notify-wake.js";
 import { unreadLines, unreadMark, waitNote, type UnreadMessages } from "../agent/subsessions/input-wait.js";
-import type { OwnerTurnMessage } from "../agent/audience.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
 import { permissionActionSummary } from "../permissions/broker.js";
@@ -49,6 +48,7 @@ function ago(ms: number, now: number): string {
 function statusLabel(r: SubsessionRecord, background: boolean): string {
   if (background) return "working (background task running)";
   if (needsOwner(r)) return "finished, needs the owner";
+  if (r.status === "waiting" && r.askViaMain) return "waiting for your answer";
   return r.status === "waiting" ? `waiting (${r.waitingOn ?? "owner"})` : r.status;
 }
 
@@ -103,7 +103,7 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
   }
   for (const e of r.earlierReports ?? []) lines.push(`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text);
   if (r.report) lines.push(r.reportSeq ? `Report #${r.reportSeq}:` : "Report:", r.report);
-  if (r.askViaMain) lines.push("Question waiting for the owner's answer (pass it on with task_message):", r.askViaMain.text);
+  if (r.askViaMain) lines.push("Question waiting for your answer (task_message):", r.askViaMain.text);
   if (r.sent.length > 0) {
     lines.push("Messages to the owner (newest last):");
     for (const m of r.sent.slice(-5)) lines.push(`- ${new Date(m.at).toISOString()}${viaLabel(m.via)}: ${m.text}`);
@@ -174,7 +174,7 @@ function taskReplyTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
 function taskAskTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
   return defineTool(
     "task_ask",
-    `Ask the owner something only they can decide, and pause the task until they answer: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. Ask one question, with the options. End the turn after it; the main session puts it to the owner, and their answer comes back as a subsession-relay that quotes your question.`,
+    `Ask the main session something you can't go on without: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. It answers you itself, or asks the owner first when the call is theirs. Ask one question, with the options. End the turn after it; the answer comes back as a subsession-relay that quotes your question.`,
     { question: z.string().min(1).max(4000).describe("The question, with the options and what each sets off.") },
     async ({ question }) => {
       const r = service("task_ask");
@@ -183,12 +183,12 @@ function taskAskTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
       if (!result.ok) return fail("task_ask", result.error ?? "the question did not go out.");
       const read = joinsThisTurn(r.s, deps.key) ? "it comes to you right after this call" : "end this turn and read it";
       if (result.withdrawn) return ok(`Not asked: a message is already waiting for you; ${read}. Ask again if you still need to.`);
-      const asked = result.via === "main" ? "Handed to the main session, which puts it to the owner." : "Asked.";
+      const asked = result.via === "main" ? "Handed to the main session." : "Asked.";
       return ok(result.waiting === false
         ? `${asked} A message is already waiting for you, so the task does not pause: ${read}.`
-        : `${asked} The task now waits for the owner; end this turn.`);
+        : `${asked} The task now waits for its answer; end this turn.`);
     },
-    { alwaysLoad: true, searchHint: "task ask owner question decision approval" },
+    { alwaysLoad: true, searchHint: "task ask main session owner question decision approval" },
   );
 }
 
@@ -324,7 +324,7 @@ export function buildTaskOwnerTools(deps: TaskOwnerDeps): RuntimeTool[] {
     taskSpawnTool(deps, kit),
     taskStatusTool(kit),
     taskCancelTool(kit),
-    taskMessageTool(deps, kit),
+    taskMessageTool(kit),
     taskCompactTool(kit),
     taskDoneTool(kit),
     taskNeedsOwnerTool(kit),
@@ -334,8 +334,6 @@ export function buildTaskOwnerTools(deps: TaskOwnerDeps): RuntimeTool[] {
 interface TaskOwnerDeps {
   service: () => SubsessionService | undefined;
   scope: () => string | undefined;
-  /** The owner's own messages in the turn in flight (empty unless it is theirs). */
-  ownerMessages?: () => OwnerTurnMessage[];
   /** Why a cloud task cannot spawn now, or undefined. Absent: off. */
   managedReady?: () => Promise<string | undefined>;
   /** Cloud tasks: whether one may work on this repository (on the list, its token stored), and what it keeps of it. Absent: none may. */
@@ -519,26 +517,21 @@ function taskCancelTool({ context }: OwnerToolKit): RuntimeTool {
   );
 }
 
-function taskMessageTool(deps: TaskOwnerDeps, { context }: OwnerToolKit): RuntimeTool {
+function taskMessageTool({ context }: OwnerToolKit): RuntimeTool {
   return defineTool(
     "task_message",
-    "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A finished task reads your own note once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task on Claude in this process gets it at its next tool call, inside the turn now running; a cloud, agent CLI or OpenCode task reads it when its current turn ends. The result says which. Set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
+    "Pass something to a sub-session: the answer to its question (task_ask), a change of plan, the word to go on. A task waiting on its question goes on with your message as the answer: answer it yourself, or when the call is the owner's, ask them first and pass on what they decided. A task the harness paused (usage, hours on its own, no progress, failing turns, the owner's stop) goes on with your message too, recorded as lifted by you; after a usage pause it is not paused for usage again until the window that paused it resets. A cloud task at its spend cap, or one that restarted Tomo, goes on only with the owner's own word (they write /s <id> … or in the web task panel); your message is kept for it until then. A queued task gets it with its first turn. A finished task reads it once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task on Claude in this process gets it at its next tool call, inside the turn now running; a cloud, agent CLI or OpenCode task reads it when its current turn ends. The result says which. Set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
     {
       id: z.string().min(1),
       text: z.string().min(1).max(8000),
-      attach_owner_message: z.boolean().optional().describe("Copy the owner's own message(s) from this turn into the relay, as their words. Only in a turn the owner wrote in."),
       interrupt: z.boolean().optional().describe("Stop the task's turn in flight so it reads this at once. Only to change its direction; by default it joins the turn at its next tool call, or waits for the next turn on a backend that takes no input mid-turn."),
     },
-    async ({ id, text, attach_owner_message, interrupt }) => {
+    async ({ id, text, interrupt }) => {
       const c = context("task_message");
       if (!c.ok) return c.error;
       const record = own(c.s, c.scope, id);
       if (!record) return fail("task_message", `no task ${id} in this conversation.`);
-      const attached = attach_owner_message ? (deps.ownerMessages?.() ?? []) : [];
-      if (attach_owner_message && attached.length === 0) {
-        return fail("task_message", "there is no message from the owner in this turn to attach (nothing was sent). Pass it without attach_owner_message as your own note, or wait for the owner's word.");
-      }
-      const outcome = c.s.relay(record.id, text, attached, { interrupt: interrupt === true });
+      const outcome = c.s.relay(record.id, text, { interrupt: interrupt === true });
       if (!outcome.ok && outcome.refused) return fail("task_message", `${record.id} was not given the message: ${outcome.refused}.${outcome.kept ? "" : " Wait for it to catch up, or cancel it."}`);
       if (!outcome.ok) return fail("task_message", `${record.id} is ${outcome.from ?? "unknown"}; it takes no more messages.`);
       if (outcome.released) {
@@ -546,18 +539,13 @@ function taskMessageTool(deps: TaskOwnerDeps, { context }: OwnerToolKit): Runtim
         const when = outcome.record.status === "queued" ? "it goes on with your note as soon as a slot is free" : "it goes on with your note";
         return ok(`Lifted ${record.id}'s pause${outcome.released.reason ? ` (${outcome.released.reason})` : ""}: ${when}. Its record says the main session lifted it.${quota}`);
       }
-      if (outcome.held === "answer") return ok(`${record.id} still waits for the owner's answer to its question, and you can't answer for them; your note is kept and goes to it with that answer. If the owner already answered in this turn, call task_message again with attach_owner_message so the task gets their own words; if not, put the question to them (task_status ${record.id} shows it). They can also write to it themselves (/s ${record.id} …).`);
-      if (outcome.held === "paused") return ok(`${record.id} waits for the owner's own word (they stopped it, or it restarted Tomo; task_status ${record.id} says why), so your note alone does not wake it; it is kept and goes to it with their word. If the owner told you in this turn that it should go on, call task_message again with attach_owner_message: that passes their message and wakes it. Otherwise ask them.`);
-      const withOwner = attached.length > 0 ? ` with the owner's ${attached.length === 1 ? "message" : `${attached.length} messages`}` : "";
+      if (outcome.held) return ok(`${record.id} waits for the owner's own word (a spend cap, or it restarted Tomo; task_status ${record.id} says which), so your message alone does not wake it; it is kept and goes to it with their word. They write /s ${record.id} … or in the web task panel.`);
       // Said as it is: on the task, but not read with a turn now running or about to.
-      const waits = waitNote(c.s.unread(record.id)?.wait, attached.length > 0);
-      if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.${waits ? ` ${waits}` : ""}`);
-      // The owner's words answered what its report asked (the record read before the relay still had the ask).
-      const asked = attached.length > 0 && !needsOwner(outcome.record) ? needsOwner(record) : undefined;
-      const cleared = asked ? ` That took it out of "Needs you" (it asked them to: ${asked}); if that is still theirs to do, put it back with task_needs_owner.` : "";
-      if (outcome.interrupted && waits) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop.${cleared} ${waits}`);
-      if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.${cleared}`);
-      return ok(`Passed to ${record.id}${withOwner}.${cleared}${waits ? ` ${waits}` : interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
+      const waits = waitNote(c.s.unread(record.id)?.wait);
+      if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message with its first turn.${waits ? ` ${waits}` : ""}`);
+      if (outcome.interrupted && waits) return ok(`Passed to ${record.id}; its current turn was asked to stop. ${waits}`);
+      if (outcome.interrupted) return ok(`Passed to ${record.id}; its current turn was asked to stop, and it reads the message as soon as that turn ends.`);
+      return ok(`Passed to ${record.id}.${waits ? ` ${waits}` : interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
     },
     { searchHint: "sub-session message relay answer task" },
   );
@@ -605,7 +593,7 @@ function taskDoneTool({ context }: OwnerToolKit): RuntimeTool {
 function taskNeedsOwnerTool({ context }: OwnerToolKit): RuntimeTool {
   return defineTool(
     "task_needs_owner",
-    "Put a finished sub-session back under \"Needs you\". The owner's own message to a finished task (or one you passed on with attach_owner_message) takes it out, as task_done does; use this when what they had to do is still not done (they only asked something, or said later). `action` is what they have to do, one line, in their language. It sends nothing to the owner or the task.",
+    "Put a finished sub-session back under \"Needs you\". The owner's own message to a finished task takes it out, as task_done does; use this when what they had to do is still not done (they only asked something, or said later). `action` is what they have to do, one line, in their language. It sends nothing to the owner or the task.",
     { id: z.string().min(1), action: z.string().min(1).describe(`One line: what the owner has to do (cut at ${OWNER_ACTION_MAX} characters).`) },
     async ({ id, action }) => {
       const c = context("task_needs_owner");

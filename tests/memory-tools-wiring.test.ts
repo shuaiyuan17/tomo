@@ -49,7 +49,6 @@ function server(key: string, barred: () => boolean, steering?: () => string, par
       isOwnAudienceTurn: () => !barred(),
       ownToolRefusal: () => null,
       scopedCallerKey: (k: string) => steering?.() ?? k,
-      turnOwnerMessages: () => [],
     },
     memoryOriginFor: () => memoryRun,
     sessions: { getSdkSessionId: () => undefined },

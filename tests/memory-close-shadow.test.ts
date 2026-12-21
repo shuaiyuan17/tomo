@@ -116,7 +116,7 @@ async function runnerNudges(): Promise<string[]> {
 function toolNames(key: string): string[] {
   const ports = fakeToolPorts({
     access: { isPrivateMemoryBarred: () => false },
-    turns: { isOwnAudienceTurn: () => true, scopedCallerKey: (k: string) => k, turnOwnerMessages: () => [] },
+    turns: { isOwnAudienceTurn: () => true, scopedCallerKey: (k: string) => k },
     memoryOriginFor: () => undefined,
     sessions: { getSdkSessionId: () => undefined },
     ownerFullPromptTurn: () => true,

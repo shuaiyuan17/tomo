@@ -71,6 +71,7 @@ export const subsessions = {
     background: "在干活（后台任务运行中）",
     waitingOwner: "在等你",
     waitingExternal: "在等外部结果",
+    waitingAnswer: "在等问题的答复",
     finished: "已完成",
     needsOwner: "已完成，等你处理",
     cancelled: "已停止",

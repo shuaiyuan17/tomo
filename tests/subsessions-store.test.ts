@@ -117,9 +117,9 @@ describe("SubsessionStore", () => {
   it("never drops accepted input, and a guard refuses a transition without writing", () => {
     const store = new SubsessionStore(path, { strictTransitions: true });
     const t = store.create({ parentKey: "dm:owner", title: "a", brief: "b" });
-    for (let i = 0; i < 30; i++) store.transition(t.id, "relay", { patch: (r) => { appendInput(r, `m${i}`, HARNESS); } });
+    for (let i = 0; i < 30; i++) store.transition(t.id, "note", { patch: (r) => { appendInput(r, `m${i}`, HARNESS); } });
     expect(store.get(t.id)?.pendingInput).toHaveLength(30);
-    const refused = store.transition(t.id, "relay", { guard: () => "full", patch: (r) => { appendInput(r, "x", HARNESS); } });
+    const refused = store.transition(t.id, "note", { guard: () => "full", patch: (r) => { appendInput(r, "x", HARNESS); } });
     expect(refused).toMatchObject({ ok: false, refused: "full" });
     expect(store.get(t.id)?.pendingInput).toHaveLength(30);
   });

@@ -287,8 +287,8 @@ export class SubsessionStore {
       record.lastActivityAt = now;
       opts.patch?.(record);
       // A question handed to the main session stands only while the task
-      // waits for the owner's answer (the patch still sees it: a relay that
-      // ends the wait is marked as that answer).
+      // waits for its answer (the patch still sees it: the note that ends the
+      // wait is marked as that answer).
       if (record.status !== "waiting" || record.waitingOn !== "owner") delete record.askViaMain;
       // Why a pause was made stands only while that pause does: not once the
       // task moved on, nor once it waits on a question instead.

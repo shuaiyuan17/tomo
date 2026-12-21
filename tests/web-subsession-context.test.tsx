@@ -9,7 +9,7 @@ const read = vi.hoisted(() => ({ detail: undefined as unknown }));
 vi.mock("../web/src/api.js", async (original) => ({ ...await original<typeof import("../web/src/api.js")>(), api: async () => read.detail }));
 
 import { SubsessionView, Updates } from "../web/src/subsession-view.js";
-import { askEndsConversation, reportLeads, subsessionChatRows } from "../web/src/subsessions.js";
+import { reportLeads, subsessionChatRows } from "../web/src/subsessions.js";
 import { i18n } from "../web/src/i18n/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -99,11 +99,11 @@ describe("what an opened task asks", () => {
     expect(ask.nextElementSibling).toBe(q("subsession-done"));
     expect(q("subsession-done")!.querySelector("button")!.textContent).toBe("Done");
   });
-  it("a waiting task's question is there, with no Done (answering it is writing to it)", async () => {
-    const waiting = task({ status: "waiting", waitingOn: "owner", working: false, ask: "Which of the two layouts?" });
-    await open(waiting);
-    expect(q("subsession-ask")!.textContent).toBe("Which of the two layouts?");
+  it("a task waiting on its question (no waitingOn) is plain waiting: no paragraph, no Done", async () => {
+    await open(task({ status: "waiting", working: false }), { waitingReason: "asked the main session: Which of the two layouts?" });
+    expect(q("subsession-ask")).toBeNull();
     expect(q("subsession-done")).toBeNull();
+    expect(q("subsession-state")!.textContent).toBe("Waiting");
   });
   it("a paused task asked nothing: why it waits is the harness's wording, small on the state line, not a paragraph of the task's", async () => {
     const paused = task({ status: "waiting", waitingOn: "owner", working: false });
@@ -111,22 +111,6 @@ describe("what an opened task asks", () => {
     expect(q("subsession-ask")).toBeNull();
     expect(q("subsession-state")!.textContent).toBe("Waiting for you · the weekly quota window is at 92%");
     expect(q("subsession-reason")!.closest("p")).toBe(q("subsession-state"));
-    // With a question, the reason (the same question in the harness's words) is not said as well.
-    await open({ ...paused, ask: "Which one?" }, { waitingReason: "asked the owner (through the main session): Which one?" });
-    expect(q("subsession-reason")).toBeNull();
-    expect(q("subsession-ask")!.textContent).toBe("Which one?");
-  });
-  it("is left out while the conversation ends with the same question, whole", async () => {
-    const waiting = task({ status: "waiting", waitingOn: "owner", working: false, ask: "Which of the two layouts? The first keeps…" });
-    await open(waiting, { conversation: [{ seq: 1, at: 5, from: "task", kind: "ask", text: "Which of the two layouts?\nThe first keeps the header, the second drops it." }] });
-    expect(q("subsession-ask")).toBeNull();
-    expect(q("subsession-state")!.textContent).toBe("Waiting for you");
-    // The owner answered and it asked nothing new since; or it said something else last: the header says it.
-    expect(askEndsConversation("Which?", [{ from: "task", kind: "ask", text: "Which?" }, { from: "owner", kind: "message", text: "The first" }])).toBe(true);
-    expect(askEndsConversation("Which?", [{ from: "task", kind: "ask", text: "Which?" }, { from: "task", kind: "notify", text: "Still here" }])).toBe(false);
-    expect(askEndsConversation("Which?", [{ from: "task", kind: "ask", text: "Something else" }])).toBe(false);
-    expect(askEndsConversation("Which?", [])).toBe(false);
-    expect(askEndsConversation(undefined, [{ from: "task", kind: "ask", text: "Which?" }])).toBe(false);
   });
   it("no other task has the paragraph", async () => {
     await open(task({ status: "finished", working: false }), { report: "All done." });

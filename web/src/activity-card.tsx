@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowRightIcon, BracesIcon, FilePlusIcon, FileXIcon, FolderInputIcon, NotebookPenIcon, PencilLineIcon, TextCursorInputIcon, CheckIcon, CircleCheckIcon, CircleHelpIcon, ClockIcon, FileIcon, PlusIcon, Trash2Icon, UserRoundIcon } from "lucide-react";
+import { ArrowRightIcon, BracesIcon, FilePlusIcon, FileXIcon, FolderInputIcon, NotebookPenIcon, PencilLineIcon, TextCursorInputIcon, CircleCheckIcon, CircleHelpIcon, ClockIcon, FileIcon, PlusIcon, Trash2Icon, UserRoundIcon } from "lucide-react";
 import type { ToolActivity, ToolOutcome, WebSubsession } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Collapsible, CollapsibleContent, Reveal } from "@/components/ui/collapsible";
@@ -221,8 +221,6 @@ function NoteCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: 
   const head = { k: held && state === "done" ? HEADS.note.held : HEADS.note[state], values };
   return <Card rows={[row]} state={state} head={head} {...raw}>
     {state === "error" ? <Reason row={row} /> : <Quote text={activity.text} lines={3} truncated={activity.textTruncated} />}
-    {state === "done" && activity.withOwner && <p className="m-0 mt-2 flex items-center gap-1.5 text-[12px] text-muted-foreground">
-      <CheckIcon className="size-3.5" aria-hidden="true" />{t("card.withOwner")}</p>}
     {held && outcome.noop && <Warn>{outcome.noop}</Warn>}
     {outcome?.delivery === "queued" && <p className="m-0 mt-2 text-[12px] text-muted-foreground">{t("card.noteQueued")}</p>}
     {outcome?.delivery === "released" && <p className="m-0 mt-2 text-[12px] text-muted-foreground">{t("card.noteReleased")}</p>}

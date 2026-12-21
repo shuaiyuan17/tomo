@@ -860,7 +860,6 @@ describe("task_spawn repo", () => {
     let answer: { ok: true; repo: never } | { ok: false; error: string } = { ok: false, error: "owner/repo is not on the cloud tasks' repository list" };
     const spawnTool = buildTaskOwnerTools({
       service: () => h.service, scope: () => "dm:owner",
-      ownerMessages: () => [{ text: "run it in the cloud", at: Date.now(), channel: "imessage" }],
       managedReady: async () => undefined,
       managedRepo: async (...args) => { checkedWith = args; return answer; },
     }).find((t) => t.name === "task_spawn")!;

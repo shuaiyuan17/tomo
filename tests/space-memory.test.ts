@@ -38,7 +38,7 @@ function server(key: string, barred = false, parentKey?: string) {
       taskToolsDenied: () => [],
       mayAskOwner: () => false,
     },
-    turns: { isOwnAudienceTurn: () => !barred, ownToolRefusal: () => null, scopedCallerKey: (k: string) => k, turnOwnerMessages: () => [] },
+    turns: { isOwnAudienceTurn: () => !barred, ownToolRefusal: () => null, scopedCallerKey: (k: string) => k },
     memoryOriginFor: () => undefined,
     sessions: { getSdkSessionId: () => undefined },
     ...(parentKey === undefined ? {} : { subsessions: { parentKeyOf: () => parentKey } }),

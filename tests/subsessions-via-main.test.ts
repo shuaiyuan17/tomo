@@ -12,7 +12,9 @@ import { type TaskTurnOutcome } from "../src/agent/subsessions/service-types.js"
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { formatMessageNote, MESSAGE_NOTE_MARKER, messageNoteName } from "../src/agent/subsessions/notes.js";
 import { buildManagedSubsessionPrompt, buildSubsessionPrompt } from "../src/agent/subsessions/prompt.js";
-import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
+import { buildTaskOwnerTools, buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
+import { z } from "zod";
+import { subsessionView } from "../src/web/subsessions-view.js";
 import { appendInput } from "../src/agent/subsessions/types.js";
 
 // A task's task_reply / task_ask go to the owning session first, except an
@@ -185,7 +187,7 @@ describe("via-main (default): a task's words go to the owning session first", ()
 });
 
 describe("via-main: task_ask round trip", () => {
-  it("the question reaches the owning session in full and the task waits; task_message with the answer ends the wait, marked as the owner's answer", async () => {
+  it("the question reaches the owning session in full and the task waits; the main session's task_message is the answer and ends the wait", async () => {
     let n = 0;
     const h = harness({}, async (key, _prompt, hh) => {
       n += 1;
@@ -203,28 +205,83 @@ describe("via-main: task_ask round trip", () => {
     await flush();
     expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Merge now? A) yes B) wait for review" } });
     const note = messageNotes(h, "dm:owner")[0];
-    expect(note).toContain("asks the owner (task_ask)");
+    expect(note).toContain("asks you (task_ask)");
     expect(note).toContain("Merge now? A) yes B) wait for review");
     expect(note).toContain(`task_message ${t.id}`);
-    // Waiting(owner) is not woken by the harness: only the answer does it.
+    // Waiting on its question is not ended by the harness: only an answer does it.
     expect(h.prompts).toHaveLength(1);
-    // The main session asked the owner, who said A; it passes that on with their message attached.
-    const relayed = h.service.relay(t.id, "They chose A.", [{ text: "A, merge it", at: Date.UTC(2026, 10, 25, 9, 0), channel: "imessage" }]);
-    expect(relayed.ok).toBe(true);
+    const relayed = h.service.relay(t.id, "A, merge it.");
+    expect(relayed).toMatchObject({ ok: true });
+    expect(relayed).not.toHaveProperty("held");
     await flush();
     expect(h.prompts).toHaveLength(2);
     const answer = h.prompts[1];
-    expect(answer).toContain("The owner's answer is in their own words below");
-    expect(answer).toContain("Merge now? A) yes B) wait for review");
-    // Their words as the harness received them, with time and channel; the note is labelled as the main session's.
-    expect(answer).toContain("> [2026-11-25T09:00:00.000Z · imessage] A, merge it");
-    expect(answer).toContain("The main session's note, every line starting with \"| \":\n| They chose A.");
-    expect(answer).not.toContain("not the owner's own words or approval");
+    expect(answer).toContain('<tomo-event type="subsession-relay"');
+    expect(answer).toContain("The main session answers your question. Your question:\nMerge now? A) yes B) wait for review");
+    expect(answer).toContain("Its answer, every line starting with \"| \":\n| A, merge it.");
     expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
-    // A later relay, with no question standing, is a colleague's word again.
+    expect(h.store.get(t.id)!.pendingInput.filter((i) => i.text.includes("A, merge it."))).toEqual([]);
+    expect(h.store.get(t.id)!.status).toBe("finished");
+    // The question's note, unread, is taken back: nobody puts it to the owner later.
+    expect(messageNotes(h, "dm:owner").some((x) => x.includes("Merge now?"))).toBe(false);
+    // A later message, with no question standing, is the main session's plain note.
     h.service.relay(t.id, "also bump the version");
     await flush();
-    expect(h.prompts.at(-1)!).toContain("not the owner's own words or approval");
+    expect(h.prompts.at(-1)!).toContain("From the main session (every line starts with \"| \"):\n| also bump the version");
+  });
+
+  it("the answer goes in as the main session's input and wakes the task at once", async () => {
+    let n = 0;
+    const h = harness({}, async (key, _p, hh) => {
+      n += 1;
+      hh.service.noteToolUse(key);
+      if (n === 1) await hh.service.ask(key, "Which branch?");
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", askViaMain: { text: "Which branch?" } });
+    const ownerMark = h.store.get(t.id)!.activeAtOwnerInputMs;
+    expect(h.service.relay(t.id, "main").ok).toBe(true);
+    const record = h.store.get(t.id)!;
+    expect(record.status).toBe("active");
+    expect(record.pendingInput.at(-1)).toMatchObject({ from: "main", words: "main" });
+    // Not the owner's word: the wall-clock cap still counts from where it did.
+    expect(record.activeAtOwnerInputMs).toBe(ownerMark);
+    await flush();
+    expect(h.prompts[1]).toContain("The main session answers your question");
+  });
+
+  it("task_message answers a question as it is: it takes no attach_owner_message, and the schema strips one that is sent", async () => {
+    const h = harness({}, sayOnFirstTurn("ask", "Merge now?"));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const tool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner" }).find((x) => x.name === "task_message")!;
+    expect(Object.keys(tool.inputSchema)).toEqual(["id", "text", "interrupt"]);
+    expect(tool.description).not.toContain("attach_owner_message");
+    const args = z.object(tool.inputSchema).parse({ id: t.id, text: "yes", attach_owner_message: true });
+    expect(args).toEqual({ id: t.id, text: "yes" });
+    const result = await tool.handler(args as never, undefined);
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]).toMatchObject({ text: `Passed to ${t.id}.` });
+    await flush();
+    expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
+    expect(h.prompts[1]).toContain("The main session answers your question");
+  });
+
+  it("the web list shows a task waiting on its question as plain waiting: no waitingOn, no ask, so it is not under Needs you", async () => {
+    const h = harness({}, sayOnFirstTurn("ask", "Merge now?"));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const record = h.store.get(t.id)!;
+    expect(record).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Merge now?" } });
+    const view = subsessionView(record, "dm:owner", Date.now(), false)!;
+    expect(view.status).toBe("waiting");
+    expect(view).not.toHaveProperty("waitingOn");
+    expect(view).not.toHaveProperty("ask");
   });
 
   it("a check-back that fires after task_ask, while that turn still runs, keeps the wait across a restart", async () => {
@@ -254,7 +311,7 @@ describe("via-main: task_ask round trip", () => {
     expect(h2.prompts).toEqual([]);
   });
 
-  it("keeps the standing question across a restart, and the answer after it still ends the wait as the owner's answer", async () => {
+  it("keeps the standing question across a restart, and the main session's answer after it still ends the wait", async () => {
     const disk = new Map<string, string[]>();
     const sdk = new Set<string>();
     const h = harness({}, sayOnFirstTurn("ask", "Deploy to prod?"), { disk, sdk });
@@ -269,48 +326,28 @@ describe("via-main: task_ask round trip", () => {
     await flush();
     expect(h2.messageWakes).toEqual(["dm:owner"]);
     expect(h2.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Deploy to prod?" } });
-    h2.service.relay(t.id, "yes", [{ text: "yes", at: Date.now(), channel: "telegram" }]);
+    expect(h2.service.relay(t.id, "yes").ok).toBe(true);
     await flush();
-    expect(h2.prompts.at(-1)!).toContain("The owner's answer is in their own words below");
-    expect(h2.prompts.at(-1)!).toContain("Deploy to prod?");
+    expect(h2.prompts.at(-1)!).toContain("The main session answers your question. Your question:\nDeploy to prod?");
+    expect(h2.prompts.at(-1)!).toContain("| yes");
+    expect(h2.store.get(t.id)!.status).toBe("finished");
+    expect(messageNotes(h2, "dm:owner").some((x) => x.includes("Deploy to prod?"))).toBe(false);
   });
 
-  it("a relay with no owner message attached does not end the wait: it is kept for the owner's answer", async () => {
-    const disk = new Map<string, string[]>();
-    const sdk = new Set<string>();
-    const h = harness({}, sayOnFirstTurn("ask", "Merge now?"), { disk, sdk });
+  it("the owner's own message to a task waiting on its question reaches it as their message and ends the wait", async () => {
+    const h = harness({}, sayOnFirstTurn("ask", "Merge now?"));
     h.service.start();
     const t = spawn(h);
     await flush();
     expect(h.store.get(t.id)?.askViaMain?.text).toBe("Merge now?");
-    const ownerMark = h.store.get(t.id)!.activeAtOwnerInputMs;
     const turns = h.prompts.length;
-    // The main session answers for the owner, in its own words: the task is
-    // not woken (it would only ask again, and the two could go round for good).
-    const held = h.service.relay(t.id, "Yes, merge it");
-    expect(held).toMatchObject({ ok: true, held: "answer" });
+    expect(h.service.ownerMessage("dm:owner", t.id, "yes, merge").ok).toBe(true);
     await flush();
-    expect(h.prompts).toHaveLength(turns);
-    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Merge now?" } });
-    // Its input is the main session's, not the owner's, held for their wake.
-    const record = h.store.get(t.id)!;
-    expect(record.activeAtOwnerInputMs).toBe(ownerMark);
-    expect(record.pendingInput.at(-1)).toMatchObject({ from: "main" });
-    expect(record.heldThrough).toBe(record.pendingInput.at(-1)!.seq);
-    // A restart does not take it for a turn cut short.
-    h.service.stop();
-    const h2 = harness({}, () => ({ ok: true }), { disk, sdk });
-    h2.service.start();
-    await flush();
-    expect(h2.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Merge now?" } });
-    expect(h2.prompts).toEqual([]);
-    // The owner's own answer ends the wait, with the kept note.
-    h2.service.relay(t.id, "They said yes.", [{ text: "yes", at: Date.now(), channel: "telegram" }]);
-    await flush();
-    // One turn: the kept note, then the owner's answer.
-    const prompt = h2.prompts[0];
-    expect(prompt.indexOf("| Yes, merge it")).toBeLessThan(prompt.indexOf("> ["));
-    expect(prompt).toContain("The owner's answer is in their own words below");
+    const prompt = h.prompts[turns];
+    expect(prompt).toContain('<tomo-event type="subsession-owner-message"');
+    expect(prompt).toContain("yes, merge");
+    expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
+    expect(h.store.get(t.id)!.transitions.some((x) => x.event === "owner_message" && x.from === "waiting")).toBe(true);
   });
 
   it("input that lands while the question is being handed over keeps the task from waiting on it (no stale wait)", async () => {
@@ -653,7 +690,7 @@ describe("via-main: nothing lost, nothing twice", () => {
     const t = spawn(h);
     await flush();
     expect(messageNotes(h, "dm:owner")).toHaveLength(1);
-    h.service.relay(t.id, "yes", [{ text: "yes, deploy", at: Date.now(), channel: "telegram" }]);
+    h.service.relay(t.id, "yes, deploy");
     await flush();
     expect(messageNotes(h, "dm:owner").filter((x) => x.includes("Deploy?"))).toEqual([]);
   });
@@ -688,7 +725,7 @@ describe("via-main: nothing lost, nothing twice", () => {
     expect(askNote).toContain("Deploy?");
     h.service.stop();
     // The wait ended (here: the record moved on) but the note stayed on disk, as after a failed withdrawal.
-    h.store.transition(t.id, "relay", { patch: (r) => { r.pendingInput = []; } });
+    h.store.transition(t.id, "note", { patch: (r) => { r.pendingInput = []; } });
     disk.set("dm:owner", [askNote, '<tomo-event type="subsession-message" name="s1:notify:0:abc" ts="x">keep</tomo-event>']);
     const h2 = harness({}, undefined, { disk, sdk });
     h2.service.start();
@@ -844,10 +881,14 @@ describe("via-main: nothing lost, nothing twice", () => {
     expect(messageNotes(h, "dm:owner").filter((x) => x.includes("B: no"))).toHaveLength(1);
   });
 
-  it("task_reply in the turn of a relay carrying the owner's answer is an answer, not news; a plain note's turn is news", async () => {
+  it("task_reply in the turn of the owner's own message is an answer; in the turn of the main session's answer to its question, news", async () => {
     const h = harness({}, async (key, prompt, hh) => {
       hh.service.noteToolUse(key);
       if (prompt.includes("subsession-start")) await hh.service.ask(key, "Merge now?");
+      else if (prompt.includes("Yes, merge.")) {
+        await hh.service.reply(key, "Merging after review");
+        await hh.service.ask(key, "Merge now, then?");
+      }
       else if (prompt.includes("They said yes.")) {
         await hh.service.reply(key, "Merging now");
         // Done with the work: finishing keeps the task out of "continue" turns (and the stuck pause), and the
@@ -861,12 +902,16 @@ describe("via-main: nothing lost, nothing twice", () => {
     const t = spawn(h);
     await flush();
     h.notes.clear();
-    // The owner's answer reaches the task as a relay (not a subsession-owner-message event), with their words attached.
-    expect(h.service.relay(t.id, "They said yes.", [{ text: "yes, merge", at: Date.now(), channel: "imessage" }]).ok).toBe(true);
+    // The main session's answer to the question is its own word, not the owner's: what the task says to it is news.
+    expect(h.service.relay(t.id, "Yes, merge.").ok).toBe(true);
+    await flush();
+    expect(h.store.get(t.id)!.sent.find((m) => m.text === "Merging after review")).toMatchObject({ kind: "notify", via: "main" });
+    // The owner's own message (/s) is answered: a reply, through the main session.
+    expect(h.service.ownerMessage("dm:owner", t.id, "They said yes.").ok).toBe(true);
     await flush();
     expect(h.store.get(t.id)!.sent.at(-1)).toMatchObject({ kind: "reply", via: "main", text: "Merging now" });
     expect(messageNotes(h, "dm:owner").at(-1)).toContain("answers the owner's message");
-    // A note the main session wrote itself carries none of the owner's words: what the task says to it is news.
+    // A plain note from the main session: news again.
     expect(h.service.relay(t.id, "also bump the version").ok).toBe(true);
     await flush();
     expect(h.store.get(t.id)!.sent.at(-1)).toMatchObject({ kind: "notify", text: "Version bumped" });
@@ -926,7 +971,7 @@ describe("via-main: nothing lost, nothing twice", () => {
     release();
     await flush();
     expect(h.store.get(t.id)!.sent.at(-1)).toMatchObject({ text: "answer 2", via: "panel" });
-    // A relay carrying the owner's words beside a panel message: which answer is which cannot be told, so the main session.
+    // The owner's phone message beside a panel message: which answer is which cannot be told, so the main session.
     let hold!: () => void;
     n = 0;
     h.onTurn = async ({ key, prompt }) => {
@@ -938,7 +983,7 @@ describe("via-main: nothing lost, nothing twice", () => {
     };
     h.service.ownerMessage("dm:owner", t.id, "hold again", { source: "panel" });
     await flush();
-    h.service.relay(t.id, "They said ship it.", [{ text: "ship it", at: Date.now(), channel: "telegram" }]);
+    h.service.ownerMessage("dm:owner", t.id, "ship it");
     h.service.ownerMessage("dm:owner", t.id, "and from the panel", { source: "panel" });
     hold();
     await flush();
@@ -1180,13 +1225,53 @@ describe("a record left by the retired ownerMessages \"direct\"", () => {
     // replyMap rides along as an unknown field (as every field a newer or
     // older version wrote does), read by nothing.
     expect(read.sent.at(-1)).toEqual({ at: 3, kind: "ask", text: "Deploy now?" });
-    // The main session passes the owner's answer on; the question is quoted, and nothing at the main session is withdrawn.
-    expect(h.service.relay(t.id, "They said yes.", [{ text: "yes, deploy", at: Date.now(), channel: "telegram" }]).ok).toBe(true);
+    // The main session answers; the question is quoted, and nothing at the main session is withdrawn.
+    expect(h.service.relay(t.id, "yes, deploy").ok).toBe(true);
     await flush();
     expect(h.prompts.at(-1)).toContain("Deploy now?");
     expect(h.prompts.at(-1)).toContain("yes, deploy");
     expect(h.store.get(t.id)).toMatchObject({ status: "finished", report: "deployed" });
     expect(h.store.get(t.id)!.askViaMain).toBeUndefined();
+  });
+
+  it("a question it still waits on reaches the owning session once at start, and the session's task_message answers it", async () => {
+    const disk = new Map<string, string[]>();
+    const sdk = new Set<string>();
+    const h = harness({}, sayOnFirstTurn("ask", "Deploy now?"), { disk, sdk });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.service.stop();
+    // That mode put the question to the owner straight away: no note at the owning session.
+    disk.set("dm:owner", []);
+    asDirectLeftIt(t.id, "Deploy now?");
+
+    const restart = () => harness({}, (key, _p, hh) => { hh.service.noteToolUse(key); hh.service.finish(key, "deployed"); return { ok: true }; }, { disk, sdk });
+    const h2 = restart();
+    h2.service.start();
+    await flush();
+    const asked = messageNotes(h2, "dm:owner").filter((n) => n.includes("asks you (task_ask)"));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain("Deploy now?");
+    expect(asked[0]).toContain(`Answer it with task_message ${t.id}`);
+    expect(h2.messageWakes).toContain("dm:owner");
+    expect(h2.store.get(t.id)!.askViaMain?.note).toEqual(expect.any(String));
+    h2.service.stop();
+
+    // Once: the next start hands it over no more.
+    const h3 = restart();
+    h3.service.start();
+    await flush();
+    expect(messageNotes(h3, "dm:owner").filter((n) => n.includes("asks you (task_ask)"))).toHaveLength(1);
+
+    const tool = buildTaskOwnerTools({ service: () => h3.service, scope: () => "dm:owner" }).find((x) => x.name === "task_message")!;
+    const out = await tool.handler({ id: t.id, text: "yes, deploy" } as never, undefined as never) as { content: Array<{ text: string }>; isError?: boolean };
+    expect(out.isError).toBeUndefined();
+    await flush();
+    expect(h3.prompts.at(-1)).toContain("The main session answers your question. Your question:\nDeploy now?");
+    expect(h3.prompts.at(-1)).toContain("| yes, deploy");
+    expect(h3.store.get(t.id)).toMatchObject({ status: "finished", report: "deployed" });
+    expect(messageNotes(h3, "dm:owner").some((n) => n.includes("asks you (task_ask)"))).toBe(false);
   });
 
   it("a question it holds that ends another way is retracted with a note, not left standing", async () => {

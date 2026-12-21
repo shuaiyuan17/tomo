@@ -228,7 +228,7 @@ describe("secrets in an activity", () => {
     try {
       const activity = toolActivity(I("task_spawn"), { title: `intro ${secret}`, brief: `see ${secret}` });
       registerSecretValue("alpha   beta9", "spaced");
-      expect(toolActivity(I("task_message"), { id: "s1", text: "x", attach_owner_message: false })).toBeDefined();
+      expect(toolActivity(I("task_message"), { id: "s1", text: "x" })).toBeDefined();
       expect(JSON.stringify(toolActivity(I("task_cancel"), { id: "s1", reason: "token alpha   beta9 expired" }))).not.toContain("beta9");
       expect(activity?.kind === "task_spawn" && activity.title).not.toContain("plainsecret");
       expect(activity?.kind === "task_spawn" && activity.brief).not.toContain("plainsecret");

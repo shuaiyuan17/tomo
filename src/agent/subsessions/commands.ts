@@ -6,7 +6,7 @@ import { currentStep, needsOwner, reportNumber, TERMINAL_STATUSES, type Subsessi
 /** The newest tasks `/s` lists; older ones are counted. */
 const LIST_MAX = 12;
 
-const asksOwner = (r: SubsessionRecord): boolean => needsOwner(r) !== undefined || (r.status === "waiting" && r.waitingOn === "owner");
+const asksOwner = (r: SubsessionRecord): boolean => needsOwner(r) !== undefined || (r.status === "waiting" && r.waitingOn === "owner" && !r.askViaMain);
 
 /** What waits on the owner comes first, however old: past LIST_MAX it would only be counted. */
 const ownerFirst = (a: SubsessionRecord, b: SubsessionRecord): number =>
@@ -104,7 +104,7 @@ function statusWord(t: OwnerT<"subsessions">, r: SubsessionRecord, background = 
   switch (r.status) {
     case "queued": return t("status.queued");
     case "active": return t("status.active");
-    case "waiting": return r.waitingOn === "external" ? t("status.waitingExternal") : t("status.waitingOwner");
+    case "waiting": return r.waitingOn === "external" ? t("status.waitingExternal") : r.askViaMain ? t("status.waitingAnswer") : t("status.waitingOwner");
     case "finished": return needsOwner(r) ? t("status.needsOwner") : t("status.finished");
     case "cancelled": return t("status.cancelled");
     case "failed": return t("status.failed");

@@ -83,18 +83,15 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
   const status = record.status as WebSubsessionStatus;
   const step = currentStep(record);
   const action = needsOwner(record);
-  // The question it asked. A paused task asked none: why it waits is the harness's own wording, for the detail's state line.
-  const asked = status === "waiting" && record.waitingOn === "owner" ? record.askViaMain?.text.trim() : undefined;
   const progress = OPEN.has(status) ? progressOf(record) : undefined;
   const context = WRITABLE.has(status) ? contextOf(record) : undefined;
   return {
     id: record.id,
     title: clip(record.title, TITLE_LIMIT).text,
     status,
-    ...(status === "waiting" && record.waitingOn ? { waitingOn: record.waitingOn } : {}),
+    // A question is the owning session's to answer: it does not wait on the owner.
+    ...(status === "waiting" && record.waitingOn && !record.askViaMain ? { waitingOn: record.waitingOn } : {}),
     ...(action ? { ownerAction: clip(action, OWNER_ACTION_MAX).text, reportSeq: reportNumber(record) } : {}),
-    // For the list's row: the question on one line, as short as what a report asks.
-    ...(asked ? { ask: clip(joinedLine(asked, OWNER_ACTION_MAX + 1), OWNER_ACTION_MAX).text } : {}),
     ...(step ? { step: clip(step, PLAN_STEP_MAX).text } : {}),
     ...(progress ? { progress } : {}),
     // Only an open task has a turn worth showing as running.

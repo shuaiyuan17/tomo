@@ -106,7 +106,7 @@ describe("a turn the CLI starts by itself, and one typed in the terminal", () =>
     await telegramGroup(agent).say("hello", "777", "Ann");
     const request = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } | undefined } }).backgroundTurns.createUnownedTurnRequest(GROUP)!;
     // Ann's message, steered into it.
-    const ann = registry(agent).begin(GROUP, [GROUP], undefined, undefined, [ANN]);
+    const ann = registry(agent).begin(GROUP, [GROUP], undefined, [ANN]);
     await preToolUse("mcp__told__lookup", "bg-1");
     expect(soleSender(agent, GROUP, "bg-1")).toBeUndefined();
     await request.resolve("NO_REPLY");
@@ -129,7 +129,7 @@ describe("a turn the CLI starts by itself, and one typed in the terminal", () =>
     };
     await agent.handleWatchChat("from the terminal");
     await vi.waitFor(() => expect(running).toBe(true));
-    const owner = registry(agent).begin(DM, ["dm"], undefined, undefined, [{ channel: "telegram", id: "12345" }]);
+    const owner = registry(agent).begin(DM, ["dm"], undefined, [{ channel: "telegram", id: "12345" }]);
     await preToolUse("mcp__told__lookup", "dm-1", undefined, DM);
     expect(soleSender(agent, DM, "dm-1")).toBeUndefined();
     release();

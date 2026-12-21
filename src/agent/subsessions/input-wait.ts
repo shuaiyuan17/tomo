@@ -19,11 +19,9 @@ export type InputWait =
   | { on: "slot"; holders: SlotHolders }
   /** A `/compact` runs first. `holders`: every slot is taken as well, so it may wait for one after that. */
   | { on: "compact"; holders?: SlotHolders }
-  /** The owner's answer to the task's question. */
-  | { on: "answer" }
   /** Only the owner's own words bring it. */
   | { on: "owner" }
-  /** Paused at a limit the owning session's own note lifts too. */
+  /** On its question, or paused at a limit: the owning session's own note wakes it too. */
   | { on: "release" }
   /** Its turns with them failed or were stopped: any newer message brings them back. */
   | { on: "message" }
@@ -89,9 +87,8 @@ function waitText(wait: InputWait): string {
   switch (wait.on) {
     case "slot": return `waiting for a free slot: ${slotsTaken(wait.holders)}`;
     case "compact": return `waiting for the compact that is running${thenSlot}`;
-    case "answer": return "kept for the owner's answer to its question";
     case "owner": return "kept until the owner's own word wakes it";
-    case "release": return "kept while it is paused; a task_message of your own lets it go on, as the owner's word does";
+    case "release": return "kept while it waits; a task_message of your own lets it go on, as the owner's word does";
     case "message": return "kept after its turn with them failed or was stopped; it gets them again with the next message sent to it";
     case "retry": return `its turn could not start or be recorded, and is tried again within a minute${thenSlot}`;
     case "turn":
@@ -117,10 +114,8 @@ export function unreadMark({ messages, wait }: UnreadMessages): string {
 }
 
 /** What task_message adds when the message is not read with a turn now running or about to; undefined when it is. */
-export function waitNote(wait: InputWait | undefined, fromOwner: boolean): string | undefined {
-  // The owner's words never wait for a slot: no need to say how to skip one.
-  const skip = fromOwner ? "" : " If this is the owner's own word, send it with attach_owner_message: that does not wait for a slot.";
-  if (wait?.on === "slot") return `It has not read it yet: ${slotsTaken(wait.holders)}, and your own note waits for a free one. It is delivered by itself then; don't send it again.${skip}`;
+export function waitNote(wait: InputWait | undefined): string | undefined {
+  if (wait?.on === "slot") return `It has not read it yet: ${slotsTaken(wait.holders)}, and your note waits for a free one. It is delivered by itself then; don't send it again.`;
   if (wait?.on !== "compact" && wait?.on !== "retry" && wait?.on !== "turn") return undefined;
   if (wait.on === "turn" && wait.running === "joins") return "Its turn is running: the message joins it at its next tool call.";
   if (wait.on === "turn" && !wait.holders && wait.running === "next") return "It has not read it yet: its current turn is still running and takes no message mid-turn. It reads it with its next turn; don't send it again.";
@@ -129,7 +124,7 @@ export function waitNote(wait: InputWait | undefined, fromOwner: boolean): strin
     : wait.on === "retry" ? ["its turn can't start right now (tried again within a minute)", "it can run"]
     : ["its current turn is still running", "that turn has ended"];
   return wait.holders
-    ? `It has not read it yet: ${now}, and ${slotsTaken(wait.holders)}. It is delivered by itself once ${then} and a slot is free; don't send it again.${skip}`
+    ? `It has not read it yet: ${now}, and ${slotsTaken(wait.holders)}. It is delivered by itself once ${then} and a slot is free; don't send it again.`
     : `It has not read it yet: ${now}. It is delivered by itself once ${then}; don't send it again.`;
 }
 

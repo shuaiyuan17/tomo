@@ -108,13 +108,13 @@ export interface WebSubsession {
   id: string;
   title: string;
   status: WebSubsessionStatus;
-  /** Set exactly when status is `waiting`. */
+  /** Set when status is `waiting`, except while it waits on the main session's answer to its question. */
   waitingOn?: "owner" | "external";
   /** Finished, and its report asks the owner to do this: shown as "Needs you" until done. */
   ownerAction?: string;
   /** Which of its reports `ownerAction` belongs to (1, 2, …): what the Done button answers. Set exactly with ownerAction. */
   reportSeq?: number;
-  /** What it asks of the owner while waiting, one clipped line: its question, or why it was paused. */
+  /** Never set (a question is the main session's to answer); kept for clients that read it. */
   ask?: string;
   /** What it is doing now: the plan step it marked in progress (task_plan). */
   step?: string;
@@ -275,6 +275,7 @@ export interface TodoEntry { content: string; status: TodoStatus; activeForm?: s
  */
 export type ToolActivity =
   | { kind: "task_spawn"; title: string; brief: string; briefTruncated?: true; model?: string; quoted?: true }
+  /** `withOwner`: never set; kept for clients that read it. */
   | { kind: "task_message"; id: string; text: string; textTruncated?: true; withOwner?: true }
   | { kind: "task_cancel" | "task_done" | "task_needs_owner"; id: string; reason?: string }
   | { kind: "task_status"; id?: string }

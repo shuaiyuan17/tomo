@@ -1,6 +1,6 @@
 /**
  * What a task says: task_reply (an answer, or unprompted news), task_ask (a
- * question only the owner can answer) and the fallback send of a turn's plain
+ * question for the owning session) and the fallback send of a turn's plain
  * text. Its words stay in the web panel or go to the owning session as a
  * pinned note with a wake; a question's note and the wait on it are written
  * together. Its own state is the throttle on unprompted wakes; what a turn
@@ -13,7 +13,7 @@ import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
 import { defuseAttachmentTags, extractAttachments, hasAttachmentTag } from "../text-utils.js";
 import { isReportNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type SpeakKind } from "./notes.js";
-import { TERMINAL_STATUSES, type SubsessionInput, type SubsessionRecord } from "./types.js";
+import { TERMINAL_STATUSES, lastInputSeq, type SubsessionInput, type SubsessionRecord } from "./types.js";
 import type { SpeakResult } from "./service-types.js";
 import { CONVERSATION_TEXT_MAX, isOwnerInput, pushConversation } from "./record-helpers.js";
 import { truncate } from "../../truncate.js";
@@ -71,7 +71,7 @@ export class TaskSpeech {
     return this.speak(key, record && this.answersOwner(record) ? "reply" : "notify", text);
   }
 
-  /** task_ask: sent first, then the task waits for the owner; a failed send leaves the status unchanged. */
+  /** task_ask: sent first, then the task waits for the answer; a failed send leaves the status unchanged. */
   async ask(key: string, question: string): Promise<SpeakResult> {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
@@ -100,7 +100,7 @@ export class TaskSpeech {
     let after: (() => void) | undefined;
     const result = this.handToMain(record, "ask", question, (name, at) => {
       const t = this.host.transitionThen(record.id, "ask", {
-        reason: `asked the owner (through the main session): ${truncate(question, 200)}`,
+        reason: `asked the main session: ${truncate(question, 200)}`,
         guard,
         // The main session's task_message with the answer is marked as that answer.
         patch: (r) => { r.askViaMain = { at, text: question, note: name }; },
@@ -293,6 +293,31 @@ export class TaskSpeech {
     }
     this.wakeForMessages(record.parentKey);
     return { ok: true, via: "main" };
+  }
+
+  /**
+   * At start: a question still waited on that no note holds (asked straight
+   * of the owner under the retired `ownerMessages: "direct"`) is handed to
+   * the owning session now, as a fresh ask. The note and its name on the
+   * question commit together, so it goes once.
+   */
+  reissueQuestions(): void {
+    for (const task of this.store.list()) {
+      const ask = task.askViaMain;
+      if (task.status !== "waiting" || task.waitingOn !== "owner" || !ask || ask.note) continue;
+      const name = messageNoteName(task.id, "ask", ask.text, lastInputSeq(task));
+      const note = formatMessageNote(task, "ask", ask.text, name, false, this.host.traitsOf(task).localFiles);
+      this.host.safely(() => {
+        const saved = this.deps.queuePendingNoteWith(task.parentKey, note, () => {
+          const updated = this.store.update(task.id, (r) => { if (r.askViaMain && !r.askViaMain.note && r.askViaMain.at === ask.at) r.askViaMain.note = name; });
+          if (updated?.askViaMain?.note !== name) throw new Error("the question no longer stands");
+        });
+        if (saved) {
+          log.info({ id: task.id }, "Handed a question asked before the upgrade to the owning session");
+          this.wakeForMessages(task.parentKey);
+        }
+      }, "hand an earlier question to the owning session");
+    }
   }
 
   withdrawMessageNote(parentKey: string, match: (note: string) => boolean): boolean {

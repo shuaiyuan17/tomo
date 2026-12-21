@@ -3,7 +3,7 @@ import type { ReplyTarget } from "../sessions/types.js";
 import type { InboundItem } from "./inbound-batcher.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd } from "./turn-runner.js";
 import type { UsageSource } from "../usage/ledger.js";
-import type { OwnerTurnMessage, TurnOrigin, TurnSender } from "./audience.js";
+import type { TurnOrigin, TurnSender } from "./audience.js";
 
 // Request and option shapes passed between the Agent's turn entry points.
 
@@ -42,9 +42,6 @@ export interface UserTurnRequest {
   onSharedPromptUnavailable: () => void;
   /** The transcript seqs of the turn's own input records (TurnSpec.transcriptSeqs). */
   transcriptSeqs?: readonly number[];
-  /** The owner's own messages in this turn (their private DM ones), for
-   *  task_message to attach. See TurnAudienceRegistry.ownerMessages. */
-  ownerMessages?: OwnerTurnMessage[];
   /** Who sent each of the turn's messages, when every one has a sender id (TurnAudienceRegistry.soleSender). */
   senders?: TurnSender[];
   /** Owner DM notice for an error `suppressErrors` keeps out of the chat. */

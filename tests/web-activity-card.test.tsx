@@ -28,7 +28,7 @@ const task = (over: Partial<WebSubsession> = {}): WebSubsession =>
   ({ id: "s12", title: "Activity cards", status: "active", working: true, createdAt: 0, lastActivityAt: 0, ...over }) as WebSubsession;
 
 const spawn: ToolActivity = { kind: "task_spawn", title: "Activity cards", brief: "Build the cards", model: "claude-opus-5-5" };
-const note: ToolActivity = { kind: "task_message", id: "s12", text: "The owner picked A.", withOwner: true };
+const note: ToolActivity = { kind: "task_message", id: "s12", text: "The owner picked A." };
 const cancel: ToolActivity = { kind: "task_cancel", id: "s12", reason: "superseded" };
 const send: ToolActivity = { kind: "send_message", target: "telegram:-2", targetId: "w-club", mode: "direct", text: "Poll goes out Friday.", chars: 21 };
 
@@ -87,11 +87,11 @@ describe("task_spawn card", () => {
 });
 
 describe("task_message card", () => {
-  it("done: the note quoted, with the owner's message flag", () => {
+  it("done: the note quoted, and nothing said of an attached message, even from an older client's flag", () => {
     const shown = card(row(call(note, { outcome: { delivery: "passed" } })));
     expect(shown).toContain("Passed a note to");
     expect(shown).toContain("The owner picked A.");
-    expect(shown).toContain("With your own message attached");
+    expect(card(row(call({ ...note, withOwner: true }, { outcome: { delivery: "passed" } })))).not.toMatch(/attached|原话/);
   });
   it("held: says so, and the tool's reason in warn", () => {
     const shown = card(row(call(note, { outcome: { delivery: "held", noop: "s12 still waits on the owner" } })));

@@ -6,14 +6,15 @@ import type { SubsessionStatus, WaitingOn } from "./types.js";
  * on the status), and nothing else writes `status`. Rules:
  * - Autonomous work lands in `queued`, and `start` (the scheduler) is its only
  *   way to `active`, so the slot cap and quota gate apply in one place.
- *   `owner_message`/`relay` from waiting and `reopen` (inside a running turn)
- *   take no slot; a finished task's turn without the owner's words waits in
- *   the driver (`waitsForSlot`).
- * - The owner is never queued, and only the owner wakes waiting(owner): a
- *   cron firing there is kept ("same").
- * - The owning session's `note` is autonomous: it wakes waiting(external)
- *   into `queued`; to a task paused at a limit it is a `release`, also into
- *   `queued`. A question to the owner never ends that way.
+ *   `owner_message` or the answer to a question from waiting, and `reopen`
+ *   (inside a running turn) take no slot; a finished task's turn without the
+ *   owner's words waits in the driver (`waitsForSlot`).
+ * - The owner is never queued. Only the owner, or the owning session's answer
+ *   to the task's question, wakes waiting(owner): a cron firing there is kept
+ *   ("same").
+ * - Otherwise the owning session's `note` is autonomous: it wakes
+ *   waiting(external) into `queued`; to a task paused at a limit it is a
+ *   `release`, also into `queued`.
  */
 export const SUBSESSION_EVENTS = [
   "start",
@@ -23,7 +24,6 @@ export const SUBSESSION_EVENTS = [
   "finish",
   "reopen",
   "owner_message",
-  "relay",
   "note",
   "release",
   "cron_wake",
@@ -71,14 +71,13 @@ export function nextStatus(status: SubsessionStatus, waitingOn: WaitingOn | unde
     case "reopen":
       return status === "finished" ? ACTIVE : null;
     case "owner_message":
-    case "relay":
       if (waiting) return ACTIVE;
       return status === "queued" || status === "active" || status === "finished" ? "same" : null;
     case "note":
-      // A note to a waiting(owner) task is held for the owner's wake before
-      // any transition (relay() appends it held); refused here, so nothing
-      // could append it unheld and let restart recovery end that wait.
-      if (waiting) return waitingOn === "external" ? QUEUED : null;
+      // To waiting(owner) only as the answer to the task's question: a note
+      // to any other owner wait is held or is a `release` (the service's guard
+      // refuses it under the lock).
+      if (waiting) return waitingOn === "external" ? QUEUED : ACTIVE;
       return status === "queued" || status === "active" || status === "finished" ? "same" : null;
     case "release":
       // The owning session lifts a pause the harness made (the service checks

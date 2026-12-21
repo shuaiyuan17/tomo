@@ -45,14 +45,14 @@ export function isReportNote(note: string): boolean {
 export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false, localFiles = true): string {
   const who = `Sub-session ${record.id} ("${record.title}")`;
   const head = kind === "ask"
-    ? `${who} asks the owner (task_ask) and waits for their answer:`
+    ? `${who} asks you (task_ask):`
     : kind === "notify"
       ? `${who} has news for the owner:`
       : `${who} answers the owner's message to it${kind === "fallback" ? " (its turn's text; it sent no task_reply)" : ""}:`;
   // A task whose files are not on this machine (a cloud task) has none to send (its words hold no MEDIA: lines, see speak()).
   const files = localFiles;
   const tail = kind === "ask"
-    ? `Put this question to the owner (keep its options; send_message${files ? ", and its MEDIA: lines if any" : ""}); don't answer it for them, even if you think you know. When they answer, pass it on with task_message ${record.id} and attach_owner_message, in the turn of their answer, so the task gets their own words: that ends the wait. task_status ${record.id} shows the question while it waits.`
+    ? `Answer it with task_message ${record.id}. If the call is the owner's, ask them first (keep its options; send_message${files ? ", and its MEDIA: lines if any" : ""}), then pass on what they decided.`
     : `Decide whether, when and how the owner hears it (send_message, in your own words or as is${files ? "; its MEDIA: lines if a file should go with it" : ""}). Nothing else delivers it.`;
   // The harness never hands the same words over twice while a note is
   // unread; past that, the session that tells the owner is where a repeat
@@ -106,9 +106,9 @@ export function formatNoticeNote(notice: string, cause: NoticeCause, name: strin
     lines.push("");
     if (cause.ended) lines.push(`It has ended; nothing resumes it. If the work is still needed, start it again with task_spawn. task_status ${id} shows what it did.`);
     else if (cause.finished) lines.push(`task_message ${id} reopens it with what you write (the owner can also write /s ${id} …). task_status ${id} shows its record.`);
-    else if ((MAIN_RELEASABLE_PAUSES as ReadonlySet<string>).has(cause.kind)) lines.push(`It is paused so that the owner knows, not to keep you out. task_message ${id} with what it should do lifts the pause (your own note is enough, no attach_owner_message needed; it is recorded as lifted by you): do that when the owner says it should go on, in whatever words and whichever turn, or when they already told you how to handle this; otherwise tell them first.${cause.kind === "quota" ? ` Once lifted, it is not paused for usage again until the window that paused it resets.${record.pausedBy?.kind === "quota" && record.pausedBy.resetsAt !== undefined ? " Left alone, it goes on by itself when that window resets." : ""}` : ""} The owner can also write /s ${id} …. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else if (cause.kind === "budget") lines.push(`It runs in the cloud on the API account and stopped at its spend cap. Only the owner's own word lets it go on, and each go-ahead raises the cap by one more step: they write /s ${id} …, or tell you and you pass it with task_message ${id} and attach_owner_message in the turn of their message. A note of your own does not raise it, and neither does anything they wrote before this stop. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else if (cause.kind === "stopped_by_owner" || cause.kind === "self_restart") lines.push(`Only the owner's own word lets it go on: they write /s ${id} …, or tell you and you pass it with task_message ${id} and attach_owner_message in the turn of their message. A note of your own is kept for it until then. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
+    else if ((MAIN_RELEASABLE_PAUSES as ReadonlySet<string>).has(cause.kind)) lines.push(`${cause.kind === "stopped_by_owner" ? "The owner stopped it." : "It is paused so that the owner knows, not to keep you out."} task_message ${id} with what it should do lifts the pause (recorded as lifted by you): do that when the owner says it should go on, or when they already told you how to handle this; otherwise tell them first.${cause.kind === "quota" ? ` Once lifted, it is not paused for usage again until the window that paused it resets.${record.pausedBy?.kind === "quota" && record.pausedBy.resetsAt !== undefined ? " Left alone, it goes on by itself when that window resets." : ""}` : ""} The owner can also write /s ${id} …. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
+    else if (cause.kind === "budget") lines.push(`It runs in the cloud on the API account and stopped at its spend cap. Only the owner's own word lets it go on, and each go-ahead raises the cap by one more step: they write /s ${id} … or in the web task panel. A note of yours does not raise it. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
+    else if (cause.kind === "self_restart") lines.push(`Only the owner's own word lets it go on: they write /s ${id} … or in the web task panel. A note of yours is kept for it until then. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
     else lines.push(`To go on: task_message ${id} with what it should do (the owner can also write /s ${id} …). To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
   } else {
     lines.push("The harness has news about the sub-sessions and hands it to you instead of the owner's chat:", notice, "", `Why: ${cause.reason}.`, "Any /s command it names is the owner's to send.");

@@ -157,12 +157,11 @@ describe("cloud tasks: spawn", () => {
   it("task_spawn with backend managed needs a ready backend; whether the owner asked for it is the main session's call", async () => {
     const h = harness();
     h.service.start();
-    const owner: Array<{ text: string; at: number; channel: string }> = [];
     let ready: string | undefined = "there is no Anthropic API key in the keychain";
-    const spawnTool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner", ownerMessages: () => owner, managedReady: async () => ready })
+    const spawnTool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner", managedReady: async () => ready })
       .find((t) => t.name === "task_spawn")!;
     const call = (args: Record<string, unknown>) => spawnTool.handler({ title: "t", brief: "b", ...args } as never, {});
-    // No message of theirs in the turn: nothing in the code holds it back (the rule is a convention).
+    // Nothing in the code holds it back (the rule is a convention).
     expect(firstText(await call({ backend: "managed" }))).toContain("no Anthropic API key");
     expect(firstText(await call({ budget_usd: 1 }))).toContain("only for backend");
     ready = undefined;
@@ -222,7 +221,6 @@ describe("cloud tasks: what it says and is told", () => {
     const before = h.store.get("s1")!;
     expect(h.service.ownerMessage("dm:owner", "s1", `use ${token}`)).toEqual({ ok: false, reason: "secret" });
     expect(h.service.relay("s1", `use ${token}`)).toMatchObject({ ok: false, kept: "secret", refused: expect.stringContaining("a GitHub token") });
-    expect(h.service.relay("s1", "see their message", [{ text: token, at: Date.now(), channel: "telegram" }])).toMatchObject({ ok: false, kept: "secret" });
     expect(h.store.get("s1")).toEqual(before);
     const tool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner" }).find((t) => t.name === "task_message")!;
     const told = firstText(await tool.handler({ id: "s1", text: token } as never, {}));
@@ -290,7 +288,7 @@ describe("cloud tasks: a run", () => {
     expect(h.notices.some((n) => n.includes("spend cap") && n.includes("$5.02"))).toBe(true);
     // The owning session's own note: kept, the task stays paused, no raise.
     const relayed = h.service.relay("s1", "go on, it's fine");
-    expect(relayed).toMatchObject({ ok: true, held: "paused" });
+    expect(relayed).toMatchObject({ ok: true, held: true });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(h.api.calls.some((c) => c.startsWith("update:"))).toBe(false);
     expect(h.store.get("s1")?.status).toBe("waiting");
@@ -364,7 +362,7 @@ describe("cloud tasks: a run", () => {
     await vi.waitFor(() => expect(raised(h)).toBe(true), { timeout: 3_000 });
   });
 
-  it("the owner's words relayed after the stop but written before it do not raise the cap", async () => {
+  it("the owner's message that arrives after the stop but was written before it does not raise the cap", async () => {
     const h = harness();
     const reach = runsToTheCap(h);
     h.service.start();
@@ -372,15 +370,11 @@ describe("cloud tasks: a run", () => {
     await vi.waitFor(() => expect([...h.api.sessions.values()][0]?.status).toBe("running"), { timeout: 3_000 });
     reach();
     await vi.waitFor(() => expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget"), { timeout: 3_000 });
-    h.service.relay("s1", "from the owner", [{ text: "check the docs too", at: Date.now() - 60_000, channel: "imessage" }]);
+    h.service.ownerMessage("dm:owner", "s1", "and the tests", { saidAt: Date.now() - 60_000 });
     await vi.waitFor(() => expect(capNotices(h)).toBe(2), { timeout: 3_000 });
     expect(raised(h)).toBe(false);
     expect(h.store.get("s1")?.pausedBy?.kind).toBe("budget");
-    // The same for a message of theirs to the task that arrives late.
-    h.service.ownerMessage("dm:owner", "s1", "and the tests", { saidAt: Date.now() - 60_000 });
-    await vi.waitFor(() => expect(capNotices(h)).toBe(3), { timeout: 3_000 });
-    expect(raised(h)).toBe(false);
-    h.service.relay("s1", "the owner says go", [{ text: "go on", at: Date.now(), channel: "imessage" }]);
+    h.service.ownerMessage("dm:owner", "s1", "go on");
     await vi.waitFor(() => expect(h.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
     expect(raised(h)).toBe(true);
   });

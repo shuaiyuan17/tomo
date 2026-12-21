@@ -1,6 +1,6 @@
 import { readTableFile, writeTableFile } from "./helpers/subsession-table.js";
 import { describe, expect, it, vi } from "vitest";
-import { flush, said } from "./helpers/subsession-harness.js";
+import { flush } from "./helpers/subsession-harness.js";
 import { REGISTRY_RECHECK_MS } from "../src/agent/subsessions/service.js";
 import { FINISHED_KEEP_MS } from "../src/agent/subsessions/table-upkeep.js";
 import { MAX_FINISH_REFUSALS } from "../src/agent/subsessions/finish-gate.js";
@@ -183,7 +183,7 @@ describe("SubsessionService", () => {
     expect(h.store.get(t.id)).toMatchObject({ seenThrough: 0, pendingInput: [{ seq: 1 }] });
   });
 
-  it("the owner's words relayed to a task a note already queued start it past the slot cap", async () => {
+  it("the owner's message to a task a note already queued starts it past the slot cap", async () => {
     const h = harness({ maxRunning: 1 }, (turn, hh) => {
       if (turn.key === "task:s2") return new Promise(() => {}); // s2 keeps the one slot
       hh.service.noteToolUse(turn.key);
@@ -202,14 +202,14 @@ describe("SubsessionService", () => {
     expect(h.store.get(waiter.id)?.status).toBe("queued");
     const turns = h.turns.length;
     // ...but the owner's own words never wait for a slot.
-    expect(h.service.relay(waiter.id, "check now please", said("check now please")).ok).toBe(true);
+    expect(h.service.ownerMessage("dm:owner", waiter.id, "check now please").ok).toBe(true);
     await flush();
     expect(h.turns.length).toBeGreaterThan(turns);
     expect(h.turns.at(-1)?.prompt).toContain("check now please");
     expect(h.turns.at(-1)?.prompt).toContain("any news?");
   });
 
-  it("a relay with the owner's words whose start failed is started past the slot cap by the scheduler's next run", async () => {
+  it("an owner's message whose start failed is started past the slot cap by the scheduler's next run", async () => {
     const h = harness({ maxRunning: 1 }, (turn, hh) => {
       if (turn.key === "task:s2") return new Promise(() => {}); // s2 keeps the one slot
       hh.service.noteToolUse(turn.key);
@@ -227,7 +227,7 @@ describe("SubsessionService", () => {
     const svc = h.service;
     const real = svc.startTask.bind(h.service);
     const spy = vi.spyOn(svc, "startTask").mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(h.service.relay(waiter.id, "check now please", said("check now please")).ok).toBe(true);
+    expect(h.service.ownerMessage("dm:owner", waiter.id, "check now please").ok).toBe(true);
     await flush();
     expect(h.store.get(waiter.id)?.status).toBe("queued");
     spy.mockImplementation(real);
@@ -297,10 +297,10 @@ describe("SubsessionService", () => {
     spawn(h, "busy again");
     await flush();
     const before = h.turns.length;
-    h.service.relay(done.id, "the owner says go", said("go"));
+    h.service.ownerMessage("dm:owner", done.id, "go");
     await flush();
-    expect(h.turns.length).toBe(before + 1);
-    expect(h.turns.at(-1)?.key).toBe(done.sessionKey);
+    expect(h.turns.length).toBeGreaterThan(before);
+    expect(h.turns[before]?.key).toBe(done.sessionKey);
   });
 
   it("the owner's words to a finished task run past the cap even with a compact planned first; held owner input does not let a note through", async () => {
@@ -323,7 +323,7 @@ describe("SubsessionService", () => {
     expect(h.turns).toHaveLength(turns);
     // The owner writes; a compact is planned ahead of their turn: it runs now.
     h.store.update(done.id, (r) => { r.compactPending = true; });
-    h.service.relay(done.id, "the owner says go", said("go"));
+    h.service.ownerMessage("dm:owner", done.id, "go");
     await flush();
     expect(h.turns.length).toBeGreaterThan(turns);
     expect(h.turns.slice(turns).map((t) => t.key)).toEqual(expect.arrayContaining([done.sessionKey]));
@@ -421,7 +421,7 @@ describe("SubsessionService", () => {
         if (args[1] === "fail" && writeFails && failWrites < 200) { failWrites += 1; throw new Error("disk full"); }
         return real(...args);
       }) as typeof real;
-      h.service.relay(t.id, "go on", said("go on"));
+      h.service.ownerMessage("dm:owner", t.id, "go on");
       await flush();
       expect(failWrites).toBe(1);
       vi.advanceTimersByTime(SETTLE_RETRY_MS);
@@ -437,7 +437,7 @@ describe("SubsessionService", () => {
     }
   });
 
-  it("a relay with the owner's words wakes a task waiting for the owner, past the slot cap; a note alone is held", async () => {
+  it("the owner's message wakes a task waiting for their word, past the slot cap; a note alone is held", async () => {
     let n = 0;
     const h = harness({ maxRunning: 1 }, (turn, hh) => {
       n += 1;
@@ -453,18 +453,18 @@ describe("SubsessionService", () => {
     // paused (an older record): the main session's note alone is not the
     // owner's word, so it does not move the task (fail closed).
     h.store.update(t.id, (r) => { delete r.pausedBy; });
-    expect(h.service.relay(t.id, "keep going")).toMatchObject({ ok: true, changed: false, held: "paused" });
+    expect(h.service.relay(t.id, "keep going")).toMatchObject({ ok: true, changed: false, held: true });
     await flush();
     expect(h.turns).toHaveLength(turns);
     expect(h.store.get(t.id)?.waitingOn).toBe("owner");
-    h.service.relay(t.id, "go ahead", said("yes, go ahead"));
+    h.service.ownerMessage("dm:owner", t.id, "yes, go ahead");
     await flush();
     expect(h.turns.at(-1)?.prompt).toContain("go ahead");
     expect(h.turns.at(-1)?.prompt).toContain("keep going");
     expect(h.store.get(t.id)?.status).toBe("finished");
   });
 
-  it("a note held for a paused task reaches it with the owner's own /s message", async () => {
+  it("a note held for a task at its spend cap reaches it with the owner's own /s message", async () => {
     let n = 0;
     const h = harness({}, (turn, hh) => {
       n += 1;
@@ -475,8 +475,8 @@ describe("SubsessionService", () => {
     const t = spawn(h);
     await flush();
     expect(h.store.get(t.id)?.waitingOn).toBe("owner");
-    h.store.update(t.id, (r) => { r.pausedBy = { kind: "stopped_by_owner" }; });
-    expect(h.service.relay(t.id, "the plan changed: use v2")).toMatchObject({ held: "paused" });
+    h.store.update(t.id, (r) => { r.pausedBy = { kind: "budget" }; });
+    expect(h.service.relay(t.id, "the plan changed: use v2")).toMatchObject({ held: true });
     expect(h.service.ownerMessage("dm:owner", t.id, "go on").ok).toBe(true);
     await flush();
     expect(h.turns.at(-1)?.prompt).toContain("go on");
@@ -619,7 +619,7 @@ describe("SubsessionService", () => {
     expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", failStreak: 2, startDelivered: false });
     // The start event was never delivered by a completed turn: the next one carries it again.
     h.onTurn = working((turn, hh) => hh.service.finish(turn.key, "ok"));
-    h.service.relay(t.id, "try again", said("try again"));
+    h.service.ownerMessage("dm:owner", t.id, "try again");
     await flush();
     expect(h.turns[2].prompt).toContain('type="subsession-start"');
   });
@@ -756,7 +756,7 @@ describe("SubsessionService", () => {
     await flush();
     expect(h.store.get(t.id)?.waitingOn).toBe("owner");
     h.noteWriteFails = 1;
-    h.service.relay(t.id, "what is the status?", said("yes"));
+    h.service.ownerMessage("dm:owner", t.id, "what is the status?");
     await flush();
     // Turn 2's answer was lost (its note could not be saved): the relay stayed and turn 3 got it again.
     expect(h.turns).toHaveLength(3);
@@ -1093,7 +1093,9 @@ describe("SubsessionService: the task_finish refusal streak", () => {
     const t = spawn(h);
     await flush();
     expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
-    // A note from the main session: held for the owner's answer, no turn for it.
+    // At a spend cap instead of on its question: only the owner's word wakes it.
+    h.store.update(t.id, (r) => { delete r.askViaMain; r.pausedBy = { kind: "budget" }; });
+    // A note from the main session: held for the owner's wake, no turn for it.
     h.service.relay(t.id, "fyi, the build is green");
     const held = h.store.get(t.id)!;
     expect(held.pendingInput).toHaveLength(1);
@@ -1102,13 +1104,15 @@ describe("SubsessionService: the task_finish refusal streak", () => {
     expect(h.store.get(t.id)?.pendingInput).toHaveLength(1);
   });
 
-  it("a forced finish quotes an unread relay whole: the main session's note and the owner's words with it", async () => {
+  it("a forced finish quotes each unread message whole: the main session's note and the owner's message", async () => {
     let n = 0;
     const h = harness({}, working((turn, hh) => {
       n += 1;
       if (n > 4) return;
-      if (n === 4) hh.service.relay("s1", "also update the deployment guide", said("and the README"));
-      else hh.service.relay("s1", `relay ${n}`);
+      if (n === 4) {
+        hh.service.relay("s1", "also update the deployment guide");
+        hh.service.ownerMessage("dm:owner", "s1", "and the README");
+      } else hh.service.relay("s1", `relay ${n}`);
       hh.service.finish(turn.key, "done");
     }));
     h.service.start();
@@ -1116,7 +1120,7 @@ describe("SubsessionService: the task_finish refusal streak", () => {
     await flush();
     const rec = h.store.get(t.id)!;
     expect(rec.status).toBe("finished");
-    const full = rec.report!.split("unread message in full:]")[1];
+    const full = rec.report!.split(/unread messages? in full:\]/)[1];
     expect(full).toContain("also update the deployment guide");
     expect(full).toContain("and the README");
   });
@@ -1408,7 +1412,7 @@ describe("SubsessionService: interrupting a task's turn (task_message interrupt)
     const t = spawn(h);
     await started;
     expect(h.store.get(t.id)?.status).toBe("active");
-    const out = h.service.relay(t.id, "change course: use the other API", [], { interrupt: true });
+    const out = h.service.relay(t.id, "change course: use the other API", { interrupt: true });
     expect(out).toMatchObject({ ok: true, interrupted: true });
     expect(h.turnStops).toEqual([t.sessionKey]);
     await flush();
@@ -1459,7 +1463,7 @@ describe("SubsessionService: interrupting a task's turn (task_message interrupt)
     await flush();
     expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external" });
     h.onTurn = working((turn, hh) => hh.service.finish(turn.key, "ok"));
-    const out = h.service.relay(t.id, "check the logs too", [], { interrupt: true });
+    const out = h.service.relay(t.id, "check the logs too", { interrupt: true });
     expect(out).toMatchObject({ ok: true, interrupted: false });
     expect(h.turnStops).toEqual([]);
     await flush();
@@ -1482,7 +1486,7 @@ describe("SubsessionService: interrupting a task's turn (task_message interrupt)
     h.service.start();
     const t = spawn(h);
     await flush();
-    expect(h.service.relay(t.id, "one more", [], { interrupt: true })).toMatchObject({ ok: true, interrupted: true });
+    expect(h.service.relay(t.id, "one more", { interrupt: true })).toMatchObject({ ok: true, interrupted: true });
     await flush();
     release();
     await flush();
@@ -1511,7 +1515,7 @@ describe("SubsessionService: interrupting a task's turn (task_message interrupt)
     h.service.start();
     const t = spawn(h);
     await flush();
-    h.service.relay(t.id, "go another way", [], { interrupt: true });
+    h.service.relay(t.id, "go another way", { interrupt: true });
     await flush();
     stop();
     await flush();

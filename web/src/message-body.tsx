@@ -114,9 +114,7 @@ export function FileCard({ name, size, url, pdfUrl }: { name: string; size?: str
  * overlay in the browser's own player; one the browser cannot show says
  * there is no preview, beside Download. Without `videoUrl` it is downloaded.
  *
- * A Shelf page (`.html`) with `pageUrl` (the Shelf's file route) runs in that
- * overlay in the Shelf's doubly sandboxed iframe (SHELF_FRAME_SANDBOX and the
- * route's CSP). Without `pageUrl` it is downloaded.
+ * `pageUrl`: a Shelf `.html` page runs in the overlay in the Shelf's sandboxed iframe.
  */
 export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void, pdfUrl?: string, videoUrl?: string, pageUrl?: string) {
   const [preview, setPreview] = useState<FilePreviewState | null>(null);
@@ -203,7 +201,6 @@ interface FilePreviewState {
   frame?: string; noPreview?: boolean;
   /** A video: the route it plays from. */
   video?: string;
-  /** A Shelf page: the route its sandboxed iframe loads. */
   page?: string;
 }
 

@@ -10,29 +10,17 @@ import { SHELF_ICONS, SHELF_IMAGE_TYPES, shelfFileUrl, shelfPdfUrl, shelfVideoUr
 import { isVideoName } from "./video-player.js";
 import { framesPdf } from "./pdf-frame.js";
 
-/**
- * A Shelf file named in a message: a markdown link to `shelf://<path in the
- * shelf>` (`[Plan](shelf://Reports/plan.pdf)`), the form the agent's prompt
- * asks for (src/workspace/index.ts SHELF_NOTE). Nothing else in a message is
- * taken for a Shelf path.
- */
+/** Only a markdown link to `shelf://<path>` is a Shelf link; no path in plain text is guessed. */
 const SHELF_SCHEME = "shelf://";
 
 export const isShelfHref = (href: string | undefined | null): href is string => !!href && href.startsWith(SHELF_SCHEME);
 
-/** One path component as the Shelf names it (src/shelf/files.ts SHELF_NAME): no `..`, dot file, separator or control character. */
+/** Mirrors src/shelf/files.ts SHELF_NAME. */
 const SHELF_NAME = /^[^./\\\s\p{Cc}\p{Cf}][^/\\\p{Cc}\p{Cf}]{0,199}$/u;
 
 export interface ShelfTarget { folder?: string; name: string }
 
-/**
- * The Shelf paths a `shelf://` link may mean, most literal first: as written,
- * then percent-decoded once (a link whose name has spaces or `%` in it). Only
- * `<name>` or `<folder>/<name>`, each one Shelf name; anything else (`..`, an
- * absolute path, a deeper path, a backslash) means nothing. The link only ever
- * opens an item the Shelf's own listing holds (shelfLinkItem), so this is a
- * first filter, not the guard.
- */
+/** As written, then decoded once. A first filter only: the guard is that a card opens nothing the listing does not hold. */
 export function shelfLinkTargets(href: string): ShelfTarget[] {
   if (!isShelfHref(href)) return [];
   const raw = href.slice(SHELF_SCHEME.length);
@@ -45,11 +33,7 @@ export function shelfLinkTargets(href: string): ShelfTarget[] {
   });
 }
 
-/**
- * What a link finds in the Shelf's listing: the item, `missing` (moved,
- * deleted, never there, or not a path the Shelf could hold), or `unknown`
- * when the listing was cut short where it would be.
- */
+/** `unknown`: the listing was cut short where the file would be, so its absence proves nothing. */
 export function shelfLinkItem(listing: WebShelf, targets: readonly ShelfTarget[]): WebShelfItem | "missing" | "unknown" {
   let cut = false;
   for (const target of targets) {
@@ -62,7 +46,7 @@ export function shelfLinkItem(listing: WebShelf, targets: readonly ShelfTarget[]
   return cut ? "unknown" : "missing";
 }
 
-/** Every card on the page shares one read of the listing; a click reads it again, so a file moved since says so. */
+/** One listing read shared by every card on the page. */
 const FRESH_MS = 15_000;
 let listingRead: { at: number; value: Promise<WebShelf> } | undefined;
 function readShelfListing(fresh = false): Promise<WebShelf> {
@@ -87,16 +71,7 @@ async function find(targets: readonly ShelfTarget[], fresh: boolean): Promise<Fo
 const extensionOf = (name: string) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1] ?? "";
 const box = "inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-xl border bg-card/70 align-middle";
 
-/**
- * A `shelf://` link as a small card (icon, name, type) that opens the file in
- * place over the chat, as the Shelf previews it: a page in its sandboxed
- * iframe, a PDF in the browser's viewer, Markdown and text read in, a picture
- * in the Lightbox, a video in the browser's player; anything else downloads.
- * Only through the Shelf's own routes, and only an item its listing holds: a
- * path it does not list (moved, deleted, a link, outside the Shelf) is "not
- * on the Shelf" and opens nothing.
- */
-export function ShelfLink({ href, label }: { href: string; /** The link's text. */ label: string }) {
+export function ShelfLink({ href, label }: { href: string; label: string }) {
   useTranslation();
   const targets = useMemo(() => shelfLinkTargets(href), [href]);
   const [found, setFound] = useState<Found>({ state: "checking" });
@@ -112,7 +87,6 @@ export function ShelfLink({ href, label }: { href: string; /** The link's text. 
   const icon = <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
   if (found.state === "missing") return <span role="group" aria-label={i18n.t("chat:shelfLink.missingLabel", { name: title })} data-shelf-link="missing"
     className={`${box} px-3 py-2 opacity-70`}>{icon}<Caption title={title} detail={i18n.t("chat:shelfLink.missing")} /></span>;
-  // Not looked up yet, or the listing could not be read or was cut short: a click looks again, then opens what it finds.
   const retry = async () => {
     const next = await find(targets, true);
     setFound(next.state === "unknown" ? { state: "failed" } : next);
@@ -142,13 +116,13 @@ function FoundCard({ item, title, targets, onMissing }: { item: WebShelfItem; ti
   const closePicture = () => { opening.current++; if (picture) URL.revokeObjectURL(picture); setPicture(undefined); };
   const open = async () => {
     const mine = ++opening.current;
-    // A PDF that opens in a new tab opens in the click (a browser takes a later one for a pop-up); a file gone meanwhile fails to read and closes it.
+    // Opened within the click, or the browser blocks the new tab as a pop-up.
     if (file.kind === "pdf" && !framesPdf()) {
       void find(targets, true).then((now) => { if (now.state === "missing") onMissing(); });
       void file.open();
       return;
     }
-    // Looked up again: a file moved or deleted since the card appeared says so instead of opening an empty view.
+    // The file may have moved since the card appeared.
     const now = await find(targets, true);
     if (opening.current !== mine) return;
     if (now.state === "missing") { onMissing(); return; }

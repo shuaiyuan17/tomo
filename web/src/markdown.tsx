@@ -20,13 +20,12 @@ function remarkGfm(this: { data(): object }) {
   (data.fromMarkdownExtensions ??= []).push(gfmFromMarkdown());
 }
 
-/** A rendered node's text (a link's label). */
 function textOf(node: unknown): string {
   const n = node as { value?: unknown; children?: unknown[] };
   return typeof n.value === "string" ? n.value : (n.children ?? []).map(textOf).join("");
 }
 
-/** react-markdown's own URL rule (it drops unknown schemes), but a `shelf://` link survives to the `a` above. */
+/** react-markdown's default drops unknown schemes, `shelf:` included. */
 const keepShelfLinks = (url: string) => isShelfHref(url) ? url : defaultUrlTransform(url);
 
 const PLUGINS = [remarkGfm];
@@ -35,7 +34,6 @@ const markdownComponents: Components = {
   // Remote images would disclose local reading activity. Links require a
   // deliberate click and cannot take control of the local window.
   img: ({ alt }) => <span className="text-[13px] text-muted-foreground">{alt ? i18n.t("chat:markdown.image", { alt }) : i18n.t("chat:markdown.imageNotLoaded")}</span>,
-  // A Shelf file (shelf-link.tsx) is a card that opens it in place; the scheme is kept by keepShelfLinks.
   a: ({ href, children, node }) => isShelfHref(href) ? <ShelfLink key={href} href={href} label={textOf(node ?? {})} />
     : safeHref(href) ? <a href={href} {...LINK_PROPS}>{children}</a> : <span>{children}</span>,
   input: ({ checked }) => <input type="checkbox" checked={checked ?? false} disabled aria-label={checked ? i18n.t("chat:markdown.done") : i18n.t("chat:markdown.open")} />,

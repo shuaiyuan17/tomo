@@ -6,6 +6,7 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
+import { inheritedEnv } from "../child-env.js";
 import type { TabLookup } from "./service.js";
 
 /** The CLI on PATH, else where ego's installer links it (a launchd PATH often lacks ~/.local/bin). */
@@ -61,7 +62,7 @@ export function egoLookup(options: { binary?: () => string | undefined; timeoutM
     const binary = (options.binary ?? findEgoBrowser)();
     if (!binary) { resolve({ ok: false, reason: "ego-browser is not installed here, so there is no browser to take over." }); return; }
     // The script's console output comes back on stderr.
-    const child = execFile(binary, ["nodejs"], { timeout: options.timeoutMs ?? 20_000, maxBuffer: 256 * 1024, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+    const child = execFile(binary, ["nodejs"], { timeout: options.timeoutMs ?? 20_000, maxBuffer: 256 * 1024, killSignal: "SIGKILL", env: inheritedEnv() }, (error, stdout, stderr) => {
       const out = `${String(stdout)}\n${String(stderr)}`;
       if (error && !out.includes("TAKEOVER_LOOKUP ")) { resolve({ ok: false, reason: "ego-browser did not answer. Check that ego is running, then try again." }); return; }
       resolve(parseLookup(out, space, tab));

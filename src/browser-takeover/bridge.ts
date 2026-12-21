@@ -347,8 +347,8 @@ export function bridgeScript(params: BridgeParams): string {
     // esbuild (tsx, vitest) wraps inner functions in a `__name` helper that would not exist in ego's runtime.
     "const __name = (fn) => fn;",
     ...BRIDGE_PARTS.map((part) => part.toString()),
-    "const __net = await import(\"node:net\");",
-    "const __fs = await import(\"node:fs\");",
+    'const __net = await import("node:net");',
+    'const __fs = await import("node:fs");',
     `const __reason = await bridgeMain(${JSON.stringify(params)}, { listTaskSpaces, useTaskSpace, net: __net, fs: __fs, setTimeout, clearTimeout, now: () => Date.now() });`,
     "console.log(\"bridge ended:\", __reason);",
   ].join("\n");

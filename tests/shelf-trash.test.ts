@@ -127,6 +127,36 @@ describe("deleting a shelf file", () => {
     expect(trashEntries()).toHaveLength(3);
   });
 
+  it("a swap whose entry could be marked neither way leaves an unverified entry: never purged nor put back", async () => {
+    const at = put("Docs/a.md", "mine");
+    const path = join(shelf, "Docs", "a.md");
+    let entry = "";
+    const lock = () => {
+      entry = join(shelf, ".trash", trashEntries()[0]!);
+      chmodSync(join(shelf, ".trash"), 0o500);
+      chmodSync(entry, 0o500);
+    };
+    let result;
+    try {
+      result = trashShelfFile(workspace, "Docs/a.md", at, AT, { beforeRename: () => { renameSync(path, `${path}.old`); writeFileSync(path, "swapped"); }, beforeMark: lock });
+    } finally { chmodSync(join(shelf, ".trash"), 0o700); if (entry) chmodSync(entry, 0o700); }
+    if (!("refused" in result) || result.refused !== "suspect") throw new Error(JSON.stringify(result));
+    expect(readdirSync(entry).sort()).toEqual([".item.json", "a.md"]);
+    expect(await restoreShelfFile(workspace, result.id, AT + 1)).toEqual({ refused: "not_found" });
+    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000)).toBe(0);
+    expect(readFileSync(join(entry, "a.md"), "utf8")).toBe("swapped");
+  });
+
+  it("an entry without the verified mark (from before it, or its mark unwritten) is never purged nor put back", async () => {
+    const at = put("a.md", "mine");
+    const result = trashShelfFile(workspace, "a.md", at, AT);
+    if (!("trashed" in result)) throw new Error("not trashed");
+    rmSync(join(shelf, ".trash", result.trashed.id, ".verified"));
+    expect(await restoreShelfFile(workspace, result.trashed.id, AT + 1)).toEqual({ refused: "not_found" });
+    expect(purgeShelfTrash(workspace, AT + (SHELF_TRASH_DAYS + 1) * 86_400_000)).toBe(0);
+    expect(trashEntries()).toEqual([result.trashed.id]);
+  });
+
   it("an entry marked suspect from inside (when it could not be renamed) is never purged nor put back", async () => {
     const at = put("a.md", "mine");
     const result = trashShelfFile(workspace, "a.md", at, AT);

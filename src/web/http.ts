@@ -92,7 +92,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       const err = error instanceof WebError ? error : error instanceof MemoryReadError
         ? new WebError(({ invalid_path: 400, not_found: 404, limit: 413, unavailable: 503 } as const)[error.code], `memory_${error.code}`)
         : new WebError(503, "service_unavailable");
-      json(res, err.status, { error: err.code });
+      json(res, err.status, { ...err.detail, error: err.code });
       req.resume();
     });
   });

@@ -139,17 +139,24 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
   const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin, ask: onAsk, ...(linkOrigin ? { linkOrigin } : {}) }),
     [canDelete, notify, canPin, pinned, pin, onAsk, linkOrigin]);
   const focusPastRow = useFocusPastRow(listing);
-  const { restore, stuck, dismissStuck } = useRestore(mutator, notify, refresh);
+  const { restore, quarantined, stuck, dismissStuck } = useRestore(mutator, notify, refresh);
   const remove = useCallback(async (target: WebShelfItem) => {
     if (!mutator?.bootstrap) throw new ApiError(0, "unavailable");
-    const { trashed } = await mutate<{ trashed: WebShelfTrashed }>("/shelf/file", "DELETE", { name: shelfPath(target), updatedAt: target.updatedAt, confirm: true }, mutator.bootstrap, mutator.refresh);
+    let trashed: WebShelfTrashed;
+    try { ({ trashed } = await mutate<{ trashed: WebShelfTrashed }>("/shelf/file", "DELETE", { name: shelfPath(target), updatedAt: target.updatedAt, confirm: true }, mutator.bootstrap, mutator.refresh)); }
+    catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "shelf_file_quarantined") throw error;
+      quarantined(error.detail.trashId ?? "", error.detail.trashPath ?? "shelf/.trash");
+      refresh();
+      return;
+    }
     focusPastRow(shelfPath(target));
     setHidden((current) => new Set(current).add(shelfPath(target)));
     // What the address names closes with it.
     if (name === target.name && folder === (target.folder ?? null)) closeToList();
     notify(t("toast.deleted", { title: target.title }), () => void restore(trashed.id, target.title));
     refresh();
-  }, [mutator, name, folder, notify, restore, refresh, t, focusPastRow]);
+  }, [mutator, name, folder, notify, restore, refresh, t, focusPastRow, quarantined]);
   const pins = useMemo(() => pinsNow ?? listing?.pins ?? [], [pinsNow, listing]);
   // A server from before folders sends none; pinned folders lead.
   const folders = useMemo(() => shelfFoldersPinnedFirst(listing?.folders ?? [], pins), [listing, pins]);
@@ -281,27 +288,33 @@ function useRefocusAfterPin(pins: unknown): (path: string) => void {
 }
 
 /**
- * Puts a trashed file back (Undo). A failure is kept apart from the passing notices, with Try again (which
- * still knows the trash id), until it works or is dismissed.
+ * Puts a trashed file back (Undo). A failure is a notice kept apart from the passing ones, one per trash id
+ * (so failures of several files never replace each other), with Try again, until it works or is dismissed.
+ * So is a file quarantined by a delete (its trash entry named, for a person to look at).
  */
 function useRestore(mutator: ShelfMutator | undefined, notify: (text: string) => void, refresh: () => void) {
   const { t } = useTranslation("shelf");
   const agent = useAgentName();
-  const [stuck, setStuck] = useState<(ShelfStuckNotice & { id: string }) | null>(null);
+  const [stuck, setStuck] = useState<ShelfStuckNotice[]>([]);
+  const keep = useCallback((notice: ShelfStuckNotice) => setStuck((current) => {
+    const at = current.findIndex((n) => n.id === notice.id);
+    return at < 0 ? [...current, notice] : current.map((n, i) => i === at ? notice : n);
+  }), []);
+  const dismissStuck = useCallback((id: string) => setStuck((current) => current.filter((n) => n.id !== id)), []);
   const restore = useCallback(async (id: string, title: string) => {
     if (!mutator?.bootstrap) return;
     try {
       await mutate("/shelf/restore", "POST", { id }, mutator.bootstrap, mutator.refresh);
-      setStuck((current) => current?.id === id ? null : current);
+      dismissStuck(id);
       notify(t("toast.restored", { title }));
     } catch (error) {
       const text = error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore", { agent });
-      setStuck({ key: Date.now(), id, text, retry: () => void restore(id, title) });
+      keep({ key: Date.now(), id, text, retry: () => void restore(id, title) });
     }
     refresh();
-  }, [mutator, notify, refresh, t, agent]);
-  const dismissStuck = useCallback(() => setStuck(null), []);
-  return { restore, stuck, dismissStuck };
+  }, [mutator, notify, refresh, t, agent, keep, dismissStuck]);
+  const quarantined = useCallback((id: string, path: string) => keep({ key: Date.now(), id, text: t("error.quarantined", { path, agent }) }), [keep, t, agent]);
+  return { restore, quarantined, stuck, dismissStuck };
 }
 
 /** The page's way to write: the session's bootstrap (with its capabilities) and how to renew it (Study's Mutator). */

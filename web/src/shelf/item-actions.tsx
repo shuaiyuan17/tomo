@@ -175,13 +175,13 @@ function copyBySelection(text: string): boolean {
 /** A notice; `undo` is its button (Undo, or Try again with `retry`). */
 /** A notice; `undo` is its button. */
 export interface ShelfNotice { key: number; text: string; undo?: () => void }
-/** An Undo that failed: kept (with Try again, which still knows the trash id) until it works or is dismissed. */
-export interface ShelfStuckNotice { key: number; text: string; retry: () => void }
+/** Kept until dismissed (or, with `retry`, until that works): an Undo that failed, a file quarantined. One per trash `id`. */
+export interface ShelfStuckNotice { key: number; id: string; text: string; retry?: () => void }
 
 const pill = "pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-full bg-foreground py-1 pr-1 pl-4 text-[13px] text-background shadow-lg";
 const pillButton = "min-h-11 min-w-11 shrink-0 rounded-full px-3 font-semibold text-background transition-[background-color,scale] outline-none hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-background/60";
 
-export function ShelfToast({ toast, onDone, stuck, onDismissStuck }: { toast: ShelfNotice | null; onDone: () => void; stuck: ShelfStuckNotice | null; onDismissStuck: () => void }) {
+export function ShelfToast({ toast, onDone, stuck, onDismissStuck }: { toast: ShelfNotice | null; onDone: () => void; stuck: readonly ShelfStuckNotice[]; onDismissStuck: (id: string) => void }) {
   const { t } = useTranslation("shelf");
   // Held for one notice only (by its key): one that leaves while held (its Undo pressed) holds no other.
   const [pointerOn, setPointerOn] = useState<number | null>(null);
@@ -207,12 +207,12 @@ export function ShelfToast({ toast, onDone, stuck, onDismissStuck }: { toast: Sh
     return () => window.removeEventListener("keydown", onKey);
   });
   return createPortal(<div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom))] z-50 flex flex-col items-center gap-2 px-4 max-phone:bottom-[calc(1rem+env(safe-area-inset-bottom))]">
-    {stuck && <div key={stuck.key} data-shelf-toast-stuck="" className={cn(pill, "motion-enter max-w-[min(100%,32rem)] rounded-2xl")}>
-      <span className="min-w-0 flex-1 py-1.5 leading-snug">{stuck.text}</span>
-      <button type="button" data-press="control" onClick={stuck.retry} className={pillButton}>{t("toast.retry")}</button>
-      <button type="button" data-press="icon" aria-label={t("toast.dismiss")} onClick={onDismissStuck} className={cn(pillButton, "grid place-items-center px-0")}>
+    {stuck.map((notice) => <div key={notice.id} data-shelf-toast-stuck={notice.id} className={cn(pill, "motion-enter max-w-[min(100%,32rem)] rounded-2xl")}>
+      <span className="min-w-0 flex-1 py-1.5 leading-snug break-words">{notice.text}</span>
+      {notice.retry && <button type="button" data-press="control" onClick={notice.retry} className={pillButton}>{t("toast.retry")}</button>}
+      <button type="button" data-press="icon" aria-label={t("toast.dismiss")} onClick={() => onDismissStuck(notice.id)} className={cn(pillButton, "grid place-items-center px-0")}>
         <X className="size-4" strokeWidth={2} aria-hidden="true" /></button>
-    </div>}
+    </div>)}
     {toast && <div key={toast.key} data-shelf-toast="" onPointerEnter={() => setPointerOn(toast.key)} onPointerLeave={() => setPointerOn(null)} onFocus={() => setFocusOn(toast.key)} onBlur={() => setFocusOn(null)}
       className={cn(pill, "motion-enter")}>
       <span className="min-w-0 truncate py-1">{toast.text}</span>

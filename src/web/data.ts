@@ -542,9 +542,10 @@ export class WebData {
     const result = trashShelfFile(this.options.workspaceDir, name, updatedAt);
     if ("refused" in result && result.refused === "suspect") {
       log.warn({ trashId: result.id }, "Shelf delete moved something other than the file it checked into the trash; kept there, marked suspect, never purged");
+      throw new WebError(409, "shelf_file_quarantined", { trashId: result.id, trashPath: `shelf/.trash/${result.id}` });
     }
     if ("refused" in result) {
-      throw result.refused === "changed" || result.refused === "suspect" ? new WebError(409, "shelf_file_changed")
+      throw result.refused === "changed" ? new WebError(409, "shelf_file_changed")
         : result.refused === "failed" ? new WebError(500, "shelf_delete_failed") : new WebError(404, "shelf_file_not_found");
     }
     // A deleted file is unpinned (put back, it comes back unpinned); a failure here leaves a stale pin, never shown.

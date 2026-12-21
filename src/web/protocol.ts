@@ -1113,8 +1113,9 @@ export const cronCreateSchema = z.object({ confirm: z.literal(true), name: cronN
 export type WebCronScheduleInput = z.infer<typeof cronScheduleSchema>;
 /** What a cron edit or creation answers: the job as it now is. */
 export interface WebCronWriteResult { ok: true; job: WebCronJob }
+/** `detail`: fields sent beside `error` in the JSON answer (ids and paths only, never text from the agent). */
 export class WebError extends Error {
-  constructor(readonly status: number, readonly code: string) { super(code); }
+  constructor(readonly status: number, readonly code: string, readonly detail?: Record<string, string>) { super(code); }
 }
 
 /** What the owner can do to a running task from the task view. */

@@ -22,8 +22,13 @@ import { folderPath, isShelfName, parseShelfPath, shelfDirectory, shelfItemAt, t
  * landed in the trash: when it is not the file checked, it moves nothing
  * back (a move back could itself land somewhere unexpected), marks the entry
  * suspect (renamed `<id>.suspect`, or a `.suspect` file in it when that
- * fails) and refuses. A suspect entry never expires and cannot be put back
- * from the app: a person looks at it.
+ * fails) and refuses; a suspect entry cannot be put back from the app.
+ *
+ * Expiry goes by a positive mark: a `.verified` file, written only once what
+ * landed is known to be the file checked. The purge removes only verified
+ * entries, and only a verified one can be put back from the app; one without
+ * the mark (suspect, a mark that could not be written, or an entry from
+ * before the mark) stays, untouched, for a person to look at.
  */
 
 const SHELF_TRASH_DIR = ".trash";
@@ -34,6 +39,8 @@ const TRASH_MS = SHELF_TRASH_DAYS * 86_400_000;
 export const SHELF_TRASH_ID = /^(\d{13})-([0-9a-f]{16})$/;
 /** Inside an entry, beside the file: a dot name no shelf file can have. */
 const RECORD = ".item.json";
+/** In an entry: what was moved in is the file that was checked, so it may expire. */
+const VERIFIED = ".verified";
 /** An entry's suffix, or a file in it: what was moved in is not the file that was checked. */
 const SUSPECT = ".suspect";
 const MAX_RECORD_BYTES = 4096;
@@ -44,8 +51,12 @@ interface ShelfTrashed { id: string; name: string; folder?: string; expiresAt: n
 export type ShelfDeleteResult = { trashed: ShelfTrashed } | { refused: "not_found" | "changed" | "failed" } | { refused: "suspect"; id: string };
 /** `item` absent: put back, but it could not be listed just after (Tomo moved it meanwhile). */
 export type ShelfRestoreResult = { item?: ShelfItem } | { refused: "not_found" | "taken" | "failed" };
-/** Tests only: stand-ins for a race. `beforeMove`: before the last check; `beforeRename`: after it, just before the move; `beforeLink`: just before a restore's link. */
-export interface ShelfTrashHooks { beforeMove?: () => void; beforeRename?: () => void; beforeLink?: () => void }
+/**
+ * Tests only: stand-ins for a race or a failing disk. `beforeMove`: before the last check; `beforeRename`: after it,
+ * just before the move; `beforeMark`: before an entry is marked (verified or suspect); `beforeLink`: just before a
+ * restore's link.
+ */
+export interface ShelfTrashHooks { beforeMove?: () => void; beforeRename?: () => void; beforeMark?: () => void; beforeLink?: () => void }
 
 /**
  * Moves `<name>` or `<folder>/<name>` to the trash, only if it is still the
@@ -91,12 +102,15 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
   let landed: Stats | undefined;
   try { landed = lstatSync(moved); } catch { /* gone from the entry already */ }
   // The type and time too: an inode number freed meanwhile can be given to the stand-in.
+  hooks.beforeMark?.();
   if (!landed || !landed.isFile() || !sameFile(landed, file) || landed.mtimeMs !== file.mtimeMs) {
     // Renamed out of the id pattern, so neither the purge nor a restore ever takes it; failing that, marked inside.
     try { renameSync(entry, `${entry}${SUSPECT}`); return { refused: "suspect", id: `${id}${SUSPECT}` }; }
-    catch { try { writeFileSync(join(entry, SUSPECT), "", { flag: "wx", mode: 0o600 }); } catch { /* both refused: see the warning logged */ } }
+    catch { try { writeFileSync(join(entry, SUSPECT), "", { flag: "wx", mode: 0o600 }); } catch { /* both refused: unverified, so never purged */ } }
     return { refused: "suspect", id };
   }
+  // Unwritten, the entry never expires nor is put back by the app: it stays for a person (the file is safe in it).
+  try { writeFileSync(join(entry, VERIFIED), "", { flag: "wx", mode: 0o600 }); } catch { /* kept for a person */ }
   return { trashed: { id, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), expiresAt: now + TRASH_MS } };
 }
 
@@ -115,7 +129,7 @@ export async function restoreShelfFile(workspaceDir: string, id: string, now = D
   const trash = trashDirectory(dir);
   if (!trash) return notFound;
   const entry = realDirectory(join(trash, id), trash);
-  if (!entry || isSuspect(entry)) return notFound;
+  if (!entry || isSuspect(entry) || !isVerified(entry)) return notFound;
   const record = readRecord(join(entry, RECORD));
   if (!record) return notFound;
   const trashed = join(entry, record.name);
@@ -181,6 +195,11 @@ function sameShelf(workspaceDir: string, dir: string): boolean {
   try { return shelfDirectory(workspaceDir) === dir; } catch { return false; }
 }
 
+/** Marked verified: an ordinary file `.verified` exactly there. Anything else (missing, unreadable, a link) is not. */
+function isVerified(entry: string): boolean {
+  try { return lstatSync(join(entry, VERIFIED)).isFile(); } catch { return false; }
+}
+
 /** Marked suspect, or not knowably not (an entry that cannot be read counts as suspect). */
 function isSuspect(entry: string): boolean {
   try { lstatSync(join(entry, SUSPECT)); return true; }
@@ -189,8 +208,8 @@ function isSuspect(entry: string): boolean {
 
 /**
  * Removes trashed files older than SHELF_TRASH_DAYS (by the time in their
- * id). Only real directories inside a real `.trash`, never a suspect entry;
- * anything else there is left alone. Returns how many went.
+ * id). Only real, verified directories inside a real `.trash`, never a
+ * suspect one; anything else there is left alone. Returns how many went.
  */
 export function purgeShelfTrash(workspaceDir: string, now = Date.now()): number {
   let dir: string | null;
@@ -205,7 +224,7 @@ export function purgeShelfTrash(workspaceDir: string, now = Date.now()): number 
     const match = SHELF_TRASH_ID.exec(name);
     if (!match || Number(match[1]) + TRASH_MS > now) continue;
     const entry = realDirectory(join(trash, name), trash);
-    if (!entry || isSuspect(entry)) continue;
+    if (!entry || isSuspect(entry) || !isVerified(entry)) continue;
     // rm does not follow links inside the entry: a link there is removed, never what it points at.
     try { rmSync(entry, { recursive: true, force: true }); removed++; } catch { /* left for the next pass */ }
   }

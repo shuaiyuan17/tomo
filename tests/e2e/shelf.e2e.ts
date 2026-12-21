@@ -621,9 +621,10 @@ it("after a delete focus goes to the next row; ⌘Z undoes; a notice held by the
   await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
 });
 
-it("an Undo that fails stays, with Try again, past its time and other notices, until it works or is dismissed", async () => {
+it("an Undo that fails stays, one per file, with Try again, past its time and other notices, until it works or is dismissed", async () => {
   put("a.md", "# Alpha\n", 10);
   put("b.md", "# Bravo\n", 20);
+  put("c.md", "# Charlie\n", 30);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   await goShelf();
   const toast = page.locator("[data-shelf-toast]");
@@ -632,29 +633,48 @@ it("an Undo that fails stays, with Try again, past its time and other notices, u
     await page.getByRole("button", { name: `Open ${title}` }).focus();
     await page.keyboard.press("Delete");
     await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+    await browserExpect(page.getByRole("button", { name: `Open ${title}` })).toHaveCount(0);
   };
-  await deleteRow("Alpha");
-  await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(0);
   await page.route("**/api/v1/shelf/restore", (route) => route.abort());
+  // Two files whose Undo fails one after the other: two notices, neither replacing the other.
+  await deleteRow("Alpha");
   await toast.getByRole("button", { name: "Undo" }).click();
-  await browserExpect(stuck).toContainText("Couldn't put it back. It's still in the shelf's trash");
-  // Another notice comes and goes beside it; the time passes; it stays.
-  await page.locator('[data-shelf-item="b.md"]').click({ button: "right" });
+  await browserExpect(stuck).toHaveCount(1);
+  await deleteRow("Bravo");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(stuck).toHaveCount(2);
+  await browserExpect(stuck.first()).toContainText("Couldn't put it back. It's still in the shelf's trash");
+  // Another notice comes and goes beside them; the time passes; they stay.
+  await page.locator('[data-shelf-item="c.md"]').click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Copy link" }).click();
   await browserExpect(toast).toHaveText("Link copied");
   await page.mouse.move(0, 0);
   await browserExpect(toast).toHaveCount(0, { timeout: 9000 });
-  await browserExpect(stuck).toHaveCount(1);
+  await browserExpect(stuck).toHaveCount(2);
   await page.unroute("**/api/v1/shelf/restore");
-  await stuck.getByRole("button", { name: "Try again" }).click();
+  await stuck.first().getByRole("button", { name: "Try again" }).click();
   await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
-  await browserExpect(stuck).toHaveCount(0);
   await browserExpect(toast).toHaveText("Put back “Alpha”");
   expect(readFileSync(join(shelf, "a.md"), "utf8")).toBe("# Alpha\n");
-  // Dismissed by hand.
-  await deleteRow("Bravo");
-  await page.route("**/api/v1/shelf/restore", (route) => route.abort());
-  await toast.getByRole("button", { name: "Undo" }).click();
+  // Bravo's is still there, with its own Try again; dismissed by hand.
+  await browserExpect(stuck).toHaveCount(1);
+  await stuck.getByRole("button", { name: "Dismiss" }).click();
+  await browserExpect(stuck).toHaveCount(0);
+});
+
+it("a delete the server quarantined says where it is kept, and the notice stays until dismissed", async () => {
+  put("a.md", "# Alpha\n", 10);
+  await goShelf();
+  await page.route("**/api/v1/shelf/file", (route) => route.fulfill({ status: 409, contentType: "application/json",
+    body: JSON.stringify({ error: "shelf_file_quarantined", trashId: "1700000000000-0123456789abcdef.suspect", trashPath: "shelf/.trash/1700000000000-0123456789abcdef.suspect" }) }));
+  await page.getByRole("button", { name: "Open Alpha" }).focus();
+  await page.keyboard.press("Delete");
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-delete-dialog]")).toHaveCount(0);
+  const stuck = page.locator("[data-shelf-toast-stuck]");
+  await browserExpect(stuck).toContainText("shelf/.trash/1700000000000-0123456789abcdef.suspect");
+  await browserExpect(stuck.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await page.waitForTimeout(7000);
   await browserExpect(stuck).toHaveCount(1);
   await stuck.getByRole("button", { name: "Dismiss" }).click();
   await browserExpect(stuck).toHaveCount(0);

@@ -8,7 +8,8 @@ import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type 
 import { SessionStore } from "../sessions/store.js";
 import { claudeSessionId } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
-import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, spaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { SpaceStore, type Space } from "../spaces/store.js";
 import { readSubsessionParents, readSubsessionTitles } from "../agent/subsessions/store.js";
 import { groupPolicyEntrySchema } from "../config-group-policies.js";
 import { isRecord } from "../is-record.js";
@@ -408,6 +409,12 @@ export class WebData {
     return readSessionContext(entry, this.options.sdkSessionsDir);
   }
 
+  /** The owner's spaces as the store has them; none when it cannot be read (the daemon refuses writes to them then too). */
+  private spaces(): Space[] {
+    if (!this.options.tomoHome) return [];
+    try { return new SpaceStore(this.options.tomoHome).list(); } catch { return []; }
+  }
+
   catalog(): WebCatalog & { keys: Map<string, string> } {
     const entries = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir);
     const owner = this.options.owner;
@@ -433,6 +440,16 @@ export class WebData {
       keys.set(id, ownerKey);
       sessions.unshift({ id, title: ownerTitle, kind: "dm", writable: true, linkPreviews: true,
         lastActiveAt: null, stats: { contextUsed: 0, contextMax: 0 } });
+    }
+    // Only with an owner: a space is the owner's alone. No link cards: a space's drafts stay on this Mac.
+    if (ownerKey) for (const space of this.spaces()) {
+      const key = spaceSessionKey(space.id);
+      const id = webSessionId(key);
+      const entry = entries.find((e) => e.channelKey === key);
+      keys.set(id, key);
+      sessions.push({ id, title: space.title, kind: "space", writable: true, pinned: space.pinned,
+        lastActiveAt: entry?.lastActiveAt ?? null,
+        stats: { contextUsed: entry?.stats?.contextUsed ?? 0, contextMax: entry?.stats?.contextMax ?? 0, contextEstimated: entry?.stats?.contextEstimated } });
     }
     return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: ownerKey ? false : owner ? "ambiguous" : "owner" };
   }

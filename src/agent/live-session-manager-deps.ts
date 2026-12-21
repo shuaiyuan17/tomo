@@ -172,6 +172,8 @@ export interface LiveSessionManagerDeps {
   buildGroupContext(key: string): SessionContext["group"];
   /** A sub-session's prompt and limits: no memory snapshot, no identity retirement. Undefined for other keys. */
   subsessionContext?(key: string): SessionContext["subsession"];
+  /** A space's prompt, for a `space:` key only. */
+  spaceContext?(key: string): SessionContext["space"];
   /** The prompt variant the turn on `key` needs, read at dispatch and build; only a dm: key answers `shared`. */
   promptVariant?(key: string): PromptVariantNeed;
   /**

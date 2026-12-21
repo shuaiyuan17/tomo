@@ -23,6 +23,7 @@ import { WebChannel } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
 import { PAYLOAD_KEYS, WebRequestJournal } from "../src/web/request-journal.js";
 import type { OwnerConfig } from "../src/owner.js";
+import { webSessionId } from "../src/web/owner.js";
 
 const owner: OwnerConfig = { name: "owner", telegram: ["test-owner"], imessage: [] };
 let root: string;
@@ -289,5 +290,33 @@ describe("snapshot", () => {
     for (const stored of [...recvs, ...reloaded]) {
       for (const key of PAYLOAD_KEYS) expect(stored).not.toHaveProperty(key);
     }
+  });
+});
+
+describe("a request written in a space", () => {
+  const space = { id: "c1", title: "Rewrite", pinned: false, createdAt: 1 };
+  const spaces = { list: () => [space] } as unknown as NonNullable<ConstructorParameters<typeof WebChannel>[2]>["spaces"];
+  const spaceRun = () => {
+    const channel = new WebChannel(owner, new WatchBus(), { journal: new WebRequestJournal(path), spaces });
+    channel.onMessage(vi.fn(async () => true));
+    channels.push(channel);
+    return channel;
+  };
+
+  it("comes back after a restart in its space, and its interrupted note is the space's, never the owner's DM's", async () => {
+    const targetId = webSessionId("space:c1");
+    const requestId = randomUUID();
+    const ownRequest = randomUUID();
+    const first = spaceRun();
+    await first.receive({ requestId, text: "a private draft", targetId });
+    await first.receive({ requestId: ownRequest, text: "for the DM" });
+    expect(records().find((r) => r.id === requestId)).toMatchObject({ op: "recv", chat: "space:c1" });
+
+    const second = spaceRun();
+    expect(second.request(requestId)).toMatchObject({ state: "interrupted", sessionId: targetId });
+    expect(second.request(ownRequest).sessionId).not.toBe(targetId);
+    expect(Object.fromEntries(second.interruptedAwaitingByChat())).toEqual({ "space:c1": [requestId], owner: [ownRequest] });
+    expect(second.unnotifiedAtStart.find((e) => e.requestId === requestId)?.chat).toBe("space:c1");
+    expect(second.unnotifiedAtStart.find((e) => e.requestId === ownRequest)?.chat).toBeUndefined();
   });
 });

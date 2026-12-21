@@ -8,7 +8,7 @@ import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { buildSessionPrompt, groupMemoryView, promptIsOwners } from "./session-prompt.js";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { FILE_WRITE_TOOLS } from "./permission-paths.js";
 import { seesAllMemory } from "../workspace/memory-index.js";
 import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
@@ -56,6 +56,8 @@ export function usesLcmCompact(sessionKey: string): boolean {
   // subsessions.maxContextTokens when set, see buildSdkEnv); the harness
   // compacts one only when asked (task_compact).
   if (isTaskSessionKey(sessionKey)) return false;
+  // A space has no tools, so it cannot answer LCM's rollup nudges: the SDK compacts it.
+  if (isSpaceSessionKey(sessionKey)) return false;
   if (!isGroupSessionKey(sessionKey)) return true;
   return config.lcm.groupCompactStyle !== "sdk";
 }
@@ -136,6 +138,8 @@ export interface SessionContext {
     /** Input sent to the task while its turn runs: see BuildHooksArgs.taskMidTurnInput. */
     midTurnInput?: TaskMidTurnInput;
   };
+  /** On a space only: its prompt (`spaces/prompt.ts`). A space key without it gets an empty space's prompt, never the owner's. */
+  space?: { staticPrompt: string };
 }
 
 /**
@@ -212,13 +216,15 @@ export function sdkOptions(
 
   // A session a group steers, on either prompt made for that.
   const groupSteered = sessionPrompt.sharedVariant || (isGroup && !fullAccessSession(sessionContext?.sessionKey));
+  const space = sessionContext !== undefined && isSpaceSessionKey(sessionContext.sessionKey);
   const sdkEnv = buildSdkEnv({
     disableAutoCompact: shouldDisableAutoCompact,
     model: effectiveModel,
     subscriptionProfile: sessionContext?.subscriptionProfile,
     sessionKey: sessionContext?.sessionKey,
     unattended,
-    groupSteered,
+    // A space loads nothing from the workspace, CLAUDE.md included.
+    groupSteered: groupSteered || space,
     ...(isGroup && groupSteered && sessionContext ? { cliTempDir: groupTempDir(subsession?.groupKey ?? sessionContext.sessionKey) ?? undefined } : {}),
   });
   // The model-side half of `showThinking`; read at spawn.
@@ -233,7 +239,7 @@ export function sdkOptions(
   const plugins = resolvePlugins(config.plugins ?? [], undefined, config.tomoHome || undefined)
     .map((entry) => (noPluginMcp ? { ...entry, skipMcpDiscovery: true } : entry));
 
-  return {
+  const options = {
     model: effectiveModel,
     ...(effort ? { effort } : {}),
     cwd: config.workspaceDir,
@@ -360,6 +366,26 @@ export function sdkOptions(
       ...(config.steering ? { "replay-user-messages": null } : {}),
       ...(resumeSessionId && sessionContext?.allowAccountSwitch ? { "allow-account-switch": null } : {}),
     } } : {}),
+  };
+  return space ? withoutTools(options) : options;
+}
+
+/**
+ * A space's options: no built-in tool, no MCP server (Tomo's own included),
+ * plugin, skill or setting source, and no claude.ai connector. Keyed by the
+ * session key, so a space never gets a tool whatever its context says.
+ */
+function withoutTools<T extends { settings: Record<string, unknown>; plugins?: unknown[] }>(options: T) {
+  return {
+    ...options,
+    tools: [] as string[],
+    allowedTools: [] as string[],
+    mcpServers: {},
+    strictMcpConfig: true,
+    settingSources: [] as typeof SDK_SETTING_SOURCES[number][],
+    skills: [] as string[],
+    plugins: [] as NonNullable<T["plugins"]>,
+    settings: { ...options.settings, disableClaudeAiConnectors: true },
   };
 }
 

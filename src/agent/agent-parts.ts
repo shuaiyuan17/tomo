@@ -21,7 +21,9 @@ import { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import { OwnerRouter } from "../router.js";
 import type { ShellCall } from "../runtime/session.js";
 import { SessionStore } from "../sessions/index.js";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, spaceIdFromSessionKey } from "../sessions/keys.js";
+import { SpaceStore } from "../spaces/store.js";
+import { spaceContextFor } from "../spaces/context.js";
 import { PauseStore } from "../sessions/pause-store.js";
 import { SummonStore } from "../sessions/summon-store.js";
 import type { ChannelHealth } from "../startup-report.js";
@@ -349,6 +351,8 @@ export class AgentParts {
   } satisfies AllDeps<DeliveryRoutingDeps>);
   // /pause state: raw group keys whose inbound messages are dropped at receipt.
   protected readonly pauses = new PauseStore(join(config.tomoHome, "data", "pauses.json"));
+  /** The owner's spaces (src/spaces/): their titles and instructions. */
+  readonly spaces = new SpaceStore(config.tomoHome);
   protected readonly usageLedger = new UsageLedger(usageDataDir(config.tomoHome));
   /** Groups' daily caps (`budget.dailyUsd`): their spend today, and what was said once over. */
   protected readonly groupBudget = new GroupBudget({
@@ -366,6 +370,7 @@ export class AgentParts {
     overrides: this.modelOverrides,
     subsessions: () => this.subsessions,
     subsessionContext: (key) => this.subsessionWiring.subsessionContext(key),
+    spaceContext: (key) => spaceContextFor(this.spaces, key),
     tools: (key) => buildTomoInternalTools(this.toolPorts, key),
     barred: (key) => this.sessionAccess.isPrivateMemoryBarred(key),
     handleCronMessage: (message, key, options) => this.backgroundTurns.handleCronMessage(message, key, options),
@@ -434,7 +439,7 @@ export class AgentParts {
     // A sub-session gets no external MCP server (sdk-options.ts drops them
     // too): nothing is built for it, so no OAuth prompt is started for it.
     // Nor for one a group may not use.
-    buildExternalMcpServers: async (key) => isTaskSessionKey(key) ? {} : this.mcpOAuthManager.buildServersWithAuth(
+    buildExternalMcpServers: async (key) => isTaskSessionKey(key) || isSpaceSessionKey(key) ? {} : this.mcpOAuthManager.buildServersWithAuth(
       mcpServersNamed(this.sessionAccess.groupMcpServers(key)),
       (serverName, url) => this.mcpAuthPrompts.forwardMcpAuthorizeUrl(key, serverName, url),
       // Interactive OAuth may wait ten minutes for a browser callback. Never
@@ -732,6 +737,10 @@ export class AgentParts {
     const router = new OwnerRouter(config.owner, this.sessions, config.channelAllowlists, summons,
       (from, to) => this.ownerAdoption.adoptLegacySession(from, to));
     // A group whose policy limits the memory it sees is not summoned (commands.ts /summon), also when that came later.
+    router.spaceExists = (key) => {
+      const id = spaceIdFromSessionKey(key);
+      try { return id !== undefined && this.spaces.get(id) !== undefined; } catch { return false; }
+    };
     router.summonAllowed = (groupKey) => { this.sandboxReload.refresh(); return seesAllMemory(resolveGroupPolicy(groupKey, config).barred.memory); };
     // A summon lapsed from inactivity (lazy-detected by the router). The dm
     // session is always told, so its "summoned" context is cleared; the group

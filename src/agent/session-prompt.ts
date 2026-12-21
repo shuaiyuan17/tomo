@@ -9,7 +9,8 @@ import { config } from "../config.js";
 import { buildSystemPrompt } from "../workspace/index.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assembleSystemPrompt, renderRuntimeSection, renderSessionSection, type SessionPromptContext } from "../workspace/system-prompt-blocks.js";
-import { isGroupSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey } from "../sessions/keys.js";
+import { buildSpacePrompt } from "../spaces/prompt.js";
 import { modelLabel } from "../models.js";
 import { resolveGroupPolicy, type MemoryView } from "../permissions/group-policy.js";
 import { seesAllMemory } from "../workspace/memory-index.js";
@@ -22,6 +23,8 @@ export interface SessionPromptInput extends SessionPromptContext {
   sharedPrompt?: boolean;
   /** See SessionContext.subsession. */
   subsession?: { staticPrompt: string; groupScope: boolean };
+  /** See SessionContext.space. */
+  space?: { staticPrompt: string };
 }
 
 export interface SessionPrompt {
@@ -54,7 +57,10 @@ export function isGroupSession(sessionContext: SessionPromptInput | undefined): 
 export function buildSessionPrompt(sessionContext: SessionPromptInput | undefined): SessionPrompt {
   const subsession = sessionContext?.subsession;
   const isGroup = isGroupSession(sessionContext);
-  const staticPrompt = subsession
+  const space = sessionContext !== undefined && isSpaceSessionKey(sessionContext.sessionKey);
+  const staticPrompt = space
+    ? sessionContext.space?.staticPrompt ?? buildSpacePrompt("")
+    : subsession
     ? subsession.staticPrompt
     // A `groupFullAccess` group's own session gets the owner's prompt, private
     // memory included (permissions/group-policy.ts); its group block (title,
@@ -84,7 +90,7 @@ export function buildSessionPrompt(sessionContext: SessionPromptInput | undefine
     // Decided when read (after `sdkOptions` resolves the model), not when the
     // static prompt is built.
     get sharedVariant() {
-      return !isGroup && !sessionContext?.subsession && sessionContext?.sharedPrompt === true;
+      return !isGroup && !space && !sessionContext?.subsession && sessionContext?.sharedPrompt === true;
     },
   };
 }

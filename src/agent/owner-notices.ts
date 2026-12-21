@@ -84,6 +84,9 @@ export class OwnerNotices {
       case "task":
         // A sub-session has no chat: its errors are reported to the owner.
         return { noticeKey, label: t("suppressed.label.subsession", { key: noticeKey }), turnKind };
+      case "space":
+        // A space has no chat either: the owner hears of its errors in private.
+        return { noticeKey, label: t("suppressed.label.space", { key: noticeKey }), turnKind };
       case "group": // handled above; kept so every kind takes a stance
       case "raw":
         return { noticeKey, label: t("suppressed.label.privateChat", { key: noticeKey }), turnKind };

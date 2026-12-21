@@ -90,7 +90,14 @@ export async function answerRpc(channel: WebChannel, options: WebSupervisorOptio
   if (input.method === "usage") return channel.usage(input.refresh);
   if (input.method === "stop") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
-    return channel.stopOwnerTurn();
+    return channel.stopOwnerTurn(input.sessionId);
+  }
+  if (input.method === "space-instructions") return channel.spaceInstructions(input.sessionId);
+  if (input.method === "space-create" || input.method === "space-update" || input.method === "space-instructions-save") {
+    if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
+    if (input.method === "space-create") return channel.createSpace(input.input.title);
+    if (input.method === "space-update") return channel.updateSpace(input.sessionId, input.input);
+    return channel.saveSpaceInstructions(input.sessionId, input.input.text, input.input.rev);
   }
   if (input.method === "task-action") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");

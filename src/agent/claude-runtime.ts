@@ -49,6 +49,8 @@ export interface ClaudeOpenRequest {
   resumeBaseline: UsageBaseline | undefined;
   /** A sub-session's own prompt and limits; undefined for every other key. */
   subsession: SessionContext["subsession"];
+  /** A space's own prompt; undefined for every other key. */
+  space?: SessionContext["space"];
   /** Build a dm: session's prompt as its shared variant. Ignored for a sub-session. */
   sharedPrompt: boolean;
   group: SessionContext["group"];
@@ -123,11 +125,11 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
 
   /** Build the SDK options and start the session's CLI. Synchronous; calls back only `onPromptContext` (through the prompt build) and `onModel`. */
   open(request: ClaudeOpenRequest): LiveSession {
-    const { key, resumeId, plannedId, subsession, sharedPrompt, resumeBaseline } = request;
+    const { key, resumeId, plannedId, subsession, space, sharedPrompt, resumeBaseline } = request;
     const opts = sdkOptions(request.internalMcpServer, resumeId ?? undefined, request.model, {
       sessionKey: key,
       ...(request.subscriptionProfile ? { subscriptionProfile: request.subscriptionProfile, allowAccountSwitch: request.allowAccountSwitch } : {}),
-      ...(subsession ? { subsession } : { onPromptContext: request.onPromptContext }),
+      ...(subsession ? { subsession } : space ? { space } : { onPromptContext: request.onPromptContext }),
       sdkSessionId: resumeId ?? undefined,
       ...(plannedId ? { newSdkSessionId: plannedId } : {}),
       ...(sharedPrompt && !subsession ? { sharedPrompt: true } : {}),

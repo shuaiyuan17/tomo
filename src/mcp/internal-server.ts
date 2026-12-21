@@ -21,7 +21,7 @@ import { memoryHistoryDir } from "../memory/history.js";
 import { MemoryLedger, memoryLedgerMissedPath } from "../memory/ledger.js";
 import { groupOrigin, taskOrigin, TURN_ORIGIN } from "../memory/origin.js";
 import { join } from "node:path";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { managedReady, managedRepo } from "../agent/managed/wiring.js";
@@ -73,6 +73,8 @@ function callIdOf(extra: unknown): string | undefined {
  * audience at call time (`CallerScope`).
  */
 export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTool[] {
+  // A space has no tools (sdk-options.ts, opencode-wiring.ts); none are built for it either.
+  if (isSpaceSessionKey(callerSessionKey)) return [];
   const scope = callerScope(ports, callerSessionKey);
   if (isTaskSessionKey(callerSessionKey)) return withoutDenied(buildSubsessionTools(ports, callerSessionKey), ports.access.taskToolsDenied(callerSessionKey));
 

@@ -522,6 +522,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
     models: { view: (key) => agent.webModelView(key), switch: (key, model, from) => agent.switchModelFromWeb(key, model, from) },
     voice: createVoiceSettings({ voice: config.voice, locales: () => speechEngine.supportedLocales() }),
     sessionKeys: sessionKeysReader({ owner: config.owner, sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir }),
+    spaces: agent.webSpaces(),
     home: { view: () => home.service.web(), snapshot: (input) => home.service.deliverSnapshot(input) },
     subsessions: agent.webSubsessions(),
     // A sandboxed group's request_permission: Allow once / Always allow / Deny.
@@ -563,8 +564,15 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   home.feeds.fill = () => { const usage = config.owner ? agent.contextUsageOf(ownerSessionKey(config.owner)) : undefined; return usage ? usage.used / usage.max : undefined; };
   // /tasks in chat reads the same board the Tasks panel shows.
   agent.setTaskSource(web.tasks);
-  web.markRecorded(agent.recordedWebRequests(web.interruptedAwaiting(), WEB_CHAT_ID));
-  web.announceInterrupted((items) => agent.noteInterruptedWebRequests(items, WEB_CHAT_ID));
+  const awaiting = web.interruptedAwaitingByChat();
+  web.markRecorded(agent.recordedWebRequests(awaiting.get(WEB_CHAT_ID) ?? [], WEB_CHAT_ID));
+  for (const [chat, ids] of awaiting) if (chat !== WEB_CHAT_ID) web.markRecorded(agent.recordedWebRequests(ids, chat));
+  // Each conversation hears only of its own: a space's text never reaches the owner's DM.
+  web.announceInterrupted((items) => {
+    const byChat = new Map<string, typeof items>();
+    for (const item of items) byChat.set(item.chat ?? WEB_CHAT_ID, [...(byChat.get(item.chat ?? WEB_CHAT_ID) ?? []), item]);
+    return [...byChat].every(([chat, list]) => agent.noteInterruptedWebRequests(list, chat));
+  });
 }
 
 /** The cron store (the same database the web process is given), how it is reported, and the home started on it. */

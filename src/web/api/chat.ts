@@ -2,9 +2,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { credentialSubmitSchema, messageInputSchema, modelChangeSchema, permissionDecisionSchema, permissionRevokeSchema, WebError,
   type WebCompaction, type WebRequest } from "../protocol.js";
 import { LINK_URL_MAX } from "../link-kind.js";
+import { stopSchema } from "../space-protocol.js";
 import type { ServedAsset } from "../link-preview/service.js";
 import { byteRange, rangeHeaders } from "./byte-range.js";
 import { body, capture, cursorParam, json, type RequestContext } from "./route.js";
+
+/** One of the owner's spaces, as the catalog lists them now. */
+function isOwnersSpace(deps: RequestContext["deps"], sessionId: string): boolean {
+  return deps.data.catalog().sessions.some((s) => s.id === sessionId && s.kind === "space");
+}
 
 export function sessions({ deps, res }: RequestContext): void {
   const { sessions, ownerId, setupRequired } = deps.data.catalog();
@@ -53,14 +59,16 @@ export async function requestStatus({ res, params, rpc }: RequestContext): Promi
   json(res, 200, value);
 }
 
-export async function sendMessage({ req, res, rpc, requireOwner, namedEpoch }: RequestContext): Promise<void> {
+export async function sendMessage({ deps, req, res, rpc, requireOwner, namedEpoch }: RequestContext): Promise<void> {
   // Which client sent it comes from its header alone: a body's own `client`, whatever it is, is dropped unread.
   const raw = await body(req);
   if (raw && typeof raw === "object" && !Array.isArray(raw)) delete (raw as Record<string, unknown>).client;
   const parsed = messageInputSchema.safeParse(raw);
   if (!parsed.success) throw new WebError(400, "invalid_message");
   const ownerId = requireOwner();
-  if (parsed.data.targetId !== undefined && parsed.data.targetId !== ownerId) throw new WebError(403, "owner_dm_only");
+  const target = parsed.data.targetId;
+  // The owner's DM or one of their spaces; groups stay read-only. The daemon checks again.
+  if (target !== undefined && target !== ownerId && !isOwnersSpace(deps, target)) throw new WebError(403, "owner_dm_only");
   const epoch = namedEpoch();
   const input = { ...parsed.data, client: webClient(req.headers["x-tomo-client"]) };
   if (!input.client) delete input.client;
@@ -83,11 +91,15 @@ export async function compact({ req, res, rpc, requireOwner, namedEpoch }: Reque
 }
 
 /** Stops the owner conversation's running turn. */
-export async function stop({ req, res, rpc, requireOwner, namedEpoch }: RequestContext): Promise<void> {
-  await body(req);
-  requireOwner();
+/** The owner's turn, or a space's when the body names it (`{ sessionId }`). */
+export async function stop({ deps, req, res, rpc, requireOwner, namedEpoch }: RequestContext): Promise<void> {
+  const parsed = stopSchema.safeParse(await body(req) ?? {});
+  if (!parsed.success) throw new WebError(400, "invalid_stop");
+  const ownerId = requireOwner();
+  const target = parsed.data.sessionId;
+  if (target !== undefined && target !== ownerId && !isOwnersSpace(deps, target)) throw new WebError(403, "owner_dm_only");
   const epoch = namedEpoch();
-  json(res, 200, await rpc({ method: "stop", epoch }));
+  json(res, 200, await rpc({ method: "stop", epoch, ...(parsed.data.sessionId ? { sessionId: parsed.data.sessionId } : {}) }));
 }
 
 /** Its own route, so nothing is journaled or drawn as a bubble. Refusals are fixed codes; the value is never logged. */

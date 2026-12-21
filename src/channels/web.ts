@@ -11,7 +11,8 @@ import { watchBus, type WatchBus } from "../watch/bus.js";
 import type { WatchEvent, WatchTask } from "../watch/protocol.js";
 import type { VoiceSettingsAccess, VoiceSettingsChange } from "../voice/settings.js";
 import type { SdkSignal } from "../agent/sdk-signals.js";
-import { isGroupSessionKey, isTaskSessionKey, legacySessionKeysForBinding, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, legacySessionKeysForBinding, spaceIdFromSessionKey, spaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { SpaceError, type Space, type SpaceErrorCode } from "../spaces/store.js";
 import { webSessionId } from "../web/owner.js";
 import { WebEvents } from "../web/events.js";
 import { MAX_SNAPSHOT_TASK_BYTES, TaskBoard } from "../web/tasks.js";
@@ -27,6 +28,7 @@ import { cloneFile, storeLocalFile, type CloneFile } from "./inbound-storage.js"
 import type { ImageAttachment } from "./types.js";
 import type { JournalEntry, Resolution, WebRequestJournal } from "../web/request-journal.js";
 import type { ModelSwitchOutcome, ModelSwitchRefusal } from "../agent/model-switch.js";
+import type { WebSpaceCreated, WebSpaceInstructions } from "../web/space-protocol.js";
 import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsession, WebSubsessionDetail, WebSubsessionDoneResult, WebSubsessionList, WebSubsessionMessageResult } from "../web/protocol.js";
 import type { WebCredentialRequest, WebCredentialResult, WebCredentialSubmit, WebHome, WebModelChangeResult, WebModelView, WebPermissionDecision, WebPermissionRequest, WebPermissionResult, WebPermissionRevokeResult, WebVoiceSettings } from "../web/protocol.js";
 import type { WebTakeover, WebTakeoverEnding, WebTakeoverTarget } from "../web/takeover-protocol.js";
@@ -84,6 +86,16 @@ export interface WebTakeoverAccess {
 /** The owner's own scope only. `message` is the owner writing to one, as `/s <id> <text>` does. */
 /** `groups`: the client asked for groups' tasks too (`?groups=1`); without it, a group's task is unknown. */
 export interface WebSubsessionScope { groups?: boolean }
+/** The owner's spaces (src/spaces/store.ts); each call may throw `SpaceError`. */
+export interface WebSpaceAccess {
+  list(): Space[];
+  create(title: string): Space;
+  update(id: string, change: { title?: string; pinned?: boolean }): Space;
+  instructions(id: string): WebSpaceInstructions;
+  /** Starts the space's next conversation on the new instructions. */
+  saveInstructions(id: string, text: string, rev: string | null): WebSpaceInstructions;
+}
+
 export interface WebSubsessionAccess {
   /** The rail's list; with `query`, the tasks matching it (older ones included). */
   list(query?: string, scope?: WebSubsessionScope): WebSubsessionList;
@@ -136,7 +148,8 @@ const VOICE_REFUSAL_STATUS: Record<Exclude<VoiceSettingsChange, { ok: true }>["r
   speech_unavailable: 409, speech_preparing: 503, unsupported_language: 422, write_failed: 503,
 };
 /** `taken`: the model is known to have this message (its own echo into a running turn). */
-interface Receipt { digest: string; request: WebRequest; settled: boolean; taken?: boolean }
+/** `chat`: the space's key for a request written in one; absent: the owner's DM. */
+interface Receipt { digest: string; request: WebRequest; settled: boolean; taken?: boolean; chat?: string }
 /** Snapshot bytes a request holds while its text is kept: the text and what it replied to. */
 const heldBytes = (request: { text?: string; reply?: WebReply }) =>
   (request.text !== undefined ? Buffer.byteLength(JSON.stringify(request.text)) : 0)
@@ -199,6 +212,8 @@ export interface WebChannelOptions {
   voice?: VoiceSettingsAccess;
   /** Every key in the session registry: where a group's browser session id is looked up. */
   sessionKeys?: () => readonly string[];
+  /** The owner's spaces; absent: none can be made or written to. */
+  spaces?: WebSpaceAccess;
   /** Tomo's home (scene, status, snapshots); absent: the Home page has nothing to show (503). */
   home?: WebHomeAccess;
   /** The credential broker's card; absent: the broker is off (409 on submit). */
@@ -277,6 +292,7 @@ export class WebChannel implements Channel {
   private readonly models: WebModelAccess | undefined;
   private readonly voice: VoiceSettingsAccess | undefined;
   private readonly sessionKeys: (() => readonly string[]) | undefined;
+  private readonly spaces: WebSpaceAccess | undefined;
   private readonly homeAccess: WebHomeAccess | undefined;
   private readonly credentials: WebCredentialAccess | undefined;
   private readonly permissions: WebPermissionAccess | undefined;
@@ -311,6 +327,7 @@ export class WebChannel implements Channel {
     this.models = options.models;
     this.voice = options.voice;
     this.sessionKeys = options.sessionKeys;
+    this.spaces = options.spaces;
     this.usageReader = options.usage;
     this.stopTurn = options.stop;
     this.taskOutput = options.taskOutput;
@@ -352,8 +369,9 @@ export class WebChannel implements Channel {
       return;
     }
     for (const entry of loaded.entries) {
+      const sessionId = entry.chat ? webSessionId(entry.chat) : this.ownerId;
       const request: WebRequest = { requestId: entry.requestId, state: entry.state, timestamp: entry.timestamp,
-        ...(this.ownerId ? { sessionId: this.ownerId } : {}), ...(entry.text !== undefined ? { text: entry.text } : {}),
+        ...(sessionId ? { sessionId } : {}), ...(entry.text !== undefined ? { text: entry.text } : {}),
         ...(entry.images?.length ? { images: entry.images } : {}),
         ...(entry.files?.length ? { files: entry.files } : {}),
         ...(entry.reply ? { reply: entry.reply } : {}),
@@ -361,7 +379,7 @@ export class WebChannel implements Channel {
         // History: a request whose turn completed was read, whatever the last run saw.
         ...(entry.state === "completed" ? { read: true } : {}) };
       if (entry.text !== undefined) this.pendingTextBytes += heldBytes(request);
-      this.receipts.set(entry.requestId, { digest: entry.digest, request, settled: true });
+      this.receipts.set(entry.requestId, { digest: entry.digest, request, settled: true, ...(entry.chat ? { chat: entry.chat } : {}) });
     }
     this.interruptedAtStart.push(...loaded.interrupted);
     this.unnotifiedAtStart.push(...loaded.unnotified);
@@ -391,7 +409,9 @@ export class WebChannel implements Channel {
     const input = parsed.data;
     if (this.closed || this.tornDown || !this.handler) throw new WebError(503, "ingress_closed");
     if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
-    if (input.targetId !== undefined && input.targetId !== this.ownerId) throw new WebError(403, "owner_dm_only");
+    const space = input.targetId !== undefined && input.targetId !== this.ownerId ? this.writableSpace(input.targetId) : undefined;
+    // A space has no tools to read a file with, so it takes none.
+    if (space && (input.images?.length || input.files?.length || input.refiled?.length || input.shelf)) throw new WebError(400, "space_attachments");
     if (this.journalUnavailable) throw new WebError(503, "journal_unavailable");
     const attached = [...(input.images ?? []), ...(input.files ?? []).map((file) => `${file.id}:${file.type}:${file.name}`), ...(input.refiled ?? []).map((path) => `refiled:${path}`)];
     // What it replies to is part of the message (absent: the digest older receipts were recorded with).
@@ -446,14 +466,14 @@ export class WebChannel implements Channel {
     const filed = images?.list.flatMap((image) => image.savedPath ? [image.savedPath] : []) ?? [];
     const filedFiles: WebFiledFile[] = [...refiled, ...(uploads?.notices ?? []).flatMap((notice) => notice.savedPath
       ? [{ path: notice.savedPath, name: notice.filename, type: notice.mimeType, size: notice.byteSize ?? 0, ...(notice.mimeUnknown ? { typeUnknown: true } : {}) }] : [])];
-    const request: WebRequest = { requestId: input.requestId, state: "queued", sessionId: this.ownerId, text: input.text, timestamp: this.now(), responseTurnId: input.requestId,
+    const request: WebRequest = { requestId: input.requestId, state: "queued", sessionId: space ? webSessionId(space) : this.ownerId, text: input.text, timestamp: this.now(), responseTurnId: input.requestId,
       ...(filed.length ? { images: filed } : {}), ...(filedFiles.length ? { files: filedFiles } : {}), ...(reply ? { reply } : {}),
       ...(shelf ? { shelf: shelf.ref } : {}) };
-    this.receipts.set(input.requestId, { digest, request, settled: false });
+    this.receipts.set(input.requestId, { digest, request, settled: false, ...(space ? { chat: space } : {}) });
     this.pendingTextBytes += textBytes;
     // Durable before custody: a crash after the 202 must leave a record. Only
     // then do the staged copies go, so a failure lets the page retry the ids.
-    try { this.journal?.recordReceived(input.requestId, digest, input.text, request.timestamp!, filed, filedFiles, reply, shelf?.ref); } catch (err) {
+    try { this.journal?.recordReceived(input.requestId, digest, input.text, request.timestamp!, filed, filedFiles, reply, shelf?.ref, space); } catch (err) {
       log.warn({ err, requestId: input.requestId }, "Web request could not be recorded; refused");
       uploads?.undo();
       this.clearRequestText(this.receipts.get(input.requestId)!);
@@ -468,7 +488,7 @@ export class WebChannel implements Channel {
     // The quote is the full original the page sent.
     const marker = input.reply?.reaction ? formatReactionMarker(input.reply.reaction, input.reply.text)
       : [input.reply ? formatReplyContextMarker(input.reply.text) : "", shelf ? formatShelfMarker(shelf.ref, shelf.absolute) : "", images ? formatImageMarker(images.list.length, filed, images.unconverted) : "", formatFileMarker(notices), voiceMarker].filter(Boolean).join(" ");
-    const message: IncomingMessage = { id: input.requestId, chatId: WEB_CHAT_ID, senderName: "Owner",
+    const message: IncomingMessage = { id: input.requestId, chatId: space ?? WEB_CHAT_ID, senderName: "Owner",
       text: marker ? (input.text ? `${marker} ${neutralizeMarker(input.text)}` : marker) : neutralizeMarker(input.text), timestamp: Date.now(), isGroup: false,
       ...(input.reply?.reaction ? { isReaction: true } : {}),
       ...(voice && !input.reply?.reaction ? { voice: true } : {}),
@@ -715,7 +735,12 @@ export class WebChannel implements Channel {
   }
 
   /** Soft stop: the turn ends at the SDK's next checkpoint; background tasks keep running. */
-  async stopOwnerTurn(): Promise<WebStopResult> {
+  async stopOwnerTurn(sessionId?: string): Promise<WebStopResult> {
+    if (sessionId !== undefined && sessionId !== this.ownerId) {
+      const space = this.knownSpace(sessionId);
+      if (!this.stopTurn) throw new WebError(503, "service_unavailable");
+      return { stopped: await this.stopTurn(spaceSessionKey(space.id)).catch(() => false) };
+    }
     const key = this.ownerKey();
     if (!this.stopTurn || !this.ownerId || !key) throw new WebError(409, "owner_setup_required");
     return { stopped: await this.stopTurn(key).catch(() => false) };
@@ -796,6 +821,65 @@ export class WebChannel implements Channel {
     if (status === "already_requested") return { status, requestId: this.compactState?.requestId ?? requestId };
     this.setCompactState({ requestId, state: "accepted", at: Date.now() });
     return { status, requestId };
+  }
+
+  /** The `space:` key a browser session id names, if it is one of the owner's spaces; anything else may not be written to. */
+  private writableSpace(sessionId: string): string {
+    const space = this.spaceFor(sessionId);
+    if (!space) throw new WebError(403, "owner_dm_only");
+    return spaceSessionKey(space.id);
+  }
+
+  private spaceFor(sessionId: string): Space | undefined {
+    let spaces: Space[] = [];
+    try { spaces = this.spaces?.list() ?? []; } catch { /* unreadable store: no space is found */ }
+    return spaces.find((space) => webSessionId(spaceSessionKey(space.id)) === sessionId);
+  }
+
+  private knownSpace(sessionId: string): Space {
+    if (!this.ownerId) throw new WebError(409, "owner_setup_required");
+    const space = this.spaceFor(sessionId);
+    if (!space) throw new WebError(404, "session_not_found");
+    return space;
+  }
+
+  createSpace(title: string): WebSpaceCreated {
+    if (!this.ownerId) throw new WebError(409, "owner_setup_required");
+    const space = spaceCall(() => this.requiredSpaces().create(title));
+    this.publishSessionsChanged();
+    return { id: webSessionId(spaceSessionKey(space.id)) };
+  }
+
+  updateSpace(sessionId: string, change: { title?: string; pinned?: boolean }): { ok: true } {
+    const space = this.knownSpace(sessionId);
+    spaceCall(() => this.requiredSpaces().update(space.id, change));
+    this.publishSessionsChanged();
+    return { ok: true };
+  }
+
+  spaceInstructions(sessionId: string): WebSpaceInstructions {
+    const space = this.knownSpace(sessionId);
+    return spaceCall(() => this.requiredSpaces().instructions(space.id));
+  }
+
+  saveSpaceInstructions(sessionId: string, text: string, rev: string | null): WebSpaceInstructions {
+    const space = this.knownSpace(sessionId);
+    return spaceCall(() => this.requiredSpaces().saveInstructions(space.id, text, rev));
+  }
+
+  private requiredSpaces(): WebSpaceAccess {
+    if (!this.spaces) throw new WebError(503, "service_unavailable");
+    return this.spaces;
+  }
+
+  /** The catalog changed: pages read the session list again. */
+  private publishSessionsChanged(): void {
+    this.publishQuietly({ type: "invalidate" });
+  }
+
+  /** The browser session a request was written in. */
+  private requestSessionId(requestId: string): string | undefined {
+    return this.receipts.get(requestId)?.request.sessionId ?? this.ownerId ?? undefined;
   }
 
   /** The owner conversation or a registry group: what the browser catalog shows. Anything else is not found. */
@@ -936,8 +1020,9 @@ export class WebChannel implements Channel {
     const picture = message.photo ?? (message.sticker && /^[/~]/.test(message.sticker) ? message.sticker : undefined);
     let images: string[] | undefined;
     let files: WebSentFile[] | undefined;
+    const sessionId = receipt.request.sessionId ?? this.ownerId;
     if (picture) {
-      const sessionKey = this.ownerKey();
+      const sessionKey = sessionId === this.ownerId ? this.ownerKey() : undefined;
       if (!this.outgoing || !sessionKey) throw markDefiniteFailure(new Error("Web attachments are not supported"));
       try {
         const filed = this.outgoing.file(sessionKey, [requestId, receipt.request.responseTurnId ?? ""], picture, { harnessMade });
@@ -950,7 +1035,7 @@ export class WebChannel implements Channel {
       }
     }
     if (!message.text && !images && !files) return;
-    const block: Extract<WebEvent, { type: "block" }> = { type: "block", sessionId: this.ownerId,
+    const block: Extract<WebEvent, { type: "block" }> = { type: "block", sessionId,
       requestId, turnId: receipt.request.responseTurnId, id: `${requestId}:${this.blockSeq++}`, text: message.text, ...(images ? { images } : {}), ...(files ? { files } : {}) };
     const bytes = Buffer.byteLength(JSON.stringify(block));
     // The rest of the snapshot frame is reserved for receipts and the task
@@ -1016,7 +1101,7 @@ export class WebChannel implements Channel {
     if (!remove) this.reactions.set(messageId, reaction);
     while (this.reactions.size > MAX_WEB_REACTIONS) this.reactions.delete(this.reactions.keys().next().value!);
     this.saveReactions();
-    try { this.events.publish({ type: "reaction", sessionId: this.ownerId, requestId: messageId, reaction: remove ? null : reaction }); }
+    try { this.events.publish({ type: "reaction", sessionId: this.requestSessionId(messageId) ?? this.ownerId, requestId: messageId, reaction: remove ? null : reaction }); }
     catch { /* The snapshot carries it; the page reads it on its next sync. */ }
   }
 
@@ -1049,9 +1134,11 @@ export class WebChannel implements Channel {
     } catch (err) { log.warn({ err }, "Could not save Tomo's reactions on web messages"); }
   }
 
-  startTyping(_chatId: string) {
-    if (this.ownerId) this.events.publish({ type: "typing", sessionId: this.ownerId, active: true });
-    return () => { if (this.ownerId) this.events.publish({ type: "typing", sessionId: this.ownerId, active: false }); };
+  /** `chatId`: the request the turn answers (its reply target), whose session shows the dots. */
+  startTyping(chatId: string) {
+    const sessionId = this.requestSessionId(chatId);
+    if (sessionId) this.events.publish({ type: "typing", sessionId, active: true });
+    return () => { if (sessionId) this.events.publish({ type: "typing", sessionId, active: false }); };
   }
   async start(): Promise<void> { try { await this.lifecycle?.start(); } catch { /* Optional UI cannot fail Agent.start. */ } }
   closeIngestion(): void { this.closed = true; this.voiceAbort.abort(); }
@@ -1102,6 +1189,16 @@ export class WebChannel implements Channel {
   interruptedAwaiting(): string[] {
     return [...this.receipts.values()].filter((r) => this.awaitingOwner(r)).map((r) => r.request.requestId);
   }
+  /** `interruptedAwaiting`, by the chat each was written in (`WEB_CHAT_ID` or a space's key). */
+  interruptedAwaitingByChat(): Map<string, string[]> {
+    const byChat = new Map<string, string[]>();
+    for (const receipt of this.receipts.values()) {
+      if (!this.awaitingOwner(receipt)) continue;
+      const chat = receipt.chat ?? WEB_CHAT_ID;
+      byChat.set(chat, [...(byChat.get(chat) ?? []), receipt.request.requestId]);
+    }
+    return byChat;
+  }
   /** Interrupted requests whose message the transcript already has (checked at start). */
   markRecorded(requestIds: Iterable<string>): void {
     for (const id of requestIds) {
@@ -1130,6 +1227,7 @@ export class WebChannel implements Channel {
   sessionIdFor(key: string): string | undefined { return this.sessionId(key); }
   private sessionId(key: string): string | undefined {
     if (isGroupSessionKey(key)) return webSessionId(key);
+    if (isSpaceSessionKey(key)) return spaceIdFromSessionKey(key) !== undefined ? webSessionId(key) : undefined;
     if (!this.owner || !this.ownerId) return;
     const owner = this.owner;
     if (key === ownerSessionKey(owner) || OWNER_CHANNELS.some((ch) =>
@@ -1146,6 +1244,7 @@ export class WebChannel implements Channel {
     const ownerId = this.ownerId;
     return (key) => {
       if (isGroupSessionKey(key)) return webSessionId(key);
+      if (isSpaceSessionKey(key)) return spaceIdFromSessionKey(key) !== undefined ? webSessionId(key) : undefined;
       if (isTaskSessionKey(key)) return ownerKey !== undefined && ownerId && this.ownsSubsession(ownerKey, key) ? webSessionId(key) : undefined;
       return ownerKey !== undefined && key === ownerKey && ownerId ? ownerId : undefined;
     };
@@ -1290,5 +1389,17 @@ export class WebChannel implements Channel {
       this.events.publish({ type: "tool", sessionId, tool: event.tool.slice(0, 128),
         state: event.type === "tool.start" ? "started" : event.ok ? "completed" : "failed" });
     }
+  }
+}
+
+const SPACE_ERROR_STATUS: Readonly<Record<SpaceErrorCode, number>> = {
+  space_not_found: 404, space_title_invalid: 400, space_limit: 409, space_instructions_too_large: 413, space_changed: 409, space_store_unreadable: 503,
+};
+
+/** The store's refusals as the page reads them. */
+function spaceCall<T>(fn: () => T): T {
+  try { return fn(); } catch (err) {
+    if (err instanceof SpaceError) throw new WebError(SPACE_ERROR_STATUS[err.code], err.code);
+    throw err;
   }
 }

@@ -1,7 +1,7 @@
 // Which runtime a session is built on. One function, no SDK import, and it
 // fails closed: anything it is not sure about runs on Claude.
 
-import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { RuntimeId } from "./ids.js";
 import { isListedProviderModel, isProviderModelId, parseModelRef, type ModelRef, type OpencodeRuntimeConfig } from "./model-ref.js";
 
@@ -24,7 +24,8 @@ export type RuntimeChoice =
 /**
  * OpenCode only when the switch is on, `model` is a listed `provider/model`
  * id, an owner is configured, and the key is the owner's `dm:` key, a
- * non-group-scoped task of it or of a `groupFullAccess` group, or (with
+ * non-group-scoped task of it or of a `groupFullAccess` group, a space (the
+ * owner's alone, with no tools), or (with
  * `runtimes.opencode.groups`) a group's key. Anything else is Claude; a
  * turned-down `provider/model` id runs on the default model with `refused`
  * saying why, since Claude could only fail on it.
@@ -39,7 +40,7 @@ export function chooseRuntime(input: RuntimeChoiceInput): RuntimeChoice {
   if (task && isTaskSessionKey(key)) {
     if (task.parentKey !== ownerKey && task.ownerEquivalent !== true) return refuse("the task was not started from the owner's conversation");
     if (task.groupScope) return refuse("the task works for a group");
-  } else if (key !== ownerKey && !(opencode.groups === true && isGroupSessionKey(key))) {
+  } else if (key !== ownerKey && !isSpaceSessionKey(key) && !(opencode.groups === true && isGroupSessionKey(key))) {
     return refuse("only the owner's conversation can run on this model");
   }
   const ref = parseModelRef(model);

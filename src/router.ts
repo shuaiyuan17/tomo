@@ -7,6 +7,7 @@ import {
   isGroupSessionKey,
   legacySessionKeysForBinding,
   replyTargetFromRawSessionKey,
+  spaceIdFromSessionKey,
 } from "./sessions/keys.js";
 import { SummonStore } from "./sessions/summon-store.js";
 import { log } from "./logger.js";
@@ -31,6 +32,8 @@ export class OwnerRouter {
   onSummonExpired?: (channelName: string, chatId: string, identityName: string, notifyGroup: boolean) => void;
   /** Asked per group message: a summon its policy no longer allows ends there. */
   summonAllowed: (groupKey: string) => boolean = () => true;
+  /** Is there a space under this `space:` key? None until the Agent wires its store. */
+  spaceExists: (spaceKey: string) => boolean = () => false;
 
   constructor(
     private readonly ownerConfig: OwnerConfig | undefined,
@@ -56,6 +59,10 @@ export class OwnerRouter {
     return this.ownerConfig;
   }
 
+  private isOwnSpace(chatId: string): boolean {
+    return spaceIdFromSessionKey(chatId) !== undefined && this.spaceExists(chatId);
+  }
+
   ownerSessionKey(): string | undefined {
     return this.ownerConfig ? ownerSessionKey(this.ownerConfig) : undefined;
   }
@@ -68,10 +75,10 @@ export class OwnerRouter {
   /**
    * Fails closed. DM: only from an owner handle (allowlist DM entries are
    * ignored). Group: only when allowlisted. web: only the authenticated owner
-   * pseudo-chat.
+   * pseudo-chat, or one of the owner's spaces (its `space:` key as the chat).
    */
   isAllowed(channelName: string, chatId: string): boolean {
-    if (channelName === "web") return chatId === "owner" && this.ownerConfig !== undefined;
+    if (channelName === "web") return this.ownerConfig !== undefined && (chatId === "owner" || this.isOwnSpace(chatId));
     if (isGroupSessionKey(`${channelName}:${chatId}`)) {
       const allowlist = this.allowlists[channelName];
       if (!allowlist) return false;
@@ -169,6 +176,9 @@ export class OwnerRouter {
   resolve(channelName: string, chatId: string, isGroup: boolean): SessionResolution {
     const owner = this.ownerConfig;
     if (channelName === "web") {
+      if (owner && !isGroup && this.isOwnSpace(chatId)) {
+        return { sessionKey: chatId, replyTarget: { channelName: "web", chatId }, identityName: owner.name };
+      }
       if (!owner || chatId !== "owner" || isGroup) throw new Error("Web messages require the configured owner DM");
       return {
         sessionKey: this.maybeMigrate(owner),

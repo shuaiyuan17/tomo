@@ -661,6 +661,7 @@ export class LiveSessionManager {
     // read could see other files than the prompt did.
     let promptContext: PromptContextLines | undefined;
     const subsession = this.deps.subsessionContext?.(key);
+    const space = this.deps.spaceContext?.(key);
     const group = this.deps.buildGroupContext(key);
     // The model the runtime's options name, for the log line below.
     let builtModel: string | undefined;
@@ -679,6 +680,7 @@ export class LiveSessionManager {
       internalMcpServer,
       resumeBaseline,
       subsession,
+      ...(space ? { space } : {}),
       sharedPrompt,
       group,
       onPromptContext: (context: PromptContextLines) => { promptContext = context; },

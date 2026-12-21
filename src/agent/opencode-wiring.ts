@@ -13,7 +13,7 @@
  */
 import { join } from "node:path";
 import { config } from "../config.js";
-import { taskIdFromSessionKey } from "../sessions/keys.js";
+import { isSpaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
@@ -109,6 +109,8 @@ export interface OpencodeRequestParts {
   barred: () => boolean;
   /** For a sub-session: its prompt and scope, as its Claude session is given them (`SessionContext.subsession`). */
   subsession?: SessionContext["subsession"];
+  /** For a space: its prompt (`SessionContext.space`). */
+  space?: SessionContext["space"];
   /** The context of the conversation the key has open (`OpencodeHostService.contextFor`): the lcm tools act on it. */
   context?: () => OpencodeContext | undefined;
 }
@@ -154,6 +156,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
     spawnDenial: hooks.spawnDenial,
     ...(hooks.resumeGate ? { resumeGate: hooks.resumeGate } : {}),
     ...(parts.subsession ? { subsession: parts.subsession } : {}),
+    ...(parts.space ? { space: parts.space } : {}),
     // A group's Group Chat Context block (title, participants, memory folder, listen mode).
     ...(hooks.group ? { group: hooks.group } : {}),
   };
@@ -169,14 +172,16 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
   // Once per session, as the Claude hooks are built: a guard that keeps
   // state between calls keeps it. No plugin is mounted on this runtime.
   const gates = sessionToolGates(sessionHookArgs(context, { isGroup: prompt.isGroup, pluginDirs: () => [] }));
+  // As `sdkOptions` gives a space: no tool of any kind, no instruction file, keyed by the session key.
+  const space = isSpaceSessionKey(key);
   return {
     prepare: {
       key,
       model: { providerID: model.providerID, id: model.modelID },
       // A dm: session's audience is read per model call, as its gates read it per tool call.
       systemPrompt: shared ? () => (ownTurn() ? blocks : shared) : () => blocks,
-      builtinTools: OWNER_BUILTIN_TOOLS,
-      tools: parts.context ? withOpencodeLcmTools(parts.tools, { sessionKey: key, context: parts.context }) : parts.tools,
+      builtinTools: space ? [] : OWNER_BUILTIN_TOOLS,
+      tools: space ? [] : parts.context ? withOpencodeLcmTools(parts.tools, { sessionKey: key, context: parts.context }) : parts.tools,
       gates: () => gates,
       // See BARRED TURNS above.
       barred: prompt.isGroup || shared ? () => false : parts.barred,
@@ -186,8 +191,8 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
       // The owner's Claude session, and the owner's task, read and write anywhere; the gates see
       // every path either way. A group's file tools stay in the workspace.
       // A `groupFullAccess` group's own session is the owner's equal (permissions/group-policy.ts).
-      outsideWorkspace: !prompt.isGroup || fullAccessSession,
-      stripInstructions: prompt.isGroup && !fullAccessSession ? () => true : shared ? () => !ownTurn() : () => false,
+      outsideWorkspace: !space && (!prompt.isGroup || fullAccessSession),
+      stripInstructions: space || (prompt.isGroup && !fullAccessSession) ? () => true : shared ? () => !ownTurn() : () => false,
       title: config.agentName ?? "Tomo",
     },
     open: {

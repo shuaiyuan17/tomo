@@ -12,7 +12,7 @@ import { createPeopleSnapshot } from "../people.js";
 import type { PermissionBroker } from "../permissions/broker.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
 import type { SessionMessage, SummonedGroupOrigin } from "../sessions/types.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
@@ -107,7 +107,7 @@ export class InboundDispatcher {
    * Resolves to whether the agent took custody of the message.
    */
   async enqueueMessage(channel: Channel, message: IncomingMessage): Promise<boolean> {
-    if (channel.name === "web" && (this.deps.isStopping() || this.deps.isRestoring() || message.isGroup || message.chatId !== "owner")) return false;
+    if (channel.name === "web" && (this.deps.isStopping() || this.deps.isRestoring() || message.isGroup || (message.chatId !== "owner" && !isSpaceSessionKey(message.chatId)))) return false;
     const isGroup = message.isGroup ?? false;
 
     if (!this.deps.router.isAllowed(channel.name, message.chatId)) {

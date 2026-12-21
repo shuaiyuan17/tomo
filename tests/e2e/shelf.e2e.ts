@@ -915,7 +915,9 @@ it("Ask about this opens the owner's conversation beside the Shelf: a strip over
   await browserExpect(bubble).not.toContainText("Asking about");
   await bubble.getByRole("link", { name: "Open Kyoto plan on the Shelf" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/Trip\/plan\.md$/);
-  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1, [data-shelf-pane] h1").first()).toHaveText("Kyoto plan");
+  // The conversation still beside it, the file takes the Shelf's place.
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-layout", "item");
+  await browserExpect(page.getByTestId("shelf-pane").locator("[data-preview-markdown] h1")).toHaveText("Kyoto plan");
 });
 
 it("on a phone, Ask about this opens the conversation's drawer over the Shelf, the file in its composer", async () => {

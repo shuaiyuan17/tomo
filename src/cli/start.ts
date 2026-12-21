@@ -494,7 +494,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
     uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },
     transcribeVoice,
     outgoingMedia: config.workspaceDir && guard
-      ? new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), { isPrivate: guard.isPrivateAttachmentPath, workspaceDir: config.workspaceDir }) : undefined,
+      ? new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), { isPrivate: (key, path) => guard.webAttachmentRefused(path, agent.isPrivateMemoryBarred(key)), workspaceDir: config.workspaceDir }) : undefined,
     journal: new WebRequestJournal(join(config.tomoHome, "data", "web", "requests.jsonl")),
     reactionsPath: join(config.tomoHome, "data", "web", "reactions.json"),
     ownerKey: ownerSessionKeyReader({

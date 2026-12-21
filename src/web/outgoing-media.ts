@@ -66,7 +66,7 @@ export class OutgoingMediaStore {
   /** `workspaceDir` anchors a relative `MEDIA:` path as the senders did when filing it. */
   constructor(
     private readonly dir: string | undefined,
-    private readonly options: { isPrivate?: (path: string) => boolean; workspaceDir?: string; retention?: Retention } = {},
+    private readonly options: { isPrivate?: (sessionKey: string, path: string) => boolean; workspaceDir?: string; retention?: Retention } = {},
   ) {}
 
   /**
@@ -80,12 +80,12 @@ export class OutgoingMediaStore {
     if (!wanted.startsWith("/")) throw new OutgoingMediaError("missing");
     // Asked twice: as written and with symlinks resolved, like the delivery guard.
     const isPrivate = opts.harnessMade ? undefined : this.options.isPrivate;
-    if (isPrivate?.(wanted)) throw new OutgoingMediaError("private");
+    if (isPrivate?.(sessionKey, wanted)) throw new OutgoingMediaError("private");
     let real: string;
     // `.native`: kernel order, as the guards resolve. Node's own folds `..`
     // before following links, and would open a different file from the one judged.
     try { real = realpathSync.native(wanted); } catch { throw new OutgoingMediaError("missing"); }
-    if (isPrivate?.(real)) throw new OutgoingMediaError("private");
+    if (isPrivate?.(sessionKey, real)) throw new OutgoingMediaError("private");
     let fd: number;
     try { fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { throw new OutgoingMediaError("missing"); }
     let bytes: Buffer;

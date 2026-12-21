@@ -150,7 +150,7 @@ describe("end to end: an iMessage delivery shows on the web history", () => {
     const sessionsDir = join(root, "sessions"), sdkSessionsDir = join(root, "sdk");
     const sessions = new SessionStore(sessionsDir, 20, sdkSessionsDir);
     sessions.setSdkSessionId("dm:owner", "sdk-1");
-    const store = new OutgoingMediaStore(outgoingImagesDir(workspace), { isPrivate: (p) => p.includes("/memory/private/") });
+    const store = new OutgoingMediaStore(outgoingImagesDir(workspace), { isPrivate: (_key, p) => p.includes("/memory/private/") });
     const channel = new FakeChannel("imessage");
     const deps: TurnRunnerDeps = {
       drainPendingNotes: () => "",

@@ -11,7 +11,8 @@ export function sameQuestion(before: NonNullable<SubsessionRecord["askViaMain"]>
 /** A task's status in a few words, for the idle reminder. */
 export function idleStatus(record: SubsessionRecord): string {
   if (record.status === "waiting") {
-    const on = record.waitingOn === "external" ? "waiting on something outside (a check-back or its own background work)" : "waiting for the owner";
+    const on = record.askViaMain ? "waiting for your answer to its question"
+      : record.waitingOn === "external" ? "waiting on something outside (a check-back or its own background work)" : "waiting for the owner";
     return record.waitingReason ? `${on}: ${truncate(record.waitingReason, 200)}` : on;
   }
   const ask = needsOwner(record);
@@ -64,6 +65,11 @@ export function grantQuotaPass(r: SubsessionRecord, now: number): void {
 /** Is the task in a pause the owning session's own note lifts? Never while it waits on a question. */
 export function mainMayRelease(r: SubsessionRecord): boolean {
   return r.status === "waiting" && r.waitingOn === "owner" && !r.askViaMain && !!r.pausedBy && MAIN_RELEASABLE_PAUSES.has(r.pausedBy.kind);
+}
+
+/** Waiting for the owner, and only their own word wakes it: not on its question, not in a pause the owning session lifts. */
+export function waitsForOwnerWord(r: SubsessionRecord): boolean {
+  return r.status === "waiting" && r.waitingOn === "owner" && !r.askViaMain && !mainMayRelease(r);
 }
 
 /** Hold input for a waiting task until the owner's wake, only when nothing else is owed (so a crash still resumes an in-flight turn). */

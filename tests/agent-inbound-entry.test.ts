@@ -81,14 +81,13 @@ interface Observed {
   steerAudience: string[] | undefined;
   attachments: { images: unknown; documents: unknown };
   errors: { thrown: string; logMessage: string | undefined; ownerNotice: boolean };
-  registered: { audiences: unknown; origins: unknown; ownerMessages: unknown };
+  registered: { audiences: unknown; origins: unknown };
   inFlight: {
     ownAudience: boolean;
     privateMemoryBarred: boolean;
     variantNeed: { shared: boolean; required: boolean };
     scopedCallerKey: string; // JSON-encoded
     origin: unknown;
-    ownerMessages: unknown;
   };
 }
 
@@ -100,10 +99,7 @@ function observe(agent: AgentInstance): Observed[] {
   const begin = registry.begin.bind(registry);
   let lastBegin: Observed["registered"] | undefined;
   vi.spyOn(registry, "begin").mockImplementation((...args: unknown[]) => {
-    // begin() keeps owner messages only when there are some, so an empty
-    // list and none register the same turn.
-    const ownerMessages = args[3] as unknown[] | undefined;
-    lastBegin = { audiences: args[1], origins: args[2], ownerMessages: ownerMessages?.length ? ownerMessages : undefined };
+    lastBegin = { audiences: args[1], origins: args[2] };
     return begin(...args);
   });
   const runner = internals(agent).turnRunner;
@@ -125,7 +121,7 @@ function observe(agent: AgentInstance): Observed[] {
         steerAudience: spec.delivery.steerAudience,
         attachments: { images: spec.delivery.images, documents: spec.delivery.documents },
         errors: { thrown: spec.errors.thrown, logMessage: spec.errors.thrownLogMessage, ownerNotice: spec.errors.ownerNotice !== undefined },
-        registered: lastBegin ?? { audiences: "NOT REGISTERED", origins: undefined, ownerMessages: undefined },
+        registered: lastBegin ?? { audiences: "NOT REGISTERED", origins: undefined },
         inFlight: {
           ownAudience: agent.toolPorts.turns.isOwnAudienceTurn(key),
           privateMemoryBarred: agent.toolPorts.access.isPrivateMemoryBarred(key),
@@ -133,7 +129,6 @@ function observe(agent: AgentInstance): Observed[] {
           // JSON, so a sentinel key with control characters stays printable.
           scopedCallerKey: JSON.stringify(agent.toolPorts.turns.scopedCallerKey(key)),
           origin: agent.toolPorts.turns.turnOrigin(key),
-          ownerMessages: agent.toolPorts.turns.turnOwnerMessages(key),
         },
       });
       lastBegin = undefined;
@@ -227,13 +222,6 @@ describe("single message", () => {
               "chatId": "12345",
             },
             "ownAudience": true,
-            "ownerMessages": [
-              {
-                "at": 1760000002000,
-                "channel": "telegram",
-                "text": "OWNER-DM",
-              },
-            ],
             "privateMemoryBarred": false,
             "scopedCallerKey": ""dm:shuai"",
             "variantNeed": {
@@ -251,13 +239,6 @@ describe("single message", () => {
               {
                 "channelName": "telegram",
                 "chatId": "12345",
-              },
-            ],
-            "ownerMessages": [
-              {
-                "at": 1760000002000,
-                "channel": "telegram",
-                "text": "OWNER-DM",
               },
             ],
           },
@@ -308,7 +289,6 @@ describe("single message", () => {
               "chatId": "99999",
             },
             "ownAudience": true,
-            "ownerMessages": [],
             "privateMemoryBarred": false,
             "scopedCallerKey": ""telegram:99999"",
             "variantNeed": {
@@ -328,7 +308,6 @@ describe("single message", () => {
                 "chatId": "99999",
               },
             ],
-            "ownerMessages": undefined,
           },
           "reply": {
             "channel": "telegram",
@@ -376,7 +355,6 @@ describe("single message", () => {
               "chatId": "-100270",
             },
             "ownAudience": true,
-            "ownerMessages": [],
             "privateMemoryBarred": true,
             "scopedCallerKey": ""telegram:-100270"",
             "variantNeed": {
@@ -396,7 +374,6 @@ describe("single message", () => {
                 "chatId": "-100270",
               },
             ],
-            "ownerMessages": undefined,
           },
           "reply": {
             "channel": "telegram",
@@ -447,7 +424,6 @@ describe("single message", () => {
               "chatId": "-100270",
             },
             "ownAudience": true,
-            "ownerMessages": [],
             "privateMemoryBarred": true,
             "scopedCallerKey": ""telegram:-100270"",
             "variantNeed": {
@@ -467,7 +443,6 @@ describe("single message", () => {
                 "chatId": "-100270",
               },
             ],
-            "ownerMessages": undefined,
           },
           "reply": {
             "channel": "telegram",
@@ -519,7 +494,6 @@ describe("single message", () => {
               "chatId": "-100270",
             },
             "ownAudience": false,
-            "ownerMessages": [],
             "privateMemoryBarred": true,
             "scopedCallerKey": ""telegram:-100270"",
             "variantNeed": {
@@ -545,7 +519,6 @@ describe("single message", () => {
                 "chatId": "-100270",
               },
             ],
-            "ownerMessages": undefined,
           },
           "reply": {
             "channel": "telegram",
@@ -598,7 +571,6 @@ describe("single message", () => {
               "chatId": "-100270",
             },
             "ownAudience": false,
-            "ownerMessages": [],
             "privateMemoryBarred": true,
             "scopedCallerKey": ""telegram:-100270"",
             "variantNeed": {
@@ -624,7 +596,6 @@ describe("single message", () => {
                 "chatId": "-100270",
               },
             ],
-            "ownerMessages": undefined,
           },
           "reply": {
             "channel": "telegram",
@@ -676,13 +647,6 @@ describe("single message", () => {
               "chatId": "12345",
             },
             "ownAudience": true,
-            "ownerMessages": [
-              {
-                "at": 1760000002000,
-                "channel": "telegram",
-                "text": "OWNER-DURING-SUMMON",
-              },
-            ],
             "privateMemoryBarred": false,
             "scopedCallerKey": ""dm:shuai"",
             "variantNeed": {
@@ -700,13 +664,6 @@ describe("single message", () => {
               {
                 "channelName": "telegram",
                 "chatId": "12345",
-              },
-            ],
-            "ownerMessages": [
-              {
-                "at": 1760000002000,
-                "channel": "telegram",
-                "text": "OWNER-DURING-SUMMON",
               },
             ],
           },
@@ -798,18 +755,6 @@ describe("coalesced batch", () => {
               "chatId": "12345",
             },
             "ownAudience": true,
-            "ownerMessages": [
-              {
-                "at": 1760000001000,
-                "channel": "telegram",
-                "text": "B-OWNER-1",
-              },
-              {
-                "at": 1760000002000,
-                "channel": "telegram",
-                "text": "B-OWNER-2",
-              },
-            ],
             "privateMemoryBarred": false,
             "scopedCallerKey": ""dm:shuai"",
             "variantNeed": {
@@ -834,18 +779,6 @@ describe("coalesced batch", () => {
               {
                 "channelName": "telegram",
                 "chatId": "12345",
-              },
-            ],
-            "ownerMessages": [
-              {
-                "at": 1760000001000,
-                "channel": "telegram",
-                "text": "B-OWNER-1",
-              },
-              {
-                "at": 1760000002000,
-                "channel": "telegram",
-                "text": "B-OWNER-2",
               },
             ],
           },
@@ -904,7 +837,6 @@ describe("coalesced batch", () => {
               "chatId": "99999",
             },
             "ownAudience": true,
-            "ownerMessages": [],
             "privateMemoryBarred": false,
             "scopedCallerKey": ""telegram:99999"",
             "variantNeed": {
@@ -931,7 +863,6 @@ describe("coalesced batch", () => {
                 "chatId": "99999",
               },
             ],
-            "ownerMessages": undefined,
           },
           "reply": {
             "channel": "telegram",
@@ -988,7 +919,6 @@ describe("coalesced batch", () => {
               "chatId": "-100270",
             },
             "ownAudience": true,
-            "ownerMessages": [],
             "privateMemoryBarred": true,
             "scopedCallerKey": ""telegram:-100270"",
             "variantNeed": {
@@ -1015,7 +945,6 @@ describe("coalesced batch", () => {
                 "chatId": "-100270",
               },
             ],
-            "ownerMessages": undefined,
           },
           "reply": {
             "channel": "telegram",
@@ -1067,7 +996,6 @@ describe("coalesced batch", () => {
               "chatId": "-100270",
             },
             "ownAudience": false,
-            "ownerMessages": [],
             "privateMemoryBarred": true,
             "scopedCallerKey": ""telegram:-100270"",
             "variantNeed": {
@@ -1100,7 +1028,6 @@ describe("coalesced batch", () => {
                 "chatId": "-100270",
               },
             ],
-            "ownerMessages": undefined,
           },
           "reply": {
             "channel": "telegram",
@@ -1149,7 +1076,6 @@ describe("coalesced batch", () => {
           "inFlight": {
             "origin": null,
             "ownAudience": false,
-            "ownerMessages": [],
             "privateMemoryBarred": true,
             "scopedCallerKey": ""\\u0000mixed-audience"",
             "variantNeed": {
@@ -1180,13 +1106,6 @@ describe("coalesced batch", () => {
               {
                 "channelName": "telegram",
                 "chatId": "-100270",
-              },
-            ],
-            "ownerMessages": [
-              {
-                "at": 1760000002000,
-                "channel": "telegram",
-                "text": "B-MIX-OWNER",
               },
             ],
           },
@@ -1283,18 +1202,6 @@ describe("steered message", () => {
               "chatId": "12345",
             },
             "ownAudience": true,
-            "ownerMessages": [
-              {
-                "at": 1760000002000,
-                "channel": "telegram",
-                "text": "HOLD",
-              },
-              {
-                "at": 1760000003000,
-                "channel": "telegram",
-                "text": "STEERED",
-              },
-            ],
             "privateMemoryBarred": false,
             "scopedCallerKey": ""dm:shuai"",
             "variantNeed": {
@@ -1312,13 +1219,6 @@ describe("steered message", () => {
               {
                 "channelName": "telegram",
                 "chatId": "12345",
-              },
-            ],
-            "ownerMessages": [
-              {
-                "at": 1760000003000,
-                "channel": "telegram",
-                "text": "STEERED",
               },
             ],
           },

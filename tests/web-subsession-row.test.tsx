@@ -98,16 +98,18 @@ describe("a sub-session's row", () => {
     expect(item.querySelectorAll("button")).toHaveLength(1);
   });
 
-  it("shows the question a task waits on, when the list carries it", () => {
-    const waiting = { status: "waiting", waitingOn: "owner", working: false, step: "Compare the two decoders" } as const;
-    expect(drawn(row({ ...waiting, ask: "Decode in the background, or prefetch only?" }).one("[data-row-detail]")!)).toBe("Decode in the background, or prefetch only?");
-    // An older daemon sends no question: the row says its state.
-    expect(row(waiting).one("[data-row-detail]")!.textContent).toBe("Waiting for you");
-    expect(heard(row({ ...waiting, ask: "Which one?" }).one("[data-row-detail]")!)).toBe("Waiting for you: Which one?");
-    expect(subsessionAsk(task({ ...waiting, ask: "Which one?" }))).toBe("Which one?");
-    // Why a task waits on something else is not a question to the owner.
-    expect(subsessionAsk(task({ status: "waiting", waitingOn: "external", working: false, ask: "stale" }))).toBeUndefined();
+  it("a waiting task's row says its state; only a report's ask is shown as text", () => {
+    const paused = { status: "waiting", waitingOn: "owner", working: false, step: "Compare the two decoders" } as const;
+    expect(row(paused).one("[data-row-detail]")!.textContent).toBe("Waiting for you");
+    // A question from an older daemon's list is the main conversation's to answer: not shown.
+    expect(row({ ...paused, ask: "Which one?" }).one("[data-row-detail]")!.textContent).toBe("Waiting for you");
+    expect(subsessionAsk(task({ ...paused, ask: "Which one?" }))).toBeUndefined();
+    // A task waiting on its question comes with no waitingOn: plain waiting, not asking the owner.
+    const asked = row({ status: "waiting", working: false });
+    expect(heard(asked.one("[data-row-meta]")!)).toBe("s7 Waiting");
+    expect(asked.item.dataset.asks).toBeUndefined();
     expect(row({ status: "waiting", waitingOn: "external", working: false }).item.dataset.asks).toBeUndefined();
+    expect(subsessionAsk(task({ status: "finished", working: false, ownerAction: "Merge #4", reportSeq: 1 }))).toBe("Merge #4");
   });
 
   it("reads in Chinese too", async () => {
@@ -119,7 +121,7 @@ describe("a sub-session's row", () => {
 
 describe("the rail's groups", () => {
   const asks = task({ id: "s2", title: "Ship 1.9", status: "finished", working: false, ownerAction: "Merge the release PR", reportSeq: 1 });
-  const waits = task({ id: "s4", title: "Photo grid", status: "waiting", waitingOn: "owner", working: false, ask: "Decode in the background?" });
+  const waits = task({ id: "s4", title: "Photo grid", status: "waiting", waitingOn: "owner", working: false });
   const works = task({ id: "s1", title: "Rename the stems" });
   const done = task({ id: "s3", title: "Old spike", status: "finished", working: false });
   const own: WebTask = { sessionId: "web-1", taskId: "a1", taskType: "local_agent", subagentType: "Explore", description: "Audit the rename paths", ambient: false, background: true, startedAt: Date.now() - 5_000, state: "running" };
@@ -172,19 +174,17 @@ describe("the rail's groups", () => {
   });
 });
 
-describe("the list's question", () => {
+describe("the list's waiting tasks", () => {
   const base = taskRecord({ id: "s4", sessionKey: "task:s4", parentKey: "dm:o", title: "t", brief: "b", status: "waiting", waitingOn: "owner" });
 
-  it("the daemon sends what a task waiting on the owner asked, on one line and clipped; not why another waits", () => {
+  it("the daemon sends a task waiting on its question as plain waiting: no waitingOn, no ask; a pause keeps waitingOn", () => {
     const view = (over: Partial<SubsessionRecord>) => subsessionView({ ...base, ...over }, "dm:o", 1, false)!;
-    // The question itself, not the wait's reason, which only names it in the harness's words.
-    const asked = { waitingReason: "asked the owner (through the main session): Decode in the…", askViaMain: { at: 1, text: "Decode in the background?\n\n- A: yes\n- B: prefetch only", note: "n1" } };
-    expect(view(asked).ask).toBe("Decode in the background? - A: yes - B: prefetch only");
-    expect(view({ askViaMain: { at: 1, text: "x".repeat(400) } }).ask).toBe(`${"x".repeat(300)}…`);
-    // Paused, it asked nothing: why it waits is the harness's wording, not something to put to the owner as the task's.
+    const asked = view({ waitingReason: "asked the main session: Decode in the…", askViaMain: { at: 1, text: "Decode in the background?", note: "n1" } });
+    expect(asked.status).toBe("waiting");
+    expect(asked).not.toHaveProperty("waitingOn");
+    expect(asked).not.toHaveProperty("ask");
+    expect(view({ waitingReason: "the weekly quota window is at 92%" })).toMatchObject({ waitingOn: "owner" });
     expect(view({ waitingReason: "the weekly quota window is at 92%" }).ask).toBeUndefined();
-    expect(view({}).ask).toBeUndefined();
-    expect(view({ waitingOn: "external", waitingReason: "its background work" }).ask).toBeUndefined();
-    expect(view({ status: "active", waitingOn: undefined, waitingReason: "stale" }).ask).toBeUndefined();
+    expect(view({ waitingOn: "external", waitingReason: "its background work" })).toMatchObject({ waitingOn: "external" });
   });
 });

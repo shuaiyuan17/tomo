@@ -209,26 +209,24 @@ describe("owner messages to a task", () => {
 
 const depsOf = (h: H) => h.service["deps"];
 
-describe("the question's wait and the owner's word", () => {
-  const owner = (text: string) => [{ text, at: Date.now(), channel: "imessage" }];
-
-  it("the owner's own words attached to a relay end the wait, and get the fallback answer", async () => {
+describe("the question's wait and the answer to it", () => {
+  it("the main session's answer ends the wait; it is not the owner's message, so the turn's plain text is not sent as an answer", async () => {
     const h = harness();
     await askAndWait(h);
     h.onTurn = () => ({ ok: true, response: "Merged." });
-    expect(h.service.relay("s1", "passing on their answer", owner("yes, merge"))).toMatchObject({ ok: true });
+    expect(h.service.relay("s1", "yes, merge")).toMatchObject({ ok: true });
     await flush();
     expect(h.service.get("s1")?.askViaMain).toBeUndefined();
     expect(h.prompts.some((p) => p.includes("yes, merge"))).toBe(true);
-    expect(messageNotes(h).filter((n) => n.includes("Merged.") && n.includes("its turn's text; it sent no task_reply"))).toHaveLength(1);
-    expect(h.service.get("s1")?.sent.filter((m) => m.kind === "fallback")).toMatchObject([{ via: "main", text: "Merged." }]);
+    expect(messageNotes(h).filter((n) => n.includes("Merged."))).toEqual([]);
+    expect(h.service.get("s1")?.sent.filter((m) => m.kind === "fallback")).toEqual([]);
   });
 
-  it("owner words passed on in a relay need no answer: a turn that says nothing uses them up", async () => {
+  it("the main session's answer needs no reply: a turn that says nothing uses it up", async () => {
     const h = harness();
     await askAndWait(h);
     h.onTurn = () => ({ ok: true });
-    expect(h.service.relay("s1", "passing it on", owner("keep going"))).toMatchObject({ ok: true });
+    expect(h.service.relay("s1", "keep going")).toMatchObject({ ok: true });
     await flush();
     expect(h.prompts.filter((p) => p.includes("keep going"))).toHaveLength(1);
     expect(h.service.get("s1")?.pendingInput.some((i) => i.text.includes("keep going"))).toBe(false);
@@ -641,14 +639,16 @@ describe("/s commands", () => {
     expect(formatTaskDetail(record)).toContain("Status: waiting (external) — waiting for its scheduled check-back");
   });
 
-  it("never shows a task waiting on the owner as working, whatever runs in the background", async () => {
+  it("never shows a task waiting on its question as working, whatever runs in the background, nor as waiting for the owner", async () => {
     const h = harness();
     h.background = new Set(["task:s1"]);
     await askAndWait(h);
     const record = h.service.get("s1")!;
     expect(record).toMatchObject({ status: "waiting", waitingOn: "owner" });
     expect(h.service.backgroundRunning(record)).toBe(false);
-    expect(await taskCommandReply(t, h.service, "dm:owner", { kind: "list" })).toContain("waiting for you");
+    const list = await taskCommandReply(t, h.service, "dm:owner", { kind: "list" });
+    expect(list).toContain("waiting for an answer to its question");
+    expect(list).not.toContain("waiting for you");
   });
 
   it("start runs a queued task past the slot cap", async () => {

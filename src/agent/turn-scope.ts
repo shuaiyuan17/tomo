@@ -1,4 +1,4 @@
-import { audienceSwitchNote, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./audience.js";
+import { audienceSwitchNote, TurnAudienceRegistry, type TurnOrigin, type TurnSender } from "./audience.js";
 import { SubagentAudiences } from "./subagent-audiences.js";
 import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { BUILT_IN_MCP_SERVER } from "../permissions/policy-config.js";
@@ -57,7 +57,7 @@ export class TurnScope {
 
   /** Run a user turn with its web request id and audience registered, per turn (turns overlap under steering). */
   async withUserTurn<T>(
-    req: Pick<UserTurnRequest, "key" | "audiences" | "origins" | "ownerMessages" | "senders" | "webRequestId">,
+    req: Pick<UserTurnRequest, "key" | "audiences" | "origins" | "senders" | "webRequestId">,
     run: () => Promise<T>,
   ): Promise<T> {
     if (req.webRequestId) {
@@ -65,7 +65,7 @@ export class TurnScope {
       requests.add(req.webRequestId);
       this.webRequestIds.set(req.key, requests);
     }
-    const turnId = this.turnAudiences.begin(req.key, req.audiences, req.origins, req.ownerMessages, req.senders);
+    const turnId = this.turnAudiences.begin(req.key, req.audiences, req.origins, req.senders);
     try {
       return await run();
     } finally {
@@ -125,12 +125,6 @@ export class TurnScope {
   /** Is the turn in flight the session's own, i.e. may tools read this session's private surfaces? */
   isOwnAudienceTurn(sessionKey: string, agentId?: string): boolean {
     return this.turnsFor(sessionKey, agentId).isOwnAudienceTurn(sessionKey);
-  }
-
-  /** The owner's own messages in the turns live on this session (empty
-   *  unless they are the owner's own): what task_message may attach. */
-  turnOwnerMessages(sessionKey: string): OwnerTurnMessage[] {
-    return this.turnAudiences.ownerMessages(sessionKey);
   }
 
   /** A session's side of `subagentAudiences`. None for a task: its one scope never changes. */

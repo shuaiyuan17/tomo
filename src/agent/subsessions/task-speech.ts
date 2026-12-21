@@ -1,6 +1,6 @@
 /**
  * What a task says: task_reply (an answer, or unprompted news), task_ask (a
- * question only the owner can answer) and the fallback send of a turn's plain
+ * question for the owning session) and the fallback send of a turn's plain
  * text. Its words stay in the web panel or go to the owning session as a
  * pinned note with a wake; a question's note and the wait on it are written
  * together. Its own state is the throttle on unprompted wakes; what a turn
@@ -71,7 +71,7 @@ export class TaskSpeech {
     return this.speak(key, record && this.answersOwner(record) ? "reply" : "notify", text);
   }
 
-  /** task_ask: sent first, then the task waits for the owner; a failed send leaves the status unchanged. */
+  /** task_ask: sent first, then the task waits for the answer; a failed send leaves the status unchanged. */
   async ask(key: string, question: string): Promise<SpeakResult> {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
@@ -100,7 +100,7 @@ export class TaskSpeech {
     let after: (() => void) | undefined;
     const result = this.handToMain(record, "ask", question, (name, at) => {
       const t = this.host.transitionThen(record.id, "ask", {
-        reason: `asked the owner (through the main session): ${truncate(question, 200)}`,
+        reason: `asked the main session: ${truncate(question, 200)}`,
         guard,
         // The main session's task_message with the answer is marked as that answer.
         patch: (r) => { r.askViaMain = { at, text: question, note: name }; },

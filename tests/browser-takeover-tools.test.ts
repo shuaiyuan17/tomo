@@ -43,7 +43,7 @@ function server(key: string, barred: () => boolean, opts: { parentKey?: string; 
       taskToolsDenied: () => [],
       mayAskOwner: () => true,
     },
-    turns: { isOwnAudienceTurn: () => !barred(), ownToolRefusal: () => null, scopedCallerKey: (k: string) => k, turnOwnerMessages: () => [] },
+    turns: { isOwnAudienceTurn: () => !barred(), ownToolRefusal: () => null, scopedCallerKey: (k: string) => k },
     memoryOriginFor: () => undefined,
     sessions: { getSdkSessionId: () => undefined },
     subsessions: { parentKeyOf: () => opts.parentKey, byKey: () => ({ id: "s7", title: "Book a table" }) as never },

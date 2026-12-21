@@ -10,7 +10,7 @@ import {
   senderCanonicalName,
   type PeopleSnapshot,
 } from "../people.js";
-import { groupSpending, resolveGroupPolicy } from "../permissions/group-policy.js";
+import { groupSpending } from "../permissions/group-policy.js";
 import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
@@ -20,7 +20,7 @@ import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { voiceReplyNote, type VoiceReplier } from "../voice/reply.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
 import type { InboxTurnHooks, UserTurnRequest } from "./agent-turn-types.js";
-import { audienceOf, type OwnerTurnMessage, type TurnSender } from "./audience.js";
+import { audienceOf, type TurnSender } from "./audience.js";
 import { redactChatIdForLog } from "./blocked-inbound-log.js";
 import type { DeferredGroupTurns } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
@@ -48,10 +48,6 @@ export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boo
     "summon-reminder",
     `Summoned-group message. To reply in the group, call send_message with mode "direct" and target ${list}. Plain text in this turn goes to your owner's private DM, not the group — ${dmReply} In the group, reply like a participant: short, in its tone, no headers, people by name when natural; chatter that isn't for you needs no group message. The owner's private context is off limits for this turn: private people records and private DM history are not yours to look up, quote or summarise here, by any route — the group is steering this turn.${save}`,
   );
-}
-
-function ownerTurnMessage(channel: Pick<Channel, "name">, message: Pick<IncomingMessage, "text" | "timestamp">): OwnerTurnMessage {
-  return { text: message.text, at: message.timestamp, channel: channel.name };
 }
 
 export interface InboundTurnsDeps {
@@ -377,10 +373,6 @@ export class InboundTurns {
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...this.turnSenders(items, people),
-        ...(isDm ? { ownerMessages: items.filter((it) => !isGroupItem(it)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
-        ...(!isDm && resolveGroupPolicy(key, config).tasks
-          ? { ownerMessages: items.filter((it) => this.deps.router.isOwnerSender(it.channel.name, it.message.senderId)).map((it) => ownerTurnMessage(it.channel, it.message)) }
-          : {}),
         onSharedPromptUnavailable: () => {
           // It runs later, and is told of the audience switch then.
           this.deps.scope.forgetAudienceSwitch(key, audiences, audienceBefore);

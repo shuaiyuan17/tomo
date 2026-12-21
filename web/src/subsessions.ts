@@ -47,22 +47,9 @@ export function isWorkingState(state: ReturnType<typeof subsessionState>): boole
 export function asksOwner(state: ReturnType<typeof subsessionState>): boolean {
   return state === "waitingOwner" || state === "needsYou";
 }
-/** Nothing for a paused task: why it waits is the harness's words, not a question of the task's. */
-export function ownerAsk(task: Pick<WebSubsession, "status" | "ownerAction" | "ask">): string | undefined {
-  return task.status === "finished" ? task.ownerAction : task.status === "waiting" ? task.ask : undefined;
-}
-const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().replace(/…$/, "");
-/** task_ask writes the question into the conversation whole; the opened view then leaves it out of its header rather than show it twice. */
-export function askEndsConversation(ask: string | undefined, conversation: readonly Pick<WebSubsessionDetail["conversation"][number], "from" | "kind" | "text">[] | undefined): boolean {
-  const last = conversation?.filter((entry) => entry.from === "task").at(-1);
-  if (!ask || !last || last.kind !== "ask") return false;
-  const asked = oneLine(ask);
-  return asked.length > 0 && oneLine(last.text).startsWith(asked);
-}
-/** Nothing when the list does not carry the question (an older daemon). */
-export function subsessionAsk(task: ShownTask & Pick<WebSubsession, "ask">): string | undefined {
-  const state = subsessionState(task);
-  return state === "needsYou" ? task.ownerAction : state === "waitingOwner" ? task.ask : undefined;
+/** What a finished task's report asks the owner to do, while it shows as "Needs you". */
+export function subsessionAsk(task: ShownTask): string | undefined {
+  return subsessionState(task) === "needsYou" ? task.ownerAction : undefined;
 }
 /** Those that ask the owner something lead the rail; each group keeps the order given. */
 export function railSubsessionGroups<T extends ShownTask>(tasks: readonly T[]): { asking: T[]; rest: T[] } {

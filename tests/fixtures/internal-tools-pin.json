@@ -1435,7 +1435,7 @@
         "handler",
         "searchHint"
       ],
-      "description": "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A finished task reads your own note once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task on Claude in this process gets it at its next tool call, inside the turn now running; a cloud, agent CLI or OpenCode task reads it when its current turn ends. The result says which. Set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
+      "description": "Pass something to a sub-session: the answer to its question (task_ask), a change of plan, the word to go on. A task waiting on its question goes on with your message as the answer: answer it yourself, or when the call is the owner's, ask them first and pass on what they decided. A task the harness paused (usage, hours on its own, no progress, failing turns, the owner's stop) goes on with your message too, recorded as lifted by you; after a usage pause it is not paused for usage again until the window that paused it resets. A cloud task at its spend cap, or one that restarted Tomo, goes on only with the owner's own word (they write /s <id> … or in the web task panel); your message is kept for it until then. A queued task gets it with its first turn. A finished task reads it once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task on Claude in this process gets it at its next tool call, inside the turn now running; a cloud, agent CLI or OpenCode task reads it when its current turn ends. The result says which. Set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
       "alwaysLoad": "[unset]",
       "searchHint": "sub-session message relay answer task",
       "annotations": "[unset]",
@@ -1451,10 +1451,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 8000
-          },
-          "attach_owner_message": {
-            "description": "Copy the owner's own message(s) from this turn into the relay, as their words. Only in a turn the owner wrote in.",
-            "type": "boolean"
           },
           "interrupt": {
             "description": "Stop the task's turn in flight so it reads this at once. Only to change its direction; by default it joins the turn at its next tool call, or waits for the next turn on a backend that takes no input mid-turn.",
@@ -1541,7 +1537,7 @@
         "handler",
         "searchHint"
       ],
-      "description": "Put a finished sub-session back under \"Needs you\". The owner's own message to a finished task (or one you passed on with attach_owner_message) takes it out, as task_done does; use this when what they had to do is still not done (they only asked something, or said later). `action` is what they have to do, one line, in their language. It sends nothing to the owner or the task.",
+      "description": "Put a finished sub-session back under \"Needs you\". The owner's own message to a finished task takes it out, as task_done does; use this when what they had to do is still not done (they only asked something, or said later). `action` is what they have to do, one line, in their language. It sends nothing to the owner or the task.",
       "alwaysLoad": "[unset]",
       "searchHint": "sub-session needs you owner action put back still not done",
       "annotations": "[unset]",
@@ -2249,9 +2245,9 @@
         "alwaysLoad",
         "searchHint"
       ],
-      "description": "Ask the owner something only they can decide, and pause the task until they answer: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. Ask one question, with the options. End the turn after it; the main session puts it to the owner, and their answer comes back as a subsession-relay that quotes your question.",
+      "description": "Ask the main session something you can't go on without: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. It answers you itself, or asks the owner first when the call is theirs. Ask one question, with the options. End the turn after it; the answer comes back as a subsession-relay that quotes your question.",
       "alwaysLoad": true,
-      "searchHint": "task ask owner question decision approval",
+      "searchHint": "task ask main session owner question decision approval",
       "annotations": "[unset]",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

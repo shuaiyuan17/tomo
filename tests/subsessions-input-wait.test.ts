@@ -6,7 +6,7 @@ import { log } from "../src/logger.js";
 import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import type { TaskTurnOutcome } from "../src/agent/subsessions/service-types.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
-import { flush, said, spawnTask, subsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
+import { flush, spawnTask, subsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
 
 /** A message a finished task can't read yet (a slot, a compact) is told as it is. */
 
@@ -39,8 +39,7 @@ async function world(o: { busy?: boolean; parentKey?: string; busyParents?: stri
   };
   for (const parent of holders) spawnTask(h, { parentKey: parent, title: "busy" });
   await flush();
-  let ownerWords: ReturnType<typeof said> = [];
-  const tools = (scope: string) => buildTaskOwnerTools({ service: () => h.service, scope: () => scope, ownerMessages: () => ownerWords });
+  const tools = (scope: string) => buildTaskOwnerTools({ service: () => h.service, scope: () => scope });
   const call = async (name: string, args: Record<string, unknown>, scope = parentKey) => {
     const r = await (tools(scope).find((x) => x.name === name)!.handler(args as never, undefined as never) as Promise<{ content: Array<{ text: string }> }>);
     return r.content[0].text;
@@ -53,7 +52,8 @@ async function world(o: { busy?: boolean; parentKey?: string; busyParents?: stri
     compact: async () => { expect(h.service.compactNow(parentKey, t.id)).toMatchObject({ ok: true }); await flush(); },
     endCompact: async (outcome?: TaskTurnOutcome) => { endCompact(outcome); await flush(); },
     free: async () => { for (const f of held.splice(0)) f(); await flush(); },
-    ownerSays: (text: string) => { ownerWords = said(text); },
+    /** The owner's own message to the task (`/s <id> …`). */
+    ownerWrites: (text: string) => { expect(h.service.ownerMessage(parentKey, t.id, text)).toMatchObject({ ok: true }); },
     /** The turns of s1 that carried `text`. */
     read: (text: string) => h.turns.filter((x) => x.key === t.sessionKey && !x.bare && x.prompt.includes(text)).length,
   };
@@ -76,7 +76,6 @@ describe("a message to a finished task", () => {
     const reply = await w.send("new work ONE\nwith a second line");
     expect(reply).toMatch(/^Passed to s1\. It has not read it yet: every slot is taken \(s2\)/);
     expect(reply).toContain("delivered by itself");
-    expect(reply).toContain("attach_owner_message");
     expect(await w.send(`TWO ${"x".repeat(400)}`)).toContain("every slot is taken (s2)");
     await flush();
     expect(w.read("new work ONE")).toBe(0);
@@ -92,12 +91,13 @@ describe("a message to a finished task", () => {
     expect(await w.detail()).not.toContain("Messages it has not read");
   });
 
-  it("with every slot taken, the owner's own words are read at once and no wait is claimed", async () => {
+  it("with every slot taken, the owner's own message is read at once", async () => {
     const w = await world({ busy: true });
-    w.ownerSays("go ahead");
-    expect(await w.send("he said yes", { attach_owner_message: true })).toBe("Passed to s1 with the owner's message.");
+    w.ownerWrites("go ahead");
     await flush();
-    expect(w.read("go ahead")).toBe(1);
+    // Read with the very next turn, while s2 still holds the only slot.
+    expect(w.read("go ahead")).toBeGreaterThan(0);
+    expect(await w.detail()).not.toContain("waiting for a free slot");
   });
 
   it("during a compact, with a slot free: says so, and is read when the compact ends", async () => {
@@ -158,20 +158,22 @@ describe("a message to a finished task", () => {
 });
 
 describe("what else task_status says of unread messages", () => {
-  it("a note held for the owner's answer says so, without the question again", async () => {
+  it("a task_message to a task waiting on its question is its answer: read with the turn it wakes, nothing left unread", async () => {
     const w = await world();
+    let asked = false;
     w.h.onTurn = async (turn, hh) => {
-      if (turn.key === "task:s2") await hh.service.ask(turn.key, "Merge it now?");
+      if (turn.key === "task:s2" && !asked) { asked = true; await hh.service.ask(turn.key, "Merge it now?"); }
       return { ok: true };
     };
     spawnTask(w.h, { title: "asks" });
     await flush();
-    await w.call("task_message", { id: "s2", text: "a hint" });
-    const detail = await w.call("task_status", { id: "s2" });
-    expect(detail).toContain("Messages it has not read (1, oldest first; kept for the owner's answer to its question):");
-    // Once as the question that stands; the status line and its change carry it as the reason.
-    expect(detail.split("\n").filter((l) => l === "Merge it now?")).toHaveLength(1);
-    expect(line(await w.list(), "s2 ")).toContain("· 1 unread (");
+    const waiting = await w.call("task_status", { id: "s2" });
+    expect(waiting.split("\n").filter((l) => l === "Merge it now?")).toHaveLength(1);
+    expect(line(await w.list(), "s2 ")).toContain("[waiting for your answer]");
+    expect(await w.call("task_message", { id: "s2", text: "yes, merge" })).toBe("Passed to s2.");
+    await flush();
+    expect(w.h.turns.filter((x) => x.key === "task:s2" && x.prompt.includes("| yes, merge"))).toHaveLength(1);
+    expect(await w.call("task_status", { id: "s2" })).not.toContain("Messages it has not read");
   });
 
   it("a queued task's note names who holds the slots", async () => {
@@ -197,14 +199,13 @@ describe("what else task_status says of unread messages", () => {
     end();
   });
 
-  it("a note sent while the owner's words run past the cap says it needs a slot after that turn", async () => {
+  it("a note sent while the owner's message runs past the cap says it needs a slot after that turn", async () => {
     const w = await world({ busy: true });
     const busyTurn = w.h.onTurn;
     let end: () => void = () => {};
     w.h.onTurn = (turn, hh) => (turn.key === "task:s1" && turn.prompt.includes("go ahead") ? new Promise((r) => { end = () => r({ ok: true, response: "ok" }); }) : busyTurn(turn, hh));
     w.h.service.armMidTurnInput("task:s1", "nonce"); // its session has the mid-turn hook
-    w.ownerSays("go ahead");
-    await w.send("he said yes", { attach_owner_message: true });
+    w.ownerWrites("go ahead");
     await flush();
     // It may join the turn now running, which holds a slot already…
     expect(await w.send("a note")).toContain("the message joins it at its next tool call");
@@ -218,14 +219,14 @@ describe("what else task_status says of unread messages", () => {
     expect(w.read("a note")).toBe(1);
   });
 
-  it("an interrupt says it needs a slot after the stopped turn, unless that turn carried the owner's words", async () => {
+  it("an interrupt says it needs a slot after the stopped turn, unless that turn carried the owner's message", async () => {
     for (const owner of [false, true]) {
       const w = await world();
       const ends: Array<() => void> = [];
       w.h.onStopTurn = () => { ends.shift()?.(); return true; };
       w.h.onTurn = (turn) => new Promise((r) => { if (turn.key === "task:s1") ends.push(() => r({ ok: false, stopped: true })); });
-      w.ownerSays("go ahead");
-      await w.send("first", owner ? { attach_owner_message: true } : {});
+      if (owner) w.ownerWrites("first");
+      else await w.send("first");
       await flush();
       // Another task starts past the cap, on the owner's word.
       const other = spawnTask(w.h, { title: "busy" });

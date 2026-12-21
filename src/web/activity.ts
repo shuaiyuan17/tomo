@@ -78,7 +78,7 @@ export function toolActivity(name: string, input: Record<string, unknown>): Tool
     case "task_message": {
       const id = line(input.id); const text = body(input.text);
       if (!id || !text) return undefined;
-      return { kind: tool, id, text: text.text, ...(text.truncated ? { textTruncated: true } : {}), ...(input.attach_owner_message === true ? { withOwner: true } : {}) };
+      return { kind: tool, id, text: text.text, ...(text.truncated ? { textTruncated: true } : {}) };
     }
     case "task_cancel": case "task_done": case "task_needs_owner": {
       const id = line(input.id);
@@ -279,7 +279,7 @@ export function toolOutcome(name: string, output: string): ToolOutcome | undefin
       if (new RegExp(`^Passed to ${TASK_ID}`).test(text)) return { delivery: "passed" };
       if (new RegExp(`^${TASK_ID} is queued;`).test(text)) return { delivery: "queued" };
       if (new RegExp(`^Lifted ${TASK_ID}'s pause`).test(text)) return { delivery: "released" };
-      if (new RegExp(`^${TASK_ID} (still waits for the owner's answer|waits for the owner's own word)`).test(text)) return { delivery: "held", ...noop() };
+      if (new RegExp(`^${TASK_ID} waits for the owner's own word`).test(text)) return { delivery: "held", ...noop() };
       return undefined;
     case "task_cancel":
       if (new RegExp(`^Cancelled ${TASK_ID}\\.`).test(text)) return {};

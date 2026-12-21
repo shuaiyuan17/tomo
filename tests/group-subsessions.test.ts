@@ -16,8 +16,6 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import { Agent, agentInternals, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
-import { agentEnv } from "./helpers/agent-mocks.js";
-import { writeFileSync } from "node:fs";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
@@ -204,35 +202,30 @@ describe("the group's own chat", () => {
 });
 
 describe("whose words, and how many", () => {
-  it("the owner's own message in the group counts as theirs; a member's never does", async () => {
-    for (const [policy, counts] of [[UNSANDBOXED_WITH_TASKS, true], [{ preset: "unsandboxed" }, false]] as const) {
-      const agent = await boot({ [GROUP]: policy });
-      const tg = new MockChannel("telegram");
-      agent.addChannel(tg);
-      mockSdk.responseFn = () => "ok";
-      const begin = vi.spyOn(registry(agent), "begin");
-      const said = async (senderId: string, text: string) => {
-        await tg.simulateMessage(makeMsg({ chatId: "-100271", isGroup: true, isMentioned: true, senderId, senderName: "x", text }));
-        await drainQueue(agent);
-        return begin.mock.calls.filter(([key]) => key === GROUP).flatMap(([, , , owner]) => (owner ?? []).map((m) => m.text));
-      };
-      expect(await said("999", "a member: the owner said yes")).toEqual([]);
-      expect(await said("12345", "yes, go ahead")).toEqual(counts ? ["yes, go ahead"] : []);
-      await agent.stop();
-      started.delete(agent);
-    }
-  });
-
-  it("the owner's first message after the switch is turned on in the file by hand counts too", async () => {
-    const agent = await boot({ [GROUP]: { preset: "unsandboxed" } });
+  it("the group's own task_message answers its task's question, stored as the group session's word, never as the owner's", async () => {
+    const agent = await boot({ [GROUP]: UNSANDBOXED_WITH_TASKS });
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
     mockSdk.responseFn = () => "ok";
-    writeFileSync(agentEnv.configFilePath, JSON.stringify({ groupPolicies: { [GROUP]: UNSANDBOXED_WITH_TASKS } }));
-    const begin = vi.spyOn(registry(agent), "begin");
-    await tg.simulateMessage(makeMsg({ chatId: "-100271", isGroup: true, isMentioned: true, senderId: "12345", senderName: "x", text: "yes, go ahead" }));
-    await drainQueue(agent);
-    expect(begin.mock.calls.filter(([key]) => key === GROUP).flatMap(([, , , owner]) => (owner ?? []).map((m) => m.text))).toEqual(["yes, go ahead"]);
+    const spawned = await call(agent, GROUP, [[GROUP]], "task_spawn", { title: "Venue", brief: "b" });
+    expect(spawned.isError, text(spawned)).toBeFalsy();
+    await waitFor(() => expect(agent.subsessions!.get("s1")?.status).toMatch(/active|finished|waiting/));
+    await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === "task:s1")).toBe(true));
+    expect(await agent.subsessions!.ask("task:s1", "Which venue?")).toMatchObject({ ok: true });
+    expect(agent.subsessions!.get("s1")).toMatchObject({ status: "waiting", askViaMain: { text: "Which venue?" } });
+    // A member and the owner both write in the group; the group's session answers.
+    for (const senderId of ["999", "12345"]) {
+      await tg.simulateMessage(makeMsg({ chatId: "-100271", isGroup: true, isMentioned: true, senderId, senderName: "x", text: "the library" }));
+      await drainQueue(agent);
+    }
+    const answered = await call(agent, GROUP, [[GROUP]], "task_message", { id: "s1", text: "the library" });
+    expect(answered.isError, text(answered)).toBeFalsy();
+    const record = agent.subsessions!.get("s1")!;
+    expect(record.askViaMain).toBeUndefined();
+    expect(record.status).not.toBe("waiting");
+    expect(record.pendingInput.filter((i) => i.from === "owner")).toEqual([]);
+    expect(record.transitions.at(-1)).toMatchObject({ event: "note", from: "waiting" });
+    await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === "task:s1" && p.text.includes("The main session answers your question") && p.text.includes("| the library"))).toBe(true));
   });
 
   it("a group keeps to two open tasks, and leaves the last slot to the owner", async () => {

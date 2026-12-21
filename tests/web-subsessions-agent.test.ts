@@ -112,7 +112,10 @@ describe("the web's access to sub-sessions", () => {
     // The group's session has taken the question into a turn (it may be asking the group now).
     await waitFor(() => expect(notes.hasNote("telegram:-100", isQuestion) && !notes.peekNotes("telegram:-100").some(isQuestion)).toBe(true));
     const web = agent.webSubsessions()!;
-    expect(web.list(undefined, G).tasks[0]).toMatchObject({ id: "s1", status: "waiting", waitingOn: "owner", ask: "Which venue?", group: { sessionId: expect.any(String) } });
+    const listed = web.list(undefined, G).tasks[0];
+    expect(listed).toMatchObject({ id: "s1", status: "waiting", group: { sessionId: expect.any(String) } });
+    expect(listed).not.toHaveProperty("waitingOn");
+    expect(listed).not.toHaveProperty("ask");
     expect(web.message("s1", "The library", randomUUID(), G)).toMatchObject({ ok: true });
     const answered = agent.subsessions!.get("s1")!;
     expect(answered.askViaMain).toBeUndefined();

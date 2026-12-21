@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { forgetTable, loseTableToBackup, readTableFile, writeTableFile } from "./helpers/subsession-table.js";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { flush, said, subsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
+import { flush, subsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
 import { EXTERNAL_WAIT_CHECK_MS, REGISTRY_RECHECK_MS } from "../src/agent/subsessions/service.js";
 import { BACKGROUND_WAIT_MAX_MS, BACKGROUND_WAIT_REASON, CRON_RECHECK_MS } from "../src/agent/subsessions/check-backs.js";
 import { ENDED_KEEP_MS, FINISHED_KEEP_MS } from "../src/agent/subsessions/table-upkeep.js";
@@ -690,7 +690,7 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     h.service.recoverAtStartup();
     expect(h.store.get("s1")).toMatchObject({ status: "queued", resumeNeeded: true });
     // Channels ingest from here: input is taken, nothing runs until start().
-    expect(h.service.relay("s2", "while starting", said("yes")).ok).toBe(true);
+    expect(h.service.ownerMessage("dm:owner", "s2", "while starting").ok).toBe(true);
     expect(h.service.spawn("dm:owner", { title: "x", brief: "y" }).ok).toBe(true);
     await flush();
     expect(h.turns).toHaveLength(0);
@@ -959,7 +959,7 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     const t = spawn(h);
     await flush();
     expect(h.store.get(t.id)).toMatchObject({ status: "waiting", failStreak: 0 });
-    h.service.relay(t.id, "status?", said("yes"));
+    h.service.ownerMessage("dm:owner", t.id, "status?");
     await flush();
     expect(h.turns).toHaveLength(2);
     expect(h.store.get(t.id)).toMatchObject({ status: "finished", pendingInput: [] });
@@ -987,7 +987,7 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     h.service.start();
     const t = spawn(h);
     await flush();
-    h.service.relay(t.id, "what is the answer?", said("yes"));
+    h.service.ownerMessage("dm:owner", t.id, "what is the answer?");
     await flush();
     // The turn that lost its answer kept the input; the next one got it
     // again, shown the message that never went out.
@@ -1335,37 +1335,34 @@ describe("SubsessionService: room kept for the owner's wake", () => {
     expect(h.store.get(id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
     expect(h.turns).toHaveLength(0);
     // A wait only the owner ends (a note of the main session's would lift the cap pause itself).
-    h.store.update(id, (r) => { r.pausedBy = { kind: "stopped_by_owner" }; });
+    h.store.update(id, (r) => { r.pausedBy = { kind: "budget" }; });
     return { h, id, sessionKey };
   };
 
   it("stops holding main-session notes and check-backs short of the limit, so the owner's message still wakes it", async () => {
     const { h, id, sessionKey } = await waitingOnOwner();
     for (let i = 0; h.store.get(id)!.pendingInput.length < PENDING_INPUT_MAX - PENDING_INPUT_OWNER_RESERVE; i++) {
-      expect(h.service.relay(id, `note ${i}`)).toMatchObject({ ok: true, held: "paused" });
+      expect(h.service.relay(id, `note ${i}`)).toMatchObject({ ok: true, held: true });
     }
     expect(h.service.relay(id, "one more note")).toMatchObject({ ok: false });
     expect(h.service.onCronFire(sessionKey, "check on it")).toBe(false);
     expect(h.store.get(id)!.pendingInput).toHaveLength(PENDING_INPUT_MAX - PENDING_INPUT_OWNER_RESERVE);
     // The owner's own word still fits, and wakes it.
-    expect(h.service.relay(id, "go ahead", said("go ahead")).ok).toBe(true);
+    expect(h.service.ownerMessage("dm:owner", id, "go ahead").ok).toBe(true);
     await flush();
     expect(h.turns).toHaveLength(1);
     expect(h.store.get(id)?.status).toBe("finished");
   });
 
   it("takes the owner's word even with the queue already full when it started waiting", async () => {
-    for (const via of ["relay", "message"] as const) {
-      const { h, id } = await waitingOnOwner();
-      h.store.update(id, (r) => { while (r.pendingInput.length < PENDING_INPUT_MAX) appendInput(r, `earlier ${r.pendingInput.length}`, HARNESS); });
-      expect(h.service.relay(id, "a note")).toMatchObject({ ok: false });
-      const woke = via === "relay" ? h.service.relay(id, "go ahead", said("go ahead")) : h.service.ownerMessage("dm:owner", id, "go ahead", { messageId: "m1" });
-      expect(woke).toMatchObject({ ok: true });
-      expect(h.store.get(id)!.pendingInput).toHaveLength(PENDING_INPUT_MAX + 1);
-      await flush();
-      expect(h.turns).toHaveLength(1);
-      h.service.stop();
-    }
+    const { h, id } = await waitingOnOwner();
+    h.store.update(id, (r) => { while (r.pendingInput.length < PENDING_INPUT_MAX) appendInput(r, `earlier ${r.pendingInput.length}`, HARNESS); });
+    expect(h.service.relay(id, "a note")).toMatchObject({ ok: false });
+    expect(h.service.ownerMessage("dm:owner", id, "go ahead", { messageId: "m1" })).toMatchObject({ ok: true });
+    expect(h.store.get(id)!.pendingInput).toHaveLength(PENDING_INPUT_MAX + 1);
+    await flush();
+    expect(h.turns).toHaveLength(1);
+    h.service.stop();
   });
 
   it("takes the owner's /s message too", async () => {

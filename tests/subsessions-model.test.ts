@@ -146,7 +146,7 @@ class World {
    * to restart recovery, a turn cut short (by design).
    */
   faulted = new Set<string>();
-  /** Tasks that ever got the owner's own input: they may pass the slot cap. */
+  /** Tasks that ever got the owner's own input or an answer to their question: they may pass the slot cap. */
   bypass = new Set<string>();
   /** Time some process was up (ms): active time can never exceed it. */
   uptime = 0;
@@ -292,7 +292,7 @@ function tokensOf(text: string): number[] {
 }
 
 function pendingTokens(r: SubsessionRecord): number[] {
-  // One input can quote its token twice (a relay with the owner's words attached).
+  // One input may quote its token more than once.
   return r.pendingInput.flatMap((i) => [...new Set(tokensOf(i.text))]);
 }
 
@@ -304,7 +304,6 @@ type Op =
   | { k: "spawn" }
   | { k: "ownerMessage"; t: number; again: boolean }
   | { k: "note"; t: number }
-  | { k: "relayOwner"; t: number }
   | { k: "start"; t: number }
   | { k: "cron"; t: number }
   | { k: "setCron"; t: number; n: number }
@@ -331,7 +330,6 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   { arbitrary: fc.constant<Op>({ k: "spawn" }), weight: 3 },
   { arbitrary: fc.record({ k: fc.constant("ownerMessage" as const), t: task, again: fc.boolean() }), weight: 3 },
   { arbitrary: fc.record({ k: fc.constant("note" as const), t: task }), weight: 2 },
-  { arbitrary: fc.record({ k: fc.constant("relayOwner" as const), t: task }), weight: 1 },
   { arbitrary: fc.record({ k: fc.constant("start" as const), t: task }), weight: 1 },
   { arbitrary: fc.record({ k: fc.constant("cron" as const), t: task }), weight: 2 },
   { arbitrary: fc.record({ k: fc.constant("setCron" as const), t: task, n: fc.constantFrom(0, 1) }), weight: 1 },
@@ -402,22 +400,18 @@ async function apply(w: World, op: Op): Promise<void> {
       const before = r;
       const res = await call(() => svc.relay(r.id, `«T${tok}» a note from the main session`));
       checkAck(w, r.id, tok, res?.ok === true);
-      // Nothing but a release wakes a task waiting for the owner on a note alone.
       const after = w.records().find((x) => x.id === r.id);
+      // The answer to the task's question wakes it at once, past the slot cap.
+      if (before.askViaMain) {
+        if (res?.ok) w.bypass.add(r.id);
+        return;
+      }
+      // Any other wait for the owner ends on a note only through a release.
       if (before.status === "waiting" && before.waitingOn === "owner" && after && !(after.status === "waiting" && after.waitingOn === "owner")) {
         const released = after.transitions.slice(before.transitions.length).some((x) => x.event === "release");
         const ended = after.transitions.slice(before.transitions.length).every((x) => ["release", "start", "stuck", "ask", "finish", "wait_external", "cancel", "fail"].includes(x.event));
         if (!released || !ended) w.violate(`a note alone woke ${r.id} out of waiting(owner) without a release`);
       }
-      return;
-    }
-    case "relayOwner": {
-      const r = pick(op.t);
-      if (!r) return;
-      const tok = w.token();
-      const res = await call(() => svc.relay(r.id, `«T${tok}» passing on`, [{ text: `«T${tok}» the owner's words`, at: Date.now(), channel: "imessage" }]));
-      if (res?.ok) w.bypass.add(r.id);
-      checkAck(w, r.id, tok, res?.ok === true);
       return;
     }
     case "start": {

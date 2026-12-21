@@ -197,9 +197,8 @@ describe("acpPlace", () => {
 describe("task_spawn backend acp", () => {
   it("needs acp on and a configured agent; whether the owner asked for it is the main session's call", async () => {
     const h = harness();
-    const owner = [{ text: "start a task for this" }];
     const on: { agents?: Record<string, { label: string }> } = {};
-    const spawnTool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner", ownerMessages: () => owner as never, acpAgents: () => on.agents })
+    const spawnTool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner", acpAgents: () => on.agents })
       .find((t) => t.name === "task_spawn")!;
     const call = async (args: Record<string, unknown>) => ((await spawnTool.handler({ title: "t", brief: "b", backend: "acp", ...args } as never, {})).content[0] as { text: string }).text;
     expect(await call({ agent: "codex" })).toContain("acp.enabled is false");

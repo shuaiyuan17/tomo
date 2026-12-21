@@ -8,7 +8,6 @@ export const activity = {
     unknown: "No result was recorded, so it may or may not have happened.", openTask: "Open task", taskGone: "No longer in the task list",
     note: "Passed a note to <id>{{id}}</id>", noting: "Passing a note to <id>{{id}}</id>", noteFailed: "Couldn't pass the note to <id>{{id}}</id>",
     noteHeld: "Note to <id>{{id}}</id> held", noteQueued: "It gets this with its first turn.", noteReleased: "This lifted its pause.",
-    withOwner: "With your own message attached",
     cancel: "Cancelled a task", cancelling: "Cancelling a task", cancelFailed: "Couldn't cancel <id>{{id}}</id>", reason: "Reason: {{reason}}",
     sentTo: "Sent to <b>{{name}}</b>", sendingTo: "Sending to <b>{{name}}</b>", sendFailed: "Couldn't send to <b>{{name}}</b>",
     sentYou: "Sent you a message", sendingYou: "Sending you a message", sentHere: "Sent to this conversation",

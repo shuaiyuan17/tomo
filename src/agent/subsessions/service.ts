@@ -7,13 +7,12 @@ import { SubsessionStoreError, type SubsessionStore, type TransitionOptions, typ
 import { addOpenedPullRequests, type OpenedPullRequest } from "./pull-request-refs.js";
 import type { SubsessionEvent } from "./state-machine.js";
 import type { BackendTraits, TaskBackend } from "./backend.js";
-import type { OwnerTurnMessage } from "../audience.js";
 import { compactResult, MAX_FAIL_STREAK, settleTurn, turnProgress, turnResult, type TurnResult } from "./turn-settlement.js";
 import { ACP_SCOPE_CAUSE, NO_SESSION_CAUSE, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
 import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, type SubsessionRecord } from "./types.js";
 
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
-import { hasNewOwnerInput, hasPendingInput, isOwnerInput, mainMayRelease, sameQuestion } from "./record-helpers.js";
+import { hasNewOwnerInput, hasPendingInput, isOwnerInput, sameQuestion, waitsForOwnerWord } from "./record-helpers.js";
 import { truncate } from "../../truncate.js";
 import { ReportDelivery } from "./report-delivery.js";
 import { IdleReminder } from "./idle-reminder.js";
@@ -221,7 +220,7 @@ export class SubsessionService {
   });
   /** Every check a new task passes before it is created (spawn-admission.ts). */
   private readonly admission = new SpawnAdmission(this.host);
-  /** What a task is sent: the owner's message, a note or relay from its owning session (task-input.ts). */
+  /** What a task is sent: the owner's message, a note from its owning session (task-input.ts). */
   private readonly input = new TaskInput({
     ...this.host,
     available: () => this.available(),
@@ -373,7 +372,7 @@ export class SubsessionService {
   untrusted(): boolean { return this.upkeep.untrusted(); }
 
   /** The owning session passes something on (TaskInput.relay). */
-  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): ReturnType<TaskInput["relay"]> { return this.input.relay(id, text, ownerMessages, opts); }
+  relay(id: string, text: string, opts: { interrupt?: boolean } = {}): ReturnType<TaskInput["relay"]> { return this.input.relay(id, text, opts); }
 
   /** The owner wrote to a task (`/s <id> …`, or the web task panel): TaskInput.ownerMessage. */
   ownerMessage(scope: string, id: string, text: string, opts: Parameters<TaskInput["ownerMessage"]>[3] = {}): OwnerMessageResult { return this.input.ownerMessage(scope, id, text, opts); }
@@ -887,10 +886,7 @@ export class SubsessionService {
 
   private inputWait(record: SubsessionRecord): InputWait {
     const id = record.id;
-    // Also while the turn that asked still runs: what comes in now is held with the question.
-    if (record.status === "waiting" && record.waitingOn === "owner") {
-      return { on: record.askViaMain ? "answer" : mainMayRelease(record) ? "release" : "owner" };
-    }
+    if (record.status === "waiting" && record.waitingOn === "owner") return { on: waitsForOwnerWord(record) ? "owner" : "release" };
     const turn = this.inflight.get(id);
     const through = turn?.through ?? 0;
     // Finished, and all of it held: its turns with them failed or were
@@ -1385,9 +1381,9 @@ export class SubsessionService {
       if (outcome.ok && TERMINAL_STATUSES.has(outcome.record.status)) this.slotWaits.forget(id);
       // Out of its usage pause: the timer that would have let it go on goes too.
       if (outcome.ok && outcome.record.pausedBy?.kind !== "quota") this.gate.clearQuotaResume(id);
-      // Ended by anything but the relay that answers it, or replaced by a new
+      // Ended by anything but the note that answers it, or replaced by a new
       // question: it no longer stands.
-      if (outcome.ok && ask && event === "relay" && !outcome.record.askViaMain) {
+      if (outcome.ok && ask && event === "note" && !outcome.record.askViaMain) {
         // Answered by the main session: an unread copy of the question must not
         // be put to the owner later.
         const answered = ask;

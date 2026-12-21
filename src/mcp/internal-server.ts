@@ -184,13 +184,12 @@ function memoryCheckTools({ ownerFullPromptTurn, key: callerSessionKey, ownerSes
  * scoped to the group.
  */
 function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
-  const { access, turns, subsessions, key: callerSessionKey, ownerSession, fullAccessSession, taskGroupSession, isOwnAudience, fullAccessTurn, askOwner } = scope;
+  const { access, subsessions, key: callerSessionKey, ownerSession, fullAccessSession, taskGroupSession, isOwnAudience, fullAccessTurn, askOwner } = scope;
   return (ownerSession || fullAccessSession || taskGroupSession) && subsessions ? buildTaskOwnerTools({
     service: () => subsessions,
     scope: () => (taskGroupSession ? access.groupTaskScope(callerSessionKey)
       : (ownerSession ? isOwnAudience() : fullAccessTurn()) ? callerSessionKey : undefined),
     ...(taskGroupSession ? { groupScope: true } : {}),
-    ownerMessages: () => turns.turnOwnerMessages(callerSessionKey),
     managedReady,
     managedRepo,
     acpAgents: () => (config.acp.enabled ? config.acp.agents : undefined),

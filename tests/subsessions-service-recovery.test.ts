@@ -1,6 +1,6 @@
 import { forgetTable, loseTableToBackup, readTableFile, writeTableFile } from "./helpers/subsession-table.js";
 import { describe, expect, it, vi } from "vitest";
-import { flush, said } from "./helpers/subsession-harness.js";
+import { flush } from "./helpers/subsession-harness.js";
 import { ENDED_KEEP_MS, FINISHED_KEEP_MS, MAX_INTERRUPT_STREAK } from "../src/agent/subsessions/table-upkeep.js";
 import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import { type TaskTurnOutcome } from "../src/agent/subsessions/service-types.js";
@@ -462,7 +462,7 @@ describe("SubsessionService: a failed task hands back what it never answered", (
     h.onTurn = () => new Promise(() => {});
     h.sdk.delete(t.sessionKey);
     const before = noticeNotes(h).length;
-    expect(h.service.relay(t.id, "use the staging database, not prod", said("use the staging database, not prod")).ok).toBe(true);
+    expect(h.service.ownerMessage("dm:owner", t.id, "use the staging database, not prod").ok).toBe(true);
     await flush();
     expect(h.store.get(t.id)?.status).toBe("failed");
     const failed = noticeNotes(h).slice(before);
@@ -490,7 +490,7 @@ describe("SubsessionService: a failed task hands back what it never answered", (
     h.sdk.delete(t.sessionKey);
     // The notice note, the activity note it falls back to (the notice goes to the chat then), and the handback note all fail to write.
     h.noteWriteFails = 3;
-    expect(h.service.relay(t.id, long(6), said(long(6))).ok).toBe(true);
+    expect(h.service.ownerMessage("dm:owner", t.id, long(6)).ok).toBe(true);
     await flush();
     expect(h.store.get(t.id)).toMatchObject({ status: "failed" });
     expect(h.store.get(t.id)?.handedBack).toBeUndefined();
@@ -598,7 +598,7 @@ describe("SubsessionService: nothing of a turn is left once it ends (S8)", () =>
     const t = spawn(h);
     await flush();
     expect(turnStateLeft(h)).toEqual(["turn", "interruptible"]);
-    expect(h.service.relay(t.id, "look at this first", [], { interrupt: true })).toMatchObject({ ok: true, interrupted: true });
+    expect(h.service.relay(t.id, "look at this first", { interrupt: true })).toMatchObject({ ok: true, interrupted: true });
     await flush();
     expect(h.turns.length).toBeGreaterThan(1);
     expect(turnStateLeft(h)).toEqual([]);

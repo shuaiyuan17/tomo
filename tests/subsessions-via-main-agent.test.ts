@@ -51,39 +51,27 @@ function interceptRetryTimers(agent: Agent): Array<{ fn: () => void; ms: number;
 }
 
 describe("via-main through the Agent", () => {
-  it("task_ask: the main session gets the question in a silent turn, nothing reaches the owner's chat, and task_message with the answer resumes the task", async () => {
+  it("task_ask: the main session gets the question in a silent turn, nothing reaches the owner's chat, and its own task_message answers it and resumes the task", async () => {
     const { agent, channel } = await boot();
-    let attached: ReturnType<Agent["toolPorts"]["turns"]["turnOwnerMessages"]> = [];
-    let passed = false;
+    let answered = false;
     mockSdk.responseFn = async (text) => {
       if (text.includes('type="subsession-start"')) {
         await agent.subsessions!.ask("task:s1", "Merge PR #12 now? A) yes B) wait");
         return "";
       }
-      // The owner's answer reaches the main session: it passes it on with
-      // task_message and attach_owner_message, as the tool does.
-      if (!passed && text.includes("A, go") && !text.includes("subsession-relay")) {
-        passed = true;
-        attached = agent.toolPorts.turns.turnOwnerMessages("dm:alex");
-        agent.subsessions!.relay("s1", "They picked A.", attached);
-        return "Passing that on.";
+      // The main session decides itself, in the silent turn that reads the question.
+      if (!answered && text.includes("Merge PR #12 now?") && text.includes("subsession-message")) {
+        answered = agent.subsessions!.relay("s1", "A: merge it.").ok;
+        return "NO_REPLY";
       }
       return "NO_REPLY";
     };
     agent.subsessions!.spawn("dm:alex", { title: "Ship it", brief: "b" });
-    await waitFor(() => expect(prompts("dm:alex").some((p) => p.includes("Merge PR #12 now? A) yes B) wait") && p.includes("subsession-message"))).toBe(true));
-    expect(agent.subsessions!.get("s1")).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Merge PR #12 now? A) yes B) wait" } });
+    await waitFor(() => expect(answered).toBe(true));
+    await waitFor(() => expect(prompts("task:s1").some((p) => p.includes("The main session answers your question") && p.includes("| A: merge it."))).toBe(true));
     expect(channel.delivered.some((d) => d.text.includes("Merge PR #12"))).toBe(false);
-    // The turn read the note: it is no longer pending.
-    await waitFor(() => expect(messageNotes(agent, "dm:alex")).toEqual([]));
-    // The owner says A in the main conversation; the main session passes it on (task_message).
-    await channel.simulateMessage(makeMsg({ chatId: "12345", text: "A, go" }));
-    await waitFor(() => expect(prompts("task:s1").some((p) => p.includes("The owner's answer is in their own words below") && p.includes("· telegram] A, go"))).toBe(true));
-    // The harness copied the owner's message from that turn; the model did not retell it.
-    expect(attached).toEqual([expect.objectContaining({ text: "A, go", channel: "telegram" })]);
-    // Once that turn is over there is nothing of the owner's to attach.
-    expect(agent.toolPorts.turns.turnOwnerMessages("dm:alex")).toEqual([]);
     expect(agent.subsessions!.get("s1")!.askViaMain).toBeUndefined();
+    await waitFor(() => expect(messageNotes(agent, "dm:alex")).toEqual([]));
     await agent.stop();
   });
 

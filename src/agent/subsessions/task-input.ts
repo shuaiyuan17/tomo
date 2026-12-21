@@ -1,8 +1,9 @@
 /**
- * What a task is sent: the owner's messages and its owning session's notes
- * and relays, each stored with its origin. Only the owner's words lift an
- * owner wait and pass the cap and gate; a session note lifts only a harness
- * pause. Another scope's task is unknown here. Stateless.
+ * What a task is sent: the owner's messages and its owning session's notes,
+ * each stored with its origin. The session's note answers the task's
+ * question and lifts a harness pause; only the owner's own word wakes a task
+ * at its spend cap or after a self-restart, and passes the cap and gate.
+ * Another scope's task is unknown here. Stateless.
  */
 import { log } from "../../logger.js";
 import { ownerT } from "../../i18n/index.js";
@@ -10,10 +11,9 @@ import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } 
 import type { SubsessionEvent } from "./state-machine.js";
 import { type TaskBackend } from "./backend.js";
 import { formatRelayEvent, formatReleaseEvent, formatOwnerMessageEvent } from "./prompt.js";
-import type { OwnerTurnMessage } from "../audience.js";
 import { PENDING_INPUT_OWNER_RESERVE, TERMINAL_STATUSES, activeTotalMs, appendInput, type InputOrigin, type SubsessionRecord } from "./types.js";
 import type { MainRelease, OwnerMessageResult } from "./service-types.js";
-import { CONVERSATION_TEXT_MAX, NOT_RELEASABLE, grantQuotaPass, holdInput, inputQueueFull, mainMayRelease, ownerWords, pushConversation, takeAnsweredAsk } from "./record-helpers.js";
+import { CONVERSATION_TEXT_MAX, NOT_RELEASABLE, grantQuotaPass, holdInput, inputQueueFull, mainMayRelease, ownerWords, pushConversation, takeAnsweredAsk, waitsForOwnerWord } from "./record-helpers.js";
 import { truncate } from "../../truncate.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
 import { type TurnInFlight } from "./turn-plan.js";
@@ -42,12 +42,12 @@ export class TaskInput {
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
-  /** The owning session passes something on. */
-  relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease; interrupted?: boolean; kept?: "secret" | "unchecked" } {
+  /** The owning session passes something on: the answer to the task's question, a note, or leave to go on after a pause. */
+  relay(id: string, text: string, opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: true; released?: MainRelease; interrupted?: boolean; kept?: "secret" | "unchecked" } {
     if (!this.host.available()) return { ok: false, from: null };
     const target = this.store.get(id);
     if (target?.backend === "managed" || target?.backend === "acp") {
-      const problem = this.host.cloudTextProblem([text, ...ownerMessages.map((m) => m.text)]);
+      const problem = this.host.cloudTextProblem([text]);
       if (problem) {
         return { ok: false, from: target.status, record: target, kept: problem.reason, refused: problem.reason === "secret"
           ? `it holds ${problem.what}, and what ${target.backend === "acp" ? "an agent CLI task is told goes to the agent's vendor" : "a cloud task is told leaves this machine"}. Take it out and send it again`
@@ -58,29 +58,12 @@ export class TaskInput {
     // delivery can start a new turn (carrying it), which must not be stopped.
     const running = opts.interrupt ? this.host.inflight.get(id) : undefined;
     const inFlight = running?.interruptible ? running : undefined;
-    if (ownerMessages.length === 0) {
-      // A pause the harness made at one of its limits (usage, time on its
-      // own, no progress, failing turns) is there so the owner knows, not to
-      // keep the owning session out: its note lifts the pause, recorded as its
-      // doing.
-      const released = this.releaseByMain(id, text);
-      if (released) return released;
-    // Any other owner wait (a question, the owner's stop, a self-restart, an
-    // unrecorded wait) ends only with the owner's words: the note is held.
-      const held = this.holdForAnswer(id, text);
-      if (held) return held;
-    }
-    // Only messages the harness copied from the owner's turn are the owner's
-    // input for the owner gates; the session's own words are a note. A task
-    // waiting on its question is woken either way.
-    const origin: InputOrigin = ownerMessages.length > 0
-      ? { from: "owner", words: ownerMessages.map((m) => m.text).join("\n\n"), saidAt: Math.max(...ownerMessages.map((m) => m.at)) }
-      : { from: "main", words: text };
-    // Framed as the answer to the question the main session put to the owner
-    // (an old record's question sent straight to the owner too). A note with
-    // none of the owner's words queues a task waiting on something external,
-    // never past the cap.
-    const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r, answeredAsk) => formatRelayEvent(text, r.askViaMain?.text, ownerMessages, answeredAsk), origin);
+    const released = this.releaseByMain(id, text);
+    if (released) return released;
+    const held = this.holdForOwner(id, text);
+    if (held) return held;
+    // To a task waiting on its question, this is the answer.
+    const outcome = this.deliverInput(id, "note", (r) => formatRelayEvent(text, r.askViaMain?.text), { from: "main", words: text });
     if (!outcome.ok || !opts.interrupt) return outcome;
     return { ...outcome, interrupted: inFlight !== undefined && this.interruptTurn(id, inFlight) };
   }
@@ -140,20 +123,20 @@ export class TaskInput {
     return { ...outcome, record: this.host.safeGet(id) ?? outcome.record, released: { kind, ...(why ? { reason: why } : {}) } };
   }
 
-  /** relay() of a note alone to a task waiting for the owner: kept for the owner's wake ("answer" to a recorded question, else "paused"); undefined when the task is not waiting for the owner. */
-  private holdForAnswer(id: string, text: string): (TransitionOutcome & { held: "answer" | "paused" }) | undefined {
+  /** relay() to a task only the owner's own word wakes (a spend cap, a self-restart): kept for that wake. Undefined for any other task. */
+  private holdForOwner(id: string, text: string): (TransitionOutcome & { held: true }) | undefined {
     let refused: string | undefined;
-    let held: "answer" | "paused" | undefined;
+    let held = false;
     const record = this.store.update(id, (r) => {
-      if (r.status !== "waiting" || r.waitingOn !== "owner") return;
-      held = r.askViaMain ? "answer" : "paused";
+      if (!waitsForOwnerWord(r)) return;
+      held = true;
       refused = inputQueueFull(r, PENDING_INPUT_OWNER_RESERVE);
       if (refused) return;
       holdInput(r, formatRelayEvent(text), { from: "main", words: text });
     });
     if (!record || !held) return undefined;
     if (refused) return { ok: false, from: record.status, record, refused, held };
-    log.info({ id, held }, "A note from the main session to a sub-session waiting for the owner; kept for their wake");
+    log.info({ id }, "A note from the main session to a sub-session waiting for the owner's own word; kept for their wake");
     return { ok: true, changed: false, from: record.status, record, held };
   }
 
@@ -199,7 +182,7 @@ export class TaskInput {
 
   private deliverInput(
     id: string,
-    event: Extract<SubsessionEvent, "relay" | "note" | "owner_message">,
+    event: Extract<SubsessionEvent, "note" | "owner_message">,
     prompt: (record: SubsessionRecord, answeredAsk: string | undefined) => string,
     origin: InputOrigin,
     extra?: (record: SubsessionRecord, answeredAsk: string | undefined) => void,
@@ -213,6 +196,7 @@ export class TaskInput {
       // limit: only it wakes the task, which then works the queue down.
       guard: (r) => {
         endsOwnerWait = r.status === "waiting" && r.waitingOn === "owner";
+        if (origin.from !== "owner" && waitsForOwnerWord(r)) return "it waits for the owner's own word";
         return origin.from === "owner" && endsOwnerWait ? undefined : inputQueueFull(r);
       },
       patch: (r) => {
@@ -234,9 +218,9 @@ export class TaskInput {
       },
     });
     if (!outcome.ok) return outcome;
-    // The owner's word that ends a wait for them may be the yes to what the
-    // task asked: never handed over mid-turn (only steering is), it goes with
-    // the task's next turn, as does everything after it.
+    // What ends a wait on the owner or on the task's question may be the yes
+    // to what it asked: never handed over mid-turn (only steering is), it goes
+    // with the task's next turn, as does everything after it.
     const running = answerSeq !== undefined ? this.host.inflight.get(id) : undefined;
     if (running && answerSeq !== undefined) running.joinsBefore = Math.min(running.joinsBefore ?? Infinity, answerSeq);
     if (outcome.record.status !== "queued") {
@@ -244,9 +228,8 @@ export class TaskInput {
       return outcome;
     }
     // Queued: the main session's own note waits for its slot (a note that
-    // woke a waiting task asks the scheduler for one now). The owner's words,
-    // as a message or attached to a relay, start the task like
-    // `/s <id> start`.
+    // woke a waiting task asks the scheduler for one now). The owner's
+    // message starts the task like `/s <id> start`.
     if (origin.from !== "owner") {
       // The note is on the task already: a failed start must not fail its delivery.
       if (outcome.changed) this.host.safely(() => this.host.schedule(), "schedule after a note");

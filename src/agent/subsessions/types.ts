@@ -53,10 +53,9 @@ export interface SubsessionInput {
   seq: number;
   text: string;
   /**
-   * "owner": the owner's own words (a message, or their messages the harness
-   * copied onto a relay): never held by the cap or quota gate, handed back by
-   * a failed task. "main": the owning session's own note: answers nothing,
-   * passes no gate, restarts no cap. "harness": the harness's own, and any
+   * "owner": the owner's own message: never held by the cap or quota gate,
+   * handed back by a failed task. "main": the owning session's note: answers
+   * the task's question, passes no gate, restarts no cap. "harness": the harness's own, and any
    * input read without an origin: only input created as the owner's is theirs.
    */
   from: "owner" | "main" | "harness";
@@ -82,11 +81,8 @@ export const QUOTA_PASS_FALLBACK_MS = 60 * 60_000;
 export const PAUSE_KINDS = ["stopped_by_owner", "turns_failing", "no_progress", "active_hours_cap", "quota", "budget"] as const;
 export type PauseKind = typeof PAUSE_KINDS[number];
 
-/**
- * Pauses the owning session may lift without the owner's words: the limits
- * watched for the owner, there so somebody knows. Not a stop the owner made.
- */
-export const MAIN_RELEASABLE_PAUSES: ReadonlySet<PauseKind> = new Set<PauseKind>(["quota", "active_hours_cap", "no_progress", "turns_failing"]);
+/** Pauses the owning session's note lifts: all but a spend cap. */
+export const MAIN_RELEASABLE_PAUSES: ReadonlySet<PauseKind> = new Set<PauseKind>(["stopped_by_owner", "quota", "active_hours_cap", "no_progress", "turns_failing"]);
 // Not "budget": a cloud task at its spend cap goes on only on the owner's
 // own word (it spends real money), never on the owning session's note.
 
@@ -289,9 +285,9 @@ export interface SubsessionRecord {
   /** Recent messages the task sent out, newest last (at most SENT_KEEP). */
   sent: SubsessionSentMessage[];
   /**
-   * The question a task_ask waits on, while waiting for the owner: only the
-   * owning session's task_message with the owner's answer ends it. Dropped on
-   * any transition out of waiting(owner).
+   * The question a task_ask waits on, while waiting(owner): the owning
+   * session's task_message (its answer) or the owner's own message ends it.
+   * Dropped on any transition out of waiting(owner).
    */
   askViaMain?: {
     at: number;
@@ -302,7 +298,7 @@ export interface SubsessionRecord {
   /**
    * Why the harness paused it, while waiting for the owner. The owning session
    * lifts only a `MAIN_RELEASABLE_PAUSES` kind; other waits end with the owner's
-   * words. `resetsAt`: a quota window's reset. Dropped on leaving
+   * own message. `resetsAt`: a quota window's reset. Dropped on leaving
    * waiting(owner) or when a question replaces it.
    */
   pausedBy?: { kind: PauseKind; resetsAt?: number };

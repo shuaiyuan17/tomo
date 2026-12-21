@@ -75,6 +75,7 @@ export const subsessions = {
     background: "working (a background task is running)",
     waitingOwner: "waiting for you",
     waitingExternal: "waiting on something external",
+    waitingAnswer: "waiting for an answer to its question",
     finished: "finished",
     needsOwner: "finished, needs you",
     cancelled: "stopped",

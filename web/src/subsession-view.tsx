@@ -16,7 +16,7 @@ import { useToggleHeight } from "./motion.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { canRetrySend, compactionText, contextIsHigh, askEndsConversation, reportLeads, shownContext, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, ownerAsk, withListBackground, subsessionGroupName, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
+import { canRetrySend, compactionText, contextIsHigh, reportLeads, shownContext, contextReading, folded, planStepLook, showableTime, updateText, SUBSESSIONS_RETRY_MS, subsessionChatRows, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, subsessionAsk, withListBackground, subsessionGroupName, hasProgress, leadsWithChat, progressSummary, type PendingSubsessionMessage, type ProgressSummary, type SubsessionChatRow } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 // i18n-dynamic: tasks:subsession.error.*
@@ -110,11 +110,9 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   const chatFirst = useMemo(() => leadsWithChat(rows), [rows]);
   const follow = chatFirst && !(reportFirst && !wrote);
   const context = contextReading(shownContext(detail, current));
-  // What it asks: left out while the conversation ends with the same question, whole (a waiting task's own ask).
-  const ask = asksOwner(state) ? ownerAsk(shown) : undefined;
-  // Why a task with no question waits on the owner (it was paused), in the harness's words: small, on the state line.
-  const reason = state === "waitingOwner" && !ask ? detail?.waitingReason : undefined;
-  const asks = ask && !(state === "waitingOwner" && askEndsConversation(ask, detail?.conversation)) ? ask : undefined;
+  const asks = subsessionAsk(shown);
+  // Why it waits on the owner (it was paused), in the harness's words: small, on the state line.
+  const reason = state === "waitingOwner" ? detail?.waitingReason : undefined;
   const progress = detail && hasProgress(detail) ? detail : undefined;
   const foldLine = progress && chatFirst ? progressSummary(progress, running) : undefined;
   // Sent ones the conversation now has are done with.

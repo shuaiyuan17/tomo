@@ -538,7 +538,6 @@ function server(key: string, turn: { ownFullPrompt: boolean }) {
       isOwnAudienceTurn: () => turn.ownFullPrompt,
       ownToolRefusal: () => null,
       scopedCallerKey: (k: string) => k,
-      turnOwnerMessages: () => [],
     },
     memoryOriginFor: () => undefined,
     sessions: { getSdkSessionId: () => undefined },

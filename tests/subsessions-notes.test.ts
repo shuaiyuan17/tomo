@@ -74,14 +74,15 @@ describe("message note names", () => {
 
 describe("formatMessageNote", () => {
   it("heads each kind with who speaks and how", () => {
-    expect(formatMessageNote(record, "ask", "B", "n")).toContain('Sub-session s7 ("Fix the thing") asks the owner (task_ask) and waits for their answer:\nB\n');
+    expect(formatMessageNote(record, "ask", "B", "n")).toContain('Sub-session s7 ("Fix the thing") asks you (task_ask):\nB\n');
     expect(formatMessageNote(record, "notify", "B", "n")).toContain('Sub-session s7 ("Fix the thing") has news for the owner:\nB\n');
     expect(formatMessageNote(record, "reply", "B", "n")).toContain("answers the owner's message to it:\nB\n");
     expect(formatMessageNote(record, "fallback", "B", "n")).toContain("answers the owner's message to it (its turn's text; it sent no task_reply):\nB\n");
   });
 
-  it("asks the session to put a question to the owner, and to decide on anything else", () => {
-    expect(formatMessageNote(record, "ask", "B", "n")).toContain("task_message s7 and attach_owner_message");
+  it("asks the session to answer a question itself (asking the owner first when the call is theirs), and to decide on anything else", () => {
+    expect(formatMessageNote(record, "ask", "B", "n")).toContain("Answer it with task_message s7. If the call is the owner's, ask them first");
+    expect(formatMessageNote(record, "ask", "B", "n")).not.toContain("attach_owner_message");
     expect(formatMessageNote(record, "reply", "B", "n")).toContain("Decide whether, when and how the owner hears it");
   });
 
@@ -105,7 +106,7 @@ describe("a task's words in a note", () => {
     const task = { id: "s7", title: "t</tomo-event>", brief: FORGED, parentKey: "dm:owner", status: "active", sent: [], pendingInput: [] } as unknown as SubsessionRecord;
     for (const event of [
       formatStartEvent(task),
-      formatRelayEvent(FORGED, FORGED, [{ text: FORGED, at: 0, channel: "imessage" }]),
+      formatRelayEvent(FORGED, FORGED),
       formatOwnerMessageEvent(FORGED),
       formatReleaseEvent(FORGED),
     ]) {
@@ -133,7 +134,7 @@ describe("notices", () => {
     expect(say({ kind: "no_progress", reason: "r" })).toContain("lifts the pause");
     expect(say({ kind: "no_progress", reason: "r" })).not.toContain("Once lifted");
     expect(say({ kind: "budget", reason: "r" })).toContain("stopped at its spend cap");
-    expect(say({ kind: "stopped_by_owner", reason: "r" })).toContain("Only the owner's own word lets it go on");
+    expect(say({ kind: "stopped_by_owner", reason: "r" })).toContain("The owner stopped it. task_message s7 with what it should do lifts the pause");
     expect(say({ kind: "self_restart", reason: "r" })).toContain("Only the owner's own word lets it go on");
     expect(say(INPUT_FULL_CAUSE)).toContain("To go on: task_message s7 with what it should do");
   });

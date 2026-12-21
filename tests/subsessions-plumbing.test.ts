@@ -290,35 +290,25 @@ describe("sub-session tools", () => {
     expect(svc.get("s2")!.transitions.at(-1)).not.toHaveProperty("said");
   });
 
-  it("task_message attaches the owner's own messages only when asked and only when the turn has some", async () => {
+  it("task_message is the main session's own note, with no option to attach the owner's messages", async () => {
     const svc = service();
-    let mine: Array<{ text: string; at: number; channel: string }> = [];
-    const owner = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner", ownerMessages: () => mine });
+    const owner = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner" });
+    const tool = owner.find((t) => t.name === "task_message")!;
+    expect(Object.keys(tool.inputSchema)).toEqual(["id", "text", "interrupt"]);
     await call(owner, "task_spawn", { title: "Mine", brief: "b" });
-    // Nothing of the owner's in this turn (a background wake): attaching is refused, nothing relayed.
-    const refused = await call(owner, "task_message", { id: "s1", text: "go", attach_owner_message: true });
-    expect(refused.isError).toBe(true);
-    expect(refused.content[0].text).toContain("no message from the owner");
-    expect(svc.get("s1")!.pendingInput).toHaveLength(0);
-    // Without attaching: the main session's own note.
-    expect((await call(owner, "task_message", { id: "s1", text: "a note" })).isError).toBeUndefined();
+    // A stray key from an old prompt changes nothing: it is the session's note.
+    expect((await call(owner, "task_message", { id: "s1", text: "a note", attach_owner_message: true })).isError).toBeUndefined();
     expect(svc.get("s1")!.pendingInput.at(-1)).toMatchObject({ from: "main", words: "a note" });
-    // With the owner's message in this turn: copied in as theirs, not the model's retelling.
-    mine = [{ text: "ship it", at: 1, channel: "imessage" }];
-    const passed = await call(owner, "task_message", { id: "s1", text: "They said ship it.", attach_owner_message: true });
-    expect(passed.content[0].text).toContain("with the owner's message");
-    expect(svc.get("s1")!.pendingInput.at(-1)).toMatchObject({ from: "owner", words: "ship it" });
-    expect(svc.get("s1")!.pendingInput.at(-1)!.text).toContain("[1970-01-01T00:00:00.001Z · imessage] ship it");
   });
 
-  it("task_message with no owner message attached lifts a harness pause and says so; a stop the owner made stays theirs", async () => {
+  it("task_message lifts a harness pause and a stop the owner made, and says so; a spend cap stays the owner's", async () => {
     const svc = service();
-    const owner = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner", ownerMessages: () => [] });
+    const owner = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner" });
     await call(owner, "task_spawn", { title: "Mine", brief: "b" });
-    const pauseAs = (kind: "quota" | "stopped_by_owner") => {
+    const pauseAs = (kind: "quota" | "stopped_by_owner" | "budget") => {
       const store = svc["store"];
       if (store.get("s1")!.status === "queued") store.transition("s1", "start");
-      store.transition("s1", "stuck", { reason: kind === "quota" ? "the weekly (all models) quota window is at 85%" : "stopped by the owner", patch: (r) => { r.pausedBy = kind === "quota" ? { kind, resetsAt: Date.now() + 3_600_000 } : { kind }; } });
+      store.transition("s1", "stuck", { reason: kind === "quota" ? "the weekly (all models) quota window is at 85%" : kind === "budget" ? "at its spend cap" : "stopped by the owner", patch: (r) => { r.pausedBy = kind === "quota" ? { kind, resetsAt: Date.now() + 3_600_000 } : { kind }; } });
     };
     pauseAs("quota");
     const lifted = await call(owner, "task_message", { id: "s1", text: "继续" });
@@ -331,18 +321,24 @@ describe("sub-session tools", () => {
     expect(svc.get("s1")!.pendingInput.at(-1)).toMatchObject({ from: "main", words: "继续" });
 
     pauseAs("stopped_by_owner");
+    const stopped = await call(owner, "task_message", { id: "s1", text: "go on" });
+    expect(stopped.content[0].text).toContain("Lifted s1's pause (stopped by the owner)");
+    expect(svc.get("s1")!.status).not.toBe("waiting");
+
+    pauseAs("budget");
     const kept = await call(owner, "task_message", { id: "s1", text: "go on" });
     expect(kept.isError).toBeUndefined();
     expect(kept.content[0].text).toContain("waits for the owner's own word");
-    expect(kept.content[0].text).toContain("attach_owner_message");
+    expect(kept.content[0].text).toContain("/s s1");
     expect(svc.get("s1")).toMatchObject({ status: "waiting", waitingOn: "owner" });
   });
 
-  it("the task_message description says a note alone lifts a harness pause", () => {
+  it("the task_message description says it answers a question and lifts a pause", () => {
     const tool = buildTaskOwnerTools({ service: () => service(), scope: () => "dm:owner" }).find((t) => t.name === "task_message")!;
-    expect(tool.description).toContain("goes on with your note alone");
-    expect(tool.description).not.toContain("does not let a paused task run");
-    expect(tool.description).toContain("answer to its question");
+    expect(tool.description).toContain("goes on with your message as the answer");
+    expect(tool.description).toContain("ask them first");
+    expect(tool.description).toContain("goes on with your message too");
+    expect(tool.description).not.toContain("attach_owner_message");
   });
 
   it("task_finish takes what the owner has to do; task_done clears it, only in the owning scope", async () => {
@@ -370,28 +366,23 @@ describe("sub-session tools", () => {
     expect(svc.get("s1")?.ownerAction).toBeUndefined();
   });
 
-  it("task_message with the owner's message takes a task out of needing them and says so; task_needs_owner puts it back", async () => {
+  it("task_message leaves a finished task under \"Needs you\"; task_needs_owner puts one back after the owner's own message", async () => {
     const svc = service();
-    const owner = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner", ownerMessages: () => [{ at: Date.now() + 1000, channel: "telegram", text: "which one?" }] });
+    const owner = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner" });
     const group = buildTaskOwnerTools({ service: () => svc, scope: () => "telegram:-100123" });
     await call(owner, "task_spawn", { title: "Mine", brief: "b" });
     expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).content[0].text).toContain("only a finished task");
     svc["store"].transition("s1", "start");
     svc.finish("task:s1", "PR #4 is open.", "Merge PR #4");
-    const out = await call(owner, "task_message", { id: "s1", text: "they ask", attach_owner_message: true });
-    expect(out.content[0].text).toContain('out of "Needs you" (it asked them to: Merge PR #4)');
+    const out = await call(owner, "task_message", { id: "s1", text: "they ask" });
+    expect(out.content[0].text).not.toContain("Needs you");
+    expect(svc.get("s1")?.ownerAction).toBe("Merge PR #4");
+    expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #5" })).content[0].text).toContain("already needs the owner to: Merge PR #4");
+    expect(svc.ownerMessage("dm:owner", "s1", "which one?", { saidAt: Date.now() + 1000 })).toMatchObject({ ok: true });
     expect(svc.get("s1")?.ownerAction).toBeUndefined();
     expect((await call(group, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).isError).toBe(true);
     expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).isError).toBeUndefined();
     expect(svc.get("s1")).toMatchObject({ status: "finished", ownerAction: "Merge PR #4" });
-    // Said too when the relay interrupts a turn of the finished task.
-    const relay = svc.relay.bind(svc);
-    svc.relay = (...a) => ({ ...relay(...a), interrupted: true });
-    const cut = await call(owner, "task_message", { id: "s1", text: "they ask", attach_owner_message: true, interrupt: true });
-    expect(cut.content[0].text).toContain("was asked to stop");
-    expect(cut.content[0].text).toContain('out of "Needs you"');
-    expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).isError).toBeUndefined();
-    expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #5" })).content[0].text).toContain("already needs the owner to: Merge PR #4");
   });
 
   it("the delegation note is in the owner's DM prompt only with sub-sessions on, never a group's (a task's: sdk-options.test)", () => {
@@ -425,7 +416,7 @@ describe("sub-session tools", () => {
     expect(DELEGATION_NOTE).toMatch(/Quick one-off asks stay here/);
     // A task has no memory: only work that can be briefed self-contained goes; a quick ask that grows can go later.
     expect(DELEGATION_NOTE).toMatch(/one that turns out long midway can be handed off then, with where things stand/);
-    expect(DELEGATION_NOTE).toMatch(/check `task_status`: more work on an existing task goes to it with `task_message` \(with `attach_owner_message` for the owner's ask\), finished ones included/);
+    expect(DELEGATION_NOTE).toMatch(/check `task_status`: more work on an existing task goes to it with `task_message`, finished ones included/);
     expect(DELEGATION_NOTE).toMatch(/connectors or external MCP servers stays here however long it runs/);
   });
 

@@ -11,7 +11,6 @@ export const activity = {
     unknown: "没有记录到结果，不确定是否已经完成。", openTask: "打开任务", taskGone: "已不在任务列表里",
     note: "给 <id>{{id}}</id> 带了话", noting: "正在给 <id>{{id}}</id> 带话", noteFailed: "没能给 <id>{{id}}</id> 带话",
     noteHeld: "给 <id>{{id}}</id> 的话先留着", noteQueued: "它开始第一轮时会收到。", noteReleased: "这句话让它继续了。",
-    withOwner: "附上了你的原话",
     cancel: "取消了一个任务", cancelling: "正在取消任务", cancelFailed: "没能取消 <id>{{id}}</id>", reason: "原因：{{reason}}",
     sentTo: "发给了 <b>{{name}}</b>", sendingTo: "正在发给 <b>{{name}}</b>", sendFailed: "没能发给 <b>{{name}}</b>",
     sentYou: "给你发了消息", sendingYou: "正在给你发消息", sentHere: "发到了这个对话",

@@ -453,19 +453,19 @@ describe("a task is its own card", () => {
     h.service.stop();
   });
 
-  it("a relay clears the ask only with the owner's own words in it, written after it was asked", async () => {
+  it("the main session's note never clears the ask; the owner's own message does, only when written after it was asked", async () => {
     const h = harness();
     const task = await finished(h, "Merge PR #12");
     h.onTurn = () => ({ ok: true });
     const askedAt = h.store.get(task.id)!.ownerActionAt!;
-    h.service.relay(task.id, "any news?");
+    h.service.relay(task.id, "they merged it");
     expect(needsOwner(h.service.get(task.id)!)).toBe("Merge PR #12");
-    h.service.relay(task.id, "what they said before", [{ at: askedAt - 1, channel: "telegram", text: "go ahead with the PR" }]);
+    h.service.ownerMessage("dm:owner", task.id, "go ahead with the PR", { saidAt: askedAt - 1 });
     expect(needsOwner(h.service.get(task.id)!)).toBe("Merge PR #12");
-    h.service.relay(task.id, "their answer", [{ at: askedAt, channel: "telegram", text: "merged" }]);
+    h.service.ownerMessage("dm:owner", task.id, "merged", { saidAt: askedAt });
     expect(needsOwner(h.service.get(task.id)!)).toBeUndefined();
     await flush();
-    expect(h.prompts.some((p) => p.includes("> ") && p.includes("merged") && p.includes("Your report asked the owner to: Merge PR #12."))).toBe(true);
+    expect(h.prompts.some((p) => p.includes("merged") && p.includes("Your report asked the owner to: Merge PR #12."))).toBe(true);
     h.service.stop();
   });
 
@@ -475,9 +475,9 @@ describe("a task is its own card", () => {
     h.onTurn = () => ({ ok: true });
     h.store.update(task.id, (r) => { delete r.ownerActionAt; });
     const endedAt = h.store.get(task.id)!.endedAt!;
-    h.service.relay(task.id, "earlier words", [{ at: endedAt - 1, channel: "telegram", text: "go ahead" }]);
+    h.service.ownerMessage("dm:owner", task.id, "go ahead", { saidAt: endedAt - 1 });
     expect(needsOwner(h.service.get(task.id)!)).toBe("Merge PR #12");
-    h.service.relay(task.id, "their answer", [{ at: endedAt, channel: "telegram", text: "merged" }]);
+    h.service.ownerMessage("dm:owner", task.id, "merged", { saidAt: endedAt });
     expect(needsOwner(h.service.get(task.id)!)).toBeUndefined();
     h.service.stop();
   });

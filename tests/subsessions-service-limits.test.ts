@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { flush, said } from "./helpers/subsession-harness.js";
+import { flush } from "./helpers/subsession-harness.js";
 import { EXTERNAL_WAIT_CHECK_MS } from "../src/agent/subsessions/service.js";
 import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import { QUOTA_PASS_FALLBACK_MS, PENDING_INPUT_MAX, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
@@ -15,6 +15,7 @@ describe("SubsessionService: the wall-clock cap", () => {
       n += 1;
       // Its first turn takes it past the cap.
       if (n === 1) hh.store.update("s1", (r) => { r.activeMs = 25 * HOUR; });
+      if (turn.prompt.includes("keep going")) void hh.service.reply(turn.key, "on it");
       if (n === 3) hh.service.finish(turn.key, "done");
     }));
     h.service.start();
@@ -27,8 +28,8 @@ describe("SubsessionService: the wall-clock cap", () => {
     expect(noticeNotes(h)).toHaveLength(1);
     expect(noticeNotes(h)[0]).toContain("24 hours");
 
-    // The owner says go on (their message attached): that turn runs, and so does the continue after it.
-    expect(h.service.relay(t.id, "keep going", said("keep going")).ok).toBe(true);
+    // The owner says go on: that turn runs, and so does the continue after it.
+    expect(h.service.ownerMessage("dm:owner", t.id, "keep going").ok).toBe(true);
     await flush();
     expect(h.turns).toHaveLength(3);
     expect(h.turns[1].prompt).toContain("keep going");
@@ -103,7 +104,7 @@ describe("SubsessionService: the quota gate", () => {
     expect(noticeNotes(h)[0]).not.toContain("5-hour");
     expect(h.notices).toEqual([]);
   });
-  it("the main session's own note lifts a quota pause (no owner message attached), and the task keeps going with the window still high", async () => {
+  it("the main session's own note lifts a quota pause, and the task keeps going with the window still high", async () => {
     let n = 0;
     const h = harness({}, working((turn, hh) => { n += 1; if (n === 3) hh.service.finish(turn.key, "done"); }));
     h.quota = { window: "weekly", percent: 90 };
@@ -122,7 +123,6 @@ describe("SubsessionService: the quota gate", () => {
     expect(h.turns).toHaveLength(3);
     expect(h.turns[0].prompt).toContain("| 继续");
     expect(h.turns[0].prompt).toContain("The main session lifted your pause");
-    expect(h.turns[0].prompt).toContain("not the owner's yes");
     expect(h.store.get(t.id)?.status).toBe("finished");
     expect(noticeNotes(h)).toHaveLength(1);
     // On the record: who let it go on, and it was the main session's note, never the owner's word.
@@ -244,44 +244,52 @@ describe("SubsessionService: the quota gate", () => {
     expect(noticeNotes(h)).toHaveLength(2);
     expect(h.notices).toEqual([]);
   });
-  it("a question to the owner is never answered by the main session's own note, quota pause or not (only pauses are lifted)", async () => {
-    const h = harness({}, working((turn, hh) => { void hh.service.ask(turn.key, "Merge now?"); }));
+  it("the main session's note answers the task's question: the task goes on at once, past the slot cap, and the question's note is taken back", async () => {
+    const h = harness({ maxRunning: 1 }, working((turn, hh) => {
+      if (turn.key === "task:s2") return new Promise(() => {}); // s2 keeps the one slot
+      if (turn.prompt.includes("Yes, merge it")) hh.service.finish(turn.key, "done");
+      else void hh.service.ask(turn.key, "Merge now?");
+    }));
     h.service.start();
     const t = spawn(h);
     await flush();
-    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
-    expect(h.store.get(t.id)?.askViaMain?.text).toBe("Merge now?");
-    expect(h.store.get(t.id)?.pausedBy).toBeUndefined();
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Merge now?" } });
+    expect(h.notes.get("dm:owner")?.some((x) => x.includes("Merge now?"))).toBe(true);
+    spawn(h, "busy");
+    await flush();
+    expect(h.store.list().filter((x) => x.status === "active")).toHaveLength(1);
     const turns = h.turns.length;
-    h.quota = 90;
     const out = h.service.relay(t.id, "Yes, merge it");
-    expect(out).toMatchObject({ ok: true, changed: false, held: "answer" });
+    expect(out).toMatchObject({ ok: true, changed: true });
+    expect(out.held).toBeUndefined();
     expect(out.released).toBeUndefined();
     await flush();
-    expect(h.turns).toHaveLength(turns);
-    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", askViaMain: { text: "Merge now?" } });
-    // A pause mark left on a record that waits on a question lifts nothing either.
-    h.store.update(t.id, (r) => { r.pausedBy = { kind: "quota" }; });
-    expect(h.service.relay(t.id, "go on")).toMatchObject({ ok: true, held: "answer" });
-    await flush();
-    expect(h.turns).toHaveLength(turns);
-    // The owner's own words end the wait.
-    h.onTurn = working((turn, hh) => hh.service.finish(turn.key, "done"));
-    expect(h.service.relay(t.id, "They said yes", said("yes")).ok).toBe(true);
-    await flush();
     expect(h.turns.length).toBeGreaterThan(turns);
+    const answer = h.turns.find((x) => x.prompt.includes("Yes, merge it"))!;
+    expect(answer.key).toBe(t.sessionKey);
+    expect(answer.prompt).toContain("The main session answers your question");
+    expect(answer.prompt).toContain("Merge now?");
     expect(h.store.get(t.id)?.status).toBe("finished");
+    expect(h.notes.get("dm:owner")?.some((x) => x.includes("Merge now?")) ?? false).toBe(false);
   });
 
-  it("a stop the owner made, a self-restart and a wait that recorded nothing are not lifted by the main session's note", async () => {
-    for (const mark of [{ kind: "stopped_by_owner" as const }, undefined]) {
+  it("a stop the owner made is lifted by the main session's note like the harness's pauses; a spend cap, a self-restart and a wait that recorded nothing are not", async () => {
+    const lifted = harness({}, working());
+    lifted.quota = 90;
+    lifted.service.start();
+    const s = spawn(lifted);
+    await flush();
+    lifted.store.update(s.id, (r) => { r.pausedBy = { kind: "stopped_by_owner" }; });
+    expect(lifted.service.relay(s.id, "go on")).toMatchObject({ ok: true, released: { kind: "stopped_by_owner" } });
+    lifted.service.stop();
+    for (const mark of [{ kind: "budget" as const }, undefined]) {
       const h = harness({}, working());
       h.quota = 90;
       h.service.start();
       const t = spawn(h);
       await flush();
       h.store.update(t.id, (r) => { if (mark) r.pausedBy = mark; else delete r.pausedBy; });
-      expect(h.service.relay(t.id, "go on")).toMatchObject({ ok: true, changed: false, held: "paused" });
+      expect(h.service.relay(t.id, "go on")).toMatchObject({ ok: true, changed: false, held: true });
       await flush();
       expect(h.turns).toHaveLength(0);
       expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
@@ -325,7 +333,11 @@ describe("SubsessionService: the quota gate", () => {
 
   it("lets the owner's own word through, and runs below the threshold", async () => {
     let n = 0;
-    const h = harness({}, working((turn, hh) => { n += 1; if (n === 2) hh.service.finish(turn.key, "done"); }));
+    const h = harness({}, working((turn, hh) => {
+      n += 1;
+      if (turn.prompt.includes("go anyway")) void hh.service.reply(turn.key, "going");
+      if (n === 2) hh.service.finish(turn.key, "done");
+    }));
     h.quota = 95;
     h.service.start();
     const t = spawn(h);
@@ -333,7 +345,7 @@ describe("SubsessionService: the quota gate", () => {
     expect(h.turns).toHaveLength(0);
     // The owner's word runs (it carries the start too), and so does the
     // continue after it: their go-ahead is not used up by one turn.
-    expect(h.service.relay(t.id, "go anyway", said("go anyway")).ok).toBe(true);
+    expect(h.service.ownerMessage("dm:owner", t.id, "go anyway").ok).toBe(true);
     await flush();
     expect(h.turns).toHaveLength(2);
     expect(h.turns[0].prompt).toContain("go anyway");

@@ -139,20 +139,7 @@ export class Agent extends AgentParts {
 
   /** The owner's spaces for the web (src/spaces/service.ts). */
   webSpaces(): WebSpaceAccess {
-    return spaceService({
-      store: this.spaces,
-      tomoHome: config.tomoHome,
-      workspaceDir: config.workspaceDir,
-      replaceNote: (key, note, replaces) => {
-        while (this.pendingNotesQueue.withdrawNote(key, replaces)) { /* every older one */ }
-        return this.pendingNotesQueue.queueNote(key, note);
-      },
-      endConversation: (key) => {
-        this.liveSessionManager.closeForNewSession(key);
-        this.sessions.clearSdkSessionId(key);
-      },
-      archiveTranscripts: (key, dir) => this.sessions.archiveTranscripts(key, dir),
-    });
+    return spaceService({ store: this.spaces, retireSession: (key) => this.liveSessionManager.retirePrompt(key) });
   }
 
   /** How replies are spoken (src/voice/reply.ts); unset: no voice replies. */

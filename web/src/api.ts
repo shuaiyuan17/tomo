@@ -91,7 +91,7 @@ export function updateSpace(sessionId: string, change: { title?: string; icon?: 
   return mutate<unknown>(`/spaces/${sessionId}`, "PATCH", change, bootstrap, refresh);
 }
 
-/** Off the sidebar; its instructions, transcript and memory are archived, not deleted. */
+/** Off the sidebar and closed; its files stay where they are. */
 export function deleteSpace(sessionId: string, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<unknown> {
   return mutate<unknown>(`/spaces/${sessionId}`, "DELETE", { confirm: true }, bootstrap, refresh);
 }

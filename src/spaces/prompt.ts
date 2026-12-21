@@ -1,4 +1,4 @@
-import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
+import { neutralizeTomoEventTags } from "../tomo-event.js";
 import { SPACE_MEMORY_CORE_KB } from "../workspace/memory-index.js";
 
 /**
@@ -22,19 +22,3 @@ export function buildSpacePrompt(instructions: string, memory = ""): string {
   return `${frame}\n\n${told}\n\n${kept}`;
 }
 
-/** Matches the note `spaceInstructionsNote` writes, so a newer one replaces it. */
-export function isSpaceInstructionsNote(note: string): boolean {
-  return note.includes('<tomo-event type="space-instructions"');
-}
-
-/**
- * The new instructions for a conversation that goes on: its prompt still
- * shows the ones it began with (a resumed conversation keeps its first
- * system prompt), so this says which now hold.
- */
-export function spaceInstructionsNote(instructions: string): string {
-  const text = instructions.trim();
-  return formatTomoEvent("space-instructions", text === ""
-    ? "The owner removed this space's instructions. From now on there are none: be helpful and brief. This replaces the instructions in your prompt and any earlier note like this one."
-    : `The owner changed this space's instructions. From now on they are as below; they replace the instructions in your prompt and any earlier note like this one.\n\n${neutralizeTomoEventTags(text)}`, { name: "changed" });
-}

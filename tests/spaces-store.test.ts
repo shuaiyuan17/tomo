@@ -46,11 +46,25 @@ describe("SpaceStore", () => {
     expect(store.update("c1", { icon: "🇯🇵" }).icon).toBe("🇯🇵");
     expect(store.update("c1", { title: "Renamed" }).icon).toBe("🇯🇵");
     expect(store.update("c1", { icon: null })).not.toHaveProperty("icon");
-    for (const icon of ["", "a", "ab", "🚀🚀", " 🚀", "🚀\n", "1", 1, true, {}, "<b>", "x".repeat(40)]) {
+    expect(store.update("c1", { icon: "👍🏽" }).icon).toBe("👍🏽");
+    expect(store.update("c1", { icon: "1️⃣" }).icon).toBe("1️⃣");
+    expect(store.update("c1", { icon: "🏴󠁧󠁢󠁳󠁣󠁴󠁿" }).icon).toBe("🏴󠁧󠁢󠁳󠁣󠁴󠁿");
+    expect(store.update("c1", { icon: "🇯🇵" }).icon).toBe("🇯🇵");
+    const refused = [
+      "", "a", "ab", "1", "<b>", "x".repeat(40), 1, true, {},
+      // Two emoji, a repeated skin tone, a combining mark, a bare regional indicator.
+      "🚀🚀", "👍🏽🏽", "🚀\u0301", "e\u0301", "🇯",
+      // Control characters, whitespace, direction marks.
+      " 🚀", "🚀\n", "\u0000🚀", "🚀\u0007", "\u202e🚀", "🚀\u200f", "\u2066🚀\u2069",
+      // Text-style symbols without the emoji presentation selector.
+      "✍", "❤",
+    ];
+    for (const icon of refused) {
       expect(code(() => store.update("c1", { icon })), JSON.stringify(icon)).toBe("space_icon_invalid");
       expect(code(() => store.create("New", icon)), JSON.stringify(icon)).toBe("space_icon_invalid");
     }
-    expect(new SpaceStore(home).get("c1")).not.toHaveProperty("icon");
+    // None of the refused ones was written.
+    expect(new SpaceStore(home).get("c1")?.icon).toBe("🇯🇵");
     // Every icon the picker offers is one the store takes.
     expect(SPACE_ICON_CHOICES.filter((icon) => !isSpaceIcon(icon))).toEqual([]);
     expect(new Set(SPACE_ICON_CHOICES).size).toBe(SPACE_ICON_CHOICES.length);
@@ -93,8 +107,8 @@ describe("SpaceStore", () => {
   it("refuses an entry whose icon is not one emoji, for reading and writing, and leaves the file as it was", () => {
     mkdirSync(spacesDir(home), { recursive: true });
     const file = join(spacesDir(home), "spaces.json");
-    for (const icon of ["ab", 1, null, ""]) {
-      const raw = JSON.stringify({ nextId: 2, spaces: [{ id: "c1", title: "A", icon, createdAt: 1 }] });
+    for (const entry of [{ icon: "ab" }, { icon: 1 }, { icon: null }, { icon: "" }, { archivedAt: "yes" }, { archivedAt: null }]) {
+      const raw = JSON.stringify({ nextId: 2, spaces: [{ id: "c1", title: "A", createdAt: 1, ...entry }] });
       writeFileSync(file, raw);
       expect(code(() => store.list()), raw).toBe("space_store_unreadable");
       expect(code(() => store.update("c1", { title: "B" })), raw).toBe("space_store_unreadable");
@@ -112,22 +126,26 @@ describe("SpaceStore", () => {
     expect(readFileSync(file, "utf8")).not.toContain("pinned");
   });
 
-  it("removes a space to the archive with its record, never hands its id out again, and erases nothing", () => {
+  it("deletes a space by a mark: off the list and refused, its files where they were, its id never handed out again", () => {
     store.create("Rewrite", "✍️");
     store.writeInstructions("c1", "Be brief.", null);
     store.create("Other");
-    expect(store.remove("c1")).toEqual({ space: { id: "c1", title: "Rewrite", icon: "✍️", createdAt: 1_000 }, name: "c1-1000" });
+    expect(store.remove("c1")).toEqual({ id: "c1", title: "Rewrite", icon: "✍️", createdAt: 1_000, archivedAt: 1_000 });
     expect(store.list().map((s) => s.id)).toEqual(["c2"]);
-    const archive = join(spacesDir(home), "archive", "c1-1000");
-    expect(JSON.parse(readFileSync(join(archive, "space.json"), "utf8"))).toMatchObject({ id: "c1", title: "Rewrite" });
-    expect(readFileSync(join(archive, "files", "INSTRUCTIONS.md"), "utf8")).toBe("Be brief.");
-    expect(statSync(archive).mode & 0o777).toBe(0o700);
-    expect(code(() => store.readInstructions("c1"))).toBeUndefined();
-    expect(store.readInstructions("c1")).toBe("");
+    expect(store.get("c1")).toBeUndefined();
+    expect(new SpaceStore(home).list().map((s) => s.id)).toEqual(["c2"]);
+    expect(readFileSync(join(spacesDir(home), "c1", "INSTRUCTIONS.md"), "utf8")).toBe("Be brief.");
+    for (const call of [() => store.update("c1", { title: "x" }), () => store.writeInstructions("c1", "x", null), () => store.remove("c1")]) {
+      expect(code(call)).toBe("space_not_found");
+    }
+    expect(readFileSync(join(spacesDir(home), "c1", "INSTRUCTIONS.md"), "utf8")).toBe("Be brief.");
     expect(store.create("Third").id).toBe("c3");
-    expect(code(() => store.remove("c1"))).toBe("space_not_found");
-    // The archive folder is never taken for a space's own.
-    expect(code(() => store.readInstructions("archive"))).toBe("space_not_found");
+  });
+
+  it("counts only the spaces not deleted toward the limit", () => {
+    for (let i = 0; i < MAX_SPACES; i++) store.create(`Space ${i}`);
+    store.remove("c1");
+    expect(store.create("One more").id).toBe(`c${MAX_SPACES + 1}`);
   });
 });
 

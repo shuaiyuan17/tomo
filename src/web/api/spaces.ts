@@ -19,7 +19,7 @@ export async function updateSpace({ req, res, params, rpc }: RequestContext, epo
   json(res, 200, await rpc({ method: "space-update", epoch, sessionId, input: parsed.data }));
 }
 
-/** Its instructions, transcript and memory go to archives; nothing is deleted. */
+/** A mark in the index (SpaceStore.remove): every file stays where it is. */
 export async function deleteSpace({ req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
   const sessionId = capture(params, 0);
   if (!spaceDeleteSchema.safeParse(await body(req)).success) throw new WebError(400, "invalid_space");

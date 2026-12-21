@@ -209,10 +209,12 @@ export function sdkOptions(
   // that record on every resume; `snapshot: false` sends this prompt instead
   // and leaves the record alone: the shared variant (the record is the full
   // one's), a `groupFullAccess` group's prompt (private memory, never
-  // recorded), a group with a partial memory view (it may have changed), and a
-  // task's prompt (it names this session's mid-turn nonce, new with each build).
+  // recorded), a group with a partial memory view (it may have changed), a
+  // task's prompt (it names this session's mid-turn nonce, new with each
+  // build), and a space (its instructions and MEMORY.md as they are now).
   const systemPrompt = sessionPrompt.sharedVariant || promptIsOwners(sessionContext?.sessionKey) || !seesAllMemory(groupMemoryView(sessionContext?.sessionKey))
     || subsession !== undefined
+    || (sessionContext !== undefined && isSpaceSessionKey(sessionContext.sessionKey))
     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
     : promptBlocks;
 

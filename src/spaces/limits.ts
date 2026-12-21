@@ -1,20 +1,16 @@
 /** Shared with the web page, so no Node import here. */
 export const MAX_SPACES = 50;
 export const MAX_SPACE_TITLE_CHARS = 60;
-/** All of it goes into every turn's prompt. */
+/** All of it is in the space's prompt, sent afresh on every session it starts. */
 export const MAX_SPACE_INSTRUCTIONS_BYTES = 32 * 1024;
-/** A ZWJ family or a flag with tags runs long; past this it is no single emoji. */
+/** A bound on the input before the pattern runs; the longest RGI emoji sequences are about 15 UTF-16 units. */
 const MAX_SPACE_ICON_UNITS = 32;
+/** Unicode's recommended-for-general-interchange emoji, one sequence exactly (Node 24, Safari 17, Chrome 112). Built at run time: the `v` flag is past the compile target. */
+const ONE_RGI_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v");
 
-/**
- * A space's icon: exactly one emoji (one grapheme that is a pictograph, a
- * flag or a keycap), nothing else around it.
- */
+/** A space's icon: exactly one RGI emoji, nothing else (the store, the request schema and the page all use this). */
 export function isSpaceIcon(value: unknown): value is string {
-  if (typeof value !== "string" || value === "" || value.length > MAX_SPACE_ICON_UNITS) return false;
-  if (/[\s\p{Cc}]/u.test(value)) return false;
-  if ([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)].length !== 1) return false;
-  return /\p{Extended_Pictographic}/u.test(value) || /^\p{Regional_Indicator}{2}$/u.test(value) || /^[#*0-9]\uFE0F?\u20E3$/u.test(value);
+  return typeof value === "string" && value.length <= MAX_SPACE_ICON_UNITS && ONE_RGI_EMOJI.test(value);
 }
 
 /** The picker's starting set (with the default, three rows of eight); any single emoji can be typed instead. */

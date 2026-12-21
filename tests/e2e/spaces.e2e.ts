@@ -87,17 +87,20 @@ it("lists each space in its own section with its icon, one click away, and sets 
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${SHOTS}/spaces-desktop-instructions.png` });
   await page.getByRole("button", { name: "Save" }).click();
-  await browserExpect(page.getByText("Saved. Your next message carries them.")).toBeVisible();
+  await browserExpect(page.getByText("Saved. They apply from your next message.")).toBeVisible();
   await page.getByRole("button", { name: "Close" }).click();
   mockSdk.responseFn = () => "Another draft.";
   await field.fill("and this one");
   await field.press("Enter");
   await browserExpect(page.locator(".message.assistant").getByText("Another draft.")).toBeVisible();
-  // Still the first conversation: both replies on screen, one session built, the new text on the second turn.
+  // Still the first conversation: both replies on screen, the second turn resumed it on a prompt with the new text.
   await browserExpect(page.locator(".message.assistant").getByText("A better draft.")).toBeVisible();
   const turns = mockSdk.promptsBySession.filter((p) => p.sessionKey === "space:c1");
-  expect(mockSdk.optionsBySession.filter((o) => o.sessionKey === "space:c1")).toHaveLength(1);
-  expect(turns.at(-1)?.text).toContain("Rewrite each draft in my voice.");
+  const built = mockSdk.optionsBySession.filter((o) => o.sessionKey === "space:c1").map((o) => (o.options as { resume?: string }).resume);
+  expect(built).toHaveLength(2);
+  expect(built[1]).toBeDefined();
+  expect(turns[0]?.systemPrompt).not.toContain("Rewrite each draft in my voice.");
+  expect(turns.at(-1)?.systemPrompt).toContain("Rewrite each draft in my voice.");
   expect(turns[0]?.systemPrompt).not.toContain(mockWorkspace.systemPrompt);
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   expect(store.get("dm:owner").messages).toEqual([]);

@@ -191,7 +191,7 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
   </Popover>;
 }
 
-/** The space's instructions. A save keeps its conversation: the next message carries the new ones. */
+/** The space's instructions. A save keeps its conversation; its next turn runs on the new ones. */
 function Instructions({ store, space, onDone }: { store: WebStore; space: WebSession; onDone: () => void }) {
   const { t } = useTranslation();
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);

@@ -93,9 +93,9 @@ export interface WebSpaceAccess {
   /** `icon`: null puts the default back. */
   update(id: string, change: { title?: string; icon?: string | null }): Space;
   instructions(id: string): WebSpaceInstructions;
-  /** The conversation goes on; its next turn is told the new instructions. */
+  /** The conversation goes on; its next turn runs on the new instructions. */
   saveInstructions(id: string, text: string, rev: string | null): WebSpaceInstructions;
-  /** Off the list; its instructions, transcript and memory moved to archives, nothing deleted. */
+  /** Off every list and refused everywhere; its files stay where they are. */
   remove(id: string): Space;
 }
 

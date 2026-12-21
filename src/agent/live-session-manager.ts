@@ -1006,6 +1006,11 @@ export class LiveSessionManager {
     if (session && this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeTimedOut(key, session);
   }
 
+  /** The key's prompt changed: its live session is closed at its next idle boundary, and the conversation resumes on the new prompt. */
+  retirePrompt(key: string): void {
+    this.promptRetirement.retireKey(key);
+  }
+
   /** /new: close the session and end every dispatched turn, none retried (it would run in the new conversation). */
   closeForNewSession(key: string): void {
     // A build under way (its prompt already read) must not publish into the new conversation.

@@ -18,7 +18,7 @@ How a space links to the main DM (forwarding, hand-offs) is a later design. A sp
 | Session flow | `InboundDispatcher.enqueueMessage` → `router.resolve` → `TurnRunner` → runtime | the same; the web message names the space (`router.ts` `isAllowed` / `resolve`, `inbound-dispatcher.ts`) |
 | Runtime | Claude, or OpenCode with `runtimes.opencode.groups` | Claude or OpenCode on a listed model: owner-only, so `chooseRuntime` (`runtime/select.ts`) treats it like the owner's DM |
 | Transcript, registry | `_sessions.json` entry, `transcriptFileStem(key)` | the same, nothing new |
-| Title, list | `chatTitle` on the registry entry, set from inbound | `data/spaces/spaces.json` (id, title, icon: one emoji, `isSpaceIcon`; a `pinned` from before is ignored and not written back), since a space exists before its first message; the daemon alone writes it, under `file-lock.ts`; the web process reads it for the catalog |
+| Title, list | `chatTitle` on the registry entry, set from inbound | `data/spaces/spaces.json` (id, title, icon: one RGI emoji, `isSpaceIcon`; `archivedAt` once deleted; a `pinned` from before is ignored and not written back), since a space exists before its first message; the daemon alone writes it, under `file-lock.ts`; the web process reads it for the catalog |
 | Instructions | (none) | `data/spaces/<id>/INSTRUCTIONS.md`, written by the daemon |
 | Prompt | `buildSystemPrompt` with the shared variant | `buildSessionPrompt` (`agent/session-prompt.ts`) takes the space's instructions as its static prompt, as sub-sessions take theirs; `# SESSION` and `# RUNTIME` stay |
 | Tools | per group policy | its six memory tools only (`SPACE_MEMORY_TOOL_NAMES`): `tools: []`, `tomo-internal` with those tools alone and `allowedTools` naming them, no external MCP, plugins, skills or CLAUDE.md (`sdk-options.ts`); on OpenCode `builtinTools: []` and those tools (`opencode-wiring.ts`) |
@@ -27,8 +27,8 @@ How a space links to the main DM (forwarding, hand-offs) is a later design. A sp
 | Web list | session picker (`data.ts` `catalog()`, `sidebar.tsx` `SessionPicker`), read-only | not in the picker: the sidebar's Spaces section lists each one (`spaces.tsx`), one click to its conversation (`WebSession.kind` `"space"`, `icon`); the command palette finds it too |
 | Web writes | refused | owner only: `api/chat.ts` and `WebChannel.receiveOne` accept the owner's DM or a space |
 | Delivery | not live in the web; read back from the transcript | as the owner's web turns: block by block to the request (`WebChannel.deliver`, the receipt carries the space's session id); the request journal records the space, so an interrupted request is shown and told only there |
-| Instructions change | (none) | the conversation goes on. The SDK resends a conversation's first prompt on every resume, so the new text goes to its next turn as a durable pending note (`space-instructions`, `spaceInstructionsNote`), redelivered until a turn completes with it; a newer save replaces a note still queued. A new conversation is built on the file as it then is |
-| Delete | (none) | `remove` in `spaceService` (`src/spaces/service.ts`): off the list first; the live session closed and unlinked; `data/spaces/<id>/` and the space's record to `data/spaces/archive/<id>-<time>/`, the transcript files there too (`SessionStore.archiveTranscripts`), the memory to `memory/private/archive/spaces/<id>-<time>/` (under `private/`, so no group sees more than before). Nothing is erased; the id is never handed out again |
+| Instructions change | (none) | the conversation goes on. A space's prompt is sent with `snapshot: false` (`sdk-options.ts`): every session it starts, a resume after a restart or a compaction included, sends the prompt as the files are then, not the SDK's record of the first. Saving writes the file and retires the live session at its next idle boundary (`LiveSessionManager.retirePrompt`, never mid-turn); the next turn resumes the conversation on the new prompt. Unchanged instructions give the same bytes, so the prompt cache still hits |
+| Delete | (none) | a mark: `archivedAt` on the space's entry in `spaces.json`, one write (`SpaceStore.remove`). It leaves every list (sidebar, picker, command palette), the router and every route refuse it, and its live session is retired at its next idle boundary, so a turn under way finishes and its reply lands where the space's always did. Nothing moves: instructions, transcript, SDK conversation (its registry link stays active, so it never expires) and memory stay where they are. The id is never handed out again |
 
 ## Security
 
@@ -52,7 +52,6 @@ How a space links to the main DM (forwarding, hand-offs) is a later design. A sp
 ### Known limitations
 
 - **Link-swap race.** Paths are checked, then opened (`placeOk` and the check right before the rename on write; the real-path check after opening on read). Another process on the machine could swap a folder for a link between the two. That needs a process that can already read the whole machine, so no directory-handle-based operations are used.
-- **Instructions after a compaction.** A change of instructions is told once, as a note in the conversation; the conversation's first prompt still holds the earlier text. A compaction that summarizes the note away leaves the earlier instructions in force until the next change or a new conversation.
 - The memory-store guard matches literal paths in tool calls and shell commands; a script that builds the path at run time is not caught (see the trust model).
 
 ## Not in this PR

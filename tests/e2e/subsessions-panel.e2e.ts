@@ -294,6 +294,39 @@ it("leads with what the task is doing until something is said, then folds it int
   await browserExpect(chat.locator('[data-from="task"]').filter({ hasText: "It races the first paint." })).toBeVisible();
 });
 
+it("greys the steps not ticked once the task finishes, and after a reopen until it sets a new plan", async () => {
+  const service = agent.subsessions!;
+  expect(service.spawn("dm:owner", { title: "Fix the flaky test", brief: "Find why signals.e2e flakes and fix it." }).ok).toBe(true);
+  service.setPlan("task:s1", [{ step: "Fix the wait", status: "in_progress" }, { step: "Open a PR" }], [{ step: "Read the test" }]);
+  await service.reply("task:s1", "It races the first paint.");
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const row = rail().locator('[data-subsession-row="s1"]');
+  await browserExpect(row.locator("[data-progress]")).toHaveAttribute("data-progress", "1/3");
+  await row.getByRole("button").click();
+  const chat = rail().locator('[data-subsession="s1"]');
+  const fold = chat.getByTestId("subsession-progress");
+  const summary = fold.getByTestId("subsession-progress-summary");
+  await browserExpect(summary).toHaveText("Fix the wait");
+  await fold.getByRole("button").first().click();
+  const looks = () => fold.locator("[data-look]").evaluateAll((els) => els.map((el) => `${el.getAttribute("data-look")}: ${el.textContent}`));
+
+  const nothingUnderWay = async () => {
+    await expect.poll(looks).toEqual(["left: Fix the wait", "left: Open a PR"]);
+    await browserExpect(summary).not.toContainText("Fix the wait");
+    await browserExpect(fold.getByRole("button").first()).not.toContainText("/3");
+    await browserExpect(fold.locator(".shimmer")).toHaveCount(0);
+  };
+  service.finish("task:s1", "Fixed.");
+  await nothingUnderWay();
+  service.reopen("task:s1");
+  await browserExpect(fold.getByTestId("subsession-updates")).toContainText("Reopened");
+  await nothingUnderWay();
+
+  service.setPlan("task:s1", [{ step: "Answer the review", status: "in_progress" }], [], "review comments");
+  await browserExpect(summary).toHaveText("Answer the review");
+  expect(await fold.locator("[data-look=left]").count()).toBe(0);
+});
+
 it("keeps the rail's content centred, gap for gap, and both input bars' placeholders on the bar's middle: desktop and phone", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Fix the flaky test", brief: "Find why signals.e2e flakes and fix it." }).ok).toBe(true);
   expect(agent.subsessions!.setPlan("task:s1", [{ step: "Run it in a loop", status: "in_progress" }, { step: "Fix the wait" }], [{ step: "Read the test" }]).ok).toBe(true);

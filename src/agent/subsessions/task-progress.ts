@@ -85,6 +85,7 @@ export class TaskProgress {
         missing = (r.plan ?? []).map((step) => step.text).filter((text) => !finishedTexts.has(text) && !kept.has(text));
         return;
       }
+      if (r.status === "finished") r.planRenewed = true;
       const ahead = new Set((r.plan ?? []).map((step) => step.text));
       if (planChanged) {
         changed = true;

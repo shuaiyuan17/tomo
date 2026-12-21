@@ -155,8 +155,20 @@ export interface SubsessionCompaction {
 /** A step still ahead in a task's plan (task_plan). Done steps leave the plan for the history. */
 export interface SubsessionPlanStep {
   text: string;
-  status: "pending" | "in_progress";
+  /** `left`: not done when the task finished, and no plan set since it was reopened. */
+  status: "pending" | "in_progress" | "left";
 }
+
+/** The plan as it stands: once the task has finished, no step of it is under way or still to come. */
+export function standingPlan(record: Pick<SubsessionRecord, "plan" | "status">): SubsessionPlanStep[] {
+  const plan = record.plan ?? [];
+  return record.status === "finished" ? leftSteps(plan) : plan;
+}
+export function leftSteps(plan: readonly SubsessionPlanStep[]): SubsessionPlanStep[] {
+  return plan.map((step) => ({ ...step, status: "left" }));
+}
+/** How each step of a plan reads in the texts a model gets. */
+export const PLAN_STATUS_WORDS = { in_progress: "in progress", pending: "not started", left: "left when the task finished" } as const satisfies Record<SubsessionPlanStep["status"], string>;
 
 export interface SubsessionRecord {
   /** Short id, unique across every owning scope: `s1`, `s2`, … */
@@ -204,6 +216,8 @@ export interface SubsessionRecord {
   restartRequested: boolean;
   /** The steps still ahead, in order, as task_plan last set them (at most PLAN_MAX_STEPS). Unset: no plan. */
   plan?: SubsessionPlanStep[];
+  /** task_plan was called since the task finished: a reopen keeps that plan as the new one. */
+  planRenewed?: true;
   /** Plan steps marked done, oldest first, at most DONE_STEPS_KEEP. Unset on records written before plans existed. */
   doneSteps?: SubsessionDoneStep[];
   /** How many plan steps were done since it was started or last reopened (doneSteps is trimmed). Unset: not counted yet. */

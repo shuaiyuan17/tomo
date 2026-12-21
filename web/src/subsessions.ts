@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
+import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { api, SUBSESSION_GROUPS } from "./api.js";
 import { i18n } from "./i18n/index.js";
 import { holdReload } from "./safe-reload.js";
@@ -77,7 +77,8 @@ export function askingSubsessions(tasks: readonly ShownTask[]): number {
 }
 
 /** The step in progress moves only while the task is working; waiting, it is held still. */
-export function planStepLook(status: "pending" | "in_progress", running: boolean): "running" | "paused" | "pending" {
+export function planStepLook(status: WebSubsessionPlanStep["status"], running: boolean): "running" | "paused" | "pending" | "left" {
+  if (status === "left") return "left";
   if (status !== "in_progress") return "pending";
   return running ? "running" : "paused";
 }
@@ -239,14 +240,14 @@ export function reportLeads(rows: readonly SubsessionChatRow[]): SubsessionChatR
   return report ? [report, ...rows.filter((row) => row !== report)] : [...rows];
 }
 
-/** The current step, else the next, else the latest update (its line before a milestone), else the last done step. */
+/** Steps left from before the task finished are not counted, nor named as current or next. The current step, else the next, else the latest update (its line before a milestone), else the last done step. */
 export interface ProgressSummary { text: string; look: "running" | "paused" | "pending" | "update" | "done"; done: number; total?: number }
 export function progressSummary(detail: Pick<WebSubsessionDetail, "plan" | "doneSteps" | "updates" | "checkpoint" | "compactions">, running: boolean): ProgressSummary | undefined {
   const done = detail.doneSteps?.length ?? 0;
-  const plan = detail.plan ?? [];
+  const plan = (detail.plan ?? []).filter((step) => step.status !== "left");
   const total = plan.length ? { total: done + plan.length } : {};
   const now = plan.find((step) => step.status === "in_progress");
-  if (now) return { text: now.text, look: planStepLook("in_progress", running), done, ...total };
+  if (now) return { text: now.text, look: running ? "running" : "paused", done, ...total };
   const [next] = plan;
   if (next) return { text: i18n.t("tasks:subsession.progress.next", { step: next.text }), look: "pending", done, ...total };
   const lines = (detail.updates ?? []).filter((u) => updateText(u));

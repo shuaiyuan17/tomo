@@ -284,7 +284,7 @@ describe("a sub-session's plan, done steps and updates", () => {
     expect(subsessionView(record("s1", { plan, status: "finished", endedAt: NOW }), "dm:owner", NOW, false)).not.toHaveProperty("step");
   });
 
-  it("caps the updates it sends, keeps done steps in order, and shows the plan only while the task is open", () => {
+  it("caps the updates it sends, keeps done steps in order, and shows a finished task's plan as left", () => {
     // Every update the record keeps is shown, whatever its milestones.
     const updates = Array.from({ length: UPDATES_KEEP }, (_, i) => ({ at: NOW - 1000 + i, text: `u${i}` }));
     const milestones = Array.from({ length: TRANSITION_LOG_KEEP }, (_, i) => ({ at: NOW - 2000 + i, from: "active" as const, to: "finished" as const, event: "finish" }));
@@ -299,7 +299,8 @@ describe("a sub-session's plan, done steps and updates", () => {
     expect(open.plan).toEqual(plan);
     expect(open.doneSteps).toEqual(doneSteps);
     const ended = subsessionDetail(record("s1", { plan, doneSteps, status: "finished", endedAt: NOW }), "dm:owner", NOW, false)!;
-    expect(ended).not.toHaveProperty("plan");
+    expect(ended.plan).toEqual([{ text: "Write tests", status: "left" }, { text: "Open the PR", status: "left" }]);
+    expect(subsessionDetail(record("s1", { plan, status: "cancelled", endedAt: NOW }), "dm:owner", NOW, false)).not.toHaveProperty("plan");
     expect(ended.doneSteps).toEqual(doneSteps);
     // Nothing to show, nothing sent; and the list rows never carry any of it.
     const bare = subsessionDetail(record("s1"), "dm:owner", NOW, false)!;

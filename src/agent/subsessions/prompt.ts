@@ -5,10 +5,12 @@ import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { SHELF_DIR } from "../../shelf/files.js";
 import { truncate } from "../../truncate.js";
 import { findAttachmentTags } from "../text-utils.js";
-import type { ManagedRepoState, SubsessionConversationEntry, SubsessionRecord } from "./types.js";
+import { PLAN_STATUS_WORDS, standingPlan, type ManagedRepoState, type SubsessionConversationEntry, type SubsessionRecord } from "./types.js";
 
 /** Where the owner's Shelf is (src/shelf/files.ts): the configured workspace's shelf/. */
 const SHELF_PATH = join(defaultRuntimePaths.workspaceDir, SHELF_DIR);
+
+const KEEP_PLAN = "Each time you finish a step, move it into `done` right then, and go over the whole plan before task_finish: the owner sees what you did not tick as left undone. After task_reopen, set the plan for the new work.";
 
 /**
  * A sub-session's system prompt, not buildSystemPrompt(): no identity,
@@ -31,7 +33,7 @@ The owner's own words arrive as <tomo-event type="subsession-owner-message">. Th
 
 ## Keeping track
 Silent; the owner sees these when they look.
-- task_plan: your checklist of steps. Keep it current.
+- task_plan: your checklist of steps. ${KEEP_PLAN}
 - task_update: each choice you make, finding that changes the plan, scope change, or block, with its reason in the same line. Not for finishing a step.
 - task_checkpoint: side effects so far and anything you ruled out. Survives compaction and restarts.
 - task_status: your own record.
@@ -83,7 +85,7 @@ When the start message names a repository, it is cloned for you, read-only: git 
 
 ## Keeping track
 Silent; the owner sees these when they look.
-- task_plan: your checklist of steps. Keep it current.
+- task_plan: your checklist of steps. ${KEEP_PLAN}
 - task_update: each choice you make, finding that changes the plan, scope change, or block, with its reason in the same line. Not for finishing a step.
 - task_checkpoint: side effects so far and anything you ruled out.
 - task_status: your own record.
@@ -126,7 +128,7 @@ The owner's own words arrive as <tomo-event type="subsession-owner-message">. Th
 
 ## Keeping track
 Silent; the owner sees these when they look.
-- task_plan: your checklist of steps. Keep it current.
+- task_plan: your checklist of steps. ${KEEP_PLAN}
 - task_update: each choice you make, finding that changes the plan, scope change, or block, with its reason in the same line. Not for finishing a step.
 - task_checkpoint: side effects so far and anything you ruled out.
 - task_status: your own record.
@@ -319,7 +321,7 @@ function recordReminder(record: SubsessionRecord): string {
   const lines = [`Task: ${record.title}`, `Status: ${record.status}`];
   if (record.plan?.length) {
     lines.push("Plan (steps still ahead):");
-    for (const step of record.plan) lines.push(`- [${step.status === "in_progress" ? "in progress" : "not started"}] ${step.text}`);
+    for (const step of standingPlan(record)) lines.push(`- [${PLAN_STATUS_WORDS[step.status]}] ${step.text}`);
   }
   const doneSteps = (record.doneSteps ?? []).slice(-5);
   if (doneSteps.length > 0) {

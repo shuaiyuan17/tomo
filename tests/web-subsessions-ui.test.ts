@@ -11,6 +11,7 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(planStepLook("in_progress", true)).toBe("running");
     expect(planStepLook("in_progress", false)).toBe("paused");
     expect(planStepLook("pending", true)).toBe("pending");
+    expect(planStepLook("left", true)).toBe("left");
     const waiting = (waitingOn: "owner" | "external") => isWorkingState(subsessionState({ status: "waiting", waitingOn, working: false }));
     expect(planStepLook("in_progress", waiting("owner"))).toBe("paused");
     expect(planStepLook("in_progress", waiting("external"))).toBe("paused");
@@ -165,6 +166,8 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(progressSummary({ plan: [{ text: "Test it", status: "in_progress" }] }, false)).toMatchObject({ look: "paused", done: 0, total: 1 });
     expect(progressSummary({ doneSteps, plan: [{ text: "Ship", status: "pending" }] }, true)).toEqual({ text: "Next: Ship", look: "pending", done: 2, total: 3 });
     // No plan left (an ended task): its own latest line before a milestone, with no count.
+    // Steps left from before the task finished: neither current, nor next, nor counted.
+    expect(progressSummary({ doneSteps, updates, plan: [{ text: "Ship", status: "left" }] }, true)).toEqual({ text: "Chose B", look: "update", done: 2 });
     expect(progressSummary({ doneSteps, updates }, false)).toEqual({ text: "Chose B", look: "update", done: 2 });
     expect(progressSummary({ doneSteps, updates: [updates[0]] }, false)).toEqual({ text: "Wrote the fix", look: "done", done: 2 });
     expect(progressSummary({ updates: [updates[0]] }, false)).toEqual({ text: "Finished", look: "update", done: 0 });

@@ -635,6 +635,7 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...(typeof r.ownerAction === "string" && r.ownerAction.trim() ? { ownerAction: r.ownerAction } : { ownerAction: undefined }),
     ...(isTimestamp(r.ownerActionAt) ? { ownerActionAt: r.ownerActionAt } : { ownerActionAt: undefined }),
     ...(Array.isArray(r.plan) ? { plan: parsePlan(r.plan) } : { plan: undefined }),
+    planRenewed: r.planRenewed === true ? true : undefined,
     ...(typeof r.stepsDone === "number" && Number.isSafeInteger(r.stepsDone) && r.stepsDone >= 0 ? { stepsDone: r.stepsDone } : { stepsDone: undefined }),
     ...(Array.isArray(r.doneSteps) ? { doneSteps: parseDoneSteps(r.doneSteps) } : { doneSteps: undefined }),
     openedPullRequests: Array.isArray(r.openedPullRequests) ? parseOpenedPullRequests(r.openedPullRequests) : undefined,
@@ -894,7 +895,7 @@ function parsePlan(raw: unknown[]): SubsessionPlanStep[] {
     const { text, status } = e as { text?: unknown; status?: unknown };
     const line = typeof text === "string" ? oneLine(text, PLAN_STEP_MAX) : "";
     if (!line) continue;
-    const step = byText.get(line) ?? { text: line, status: "pending" as const };
+    const step: SubsessionPlanStep = byText.get(line) ?? { text: line, status: status === "left" ? "left" : "pending" };
     if (status === "in_progress") step.status = "in_progress";
     byText.set(line, step);
   }

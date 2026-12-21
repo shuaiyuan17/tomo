@@ -8,6 +8,7 @@ import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import { validateTaskModel } from "../src/agent/subsessions/spawn-admission.js";
 import { DONE_STEPS_KEEP, PLAN_MAX_STEPS, PLAN_STEP_MAX, UPDATES_KEEP, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
+import { subsessionDetail } from "../src/web/subsessions-view.js";
 import { harness, messageNotes, noticeNotes, path, spawn, useTempTable, working, type Harness, isNoticeNote } from "./subsessions-service-harness.js";
 
 useTempTable();
@@ -1282,6 +1283,55 @@ describe("progress, plan and updates", () => {
     h.service.finish(t.sessionKey, "done");
     expect(h.service.reopen(t.sessionKey).ok).toBe(true);
     expect(h.store.get(t.id)!.stepsDone).toBe(0);
+  });
+
+  describe("steps not ticked when the task finishes", () => {
+    const seen = (h: ReturnType<typeof idle>, id: string) => {
+      const { plan, step, progress } = subsessionDetail(h.store.get(id)!, h.store.get(id)!.parentKey, Date.now(), false)!;
+      return { plan: plan?.map((s) => `${s.status}: ${s.text}`), step, progress };
+    };
+    const finished = () => {
+      const h = idle();
+      const t = spawn(h);
+      h.service.setPlan(t.sessionKey, [{ step: "B", status: "in_progress" }, { step: "C" }], [{ step: "A" }]);
+      expect(seen(h, t.id)).toEqual({ plan: ["in_progress: B", "pending: C"], step: "B", progress: { done: 1, total: 3 } });
+      expect(h.service.finish(t.sessionKey, "done").ok).toBe(true);
+      return { h, t };
+    };
+    const left = { plan: ["left: B", "left: C"], step: undefined, progress: undefined };
+
+    it("are left, and nothing is under way or counted", () => {
+      const { h, t } = finished();
+      expect(seen(h, t.id)).toEqual(left);
+    });
+
+    it("stay left after a reopen, across a re-read and a second finish", () => {
+      const { h, t } = finished();
+      expect(h.service.reopen(t.sessionKey).ok).toBe(true);
+      expect(seen(h, t.id)).toEqual(left);
+      expect(new SubsessionStore(h.store.path).get(t.id)!.plan!.map((s) => s.status)).toEqual(["left", "left"]);
+      h.service.finish(t.sessionKey, "done again");
+      h.service.reopen(t.sessionKey);
+      expect(seen(h, t.id)).toEqual(left);
+    });
+
+    it("give way to the plan set after a reopen, even one in the same words", () => {
+      const { h, t } = finished();
+      h.service.reopen(t.sessionKey);
+      expect(h.service.setPlan(t.sessionKey, [{ step: "B" }, { step: "C", status: "in_progress" }, { step: "D" }]).ok).toBe(true);
+      expect(seen(h, t.id)).toEqual({ plan: ["pending: B", "in_progress: C", "pending: D"], step: "C", progress: { done: 0, total: 3 } });
+    });
+
+    it("give way to a plan set between the finish and the reopen, for that reopen only", () => {
+      const { h, t } = finished();
+      h.service.setPlan(t.sessionKey, [{ step: "D", status: "in_progress" }], [{ step: "B" }, { step: "C" }]);
+      expect(seen(h, t.id)).toMatchObject({ plan: ["left: D"], step: undefined });
+      h.service.reopen(t.sessionKey);
+      expect(seen(h, t.id)).toEqual({ plan: ["in_progress: D"], step: "D", progress: { done: 0, total: 1 } });
+      h.service.finish(t.sessionKey, "done again");
+      h.service.reopen(t.sessionKey);
+      expect(seen(h, t.id)).toEqual({ plan: ["left: D"], step: undefined, progress: undefined });
+    });
   });
 
   it("asks for a reason to drop, reword or reorder a step still ahead, and files it as an update", () => {

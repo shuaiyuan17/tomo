@@ -204,10 +204,10 @@ function Doing({ plan, done, running, roomy }: { plan?: WebSubsessionPlanStep[];
     <ol className="m-0 flex list-none flex-col gap-1 p-0">
       {finished.slice(earlier).map((step, i) => doneLine(step, i + earlier))}
       {(plan ?? []).map((step, i) => { const look = planStepLook(step.status, running); return <li key={`p${i}`} data-step={step.status} data-look={look} className="flex items-start gap-1.5 text-[12px] leading-snug">
-        {look === "pending" ? <Circle aria-hidden="true" className="mt-[2px] size-3 shrink-0 text-muted-foreground/60" />
+        {look === "pending" || look === "left" ? <Circle aria-hidden="true" className="mt-[2px] size-3 shrink-0 text-muted-foreground/60" />
           : <CircleDot aria-hidden="true" className={cn("mt-[2px] size-3 shrink-0", look === "running" ? "text-primary" : "text-muted-foreground")} />}
-        <span className="sr-only">{look === "pending" ? t("subsession.doing.pending") : t("subsession.doing.inProgress")}: </span>
-        <span className={cn("min-w-0 [overflow-wrap:anywhere]", look === "pending" ? "text-muted-foreground" : look === "running" ? "font-medium text-foreground/90" : "font-medium text-foreground/70")}>
+        {look === "left" ? null : <span className="sr-only">{look === "pending" ? t("subsession.doing.pending") : t("subsession.doing.inProgress")}: </span>}
+        <span className={cn("min-w-0 [overflow-wrap:anywhere]", look === "pending" || look === "left" ? "text-muted-foreground" : look === "running" ? "font-medium text-foreground/90" : "font-medium text-foreground/70")}>
           {look === "running" ? <span className="shimmer">{step.text}</span> : step.text}</span>
       </li>; })}
     </ol>

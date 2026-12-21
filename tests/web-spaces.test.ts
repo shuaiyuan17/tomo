@@ -98,6 +98,8 @@ describe("a space", () => {
   it("takes no attachment", async () => {
     web.createSpace("Rewrite");
     expect(await refusal(web.receive({ requestId: randomUUID(), text: "", targetId: spaceId, refiled: ["/tmp/x.pdf"] }))).toBe("400 space_attachments");
+    // Nor a Shelf file to ask about: it has no tool to open it with, and the path names the owner's files.
+    expect(await refusal(web.receive({ requestId: randomUUID(), text: "", targetId: spaceId, shelf: { path: "notes.md" } }))).toBe("400 space_attachments");
   });
 
   it("is not admitted by the router while the space does not exist", async () => {

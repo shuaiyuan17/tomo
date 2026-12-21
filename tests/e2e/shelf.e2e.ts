@@ -1102,14 +1102,21 @@ it("on a wide screen a PDF shows in the pane, in the browser's own viewer, with 
   // A new tab (the browser's viewer on its own) and the download are one click away. The new tab is a
   // same-origin wrapper (about:blank) that frames the PDF route, as the pane does — not a blob: of the
   // bytes, which inherits the app's object-src 'none' and so opens blank in the browser's own PDF viewer.
-  const popup = page.waitForEvent("popup");
-  // Nothing reads the raw file bytes for a new tab: that path is the blob: one this fix replaced.
+  // Watched across the context, since the new tab is its own page: the route actually loads there (not a
+  // 403/404 the viewer would blank on), and nothing reads the raw file bytes (the blob: path this fix replaced).
+  const framed: { status: number; type: string }[] = [];
   let readBytes = false;
-  page.on("response", (r) => { if (r.url().includes("/api/v1/shelf/file?name=Reading%20list.pdf")) readBytes = true; });
+  page.context().on("response", (r) => {
+    if (r.url().includes("/api/v1/shelf/pdf?name=Reading%20list.pdf")) framed.push({ status: r.status(), type: r.headers()["content-type"] ?? "" });
+    if (r.url().includes("/api/v1/shelf/file?name=Reading%20list.pdf")) readBytes = true;
+  });
+  const popup = page.waitForEvent("popup");
   await pane.getByRole("button", { name: "Open Reading list.pdf in a new tab" }).click();
   const tab = await popup;
   await browserExpect(tab).toHaveURL("about:blank");
   await browserExpect(tab.locator("iframe")).toHaveAttribute("src", "/api/v1/shelf/pdf?name=Reading%20list.pdf");
+  // The framed route served the PDF to the new tab: HTTP 200, application/pdf.
+  await browserExpect.poll(() => framed.find((h) => h.status === 200 && h.type.startsWith("application/pdf")) ?? framed).toMatchObject({ status: 200 });
   expect(readBytes).toBe(false);
   const download = page.waitForEvent("download");
   await pane.getByRole("button", { name: "Download Reading list.pdf" }).click();

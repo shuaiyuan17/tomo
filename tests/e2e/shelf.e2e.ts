@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -684,7 +684,7 @@ it("an Undo that fails stays, one per file, with Try again, past its time and ot
   await deleteRow("Bravo");
   await toast.getByRole("button", { name: "Undo" }).click();
   await browserExpect(stuck).toHaveCount(2);
-  await browserExpect(stuck.first()).toContainText("Couldn't put it back. It's still in the shelf's trash");
+  await browserExpect(stuck.first()).toContainText("Couldn't put back “a.md”. It's still in the shelf's trash");
   // Another notice comes and goes beside them; the time passes; they stay.
   await page.locator('[data-shelf-item="c.md"]').click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Copy link" }).click();
@@ -1332,6 +1332,7 @@ it("chooses several files as Finder does (⌘ and Shift clicks, ⌘A, Escape) an
   await bar.getByRole("button", { name: "Delete selected" }).click();
   const dialog = page.locator("[data-shelf-delete-dialog]");
   await browserExpect(dialog.getByRole("heading")).toHaveText("Delete 2 files?");
+  await browserExpect(dialog.locator("[data-shelf-delete-names]")).toHaveText("“Alpha” and “Bravo”");
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 2 files");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
@@ -1393,7 +1394,7 @@ it("deletes a whole folder file by file into the trash, then the empty folder; U
   await page.locator('[data-shelf-folder="Other"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete folder…" }).click();
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-  await browserExpect(page.locator("[data-shelf-toast-stuck]")).toContainText("The folder “Other” still holds something");
+  await browserExpect(page.locator("[data-shelf-toast-stuck]")).toContainText("The folder “Other” wasn't removed: it still holds something the list doesn't show.");
   expect(readFileSync(join(shelf, "Other", ".hidden"), "utf8")).toBe("dot");
   expect(existsSync(join(shelf, "Other", "kept.md"))).toBe(false);
 });
@@ -1416,4 +1417,132 @@ it("draws the shelf without boxes: folder tags filled, not outlined; rows unboxe
   }
   // The title's rule keeps its pixel, so the header lines up with the Study's tabs, but is not drawn.
   expect(await page.locator("#shelf h1 >> xpath=..").evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe("rgba(0, 0, 0, 0)");
+});
+
+it("chooses only rows that show: ⌘A and Shift pass over a folded batch, folding lets go of what was chosen in it, and the dialog names what goes", async () => {
+  put("alpha.md", "# Alpha\n", 10);
+  for (const [i, name] of ["one", "two", "three", "four"].entries()) put(`Shots/${name}.png`, Buffer.from("png"), 600 + i * 60);
+  put("bravo.md", "# Bravo\n", 3000);
+  await goShelf();
+  const bar = page.getByRole("toolbar", { name: "Selected files" });
+  const row = (title: string) => page.getByRole("button", { name: `Open ${title}` });
+  const batch = page.locator('[data-shelf-batch="Shots"]');
+  await browserExpect(batch).toHaveCount(1);
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await page.keyboard.press("ControlOrMeta+a");
+  await browserExpect(bar).toContainText("2 selected");
+  await page.keyboard.press("Escape");
+  // Shift from Alpha to Bravo: the folded batch between them is not part of the run.
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await row("Bravo").click({ modifiers: ["Shift"] });
+  await browserExpect(bar).toContainText("2 selected");
+  await page.keyboard.press("Escape");
+  // Unfolded, they can be chosen; folded again, they are let go, so a delete takes only what shows.
+  await batch.click();
+  await row("one.png").click({ modifiers: ["ControlOrMeta"] });
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await browserExpect(bar).toContainText("2 selected");
+  await batch.click();
+  await browserExpect(bar).toContainText("1 selected");
+  await bar.getByRole("button", { name: "Delete selected" }).click();
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete “Alpha”?");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted “Alpha”");
+  expect(existsSync(join(shelf, "Shots", "one.png"))).toBe(true);
+  // Every row showing: the first three named, then how many in all.
+  await batch.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await browserExpect(bar).toContainText("5 selected");
+  await bar.getByRole("button", { name: "Delete selected" }).click();
+  await browserExpect(dialog.locator("[data-shelf-delete-names]")).toHaveText("“one.png”, “two.png”, “three.png” and others (5 in all)");
+});
+
+it("Delete on a row while several are chosen deletes those chosen, not the row it was pressed on", async () => {
+  for (const [i, name] of ["Alpha", "Bravo", "Charlie"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  const row = (title: string) => page.getByRole("button", { name: `Open ${title}` });
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await row("Charlie").focus();
+  await page.keyboard.press("Delete");
+  const dialog = page.locator("[data-shelf-delete-dialog]");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete 2 files?");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  // While the dialog fades out it is still there, closed: the keys are the page's again already.
+  await page.locator('[role=alertdialog][data-state="closed"]').waitFor({ state: "attached" });
+  await page.keyboard.press("ControlOrMeta+a");
+  await browserExpect(page.getByRole("toolbar", { name: "Selected files" })).toContainText("1 selected");
+  await page.keyboard.press("Escape");
+  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 2 files");
+  expect(existsSync(join(shelf, "charlie.md"))).toBe(true);
+  expect(existsSync(join(shelf, "alpha.md"))).toBe(false);
+  // With none chosen, it is the focused row's again.
+  await row("Charlie").focus();
+  await page.keyboard.press("Delete");
+  await browserExpect(dialog.getByRole("heading")).toHaveText("Delete “Charlie”?");
+});
+
+it("an empty folder deleted comes back with Undo", async () => {
+  put("a.md", "# Alpha\n", 10);
+  mkdirSync(join(shelf, "Drafts"));
+  await goShelf();
+  await page.locator('[data-shelf-folder="Drafts"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  const toast = page.locator("[data-shelf-toast]");
+  await browserExpect(toast).toContainText("Deleted the folder “Drafts”");
+  expect(existsSync(join(shelf, "Drafts"))).toBe(false);
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(toast).toContainText("Put back the folder “Drafts”");
+  expect(lstatSync(join(shelf, "Drafts")).isDirectory()).toBe(true);
+  await browserExpect(page.locator('[data-shelf-folder="Drafts"]')).toHaveCount(1);
+});
+
+it("an Undo of several where one name was taken since puts back the rest, and names the one with its own Try again", async () => {
+  for (const [i, name] of ["Alpha", "Bravo"].entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  const row = (title: string) => page.getByRole("button", { name: `Open ${title}` });
+  await row("Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
+  await page.getByRole("toolbar", { name: "Selected files" }).getByRole("button", { name: "Delete selected" }).click();
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  const toast = page.locator("[data-shelf-toast]");
+  await browserExpect(toast).toContainText("Deleted 2 files");
+  put("bravo.md", "# New Bravo\n", 5);
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(toast).toContainText("Put back 1 file");
+  const stuck = page.locator("[data-shelf-toast-stuck]");
+  await browserExpect(stuck).toHaveCount(1);
+  await browserExpect(stuck).toContainText("Couldn't put back “bravo.md”: there's a new file with that name.");
+  expect(readFileSync(join(shelf, "alpha.md"), "utf8")).toBe("# Alpha\n");
+  rmSync(join(shelf, "bravo.md"));
+  await stuck.getByRole("button", { name: "Try again" }).click();
+  await browserExpect(stuck).toHaveCount(0);
+  expect(readFileSync(join(shelf, "bravo.md"), "utf8")).toBe("# Bravo\n");
+});
+
+it("a folder that could not be removed for another reason says so, not that something is hidden in it, and its files can come back from the notice", async () => {
+  for (const [i, name] of ["one", "two"].entries()) put(`Trip/${name}.md`, `# Trip ${name}\n`, 10 + i * 1200);
+  await goShelf();
+  await page.route("**/api/v1/shelf/folder", (route) => route.request().method() === "DELETE"
+    ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "shelf_folder_delete_failed" }) }) : route.fallback());
+  await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  const stuck = page.locator("[data-shelf-toast-stuck]");
+  await browserExpect(stuck).toContainText("The folder “Trip” wasn't removed: something went wrong on the Mac. Try again in a moment. Its 2 files are in the shelf's trash; Undo puts them back.");
+  await browserExpect(stuck).not.toContainText("doesn't show");
+  expect(existsSync(join(shelf, "Trip", "one.md"))).toBe(false);
+  await page.mouse.move(0, 0);
+  await browserExpect(page.locator("[data-shelf-toast]")).toHaveCount(0, { timeout: 9000 });
+  await stuck.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(stuck).toHaveCount(0);
+  await browserExpect.poll(() => ["one", "two"].every((name) => existsSync(join(shelf, "Trip", `${name}.md`)))).toBe(true);
+  // Offline: said as such.
+  await page.route("**/api/v1/shelf/folder", (route) => route.request().method() === "DELETE" ? route.abort() : route.fallback());
+  await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder…" }).click();
+  await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(stuck).toContainText("The folder “Trip” wasn't removed: not connected.");
 });

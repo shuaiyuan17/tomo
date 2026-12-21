@@ -28,3 +28,6 @@ export const SHELF_ICONS: Record<ShelfKind, ComponentType<{ className?: string; 
 };
 
 export const SHELF_IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", heic: "image/heic" };
+
+/** A menu or dialog open over the page; one fading out (still there, closed) does not count. */
+export const OPEN_OVERLAY = ":is([role=menu], [role=dialog], [role=alertdialog]):not([data-state=closed])";

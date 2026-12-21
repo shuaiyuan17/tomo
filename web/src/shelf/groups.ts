@@ -137,7 +137,11 @@ export function isShelfBatch<T>(entry: T | ShelfBatch<T>): entry is ShelfBatch<T
  */
 export function shelfBatches<T extends Listed>(items: readonly T[]): Map<string, ShelfBatch<T>> {
   const byPlace = new Map<string, T[]>();
-  for (const item of items) { const place = item.folder ?? ""; byPlace.set(place, [...byPlace.get(place) ?? [], item]); }
+  for (const item of items) {
+    const place = item.folder ?? "";
+    const files = byPlace.get(place);
+    if (files) files.push(item); else byPlace.set(place, [item]);
+  }
   const out = new Map<string, ShelfBatch<T>>();
   for (const files of byPlace.values()) {
     const ordered = [...files].sort((a, b) => a.updatedAt - b.updatedAt || byPath(a, b));

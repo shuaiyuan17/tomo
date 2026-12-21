@@ -30,11 +30,11 @@ import { trapTab, useMediaQuery } from "../layers.js";
 import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { isVideoName, VideoPlayer } from "../video-player.js";
 import { shelfPath } from "./route.js";
-import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
+import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, OPEN_OVERLAY, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
 import type { ShelfAsk } from "./ask.js";
 import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.js";
 import { usePdfCheck, useShelfRead } from "./reads.js";
-import { ShelfSelectionBar, ShelfSelectionContext, useShelfSelection } from "./selection.js";
+import { ShelfSelectionBar, ShelfSelectionContext, useShelfSelection, useUnfolded } from "./selection.js";
 import { downloadShelfFile, useRestore, useShelfDelete, type ShelfDeleteTarget, type ShelfMutator } from "./bulk.js";
 import { closeToList, enterFolder, fromList, leaveFolder, onList, openShelfItem, topListState } from "./history.js";
 import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice } from "./item-actions.js";
@@ -186,10 +186,12 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- not on each pick
   }, [folder, name, !!item, wide]);
   const picked = list && category !== "all" && list.categories.includes(category) ? category : "all";
-  const order = useMemo(() => (list?.sections ?? []).flatMap((s) => s.items.flatMap((e) => isShelfBatch(e) ? e.items : [e])), [list]);
+  const unfolded = useUnfolded(`${listFolder ?? ""}:${searching}`);
+  const order = useMemo(() => (list?.sections ?? []).flatMap((s) => s.items.flatMap((e) => !isShelfBatch(e) ? [e] : unfolded.open.has(e.batch) ? e.items : [])), [list, unfolded.open]);
   const selection = useShelfSelection(useMemo(() => order.map(shelfPath), [order]), !inert && !deleting);
-  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin, ask: onAsk, select: selection.start, ...(linkOrigin ? { linkOrigin } : {}) }),
-    [canDelete, notify, canPin, pinned, pin, onAsk, linkOrigin, selection.start]);
+  const chosen = useMemo(() => order.filter((item) => selection.selected.has(shelfPath(item))), [order, selection.selected]);
+  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, chosen, notify, canPin, pinned, pin, ask: onAsk, select: selection.start, ...(linkOrigin ? { linkOrigin } : {}) }),
+    [canDelete, chosen, notify, canPin, pinned, pin, onAsk, linkOrigin, selection.start]);
   // As tall as the Study's tab strip (a 36 px line, then 4 px to the rule): the rule stays put between the two.
   const header = <div className="flex items-center gap-2 border-b border-transparent pb-1">
     {listFolder && <Tip label={t("back")} side="bottom">
@@ -203,7 +205,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
     <ShelfMenu view={view} onView={setView} category={picked} categories={list?.categories ?? []} onCategory={setCategory} sort={sort} onSort={setSort} onRefresh={refresh} />
   </div>;
   const body = <div className="min-h-0 flex-1 overflow-y-auto pt-4 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
-    <ChosenBar order={order} />
+    <ChosenBar />
     {resource.state === "loading" && <ShelfSkeleton />}
     {resource.state === "error" && <Alert variant="destructive" className={cn(waited && "motion-fade")}><AlertCircle aria-hidden="true" />
       <AlertDescription>{resource.code === "shelf_unreadable" ? t("error.unreadable") : t("error.other")}</AlertDescription></Alert>}
@@ -230,7 +232,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side }: {
       className="mb-4 inline-flex h-7 items-center gap-1 rounded-full bg-foreground pr-2 pl-3 text-[12.5px] text-background transition-[scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8">
       {t(`filter.${picked}`)}<X className="size-3.5 opacity-70" strokeWidth={2} aria-hidden="true" /></button>}
     {list && (list.sections.length > 0 || (list.folders ?? (picked === "all" && !listFolder ? folders : [])).length > 0) && <ShelfList key={`${listFolder ?? ""}:${searching}`} sections={list.sections}
-      folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} sort={sort} folder={folder} name={name} select={wide} enter={waited && !searching} />}
+      folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} sort={sort} folder={folder} name={name} select={wide} enter={waited && !searching} unfolded={unfolded} />}
   </div>;
   let page;
   if (wide) {
@@ -293,17 +295,17 @@ function useRefocusAfterPin(pins: unknown): (path: string) => void {
 }
 
 /** The chosen files' bar (selection.tsx), with what it does to them all: one at a time, in the list's order. */
-function ChosenBar({ order }: { order: readonly WebShelfItem[] }) {
+function ChosenBar() {
   const { t } = useTranslation("shelf");
   const selection = useContext(ShelfSelectionContext);
   const actions = useContext(ShelfActionsContext);
   if (!selection.selected.size && !selection.selecting) return null;
-  const chosen = order.filter((item) => selection.selected.has(shelfPath(item)));
+  const { chosen } = actions;
   const allPinned = chosen.length > 0 && chosen.every((item) => actions.pinned.has(shelfPath(item)));
   const download = async () => { for (const item of chosen) { try { await downloadShelfFile(item); } catch { actions.notify(t("failed")); } } };
   const pin = async () => { for (const item of chosen) if (actions.pinned.has(shelfPath(item)) === allPinned) await actions.pin(shelfPath(item), !allPinned); };
   return <ShelfSelectionBar count={chosen.length} selecting={selection.selecting} allPinned={allPinned} onDownload={() => void download()} onDone={selection.clear}
-    {...actions.canPin ? { onPin: () => void pin() } : {}} {...actions.canDelete ? { onDelete: () => actions.askDelete({ items: chosen }) } : {}} />;
+    {...actions.canPin ? { onPin: () => void pin() } : {}} {...actions.canDelete ? { onDelete: () => actions.askDelete({ items: [...chosen] }) } : {}} />;
 }
 
 /** The listing without these paths (`<name>` or `<folder>/<name>`, a folder `<folder>/`); a folder's count goes down with its files. */
@@ -412,7 +414,7 @@ function ShelfSearch({ query, onQuery, disabled, inert }: { query: string | null
       if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
       if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
-      if (document.querySelector("[data-file-preview], [role=dialog], [role=menu]")) return;
+      if (document.querySelector(`[data-file-preview], ${OPEN_OVERLAY}`)) return;
       e.preventDefault();
       onQuery("");
     };
@@ -506,15 +508,13 @@ function Missing({ name }: { name: string }) {
  * after another. Arrived at once, the items it opened with are simply there;
  * one shown later (another type, a new item) still rises in.
  */
-function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, name, select, enter }: {
+function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, name, select, enter, unfolded }: {
   sections: readonly ShelfSection[]; folders: readonly WebShelfFolder[]; marks?: ReadonlyMap<string, ShelfMarks>; listFolder: string | null; view: ShelfView; sort: ShelfSort;
-  folder: string | null; name: string | null; select: boolean; enter: boolean;
+  folder: string | null; name: string | null; select: boolean; enter: boolean; unfolded: ReturnType<typeof useUnfolded>;
 }) {
   const { t } = useTranslation("shelf");
   // A folder is kept by `/<name>`, a batch by `//<newest path>`: an item's path never starts with a slash.
   const [there] = useState(() => new Set(enter ? [] : [...sections.flatMap((s) => s.items.flatMap((e) => isShelfBatch(e) ? [`//${e.batch}`, ...e.items.map(shelfPath)] : [shelfPath(e)])), ...folders.map((f) => `/${f.name}`)]));
-  // Batches opened in place, for this list only.
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   let index = 0;
   const delay = () => ({ animationDelay: `${Math.min(index++, 12) * 24}ms` });
   const grid = view === "grid";
@@ -536,9 +536,8 @@ function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, n
       <ul className={cn("m-0 list-none p-0", grid ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2" : "flex flex-col gap-px")}>
         {items.flatMap((entry) => {
           if (!isShelfBatch(entry)) return [itemRow(entry)];
-          const shown = open.has(entry.batch);
-          const toggle = () => setOpen((current) => { const next = new Set(current); if (!next.delete(entry.batch)) next.add(entry.batch); return next; });
-          return [row(`//${entry.batch}`, <BatchRow batch={entry} view={view} open={shown} onToggle={toggle} />), ...shown ? entry.items.map((item) => itemRow(item, true)) : []];
+          const shown = unfolded.open.has(entry.batch);
+          return [row(`//${entry.batch}`, <BatchRow batch={entry} view={view} open={shown} onToggle={() => unfolded.toggle(entry.batch)} />), ...shown ? entry.items.map((item) => itemRow(item, true)) : []];
         })}
       </ul>
     </section>)}
@@ -708,7 +707,7 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
     <button type="button" onClick={(e) => { if (!selection.click(shelfPath(item), e)) open(); }} aria-current={selected || undefined}
       {...selection.selecting ? { role: "checkbox", "aria-checked": chosen, "aria-label": item.title } : { "aria-label": t("open", { title: item.title }) }}
       aria-keyshortcuts={actions.canDelete ? "Delete Meta+Backspace" : undefined}
-      onKeyDown={(e) => { if (actions.canDelete && (e.key === "Delete" || (e.key === "Backspace" && e.metaKey))) { e.preventDefault(); actions.askDelete({ items: [item] }); } }}
+      onKeyDown={(e) => { if (actions.canDelete && (e.key === "Delete" || (e.key === "Backspace" && e.metaKey))) { e.preventDefault(); actions.askDelete({ items: actions.chosen.length ? [...actions.chosen] : [item] }); } }}
       className={cn("flex min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset", grid ? "flex-col rounded-xl" : "items-center gap-3 rounded-lg px-3 py-2.5")}>
       {selection.selecting && <span aria-hidden="true" data-shelf-check="" className={cn("grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] transition-colors",
         grid && "absolute top-2 left-2 z-10 bg-card", chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50")}>
@@ -817,7 +816,7 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
       // A field's Escape is its own (the search clears); so is any menu, dialog or viewer's, and chosen files' (selection.tsx).
-      if (target?.closest("input, textarea, [contenteditable]") || document.querySelector("[role=menu], [role=dialog], [role=alertdialog], [data-lightbox], [data-shelf-selection]")) return;
+      if (target?.closest("input, textarea, [contenteditable]") || document.querySelector(`${OPEN_OVERLAY}, [data-lightbox], [data-shelf-selection]`)) return;
       if (target && target !== document.body && !target.closest("#shelf")) return;
       e.preventDefault();
       close();

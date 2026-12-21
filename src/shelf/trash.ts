@@ -283,6 +283,20 @@ export function removeEmptyShelfFolder(workspaceDir: string, name: string): { re
   }
 }
 
+/**
+ * A shelf folder made again, empty: the Undo of deleting a folder that had no files. Only a plain
+ * `mkdir` of a valid name directly in the shelf; one already there (or anything else at the name) is left as it is.
+ */
+export function makeShelfFolder(workspaceDir: string, name: string): { made: true } | { refused: "invalid" | "taken" | "failed" } {
+  if (!isShelfName(name)) return { refused: "invalid" };
+  let dir: string | null;
+  try { dir = shelfDirectory(workspaceDir); } catch { return { refused: "failed" }; }
+  if (!dir) return { refused: "failed" };
+  try { mkdirSync(join(dir, name)); return { made: true }; } catch (error) {
+    return { refused: (error as NodeJS.ErrnoException).code === "EEXIST" ? "taken" : "failed" };
+  }
+}
+
 /** A real directory exactly at `path`, directly inside `parent` (never through a link). */
 function realDirectory(path: string, parent: string): string | undefined {
   try {

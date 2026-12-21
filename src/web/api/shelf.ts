@@ -27,6 +27,7 @@ export function shelfPdfCsp(origin: string, sandboxed = true): string {
 const shelfDeleteSchema = z.strictObject({ name: z.string().min(1).max(512), updatedAt: z.number().int().nonnegative(), confirm: z.literal(true) });
 const shelfRestoreSchema = z.strictObject({ id: z.string().regex(SHELF_TRASH_ID) });
 const shelfFolderDeleteSchema = z.strictObject({ name: z.string().min(1).max(255), confirm: z.literal(true) });
+const shelfFolderMakeSchema = z.strictObject({ name: z.string().min(1).max(255) });
 const shelfPinSchema = z.strictObject({ path: z.string().min(1).max(512), pinned: z.boolean() });
 /** A shelf file fetched as bytes is only ever a download. */
 const DOWNLOAD_CSP = "sandbox; default-src 'none'";
@@ -95,6 +96,14 @@ export async function shelfFolderDelete({ deps, req, res }: RequestContext): Pro
   if (!parsed.success) throw new WebError(400, "invalid_shelf_folder_delete");
   deps.data.shelfDeleteFolder(parsed.data.name);
   json(res, 200, { removed: true });
+}
+
+/** Makes an empty shelf folder again (owner gate), the Undo of deleting one: `{ made: true }`; 409 `shelf_folder_exists`. */
+export async function shelfFolderMake({ deps, req, res }: RequestContext): Promise<void> {
+  const parsed = shelfFolderMakeSchema.safeParse(await body(req));
+  if (!parsed.success) throw new WebError(400, "invalid_shelf_folder");
+  deps.data.shelfMakeFolder(parsed.data.name);
+  json(res, 200, { made: true });
 }
 
 /** Puts a trashed shelf file back (owner gate): `{ item }`, 404 when gone or expired, 409 `shelf_name_taken`. */

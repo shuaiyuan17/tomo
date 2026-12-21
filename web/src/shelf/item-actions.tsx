@@ -9,6 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { cn } from "@/lib/utils";
 import { ApiError } from "../api.js";
 import { useTranslation } from "../i18n/index.js";
+import { formatList } from "../i18n/format.js";
 import { useAgentName } from "../agent-name.js";
 import { shelfHash, shelfPath } from "./route.js";
 import { folderDeletable, type ShelfDeleteTarget } from "./bulk.js";
@@ -18,6 +19,9 @@ import { folderDeletable, type ShelfDeleteTarget } from "./bulk.js";
  * a right click, a long press), Pin, Delete with its confirmation, and the
  * short notice with Undo.
  */
+
+/** How many files a delete of several names before "and others". */
+const DIALOG_NAMES = 3;
 
 /**
  * "Delete “title”?" (or so many files, or a folder and its files) with what happens to them. One file's
@@ -54,10 +58,16 @@ export function DeleteDialog({ target, onClose, onDelete, onGone }: {
   };
   const title = folder ? t("deleteDialog.folder", { name: folder.name }) : count === 1 ? t("deleteDialog.title", { title: shown?.items[0]?.title ?? "" }) : t("deleteDialog.many", { count });
   const body = folder ? t("deleteDialog.folderBody", { count }) : count === 1 ? t("deleteDialog.body") : t("deleteDialog.manyBody");
+  // More than one: which ones, not only how many (the first few, then how many in all).
+  const listed = shown?.items.slice(0, DIALOG_NAMES).map((item) => `“${item.title}”`) ?? [];
+  const names = count > 1 ? (count > DIALOG_NAMES
+    ? t("deleteDialog.namesMore", { names: formatList(listed, "unit"), count })
+    : formatList(listed)) : null;
   return <AlertDialog open={!!target} busy={busy} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
     <AlertDialogContent data-shelf-delete-dialog="">
       <AlertDialogHeader>
         <AlertDialogTitle>{title}</AlertDialogTitle>
+        {names && <p data-shelf-delete-names="" className="m-0 text-[13px] break-words text-foreground">{names}</p>}
         <AlertDialogDescription>{body}</AlertDialogDescription>
       </AlertDialogHeader>
       {(error !== null || tooBig) && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{tooBig ? t("deleteDialog.folderTooBig", { agent }) : error?.text}</AlertDescription></Alert>}
@@ -87,6 +97,8 @@ export function PinItem({ path, className }: { path: string; className: string }
  */
 export interface ShelfActions {
   canDelete: boolean; askDelete: (target: ShelfDeleteTarget) => void; notify: (text: string) => void;
+  /** The files chosen (selection.tsx), in list order: Delete on any row deletes these while there are some. */
+  chosen: readonly WebShelfItem[];
   /** "Select" in an item's menu: choosing by taps begins with it (selection.tsx). */
   select?: (path: string) => void;
   canPin: boolean; pinned: ReadonlySet<string>; pin: (path: string, pinned: boolean) => Promise<void>;
@@ -95,7 +107,7 @@ export interface ShelfActions {
   /** The origin a copied link names (the Tailscale Serve address when the server has one), else this page's. */
   linkOrigin?: string;
 }
-export const ShelfActionsContext = createContext<ShelfActions>({ canDelete: false, askDelete: () => {}, notify: () => {}, canPin: false, pinned: new Set(), pin: async () => {} });
+export const ShelfActionsContext = createContext<ShelfActions>({ canDelete: false, askDelete: () => {}, chosen: [], notify: () => {}, canPin: false, pinned: new Set(), pin: async () => {} });
 
 /**
  * Touch and hold (a finger, half a second, not moving) or a right click opens
@@ -192,7 +204,7 @@ function copyBySelection(text: string): boolean {
 /** A notice; `undo` is its button. */
 export interface ShelfNotice { key: number; text: string; undo?: () => void }
 /** Kept until dismissed (or, with `retry`, until that works): an Undo that failed, a file quarantined. One per trash `id`. */
-export interface ShelfStuckNotice { key: number; id: string; text: string; retry?: () => void }
+export interface ShelfStuckNotice { key: number; id: string; text: string; retry?: () => void; undo?: () => void }
 
 const pill = "pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-full bg-foreground py-1 pr-1 pl-4 text-[13px] text-background shadow-lg";
 const pillButton = "min-h-11 min-w-11 shrink-0 rounded-full px-3 font-semibold text-background transition-[background-color,scale] outline-none hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-background/60";
@@ -226,6 +238,7 @@ export function ShelfToast({ toast, onDone, stuck, onDismissStuck }: { toast: Sh
     {stuck.map((notice) => <div key={notice.id} data-shelf-toast-stuck={notice.id} className={cn(pill, "motion-enter max-w-[min(100%,32rem)] rounded-2xl")}>
       <span className="min-w-0 flex-1 py-1.5 leading-snug break-words">{notice.text}</span>
       {notice.retry && <button type="button" data-press="control" onClick={notice.retry} className={pillButton}>{t("toast.retry")}</button>}
+      {notice.undo && <button type="button" data-press="control" onClick={() => { onDismissStuck(notice.id); notice.undo!(); }} className={pillButton}>{t("toast.undo")}</button>}
       <button type="button" data-press="icon" aria-label={t("toast.dismiss")} onClick={() => onDismissStuck(notice.id)} className={cn(pillButton, "grid place-items-center px-0")}>
         <X className="size-4" strokeWidth={2} aria-hidden="true" /></button>
     </div>)}

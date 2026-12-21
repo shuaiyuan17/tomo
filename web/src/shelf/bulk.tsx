@@ -26,6 +26,9 @@ export const folderDeletable = (folder: WebShelfFolder) => !folder.truncated && 
 
 type Notify = (text: string, undo?: () => void) => void;
 
+/** A file in the trash, as Undo needs it: its entry, its title for notices, its shelf path to name it when it can't come back. */
+export interface ShelfTrashedEntry { id: string; title: string; path: string }
+
 /** Undo, and the notices kept until dismissed: one per trash id (a put-back that failed, a quarantined file) or per failed delete. */
 export function useRestore(mutator: ShelfMutator | undefined, notify: Notify, refresh: () => void) {
   const { t } = useTranslation("shelf");
@@ -36,30 +39,39 @@ export function useRestore(mutator: ShelfMutator | undefined, notify: Notify, re
     return at < 0 ? [...current, notice] : current.map((n, i) => i === at ? notice : n);
   }), []);
   const dismissStuck = useCallback((id: string) => setStuck((current) => current.filter((n) => n.id !== id)), []);
-  /** True when it is back; otherwise a notice with Try again says so. */
-  const restoreOne = useCallback(async (id: string, title: string): Promise<boolean> => {
+  /** True when it is back; otherwise a notice naming the file, with Try again for that file, says so. */
+  const restoreOne = useCallback(async (entry: ShelfTrashedEntry): Promise<boolean> => {
     if (!mutator?.bootstrap) return false;
     try {
-      await mutate("/shelf/restore", "POST", { id }, mutator.bootstrap, mutator.refresh);
-      dismissStuck(id);
+      await mutate("/shelf/restore", "POST", { id: entry.id }, mutator.bootstrap, mutator.refresh);
+      dismissStuck(entry.id);
       return true;
     } catch (error) {
-      const text = error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { agent }) : t("error.restore", { agent });
-      keep({ key: Date.now(), id, text, retry: () => void restoreOne(id, title).then((back) => { if (back) { notify(t("toast.restored", { title })); refresh(); } }) });
+      const text = error instanceof ApiError && error.code === "shelf_name_taken" ? t("error.restoreTaken", { path: entry.path, agent }) : t("error.restore", { path: entry.path, agent });
+      keep({ key: Date.now(), id: entry.id, text, retry: () => void restoreOne(entry).then((back) => { if (back) { notify(t("toast.restored", { title: entry.title })); refresh(); } }) });
       return false;
     }
   }, [mutator, notify, refresh, t, agent, keep, dismissStuck]);
-  const restore = useCallback(async (id: string, title: string) => {
-    if (await restoreOne(id, title)) notify(t("toast.restored", { title }));
+  const restore = useCallback(async (entry: ShelfTrashedEntry) => {
+    if (await restoreOne(entry)) notify(t("toast.restored", { title: entry.title }));
     refresh();
   }, [restoreOne, notify, refresh, t]);
-  /** One after another (a folder is made again by the first back in it); one notice for those back. */
-  const restoreMany = useCallback(async (trashed: ReadonlyArray<{ id: string; title: string }>) => {
+  /**
+   * One after another; one notice for those back. A folder deleted whole is made first: a file put back
+   * would make it too, but one that had no files has nothing else to bring it back.
+   */
+  const restoreMany = useCallback(async (trashed: readonly ShelfTrashedEntry[], folder?: string) => {
+    let made = false;
+    if (folder !== undefined && mutator?.bootstrap) {
+      try { await mutate("/shelf/folder", "POST", { name: folder }, mutator.bootstrap, mutator.refresh); made = true; }
+      catch (error) { made = error instanceof ApiError && error.code === "shelf_folder_exists"; if (!made) keep({ key: Date.now(), id: `folder:${folder}`, text: t("error.folderBack", { name: folder, agent }) }); }
+    }
     let back = 0;
-    for (const { id, title } of trashed) if (await restoreOne(id, title)) back++;
-    if (back) notify(t("toast.restoredMany", { count: back }));
+    for (const entry of trashed) if (await restoreOne(entry)) back++;
+    if (folder !== undefined && made && back === trashed.length) notify(t("toast.restoredFolder", { name: folder }));
+    else if (back) notify(t("toast.restoredMany", { count: back }));
     refresh();
-  }, [restoreOne, notify, refresh, t]);
+  }, [restoreOne, notify, refresh, t, agent, keep, mutator]);
   const quarantined = useCallback((id: string, path: string, unmarked: boolean) =>
     keep({ key: Date.now(), id, text: unmarked ? t("error.unverified", { path, agent }) : t("error.quarantined", { path, agent }) }), [keep, t, agent]);
   return { restore, restoreMany, quarantined, keep, stuck, dismissStuck };
@@ -72,7 +84,7 @@ export function useRestore(mutator: ShelfMutator | undefined, notify: Notify, re
  */
 export function useShelfDelete({ mutator, notify, refresh, restore, restoreMany, quarantined, keep, gone }: {
   mutator: ShelfMutator | undefined; notify: Notify; refresh: () => void;
-  restore: (id: string, title: string) => Promise<void>; restoreMany: (trashed: ReadonlyArray<{ id: string; title: string }>) => Promise<void>;
+  restore: (entry: ShelfTrashedEntry) => Promise<void>; restoreMany: (trashed: readonly ShelfTrashedEntry[], folder?: string) => Promise<void>;
   quarantined: (id: string, path: string, unmarked: boolean) => void; keep: (notice: ShelfStuckNotice) => void;
   gone: (items: readonly WebShelfItem[], folder?: string) => void;
 }) {
@@ -92,15 +104,15 @@ export function useShelfDelete({ mutator, notify, refresh, restore, restoreMany,
     if (!folder && items.length === 1) {
       const item = items[0]!;
       const trashed = await trashOne(item);
-      if (trashed) { gone([item]); notify(t("toast.deleted", { title: item.title }), () => void restore(trashed.id, item.title)); }
+      if (trashed) { gone([item]); notify(t("toast.deleted", { title: item.title }), () => void restore({ id: trashed.id, title: item.title, path: shelfPath(item) })); }
       refresh();
       return;
     }
-    const went: Array<{ id: string; title: string; item: WebShelfItem }> = [];
+    const went: Array<ShelfTrashedEntry & { item: WebShelfItem }> = [];
     const failed: WebShelfItem[] = [];
     let set = 0;
     for (const item of items) {
-      try { const trashed = await trashOne(item); if (trashed) went.push({ id: trashed.id, title: item.title, item }); else set++; }
+      try { const trashed = await trashOne(item); if (trashed) went.push({ id: trashed.id, title: item.title, path: shelfPath(item), item }); else set++; }
       catch { failed.push(item); }
       progress(went.length + failed.length + set);
     }
@@ -109,9 +121,17 @@ export function useShelfDelete({ mutator, notify, refresh, restore, restoreMany,
     let folderGone = false;
     if (folder && !failed.length && !set && mutator?.bootstrap) {
       try { await mutate("/shelf/folder", "DELETE", { name: folder.name, confirm: true }, mutator.bootstrap, mutator.refresh); folderGone = true; }
-      catch { keep({ key: Date.now(), id: `folder:${folder.name}`, text: t("error.folderNotEmpty", { name: folder.name, agent }) }); }
+      catch (error) {
+        // Only "not empty" means something unlisted is in it; anything else is said as it is. What already went can come back from here.
+        const why = !(error instanceof ApiError) || error.status === 0 ? t("error.folderWhy.offline")
+          : error.code === "shelf_folder_not_empty" ? t("error.folderWhy.notEmpty", { agent })
+          : error.status === 401 || error.status === 403 ? t("error.folderWhy.denied")
+          : error.status === 404 ? t("error.folderWhy.gone") : t("error.folderWhy.server");
+        const text = `${t("error.folderKept", { name: folder.name, why })}${went.length ? ` ${t("error.folderUndo", { count: went.length })}` : ""}`;
+        keep({ key: Date.now(), id: `folder:${folder.name}`, text, ...undo ? { undo } : {} });
+      }
     }
-    if (folderGone) { gone([], folder!.name); notify(t("toast.deletedFolder", { name: folder!.name }), undo); }
+    if (folderGone) { gone([], folder!.name); notify(t("toast.deletedFolder", { name: folder!.name }), () => void restoreMany(went, folder!.name)); }
     else if (went.length) notify(t("toast.deletedMany", { count: went.length }), undo);
     if (failed.length) keep({ key: Date.now(), id: `delete:${Date.now()}`, text: t("error.deleteSome", { names: failed.map((f) => `“${f.title}”`).join(", ") }) });
     refresh();

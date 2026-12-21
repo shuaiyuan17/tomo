@@ -34,7 +34,7 @@ import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
-import { purgeShelfTrash, removeEmptyShelfFolder, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
+import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError, type ShelfFile } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
@@ -565,6 +565,16 @@ export class WebData {
         : result.refused === "failed" ? new WebError(500, "shelf_folder_delete_failed") : new WebError(404, "shelf_folder_not_found");
     }
     setShelfPin(this.options.workspaceDir, `${name}/`, false);
+  }
+
+  /** Makes an empty shelf folder again (the Undo of deleting one that had no files); 409 when something is at the name. */
+  shelfMakeFolder(name: string): void {
+    if (!this.options.workspaceDir) throw new WebError(404, "shelf_folder_not_found");
+    const result = makeShelfFolder(this.options.workspaceDir, name);
+    if ("refused" in result) {
+      throw result.refused === "taken" ? new WebError(409, "shelf_folder_exists")
+        : result.refused === "invalid" ? new WebError(400, "invalid_shelf_folder") : new WebError(500, "shelf_folder_create_failed");
+    }
   }
 
   /** Pins or unpins a shelf file or folder (src/shelf/pins.ts): the pins after; 404 for anything not there, 409 when full. */

@@ -396,6 +396,21 @@ describe("the delete and restore routes", () => {
     outsideIntact();
   });
 
+  it("makes an empty folder again (a folder's Undo) only as a plain new folder in the shelf, never over what is there", async () => {
+    put("a.md");
+    symlinkSync(outside, join(shelf, "Linked"));
+    const answer = async (name: string) => { const r = await web.send("POST", "/api/v1/shelf/folder", { name }); return [r.status, r.json().error ?? r.json().made]; };
+    expect(await answer("Drafts")).toEqual([200, true]);
+    expect(lstatSync(join(shelf, "Drafts")).isDirectory()).toBe(true);
+    expect(await answer("Drafts")).toEqual([409, "shelf_folder_exists"]);
+    expect(await answer("a.md")).toEqual([409, "shelf_folder_exists"]);
+    expect(await answer("Linked")).toEqual([409, "shelf_folder_exists"]);
+    for (const name of ["../escape", ".trash", "a/b", ".hidden"]) expect(await answer(name)).toEqual([400, "invalid_shelf_folder"]);
+    expect(existsSync(join(shelf, "..", "escape"))).toBe(false);
+    expect(lstatSync(join(shelf, "Linked")).isSymbolicLink()).toBe(true);
+    outsideIntact();
+  });
+
   it("answers 500 when the move fails after the checks, the file still there", async () => {
     const at = put("a.md");
     mkdirSync(join(shelf, ".trash"));

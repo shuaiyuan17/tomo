@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { AppWindow, File as FileIcon, FileSpreadsheet, FileText, Image as ImageIcon, Presentation, ScrollText } from "lucide-react";
+import { AppWindow, File as FileIcon, FileSpreadsheet, FileText, Film, Image as ImageIcon, Presentation, ScrollText } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
 
 /** The route that serves a shelf file: bytes to a fetch, a sandboxed page to an iframe of this page. */
@@ -24,7 +24,7 @@ export const SHELF_FRAME_SANDBOX = "allow-scripts allow-forms allow-modals";
 
 export const SHELF_ICONS: Record<ShelfKind, ComponentType<{ className?: string; strokeWidth?: number }>> = {
   page: AppWindow, markdown: ScrollText, text: FileText, pdf: FileText, image: ImageIcon,
-  slides: Presentation, document: FileText, spreadsheet: FileSpreadsheet, file: FileIcon,
+  slides: Presentation, document: FileText, spreadsheet: FileSpreadsheet, video: Film, file: FileIcon,
 };
 
 export const SHELF_IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", heic: "image/heic" };

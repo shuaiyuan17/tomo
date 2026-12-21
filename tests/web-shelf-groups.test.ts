@@ -1,65 +1,92 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ShelfKind } from "../src/shelf/files.js";
-import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, weekStart } from "../web/src/shelf/groups.js";
+import { dayStart, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfHome, shelfSections, shelfSorted, weekStart } from "../web/src/shelf/groups.js";
 
-// The week line is local time; pin a zone that is not UTC (and has a DST change) so a UTC slip shows.
+// The day and week lines are local time; pin a zone that is not UTC (and has a DST change) so a UTC slip shows.
 const zone = process.env.TZ;
 beforeAll(() => { process.env.TZ = "America/Los_Angeles"; });
 afterAll(() => { process.env.TZ = zone; });
 
 const item = (kind: ShelfKind, name: string = kind) => ({ kind, name });
+const at = (s: string) => new Date(s).getTime();
+const file = (name: string, updatedAt: number, extra: { folder?: string; size?: number; title?: string; kind?: ShelfKind } = {}) =>
+  ({ name, kind: extra.kind ?? "markdown" as ShelfKind, title: extra.title ?? name, size: extra.size ?? 1, updatedAt, ...(extra.folder ? { folder: extra.folder } : {}) });
 
-describe("shelf categories", () => {
-  it("files every kind under its chip", () => {
+describe("shelf types", () => {
+  it("files every kind under its type: PDFs and pictures their own, videos and spreadsheets under Other", () => {
     const expected: Record<ShelfKind, string> = {
-      page: "apps", markdown: "docs", text: "docs", pdf: "docs", document: "docs",
-      slides: "slides", image: "other", spreadsheet: "other", file: "other",
+      page: "apps", markdown: "docs", text: "docs", document: "docs", pdf: "pdf", image: "images",
+      slides: "slides", spreadsheet: "other", video: "other", file: "other",
     };
     for (const [kind, category] of Object.entries(expected)) expect(shelfCategory(kind as ShelfKind), kind).toBe(category);
   });
 
-  it("shows a chip only for a category that has items, in a fixed order", () => {
-    expect(shelfChips([item("file"), item("pdf"), item("page")])).toEqual(["apps", "docs", "other"]);
-    expect(shelfChips([item("slides"), item("markdown")])).toEqual(["docs", "slides"]);
+  it("offers a type only when it has items, in a fixed order", () => {
+    expect(shelfCategories([item("file"), item("pdf"), item("page"), item("image")])).toEqual(["apps", "pdf", "images", "other"]);
+    expect(shelfCategories([item("slides"), item("markdown")])).toEqual(["docs", "slides"]);
   });
 
-  it("shows no chips when they could not narrow anything", () => {
-    expect(shelfChips([])).toEqual([]);
-    expect(shelfChips([item("markdown"), item("pdf"), item("text")])).toEqual([]);
+  it("offers none when they could not narrow anything", () => {
+    expect(shelfCategories([])).toEqual([]);
+    expect(shelfCategories([item("markdown"), item("document"), item("text")])).toEqual([]);
   });
 
-  it("filters by the chip, and falls back to everything when the chip has gone", () => {
+  it("filters by type, and falls back to everything when the type has gone", () => {
     const items = [item("page", "a.html"), item("pdf", "b.pdf"), item("image", "c.png")];
-    expect(shelfFiltered(items, "docs").map((i) => i.name)).toEqual(["b.pdf"]);
+    expect(shelfFiltered(items, "pdf").map((i) => i.name)).toEqual(["b.pdf"]);
+    expect(shelfFiltered(items, "images").map((i) => i.name)).toEqual(["c.png"]);
     expect(shelfFiltered(items, "all")).toBe(items);
     expect(shelfFiltered(items, "slides")).toBe(items);
-    expect(shelfFiltered([item("page")], "apps")).toHaveLength(1);
   });
 });
 
-describe("shelf weeks", () => {
-  const at = (s: string) => new Date(s).getTime();
-
-  it("starts the week on Monday at midnight, local time", () => {
+describe("shelf days and weeks", () => {
+  it("starts the week on Monday at midnight, and the day at midnight, local time", () => {
     // Thursday 10 December 2026, 15:00 in Los Angeles; the week began Monday 7 December, 00:00 there (08:00 UTC).
     expect(weekStart(at("2026-12-10T15:00:00-08:00"))).toBe(at("2026-12-07T00:00:00-08:00"));
-    // On Monday itself, and on Sunday night (still the week that began six days before).
     expect(weekStart(at("2026-12-07T00:00:00-08:00"))).toBe(at("2026-12-07T00:00:00-08:00"));
     expect(weekStart(at("2026-12-13T23:59:59-08:00"))).toBe(at("2026-12-07T00:00:00-08:00"));
     // Across the end of daylight saving (Sunday 1 November): Monday 26 October, 00:00 PDT.
     expect(weekStart(at("2026-11-01T12:00:00-08:00"))).toBe(at("2026-10-26T00:00:00-07:00"));
+    expect(dayStart(at("2026-12-10T00:30:00-08:00"))).toBe(at("2026-12-10T00:00:00-08:00"));
+    expect(dayStart(at("2026-11-01T23:00:00-08:00"))).toBe(at("2026-11-01T00:00:00-07:00"));
   });
 
-  it("splits this week from earlier, keeping the order", () => {
+  it("splits today, this week and earlier, keeping the order; the future counts as today", () => {
     const now = at("2026-12-10T15:00:00-08:00");
     const items = [
       { name: "future", updatedAt: at("2026-12-11T09:00:00-08:00") },
+      { name: "midnight", updatedAt: at("2026-12-10T00:00:00-08:00") },
+      { name: "yesterday", updatedAt: at("2026-12-09T23:59:59-08:00") },
       { name: "monday", updatedAt: at("2026-12-07T00:00:00-08:00") },
       { name: "sunday", updatedAt: at("2026-12-06T23:59:59-08:00") },
-      { name: "november", updatedAt: at("2026-11-28T12:00:00-08:00") },
     ];
-    const { thisWeek, earlier } = shelfWeeks(items, now);
-    expect(thisWeek.map((i) => i.name)).toEqual(["future", "monday"]);
-    expect(earlier.map((i) => i.name)).toEqual(["sunday", "november"]);
+    const { today, thisWeek, earlier } = shelfSections(items, now);
+    expect(today.map((i) => i.name)).toEqual(["future", "midnight"]);
+    expect(thisWeek.map((i) => i.name)).toEqual(["yesterday", "monday"]);
+    expect(earlier.map((i) => i.name)).toEqual(["sunday"]);
+  });
+
+  it("puts in Today what changed today in a folder too, once each, newest first; older folder files stay in their folder", () => {
+    const now = at("2026-12-10T15:00:00-08:00");
+    const top = [file("top-today.md", at("2026-12-10T09:00:00-08:00")), file("top-week.md", at("2026-12-08T09:00:00-08:00"))];
+    const folders = [
+      { items: [file("trip-today.png", at("2026-12-10T14:32:00-08:00"), { folder: "Trip" }), file("trip-old.png", at("2026-12-01T09:00:00-08:00"), { folder: "Trip" })] },
+      { items: [file("notes-today.md", at("2026-12-10T11:05:00-08:00"), { folder: "Notes" })] },
+    ];
+    const home = shelfHome(top, folders, now);
+    expect(home.today.map((i) => i.name)).toEqual(["trip-today.png", "notes-today.md", "top-today.md"]);
+    expect(home.thisWeek.map((i) => i.name)).toEqual(["top-week.md"]);
+    expect(home.earlier).toEqual([]);
+    expect(shelfEverything(top, folders)).toHaveLength(5);
+  });
+});
+
+describe("shelf sorting", () => {
+  const items = [file("b", 2, { title: "Report 10", size: 5 }), file("a", 3, { title: "report 9", size: 50 }), file("c", 1, { title: "Älpha", size: 1 })];
+  it("by recent, by name as people read it, by size", () => {
+    expect(shelfSorted(items, "recent").map((i) => i.name)).toEqual(["a", "b", "c"]);
+    expect(shelfSorted(items, "name").map((i) => i.title)).toEqual(["Älpha", "report 9", "Report 10"]);
+    expect(shelfSorted(items, "size").map((i) => i.size)).toEqual([50, 5, 1]);
   });
 });

@@ -29,7 +29,7 @@ const MAX_TITLE_CHARS = 200;
 /** Any script, spaces, emoji; no slash, control or invisible format character, no leading dot or space. One path component. */
 const SHELF_NAME = /^[^./\\\s\p{Cc}\p{Cf}][^/\\\p{Cc}\p{Cf}]{0,199}$/u;
 
-export type ShelfKind = "page" | "markdown" | "text" | "pdf" | "image" | "slides" | "document" | "spreadsheet" | "file";
+export type ShelfKind = "page" | "markdown" | "text" | "pdf" | "image" | "slides" | "document" | "spreadsheet" | "video" | "file";
 
 const KINDS: Record<string, ShelfKind> = {
   html: "page", htm: "page",
@@ -40,6 +40,7 @@ const KINDS: Record<string, ShelfKind> = {
   pptx: "slides", ppt: "slides", key: "slides",
   docx: "document", doc: "document", pages: "document", rtf: "document",
   xlsx: "spreadsheet", xls: "spreadsheet", csv: "spreadsheet", numbers: "spreadsheet",
+  mp4: "video", m4v: "video", mov: "video", webm: "video",
 };
 
 export interface ShelfItem {

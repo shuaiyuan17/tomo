@@ -12,7 +12,7 @@ import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } f
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
-import { weekStart } from "../../web/src/shelf/groups.js";
+import { dayStart, weekStart } from "../../web/src/shelf/groups.js";
 
 /**
  * The Shelf page end to end: the real page against the real web process
@@ -54,6 +54,17 @@ function put(name: string, body: string | Buffer, ageS = 0) {
   utimesSync(path, at, at);
 }
 const goShelf = async (hash = "#shelf") => { await page.evaluate((h) => { window.location.hash = h; }, hash); };
+/** Opens the Shelf's one menu (view, type, order, refresh), once the last one has finished leaving. */
+const shelfMenu = async () => {
+  await browserExpect(page.getByRole("menu")).toHaveCount(0);
+  await page.getByTestId("shelf").getByRole("button", { name: "View and filter" }).click();
+  return page.getByRole("menu");
+};
+/** Picks a type in the menu ("All": every type). */
+const pickType = async (type: string) => { await (await shelfMenu()).getByRole("menuitemradio", { name: type, exact: true }).click(); };
+const refreshShelf = async () => { await (await shelfMenu()).getByRole("menuitem", { name: "Refresh" }).click(); };
+/** The tag that says a type narrows the list; none while every type shows. */
+const typeTag = () => page.locator("[data-shelf-filter]");
 
 it("lists the shelf from the sidebar and opens a note in place", async () => {
   put("weekly-notes.md", "# Week of December 7\n\n- **Done:** the reading list\n", 60);
@@ -154,30 +165,34 @@ it("a page opens full size in the Shelf's sandboxed iframe, and reaches nothing 
 it("shows folders, opens one at its own address (kept across a reload), filters inside it, and comes back", async () => {
   put("top.md", "# Top note\n", 30);
   put("top.html", "<title>Top tool</title>", 40);
-  put("Trip/plan.md", "# Kyoto plan\n", 20);
-  put("Trip/fare.html", "<title>Fare calculator</title><p id=out>fare</p>", 10);
+  put("Trip/plan.md", "# Kyoto plan\n", 10 * 86_400 + 20);
+  put("Trip/fare.html", "<title>Fare calculator</title><p id=out>fare</p>", 10 * 86_400 + 10);
   put("Trip/deeper/hidden.md", "# Too deep\n", 5);
   mkdirSync(join(shelf, "Empty"));
   await goShelf();
   const folderCards = page.locator("[data-shelf-folder]");
   await browserExpect(folderCards).toHaveCount(2);
   await browserExpect(folderCards.nth(0)).toHaveAttribute("data-shelf-folder", "Trip");
-  await browserExpect(folderCards.nth(0)).toContainText("2 files");
-  await browserExpect(folderCards.nth(1)).toContainText("Empty");
+  await browserExpect(folderCards.nth(0)).toHaveText("Trip2");
+  await browserExpect(folderCards.nth(1)).toHaveText("Empty0");
+  // Older than today, the folder's files stay in it; only the top's are listed.
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
-  // A chip hides the folders; All brings them back.
-  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  // A type folds the folders away and looks inside them too; its tag (or All) brings them back.
+  await pickType("Apps");
   await browserExpect(folderCards).toHaveCount(0);
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveText([/Top tool/, /Fare calculator/]);
+  await browserExpect(page.getByTestId("shelf").getByRole("button", { name: "View and filter" })).toHaveAttribute("data-filtered", "true");
+  await page.getByRole("button", { name: "Show everything, not only Apps" }).click();
   await browserExpect(folderCards).toHaveCount(2);
+  await browserExpect(typeTag()).toHaveCount(0);
   await page.getByRole("button", { name: "Open folder Trip" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
   await browserExpect(page.getByRole("heading", { level: 1 })).toContainText("Trip");
   const items = page.locator("[data-shelf-item]");
   await browserExpect(items).toHaveCount(2);
   await browserExpect(page.locator('[data-shelf-item="hidden.md"]')).toHaveCount(0);
-  // The chips work inside the folder too.
-  await page.getByRole("button", { name: "Docs", exact: true }).click();
+  // The types work inside the folder too.
+  await pickType("Docs");
   await browserExpect(items).toHaveCount(1);
   await browserExpect(page.locator('[data-shelf-item="plan.md"]')).toBeVisible();
   // A reload stays in the folder.
@@ -257,7 +272,7 @@ it("says there is more when a list was cut, at the top and inside that folder on
   put("Small/one.md", "# One\n");
   const more = page.getByText("There is more on the shelf than this list shows.");
   await goShelf();
-  await browserExpect(page.locator('[data-shelf-folder="Big"]')).toContainText("501 files");
+  await browserExpect(page.locator('[data-shelf-folder="Big"]')).toHaveText("Big501");
   await browserExpect(more).toBeVisible();
   await page.getByRole("button", { name: "Open folder Big" }).click();
   await browserExpect(page.getByRole("heading", { level: 1 })).toContainText("501 things");
@@ -297,26 +312,75 @@ it("filters by kind and puts this week's things apart from earlier ones", async 
   await goShelf();
   const sections = page.locator("[data-shelf-section]");
   await browserExpect(sections).toHaveCount(2);
-  await browserExpect(sections.nth(0).getByRole("heading")).toHaveText("This week");
+  // On a Monday, the first minutes of the week are today's.
+  await browserExpect(sections.nth(0).getByRole("heading")).toHaveText(dayStart(Date.now()) === weekStart(Date.now()) ? "Today" : "This week");
   await browserExpect(sections.nth(0).locator("[data-shelf-item]")).toHaveCount(2);
   await browserExpect(sections.nth(1).getByRole("heading")).toHaveText("Earlier");
   await browserExpect(sections.nth(1).locator('[data-shelf-item="old-list.pdf"]')).toBeVisible();
-  // A chip per kind present (no Slides, no Other), All first.
-  const chips = page.getByRole("group", { name: "Show" }).getByRole("button");
-  await browserExpect(chips).toHaveText(["All", "Apps", "Docs"]);
-  await page.getByRole("button", { name: "Docs", exact: true }).click();
-  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
-  await browserExpect(page.locator('[data-shelf-item="tool.html"]')).toHaveCount(0);
-  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  // A type per kind present (no Slides, no Other), All first.
+  const menu = await shelfMenu();
+  await browserExpect(menu.locator("[data-shelf-type]")).toHaveText(["All", "Apps", "Docs", "PDF"]);
+  await menu.getByRole("menuitemradio", { name: "PDF", exact: true }).click();
+  await browserExpect(typeTag()).toHaveText("PDF");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(1);
+  await browserExpect(page.locator('[data-shelf-item="old-list.pdf"]')).toBeVisible();
+  await pickType("Apps");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(1);
   await browserExpect(sections).toHaveCount(1);
-  // An address naming an item the chip hides (a link, Back) brings everything back, and opens it.
+  // An address naming an item the type hides (a link, Back) brings everything back, and opens it.
   await goShelf("#shelf/weekly-notes.md");
   await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Week of December 7");
-  await browserExpect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(typeTag()).toHaveCount(0);
   await page.keyboard.press("Escape");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(3);
+});
+
+it("puts what changed today first, a folder's too, under folder tags that wrap; a grid is remembered; Name sorts", async () => {
+  // Today's are dated within the time since midnight, so the test holds at any hour.
+  const sinceMidnight = (Date.now() - dayStart(Date.now())) / 1000;
+  put("today.md", "# Today note\n", sinceMidnight / 4);
+  put("Trip/route.md", "# Route\n", sinceMidnight / 2);
+  put("Trip/old.md", "# Old route\n", sinceMidnight + 3 * 86_400);
+  put("older.md", "# Older note\n", sinceMidnight + 40 * 86_400);
+  await goShelf();
+  const sections = page.locator("[data-shelf-section]");
+  await browserExpect(sections).toHaveCount(3);
+  await browserExpect(sections.nth(0)).toHaveAttribute("data-shelf-section", "folders");
+  await browserExpect(sections.nth(1).getByRole("heading")).toHaveText("Today");
+  await browserExpect(sections.nth(1).locator("[data-shelf-item]")).toHaveText([/Today note/, /Route.*Trip/]);
+  await browserExpect(sections.nth(2).getByRole("heading")).toHaveText("Earlier");
+  await browserExpect(sections.nth(2).locator("[data-shelf-item]")).toHaveText([/Older note/]);
+  await browserExpect(page.locator('[data-shelf-item="old.md"]')).toHaveCount(0);
+  // A folder's file opened from Today closes back onto the top list, not into its folder.
+  await page.getByRole("button", { name: "Open Route" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/route\.md$/);
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Route");
+  await browserExpect(page.locator("#shelf h1")).toHaveText("Shelf");
+  await page.keyboard.press("Escape");
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.locator("[data-file-preview]")).toHaveCount(0);
+  // Name: one list, the top's files only.
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Name" }).click();
+  await browserExpect(sections).toHaveCount(2);
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveText([/Older note/, /Today note/]);
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Recent" }).click();
+  // The grid, kept across a reload.
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "Grid" }).click();
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-view", "grid");
+  await page.reload();
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-view", "grid");
+  await (await shelfMenu()).getByRole("menuitemradio", { name: "List" }).click();
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-view", "list");
+  // Many folders on a phone: every tag shows, wrapped onto more lines, nothing scrolls sideways.
+  for (let i = 0; i < 14; i++) put(`Folder with a longer name ${i}/a.md`, "# A\n", sinceMidnight + 86_400 * (i + 2));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await refreshShelf();
+  const tags = page.locator("[data-shelf-folder]");
+  await browserExpect(tags).toHaveCount(15);
+  const boxes = await tags.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, top: r.top })));
+  expect(new Set(boxes.map((b) => b.top)).size).toBeGreaterThan(3);
+  for (const box of boxes) expect(box.left >= 0 && box.right <= 390).toBe(true);
+  expect(await page.locator('[data-shelf-section="folders"] ul').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 it("on a wide screen shows the list and the chosen item side by side", async () => {
@@ -345,12 +409,12 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   await pane.getByRole("button", { name: "Exit full screen" }).focus();
   await page.keyboard.press("Escape");
   await browserExpect(pane).not.toHaveAttribute("data-expanded");
-  // A chip picked while an app is shown still filters; the preview stays.
-  await page.getByRole("button", { name: "Docs", exact: true }).click();
-  await browserExpect(page.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-pressed", "true");
+  // A type picked while an app is shown still filters; the preview stays.
+  await pickType("Docs");
+  await browserExpect(typeTag()).toHaveText("Docs");
   await browserExpect(page.locator('[data-shelf-item="tool.html"]')).toHaveCount(0);
   await browserExpect(frame).toBeVisible();
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await pickType("All");
   // A note reads in the pane, not in an overlay.
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
   await browserExpect(page).toHaveURL(/#shelf\/weekly-notes\.md$/);
@@ -372,15 +436,15 @@ it("on a wide screen shows the list and the chosen item side by side", async () 
   await browserExpect(shelfView).toHaveAttribute("data-layout", "list");
   await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] strong")).toHaveText("Done:");
   await page.keyboard.press("Escape");
-  // Filtered beside a preview, then narrowed: the chips go back to All, so the named note is open.
+  // Filtered beside a preview, then narrowed: the type goes back to All, so the named note is open.
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
-  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await pickType("Apps");
   await browserExpect(pane.locator("[data-preview-markdown] strong")).toHaveText("Done:");
   await browserExpect(page.locator('[data-shelf-item="weekly-notes.md"]')).toHaveCount(0);
   await page.setViewportSize({ width: 900, height: 900 });
   await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] strong")).toHaveText("Done:");
-  await browserExpect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(typeTag()).toHaveCount(0);
   await page.keyboard.press("Escape");
   // A note opened from the narrow list is in the address too, so widening shows it in the pane.
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
@@ -473,7 +537,7 @@ it("on a wide screen a PDF shows in the pane, in the browser's own viewer, with 
   expect((await download).suggestedFilename()).toBe("Reading list.pdf");
   // A file named .pdf that is not one is never framed: the pane says there is no preview and offers the download.
   put("not-really.pdf", "<!doctype html><p>not a pdf</p>", 5);
-  await page.getByTestId("shelf").getByRole("button", { name: "Refresh" }).click();
+  await refreshShelf();
   await page.getByRole("button", { name: "Open not-really.pdf" }).click();
   await browserExpect(pane).toContainText("No preview for this kind of file.");
   await browserExpect(pane.getByTestId("shelf-pdf")).toHaveCount(0);
@@ -529,7 +593,7 @@ it("a video the browser cannot play gets the no-preview card and its download, n
   await browserExpect(pane.getByRole("button", { name: "Download broken.mp4" })).toHaveCount(2);
   // Another video, picked next, gets its own try.
   put("Walkthrough.webm", CLIP, 5);
-  await page.getByTestId("shelf").getByRole("button", { name: "Refresh" }).click();
+  await refreshShelf();
   await page.getByRole("button", { name: "Open Walkthrough.webm" }).click();
   await browserExpect(pane.getByTestId("shelf-video")).toBeVisible();
 });

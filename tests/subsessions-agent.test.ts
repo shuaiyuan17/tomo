@@ -147,6 +147,60 @@ describe("sub-sessions through the Agent", () => {
     await agent.stop();
   });
 
+  it("after a resume, in this process or after a restart, the prompt the model reads names the nonce mid-turn input carries", async () => {
+    type Hook = (input: { agent_id?: string }) => Promise<{ hookSpecificOutput?: { additionalContext?: string } } | undefined>;
+    const builds = () => mockSdk.optionsBySession.filter((o) => o.sessionKey === "task:s1").map((o) => o.options as { resume?: string; systemPrompt: unknown; hooks?: Record<string, { hooks: Hook[] }[]> });
+    // As the SDK does: a conversation's prompt is recorded on its first request
+    // and that record is sent on every resume, unless the prompt opts out.
+    const promptRead = (): string => {
+      const all = builds();
+      const last = all.at(-1)!;
+      const recorded = (p: unknown) => !(typeof p === "object" && p !== null && !Array.isArray(p) && (p as { snapshot?: boolean }).snapshot === false);
+      return JSON.stringify(last.resume && recorded(last.systemPrompt) ? all[0].systemPrompt : last.systemPrompt);
+    };
+    const joinedNow = async (agent: Agent, words: string): Promise<string> => {
+      expect(agent.subsessions!.relay("s1", words).ok).toBe(true);
+      const batch = (builds().at(-1)!.hooks?.PostToolBatch ?? []).flatMap((e) => e.hooks);
+      const out = (await Promise.all(batch.map((hook) => hook({})))).map((r) => r?.hookSpecificOutput?.additionalContext).filter(Boolean);
+      expect(out).toHaveLength(1);
+      expect(out[0]).toContain(`| ${words}`);
+      return /nonce="([0-9a-f]+)"/.exec(out[0]!)![1];
+    };
+
+    const { agent } = await boot();
+    // The first turn ends, so the conversation exists to resume; every later
+    // turn stays in flight to take mid-turn input.
+    let calls = 0;
+    mockSdk.responseFn = () => (calls++ === 0 ? "started" : new Promise(() => {}));
+    agent.subsessions!.spawn("dm:alex", { title: "Long", brief: "b" });
+    await waitFor(() => expect(taskPrompts("task:s1")).toHaveLength(2));
+    const first = await joinedNow(agent, "first");
+    expect(promptRead()).toContain(`nonce=\\"${first}\\"`);
+
+    // Closed and resumed in this process: a new build, a new nonce.
+    (agent as unknown as { liveSessionManager: { closeLiveSession: (key: string) => void } }).liveSessionManager.closeLiveSession("task:s1");
+    await waitFor(() => expect(builds().length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(taskPrompts("task:s1").length).toBeGreaterThanOrEqual(3));
+    expect(builds().at(-1)!.resume).toBeTruthy();
+    const second = await joinedNow(agent, "second");
+    expect(second).not.toBe(first);
+    expect(promptRead()).toContain(`nonce=\\"${second}\\"`);
+    await agent.stop();
+
+    // A restart: the task resumes its conversation in a new process.
+    const before = builds().length;
+    const again = new Agent();
+    again.addChannel(new MockChannel("telegram"));
+    await again.start();
+    await waitFor(() => expect(builds().length).toBeGreaterThan(before));
+    await waitFor(() => expect(again.subsessions!.get("s1")?.status).toBe("active"));
+    expect(builds().at(-1)!.resume).toBeTruthy();
+    const third = await joinedNow(again, "third");
+    expect(promptRead()).toContain(`nonce=\\"${third}\\"`);
+    expect(builds().every((b) => (b.systemPrompt as { snapshot?: boolean }).snapshot === false)).toBe(true);
+    await again.stop();
+  });
+
   it("follows the owning scope for privacy, failing closed for an unknown task", async () => {
     const { agent } = await boot();
     mockSdk.responseFn = () => new Promise(() => {});

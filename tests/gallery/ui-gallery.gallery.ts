@@ -1204,6 +1204,14 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await menu();
     await page.getByRole("menuitemradio", { name: "List" }).click();
   });
+  await s("shelf", "search", async (snap) => {
+    await reset(page, "#shelf");
+    await page.locator("[data-shelf-search-open]").click();
+    await page.locator("[data-shelf-search]").fill("kyoto");
+    await page.locator('[data-shelf-section="results"]').waitFor();
+    await snap();
+    await page.locator("[data-shelf-search-close]").click();
+  });
   await s("shelf", "folder", async (snap) => {
     await reset(page, "#shelf");
     await page.locator('[data-shelf-folder="Kyoto trip"]').click();

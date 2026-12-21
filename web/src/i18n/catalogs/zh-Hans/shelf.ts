@@ -20,6 +20,7 @@ export const shelf = {
   sort: { recent: "最近修改", name: "名称", size: "大小" },
   filter: { all: "全部", apps: "应用", docs: "文档", pdf: "PDF", images: "图片", slides: "幻灯片", other: "其他", clear: "显示全部，不只{{type}}" },
   week: { today: "今天", thisWeek: "本周", earlier: "更早" },
+  search: { label: "搜索书架", placeholder: "搜索", cancel: "取消", none: "没有找到“{{query}}”。", results_other: "{{count}} 个结果" },
   folder: {
     section: "文件夹",
     open: "打开文件夹 {{name}}",

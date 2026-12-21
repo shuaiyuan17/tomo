@@ -1,5 +1,5 @@
 ---
-description: Instructions for an example channel named Rewrite, which turns a pasted draft into a message ready to send. Replace with your own.
+description: Instructions for an example space named Rewrite, which turns a pasted draft into a message ready to send. Replace with your own.
 ---
 
 # Voice

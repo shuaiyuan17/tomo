@@ -89,6 +89,7 @@ export const chat = {
     suggestion: "用这句作为你的消息", resending: "正在重发被中断的消息", restoring: "正在恢复附件…",
     resendNote: "这条被接收后，原来那条会自动忽略。", notResend: "不是重发",
     replying: "回复中", replyingTo: "回复 {{who}}", cancelReply: "取消回复", cancelReplyTitle: "取消回复（Esc）",
+    askingAbout: "问书架上的文件", cancelAsk: "不问这个文件了",
     attachFiles: "添加文件", attachImages: "添加图片", attachFilesTitle: "添加照片或文件（也可以拖入或粘贴）",
     attachImagesTitle: "添加图片（也可以拖入或粘贴）", uploadsOff: "上传已关闭（配置里 saveInboundImages 和 saveInboundFiles 都是 false）",
     label: "给 {{agent}} 发消息", groupPlaceholder: "这个群是只读的", placeholder: "在想什么？",
@@ -172,5 +173,6 @@ export const chat = {
     unnamedPlace: "标记的位置",
   },
   markdown: { done: "已完成的任务", open: "未完成的任务", image: "［图片：{{alt}}］", imageNotLoaded: "［图片：未加载］" },
+  shelfAsk: { open: "在书架上打开{{title}}", where: "书架" },
   composerWho: { earlier: "之前的一条消息", self: "你自己", agent: "{{agent}}" },
 } satisfies Translation<typeof en>;

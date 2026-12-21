@@ -492,6 +492,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   const { uploadsDir } = await import("../web/uploads.js");
   const web = new WebChannel(config.owner, undefined, {
     uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },
+    shelfWorkspace: config.workspaceDir,
     transcribeVoice,
     outgoingMedia: config.workspaceDir && guard
       ? new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), { isPrivate: guard.isPrivateAttachmentPath, workspaceDir: config.workspaceDir }) : undefined,

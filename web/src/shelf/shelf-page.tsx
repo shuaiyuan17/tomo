@@ -31,6 +31,7 @@ import { trapTab, useMediaQuery } from "../layers.js";
 import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { isVideoName, VideoPlayer } from "../video-player.js";
 import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
+import type { ShelfAsk } from "./ask.js";
 import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions } from "./item-actions.js";
 import { shelfFolderSearch, shelfQuery, shelfSearch } from "./search.js";
 import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
@@ -110,7 +111,7 @@ export const SHELF_SPLIT_PX = 1100;
  * folder's file opened from the top list (Today, a filter) keeps the top list
  * under it (`shelfTopList` in history.state).
  */
-export function ShelfPage({ folder, name, inert, mutator }: { folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator }) {
+export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk) => void }) {
   const { t } = useTranslation("shelf");
   const agent = useAgentName();
   const [reload, setReload] = useState(0);
@@ -146,7 +147,7 @@ export function ShelfPage({ folder, name, inert, mutator }: { folder: string | n
     try { setPinsNow((await mutate<{ pins: string[] }>("/shelf/pin", "PUT", { path, pinned: on }, mutator.bootstrap, mutator.refresh)).pins); }
     catch { notify(t("error.pin")); refresh(); }
   }, [mutator, notify, refresh, t]);
-  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin }), [canDelete, notify, canPin, pinned, pin]);
+  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, notify, canPin, pinned, pin, ask: onAsk }), [canDelete, notify, canPin, pinned, pin, onAsk]);
   const restore = useCallback(async (id: string, title: string) => {
     if (!mutator?.bootstrap) return;
     try {

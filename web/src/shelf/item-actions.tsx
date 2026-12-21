@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, Download, Ellipsis, Link2, Pin, PinOff, Trash2 } from "lucide-react";
+import { AlertCircle, Download, Ellipsis, Link2, MessageCircleQuestion, Pin, PinOff, Trash2 } from "lucide-react";
+import type { ShelfAsk } from "./ask.js";
 import type { WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -68,6 +69,8 @@ export function PinItem({ path, className }: { path: string; className: string }
 export interface ShelfActions {
   canDelete: boolean; askDelete: (item: WebShelfItem) => void; notify: (text: string) => void;
   canPin: boolean; pinned: ReadonlySet<string>; pin: (path: string, pinned: boolean) => Promise<void>;
+  /** "Ask about this": to the owner's conversation, the file in its composer (absent: no owner conversation). */
+  ask?: (ask: ShelfAsk) => void;
 }
 export const ShelfActionsContext = createContext<ShelfActions>({ canDelete: false, askDelete: () => {}, notify: () => {}, canPin: false, pinned: new Set(), pin: async () => {} });
 
@@ -120,6 +123,8 @@ export function ShelfItemMenu({ item, open, onOpen, onDownload, className }: { i
         <Ellipsis className="size-4" strokeWidth={1.75} /></button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="w-48 rounded-xl p-1" onCloseAutoFocus={(e) => { if (!document.activeElement || document.activeElement === document.body) return; e.preventDefault(); }}>
+      {actions.ask && <><DropdownMenuItem className={row} data-shelf-ask="" onSelect={() => actions.ask?.({ path: shelfPath(item), title: item.title })}>
+        <MessageCircleQuestion strokeWidth={1.75} />{t("actions.ask")}</DropdownMenuItem><DropdownMenuSeparator /></>}
       <DropdownMenuItem className={row} onSelect={onDownload}><Download strokeWidth={1.75} />{t("actions.download")}</DropdownMenuItem>
       <DropdownMenuItem className={row} onSelect={() => void copyLink()}><Link2 strokeWidth={1.75} />{t("actions.copyLink")}</DropdownMenuItem>
       {actions.canPin && <PinItem path={shelfPath(item)} className={row} />}

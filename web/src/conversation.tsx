@@ -350,6 +350,6 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     </LinkCardsEnabled.Provider>
     <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
       canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onSending={onSending} onAccepted={reload}
-      onSent={onSent} onDismiss={onDismiss} hidden={locked} />
+      onSent={onSent} onDismiss={onDismiss} hidden={locked} away={hidden} />
   </main>;
 });

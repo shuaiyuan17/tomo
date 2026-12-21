@@ -1216,6 +1216,14 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await snap();
     await page.keyboard.press("Escape");
   });
+  await s("shelf", "ask", async (snap) => {
+    await reset(page, "#shelf");
+    await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });
+    await page.locator("[data-shelf-ask]").click();
+    await page.getByTestId("shelf-ask-strip").getByRole("group").waitFor();
+    await snap();
+    await page.keyboard.press("Escape");
+  });
   await s("shelf", "delete", async (snap) => {
     await reset(page, "#shelf");
     await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });

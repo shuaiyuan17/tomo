@@ -3,7 +3,11 @@ import { dirname } from "node:path";
 import { isEnoent, writeAllSync, writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { webReplySchema, type RequestState, type WebFiledFile, type WebReply } from "./protocol.js";
+import { parseShelfPath, type ShelfRef } from "../shelf/files.js";
 
+/** A Shelf ref as recorded: a shelf path at least (title and kind only kept when strings). */
+const isShelfRef = (value: unknown): value is ShelfRef & Record<string, unknown> =>
+  typeof value === "object" && value !== null && typeof (value as { path?: unknown }).path === "string" && !!parseShelfPath((value as { path: string }).path);
 const isFiledFile = (value: unknown): value is WebFiledFile => {
   const file = value as Partial<WebFiledFile> | null;
   return !!file && typeof file === "object" && typeof file.path === "string" && typeof file.name === "string"
@@ -34,14 +38,14 @@ const TERMINAL: ReadonlySet<RequestState> = new Set(["completed", "failed", "ref
 export type Resolution = "recorded" | "dismissed";
 type JournalRecord =
   /** `images`: where the message's attached images were filed (memory/incoming-images), kept with the text. */
-  | { op: "recv"; id: string; digest: string; ts: number; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply }
+  | { op: "recv"; id: string; digest: string; ts: number; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply; shelf?: ShelfRef }
   | { op: "state"; id: string; state: RequestState }
   | { op: "resolve"; id: string; how: Resolution }
   /** The owner's session has been told about this interrupted request. */
   | { op: "notified"; id: string };
 
 /** `files`: where attached non-image files were filed. `reply`: what it replied or reacted to. */
-export interface JournalEntry { requestId: string; digest: string; timestamp: number; state: RequestState; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply }
+export interface JournalEntry { requestId: string; digest: string; timestamp: number; state: RequestState; text?: string; images?: string[]; files?: WebFiledFile[]; reply?: WebReply; shelf?: ShelfRef }
 export interface JournalLoad {
   /** Every retained request, oldest first. Unresolved interrupted ones carry their full text. */
   entries: JournalEntry[];
@@ -60,7 +64,7 @@ interface Entry extends JournalEntry { resolved?: Resolution; notified?: boolean
  * A new field still needs its own parsing in `load()` and argument in
  * `recordReceived`.
  */
-export const PAYLOAD_KEYS = ["text", "images", "files", "reply"] as const satisfies readonly (keyof JournalEntry)[];
+export const PAYLOAD_KEYS = ["text", "images", "files", "reply", "shelf"] as const satisfies readonly (keyof JournalEntry)[];
 type Payload = Pick<JournalEntry, (typeof PAYLOAD_KEYS)[number]>;
 
 function dropPayload(entry: Payload): void {
@@ -118,7 +122,9 @@ export class WebRequestJournal {
           state: "queued", ...(typeof record.text === "string" ? { text: record.text } : {}),
           ...(Array.isArray(record.images) && record.images.every((p: unknown) => typeof p === "string") ? { images: record.images.slice(0, 6) } : {}),
           ...(Array.isArray(record.files) && record.files.every(isFiledFile) ? { files: record.files.slice(0, 6) } : {}),
-          ...(record.reply !== undefined && webReplySchema.safeParse(record.reply).success ? { reply: record.reply } : {}) });
+          ...(record.reply !== undefined && webReplySchema.safeParse(record.reply).success ? { reply: record.reply } : {}),
+          ...(isShelfRef(record.shelf) ? { shelf: { path: record.shelf.path, ...(typeof record.shelf.title === "string" ? { title: record.shelf.title } : {}),
+            ...(typeof record.shelf.kind === "string" ? { kind: record.shelf.kind } : {}) } } : {}) });
       } else if (record?.op === "state" && typeof record.id === "string") {
         const entry = entries.get(record.id);
         if (entry) { entry.state = record.state; if (record.state !== "interrupted") dropPayload(entry); }
@@ -150,12 +156,12 @@ export class WebRequestJournal {
   }
 
   /** Durable before custody: throws when the record could not be fsynced. */
-  recordReceived(requestId: string, digest: string, text: string, timestamp: number, images?: string[], files?: WebFiledFile[], reply?: WebReply): void {
+  recordReceived(requestId: string, digest: string, text: string, timestamp: number, images?: string[], files?: WebFiledFile[], reply?: WebReply, shelf?: ShelfRef): void {
     // In the map before the append: an append can trigger compaction, which
     // rewrites the file from the map and would otherwise drop this record.
     const previous = this.entries.get(requestId);
     this.entries.delete(requestId);
-    const attached = { ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(reply ? { reply } : {}) };
+    const attached = { ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(reply ? { reply } : {}), ...(shelf ? { shelf } : {}) };
     this.entries.set(requestId, { requestId, digest, timestamp, state: "queued", text, ...attached });
     try { this.append({ op: "recv", id: requestId, digest, ts: timestamp, text, ...attached }); } catch (err) {
       this.entries.delete(requestId);

@@ -23,7 +23,7 @@ export const shelf = {
   filter: { all: "全部", apps: "应用", docs: "文档", pdf: "PDF", images: "图片", slides: "幻灯片", other: "其他", clear: "显示全部，不只{{type}}" },
   week: { pinned: "置顶", today: "今天", thisWeek: "本周", earlier: "更早" },
   search: { label: "搜索书架", placeholder: "搜索", cancel: "取消", none: "没有找到“{{query}}”。", results_other: "{{count}} 个结果" },
-  actions: { more: "{{title}}的更多操作", download: "下载", copyLink: "复制链接", pin: "置顶", unpin: "取消置顶", delete: "删除…" },
+  actions: { more: "{{title}}的更多操作", ask: "问问这个", download: "下载", copyLink: "复制链接", pin: "置顶", unpin: "取消置顶", delete: "删除…" },
   deleteDialog: { title: "删除「{{title}}」？", body: "会放进书架的回收站，保留 30 天。", action: "删除", working: "正在删除…" },
   toast: { deleted: "已删除「{{title}}」", undo: "撤销", restored: "已放回「{{title}}」", copied: "链接已复制", copyFailed: "链接没复制成功" },
   folder: {

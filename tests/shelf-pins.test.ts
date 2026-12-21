@@ -111,7 +111,7 @@ describe("the pin route", () => {
   });
   afterEach(async () => { await web?.close(); await channel?.stop(); });
 
-  it("pins, lists the pins with the shelf, refuses what is not there, and a delete unpins", async () => {
+  it("pins, lists the pins with the shelf, refuses what is not there, and a delete unpins; bootstrap says pins and asking are on", async () => {
     put("a.md"); put("Trip/plan.md");
     const pinned = await web.send("PUT", "/api/v1/shelf/pin", { path: "Trip/plan.md", pinned: true });
     expect([pinned.status, pinned.json().pins]).toEqual([200, ["Trip/plan.md"]]);
@@ -124,5 +124,6 @@ describe("the pin route", () => {
     expect((await web.send("DELETE", "/api/v1/shelf/file", { name: "a.md", updatedAt: at, confirm: true })).status).toBe(200);
     expect(pinsOnDisk().pins).toEqual(["Trip/plan.md"]);
     expect((await web.get("/api/v1/bootstrap")).json<{ capabilities: { shelfPin?: boolean } }>().capabilities.shelfPin).toBe(true);
+    expect((await web.get("/api/v1/bootstrap")).json<{ capabilities: { shelfAsk?: boolean } }>().capabilities.shelfAsk).toBe(true);
   });
 });

@@ -204,10 +204,10 @@ function Doing({ plan, done, running, roomy }: { plan?: WebSubsessionPlanStep[];
     <ol className="m-0 flex list-none flex-col gap-1 p-0">
       {finished.slice(earlier).map((step, i) => doneLine(step, i + earlier))}
       {(plan ?? []).map((step, i) => { const look = planStepLook(step.status, running); return <li key={`p${i}`} data-step={step.status} data-look={look} className="flex items-start gap-1.5 text-[12px] leading-snug">
-        {look === "pending" ? <Circle aria-hidden="true" className="mt-[2px] size-3 shrink-0 text-muted-foreground/60" />
+        {look === "pending" || look === "left" ? <Circle aria-hidden="true" className="mt-[2px] size-3 shrink-0 text-muted-foreground/60" />
           : <CircleDot aria-hidden="true" className={cn("mt-[2px] size-3 shrink-0", look === "running" ? "text-primary" : "text-muted-foreground")} />}
-        <span className="sr-only">{look === "pending" ? t("subsession.doing.pending") : t("subsession.doing.inProgress")}: </span>
-        <span className={cn("min-w-0 [overflow-wrap:anywhere]", look === "pending" ? "text-muted-foreground" : look === "running" ? "font-medium text-foreground/90" : "font-medium text-foreground/70")}>
+        {look === "left" ? null : <span className="sr-only">{look === "pending" ? t("subsession.doing.pending") : t("subsession.doing.inProgress")}: </span>}
+        <span className={cn("min-w-0 [overflow-wrap:anywhere]", look === "pending" || look === "left" ? "text-muted-foreground" : look === "running" ? "font-medium text-foreground/90" : "font-medium text-foreground/70")}>
           {look === "running" ? <span className="shimmer">{step.text}</span> : step.text}</span>
       </li>; })}
     </ol>
@@ -290,7 +290,7 @@ function Checkpoint({ text }: { text?: string }) {
 export function ProgressFold({ summary, open, onOpenChange, children }: { summary: ProgressSummary; open: boolean; onOpenChange: (open: boolean) => void; children: ReactNode }) {
   const { t } = useTranslation("tasks");
   const agent = useAgentName();
-  const count = summary.total !== undefined ? t("subsession.progress.count", { done: summary.done, total: summary.total }) : undefined;
+  const count = summary.count && t("subsession.progress.count", summary.count);
   return <Collapsible open={open} onOpenChange={onOpenChange} data-testid="subsession-progress"
     className="overflow-hidden rounded-lg border bg-card/70">
     <CollapsibleTrigger data-press="row" title={open ? t("subsession.progress.hide", { agent }) : t("subsession.progress.show", { agent })}
@@ -300,8 +300,8 @@ export function ProgressFold({ summary, open, onOpenChange, children }: { summar
       <span data-testid="subsession-progress-summary" className={cn("min-w-0 flex-1 truncate text-[12px] leading-snug",
         summary.look === "running" || summary.look === "paused" ? "font-medium text-foreground/85" : "text-foreground/75")}>
         {summary.text}</span>
-      {summary.total !== undefined && <span title={count} className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
-        <span aria-hidden="true">{summary.done}/{summary.total}</span><span className="sr-only">{count}</span></span>}
+      {summary.count && <span title={count} className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
+        <span aria-hidden="true">{summary.count.done}/{summary.count.total}</span><span className="sr-only">{count}</span></span>}
       <ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:text-foreground", open && "rotate-180")} />
     </CollapsibleTrigger>
     <CollapsibleContent>

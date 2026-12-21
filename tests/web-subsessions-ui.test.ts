@@ -11,6 +11,7 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(planStepLook("in_progress", true)).toBe("running");
     expect(planStepLook("in_progress", false)).toBe("paused");
     expect(planStepLook("pending", true)).toBe("pending");
+    expect(planStepLook("left", true)).toBe("left");
     const waiting = (waitingOn: "owner" | "external") => isWorkingState(subsessionState({ status: "waiting", waitingOn, working: false }));
     expect(planStepLook("in_progress", waiting("owner"))).toBe("paused");
     expect(planStepLook("in_progress", waiting("external"))).toBe("paused");
@@ -160,18 +161,21 @@ describe("sub-sessions in the Tasks rail", () => {
   it("folds what it is doing into one line: the step it is on, else the next, else its latest own update, else its last done step", () => {
     const doneSteps = [{ at: 1, text: "Read the code" }, { at: 2, text: "Wrote the fix" }];
     const updates = [{ at: 5, kind: "milestone" as const, milestone: "finished" as const }, { at: 4, kind: "update" as const, text: "Chose B" }];
-    expect(progressSummary({ doneSteps, plan: [{ text: "Test it", status: "in_progress" }, { text: "Ship", status: "pending" }] }, true))
-      .toEqual({ text: "Test it", look: "running", done: 2, total: 4 });
-    expect(progressSummary({ plan: [{ text: "Test it", status: "in_progress" }] }, false)).toMatchObject({ look: "paused", done: 0, total: 1 });
-    expect(progressSummary({ doneSteps, plan: [{ text: "Ship", status: "pending" }] }, true)).toEqual({ text: "Next: Ship", look: "pending", done: 2, total: 3 });
+    // The count is the server's for this stretch, whatever was done before a reopen.
+    expect(progressSummary({ doneSteps, progress: { done: 0, total: 2 }, plan: [{ text: "Test it", status: "in_progress" }, { text: "Ship", status: "pending" }] }, true))
+      .toEqual({ text: "Test it", look: "running", count: { done: 0, total: 2 } });
+    expect(progressSummary({ plan: [{ text: "Test it", status: "in_progress" }] }, false)).toEqual({ text: "Test it", look: "paused" });
+    expect(progressSummary({ doneSteps, progress: { done: 1, total: 2 }, plan: [{ text: "Ship", status: "pending" }] }, true)).toEqual({ text: "Next: Ship", look: "pending", count: { done: 1, total: 2 } });
     // No plan left (an ended task): its own latest line before a milestone, with no count.
-    expect(progressSummary({ doneSteps, updates }, false)).toEqual({ text: "Chose B", look: "update", done: 2 });
-    expect(progressSummary({ doneSteps, updates: [updates[0]] }, false)).toEqual({ text: "Wrote the fix", look: "done", done: 2 });
-    expect(progressSummary({ updates: [updates[0]] }, false)).toEqual({ text: "Finished", look: "update", done: 0 });
+    // Steps left from before the task finished: neither current, nor next, nor counted.
+    expect(progressSummary({ doneSteps, updates, plan: [{ text: "Ship", status: "left" }] }, true)).toEqual({ text: "Chose B", look: "update" });
+    expect(progressSummary({ doneSteps, updates }, false)).toEqual({ text: "Chose B", look: "update" });
+    expect(progressSummary({ doneSteps, updates: [updates[0]] }, false)).toEqual({ text: "Wrote the fix", look: "done" });
+    expect(progressSummary({ updates: [updates[0]] }, false)).toEqual({ text: "Finished", look: "update" });
     expect(progressSummary({}, false)).toBeUndefined();
-    expect(progressSummary({ checkpoint: "Pushed branch x" }, false)).toEqual({ text: "Checkpoint", look: "update", done: 0 });
+    expect(progressSummary({ checkpoint: "Pushed branch x" }, false)).toEqual({ text: "Checkpoint", look: "update" });
     // Nothing but compactions: the newest is the line.
-    expect(progressSummary({ compactions: [{ at: 1, by: "auto", before: 368_000, after: 40_000 }, { at: 2, by: "auto", before: 222_000, after: 42_000 }] }, false)).toEqual({ text: "Compacted: 222k → 42k", look: "update", done: 0 });
+    expect(progressSummary({ compactions: [{ at: 1, by: "auto", before: 368_000, after: 40_000 }, { at: 2, by: "auto", before: 222_000, after: 42_000 }] }, false)).toEqual({ text: "Compacted: 222k → 42k", look: "update" });
   });
 
   it("keeps a sent message until a read of the conversation has it, so it never blinks out", () => {

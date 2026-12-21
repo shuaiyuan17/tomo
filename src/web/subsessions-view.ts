@@ -1,4 +1,4 @@
-import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, standingPlan, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
@@ -57,9 +57,9 @@ function contextOf(record: SubsessionRecord): WebSubsession["context"] {
   return { used: Math.round(record.lastContextTokens), ...(tokenCount(max) && max > 0 ? { max: Math.round(max) } : {}) };
 }
 
-/** Steps done in this stretch of work (a reopened task starts over), of those and the ones ahead. */
+/** Steps done in this stretch of work (a reopened task starts over), of those and the ones ahead. None while its plan is still the last stretch's. */
 function progressOf(record: SubsessionRecord): WebSubsession["progress"] {
-  const ahead = record.plan?.length ?? 0;
+  const ahead = standingPlan(record).filter((step) => step.status !== "left").length;
   if (!ahead) return undefined;
   const done = record.stepsDone ?? record.doneSteps?.length ?? 0;
   return { done, total: done + ahead };
@@ -219,8 +219,8 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
     .map((e) => { const c = clip(e.text, BRIEF_LIMIT); return { seq: e.seq, text: c.text, ...(c.cut ? { truncated: true as const } : {}) }; });
   const compactions = (Array.isArray(record.compactions) ? record.compactions : []).filter((c) => !!c && c.ok === true && isTimestamp(c.at))
     .map((c): WebSubsessionCompaction => ({ at: c.at, by: c.by, ...(tokenCount(c.before) ? { before: Math.round(c.before) } : {}), ...(tokenCount(c.after) ? { after: Math.round(c.after) } : {}) }));
-  // The steps ahead mean something only while the task can still take them.
-  const plan = OPEN.has(view.status) && record.plan?.length ? record.plan.map((step) => ({ text: clip(step.text, PLAN_STEP_MAX).text, status: step.status })) : undefined;
+  // Not a cancelled or failed task's: it stopped, and says so.
+  const plan = WRITABLE.has(view.status) && record.plan?.length ? standingPlan(record).map((step) => ({ text: clip(step.text, PLAN_STEP_MAX).text, status: step.status })) : undefined;
   return {
     ...view,
     brief: brief.text,

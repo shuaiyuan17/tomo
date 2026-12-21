@@ -118,7 +118,7 @@ export interface WebSubsession {
   ask?: string;
   /** What it is doing now: the plan step it marked in progress (task_plan). */
   step?: string;
-  /** How far its plan has got: steps done since it was started (or last reopened), of those and the ones ahead. Open tasks with a plan only. */
+  /** How far its plan has got: steps done since it was started (or last reopened), of those and the ones ahead. Open tasks with a plan set in this stretch only. */
   progress?: { done: number; total: number };
   /** A turn is running on it right now. */
   working: boolean;
@@ -183,8 +183,8 @@ interface WebSubsessionEntry {
   /** Files sent with it (count only). */
   files?: number;
 }
-/** A step still ahead in a task's plan (task_plan). */
-export interface WebSubsessionPlanStep { text: string; status: "pending" | "in_progress" }
+/** A step of a task's plan not done (task_plan). `left`: not done when the task finished; stays so after a reopen until the task sets a new plan. */
+export interface WebSubsessionPlanStep { text: string; status: "pending" | "in_progress" | "left" }
 /** A plan step the task marked done, with its one-line result. */
 export interface WebSubsessionDoneStep { at: number; text: string; result?: string }
 /** A lifecycle milestone shown among a task's updates (drawn from its status changes). */
@@ -203,7 +203,7 @@ export interface WebSubsessionDetail extends WebSubsession {
   quote?: string[];
   waitingReason?: string;
   conversation: WebSubsessionEntry[];
-  /** The steps still ahead, in order (an open task with a plan only). */
+  /** The steps not done, in order: still ahead in an open task, all `left` in a finished one. Absent when none, or cancelled or failed. */
   plan?: WebSubsessionPlanStep[];
   /** Plan steps done, oldest first (the checklist's ticked lines). Absent when none. */
   doneSteps?: WebSubsessionDoneStep[];

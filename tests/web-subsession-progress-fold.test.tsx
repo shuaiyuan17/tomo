@@ -7,7 +7,7 @@ import type { SubsessionChatRow } from "../web/src/subsessions.js";
 
 // What a sub-session is doing, folded into one line under the brief, above its chat, once something has been said.
 describe("sub-session progress fold", () => {
-  const summary = { text: "Run it in a loop", look: "running" as const, done: 1, total: 4 };
+  const summary = { text: "Run it in a loop", look: "running" as const, count: { done: 1, total: 4 } };
 
   it("closed, is one line: the step it is on, how far through, and a toggle that says it opens", () => {
     const html = renderToStaticMarkup(<ProgressFold summary={summary} open={false} onOpenChange={() => {}}><p data-testid="inside">checklist</p></ProgressFold>);
@@ -27,7 +27,7 @@ describe("sub-session progress fold", () => {
   });
 
   it("without a plan, shows no count", () => {
-    const html = renderToStaticMarkup(<ProgressFold summary={{ text: "Chose B", look: "update", done: 2 }} open={false} onOpenChange={() => {}}>x</ProgressFold>);
+    const html = renderToStaticMarkup(<ProgressFold summary={{ text: "Chose B", look: "update" }} open={false} onOpenChange={() => {}}>x</ProgressFold>);
     expect(html).toContain("Chose B");
     expect(html).not.toMatch(/\d\/\d/);
   });

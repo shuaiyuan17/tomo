@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
+import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { api, SUBSESSION_GROUPS } from "./api.js";
 import { i18n } from "./i18n/index.js";
 import { holdReload } from "./safe-reload.js";
@@ -77,7 +77,8 @@ export function askingSubsessions(tasks: readonly ShownTask[]): number {
 }
 
 /** The step in progress moves only while the task is working; waiting, it is held still. */
-export function planStepLook(status: "pending" | "in_progress", running: boolean): "running" | "paused" | "pending" {
+export function planStepLook(status: WebSubsessionPlanStep["status"], running: boolean): "running" | "paused" | "pending" | "left" {
+  if (status === "left") return "left";
   if (status !== "in_progress") return "pending";
   return running ? "running" : "paused";
 }
@@ -239,26 +240,25 @@ export function reportLeads(rows: readonly SubsessionChatRow[]): SubsessionChatR
   return report ? [report, ...rows.filter((row) => row !== report)] : [...rows];
 }
 
-/** The current step, else the next, else the latest update (its line before a milestone), else the last done step. */
-export interface ProgressSummary { text: string; look: "running" | "paused" | "pending" | "update" | "done"; done: number; total?: number }
-export function progressSummary(detail: Pick<WebSubsessionDetail, "plan" | "doneSteps" | "updates" | "checkpoint" | "compactions">, running: boolean): ProgressSummary | undefined {
-  const done = detail.doneSteps?.length ?? 0;
-  const plan = detail.plan ?? [];
-  const total = plan.length ? { total: done + plan.length } : {};
+/** Counts are the server's, for this stretch of work, as in the list; steps left from before the task finished are never named. The current step, else the next, else the latest update (its line before a milestone), else the last done step. */
+export interface ProgressSummary { text: string; look: "running" | "paused" | "pending" | "update" | "done"; count?: { done: number; total: number } }
+export function progressSummary(detail: Pick<WebSubsessionDetail, "progress" | "plan" | "doneSteps" | "updates" | "checkpoint" | "compactions">, running: boolean): ProgressSummary | undefined {
+  const plan = (detail.plan ?? []).filter((step) => step.status !== "left");
+  const count = detail.progress ? { count: detail.progress } : {};
   const now = plan.find((step) => step.status === "in_progress");
-  if (now) return { text: now.text, look: planStepLook("in_progress", running), done, ...total };
+  if (now) return { text: now.text, look: running ? "running" : "paused", ...count };
   const [next] = plan;
-  if (next) return { text: i18n.t("tasks:subsession.progress.next", { step: next.text }), look: "pending", done, ...total };
+  if (next) return { text: i18n.t("tasks:subsession.progress.next", { step: next.text }), look: "pending", ...count };
   const lines = (detail.updates ?? []).filter((u) => updateText(u));
   const own = lines.find((u) => u.kind === "update");
-  if (own) return { text: updateText(own), look: "update", done };
+  if (own) return { text: updateText(own), look: "update" };
   const last = detail.doneSteps?.at(-1);
-  if (last) return { text: last.text, look: "done", done };
-  if (lines[0]) return { text: updateText(lines[0]), look: "update", done };
+  if (last) return { text: last.text, look: "done" };
+  if (lines[0]) return { text: updateText(lines[0]), look: "update" };
   // Only a checkpoint: the folded line names it, so it can still be opened. Only a compaction: the newest.
-  if (detail.checkpoint) return { text: i18n.t("tasks:subsession.checkpoint.heading"), look: "update", done };
+  if (detail.checkpoint) return { text: i18n.t("tasks:subsession.checkpoint.heading"), look: "update" };
   const compacted = detail.compactions?.at(-1);
-  return compacted ? { text: compactionText(compacted), look: "update", done } : undefined;
+  return compacted ? { text: compactionText(compacted), look: "update" } : undefined;
 }
 
 export type SubsessionChatRow =

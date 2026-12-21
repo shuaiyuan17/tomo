@@ -5,7 +5,7 @@ import { EFFORT_LEVELS } from "../config/models.js";
 import { type SubsessionService } from "../agent/subsessions/service.js";
 import { NOTIFY_WAKE_WINDOW_MS } from "../agent/subsessions/notify-wake.js";
 import { unreadLines, unreadMark, waitNote, type UnreadMessages } from "../agent/subsessions/input-wait.js";
-import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STATUS_WORDS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
 import { permissionActionSummary } from "../permissions/broker.js";
 import { scrubDeep } from "../credentials/redactor.js";
@@ -72,7 +72,7 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
   if (r.model) lines.push(`Model: ${r.model}`);
   if (r.plan?.length && OPEN_STATUSES.has(r.status)) {
     lines.push("Plan (steps still ahead):");
-    for (const step of r.plan) lines.push(`- [${step.status === "in_progress" ? "in progress" : "not started"}] ${step.text}`);
+    for (const step of r.plan) lines.push(`- [${PLAN_STATUS_WORDS[step.status]}] ${step.text}`);
   }
   const doneSteps = (r.doneSteps ?? []).slice(-5);
   if (doneSteps.length > 0) {
@@ -263,7 +263,7 @@ function taskCheckpointTool(deps: TaskSelfDeps, service: SelfService): RuntimeTo
 function taskFinishTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
   return defineTool(
     "task_finish",
-    "The task is done. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish.",
+    "The task is done. First tick what you finished with task_plan. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish.",
     {
       report: z.string().min(1).max(20000),
       owner_action: z.string().optional().describe(`One line: what the owner has to do with the result, if anything (cut at ${OWNER_ACTION_MAX} characters). Omit when nothing.`),

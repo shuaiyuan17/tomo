@@ -9,7 +9,7 @@ import type { SubsessionEvent } from "./state-machine.js";
 import type { BackendTraits, TaskBackend } from "./backend.js";
 import { compactResult, MAX_FAIL_STREAK, settleTurn, turnProgress, turnResult, type TurnResult } from "./turn-settlement.js";
 import { ACP_SCOPE_CAUSE, NO_SESSION_CAUSE, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
-import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, type SubsessionRecord } from "./types.js";
+import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, leftSteps, type SubsessionRecord } from "./types.js";
 
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 import { hasNewOwnerInput, hasPendingInput, isOwnerInput, sameQuestion, waitsForOwnerWord } from "./record-helpers.js";
@@ -465,7 +465,12 @@ export class SubsessionService {
   reopen(key: string): TransitionOutcome {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
-    const outcome = this.transition(record.id, "reopen", { patch: (r) => { r.turnsWithoutProgress = 0; r.stepsDone = 0; } });
+    const outcome = this.transition(record.id, "reopen", { patch: (r) => {
+      r.turnsWithoutProgress = 0;
+      r.stepsDone = 0;
+      if (r.plan && !r.planRenewed) r.plan = leftSteps(r.plan);
+      delete r.planRenewed;
+    } });
     // The turn that reopened it is running now; its end decides what follows.
     return outcome;
   }

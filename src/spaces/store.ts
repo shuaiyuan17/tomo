@@ -59,8 +59,8 @@ export function instructionsRevision(text: string): string {
 function parseSpace(value: unknown): Space | undefined {
   if (!isRecord(value)) return undefined;
   const { id, title, pinned, createdAt } = value;
-  if (typeof id !== "string" || !isWellFormedSpaceId(id) || typeof title !== "string" || typeof createdAt !== "number") return undefined;
-  return { id, title, pinned: pinned === true, createdAt };
+  if (typeof id !== "string" || !isWellFormedSpaceId(id) || typeof title !== "string" || typeof pinned !== "boolean" || typeof createdAt !== "number") return undefined;
+  return { id, title, pinned, createdAt };
 }
 
 export class SpaceStore {

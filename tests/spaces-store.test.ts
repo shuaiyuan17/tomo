@@ -60,16 +60,29 @@ describe("SpaceStore", () => {
     writeFileSync(join(spacesDir(home), "spaces.json"), "{ not json");
     expect(code(() => store.list())).toBe("space_store_unreadable");
     expect(code(() => store.create("Rewrite"))).toBe("space_store_unreadable");
-    writeFileSync(join(spacesDir(home), "spaces.json"), JSON.stringify({ nextId: 2, spaces: [{ id: "c1", title: "A", createdAt: 1 }, { id: "../x", title: "B", createdAt: 1 }] }));
+    writeFileSync(join(spacesDir(home), "spaces.json"), JSON.stringify({ nextId: 2, spaces: [{ id: "c1", title: "A", pinned: false, createdAt: 1 }, { id: "../x", title: "B", pinned: false, createdAt: 1 }] }));
     expect(code(() => store.list())).toBe("space_store_unreadable");
     expect(readFileSync(join(spacesDir(home), "spaces.json"), "utf8")).toContain("../x");
     for (const index of [
-      { nextId: 2, spaces: [{ id: "c1", title: "A", createdAt: 1 }, { id: "c1", title: "B", createdAt: 1 }] },
-      { nextId: 1, spaces: [{ id: "c1", title: "A", createdAt: 1 }] },
+      { nextId: 2, spaces: [{ id: "c1", title: "A", pinned: false, createdAt: 1 }, { id: "c1", title: "B", pinned: false, createdAt: 1 }] },
+      { nextId: 1, spaces: [{ id: "c1", title: "A", pinned: false, createdAt: 1 }] },
       { nextId: 1.5, spaces: [] },
     ]) {
       writeFileSync(join(spacesDir(home), "spaces.json"), JSON.stringify(index));
       expect(code(() => store.create("C")), JSON.stringify(index)).toBe("space_store_unreadable");
+    }
+  });
+
+  it("refuses an entry whose pinned is missing or not a boolean, for reading and writing, and leaves the file as it was", () => {
+    mkdirSync(spacesDir(home), { recursive: true });
+    const file = join(spacesDir(home), "spaces.json");
+    for (const pinned of [undefined, "true", 1, null]) {
+      const raw = JSON.stringify({ nextId: 2, spaces: [{ id: "c1", title: "A", createdAt: 1, ...(pinned === undefined ? {} : { pinned }) }] });
+      writeFileSync(file, raw);
+      expect(code(() => store.list()), raw).toBe("space_store_unreadable");
+      expect(code(() => store.update("c1", { title: "B" })), raw).toBe("space_store_unreadable");
+      expect(code(() => store.create("C")), raw).toBe("space_store_unreadable");
+      expect(readFileSync(file, "utf8")).toBe(raw);
     }
   });
 });

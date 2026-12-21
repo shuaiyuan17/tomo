@@ -92,8 +92,9 @@ describe("deleting a shelf file", () => {
   });
 
   it("checks again just before the move: a file swapped, or a folder swapped for a link, stays", () => {
+    // The new file is made while the old one still exists, so it cannot reuse its inode number.
     const at = put("Docs/a.md", "mine");
-    expect(trashShelfFile(workspace, "Docs/a.md", at, AT, { beforeMove: () => { rmSync(join(shelf, "Docs", "a.md")); put("Docs/a.md", "new", at); } })).toEqual({ refused: "not_found" });
+    expect(trashShelfFile(workspace, "Docs/a.md", at, AT, { beforeMove: () => { put("Docs/new.md", "new", at); renameSync(join(shelf, "Docs", "new.md"), join(shelf, "Docs", "a.md")); } })).toEqual({ refused: "not_found" });
     expect(readFileSync(join(shelf, "Docs", "a.md"), "utf8")).toBe("new");
     const at2 = Math.round(statSync(join(shelf, "Docs", "a.md")).mtimeMs);
     const moveAway = () => { renameSync(join(shelf, "Docs"), join(outside, "Docs")); symlinkSync(join(outside, "Docs"), join(shelf, "Docs")); };

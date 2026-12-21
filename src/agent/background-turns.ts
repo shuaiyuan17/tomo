@@ -66,6 +66,8 @@ export interface BackgroundTurnsDeps {
   maybeNudgeCompact: (key: string) => void;
   ownerNoticeTarget: (sessionKey: string, turnKind: OwnerText, groupKey?: string) => OwnerNoticeTarget | undefined;
   reportSuppressedError: (sessionKey: string, target: OwnerNoticeTarget, detail: string) => void;
+  /** True once the agent is shutting down: a turn it closes is expected, not a failure. */
+  isStopping: () => boolean;
 }
 
 /**
@@ -266,6 +268,11 @@ export class BackgroundTurns {
         if (settled) return;
         settled = true;
         try {
+          // Shutdown closes the session under a running background turn: expected, not an error to page anyone about.
+          if (this.deps.isStopping()) {
+            log.debug({ err, key }, "Background task turn ended by shutdown");
+            return;
+          }
           log.error({ err, key }, "Background task turn failed");
           if (!(err instanceof TurnInterruptedError)) {
             const noticeTarget = this.deps.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.backgroundTask"));

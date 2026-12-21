@@ -199,7 +199,7 @@ describe("SDK error results through the turn pipeline", () => {
     await h.runner.runTurn(replySpec(h, { replyContext: { turnId: "t1" } as never }));
     expect(h.channel.sent.filter((m) => m.photo || m.sticker)).toEqual([]);
     expect(h.channel.sent).toHaveLength(1);
-    expect(h.channel.sent[0]!.text).toContain(`MEDIA - ${file}`);
+    expect(h.channel.sent[0]!.text).toContain(`could not read MEDIA:${file}`);
   });
 
   it("an error ending on a bare NO_REPLY line goes out on its own, never silencing the cut-off reply", async () => {

@@ -120,13 +120,13 @@ describe("imsg grouped send of a reply block", () => {
     });
   });
 
-  it("groups only the pictures that are there; a missing one stays not delivered", async () => {
+  it("groups only the pictures that are there; a missing one's line goes as text", async () => {
     await withFiles(async (a, _b, dir) => {
       const gone = join(dir, "gone.png");
       const block = `hi\nMEDIA:${a}\nMEDIA:${gone}`;
       const { sends, error } = await deliver({}, block);
       expect(sends.map((r) => r.method)).toEqual(["send.multipart"]);
-      expect(sends[0].params.parts).toEqual([{ text: "hi" }, { file: a }]);
+      expect(sends[0].params.parts).toEqual([{ text: "hi" }, { file: a }, { text: `MEDIA:${gone}` }]);
       expect(error).toBeUndefined();
     });
   });

@@ -1501,7 +1501,7 @@ describe("a block that fabricates an inbound marker is MARKED, not truncated", (
 describe("an attachment the turn's audience may not read", () => {
   it("is dropped, the words still go, and the next turn is told why", async () => {
     const r = rig({ attachmentBarred: (path) => path === "/shelf/clip.mp4" });
-    expect(await r.run([assistant([textBlock('here it is MEDIA:"/shelf/clip.mp4"')]), result()])).toBe(true);
+    expect(await r.run([assistant([textBlock('here it is\nMEDIA:"/shelf/clip.mp4"')]), result()])).toBe(true);
     expect(r.channel.sent.map((m) => m.text)).toEqual(["here it is"]);
     expect(r.channel.sent.some((m) => m.photo)).toBe(false);
     expect(r.errorNotes).toHaveLength(1);

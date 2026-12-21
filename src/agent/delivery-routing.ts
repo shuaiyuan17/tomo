@@ -94,9 +94,14 @@ export class DeliveryRouting {
       if (!chat) throw err;
       log.warn({ err, sessionKey }, "Doorbell: the message could not be recorded in the app conversation; sending it to the chat in full");
       this.deps.doorbell.cancel(chat.channel, chat.chatId);
-      const text = extractAttachments(content).cleanText
+      // The record's tags, whether or not their files are still there: the
+      // pictures went to the chat already, or never will.
+      const unmarked = content
         .split("\n")
-        .map((line) => (line.startsWith(DELIVERY_FAILED_MARKER.trimEnd()) ? line.slice(DELIVERY_FAILED_MARKER.trimEnd().length) : line))
+        .map((line) => (line.startsWith(DELIVERY_FAILED_MARKER.trimEnd()) ? line.slice(DELIVERY_FAILED_MARKER.trimEnd().length).trimStart() : line))
+        .join("\n");
+      const text = extractAttachments(unmarked, () => true).cleanText
+        .split("\n")
         .filter((line) => line.trim())
         .join("\n")
         .trim();

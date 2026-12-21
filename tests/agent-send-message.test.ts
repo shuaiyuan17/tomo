@@ -43,7 +43,7 @@ describe("send_message direct mode", () => {
       await passThrough(msg);
     });
 
-    const result = await agent.toolPorts.send.sendToSession("telegram:12345", `here you go MEDIA:"${imagePath}"`);
+    const result = await agent.toolPorts.send.sendToSession("telegram:12345", `here you go\nMEDIA:"${imagePath}"`);
 
     expect(result.ok).toBe(true);
     const note = (result as { note?: string }).note ?? "";
@@ -92,7 +92,7 @@ describe("send_message direct mode", () => {
       throw new Error("EPIPE: the channel died mid-send");
     });
 
-    const result = await agent.toolPorts.send.sendToSession("telegram:12345", `MEDIA:"${imagePath}" STICKER:CAACAgQAAxkBAAE123`);
+    const result = await agent.toolPorts.send.sendToSession("telegram:12345", `MEDIA:"${imagePath}"\nSTICKER:CAACAgQAAxkBAAE123`);
 
     expect(result.ok).toBe(false);
     const error = (result as { error?: string }).error ?? "";
@@ -129,7 +129,7 @@ describe("send_message direct mode", () => {
 
     const result = await agent.toolPorts.send.sendToSession(
       "telegram:12345",
-      `look MEDIA:"${imagePath}" STICKER:CAACAgQAAxkBAAE123`,
+      `look\nMEDIA:"${imagePath}"\nSTICKER:CAACAgQAAxkBAAE123`,
     );
 
     expect(result.ok).toBe(true);

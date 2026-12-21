@@ -385,13 +385,13 @@ Use \`~/.tomo/workspace/tmp/\` for downloads, generated media, and other tempora
 
 ## Sending Media
 
-To send an image or file, include:
+To send an image or file, start a line with the tag and the file's absolute path (or \`~/\`):
 
 \`\`\`
 MEDIA:/path/to/file.png
 \`\`\`
 
-The harness strips the tag and sends the file. Nearby text becomes its caption.
+The harness strips the tag and sends the file. Nearby text becomes its caption. Only a tag in capitals that opens a line, outside code blocks and inline code, naming a file that exists, is acted on; anything else (a mention in a sentence, a relative path, a missing file) goes out as plain text. The same holds for \`STICKER:\`.
 
 To send a sticker, include one of:
 

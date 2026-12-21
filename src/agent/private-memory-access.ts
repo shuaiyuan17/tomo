@@ -1,4 +1,4 @@
-import { extractAttachments } from "./text-utils.js";
+import { tagShapedValues } from "./text-utils.js";
 import { landsInPrivate, globReachesPrivate, grepReachesPrivate, bashTouchesMemory } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
 import { readdirSync } from "node:fs";
@@ -45,14 +45,14 @@ export function messageOf(call: ToolCall): string | undefined {
   return typeof message === "string" ? message : undefined;
 }
 
-/** Every value a composed message would hand a channel to open: the `MEDIA:`
- *  paths and the `STICKER:` values, by the delivery paths' own extraction. On
+/** Every value a composed message could hand a channel to open: the `MEDIA:`
+ *  paths and the `STICKER:` values, and anything shaped like one (a refusal
+ *  must not depend on where the tag sits or whether the file exists). On
  *  iMessage a sticker is a local path (`~` expanded, with a plain file send as
  *  fallback); a Telegram `file_id` judged as a path lands nowhere, so checking
  *  every sticker costs nothing. */
 export function attachmentPathsIn(message: string): string[] {
-  const { mediaPaths, stickerIds } = extractAttachments(message);
-  return [...mediaPaths, ...stickerIds];
+  return tagShapedValues(message);
 }
 
 /**

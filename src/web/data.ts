@@ -226,7 +226,7 @@ export class WebData {
   private readonly outgoing: OutgoingMediaStore;
   private readonly agent: AgentNameReader;
   constructor(private readonly options: WebDataOptions) {
-    this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined, { workspaceDir: options.workspaceDir });
+    this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined);
     this.agent = new AgentNameReader({ configured: options.agentName, workspaceDir: options.workspaceDir });
     if (options.workspaceDir) {
       this.memory = new MemoryReader(options.workspaceDir);

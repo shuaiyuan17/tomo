@@ -107,7 +107,7 @@ describe("direct send of a private attachment into a group", () => {
     agent.addChannel(tg);
     const pic = privateFile("shared.png");
 
-    const result = await agent.toolPorts.send.sendToSession(GROUP_KEY, `for you all MEDIA:"${pic}"`, "dm:shuai");
+    const result = await agent.toolPorts.send.sendToSession(GROUP_KEY, `for you all\nMEDIA:"${pic}"`, "dm:shuai");
 
     expect(result.ok).toBe(true);
     expect(tg.sent.map((m) => m.photo).filter(Boolean)).toEqual([pic]);
@@ -122,7 +122,7 @@ describe("direct send of a private attachment into a group", () => {
     const pic = privateFile("diary2.png");
 
     for (const tag of [`MEDIA:"${pic}"`, `STICKER:${pic}`]) {
-      const result = await agent.toolPorts.send.sendToSession(GROUP_KEY, `look ${tag}`, GROUP_KEY);
+      const result = await agent.toolPorts.send.sendToSession(GROUP_KEY, `look\n${tag}`, GROUP_KEY);
       expect(result.ok, tag).toBe(false);
       if (!result.ok) expect(result.error).toContain("memory/private/");
     }
@@ -139,7 +139,7 @@ describe("direct send of a private attachment into a group", () => {
     // (temp dirs, the workspace, system dirs) leaves it out.
     const outside = "/var/tomo-attachment-test/photo.png";
 
-    const result = await agent.toolPorts.send.sendToSession(GROUP_KEY, `look MEDIA:"${outside}"`, GROUP_KEY);
+    const result = await agent.toolPorts.send.sendToSession(GROUP_KEY, `look\nMEDIA:"${outside}"`, GROUP_KEY);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain("outside what this group may read");
     expect(tg.sent).toEqual([]);

@@ -31,60 +31,58 @@ describe("isSilentReply", () => {
   });
 });
 
+// Everything is judged structurally here (`() => true`); whether the file must
+// exist, and what stays text, is tests/attachment-tags.test.ts.
+const any = () => true;
+
 describe("extractAttachments: media", () => {
-  it("extracts single media path", () => {
-    const { cleanText, mediaPaths } = extractAttachments('Here is the image MEDIA: "/tmp/photo.png"');
+  it("extracts a media path on its own line", () => {
+    const { cleanText, mediaPaths } = extractAttachments('Here is the image\nMEDIA: "/tmp/photo.png"', any);
     expect(mediaPaths).toEqual(["/tmp/photo.png"]);
     expect(cleanText).toBe("Here is the image");
   });
 
   it("extracts multiple media paths", () => {
     const { cleanText, mediaPaths } = extractAttachments(
-      'First image MEDIA: "/tmp/a.png"\nSecond image MEDIA: "/tmp/b.jpg"',
+      'First image\nMEDIA: "/tmp/a.png"\nSecond image\nMEDIA: "/tmp/b.jpg"', any,
     );
     expect(mediaPaths).toEqual(["/tmp/a.png", "/tmp/b.jpg"]);
-    expect(cleanText).toMatch(/First image\s*\nSecond image/);
+    expect(cleanText).toBe("First image\nSecond image");
   });
 
   it("handles unquoted paths", () => {
-    const { mediaPaths } = extractAttachments("MEDIA: /tmp/photo.png");
-    expect(mediaPaths).toEqual(["/tmp/photo.png"]);
+    expect(extractAttachments("MEDIA: /tmp/photo.png", any).mediaPaths).toEqual(["/tmp/photo.png"]);
   });
 
-  it("handles quoted paths with spaces", () => {
-    const { cleanText, mediaPaths } = extractAttachments('Here is the image MEDIA:"/tmp/my photo.png"');
+  it("handles quoted paths with spaces, and text after the tag stays on its line", () => {
+    const { cleanText, mediaPaths } = extractAttachments('MEDIA:"/tmp/my photo.png" here it is', any);
     expect(mediaPaths).toEqual(["/tmp/my photo.png"]);
-    expect(cleanText).toBe("Here is the image");
+    expect(cleanText).toBe("here it is");
   });
 
   it("returns empty array when no media", () => {
-    const { cleanText, mediaPaths } = extractAttachments("Just a normal message");
+    const { cleanText, mediaPaths } = extractAttachments("Just a normal message", any);
     expect(mediaPaths).toEqual([]);
     expect(cleanText).toBe("Just a normal message");
   });
 
   it("handles empty string", () => {
-    const { cleanText, mediaPaths } = extractAttachments("");
+    const { cleanText, mediaPaths } = extractAttachments("", any);
     expect(mediaPaths).toEqual([]);
     expect(cleanText).toBe("");
-  });
-
-  it("case insensitive matching", () => {
-    const { mediaPaths } = extractAttachments('media: "/tmp/test.png"');
-    expect(mediaPaths).toEqual(["/tmp/test.png"]);
   });
 });
 
 describe("extractAttachments", () => {
   it("extracts sticker file ids and strips tags from text", () => {
-    const { cleanText, mediaPaths, stickerIds } = extractAttachments("here STICKER:CAACAgQAAxkBAAE123 ok");
-    expect(cleanText).toBe("here  ok");
+    const { cleanText, mediaPaths, stickerIds } = extractAttachments("here\nSTICKER:CAACAgQAAxkBAAE123\nok", any);
+    expect(cleanText).toBe("here\nok");
     expect(mediaPaths).toEqual([]);
     expect(stickerIds).toEqual(["CAACAgQAAxkBAAE123"]);
   });
 
   it("extracts media and sticker tags together", () => {
-    const { cleanText, mediaPaths, stickerIds } = extractAttachments('Look MEDIA:"/tmp/a.png" STICKER:"CAAC-123"');
+    const { cleanText, mediaPaths, stickerIds } = extractAttachments('Look\nMEDIA:"/tmp/a.png"\n  STICKER:"CAAC-123"', any);
     expect(cleanText).toBe("Look");
     expect(mediaPaths).toEqual(["/tmp/a.png"]);
     expect(stickerIds).toEqual(["CAAC-123"]);

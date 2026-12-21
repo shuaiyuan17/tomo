@@ -12,7 +12,7 @@ import {
   dmIdentityFromSessionKey,
   isDmSessionKey,
 } from "../sessions/keys.js";
-import { anchorAttachmentPath, extractAttachments, isSilentReply } from "./text-utils.js";
+import { extractAttachments, isExistingFile, isSilentReply, type AttachableCheck } from "./text-utils.js";
 import { attachmentRefusalReason, isPrivateAttachmentPath } from "./private-memory-guard.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
@@ -186,22 +186,6 @@ export class ProactiveSendService {
 
     /** Per-piece outcome in model order, set only when something failed. */
     let segments: DeliverySegment[] | undefined;
-    const { cleanText, mediaPaths: mediaAsWritten, stickerIds } = extractAttachments(text);
-    // A relative MEDIA path means the workspace, and is anchored there before
-    // anything judges, checks or opens it: the guard below, existsSync, the
-    // channel and the web mirror all get this one string (groupParts anchors
-    // the same way). A sticker value stays as written: a Telegram file_id is
-    // not a path, and iMessage refuses a relative one.
-    const mediaPaths = mediaAsWritten.map((p) => anchorAttachmentPath(p, config.workspaceDir));
-    // What a non-web send delivered is filed for the web view under this ref,
-    // which the transcript record carries (see Channel.mirrorMedia).
-    const mediaRef = randomUUID();
-    let mirrored = false;
-    const mirror = (path: string) => {
-      if (replyTarget.channelName === "web" || !this.deps.mirrorMedia) return;
-      try { this.deps.mirrorMedia(sessionKey, mediaRef, path); mirrored = true; } catch { /* best effort */ }
-    };
-
     // Private attachments follow the asking turn's audience (the outlet half of
     // the PreToolUse guard): the owner in their DM may share a private file
     // into a group, a group or summoned turn may not, and an unknown caller is
@@ -212,10 +196,23 @@ export class ProactiveSendService {
     const callerBarred = callerSessionKey === undefined
       ? isGroupSessionKey(sessionKey)
       : this.deps.isPrivateMemoryBarred(callerSessionKey);
+    const barredPath = callerSessionKey !== undefined
+      ? (p: string) => this.deps.isAttachmentBarred(callerSessionKey, p)
+      : isPrivateAttachmentPath;
+    // A path the caller may not read is refused whether or not a file is
+    // there, so the refusal does not tell it which private files exist.
+    const attachable: AttachableCheck = callerBarred ? (p) => barredPath(p) || isExistingFile(p) : isExistingFile;
+    const { cleanText, mediaPaths, stickerIds } = extractAttachments(text, attachable);
+    // What a non-web send delivered is filed for the web view under this ref,
+    // which the transcript record carries (see Channel.mirrorMedia).
+    const mediaRef = randomUUID();
+    let mirrored = false;
+    const mirror = (path: string) => {
+      if (replyTarget.channelName === "web" || !this.deps.mirrorMedia) return;
+      try { this.deps.mirrorMedia(sessionKey, mediaRef, path); mirrored = true; } catch { /* best effort */ }
+    };
+
     if (callerBarred) {
-      const barredPath = callerSessionKey !== undefined
-        ? (p: string) => this.deps.isAttachmentBarred(callerSessionKey, p)
-        : isPrivateAttachmentPath;
       const privatePaths = [...mediaPaths, ...stickerIds].filter((p) => barredPath(p));
       if (privatePaths.length > 0) {
         log.warn({ sessionKey, callerSessionKey, count: privatePaths.length }, "Direct send refused: an attachment is one the calling turn may not read");
@@ -236,7 +233,7 @@ export class ProactiveSendService {
       // may have delivered, so nothing is sent again.
       const group = cleanText && !replyToId && !effect && fabricated.length === 0
         && channel.sendGroup && channel.canSendGroup?.(replyTarget.chatId)
-        ? groupParts(text, (p) => existsSync(p))
+        ? groupParts(text, (p) => existsSync(p), attachable)
         : null;
       /** Indexes (MEDIA order) of the pictures the grouped send took care of. */
       const groupedFiles = new Set<number>();
@@ -273,7 +270,7 @@ export class ProactiveSendService {
       const missing = new Set(mediaPaths.filter((p) => !existsSync(p)));
       for (const [index, path] of mediaPaths.entries()) {
         // The transcript keeps the tag's path as the model wrote it.
-        const segment: DeliverySegment = { text: `MEDIA:"${mediaAsWritten[index]}"`, delivered: false };
+        const segment: DeliverySegment = { text: `MEDIA:"${path}"`, delivered: false, value: path };
         attachments.push({ label: path, segment });
         if (groupedFiles.has(index)) {
           segment.delivered = true;
@@ -290,7 +287,7 @@ export class ProactiveSendService {
         }
       }
       for (const stickerId of stickerIds) {
-        const segment: DeliverySegment = { text: `STICKER:${stickerId}`, delivered: false };
+        const segment: DeliverySegment = { text: `STICKER:${stickerId}`, delivered: false, value: stickerId };
         attachments.push({ label: stickerId, segment });
         try {
           await channel.send({ chatId: replyTarget.chatId, sticker: stickerId, text: "" });

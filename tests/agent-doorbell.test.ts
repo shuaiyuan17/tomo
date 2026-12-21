@@ -139,12 +139,12 @@ describe("proactiveDelivery: app", () => {
     const imagePath = join(agentEnv.tmpDir, "chart.png");
     writeFileSync(imagePath, "fake image");
 
-    const result = await agent.toolPorts.send.sendToSession("owner", `the chart MEDIA:"${imagePath}"`);
+    const result = await agent.toolPorts.send.sendToSession("owner", `the chart\nMEDIA:"${imagePath}"`);
 
     expect(result.ok).toBe(true);
     expect(tg.delivered).toEqual([{ chatId: "12345", text: "", photo: imagePath, sticker: undefined }]);
     expect(mirrored).toEqual([imagePath]);
-    expect(lastAssistant()?.content).toBe(`[proactive] the chart MEDIA:"${imagePath}"`);
+    expect(lastAssistant()?.content).toBe(`[proactive] the chart\nMEDIA:"${imagePath}"`);
     await ringNow(agent);
     expect(tg.sent.map((m) => m.text)).toEqual(["", PING]);
     await agent.stop();
@@ -344,7 +344,7 @@ describe("proactiveDelivery: app", () => {
     (web as unknown as { mirrorMedia: (k: string, r: string, p: string) => void }).mirrorMedia = (_k, _r, p) => { mirrored.push(p); };
     const imagePath = join(agentEnv.tmpDir, "chart.png");
     writeFileSync(imagePath, "fake image");
-    mockSdk.responseFn = () => `the chart MEDIA:"${imagePath}"`;
+    mockSdk.responseFn = () => `the chart\nMEDIA:"${imagePath}"`;
 
     await agent.handleCronMessage("Weekly chart", OWNER_KEY);
 

@@ -285,7 +285,7 @@ describe("ProactiveSendService.sendToSession", () => {
       const h = makeHarness();
       const result = await h.service.sendToSession(
         "telegram:12345",
-        `here MEDIA:"${imagePath}" STICKER:CAAC123`,
+        `here\nMEDIA:"${imagePath}"\nSTICKER:CAAC123`,
       );
 
       expect(result).toEqual({ ok: true });
@@ -389,7 +389,7 @@ describe("ProactiveSendService.sendToSession", () => {
     const photo = join(dir, "pic.png");
     writeFileSync(photo, "fake");
     try {
-      const result = await h.service.sendToSession("imessage:+15551234567", `celebrate! MEDIA:${photo}`, undefined, { effect: "confetti" });
+      const result = await h.service.sendToSession("imessage:+15551234567", `celebrate!\nMEDIA:${photo}`, undefined, { effect: "confetti" });
 
       expect(result).toEqual({ ok: true });
       expect(h.channel.sent).toEqual([
@@ -869,7 +869,7 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
     await withPhotos(async (a) => {
       const channel = new GroupingChannel();
       const h = makeHarness({}, channel);
-      await h.service.sendToSession("imessage:+15551234567", `Intro MEDIA:${a} after\n\n    indented code\n  more`);
+      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a} after\n\n    indented code\n  more`);
       expect(channel.groups[0].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "after\n\n    indented code\n  more" }]);
       await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code`);
       expect(channel.groups[1].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "    indented code" }]);
@@ -906,7 +906,7 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
     await withPhotos(async (a) => {
       const channel = new GroupingChannel();
       const h = makeHarness({}, channel);
-      await h.service.sendToSession("imessage:+15551234567", `yay MEDIA:${a}`, undefined, { effect: "confetti" });
+      await h.service.sendToSession("imessage:+15551234567", `yay\nMEDIA:${a}`, undefined, { effect: "confetti" });
       expect(channel.groups).toEqual([]);
       expect(channel.sent.map((m) => (m.photo ? "photo" : "text"))).toEqual(["text", "photo"]);
     });

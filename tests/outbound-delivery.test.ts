@@ -150,7 +150,7 @@ describe("NO_REPLY suppression survives", () => {
   it("ships a MEDIA: attachment with its caption when the token is absent", async () => {
     const { channel, deliver } = makePipeline();
 
-    await deliver(`took the screenshot MEDIA: ${photoPath}`);
+    await deliver(`took the screenshot\nMEDIA: ${photoPath}`);
 
     expect(channel.sent).toEqual([
       { chatId: "chat1", photo: photoPath, text: "took the screenshot" },
@@ -160,7 +160,7 @@ describe("NO_REPLY suppression survives", () => {
   it("still ships an attachment whose text merely mentions NO_REPLY inline", async () => {
     const { channel, deliver } = makePipeline();
 
-    await deliver(`the token is NO_REPLY, screenshot attached MEDIA: ${photoPath}`);
+    await deliver(`the token is NO_REPLY, screenshot attached\nMEDIA: ${photoPath}`);
 
     expect(channel.sent).toHaveLength(1);
     expect(channel.sent[0]).toMatchObject({ chatId: "chat1", photo: photoPath });
@@ -239,12 +239,12 @@ describe("block-ordered attachment delivery", () => {
       expect(channel.sent[1]).toEqual({ chatId: "chat1", text: "B", replyTo: "msg-42" });
     });
 
-    it("threads B when a MEDIA: path does not exist and no photo ships", async () => {
+    it("sends a tag naming a missing file as text, threaded, and B after it", async () => {
       const { channel, deliverBlocks } = makePipeline();
 
       await deliverBlocks([`MEDIA:${join(dir, "gone.png")}`, "B"], { replyTo: "msg-42" });
 
-      expect(channel.sent).toEqual([{ chatId: "chat1", text: "B", replyTo: "msg-42" }]);
+      expect(channel.sent).toEqual([{ chatId: "chat1", text: `MEDIA:${join(dir, "gone.png")}`, replyTo: "msg-42" }, { chatId: "chat1", text: "B" }]);
     });
 
     it("skips a leading NO_REPLY block without spending the target", async () => {

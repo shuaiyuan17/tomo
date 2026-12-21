@@ -74,7 +74,7 @@ export interface OutgoingMessage {
   text: string;
   /** Provider message id to reply to. */
   replyTo?: string;
-  /** Absolute: senders anchor a relative `MEDIA:` path at the workspace, and a channel refuses one still relative. */
+  /** Absolute: a relative `MEDIA:` path is never a tag (findAttachmentTags), and a channel refuses one. */
   photo?: string;
   /**
    * A Telegram `file_id` (never starts with `/` or `~`) or a local image path

@@ -76,7 +76,7 @@ export interface WebPermissionAccess {
 /** The browser takeover service as the card and viewer reach it (src/browser-takeover/service.ts). */
 export interface WebTakeoverAccess {
   current(): WebTakeover[];
-  accept(id: string): { ok: true; space: string; tab: string; site: string } | { ok: false; status: number; code: string };
+  accept(id: string): ({ ok: true } & WebTakeoverTarget) | { ok: false; status: number; code: string };
   finish(id: string, result: WebTakeoverEnding, url?: string, label?: string): { ok: true } | { ok: false; status: number; code: string };
 }
 
@@ -155,7 +155,7 @@ function permissionView(r: WebPermissionRequest): WebPermissionRequest {
 
 /** Exactly the card's fields, copied (never the space name or the full address). */
 function takeoverView(t: WebTakeover): WebTakeover {
-  return { id: t.id, site: t.site, reason: t.reason, state: t.state, expiresAt: t.expiresAt,
+  return { id: t.id, site: t.site, space: t.space, reason: t.reason, state: t.state, expiresAt: t.expiresAt,
     requester: t.requester.kind === "task" ? { kind: "task", taskId: t.requester.taskId, ...(t.requester.title ? { title: t.requester.title } : {}) } : { kind: "owner" } };
 }
 
@@ -603,7 +603,7 @@ export class WebChannel implements Channel {
     if (!this.takeovers || this.tornDown) throw new WebError(409, "takeover_closed");
     const result = this.takeovers.accept(id);
     if (!result.ok) throw new WebError(result.status, result.code);
-    return { space: result.space, tab: result.tab, site: result.site };
+    return { space: result.space, tab: result.tab, spaceId: result.spaceId, targetId: result.targetId, site: result.site };
   }
 
   finishTakeover(id: string, result: WebTakeoverEnding, url?: string, label?: string): { ok: true } {

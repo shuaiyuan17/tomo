@@ -19,6 +19,9 @@
 export interface BridgeParams {
   space: string;
   tab: string;
+  /** The space's id and the tab's target id when the owner was asked: a space or tab now under those names that is not these is refused. */
+  spaceId: string;
+  targetId: string;
   socket: string;
   /** The bridge ends after this long whatever happens. */
   maxMs: number;
@@ -38,11 +41,12 @@ interface BridgePage {
 }
 interface BridgeTab { label?: string; targetId: string; url: string; title?: string; active?: boolean }
 interface BridgeSpace {
+  spaceId?: unknown;
   page(label: string): BridgePage;
   tabs(): Promise<BridgeTab[]>;
 }
 interface BridgeEnv {
-  listTaskSpaces(): Promise<Array<{ name: string; ownership: string }>>;
+  listTaskSpaces(): Promise<Array<{ id?: unknown; name: string; ownership: string }>>;
   useTaskSpace(name: string): Promise<BridgeSpace>;
   net: typeof import("node:net");
   fs: { unlinkSync(path: string): void; chmodSync(path: string, mode: number): void };
@@ -63,6 +67,7 @@ export type BridgeInput =
   | { t: "dialog"; accept: boolean; text?: string }
   | { t: "release" }
   | { t: "url" }
+  | { t: "resume" }
   | { t: "stop" };
 
 interface BridgeFrameMeta { deviceWidth: number; deviceHeight: number; pageScaleFactor?: number; offsetTop?: number; timestamp?: number }
@@ -74,6 +79,8 @@ export type BridgeOutput =
   | { t: "visible"; visible: boolean }
   | { t: "dialog"; kind: string; message: string; defaultPrompt?: string }
   | { t: "dialog-closed" }
+  | { t: "hold"; url: string; reason: "origin" | "tab" }
+  | { t: "resumed" }
   | { t: "gone" }
   | { t: "stopped"; url: string; label: string; reason: string }
   | { t: "error"; code: string };
@@ -83,8 +90,8 @@ interface BridgeState {
   params: BridgeParams;
   env: BridgeEnv;
   task: BridgeSpace;
-  /** Tabs present when it started: only the bound one of them is ever shown. */
-  startIds: Set<string>;
+  /** Tabs seen and not followed (present when it started, or not opened by a shown tab). */
+  ignored: Set<string>;
   /** The bound tab and any opened while it runs, in order. */
   allowed: Array<{ label: string; targetId: string }>;
   current: { label: string; targetId: string; page: BridgePage; url: string };
@@ -100,12 +107,29 @@ interface BridgeState {
   /** Mouse buttons pressed through the bridge, released if the viewer goes. */
   pressed: Set<string>;
   lastPointer: { x: number; y: number };
+  /** The origin the owner is working on; a main-frame load elsewhere holds input until they say go on. */
+  origin: string;
+  /** Input is held (another origin, another tab) until `resume`. */
+  held: boolean;
   finish(reason: string): void;
 }
 
 function bridgeSend(b: BridgeState, value: BridgeOutput): boolean {
   if (!b.client || b.client.destroyed) return false;
   return b.client.write(`${JSON.stringify(value)}\n`);
+}
+
+/** A URL's origin ("" when it has none): what a navigation is judged by. */
+function bridgeOrigin(url: string): string {
+  try { const parsed = new URL(url); return parsed.origin === "null" ? `${parsed.protocol}${parsed.pathname}` : parsed.origin; } catch { return ""; }
+}
+
+/** Stops input reaching the tab until the owner, shown where it went, says go on (`resume`). */
+async function bridgeHold(b: BridgeState, url: string, reason: "origin" | "tab"): Promise<void> {
+  if (b.held) return;
+  b.held = true;
+  await bridgeRelease(b);
+  bridgeSend(b, { t: "hold", url, reason });
 }
 
 /** Acks the frame in hand once the frame interval has passed (Chrome sends the next only after an ack). */
@@ -157,6 +181,7 @@ async function bridgeSwitch(b: BridgeState, tab: { label: string; targetId: stri
   await bridgeCast(b, false);
   b.current = { label: tab.label, targetId: tab.targetId, page: b.task.page(tab.label), url: tab.url };
   bridgeSend(b, { t: "tab", url: tab.url, label: tab.label, opened });
+  await bridgeHold(b, tab.url, "tab");
   if (wasStreaming) { await bridgeCast(b, true).catch(() => {}); await bridgeShot(b); }
 }
 
@@ -168,6 +193,7 @@ async function bridgeInput(b: BridgeState, raw: unknown): Promise<void> {
   const num = (v: unknown, lo: number, hi: number): number => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0);
   const str = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
   const modifiers = num(m.modifiers, 0, 15);
+  if (b.held && ["mouse", "wheel", "key", "text", "compose", "dialog"].includes(m.t as string)) return;
   switch (m.t) {
     case "start": if (!b.streaming) await bridgeCast(b, true); await bridgeShot(b); return;
     case "shot": await bridgeShot(b); return;
@@ -210,6 +236,7 @@ async function bridgeInput(b: BridgeState, raw: unknown): Promise<void> {
       return;
     case "release": await bridgeRelease(b); return;
     case "url": bridgeSend(b, { t: "url", url: b.current.url, label: b.current.label }); return;
+    case "resume": b.held = false; b.origin = bridgeOrigin(b.current.url); bridgeSend(b, { t: "resumed" }); return;
     case "stop": b.finish("stopped"); return;
     default: return;
   }
@@ -235,23 +262,37 @@ async function bridgeEvents(b: BridgeState): Promise<void> {
       bridgeSend(b, { t: "dialog", kind: str(p.type, 16), message: str(p.message, 2_000), ...(typeof p.defaultPrompt === "string" ? { defaultPrompt: str(p.defaultPrompt, 2_000) } : {}) });
     } else if (method === "Page.javascriptDialogClosed") {
       bridgeSend(b, { t: "dialog-closed" });
+    } else if (method === "Page.frameNavigated") {
+      const frame = (p.frame ?? {}) as { parentId?: string; url?: string };
+      if (frame.parentId === undefined && typeof frame.url === "string") await bridgeNavigated(b, frame.url);
     }
   }
 }
 
+/** The shown tab's main frame is at `url` now: another origin holds input. */
+async function bridgeNavigated(b: BridgeState, url: string): Promise<void> {
+  if (url === b.current.url) return;
+  b.current.url = url;
+  bridgeSend(b, { t: "url", url, label: b.current.label });
+  if (bridgeOrigin(url) !== b.origin) await bridgeHold(b, url, "origin");
+}
+
 /**
- * The space's tabs: one the page opened while the bridge runs is followed (a
- * popup, a target=_blank link); when the shown one closes, the last still open
- * is shown again; with none left the bridge ends. Tabs that were there before
- * are never shown.
+ * The space's tabs: a tab one of the shown tabs opened (a popup, a
+ * target=_blank link: its opener says so) is followed; any other new tab is
+ * never shown. When the shown one closes, the last still open is shown again;
+ * with none left the bridge ends. Moving to another tab holds input.
  */
 async function bridgeTabs(b: BridgeState): Promise<void> {
   const tabs = await b.task.tabs();
   for (const tab of tabs) {
-    if (tab.label && !b.startIds.has(tab.targetId) && !b.allowed.some((a) => a.targetId === tab.targetId)) {
-      b.allowed.push({ label: tab.label, targetId: tab.targetId });
-      await bridgeSwitch(b, { label: tab.label, targetId: tab.targetId, url: tab.url }, true);
-    }
+    if (b.ignored.has(tab.targetId) || b.allowed.some((a) => a.targetId === tab.targetId)) continue;
+    const label = tab.label;
+    const info = label ? await b.task.page(label).cdp("Target.getTargetInfo").catch(() => undefined) as { targetInfo?: { openerId?: string } } | undefined : undefined;
+    const opener = info?.targetInfo?.openerId;
+    if (!label || !opener || !b.allowed.some((a) => a.targetId === opener)) { b.ignored.add(tab.targetId); continue; }
+    b.allowed.push({ label, targetId: tab.targetId });
+    await bridgeSwitch(b, { label, targetId: tab.targetId, url: tab.url }, true);
   }
   const shown = tabs.find((t) => t.targetId === b.current.targetId);
   if (!shown) {
@@ -259,10 +300,7 @@ async function bridgeTabs(b: BridgeState): Promise<void> {
     const tab = back && tabs.find((t) => t.targetId === back.targetId);
     if (back && tab) await bridgeSwitch(b, { label: back.label, targetId: back.targetId, url: tab.url }, false);
     else { b.streaming = false; bridgeSend(b, { t: "gone" }); b.finish("gone"); }
-  } else if (shown.url !== b.current.url) {
-    b.current.url = shown.url;
-    bridgeSend(b, { t: "url", url: shown.url, label: b.current.label });
-  }
+  } else await bridgeNavigated(b, shown.url);
 }
 
 /** Serves the first connection only; its lines go to `bridgeInput` one at a time, in order. */
@@ -295,19 +333,24 @@ function bridgeServe(b: BridgeState): import("node:net").Server {
 }
 
 async function bridgeMain(params: BridgeParams, env: BridgeEnv): Promise<string> {
+  // The space and tab the owner agreed to, and no other now under those names.
+  const named = (await env.listTaskSpaces()).filter((s) => s.name === params.space);
+  const entry = named.find((s) => String(s.id) === params.spaceId);
+  if (!entry || named.length !== 1) throw new Error("target_changed");
   // Only a space the agent operates: never the owner's own windows, nor one handed to them.
-  const entry = (await env.listTaskSpaces()).find((s) => s.name === params.space);
-  if (!entry || entry.ownership !== "agent") throw new Error("that space is not under the agent's control");
+  if (entry.ownership !== "agent") throw new Error("that space is not under the agent's control");
   const task = await env.useTaskSpace(params.space);
+  if (task.spaceId !== undefined && String(task.spaceId) !== params.spaceId) throw new Error("target_changed");
   const tabs = await task.tabs();
   const first = tabs.find((t) => t.label === params.tab);
-  if (!first || !first.label) throw new Error(`no tab ${params.tab} in that space`);
+  if (!first || !first.label || first.targetId !== params.targetId) throw new Error("target_changed");
   let finish: (reason: string) => void = () => {};
   const done = new Promise<void>((resolve) => { finish = (reason) => { if (!b.ended) { b.ended = true; b.endReason = reason; } resolve(); }; });
   const b: BridgeState = {
-    params, env, task, startIds: new Set(tabs.map((t) => t.targetId)), allowed: [{ label: first.label, targetId: first.targetId }],
+    params, env, task, ignored: new Set(tabs.filter((t) => t.targetId !== first.targetId).map((t) => t.targetId)), allowed: [{ label: first.label, targetId: first.targetId }],
     current: { label: first.label, targetId: first.targetId, page: task.page(first.label), url: first.url },
     served: false, streaming: false, ended: false, endReason: "stopped", seq: 0, lastFrameAt: 0, pressed: new Set(), lastPointer: { x: 0, y: 0 },
+    origin: bridgeOrigin(first.url), held: false,
     finish: (reason) => finish(reason),
   };
   const server = bridgeServe(b);
@@ -339,7 +382,7 @@ async function bridgeMain(params: BridgeParams, env: BridgeEnv): Promise<string>
 }
 
 /** Every part of the bridge, sent as source; none may reference anything but its arguments and these. */
-const BRIDGE_PARTS = [bridgeSend, bridgeAck, bridgeCast, bridgeShot, bridgeRelease, bridgeSwitch, bridgeInput, bridgeEvents, bridgeTabs, bridgeServe, bridgeMain];
+const BRIDGE_PARTS = [bridgeSend, bridgeOrigin, bridgeHold, bridgeNavigated, bridgeAck, bridgeCast, bridgeShot, bridgeRelease, bridgeSwitch, bridgeInput, bridgeEvents, bridgeTabs, bridgeServe, bridgeMain];
 
 /** The text piped to `ego-browser nodejs`: the bridge with its parameters baked in (ego's runtime has no env of ours). */
 export function bridgeScript(params: BridgeParams): string {
@@ -349,7 +392,10 @@ export function bridgeScript(params: BridgeParams): string {
     ...BRIDGE_PARTS.map((part) => part.toString()),
     'const __net = await import("node:net");',
     'const __fs = await import("node:fs");',
-    `const __reason = await bridgeMain(${JSON.stringify(params)}, { listTaskSpaces, useTaskSpace, net: __net, fs: __fs, setTimeout, clearTimeout, now: () => Date.now() });`,
+    "let __reason;",
+    // The marker line is how the web process learns why it did not start (target_changed).
+    `try { __reason = await bridgeMain(${JSON.stringify(params)}, { listTaskSpaces, useTaskSpace, net: __net, fs: __fs, setTimeout, clearTimeout, now: () => Date.now() }); }`,
+    'catch (error) { console.log("BRIDGE_ERROR " + String(error?.message ?? error)); throw error; }',
     "console.log(\"bridge ended:\", __reason);",
   ].join("\n");
 }

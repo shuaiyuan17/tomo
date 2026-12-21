@@ -5,7 +5,7 @@ import type { BridgeInput, BridgeOutput } from "../src/browser-takeover/bridge.j
 import type { WebTakeoverEvent } from "../src/web/takeover-protocol.js";
 
 const ID = "22222222-2222-4222-8222-222222222222";
-const TARGET = { space: "shop", tab: "p1", site: "example.com" };
+const TARGET = { space: "shop", tab: "p1", spaceId: "7", targetId: "T1", site: "example.com" };
 
 /** An in-memory bridge: records what it was sent, emits what the test says. */
 function fakeBridge() {
@@ -154,5 +154,58 @@ describe("TakeoverHost", () => {
     await settle();
     await settle();
     expect(h.reports.map((r) => r[1])).toEqual(["expired"]);
+  });
+
+  it("given up while the bridge is still starting: the bridge stops as soon as it is up, and nothing is shown", async () => {
+    let up!: (handle: BridgeHandle) => void;
+    const bridge = fakeBridge();
+    const h = harness({ launch: () => new Promise<BridgeHandle>((resolve) => { up = resolve; }) });
+    const starting = h.host.start(ID, TARGET);
+    // Can't do it from the card: this process does not run it yet, so the route tells the daemon itself.
+    expect(await h.host.finish(ID, "failed")).toBe(false);
+    up(bridge.handle);
+    await expect(starting).rejects.toMatchObject({ status: 409, code: "takeover_closed" });
+    expect(bridge.stopped()).toBe(1);
+    expect(bridge.sent).toEqual([]);
+    expect(h.host.runningId).toBeUndefined();
+    expect(h.reports).toEqual([]);
+  });
+
+  it("closed by the daemon while the bridge is still starting: the same", async () => {
+    let up!: (handle: BridgeHandle) => void;
+    const bridge = fakeBridge();
+    const h = harness({ launch: () => new Promise<BridgeHandle>((resolve) => { up = resolve; }) });
+    const starting = h.host.start(ID, TARGET);
+    h.host.daemonList([{ id: ID, state: "pending" }]);
+    h.host.daemonList([]);
+    up(bridge.handle);
+    await expect(starting).rejects.toMatchObject({ status: 409, code: "takeover_closed" });
+    expect(bridge.stopped()).toBe(1);
+    expect(h.host.runningId).toBeUndefined();
+  });
+
+  it("a tab that changed since the request is reported as changed", async () => {
+    const h = harness({ launch: async () => { throw new WebError(409, "takeover_changed"); } });
+    await expect(h.host.start(ID, TARGET)).rejects.toMatchObject({ status: 409, code: "takeover_changed" });
+    expect(h.reports).toEqual([[ID, "changed", undefined, undefined]]);
+  });
+
+  it("shows addresses without query or fragment, and a hold reaches a view that opens later", async () => {
+    const h = harness();
+    await h.host.start(ID, TARGET);
+    h.bridge.emit({ t: "ready", url: "https://example.com/login?next=/x#y", label: "p1" });
+    h.bridge.emit({ t: "hold", url: "https://other.example/cb?code=one-time", reason: "origin" });
+    const v = h.viewer();
+    h.host.attach(ID, h.host.ticket(ID).token, v.send, v.close);
+    expect(v.events).toContainEqual({ type: "page", url: "https://example.com/login", label: "p1" });
+    expect(v.events).toContainEqual({ type: "hold", url: "https://other.example/cb", reason: "origin" });
+    expect(JSON.stringify(v.events)).not.toContain("one-time");
+    const key = (v.events[0] as { viewer: string }).viewer;
+    h.host.input(ID, key, [{ t: "resume" }]);
+    expect(h.bridge.sent.at(-1)).toEqual({ t: "resume" });
+    h.bridge.emit({ t: "resumed" });
+    const w = h.viewer();
+    h.host.attach(ID, h.host.ticket(ID).token, w.send, w.close);
+    expect(w.events.some((e) => e.type === "hold")).toBe(false);
   });
 });

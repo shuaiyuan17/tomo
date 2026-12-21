@@ -9,6 +9,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { WebChannel } from "../src/channels/web.js";
 import { TakeoverService } from "../src/browser-takeover/service.js";
 import { TakeoverLog, takeoverLogPath } from "../src/browser-takeover/log.js";
+import { takeoverHoldDenial } from "../src/browser-takeover/hold.js";
 import type { WebTakeoverTicket } from "../src/web/takeover-protocol.js";
 import { API_HEADERS } from "./helpers/web-http.js";
 import { startWebProcess, type WebProcess } from "./helpers/web-process.js";
@@ -41,7 +42,7 @@ beforeAll(async () => {
     },
   });
   service = new TakeoverService({
-    lookup: async () => ({ ok: true, url: "http://example.test/login" }),
+    lookup: async (_space, tab) => ({ ok: true, url: "http://example.test/login", targetId: tab === "p1" ? "T1" : "T-gone", spaceId: "7" }),
     surfaceReady: () => web.takeoverSurfaceReady(),
     publish: (views) => web.publishTakeovers(views),
     ring: () => {},
@@ -88,13 +89,15 @@ describe("browser takeover through the web process", () => {
     const asked = await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p1", reason: "solve the CAPTCHA" });
     if (asked.status !== "pending") throw new Error(JSON.stringify(asked));
     const id = asked.id;
-    expect((await child.bootstrap()).takeovers).toEqual([expect.objectContaining({ id, site: "example.test", state: "pending" })]);
+    expect((await child.bootstrap()).takeovers).toEqual([expect.objectContaining({ id, site: "example.test", space: "shop", state: "pending" })]);
 
     // No bridge, so nothing to see, before Take over.
     expect((await child.post(`/api/v1/takeovers/${id}/token`, {})).status).toBe(404);
 
     const accepted = await child.post(`/api/v1/takeovers/${id}/accept`, {});
     expect(accepted.status).toBe(200);
+    // Live: every conversation's ego-browser commands are refused until it ends.
+    expect(takeoverHoldDenial()).not.toBeNull();
     const { token } = JSON.parse(accepted.body) as WebTakeoverTicket;
 
     // Without the owner's cookie: refused, and the ticket is not spent.
@@ -124,6 +127,7 @@ describe("browser takeover through the web process", () => {
     expect(delivered[0]).toMatchObject({ sessionKey: "dm:owner", result: "done", body: expect.stringContaining("Current URL: http://example.test/login.") });
     expect(service.views()).toEqual([]);
     first.stop(); second.stop();
+    expect(takeoverHoldDenial()).toBeNull();
 
     const ego = readFileSync(EGO_LOG(), "utf8");
     expect(ego).toContain("typed-secret-7c1");
@@ -144,14 +148,14 @@ describe("browser takeover through the web process", () => {
     expect(delivered).toEqual([expect.objectContaining({ sessionKey: "task:s3", result: "failed", body: expect.stringContaining("declined") })]);
   });
 
-  it("a tab ego cannot reach ends as failed, and the next request can open", async () => {
+  it("a tab that is no longer the one asked about is refused, said on the card, and the next request can open", async () => {
     delivered.length = 0;
     const asked = await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p5", reason: "x" });
     if (asked.status !== "pending") throw new Error(JSON.stringify(asked));
     const accepted = await child.post(`/api/v1/takeovers/${asked.id}/accept`, {});
-    expect(accepted.status).toBe(503);
-    expect(JSON.parse(accepted.body)).toMatchObject({ error: "browser_unavailable" });
-    await vi.waitFor(() => expect(delivered).toEqual([expect.objectContaining({ result: "failed", body: expect.stringContaining("could not start") })]));
+    expect(accepted.status).toBe(409);
+    expect(JSON.parse(accepted.body)).toMatchObject({ error: "takeover_changed" });
+    await vi.waitFor(() => expect(delivered).toEqual([expect.objectContaining({ result: "failed", body: expect.stringContaining("no longer the tab you asked about") })]));
     expect(service.views()).toEqual([]);
   });
 });

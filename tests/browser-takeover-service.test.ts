@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { siteOf, TAKEOVER_ACTIVE_BACKSTOP_MS, TAKEOVER_PENDING_MS, TakeoverService, type TabLookup, type TakeoverDeps, type TakeoverView } from "../src/browser-takeover/service.js";
+import { shownUrl, siteOf, TAKEOVER_ACTIVE_BACKSTOP_MS, TAKEOVER_PENDING_MS, TakeoverService, type TabLookup, type TakeoverDeps, type TakeoverView } from "../src/browser-takeover/service.js";
 import { TakeoverLog, takeoverLogPath } from "../src/browser-takeover/log.js";
 import { egoLookup } from "../src/browser-takeover/ego.js";
+import { takeoverHoldDenial } from "../src/browser-takeover/hold.js";
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "tomo-takeover-svc-")); });
@@ -18,7 +19,7 @@ function harness(overrides: Partial<TakeoverDeps> = {}) {
   const published: TakeoverView[][] = [];
   const rings: string[] = [];
   const delivered: Array<{ sessionKey: string; result: string; body: string }> = [];
-  let lookup: TabLookup = { ok: true, url: "https://example.com/login?token=secret" };
+  let lookup: TabLookup = { ok: true, url: "https://example.com/login?token=secret", targetId: "T1", spaceId: "7" };
   const log = new TakeoverLog(takeoverLogPath(root));
   const service = new TakeoverService({
     lookup: async () => lookup,
@@ -49,7 +50,9 @@ describe("TakeoverService", () => {
     expect(result).toMatchObject({ status: "pending", site: "example.com" });
     expect(h.published.at(-1)).toEqual([expect.objectContaining({ site: "example.com", reason: "solve the CAPTCHA", state: "pending" })]);
     expect(JSON.stringify(h.published)).not.toContain("secret");
-    expect(JSON.stringify(h.published)).not.toContain("shop");
+    // The space's name is shown (the owner sees which space), its ids are not.
+    expect(h.published.at(-1)?.[0]?.space).toBe("shop");
+    expect(JSON.stringify(h.published)).not.toContain("T1");
     expect(h.rings).toHaveLength(1);
     expect(h.logLines()).toEqual([expect.objectContaining({ event: "requested", session: "dm:owner", site: "example.com" })]);
     expect(readFileSync(takeoverLogPath(root), "utf8")).not.toContain("secret");
@@ -68,7 +71,7 @@ describe("TakeoverService", () => {
   it("only one at a time, even when a second request races the first's ego lookup", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const h = harness({ lookup: async () => { await gate; return { ok: true, url: "https://example.org/" }; } });
+    const h = harness({ lookup: async () => { await gate; return { ok: true, url: "https://example.org/", targetId: "T1", spaceId: "7" }; } });
     const first = h.service.request(ask);
     const second = h.service.request({ ...ask, sessionKey: "task:s4", requester: { kind: "task", taskId: "s4" } });
     release();
@@ -104,13 +107,17 @@ describe("TakeoverService", () => {
     const r = await h.service.request(ask);
     if (r.status !== "pending") throw new Error("not pending");
     expect(h.service.accept("00000000-0000-4000-8000-000000000000")).toEqual({ ok: false, status: 404, code: "takeover_closed" });
-    expect(h.service.accept(r.id)).toEqual({ ok: true, space: "shop", tab: "p1", site: "example.com" });
+    expect(takeoverHoldDenial()).toBeNull();
+    expect(h.service.accept(r.id)).toEqual({ ok: true, space: "shop", tab: "p1", spaceId: "7", targetId: "T1", site: "example.com" });
+    // Live: every session's browser commands are refused until it ends.
+    expect(takeoverHoldDenial()).toContain('task space "shop"');
     expect(h.service.accept(r.id)).toEqual({ ok: false, status: 409, code: "takeover_active" });
     expect(h.published.at(-1)?.[0]?.state).toBe("active");
     h.advance(TAKEOVER_PENDING_MS + 1);
     expect(h.delivered).toEqual([]);
     h.advance(TAKEOVER_ACTIVE_BACKSTOP_MS);
     expect(h.delivered[0]).toMatchObject({ result: "expired", body: expect.stringContaining("ran out of time") });
+    expect(takeoverHoldDenial()).toBeNull();
   });
 
   it("finish delivers the result with the current URL to the asking session, once", async () => {
@@ -119,8 +126,10 @@ describe("TakeoverService", () => {
     if (r.status !== "pending") throw new Error("not pending");
     h.service.accept(r.id);
     h.advance(30_000);
-    expect(h.service.finish(r.id, "done", "https://example.com/account", "p3")).toEqual({ ok: true });
-    expect(h.delivered).toEqual([{ sessionKey: "task:s9", result: "done", body: expect.stringContaining("Current URL: https://example.com/account.") }]);
+    expect(h.service.finish(r.id, "done", "https://example.com/account/cb?code=one-time#frag", "p3")).toEqual({ ok: true });
+    // Origin and path only: a sign-in callback's code never reaches the transcript.
+    expect(h.delivered).toEqual([{ sessionKey: "task:s9", result: "done", body: expect.stringContaining("Current URL: https://example.com/account/cb.") }]);
+    expect(h.delivered[0]!.body).not.toContain("one-time");
     expect(h.delivered[0]!.body).toContain("ended on tab p3");
     expect(h.delivered[0]!.body).toContain('useTaskSpace("shop")');
     expect(h.service.finish(r.id, "failed")).toEqual({ ok: false, status: 404, code: "takeover_closed" });
@@ -140,6 +149,11 @@ describe("TakeoverService", () => {
     h.service.accept(again.id);
     h.service.finish(again.id, "unreachable");
     expect(h.delivered[1]).toMatchObject({ result: "failed", body: expect.stringContaining("could not start") });
+    const third = await h.service.request(ask);
+    if (third.status !== "pending") throw new Error("not pending");
+    h.service.accept(third.id);
+    h.service.finish(third.id, "changed");
+    expect(h.delivered[2]).toMatchObject({ result: "failed", body: expect.stringContaining("no longer the tab you asked about") });
   });
 
   it("a takeover a restart cut is told as expired at the next start, once", async () => {
@@ -175,6 +189,14 @@ describe("TakeoverLog", () => {
   });
 });
 
+describe("shownUrl", () => {
+  it("keeps origin and path, never the query or fragment", () => {
+    expect(shownUrl("https://accounts.example.com/oauth/cb?code=abc&state=x#t=1")).toBe("https://accounts.example.com/oauth/cb");
+    expect(shownUrl("about:blank")).toBe("about:blank");
+    expect(shownUrl("nonsense")).toBe("");
+  });
+});
+
 describe("siteOf", () => {
   it("keeps the host only", () => {
     expect(siteOf("https://accounts.example.com:8443/signin?code=1#x")).toBe("accounts.example.com:8443");
@@ -192,8 +214,8 @@ describe("egoLookup", () => {
 
   it("reads the marker line whichever stream ego prints it on", async () => {
     for (const stream of ["err", "out"] as const) {
-      const lookup = egoLookup({ binary: fakeEgo('TAKEOVER_LOOKUP {"url":"http://example.test/a"}', stream) });
-      expect(await lookup("shop", "p1"), stream).toEqual({ ok: true, url: "http://example.test/a" });
+      const lookup = egoLookup({ binary: fakeEgo('TAKEOVER_LOOKUP {"url":"http://example.test/a","targetId":"T1","spaceId":"7"}', stream) });
+      expect(await lookup("shop", "p1"), stream).toEqual({ ok: true, url: "http://example.test/a", targetId: "T1", spaceId: "7" });
     }
   });
 
@@ -202,6 +224,10 @@ describe("egoLookup", () => {
       .toMatchObject({ ok: false, reason: expect.stringContaining("not under your control (ownership: user)") });
     expect(await egoLookup({ binary: fakeEgo('TAKEOVER_LOOKUP {"error":"no_tab","tabs":["p2"]}', "err") })("shop", "p1"))
       .toMatchObject({ ok: false, reason: expect.stringContaining("has no tab p1 (its tabs: p2)") });
+    expect(await egoLookup({ binary: fakeEgo('TAKEOVER_LOOKUP {"error":"ambiguous"}', "err") })("shop", "p1"))
+      .toMatchObject({ ok: false, reason: expect.stringContaining("More than one task space") });
+    // A tab without an identity is not one the bridge could check later.
+    expect(await egoLookup({ binary: fakeEgo('TAKEOVER_LOOKUP {"url":"http://example.test/a"}', "err") })("shop", "p1")).toMatchObject({ ok: false });
     expect(await egoLookup({ binary: () => undefined })("shop", "p1")).toMatchObject({ ok: false, reason: expect.stringContaining("not installed") });
   });
 });

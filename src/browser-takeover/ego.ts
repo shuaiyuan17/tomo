@@ -23,17 +23,24 @@ export function findEgoBrowser(env: NodeJS.ProcessEnv = process.env): string | u
 export const SPACE_NAME_RE = /^[^\0\n]{1,100}$/;
 export const TAB_LABEL_RE = /^p\d{1,4}$/;
 
-/** Prints one JSON line: the tab's address, or why it cannot be used. Only agent-owned spaces qualify. */
+/**
+ * Prints one JSON line: the tab's address and identity (space id, target id),
+ * or why it cannot be used. Only agent-owned spaces qualify, and only a name
+ * that one space holds (names can repeat).
+ */
 function lookupScript(space: string, tab: string): string {
   return `const NAME = ${JSON.stringify(space)}, TAB = ${JSON.stringify(tab)};
-const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+const entries = (await listTaskSpaces()).filter((s) => s.name === NAME);
+const entry = entries[0];
 let out;
 if (!entry) out = { error: "no_space" };
+else if (entries.length > 1) out = { error: "ambiguous" };
 else if (entry.ownership !== "agent") out = { error: "not_agent", ownership: String(entry.ownership) };
 else {
   const task = await useTaskSpace(NAME);
-  const found = (await task.tabs()).find((t) => t.label === TAB);
-  out = found ? { url: String(found.url ?? "") } : { error: "no_tab", tabs: (await task.tabs()).map((t) => t.label).filter(Boolean) };
+  const tabs = await task.tabs();
+  const found = tabs.find((t) => t.label === TAB);
+  out = found ? { url: String(found.url ?? ""), targetId: String(found.targetId ?? ""), spaceId: String(entry.id ?? "") } : { error: "no_tab", tabs: tabs.map((t) => t.label).filter(Boolean) };
 }
 console.log("TAKEOVER_LOOKUP " + JSON.stringify(out));`;
 }
@@ -42,9 +49,12 @@ console.log("TAKEOVER_LOOKUP " + JSON.stringify(out));`;
 function parseLookup(stdout: string, space: string, tab: string): TabLookup {
   const line = stdout.split("\n").find((l) => l.startsWith("TAKEOVER_LOOKUP "));
   if (!line) return { ok: false, reason: "Could not read the task space from ego-browser. Check that ego is running, then try again." };
-  let value: { url?: unknown; error?: unknown; ownership?: unknown; tabs?: unknown };
+  let value: { url?: unknown; targetId?: unknown; spaceId?: unknown; error?: unknown; ownership?: unknown; tabs?: unknown };
   try { value = JSON.parse(line.slice("TAKEOVER_LOOKUP ".length)) as typeof value; } catch { return { ok: false, reason: "Could not read the task space from ego-browser." }; }
-  if (typeof value.url === "string") return { ok: true, url: value.url };
+  if (typeof value.url === "string" && typeof value.targetId === "string" && value.targetId && typeof value.spaceId === "string" && value.spaceId) {
+    return { ok: true, url: value.url, targetId: value.targetId, spaceId: value.spaceId };
+  }
+  if (value.error === "ambiguous") return { ok: false, reason: `More than one task space is named "${space}", so the tab cannot be told apart. Use a space with a name of its own.` };
   if (value.error === "no_space") return { ok: false, reason: `There is no task space named "${space}". Use the exact name you created it with.` };
   if (value.error === "not_agent") {
     return { ok: false, reason: `The task space "${space}" is not under your control (ownership: ${String(value.ownership)}). A takeover is only for a space you are operating; claim it first (claimTaskSpace / takeOverTaskSpace), or ask the owner in words.` };

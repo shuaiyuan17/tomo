@@ -14,3 +14,16 @@ export function openTakeover(value: OpenTakeover | null): void {
 export function useOpenTakeover(): OpenTakeover | null {
   return useSyncExternalStore((fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; }, () => current, () => null);
 }
+
+/** Why the last takeover could not start, shown after its card has gone (`changed`: the page is no longer the one asked about). */
+let notice: "changed" | null = null;
+const noticeListeners = new Set<() => void>();
+
+export function noteTakeover(value: "changed" | null): void {
+  notice = value;
+  for (const fn of noticeListeners) fn();
+}
+
+export function useTakeoverNotice(): "changed" | null {
+  return useSyncExternalStore((fn) => { noticeListeners.add(fn); return () => { noticeListeners.delete(fn); }; }, () => notice, () => null);
+}

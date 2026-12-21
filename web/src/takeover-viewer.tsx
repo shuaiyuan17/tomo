@@ -17,11 +17,13 @@ registerNamespace("takeover", enTakeover, zhTakeover);
 // i18n-dynamic: takeover:ended.*
 // i18n-dynamic: takeover:dialog.*
 // i18n-dynamic: takeover:error.*
+// i18n-dynamic: takeover:hold.*
 
 type Status = "connecting" | "live" | "reconnecting" | "ended";
 type Ended = "done" | "expired" | "closed" | "replaced";
 type Frame = { src: string; width: number; height: number };
 type Dialog = Extract<WebTakeoverEvent, { type: "dialog" }>;
+type Hold = Extract<WebTakeoverEvent, { type: "hold" }>;
 type Send = (event: WebTakeoverInputEvent) => void;
 type At = (clientX: number, clientY: number) => { x: number; y: number } | undefined;
 type Zoom = { scale: number; x: number; y: number };
@@ -42,6 +44,7 @@ function useTakeoverStream(open: OpenTakeover, refresh: () => Promise<WebBootstr
   const [newTab, setNewTab] = useState<string>();
   const [hidden, setHidden] = useState(false);
   const [dialog, setDialog] = useState<Dialog>();
+  const [hold, setHold] = useState<Hold>();
   const [ended, setEnded] = useState<Ended>();
   const viewer = useRef<string | undefined>(undefined);
   const frameSize = useRef<{ width: number; height: number } | undefined>(undefined);
@@ -63,6 +66,8 @@ function useTakeoverStream(open: OpenTakeover, refresh: () => Promise<WebBootstr
         case "visible": setHidden(!event.visible); return;
         case "dialog": setDialog(event); return;
         case "dialog-closed": setDialog(undefined); return;
+        case "hold": setHold(event); return;
+        case "resumed": setHold(undefined); return;
         case "ended": stop = true; end(event.reason === "finished" ? "done" : "expired"); return;
         case "replaced": stop = true; end("replaced"); return;
       }
@@ -84,7 +89,7 @@ function useTakeoverStream(open: OpenTakeover, refresh: () => Promise<WebBootstr
     return () => { controller.abort(); };
   }, [id, open.ticket.token, refresh, boot, end]);
 
-  return { status, frame, page, newTab, hidden, dialog, setDialog, ended, end, viewer, frameSize };
+  return { status, frame, page, newTab, hidden, dialog, setDialog, hold, ended, end, viewer, frameSize };
 }
 
 /**
@@ -222,6 +227,19 @@ function TypeBar({ send }: { send: Send }) {
   </form>;
 }
 
+/** Input is held: the page went to another site, or the view to another tab. Nothing reaches it until the owner says go on. */
+function HoldDialog({ hold, resume }: { hold: Hold; resume: () => void }) {
+  const { t } = useTranslation("takeover");
+  return <div className="absolute inset-x-0 top-6 mx-auto w-[min(440px,calc(100%-2rem))] rounded-2xl border bg-card px-4 py-3 shadow-lg" role="alertdialog" aria-label={t(`hold.${hold.reason}`)} data-testid="takeover-hold">
+    <p className="m-0 text-[12px] font-medium text-muted-foreground">{t(`hold.${hold.reason}`)}</p>
+    <p className="m-0 mt-1 font-mono text-[12.5px] [overflow-wrap:anywhere]">{hold.url}</p>
+    <p className="m-0 mt-1 text-[12px] text-muted-foreground">{t("hold.ask")}</p>
+    <div className="mt-3 flex justify-end">
+      <Button type="button" size="sm" className="h-8 rounded-lg" onClick={resume}>{t("hold.go")}</Button>
+    </div>
+  </div>;
+}
+
 /** A JavaScript dialog the page opened, answered here (it is not in the picture). */
 function PageDialog({ dialog, answer }: { dialog: Dialog; answer: (accept: boolean, text?: string) => void }) {
   const { t } = useTranslation("takeover");
@@ -253,14 +271,14 @@ export function TakeoverViewer({ open, bootstrap, refresh, touch, closed }: {
   const boot = useRef(bootstrap);
   boot.current = bootstrap;
   const stream = useTakeoverStream(open, refresh, boot);
-  const { status, frame, page, newTab, hidden, dialog, ended, viewer, frameSize } = stream;
+  const { status, frame, page, newTab, hidden, dialog, hold, ended, viewer, frameSize } = stream;
   const [error, setError] = useState<"input" | "finish">();
   const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
   const picture = useRef<HTMLImageElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
   const id = open.id;
-  const live = status === "live" && !dialog;
+  const live = status === "live" && !dialog && !hold;
 
   const [queue] = useState(() => new InputQueue(inputSender(id, () => viewer.current, () => boot.current, refresh), (err) => {
     if (!(err instanceof ApiError && (err.code === "takeover_closed" || err.code === "takeover_viewer"))) setError("input");
@@ -341,9 +359,10 @@ export function TakeoverViewer({ open, bootstrap, refresh, touch, closed }: {
       {!touch && <KeyCatcher field={keys} live={live} send={send} />}
       {zoom.scale > 1 && <Button type="button" variant="secondary" size="icon" className="absolute right-3 bottom-3 size-9 rounded-full shadow" aria-label={t("fit")} title={t("fit")}
         onClick={() => setZoom(NO_ZOOM)}><Minimize2 className="size-4" /></Button>}
-      {dialog && <PageDialog key={dialog.message} dialog={dialog} answer={answer} />}
+      {hold ? <HoldDialog hold={hold} resume={() => { send({ t: "resume" }); focusKeys(); }} />
+        : dialog && <PageDialog key={dialog.message} dialog={dialog} answer={answer} />}
     </div>
-    {touch && status === "live" && <TypeBar send={send} />}
+    {touch && status === "live" && !hold && <TypeBar send={send} />}
   </div>, document.body);
 }
 

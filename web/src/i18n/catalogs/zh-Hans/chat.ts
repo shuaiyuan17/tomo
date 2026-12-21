@@ -127,7 +127,9 @@ export const chat = {
     byTask: "任务 {{id}} 发起", byTaskTitle: "任务 {{id}} 发起 · {{title}}",
     takeOver: "接管", resume: "打开", decline: "搞不定", active: "接管中",
     hint: "你会看到这一个标签页的实时画面，可以点击和输入。全程不录屏。",
+    space: "空间：{{space}}", changed: "接管前页面已经变了，所以没有打开。如果还需要你，{{agent}} 会重新发起。", dismiss: "关闭",
     error: {
+      changed: "发起之后页面已经变了，没有打开。",
       closed: "这个请求已经结束：已处理或已过期。", busy: "已经有一个接管在进行。",
       unavailable: "连不上那个标签页。ego 开着吗？", restarted: "Tomo 重启过，这个请求没了。", other: "发送失败，再试一次。",
     },

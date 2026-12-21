@@ -31,6 +31,8 @@ let browser: Browser;
 let page: Page;
 let delivered: Array<{ result: string; body: string }>;
 let egoLog: string;
+/** What the lookup says p1 is; another id plays a tab replaced after the request. */
+let targetId = "T1";
 beforeAll(async () => { browser = await chromium.launch(); });
 afterAll(async () => { await browser?.close(); });
 beforeEach(async () => {
@@ -40,11 +42,12 @@ beforeEach(async () => {
     .append("dm:owner", { role: "assistant", channel: "telegram", content: "Signing in for you.", timestamp: Date.now() - 60_000 });
   egoLog = join(mockConfig.tomoHome, "ego.log");
   delivered = [];
+  targetId = "T1";
   channel = new WebChannel(mockConfig.owner, undefined, {
     takeovers: { current: () => service.views(), accept: (id) => service.accept(id), finish: (id, result, url, label) => service.finish(id, result, url, label) },
   });
   service = new TakeoverService({
-    lookup: async () => ({ ok: true, url: "http://example.test/login" }),
+    lookup: async () => ({ ok: true, url: "http://example.test/login", targetId, spaceId: "7" }),
     surfaceReady: () => channel.takeoverSurfaceReady(),
     publish: (views) => channel.publishTakeovers(views),
     ring: () => {},
@@ -73,6 +76,7 @@ it("card, Take over, a live tab that takes clicks and typing, Give back", async 
   await browserExpect(card).toBeVisible();
   await browserExpect(card.getByTestId("takeover-site")).toHaveText("example.test");
   await browserExpect(card).toContainText("solve the CAPTCHA");
+  await browserExpect(card.getByTestId("takeover-space")).toHaveText("Space: shop");
   // Nothing runs in the browser until Take over.
   expect(calls()).toEqual([]);
 
@@ -109,4 +113,36 @@ it("Can't do it on the card answers without opening the tab", async () => {
   await browserExpect(card).toBeHidden();
   expect(delivered).toEqual([{ result: "failed", body: expect.stringContaining("declined") }]);
   expect(calls()).toEqual([]);
+});
+
+it("the page going to another site holds input until the owner goes on", async () => {
+  await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p1", reason: "sign in" });
+  await page.getByTestId("takeover-card").getByRole("button", { name: "Take over" }).click();
+  const viewer = page.getByRole("dialog", { name: "Browser takeover" });
+  const picture = viewer.getByTestId("takeover-picture");
+  await browserExpect(picture).toBeVisible();
+  const box = (await picture.boundingBox())!;
+  // The fake sends p1 to another origin on a press at (750, 300) in the page.
+  await page.mouse.click(box.x + (750 / 800) * box.width, box.y + (300 / 600) * box.height);
+  const hold = viewer.getByRole("alertdialog", { name: "The page went to another site" });
+  await browserExpect(hold).toBeVisible();
+  await browserExpect(hold).toContainText("http://other.test/next");
+  await browserExpect(hold).not.toContainText("secret");
+  await page.keyboard.type("x");
+  await hold.getByRole("button", { name: "Go on here" }).click();
+  await browserExpect(hold).toBeHidden();
+  await page.keyboard.type("y");
+  await vi.waitFor(() => expect(calls().filter((c) => c.method === "Input.dispatchKeyEvent" && c.params?.type === "keyDown").map((c) => c.params!.text)).toEqual(["y"]));
+});
+
+it("a page that changed since the request: nothing opens, and the owner is told", async () => {
+  targetId = "T-replaced";
+  await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p1", reason: "sign in" });
+  await page.getByTestId("takeover-card").getByRole("button", { name: "Take over" }).click();
+  await browserExpect(page.getByTestId("takeover-notice")).toContainText("The page changed before you took over");
+  await browserExpect(page.getByTestId("takeover-card")).toBeHidden();
+  await browserExpect(page.getByRole("dialog", { name: "Browser takeover" })).toBeHidden();
+  expect(delivered).toEqual([{ result: "failed", body: expect.stringContaining("no longer the tab you asked about") }]);
+  await page.getByTestId("takeover-notice").getByRole("button", { name: "Dismiss" }).click();
+  await browserExpect(page.getByTestId("takeover-notice")).toBeHidden();
 });

@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { inheritedEnv } from "../child-env.js";
 import { bridgeScript, type BridgeInput, type BridgeOutput } from "../browser-takeover/bridge.js";
 import { findEgoBrowser } from "../browser-takeover/ego.js";
+import { shownUrl } from "../browser-takeover/service.js";
 import { WebError } from "./protocol.js";
 import type { WebTakeoverEvent, WebTakeoverInputEvent, WebTakeoverTarget, WebTakeoverTicket } from "./takeover-protocol.js";
 
@@ -40,7 +41,7 @@ export interface BridgeHandle {
   /** Resolves when it is gone, however it went. */
   readonly closed: Promise<void>;
 }
-export type BridgeLauncher = (target: { space: string; tab: string }) => Promise<BridgeHandle>;
+export type BridgeLauncher = (target: Pick<WebTakeoverTarget, "space" | "tab" | "spaceId" | "targetId">) => Promise<BridgeHandle>;
 
 /**
  * The real bridge: `ego-browser nodejs` with the bridge script on stdin, and a
@@ -48,24 +49,29 @@ export type BridgeLauncher = (target: { space: string; tab: string }) => Promise
  * `[ego-browser, "nodejs"]`.
  */
 export function egoBridgeLauncher(options: { command?: readonly string[] } = {}): BridgeLauncher {
-  return async ({ space, tab }) => {
+  return async ({ space, tab, spaceId, targetId }) => {
     const command = options.command ?? (() => { const binary = findEgoBrowser(inheritedEnv() ?? process.env); return binary ? [binary, "nodejs"] : undefined; })();
     if (!command?.[0]) throw new WebError(503, "browser_unavailable");
     const dir = mkdtempSync(join(tmpdir(), "tomo-tk-"));
     const socketPath = join(dir, "b.sock");
-    const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "ignore", "ignore"], env: inheritedEnv() ?? process.env });
+    const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "pipe"], env: inheritedEnv() ?? process.env });
+    // Only read for the bridge's BRIDGE_ERROR line (ego prints a script's console on stderr); bounded.
+    let said = "";
+    const hear = (chunk: Buffer) => { if (said.length < 16_384) said += chunk.toString("utf8"); };
+    child.stdout?.on("data", hear);
+    child.stderr?.on("data", hear);
     const gone = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", () => resolve()); });
     let exited = false;
     void gone.then(() => { exited = true; });
     child.stdin?.on("error", () => {});
-    child.stdin?.end(bridgeScript({ space, tab, socket: socketPath, maxMs: TAKEOVER_ACTIVE_MAX_MS + 60_000, connectMs: BRIDGE_READY_MS, ...FRAME }));
+    child.stdin?.end(bridgeScript({ space, tab, spaceId, targetId, socket: socketPath, maxMs: TAKEOVER_ACTIVE_MAX_MS + 60_000, connectMs: BRIDGE_READY_MS, ...FRAME }));
     const cleanup = () => { if (!exited) child.kill("SIGKILL"); try { rmSync(dir, { recursive: true, force: true }); } catch { /* Best effort. */ } };
     let socket: Socket;
     try {
       socket = await new Promise<Socket>((resolve, reject) => {
         const until = Date.now() + BRIDGE_READY_MS;
         const attempt = () => {
-          if (exited) { reject(new WebError(503, "browser_unavailable")); return; }
+          if (exited) { reject(said.includes("BRIDGE_ERROR target_changed") ? new WebError(409, "takeover_changed") : new WebError(503, "browser_unavailable")); return; }
           if (Date.now() > until) { reject(new WebError(503, "browser_unavailable")); return; }
           if (!existsSync(socketPath)) { setTimeout(attempt, 100); return; }
           const s = connect(socketPath);
@@ -130,6 +136,8 @@ interface Live {
   page: { url: string; label: string };
   lastFrame?: Extract<WebTakeoverEvent, { type: "frame" }>;
   dialog?: Extract<WebTakeoverEvent, { type: "dialog" }>;
+  /** Input is held (the page went elsewhere) until the owner says go on. */
+  hold?: Extract<WebTakeoverEvent, { type: "hold" }>;
   casting: boolean;
   ending: boolean;
   timer: ReturnType<typeof setInterval>;
@@ -138,7 +146,7 @@ interface Live {
 export interface TakeoverHostDeps {
   launch: BridgeLauncher;
   /** Tell the daemon how it ended (RPC takeover-finish). */
-  report(id: string, result: "done" | "failed" | "expired" | "unreachable", url?: string, label?: string): Promise<void>;
+  report(id: string, result: "done" | "failed" | "expired" | "unreachable" | "changed", url?: string, label?: string): Promise<void>;
   now?: () => number;
   idleMs?: number;
   maxMs?: number;
@@ -149,7 +157,8 @@ export interface TakeoverHostDeps {
 
 export class TakeoverHost {
   private live: Live | undefined;
-  private starting: string | undefined;
+  /** A bridge being launched; `cancelled`: the takeover ended meanwhile, so it is stopped as soon as it is up. */
+  private starting: { id: string; cancelled: boolean } | undefined;
   private readonly now: () => number;
 
   constructor(private readonly deps: TakeoverHostDeps) {
@@ -163,15 +172,23 @@ export class TakeoverHost {
   async start(id: string, target: WebTakeoverTarget): Promise<WebTakeoverTicket> {
     if (this.live?.id === id) return this.ticket(id);
     if (this.live || this.starting) throw new WebError(409, "takeover_busy");
-    this.starting = id;
+    const starting = { id, cancelled: false };
+    this.starting = starting;
     let bridge: BridgeHandle;
-    try { bridge = await this.deps.launch({ space: target.space, tab: target.tab }); }
+    try { bridge = await this.deps.launch({ space: target.space, tab: target.tab, spaceId: target.spaceId, targetId: target.targetId }); }
     catch (error) {
       this.starting = undefined;
-      await this.deps.report(id, "unreachable").catch(() => {});
-      throw error instanceof WebError ? error : new WebError(503, "browser_unavailable");
+      if (starting.cancelled) throw new WebError(409, "takeover_closed");
+      const changed = error instanceof WebError && error.code === "takeover_changed";
+      await this.deps.report(id, changed ? "changed" : "unreachable").catch(() => {});
+      throw changed ? error : new WebError(503, "browser_unavailable");
     }
     this.starting = undefined;
+    // Given up (or closed by the daemon) while the bridge started: it stops before anything is shown.
+    if (starting.cancelled) {
+      await bridge.stop().catch(() => undefined);
+      throw new WebError(409, "takeover_closed");
+    }
     const at = this.now();
     const live: Live = {
       id, site: target.site, bridge, tickets: new Map(), startedAt: at, lastInputAt: at, page: { url: "", label: target.tab }, casting: false, ending: false,
@@ -215,6 +232,7 @@ export class TakeoverHost {
     if (live.page.url) send({ type: "page", url: live.page.url, label: live.page.label });
     if (live.lastFrame) send(live.lastFrame);
     if (live.dialog) send(live.dialog);
+    if (live.hold) send(live.hold);
     // A still page sends no frames of its own: the bridge takes a picture for the new view.
     live.bridge.send(live.casting ? { t: "shot" } : { t: "start" });
     live.casting = true;
@@ -236,6 +254,7 @@ export class TakeoverHost {
 
   /** Give back (`done`) or Can't do it (`failed`) from the viewer. False: this process does not run it. */
   async finish(id: string, result: "done" | "failed"): Promise<boolean> {
+    if (this.starting?.id === id) this.starting.cancelled = true;
     const live = this.live;
     if (!live || live.id !== id) return false;
     await this.end(live, result, "finished");
@@ -244,6 +263,8 @@ export class TakeoverHost {
 
   /** The daemon's list of open takeovers changed: one it no longer has stops here, untold. */
   daemonList(open: ReadonlyArray<{ id: string; state: string }>): void {
+    const starting = this.starting;
+    if (starting && !open.some((t) => t.id === starting.id)) starting.cancelled = true;
     const live = this.live;
     if (!live || live.ending) return;
     if (open.some((t) => t.id === live.id && t.state === "active")) return;
@@ -252,6 +273,7 @@ export class TakeoverHost {
 
   /** The process is stopping: the bridge goes with it. */
   close(): void {
+    if (this.starting) this.starting.cancelled = true;
     const live = this.live;
     if (live) void this.end(live, undefined, "closed");
   }
@@ -274,7 +296,7 @@ export class TakeoverHost {
   private fromBridge(live: Live, message: BridgeOutput): void {
     const out = (event: WebTakeoverEvent) => { if (live.viewer) { try { live.viewer.send(event); } catch { /* A closing view. */ } } };
     switch (message.t) {
-      case "ready": live.page = { url: message.url, label: message.label }; out({ type: "page", ...live.page }); return;
+      case "ready": live.page = { url: shownUrl(message.url), label: message.label }; out({ type: "page", ...live.page }); return;
       case "frame": {
         const width = Number(message.meta?.deviceWidth), height = Number(message.meta?.deviceHeight);
         if (!(width > 0 && height > 0) || typeof message.data !== "string") return;
@@ -282,8 +304,10 @@ export class TakeoverHost {
         out(live.lastFrame);
         return;
       }
-      case "url": live.page = { url: message.url, label: message.label }; out({ type: "page", ...live.page }); return;
-      case "tab": live.page = { url: message.url, label: message.label }; out({ type: "page", ...live.page, opened: message.opened }); return;
+      case "url": live.page = { url: shownUrl(message.url), label: message.label }; out({ type: "page", ...live.page }); return;
+      case "tab": live.page = { url: shownUrl(message.url), label: message.label }; out({ type: "page", ...live.page, opened: message.opened }); return;
+      case "hold": live.hold = { type: "hold", url: shownUrl(message.url), reason: message.reason }; out(live.hold); return;
+      case "resumed": live.hold = undefined; out({ type: "resumed" }); return;
       case "visible": out({ type: "visible", visible: message.visible }); return;
       case "dialog": live.dialog = { type: "dialog", kind: message.kind, message: message.message, ...(message.defaultPrompt !== undefined ? { defaultPrompt: message.defaultPrompt } : {}) }; out(live.dialog); return;
       case "dialog-closed": live.dialog = undefined; out({ type: "dialog-closed" }); return;
@@ -309,7 +333,8 @@ export class TakeoverHost {
     const last = await live.bridge.stop().catch(() => ({} as { url?: string; label?: string }));
     if (this.live === live) this.live = undefined;
     if (viewer) { try { viewer.send({ type: "ended", reason }); } catch { /* Gone. */ } viewer.close(); }
-    if (result) await this.deps.report(live.id, result, last.url ?? (live.page.url || undefined), last.label ?? live.page.label).catch(() => {});
+    const url = last.url ? shownUrl(last.url) : live.page.url;
+    if (result) await this.deps.report(live.id, result, url || undefined, last.label ?? live.page.label).catch(() => {});
   }
 }
 

@@ -38,6 +38,8 @@ import { stampSessionIdentity, withoutDaemonOnlyEnv } from "./session-env.js";
 import { CREDENTIAL_TOOL_NAMES } from "../credentials/names.js";
 import { PERMISSION_TOOL_NAMES } from "../mcp/permission-tools.js";
 import { TAKEOVER_TOOL_NAMES } from "../mcp/takeover-tools.js";
+import { takeoverHoldDenial } from "../browser-takeover/hold.js";
+import { browserTakeoverGuardHooks } from "./browser-takeover-guard.js";
 import { waitForRedaction, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, withholdDeep } from "../credentials/redactor.js";
 
 /** A `groupFullAccess` group's own session (permissions/group-policy.ts): set at session start, from config. */
@@ -517,6 +519,7 @@ export function sessionHookArgs(
     credentialBroker: config.credentialBroker?.enabled === true,
     todosDir: () => todosDir(),
     dbPath: () => config.dbPath,
+    browserTakeover: takeoverHoldDenial,
     subsessionMemoryGuard: subsession !== undefined,
     subagentTaskToolGuard: unattended,
     memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
@@ -601,6 +604,8 @@ export interface BuildHooksArgs {
   onCompacted?: () => void;
   /** Per-SendMessage reason to deny a resume (the resume cap), or null. */
   resumeGate?: (taskId: string) => string | null;
+  /** Why browser commands are refused now (a browser takeover is live), or null; when set, the guard is on every session. */
+  browserTakeover?: () => string | null;
   /** The session's own subagents, for the SendMessage gate (absent: not installed). */
   crossSession?: { own: OwnSubagents; fromBefore?: (agentId: string) => boolean };
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
@@ -662,6 +667,10 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   // Deny-only, like the todo guard above.
   if (args.dbPath) {
     install("db", dbGuardHooks(args.sessionKey, config.workspaceDir, args.dbPath));
+  }
+  // Deny-only, like the todo guard above.
+  if (args.browserTakeover) {
+    install("browser-takeover", browserTakeoverGuardHooks(args.sessionKey, args.browserTakeover));
   }
   // Deny-only (or log-only in warn mode), like the todo guard above. Not on a
   // sub-session: its own guard below keeps it out of all of memory/. On a

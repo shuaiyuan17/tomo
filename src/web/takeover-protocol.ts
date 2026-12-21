@@ -3,16 +3,19 @@ import { z } from "zod";
 
 /**
  * An agent asks the owner to operate one tab of its browser (src/browser-takeover/).
- * The card shows the host only, and the agent's one-line reason. `task`: one of the owner's tasks asked.
+ * The card shows the host only, the task space's name, and the agent's one-line reason. `task`: one of the owner's tasks asked.
  */
 export interface WebTakeover {
-  id: string; site: string; reason: string; state: "pending" | "active"; expiresAt: number;
+  id: string; site: string; space: string; reason: string; state: "pending" | "active"; expiresAt: number;
   requester: { kind: "owner" } | { kind: "task"; taskId: string; title?: string };
 }
 /** POST /takeovers/<id>/accept and /token: a one-time key for the stream, good for a short while. */
 export interface WebTakeoverTicket { token: string; expiresAt: number }
-/** How the web side ends a takeover: `unreachable`, the bridge could not reach the tab. */
-export const TAKEOVER_ENDINGS = ["done", "failed", "expired", "unreachable"] as const;
+/**
+ * How the web side ends a takeover: `unreachable`, the bridge could not reach
+ * the tab; `changed`, the space or tab under those names is no longer the one asked about.
+ */
+export const TAKEOVER_ENDINGS = ["done", "failed", "expired", "unreachable", "changed"] as const;
 export type WebTakeoverEnding = typeof TAKEOVER_ENDINGS[number];
 /** How a takeover ends from the viewer or the card. */
 export const takeoverFinishSchema = z.object({ result: z.enum(["done", "failed"]) }).strict();
@@ -33,6 +36,8 @@ const takeoverInputEventSchema = z.discriminatedUnion("t", [
   z.object({ t: z.literal("release") }).strict(),
   /** A fresh picture (a still page sends none of its own). */
   z.object({ t: z.literal("shot") }).strict(),
+  /** The owner saw where the page went (`hold`) and goes on there. */
+  z.object({ t: z.literal("resume") }).strict(),
 ]);
 export type WebTakeoverInputEvent = z.infer<typeof takeoverInputEventSchema>;
 export const takeoverInputSchema = z.object({ viewer: z.string().regex(/^[A-Za-z0-9_-]{22}$/), events: z.array(takeoverInputEventSchema).min(1).max(64) }).strict();
@@ -48,9 +53,15 @@ export type WebTakeoverEvent =
   | { type: "visible"; visible: boolean }
   | { type: "dialog"; kind: string; message: string; defaultPrompt?: string }
   | { type: "dialog-closed" }
+  /**
+   * Input is held: the page went to another origin (`origin`) or the view moved
+   * to another tab (`tab`). Nothing reaches the tab until the owner says go on (`resume`).
+   */
+  | { type: "hold"; url: string; reason: "origin" | "tab" }
+  | { type: "resumed" }
   /** The tab cannot be reached any more (the bridge stopped): the takeover is ending. */
   | { type: "ended"; reason: string }
   /** Another stream took over the view (another tab or device). */
   | { type: "replaced" };
 /** The daemon's answer to `takeover-accept`: what the bridge binds (stays in the web process). */
-export interface WebTakeoverTarget { space: string; tab: string; site: string }
+export interface WebTakeoverTarget { space: string; tab: string; spaceId: string; targetId: string; site: string }

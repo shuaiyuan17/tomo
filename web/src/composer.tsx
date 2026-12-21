@@ -20,7 +20,8 @@ import { composerStatus, composerStatusIsProblem, composerStatusSpoken, requestM
 import type { SentAttachments } from "./conversation-rows.js";
 import { CredentialCard } from "./credential-card.js";
 import { PermissionCard, PermissionGranted, type GrantedPermission } from "./permission-card.js";
-import { TakeoverCard } from "./takeover-card.js";
+import { TakeoverCard, TakeoverNotice } from "./takeover-card.js";
+import { useTakeoverNotice } from "./takeover-open.js";
 import { pendingKey } from "./inline-tools.js";
 import { applyRestored, dismissAfterAcceptedSend, draftAfterSend, missingAttachments, resendAfterDraftChange, resendAfterSend, streamOutcome, type Resend } from "./pending.js";
 import { quoteFor } from "./reactions.js";
@@ -128,6 +129,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const permissionRequests = useWebSelector(store, (s) => s.permissionRequests);
   const credentialRequest = useWebSelector(store, (s) => s.credentialRequest);
   const takeovers = useWebSelector(store, (s) => s.takeovers);
+  const takeoverNotice = useTakeoverNotice();
   const live = connection === "live";
   const writable = !!session?.writable;
   // What was being written when the page had to reload itself (safe-reload.ts).
@@ -473,6 +475,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     {permissionRequests.map((request) => <PermissionCard key={request.id} request={request} bootstrap={bootstrap} refresh={store.refreshBootstrap} onAlways={setGranted} />)}
     {credentialRequest && <CredentialCard key={credentialRequest.id} request={credentialRequest} bootstrap={bootstrap} refresh={store.refreshBootstrap} />}
     {sessionId === bootstrap?.ownerId && takeovers.map((takeover) => <TakeoverCard key={takeover.id} takeover={takeover} bootstrap={bootstrap} refresh={store.refreshBootstrap} />)}
+    {sessionId === bootstrap?.ownerId && !takeovers.length && takeoverNotice && <TakeoverNotice />}
     <Reveal open={!!replyingTo && writable} scope={`${sessionId}:${sends}`} className="pb-2" data-testid="reply-strip">{replyingTo && <div className="flex items-center gap-2.5 rounded-2xl border bg-card/70 py-1.5 pr-1.5 pl-3" role="group" aria-label={i18n.t("chat:composer.replying")}>
       <Reply className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
       <div className="min-w-0 flex-1 border-l-2 border-muted-foreground/40 pl-2.5">

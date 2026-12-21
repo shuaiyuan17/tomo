@@ -12,6 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
 import type { TakeoverLog } from "./log.js";
+import { setTakeoverHold } from "./hold.js";
 
 /** A request nobody accepted ends this long after it was made. */
 export const TAKEOVER_PENDING_MS = 10 * 60_000;
@@ -29,6 +30,9 @@ export interface TakeoverRecord {
   requester: TakeoverRequester;
   space: string;
   tab: string;
+  /** Which space and tab the owner agreed to: the bridge refuses any other (a name or label can be reused meanwhile). */
+  spaceId: string;
+  targetId: string;
   reason: string;
   /** The tab's address when asked, and the host shown on the card. */
   url: string;
@@ -39,10 +43,12 @@ export interface TakeoverRecord {
   acceptedAt?: number;
 }
 
-/** What the card shows: never the space name or the full address. */
+/** What the card shows: never the full address. */
 export interface TakeoverView {
   id: string;
   site: string;
+  /** The task space's name, so the owner sees which one they are asked into. */
+  space: string;
   reason: string;
   state: "pending" | "active";
   expiresAt: number;
@@ -50,7 +56,7 @@ export interface TakeoverView {
 }
 
 /** Finding the tab before asking (its address, or why it cannot be used). */
-export type TabLookup = { ok: true; url: string } | { ok: false; reason: string };
+export type TabLookup = { ok: true; url: string; targetId: string; spaceId: string } | { ok: false; reason: string };
 
 export interface TakeoverDeps {
   /** Looks the tab up in ego (src/browser-takeover/ego.ts). */
@@ -73,7 +79,7 @@ export type TakeoverRequestResult =
   | { status: "pending"; id: string; site: string; expiresAt: number }
   | { status: "refused"; reason: string };
 
-export type TakeoverAcceptResult = { ok: true; space: string; tab: string; site: string } | { ok: false; status: number; code: string };
+export type TakeoverAcceptResult = { ok: true; space: string; tab: string; spaceId: string; targetId: string; site: string } | { ok: false; status: number; code: string };
 export type TakeoverFinishResult = { ok: true } | { ok: false; status: number; code: string };
 
 /** Host only: the path and query can carry tokens. */
@@ -81,6 +87,14 @@ export function siteOf(url: string): string {
   try {
     const parsed = new URL(url);
     return parsed.host || parsed.protocol.replace(/:$/, "");
+  } catch { return ""; }
+}
+
+/** Origin and path only: a query or fragment can carry a one-time code (a sign-in callback). */
+export function shownUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.origin !== "null" ? `${parsed.origin}${parsed.pathname}` : `${parsed.protocol}${parsed.pathname}`;
   } catch { return ""; }
 }
 
@@ -99,7 +113,7 @@ export class TakeoverService {
 
   views(): TakeoverView[] {
     const r = this.record;
-    return r ? [{ id: r.id, site: r.site, reason: r.reason, state: r.state, expiresAt: r.expiresAt, requester: r.requester }] : [];
+    return r ? [{ id: r.id, site: r.site, space: r.space, reason: r.reason, state: r.state, expiresAt: r.expiresAt, requester: r.requester }] : [];
   }
 
   /** The open takeover, for the web process (which space and tab its bridge binds). */
@@ -120,7 +134,7 @@ export class TakeoverService {
     if (this.record) return { status: "refused", reason: "Another browser takeover was opened meanwhile; only one can be open at a time. Try again later." };
     const at = this.now();
     const record: TakeoverRecord = {
-      id: randomUUID(), sessionKey: input.sessionKey, requester: input.requester, space: input.space, tab: input.tab,
+      id: randomUUID(), sessionKey: input.sessionKey, requester: input.requester, space: input.space, tab: input.tab, spaceId: found.spaceId, targetId: found.targetId,
       reason: input.reason.slice(0, MAX_TAKEOVER_REASON), url: found.url, site: siteOf(found.url) || "?",
       requestedAt: at, expiresAt: at + TAKEOVER_PENDING_MS, state: "pending",
     };
@@ -142,20 +156,24 @@ export class TakeoverService {
     r.acceptedAt = this.now();
     this.arm(TAKEOVER_ACTIVE_BACKSTOP_MS, id);
     this.deps.log.write({ event: "accepted", id, at: r.acceptedAt });
+    // Until it ends, no conversation's shell reaches ego (src/agent/browser-takeover-guard.ts).
+    setTakeoverHold(r.space);
     this.publish();
-    return { ok: true, space: r.space, tab: r.tab, site: r.site };
+    return { ok: true, space: r.space, tab: r.tab, spaceId: r.spaceId, targetId: r.targetId, site: r.site };
   }
 
   /**
    * The takeover ended: the owner gave it back (`done`), gave up (`failed`, also
    * from the card without taking over), or the web side's time ran out
    * (`expired`), or the web side could not reach the tab (`unreachable`, told
+   * as failed) or found another tab or space under the names (`changed`, told
    * as failed). `url`: the tab's address at the end, when known.
    */
-  finish(id: string, result: TakeoverResult | "unreachable", url?: string, label?: string): TakeoverFinishResult {
+  finish(id: string, result: TakeoverResult | "unreachable" | "changed", url?: string, label?: string): TakeoverFinishResult {
     const r = this.record;
     if (!r || r.id !== id) return { ok: false, status: 404, code: "takeover_closed" };
-    if (result === "unreachable") this.end(r, "failed", undefined, undefined, `The browser takeover could not start (task space "${r.space}", tab ${r.tab}): the web UI could not reach that tab in ego (ego not running, or the tab or space is gone). Check the space; if the step still needs the owner, ask in words.`);
+    if (result === "changed") this.end(r, "failed", undefined, undefined, `The browser takeover did not start: task space "${r.space}", tab ${r.tab} is no longer the tab you asked about (it was closed or replaced, or the space was recreated). The owner saw that the page had changed. Look at the space; if the step still needs the owner, ask again.`);
+    else if (result === "unreachable") this.end(r, "failed", undefined, undefined, `The browser takeover could not start (task space "${r.space}", tab ${r.tab}): the web UI could not reach that tab in ego (ego not running, or the tab or space is gone). Check the space; if the step still needs the owner, ask in words.`);
     else this.end(r, result, url, label);
     return { ok: true };
   }
@@ -164,6 +182,7 @@ export class TakeoverService {
   shutdown(): void {
     this.clearTimer(this.timer);
     this.timer = undefined;
+    setTakeoverHold(undefined);
   }
 
   /** A takeover a stop or crash left open: its session is told it ended. */
@@ -186,6 +205,7 @@ export class TakeoverService {
     this.clearTimer(this.timer);
     this.timer = undefined;
     this.record = undefined;
+    setTakeoverHold(undefined);
     const at = this.now();
     const wasActive = r.state === "active";
     const endUrl = url ?? r.url;
@@ -195,7 +215,7 @@ export class TakeoverService {
     });
     log.info({ id: r.id, result, accepted: wasActive }, "Browser takeover ended");
     this.publish();
-    this.deps.deliver(r.sessionKey, result, text ?? outcomeText(r, result, wasActive, endUrl, label));
+    this.deps.deliver(r.sessionKey, result, text ?? outcomeText(r, result, wasActive, shownUrl(endUrl) || "unknown", label));
   }
 
   private publish(): void {

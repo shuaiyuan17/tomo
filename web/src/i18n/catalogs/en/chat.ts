@@ -126,7 +126,9 @@ export const chat = {
     byTask: "Asked by task {{id}}", byTaskTitle: "Asked by task {{id}} · {{title}}",
     takeOver: "Take over", resume: "Open", decline: "Can't do it", active: "Taken over",
     hint: "You see this one tab live and can click and type in it. Nothing is recorded.",
+    space: "Space: {{space}}", changed: "The page changed before you took over, so nothing was opened. {{agent}} will ask again if it still needs you.", dismiss: "Dismiss",
     error: {
+      changed: "The page changed after the request, so nothing was opened.",
       closed: "This request is over: it was answered or it expired.", busy: "Another takeover is open.",
       unavailable: "Couldn't reach the browser tab. Is ego running?", restarted: "Tomo restarted, so this request is gone.", other: "Could not send. Try again.",
     },

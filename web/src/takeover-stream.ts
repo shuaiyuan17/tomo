@@ -61,7 +61,7 @@ export async function readTakeover(id: string, ticket: string, signal: AbortSign
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
-const EVENT_TYPES = new Set(["viewer", "frame", "page", "visible", "dialog", "dialog-closed", "ended", "replaced"]);
+const EVENT_TYPES = new Set(["viewer", "frame", "page", "visible", "dialog", "dialog-closed", "ended", "replaced", "hold", "resumed"]);
 
 /** One SSE block → an event, or null for heartbeats and anything malformed. */
 function parseTakeoverEvent(block: string): WebTakeoverEvent | null {

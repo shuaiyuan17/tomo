@@ -1,20 +1,22 @@
 // A stand-in for `ego-browser nodejs` (tests only): reads a script on stdin and
 // runs it with fake `listTaskSpaces` / `useTaskSpace` globals, one space
-// ("shop") holding tabs p1 and p9. The tabs paint a tiny JPEG while a
+// ("shop", id 7) holding tabs p1 (target T1) and p9 (T9). The tabs paint a tiny JPEG while a
 // screencast runs, one unacked frame at a time, as Chrome does.
 //
 // Arguments: the file each CDP call is appended to as a JSON line
 // ({ label, method, params }), with { forbidden } for any reach past
 // page()/tabs() on the space (task.cdp, task.handOff...); then the space's
-// ownership (default "agent"). Arguments, not env: the web process runs it
+// ownership (default "agent"); then "dup" for a second space named "shop". Arguments, not env: the web process runs it
 // with a bare environment.
-// A left press at x >= 700 on p1 opens tab p2 (a popup).
+// A left press on p1 at x >= 700: y < 100 opens p2 (a popup p1 opened),
+// 100 <= y < 200 opens p3 (a tab nothing shown opened), y >= 200 sends p1 to
+// another origin; at x < 700 and y >= 500, to another path on its own origin.
 import process from "node:process";
 import { clearInterval, setInterval } from "node:timers";
 import { appendFileSync } from "node:fs";
 
 const JPEG = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
-const [logFile, ownership = "agent"] = process.argv.slice(2);
+const [logFile, ownership = "agent", extra] = process.argv.slice(2);
 const record = (entry) => { if (logFile) appendFileSync(logFile, `${JSON.stringify(entry)}\n`); };
 
 const tabs = [
@@ -39,8 +41,15 @@ function page(label) {
       else if (method === "Page.screencastFrameAck") { state.unacked = false; }
       else if (method === "Page.captureScreenshot") return { data: JPEG };
       else if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
-      else if (method === "Input.dispatchMouseEvent" && label === "p1" && params.type === "mousePressed" && params.x >= 700 && !tabs.some((t) => t.label === "p2")) {
-        tabs.push({ label: "p2", targetId: "T2", url: "http://example.test/popup", title: "Popup" });
+      else if (method === "Target.getTargetInfo") {
+        const tab = tabs.find((t) => t.label === label);
+        return { targetInfo: { targetId: tab?.targetId, ...(tab?.opener ? { openerId: tab.opener } : {}) } };
+      } else if (method === "Input.dispatchMouseEvent" && label === "p1" && params.type === "mousePressed") {
+        const go = (url) => { tabs.find((t) => t.label === "p1").url = url; state.queue.push({ method: "Page.frameNavigated", params: { frame: { id: "F1", url } } }); };
+        if (params.x >= 700 && params.y < 100 && !tabs.some((t) => t.label === "p2")) tabs.push({ label: "p2", targetId: "T2", url: "http://example.test/popup", title: "Popup", opener: "T1" });
+        else if (params.x >= 700 && params.y >= 100 && params.y < 200 && !tabs.some((t) => t.label === "p3")) tabs.push({ label: "p3", targetId: "T3", url: "http://example.test/unrelated", title: "Unrelated" });
+        else if (params.x >= 700 && params.y >= 200) go("http://other.test/next?code=secret");
+        else if (params.x < 700 && params.y >= 500) go("http://example.test/after");
       }
       return {};
     },
@@ -50,14 +59,16 @@ function page(label) {
   return p;
 }
 
-const space = new Proxy({ page, tabs: async () => tabs.map((t) => ({ ...t })) }, {
+const space = new Proxy({ spaceId: 7, page, tabs: async () => tabs.map(({ opener: _opener, ...t }) => ({ ...t })) }, {
   get(target, key) {
-    if (key === "page" || key === "tabs") return target[key];
+    if (key === "page" || key === "tabs" || key === "spaceId") return target[key];
     if (key !== "then") record({ forbidden: String(key) });
     return undefined;
   },
 });
-const listTaskSpaces = async () => [{ name: "shop", ownership }, { name: "", ownership: "user" }];
+const listTaskSpaces = async () => [{ id: 7, name: "shop", ownership }, { id: 1, name: "", ownership: "user" },
+  // "dup": a second space under the same name (one recreated while the first lingers).
+  ...(extra === "dup" ? [{ id: 8, name: "shop", ownership: "agent" }] : [])];
 const useTaskSpace = async (name) => { if (name !== "shop") throw new Error("no such space"); return space; };
 
 let script = "";

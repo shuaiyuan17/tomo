@@ -1,5 +1,5 @@
 import type { Channel, SendResult } from "./types.js";
-import { inReply } from "./shelf-links.js";
+import { inReply, type ReplyFiles } from "./shelf-links.js";
 
 /**
  * Newlines are formatting, not separators: one unit is one bubble, chunked
@@ -10,7 +10,7 @@ export async function deliverText(
   channel: Pick<Channel, "send">,
   chatId: string,
   text: string,
-  options: { replyTo?: string; sentFiles?: Set<string> } = {},
+  options: { replyTo?: string; sentFiles?: ReplyFiles } = {},
 ): Promise<SendResult | null> {
   const body = text.trim();
   if (!body) return null;

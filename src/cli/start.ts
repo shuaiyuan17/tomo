@@ -364,9 +364,11 @@ async function addMessagingChannels(
   clearPartialFiles: (typeof import("../channels/inbound-storage.js"))["clearPartialFiles"],
 ) {
   const imageStoreBaseDir = config.saveInboundImages ? config.workspaceDir : undefined;
-  const { ownerShelfLinks } = await import("../channels/shelf-links.js");
+  const { ownerShelfLinks, sweepShelfCopies } = await import("../channels/shelf-links.js");
   // Under Tomo's own data, which no group turn may read.
-  const shelfLinksFor = (channelName: string) => ownerShelfLinks(channelName, { workspaceDir: config.workspaceDir, copyDir: join(config.tomoHome, "data", "shelf-outgoing"), owner: () => config.owner });
+  const shelfCopyDir = join(config.tomoHome, "data", "shelf-outgoing");
+  sweepShelfCopies(shelfCopyDir);
+  const shelfLinksFor = (channelName: string) => ownerShelfLinks(channelName, { workspaceDir: config.workspaceDir, copyDir: shelfCopyDir, owner: () => config.owner });
   // Path-only, so disk cost only; `undefined` turns the store off.
   const fileStoreBaseDir = config.saveInboundFiles ? config.workspaceDir : undefined;
   await clearPartialFiles(config.workspaceDir);

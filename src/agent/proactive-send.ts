@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Channel, IncomingMessage, MessageReaction, RecentChatMessage } from "../channels/types.js";
 import { IMESSAGE_SEND_EFFECTS } from "../channels/types.js";
-import { inReply, realPathOf } from "../channels/shelf-links.js";
+import { ReplyFiles, inReply, realPathOf } from "../channels/shelf-links.js";
 import { config } from "../config.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { log } from "../logger.js";
@@ -224,9 +224,10 @@ export class ProactiveSendService {
       }
     }
 
-    // The files this send carries, so a Shelf link to one of them does not
-    // send it a second time (channels/shelf-links.ts): the text goes first.
-    const sentFiles = new Set(mediaPaths.flatMap((p) => realPathOf(p) ?? []));
+    // The text goes first, so a Shelf link to a file this send also attaches
+    // names it and leaves the sending to the attachment (channels/shelf-links.ts).
+    const sentFiles = new ReplyFiles();
+    sentFiles.plan(mediaPaths.flatMap((p) => realPathOf(p) ?? []));
     if (mediaPaths.length > 0 || stickerIds.length > 0) {
       // Send text first (matches assistant response ordering). The effect
       // rides the text send: it modifies delivery of text, not attachments.

@@ -22,7 +22,7 @@ import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboundRowAfter } from "./imsg-inbound-watchdog.js";
 import { composeInboundText, isImessageService, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
-import { realPathOf, replySentFiles, shelfLinksFor, type ShelfAttachment, type ShelfLinkOptions, type ShelfLinkPlan } from "./shelf-links.js";
+import { realPathOf, replyFiles, shelfLinksFor, type ReplyFiles, type ShelfAttachment, type ShelfLinkOptions, type ShelfLinkPlan } from "./shelf-links.js";
 
 const TEXT_CHUNK_LIMIT = 4000;
 /** Longer than a plain request (imsg stages files and waits for the sent row), but inside the block's 60 s delivery budget. */
@@ -310,14 +310,14 @@ export class ImsgChannel implements Channel {
   }
 
   async send(message: OutgoingMessage): Promise<SendResult | void> {
-    const sent = replySentFiles(message);
+    const files = replyFiles(message);
     const own = message.photo ? realPathOf(message.photo) : undefined;
-    if (own) sent.add(own);
-    const shelf = shelfLinksFor(this.shelfLinks, message, sent);
-    if (!shelf) return await this.sendNow(message);
+    const carried = own ? [own] : [];
+    const shelf = shelfLinksFor(this.shelfLinks, message, (path) => path === own || files.has(path));
+    if (!shelf) return await files.sending(carried, () => this.sendNow(message));
     try {
-      const result = await this.sendNow({ ...message, text: shelf.text });
-      await this.sendShelfFiles(message.chatId, shelf.files, sent);
+      const result = await files.sending(carried, () => this.sendNow({ ...message, text: shelf.text }));
+      await this.sendShelfFiles(message.chatId, shelf.files, files);
       return result;
     } finally {
       shelf.cleanup();
@@ -325,11 +325,10 @@ export class ImsgChannel implements Channel {
   }
 
   /** After the words, each on its own: the message is out, so a file that fails is only logged (the words name it). */
-  private async sendShelfFiles(chatId: string, files: readonly ShelfAttachment[], sent: Set<string>): Promise<void> {
-    for (const file of files) {
-      sent.add(file.realPath);
+  private async sendShelfFiles(chatId: string, shelfFiles: readonly ShelfAttachment[], files: ReplyFiles): Promise<void> {
+    for (const file of shelfFiles) {
       try {
-        await this.sendNow({ chatId, text: "", photo: file.path });
+        await files.sending([file.realPath], () => this.sendNow({ chatId, text: "", photo: file.path }), true);
       } catch (err) {
         log.warn({ err, chatId }, "Could not send a Shelf file after its message");
       }
@@ -1110,22 +1109,20 @@ export class ImsgChannel implements Channel {
       throw markNothingSent(new Error(`imsg grouped send not attempted: ${why}`));
     };
     if (!chatGuid || !this.multipartSupported()) refuse("send.multipart is not available for this chat");
-    const sent = replySentFiles(message);
-    for (const part of message.parts) {
-      const own = "file" in part ? realPathOf(part.file) : undefined;
-      if (own) sent.add(own);
-    }
+    const files = replyFiles(message);
+    const carried = message.parts.flatMap((part) => ("file" in part ? realPathOf(part.file) ?? [] : []));
     const plans: ShelfLinkPlan[] = [];
+    const inThisSend = (path: string) => carried.includes(path) || files.has(path) || plans.some((p) => p.files.some((f) => f.realPath === path));
     const parts = message.parts.map((part) => {
       if (!("text" in part)) return part;
-      const shelf = shelfLinksFor(this.shelfLinks, { chatId: message.chatId, text: part.text }, new Set([...sent, ...plans.flatMap((p) => p.files.map((f) => f.realPath))]));
+      const shelf = shelfLinksFor(this.shelfLinks, { chatId: message.chatId, text: part.text }, inThisSend);
       if (!shelf) return part;
       plans.push(shelf);
       return { text: shelf.text };
     });
     try {
-      await this.sendGroupNow(chatGuid, parts, refuse);
-      await this.sendShelfFiles(message.chatId, plans.flatMap((p) => p.files), sent);
+      await files.sending(carried, () => this.sendGroupNow(chatGuid, parts, refuse));
+      await this.sendShelfFiles(message.chatId, plans.flatMap((p) => p.files), files);
     } finally {
       for (const plan of plans) plan.cleanup();
     }

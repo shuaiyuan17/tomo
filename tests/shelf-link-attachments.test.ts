@@ -2,13 +2,13 @@
 // iMessage and Telegram the link becomes words, and in the owner's private
 // chat the file goes along after the text, once per reply. Only the wire copy
 // changes.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage } from "../src/channels/types.js";
 import type { OwnerConfig } from "../src/owner.js";
-import { CAPS_ALL, DM_GUID, GROUP_GUID, makeChannel } from "./helpers/fake-imsg.js";
+import { CAPS_ALL, DM_GUID, GROUP_GUID, defaultResponder, makeChannel, type Responder } from "./helpers/fake-imsg.js";
 
 const fx = vi.hoisted(() => ({ ws: "" }));
 vi.mock("../src/config.js", () => ({ config: { get workspaceDir() { return fx.ws; }, proactiveDelivery: "chat", owner: undefined } }));
@@ -26,7 +26,7 @@ symlinkSync(join(ws, "outside.md"), join(shelf, "link.md"));
 const PLAN = join(shelf, "plan.html");
 const NOTES = join(shelf, "Reports", "q3 notes.md");
 
-const { planShelfLinks, ownerShelfLinks } = await import("../src/channels/shelf-links.js");
+const { planShelfLinks, ownerShelfLinks, sweepShelfCopies } = await import("../src/channels/shelf-links.js");
 const { MAX_SHELF_FILE_BYTES } = await import("../src/shelf/files.js");
 const { DeliveryPipeline, deliveredEntry } = await import("../src/agent/delivery-pipeline.js");
 const { ProactiveSendService } = await import("../src/agent/proactive-send.js");
@@ -122,6 +122,18 @@ describe("planShelfLinks", () => {
     expect(owner(text)).toBeUndefined();
   });
 
+  it("a copy that cannot be removed is logged, not thrown", () => {
+    const plan = owner("[A](shelf://plan.html)")!;
+    chmodSync(copyDir, 0o500);
+    try {
+      expect(() => plan.cleanup()).not.toThrow();
+    } finally {
+      chmodSync(copyDir, 0o700);
+      plan.cleanup();
+    }
+    expect(copies()).toEqual([]);
+  });
+
   it("is undefined for text with no Shelf link", () => {
     expect(owner("plain [link](https://example.com)")).toBeUndefined();
   });
@@ -133,14 +145,15 @@ const shelfLinksOn = (channelName: string) => ownerShelfLinks(channelName, { wor
 const SENDS = ["send", "send.rich", "send.attachment", "send.multipart"];
 const GUEST_GUID = "any;-;+15550000000";
 
-async function imsg(caps = CAPS_ALL) {
-  const made = makeChannel({ caps, config: { shelfLinks: shelfLinksOn("imessage") } });
+async function imsg(caps = CAPS_ALL, responder?: Responder) {
+  const made = makeChannel({ caps, ...(responder ? { responder } : {}), config: { shelfLinks: shelfLinksOn("imessage") } });
   await made.channel.start();
   const sends = () => made.requests().filter((r) => SENDS.includes(r.method)).map((r) => r.params as Record<string, unknown>);
   const files = () => sends().flatMap((p) => (typeof p.file === "string" ? [p.file] : []));
   return { ...made, sends, files };
 }
 
+const MULTIPART = { ...CAPS_ALL, rpcMethods: new Set([...CAPS_ALL.rpcMethods, "send.multipart"]), selectors: { ...CAPS_ALL.selectors, sendMultipart: true } };
 const isCopy = (path: unknown) => typeof path === "string" && path.startsWith(copyDir + "/");
 
 describe("iMessage", () => {
@@ -171,8 +184,7 @@ describe("iMessage", () => {
   });
 
   it("a grouped send: the text part rewritten, a file already in the group not sent again, another after the group", async () => {
-    const caps = { ...CAPS_ALL, rpcMethods: new Set([...CAPS_ALL.rpcMethods, "send.multipart"]), selectors: { ...CAPS_ALL.selectors, sendMultipart: true } };
-    const { channel, sends } = await imsg(caps);
+    const { channel, sends } = await imsg(MULTIPART);
     await channel.sendGroup!({ chatId: DM_GUID, parts: [{ text: "see [notes](shelf://Reports/q3%20notes.md) and [plan](shelf://plan.html)" }, { file: PLAN }] });
     const all = sends();
     expect(all).toHaveLength(2);
@@ -203,6 +215,29 @@ describe("through the delivery pipeline", () => {
     const { channel, files } = await imsg();
     await pipelineSender(channel, DM_GUID).deliver(`[The plan](shelf://plan.html)\nMEDIA:${PLAN}`);
     expect(files()).toEqual([PLAN]);
+    await channel.stop();
+  });
+
+  it("a file a link sent in an earlier block is not sent again for a later MEDIA: tag, which stands delivered", async () => {
+    const { channel, files, sends } = await imsg();
+    const sender = pipelineSender(channel, DM_GUID);
+    await sender.deliver("Here: [The plan](shelf://plan.html)");
+    const second = `And again\nMEDIA:${PLAN}`;
+    expect(deliveredEntry(second, await sender.deliver(second))).toBe(second);
+    expect(files()).toHaveLength(1);
+    expect(isCopy(files()[0])).toBe(true);
+    expect(sends().at(-1)).toEqual(expect.objectContaining({ text: "And again" }));
+    await channel.stop();
+  });
+
+  it("a grouped send refused, then its picture refused: the file is not counted as sent, so the caption's link sends it", async () => {
+    const refusingOriginal: Responder = (req, child) => {
+      if (req.method === "send.multipart" || req.params.file === PLAN) child.respondError(req.id, -32000, "refused");
+      else defaultResponder(req, child);
+    };
+    const { channel, files } = await imsg(MULTIPART, refusingOriginal);
+    await pipelineSender(channel, DM_GUID).deliver(`[The plan](shelf://plan.html)\nMEDIA:${PLAN}`).catch(() => undefined);
+    expect(files().filter(isCopy)).toHaveLength(1);
     await channel.stop();
   });
 
@@ -294,5 +329,37 @@ describe("Telegram", () => {
     sendDocument.mockRejectedValueOnce(new Error("too big"));
     await expect(channel.send({ chatId: "42", text: "[The plan](shelf://plan.html)" })).resolves.toEqual({ messageIds: ["1"] });
     expect(copies()).toEqual([]);
+  });
+});
+
+describe("sweepShelfCopies", () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = Date.now();
+  const old = new Date(now - 2 * HOUR);
+
+  it("removes entries over an hour old, keeps newer ones, and never follows a link", () => {
+    const dir = join(ws, "sweep");
+    const target = join(ws, "sweep-target");
+    mkdirSync(join(dir, "stale"), { recursive: true });
+    mkdirSync(join(dir, "fresh"), { recursive: true });
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, "keep.md"), "keep");
+    writeFileSync(join(dir, "stale", "a.md"), "a");
+    symlinkSync(target, join(dir, "link"));
+    utimesSync(join(dir, "stale"), old, old);
+    lutimesSync(join(dir, "link"), old, old);
+    sweepShelfCopies(dir, now);
+    expect(readdirSync(dir)).toEqual(["fresh"]);
+    expect(readFileSync(join(target, "keep.md"), "utf8")).toBe("keep");
+  });
+
+  it("leaves a copy folder that is itself a link alone, and a missing one is fine", () => {
+    const real = join(ws, "sweep-real");
+    mkdirSync(join(real, "stale"), { recursive: true });
+    utimesSync(join(real, "stale"), old, old);
+    symlinkSync(real, join(ws, "sweep-link"));
+    sweepShelfCopies(join(ws, "sweep-link"), now);
+    expect(readdirSync(real)).toEqual(["stale"]);
+    expect(() => sweepShelfCopies(join(ws, "no-such-dir"), now)).not.toThrow();
   });
 });

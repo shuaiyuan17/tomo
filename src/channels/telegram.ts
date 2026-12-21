@@ -26,7 +26,7 @@ import { looksLikeTaskAddress } from "../agent/subsessions/address.js";
 import { CHAT_COMMANDS, CHAT_COMMAND_NAMES, LOCALIZED_CHAT_COMMAND_MENUS, parseTasksCommand, TASKS_COMMAND } from "./chat-commands.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { errorMessage } from "../error-text.js";
-import { realPathOf, replySentFiles, shelfLinksFor, type ShelfLinkOptions } from "./shelf-links.js";
+import { realPathOf, replyFiles, shelfLinksFor, type ShelfLinkOptions } from "./shelf-links.js";
 
 /** The one error proving a message was refused for its Markdown, so a plain resend cannot duplicate it. */
 export function isMarkdownParseError(err: unknown): boolean {
@@ -787,20 +787,25 @@ export class TelegramChannel implements Channel {
   }
 
   async send(message: OutgoingMessage): Promise<SendResult | void> {
-    const sent = replySentFiles(message);
+    const files = replyFiles(message);
     const own = message.photo ? realPathOf(message.photo) : undefined;
-    if (own) sent.add(own);
-    const shelf = shelfLinksFor(this.shelfLinks, message, sent);
-    if (!shelf) return await this.sendNow(message);
+    const carried = own ? [own] : [];
+    const shelf = shelfLinksFor(this.shelfLinks, message, (path) => path === own || files.has(path));
+    if (!shelf) return await files.sending(carried, () => this.sendNow(message));
     try {
-      const result = await this.sendNow({ ...message, text: shelf.text });
+      const result = await files.sending(carried, () => this.sendNow({ ...message, text: shelf.text }));
       for (const file of shelf.files) {
         // After the words, each on its own: the message is out, so a file that
         // fails is only logged (the words name it).
-        sent.add(file.realPath);
         try {
           const { InputFile } = await import("grammy");
-          await this.bot.api.sendDocument(message.chatId, new InputFile(file.path, file.name));
+          await files.sending([file.realPath], async () => {
+            try {
+              await this.bot.api.sendDocument(message.chatId, new InputFile(file.path, file.name));
+            } catch (err) {
+              throw err instanceof GrammyError ? markDefiniteFailure(err) : err;
+            }
+          }, true);
         } catch (err) {
           log.warn({ err: this.redactToken(err), chatId: message.chatId }, "Could not send a Shelf file after its message");
         }

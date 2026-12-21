@@ -1,9 +1,11 @@
-import { closeSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { markdownRegions } from "../markdown-regions.js";
 import { isOwnerHandle, type OwnerConfig } from "../owner.js";
+import { log } from "../logger.js";
 import { openShelfFile, readShelfFile } from "../shelf/files.js";
+import { AttachmentUnreadableError, PartialSendError, isDefiniteFailure } from "./types.js";
 
 /**
  * A markdown link to a Shelf item (`[Plan](shelf://Reports/plan.pdf)`) renders
@@ -90,8 +92,8 @@ function nameOf(url: string): string {
  */
 export function planShelfLinks(text: string, options: PlanOptions): ShelfLinkPlan | undefined {
   if (!text.includes(SCHEME)) return undefined;
-  const links = markdownRegions(text).links.filter((link) => link.url.startsWith(SCHEME));
-  if (links.length === 0) return undefined;
+  const links = markdownRegions(text)?.links.filter((link) => link.url.startsWith(SCHEME));
+  if (!links?.length) return undefined;
   const files: ShelfAttachment[] = [];
   const copies: string[] = [];
   let out = "";
@@ -105,7 +107,11 @@ export function planShelfLinks(text: string, options: PlanOptions): ShelfLinkPla
     out += text.slice(from, link.start) + (found ? `📎 ${words}` : words);
     from = link.end;
   }
-  const cleanup = () => { for (const dir of copies) rmSync(dir, { recursive: true, force: true }); };
+  const cleanup = () => {
+    for (const dir of copies) {
+      try { rmSync(dir, { recursive: true, force: true }); } catch (err) { log.warn({ err }, "Could not remove a Shelf file's outgoing copy"); }
+    }
+  };
   return { text: out + text.slice(from), files, cleanup };
 }
 
@@ -125,6 +131,32 @@ export function ownerShelfLinks(channelName: string, options: { workspaceDir: st
   };
 }
 
+const STALE_COPY_MS = 60 * 60 * 1000;
+
+/**
+ * Removes copies left behind by a send that never got to clean up (a crash, a
+ * kill): each entry of `copyDir` older than an hour. Links are removed, never
+ * followed, and a `copyDir` that is not itself a real folder is left alone.
+ */
+export function sweepShelfCopies(copyDir: string, now = Date.now()): void {
+  let names: string[];
+  try {
+    if (!lstatSync(copyDir).isDirectory()) return;
+    names = readdirSync(copyDir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const entry = join(copyDir, name);
+    try {
+      if (now - lstatSync(entry).mtimeMs < STALE_COPY_MS) continue;
+      rmSync(entry, { recursive: true, force: true });
+    } catch (err) {
+      log.warn({ err }, "Could not remove a stale Shelf file copy");
+    }
+  }
+}
+
 /** A local file's real path, for "sent already"; undefined when it cannot be resolved. */
 export function realPathOf(path: string): string | undefined {
   try { return realpathSync.native(path); } catch { return undefined; }
@@ -132,34 +164,86 @@ export function realPathOf(path: string): string | undefined {
 
 /**
  * {@link planShelfLinks} for one outgoing text (or caption); undefined when
- * nothing changes. `sent`: real paths of files this reply already sent,
- * added to as files go.
+ * nothing changes. `sent`: is this file (by real path) already sent, or going
+ * in this send?
  */
 export function shelfLinksFor(
   options: ShelfLinkOptions | undefined,
   message: { chatId: string; text: string; permissionPrompt?: true; plainText?: true },
-  sent: ReadonlySet<string>,
+  sent: (realPath: string) => boolean,
 ): ShelfLinkPlan | undefined {
   if (!options || !message.text || message.permissionPrompt || message.plainText) return undefined;
   let attach = false;
   try { attach = options.isOwnerChat(message.chatId); } catch { /* not known to be the owner's: no file */ }
-  return planShelfLinks(message.text, { workspaceDir: options.workspaceDir, copyDir: options.copyDir, attach, sent: (p) => sent.has(p) });
+  return planShelfLinks(message.text, { workspaceDir: options.workspaceDir, copyDir: options.copyDir, attach, sent });
 }
 
-const replySent = new WeakMap<object, Set<string>>();
+/** Did a failed send prove the file it carried never went out? */
+function fileProvablyNotSent(err: unknown): boolean {
+  if (err instanceof PartialSendError) return !err.shipped.photo && fileProvablyNotSent(err.failure);
+  return isDefiniteFailure(err) || err instanceof AttachmentUnreadableError;
+}
 
 /**
- * Marks `message` as one of a reply's sends: they share `sent`, the real paths
- * of the files the reply has sent, so a Shelf file goes once per reply. Kept
- * beside the message, not in it: a copy, a log line or a comparison of the
- * message never carries it.
+ * The files one reply has sent, by real path, shared by its sends so a Shelf
+ * file goes once. A file counts once its send resolved, or failed in a way
+ * that may still have delivered it (sending it again risks a duplicate); a
+ * send that provably delivered nothing (refused, unreadable) leaves it free
+ * for a later send in the reply, as a grouped send refused and sent in pieces.
  */
-export function inReply<T extends object>(message: T, sent: Set<string>): T {
-  replySent.set(message, sent);
+export class ReplyFiles {
+  private readonly sent = new Set<string>();
+  private readonly fromShelf = new Set<string>();
+  private readonly planned = new Set<string>();
+
+  /** Sent (or may have been), or yet to go as one of the reply's own attachments: a link to it only names it. */
+  has(realPath: string): boolean {
+    return this.sent.has(realPath) || this.planned.has(realPath);
+  }
+
+  /** Was the file at `path` sent for a Shelf link? Then a later `MEDIA:` tag for it is not sent again. */
+  sentForLink(path: string): boolean {
+    const real = realPathOf(path);
+    return real !== undefined && this.fromShelf.has(real);
+  }
+
+  /** Files the reply attaches itself after its text: a link to one names it and leaves the sending to the attachment. */
+  plan(realPaths: Iterable<string>): void {
+    for (const path of realPaths) this.planned.add(path);
+  }
+
+  /** Runs one send carrying `realPaths`, counting them as sent unless it provably delivered none. */
+  async sending<T>(realPaths: readonly string[], send: () => Promise<T>, forLink = false): Promise<T> {
+    const record = () => {
+      for (const path of realPaths) {
+        this.sent.add(path);
+        if (forLink) this.fromShelf.add(path);
+      }
+    };
+    try {
+      const result = await send();
+      record();
+      return result;
+    } catch (err) {
+      if (!fileProvablyNotSent(err)) record();
+      throw err;
+    }
+  }
+}
+
+const replyFilesOf = new WeakMap<object, ReplyFiles>();
+
+/**
+ * Marks `message` as one of a reply's sends, sharing `files`. Kept beside the
+ * message, not in it: a copy, a log line or a comparison of the message never
+ * carries it.
+ */
+export function inReply<T extends object>(message: T, files: ReplyFiles): T {
+  replyFilesOf.set(message, files);
   return message;
 }
 
-/** The set {@link inReply} gave `message`, or a fresh one: a message on its own. */
-export function replySentFiles(message: object): Set<string> {
-  return replySent.get(message) ?? new Set();
+/** The files {@link inReply} gave `message`, or a fresh set: a message on its own. */
+export function replyFiles(message: object): ReplyFiles {
+  return replyFilesOf.get(message) ?? new ReplyFiles();
 }

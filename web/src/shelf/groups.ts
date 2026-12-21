@@ -1,8 +1,8 @@
 import type { ShelfKind } from "../../../src/shelf/files.js";
 
 /**
- * How the Shelf sorts: a type filter (in the page's menu), and Today, This
- * week and Earlier. The iOS app (TomoKit's Shelf) keeps the same rules;
+ * How the Shelf sorts: a type filter (in the page's menu), Pinned, and
+ * Today, This week and Earlier. The iOS app (TomoKit's Shelf) keeps the same rules;
  * change both together.
  */
 export type ShelfCategory = "apps" | "docs" | "pdf" | "images" | "slides" | "other";
@@ -96,4 +96,20 @@ export function shelfSorted<T extends Listed>(items: readonly T[], sort: ShelfSo
   if (sort === "size") return copy.sort((a, b) => b.size - a.size || a.title.localeCompare(b.title));
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   return copy.sort((a, b) => collator.compare(a.title, b.title) || collator.compare(a.folder ?? "", b.folder ?? ""));
+}
+
+const pathOf = (item: { name: string; folder?: string }) => item.folder ? `${item.folder}/${item.name}` : item.name;
+
+/** The pinned files among `items`, in pin order (`pins`: shelf paths, newest pin first; a folder's ends with a slash). */
+export function shelfPinned<T extends Listed>(items: readonly T[], pins: readonly string[]): T[] {
+  const byPath = new Map(items.map((item) => [pathOf(item), item]));
+  return pins.flatMap((pin) => byPath.get(pin) ?? []);
+}
+
+/** Folders, the pinned ones first in pin order, then the rest as they were. */
+export function shelfFoldersPinnedFirst<F extends { name: string }>(folders: readonly F[], pins: readonly string[]): F[] {
+  const order = new Map(pins.filter((pin) => pin.endsWith("/")).map((pin, index) => [pin.slice(0, -1), index]));
+  if (!order.size) return [...folders];
+  const pinned = folders.filter((f) => order.has(f.name)).sort((a, b) => order.get(a.name)! - order.get(b.name)!);
+  return [...pinned, ...folders.filter((f) => !order.has(f.name))];
 }

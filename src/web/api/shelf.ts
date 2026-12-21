@@ -26,6 +26,7 @@ export function shelfPdfCsp(origin: string, sandboxed = true): string {
 }
 const shelfDeleteSchema = z.strictObject({ name: z.string().min(1).max(512), updatedAt: z.number().int().nonnegative(), confirm: z.literal(true) });
 const shelfRestoreSchema = z.strictObject({ id: z.string().regex(SHELF_TRASH_ID) });
+const shelfPinSchema = z.strictObject({ path: z.string().min(1).max(512), pinned: z.boolean() });
 /** A shelf file fetched as bytes is only ever a download. */
 const DOWNLOAD_CSP = "sandbox; default-src 'none'";
 
@@ -92,4 +93,11 @@ export async function shelfRestore({ deps, req, res }: RequestContext): Promise<
   const parsed = shelfRestoreSchema.safeParse(await body(req));
   if (!parsed.success) throw new WebError(400, "invalid_shelf_restore");
   json(res, 200, { item: await deps.data.shelfRestore(parsed.data.id) });
+}
+
+/** Pins a shelf file (`<name>`, `<folder>/<name>`) or folder (`<folder>/`) to the top, or unpins it (owner gate): `{ pins }`, newest first. */
+export async function shelfPin({ deps, req, res }: RequestContext): Promise<void> {
+  const parsed = shelfPinSchema.safeParse(await body(req));
+  if (!parsed.success) throw new WebError(400, "invalid_shelf_pin");
+  json(res, 200, { pins: deps.data.shelfPin(parsed.data.path, parsed.data.pinned) });
 }

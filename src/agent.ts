@@ -22,7 +22,7 @@ import type { CronTurnOptions } from "./agent/agent-turn-types.js";
 import { AgentParts } from "./agent/agent-parts.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
 import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
-import { isSpaceSessionKey, spaceSessionKey } from "./sessions/keys.js";
+import { spaceSessionKey } from "./sessions/keys.js";
 import { instructionsRevision, SpaceError } from "./spaces/store.js";
 import {
   ACP_SHUTDOWN_TIMEOUT_MS, CHANNEL_QUIESCE_TIMEOUT_MS, CHANNEL_TEARDOWN_TIMEOUT_MS, MCP_SWEEP_SHUTDOWN_TIMEOUT_MS,
@@ -87,7 +87,8 @@ export class Agent extends AgentParts {
   noteInterruptedWebRequests(items: Array<{ timestamp: number; text?: string }>, chatId: string): boolean {
     if (items.length === 0) return true;
     // A space that cannot be found now is not told this run; it is kept for the next.
-    if (isSpaceSessionKey(chatId) && !this.router.isAllowed("web", chatId)) return false;
+    // Neither is a chat that is neither the DM nor a space (a damaged journal line).
+    if (!this.router.isAllowed("web", chatId)) return false;
     const key = this.router.resolve("web", chatId, false).sessionKey;
     return this.pendingNotesQueue.queueNote(key, interruptedWebRequestsNote(items));
   }

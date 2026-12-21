@@ -117,6 +117,8 @@ describe("a space", () => {
     expect(agent.noteInterruptedWebRequests([{ timestamp: 1, text: "a private draft" }], SPACE)).toBe(true);
     // A space that is not there is told nothing now, and the note is kept for the next start.
     expect(agent.noteInterruptedWebRequests([{ timestamp: 1, text: "x" }], "space:c9")).toBe(false);
+    // Nor a chat a damaged journal line names: kept, never thrown at startup or sent to the DM.
+    expect(agent.noteInterruptedWebRequests([{ timestamp: 1, text: "x" }], "invalid")).toBe(false);
     mockSdk.responseFn = () => ["ok"];
     await web.receive({ requestId: randomUUID(), text: "in the DM" }); await drainQueue(agent);
     await web.receive({ requestId: randomUUID(), text: "in the space", targetId: spaceId }); await drainQueue(agent);

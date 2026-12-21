@@ -19,7 +19,8 @@ import { WebError, type WebEvent } from "../src/web/protocol.js";
 import { instructionsRevision, SpaceStore, spacesDir } from "../src/spaces/store.js";
 import { buildOpencodeRequest } from "../src/agent/opencode-wiring.js";
 import { SPACE_MEMORY_TOOL_NAMES } from "../src/mcp/memory-tools.js";
-import { rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 // A space end to end: made from the web, written to as the owner, run on the
 // normal session path with only its instructions, answered in its own browser session.
@@ -71,35 +72,86 @@ describe("a space", () => {
     expect(store().get("dm:owner").messages).toEqual([]);
 
     const catalog = new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog();
-    expect(catalog.sessions.find((s) => s.id === spaceId)).toMatchObject({ title: "Rewrite", kind: "space", writable: true, pinned: false });
+    expect(catalog.sessions.find((s) => s.id === spaceId)).toEqual(expect.objectContaining({ title: "Rewrite", kind: "space", writable: true }));
+    expect(catalog.sessions.find((s) => s.id === spaceId)).not.toHaveProperty("icon");
+    expect(catalog.sessions.find((s) => s.id === spaceId)).not.toHaveProperty("pinned");
     expect(catalog.keys.get(spaceId)).toBe(SPACE);
   });
 
-  it("starts a new conversation on its new instructions once they are saved", async () => {
+  it("keeps its conversation when its instructions change: the next turn is told the new ones, once", async () => {
     web.createSpace("Rewrite");
     const first = web.saveSpaceInstructions(spaceId, "Version one.", instructionsRevision(""));
     mockSdk.responseFn = () => ["ok"];
+    mockSdk.nextResult = { session_id: "sdk-space" } as never;
     await web.receive({ requestId: randomUUID(), text: "one", targetId: spaceId }); await drainQueue(agent);
-    expect(store().getSdkSessionId(SPACE)).toBeDefined();
+    expect(store().getSdkSessionId(SPACE)).toBe("sdk-space");
     expect(web.spaceInstructions(spaceId)).toEqual(first);
-    web.saveSpaceInstructions(spaceId, "Version two.", first.rev);
-    expect(store().getSdkSessionId(SPACE)).toBeUndefined();
+    const second = web.saveSpaceInstructions(spaceId, "Version two.", first.rev);
+    web.saveSpaceInstructions(spaceId, "Version three.", second.rev);
+    expect(store().getSdkSessionId(SPACE)).toBe("sdk-space");
     await web.receive({ requestId: randomUUID(), text: "two", targetId: spaceId }); await drainQueue(agent);
-    const prompts = mockSdk.promptsBySession.filter((p) => p.sessionKey === SPACE).map((p) => p.systemPrompt);
-    expect(prompts.at(-1)).toContain("Version two.");
-    expect(prompts.at(-1)).not.toContain("Version one.");
+    await web.receive({ requestId: randomUUID(), text: "three", targetId: spaceId }); await drainQueue(agent);
+    const turns = mockSdk.promptsBySession.filter((p) => p.sessionKey === SPACE);
+    // One session throughout: the same conversation, its first prompt unchanged.
+    expect(mockSdk.optionsBySession.filter((o) => o.sessionKey === SPACE)).toHaveLength(1);
+    expect(store().getSdkSessionId(SPACE)).toBe("sdk-space");
+    expect(store().get(SPACE).messages.map((m) => m.content)).toEqual(["one", "ok", "two", "ok", "three", "ok"]);
+    // Only the newest change, on the turn after it, and not again.
+    expect(turns[1]!.text).toContain('<tomo-event type="space-instructions" name="changed"');
+    expect(turns[1]!.text).toContain("Version three.");
+    expect(turns[1]!.text).not.toContain("Version two.");
+    expect(turns[1]!.text.match(/type="space-instructions"/g)).toHaveLength(1);
+    expect(turns[2]!.text).not.toContain("space-instructions");
     expect(await refusal(Promise.resolve().then(() => web.saveSpaceInstructions(spaceId, "Stale.", first.rev)))).toBe("409 space_changed");
   });
 
-  it("can be pinned and renamed; a conversation that is not one of the owner's spaces cannot be written to", async () => {
-    web.createSpace("Rewrite");
-    web.updateSpace(spaceId, { pinned: true, title: "Drafts" });
-    expect(new SpaceStore(mockConfig.tomoHome).get("c1")).toMatchObject({ title: "Drafts", pinned: true });
+  it("is renamed and given an icon, which the catalog shows; a conversation that is not one of the owner's spaces cannot be written to", async () => {
+    web.createSpace("Rewrite", "✍️");
+    expect(new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog().sessions.find((s) => s.id === spaceId)).toMatchObject({ icon: "✍️" });
+    web.updateSpace(spaceId, { title: "Drafts", icon: "🚀" });
+    expect(new SpaceStore(mockConfig.tomoHome).get("c1")).toMatchObject({ title: "Drafts", icon: "🚀" });
+    expect(new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog().sessions.find((s) => s.id === spaceId)).toMatchObject({ title: "Drafts", icon: "🚀" });
+    web.updateSpace(spaceId, { icon: null });
+    expect(new SpaceStore(mockConfig.tomoHome).get("c1")).not.toHaveProperty("icon");
+    expect(await refusal(Promise.resolve().then(() => web.updateSpace(spaceId, { icon: "ab" })))).toBe("400 space_icon_invalid");
     expect(events.some((e) => e.type === "invalidate")).toBe(true);
     expect(await refusal(web.receive({ requestId: randomUUID(), text: "hi", targetId: webSessionId("space:c2") }))).toBe("403 owner_dm_only");
     expect(await refusal(web.receive({ requestId: randomUUID(), text: "hi", targetId: webSessionId("telegram:-100") }))).toBe("403 owner_dm_only");
-    expect(await refusal(Promise.resolve().then(() => web.updateSpace(webSessionId("space:c2"), { pinned: true })))).toBe("404 session_not_found");
+    expect(await refusal(Promise.resolve().then(() => web.updateSpace(webSessionId("space:c2"), { title: "x" })))).toBe("404 session_not_found");
     expect(mockSdk.promptsBySession).toEqual([]);
+  });
+
+  it("is deleted: off the catalog, closed to writes, and its instructions, transcript and memory moved to archives, nothing erased", async () => {
+    web.createSpace("Rewrite");
+    web.saveSpaceInstructions(spaceId, "INSTRUCTIONS-MARK", instructionsRevision(""));
+    mockSdk.responseFn = () => ["ok"];
+    mockSdk.nextResult = { session_id: "sdk-space" } as never;
+    await web.receive({ requestId: randomUUID(), text: "TRANSCRIPT-MARK", targetId: spaceId }); await drainQueue(agent);
+    const memory = join(mockConfig.workspaceDir, "memory", "private", "spaces", "c1");
+    mkdirSync(memory, { recursive: true });
+    writeFileSync(join(memory, "MEMORY.md"), "- MEMORY-MARK\n");
+    events.length = 0;
+
+    expect(web.deleteSpace(spaceId)).toEqual({ ok: true });
+    expect(events.some((e) => e.type === "invalidate")).toBe(true);
+    expect(new SpaceStore(mockConfig.tomoHome).list()).toEqual([]);
+    expect(new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog().sessions.some((s) => s.id === spaceId)).toBe(false);
+    expect(await refusal(web.receive({ requestId: randomUUID(), text: "hi", targetId: spaceId }))).toBe("403 owner_dm_only");
+    expect(store().getSdkSessionId(SPACE)).toBeUndefined();
+
+    const [archived] = readdirSync(join(spacesDir(mockConfig.tomoHome), "archive"));
+    const archive = join(spacesDir(mockConfig.tomoHome), "archive", archived!);
+    expect(archived).toMatch(/^c1-\d+$/);
+    expect(JSON.parse(readFileSync(join(archive, "space.json"), "utf8"))).toMatchObject({ id: "c1", title: "Rewrite" });
+    expect(readFileSync(join(archive, "files", "INSTRUCTIONS.md"), "utf8")).toBe("INSTRUCTIONS-MARK");
+    expect(readdirSync(join(archive, "transcript")).map((n) => readFileSync(join(archive, "transcript", n), "utf8")).join("")).toContain("TRANSCRIPT-MARK");
+    expect(store().get(SPACE).messages).toEqual([]);
+    expect(existsSync(memory)).toBe(false);
+    expect(readFileSync(join(mockConfig.workspaceDir, "memory", "private", "archive", "spaces", archived!, "MEMORY.md"), "utf8")).toBe("- MEMORY-MARK\n");
+    // The id is not handed out again: a new space never resumes the old one's records.
+    web.createSpace("Next");
+    expect(new SpaceStore(mockConfig.tomoHome).list().map((s) => s.id)).toEqual(["c2"]);
+    expect(await refusal(Promise.resolve().then(() => web.deleteSpace(spaceId)))).toBe("404 session_not_found");
   });
 
   it("takes no attachment", async () => {

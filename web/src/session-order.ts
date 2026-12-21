@@ -9,3 +9,8 @@ export function pinOwnerFirst<T extends { id: string }>(sessions: readonly T[], 
   if (!owner) return [...sessions];
   return [owner, ...sessions.filter((s) => s !== owner)];
 }
+
+/** What the conversation picker lists: every conversation but the spaces (they have their own sidebar section), the owner's first. */
+export function pickerSessions<T extends { id: string; kind: string }>(sessions: readonly T[], ownerId: string | null | undefined): T[] {
+  return pinOwnerFirst(sessions.filter((s) => s.kind !== "space"), ownerId);
+}

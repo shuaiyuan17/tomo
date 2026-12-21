@@ -41,6 +41,7 @@ export type TomoEventType =
   | "browser-takeover" // how a browser_takeover ended (name = done|failed|expired)
   | "runtime"          // the conversation came back from another runtime: what this session did not see (name = handoff)
   | "memory"           // MEMORY.md / people roster lines changed since the session's prompt was built
+  | "space-instructions" // a space's instructions changed: the new text in full, for its conversation (name = changed)
   | "memory-check"     // the nightly memory check has urgent findings: fixed text and a count, owner-only on the full prompt (name = urgent)
   | "subsession-start"    // a sub-session's first turn: brief + the owner's quoted words (name = task id)
   | "subsession-resume"   // a restart cut a sub-session's work short (name = task id)

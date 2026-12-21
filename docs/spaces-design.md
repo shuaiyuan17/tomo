@@ -4,7 +4,7 @@ Status: built in this PR, as agreed in review. What the page does: `docs/web-ui.
 
 ## What a space is
 
-A conversation the owner creates and names, beside the main DM: in effect a group whose only member is the owner. Each space is its own session, `space:<id>`, with its own instructions. A turn carries those instructions and the space's own memory (below): no persona files, none of the owner's memory, and no tool but its memory tools. A space can be pinned to the sidebar or not.
+A conversation the owner creates and names, beside the main DM: in effect a group whose only member is the owner. Each space is its own session, `space:<id>`, with its own instructions. A turn carries those instructions and the space's own memory (below): no persona files, none of the owner's memory, and no tool but its memory tools. Every space has its own line in the sidebar, with an emoji icon if the owner picked one.
 
 A first space might be "Rewrite": paste a draft, get it back in the owner's voice (`docs/examples/space-rewrite.example.md` is an example; nobody's real instructions ship in the repository).
 
@@ -18,16 +18,17 @@ How a space links to the main DM (forwarding, hand-offs) is a later design. A sp
 | Session flow | `InboundDispatcher.enqueueMessage` → `router.resolve` → `TurnRunner` → runtime | the same; the web message names the space (`router.ts` `isAllowed` / `resolve`, `inbound-dispatcher.ts`) |
 | Runtime | Claude, or OpenCode with `runtimes.opencode.groups` | Claude or OpenCode on a listed model: owner-only, so `chooseRuntime` (`runtime/select.ts`) treats it like the owner's DM |
 | Transcript, registry | `_sessions.json` entry, `transcriptFileStem(key)` | the same, nothing new |
-| Title, list | `chatTitle` on the registry entry, set from inbound | `data/spaces/spaces.json` (id, title, pinned), since a space exists before its first message; the daemon alone writes it, under `file-lock.ts`; the web process reads it for the catalog |
+| Title, list | `chatTitle` on the registry entry, set from inbound | `data/spaces/spaces.json` (id, title, icon: one emoji, `isSpaceIcon`; a `pinned` from before is ignored and not written back), since a space exists before its first message; the daemon alone writes it, under `file-lock.ts`; the web process reads it for the catalog |
 | Instructions | (none) | `data/spaces/<id>/INSTRUCTIONS.md`, written by the daemon |
 | Prompt | `buildSystemPrompt` with the shared variant | `buildSessionPrompt` (`agent/session-prompt.ts`) takes the space's instructions as its static prompt, as sub-sessions take theirs; `# SESSION` and `# RUNTIME` stay |
 | Tools | per group policy | its six memory tools only (`SPACE_MEMORY_TOOL_NAMES`): `tools: []`, `tomo-internal` with those tools alone and `allowedTools` naming them, no external MCP, plugins, skills or CLAUDE.md (`sdk-options.ts`); on OpenCode `builtinTools: []` and those tools (`opencode-wiring.ts`) |
 | Memory | its folder under `groups/` | `memory/private/spaces/<id>/` (below) |
 | Compaction | LCM | the runtime's own, as sub-sessions (`usesLcmCompact` false): LCM nudges call tools a space does not have |
-| Web list | session picker (`data.ts` `catalog()`, `sidebar.tsx` `SessionPicker`), read-only | the same picker, writable (`WebSession.kind` `"space"`); a pinned space also gets its own sidebar line |
+| Web list | session picker (`data.ts` `catalog()`, `sidebar.tsx` `SessionPicker`), read-only | not in the picker: the sidebar's Spaces section lists each one (`spaces.tsx`), one click to its conversation (`WebSession.kind` `"space"`, `icon`); the command palette finds it too |
 | Web writes | refused | owner only: `api/chat.ts` and `WebChannel.receiveOne` accept the owner's DM or a space |
 | Delivery | not live in the web; read back from the transcript | as the owner's web turns: block by block to the request (`WebChannel.deliver`, the receipt carries the space's session id); the request journal records the space, so an interrupted request is shown and told only there |
-| Instructions change | (none) | saving starts the space's next conversation, as `/new` would: the SDK resends a conversation's first prompt on every resume |
+| Instructions change | (none) | the conversation goes on. The SDK resends a conversation's first prompt on every resume, so the new text goes to its next turn as a durable pending note (`space-instructions`, `spaceInstructionsNote`), redelivered until a turn completes with it; a newer save replaces a note still queued. A new conversation is built on the file as it then is |
+| Delete | (none) | `remove` in `spaceService` (`src/spaces/service.ts`): off the list first; the live session closed and unlinked; `data/spaces/<id>/` and the space's record to `data/spaces/archive/<id>-<time>/`, the transcript files there too (`SessionStore.archiveTranscripts`), the memory to `memory/private/archive/spaces/<id>-<time>/` (under `private/`, so no group sees more than before). Nothing is erased; the id is never handed out again |
 
 ## Security
 
@@ -51,13 +52,13 @@ How a space links to the main DM (forwarding, hand-offs) is a later design. A sp
 ### Known limitations
 
 - **Link-swap race.** Paths are checked, then opened (`placeOk` and the check right before the rename on write; the real-path check after opening on read). Another process on the machine could swap a folder for a link between the two. That needs a process that can already read the whole machine, so no directory-handle-based operations are used.
+- **Instructions after a compaction.** A change of instructions is told once, as a note in the conversation; the conversation's first prompt still holds the earlier text. A compaction that summarizes the note away leaves the earlier instructions in force until the next change or a new conversation.
 - The memory-store guard matches literal paths in tool calls and shell commands; a script that builds the path at run time is not caught (see the trust model).
 
 ## Not in this PR
 
 - Any link with the owner DM (forwarding, hand-offs, notifications).
 - Per-space switches for persona files or more tools.
-- Deleting a space (and what happens to its memory).
 - Learning from edits (paste back what was sent, suggest instruction changes).
 - Token streaming.
 - Reaching a space from Telegram or iMessage.

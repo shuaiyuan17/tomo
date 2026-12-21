@@ -89,11 +89,14 @@ export interface WebSubsessionScope { groups?: boolean }
 /** The owner's spaces (src/spaces/store.ts); each call may throw `SpaceError`. */
 export interface WebSpaceAccess {
   list(): Space[];
-  create(title: string): Space;
-  update(id: string, change: { title?: string; pinned?: boolean }): Space;
+  create(title: string, icon?: string): Space;
+  /** `icon`: null puts the default back. */
+  update(id: string, change: { title?: string; icon?: string | null }): Space;
   instructions(id: string): WebSpaceInstructions;
-  /** Starts the space's next conversation on the new instructions. */
+  /** The conversation goes on; its next turn is told the new instructions. */
   saveInstructions(id: string, text: string, rev: string | null): WebSpaceInstructions;
+  /** Off the list; its instructions, transcript and memory moved to archives, nothing deleted. */
+  remove(id: string): Space;
 }
 
 export interface WebSubsessionAccess {
@@ -845,16 +848,23 @@ export class WebChannel implements Channel {
     return space;
   }
 
-  createSpace(title: string): WebSpaceCreated {
+  createSpace(title: string, icon?: string): WebSpaceCreated {
     if (!this.ownerId) throw new WebError(409, "owner_setup_required");
-    const space = spaceCall(() => this.requiredSpaces().create(title));
+    const space = spaceCall(() => this.requiredSpaces().create(title, icon));
     this.publishSessionsChanged();
     return { id: webSessionId(spaceSessionKey(space.id)) };
   }
 
-  updateSpace(sessionId: string, change: { title?: string; pinned?: boolean }): { ok: true } {
+  updateSpace(sessionId: string, change: { title?: string; icon?: string | null }): { ok: true } {
     const space = this.knownSpace(sessionId);
     spaceCall(() => this.requiredSpaces().update(space.id, change));
+    this.publishSessionsChanged();
+    return { ok: true };
+  }
+
+  deleteSpace(sessionId: string): { ok: true } {
+    const space = this.knownSpace(sessionId);
+    spaceCall(() => this.requiredSpaces().remove(space.id));
     this.publishSessionsChanged();
     return { ok: true };
   }
@@ -1400,7 +1410,7 @@ export class WebChannel implements Channel {
 }
 
 const SPACE_ERROR_STATUS: Readonly<Record<SpaceErrorCode, number>> = {
-  space_not_found: 404, space_title_invalid: 400, space_limit: 409, space_instructions_too_large: 413, space_changed: 409, space_store_unreadable: 503,
+  space_not_found: 404, space_title_invalid: 400, space_icon_invalid: 400, space_limit: 409, space_instructions_too_large: 413, space_changed: 409, space_store_unreadable: 503,
 };
 
 /** The store's refusals as the page reads them. */

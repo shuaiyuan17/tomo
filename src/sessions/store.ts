@@ -1,5 +1,5 @@
 import { mkdirSync, existsSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { appendLinesSync, sweepStaleTempFiles } from "../fs-utils.js";
 import type { OwedHandoff, ParkedLink, Session, SessionMessage, SessionEntry, SessionLink, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
 import { isDmSessionKey } from "./keys.js";
@@ -22,7 +22,7 @@ import * as transcriptSearch from "./transcript-search.js";
 import type { RecallScanBudget, TranscriptRecall } from "./transcript-search.js";
 import {
   claudeSessionId, claudeSessionIdsOf, emptyStats, entryRuntime, hasParkedLinks, holdsUnrunnableLink,
-  owedHandoffOf, parkedLink, startSeqOf, setEntryRuntime, stubMetadata, warnOnce, type TranscriptReadFile,
+  owedHandoffOf, parkedLink, renameIfPresent, startSeqOf, setEntryRuntime, stubMetadata, warnOnce, type TranscriptReadFile,
 } from "./store-support.js";
 
 const UNLINKED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -1058,6 +1058,28 @@ export class SessionStore {
     this.carryStartSeq(entry, key);
     this.registry.push(entry);
     return entry;
+  }
+
+  /**
+   * Move a retired key's transcript files (the active file, its rotation
+   * archives and sidecars) into `destDir`, for a deleted space. Refused while
+   * the key still has an active entry: nothing may be appending to them.
+   * Returns the names moved.
+   */
+  archiveTranscripts(key: string, destDir: string): string[] {
+    return this.mutateRegistry("archiveTranscripts", "link", () => {
+      if (this.registry.some((e) => e.channelKey === key && e.unlinkedAt === null)) {
+        throw new Error(`cannot archive the transcripts of ${key}: it still has an active session`);
+      }
+      mkdirSync(destDir, { recursive: true, mode: 0o700 });
+      const moved: string[] = [];
+      for (const file of this.transcriptReadSet(key).files) {
+        const name = basename(file.path);
+        if (renameIfPresent(file.path, join(destDir, name))) moved.push(name);
+      }
+      this.dropCachedSession(key);
+      return moved;
+    }) ?? [];
   }
 
   /** Re-key a session (unifying a channel session into the owner's). */

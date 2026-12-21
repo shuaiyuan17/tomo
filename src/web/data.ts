@@ -447,7 +447,7 @@ export class WebData {
       const id = webSessionId(key);
       const entry = entries.find((e) => e.channelKey === key);
       keys.set(id, key);
-      sessions.push({ id, title: space.title, kind: "space", writable: true, pinned: space.pinned,
+      sessions.push({ id, title: space.title, kind: "space", writable: true, ...(space.icon ? { icon: space.icon } : {}),
         lastActiveAt: entry?.lastActiveAt ?? null,
         stats: { contextUsed: entry?.stats?.contextUsed ?? 0, contextMax: entry?.stats?.contextMax ?? 0, contextEstimated: entry?.stats?.contextEstimated } });
     }

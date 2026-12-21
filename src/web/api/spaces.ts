@@ -1,5 +1,5 @@
 import { WebError } from "../protocol.js";
-import { spaceCreateSchema, spaceInstructionsSaveSchema, spaceUpdateSchema } from "../space-protocol.js";
+import { spaceCreateSchema, spaceDeleteSchema, spaceInstructionsSaveSchema, spaceUpdateSchema } from "../space-protocol.js";
 import { body, capture, json, type RequestContext } from "./route.js";
 
 /** A save carries the whole instructions file (64 KiB at most) as JSON. */
@@ -11,12 +11,19 @@ export async function createSpace({ req, res, rpc }: RequestContext, epoch: stri
   json(res, 200, await rpc({ method: "space-create", epoch, input: parsed.data }));
 }
 
-/** Rename, pin or unpin. */
+/** Rename, or change the icon. */
 export async function updateSpace({ req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
   const sessionId = capture(params, 0);
   const parsed = spaceUpdateSchema.safeParse(await body(req));
   if (!parsed.success) throw new WebError(400, "invalid_space");
   json(res, 200, await rpc({ method: "space-update", epoch, sessionId, input: parsed.data }));
+}
+
+/** Its instructions, transcript and memory go to archives; nothing is deleted. */
+export async function deleteSpace({ req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
+  const sessionId = capture(params, 0);
+  if (!spaceDeleteSchema.safeParse(await body(req)).success) throw new WebError(400, "invalid_space");
+  json(res, 200, await rpc({ method: "space-delete", epoch, sessionId }));
 }
 
 export async function spaceInstructions({ res, params, rpc }: RequestContext): Promise<void> {

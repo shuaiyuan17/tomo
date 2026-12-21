@@ -68,8 +68,8 @@ export type MessageInput = z.infer<typeof messageInputSchema>;
 export interface WebSession {
   id: string;
   title: string;
-  /** `pinned`: a space the owner pinned to the sidebar. */
-  kind: "dm" | "group" | "space"; pinned?: boolean;
+  /** `icon`: a space's emoji, if the owner chose one. */
+  kind: "dm" | "group" | "space"; icon?: string;
   writable: boolean;
   /** Links in it get cards (GET …/link-preview). Absent: they stay links. */
   linkPreviews?: boolean;

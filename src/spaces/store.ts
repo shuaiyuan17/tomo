@@ -1,31 +1,35 @@
 /**
- * The owner's spaces: `spaces.json` (id, title, pinned) and one
+ * The owner's spaces: `spaces.json` (id, title, icon) and one
  * `<id>/INSTRUCTIONS.md` each, under `<tomoHome>/data/spaces/`. Tomo's state
  * directory, so a sandboxed group can read none of it. The daemon writes,
- * under one file lock; the web process only reads.
+ * under one file lock; the web process only reads. A deleted space's folder
+ * goes to `archive/`; its id is never handed out again.
  */
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { withFileLockSync } from "../file-lock.js";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { isWellFormedSpaceId } from "../sessions/keys.js";
-import { MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACE_TITLE_CHARS, MAX_SPACES } from "./limits.js";
+import { isSpaceIcon, MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACE_TITLE_CHARS, MAX_SPACES } from "./limits.js";
 
 export interface Space {
   id: string;
   title: string;
-  pinned: boolean;
+  /** One emoji (isSpaceIcon); absent: the default icon. */
+  icon?: string;
   createdAt: number;
 }
 
 
 const INDEX_FILE = "spaces.json";
 const INSTRUCTIONS_FILE = "INSTRUCTIONS.md";
+/** Deleted spaces' folders. Not a well-formed space id, so no space's folder is it. */
+export const ARCHIVE_DIR = "archive";
 
-export type SpaceErrorCode = "space_not_found" | "space_title_invalid" | "space_limit" | "space_instructions_too_large" | "space_changed" | "space_store_unreadable";
+export type SpaceErrorCode = "space_not_found" | "space_title_invalid" | "space_icon_invalid" | "space_limit" | "space_instructions_too_large" | "space_changed" | "space_store_unreadable";
 
 export class SpaceError extends Error {
   constructor(readonly code: SpaceErrorCode) {
@@ -56,12 +60,23 @@ export function instructionsRevision(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 
+/** An icon to set, or null for the default; throws `space_icon_invalid` for anything else. */
+function checkSpaceIcon(icon: unknown): string | null {
+  if (icon === null || isSpaceIcon(icon)) return icon;
+  throw new SpaceError("space_icon_invalid");
+}
+
+/** `pinned`, from before every space was in the sidebar, is ignored and not written back. */
 function parseSpace(value: unknown): Space | undefined {
   if (!isRecord(value)) return undefined;
-  const { id, title, pinned, createdAt } = value;
-  if (typeof id !== "string" || !isWellFormedSpaceId(id) || typeof title !== "string" || typeof pinned !== "boolean" || typeof createdAt !== "number") return undefined;
-  return { id, title, pinned, createdAt };
+  const { id, title, icon, createdAt } = value;
+  if (typeof id !== "string" || !isWellFormedSpaceId(id) || typeof title !== "string" || typeof createdAt !== "number") return undefined;
+  if (icon !== undefined && !isSpaceIcon(icon)) return undefined;
+  return { id, title, ...(icon !== undefined ? { icon } : {}), createdAt };
 }
+
+/** A deleted space and the name of its folder in `archive/` (`<id>-<time>`). */
+export interface ArchivedSpace { space: Space; name: string }
 
 export class SpaceStore {
   private readonly dir: string;
@@ -78,13 +93,14 @@ export class SpaceStore {
     return this.list().find((s) => s.id === id);
   }
 
-  create(title: unknown, instructions = ""): Space {
+  create(title: unknown, icon?: unknown, instructions = ""): Space {
     const clean = normalizeSpaceTitle(title);
+    const chosen = icon === undefined ? null : checkSpaceIcon(icon);
     checkInstructionsSize(instructions);
     return this.locked(() => {
       const index = this.readIndex();
       if (index.spaces.length >= MAX_SPACES) throw new SpaceError("space_limit");
-      const space: Space = { id: `c${index.nextId}`, title: clean, pinned: false, createdAt: this.now() };
+      const space: Space = { id: `c${index.nextId}`, title: clean, ...(chosen !== null ? { icon: chosen } : {}), createdAt: this.now() };
       mkdirSync(join(this.dir, space.id), { recursive: true, mode: 0o700 });
       writeFileAtomicSync(join(this.dir, space.id, INSTRUCTIONS_FILE), instructions, { mode: 0o600 });
       this.writeIndex({ nextId: index.nextId + 1, spaces: [...index.spaces, space] });
@@ -92,15 +108,40 @@ export class SpaceStore {
     });
   }
 
-  update(id: string, change: { title?: unknown; pinned?: boolean }): Space {
+  /** `icon`: null puts the default back. */
+  update(id: string, change: { title?: unknown; icon?: unknown }): Space {
     const title = change.title === undefined ? undefined : normalizeSpaceTitle(change.title);
+    const icon = change.icon === undefined ? undefined : checkSpaceIcon(change.icon);
     return this.locked(() => {
       const index = this.readIndex();
       const current = index.spaces.find((s) => s.id === id);
       if (!current) throw new SpaceError("space_not_found");
-      const next: Space = { ...current, ...(title !== undefined ? { title } : {}), ...(change.pinned !== undefined ? { pinned: change.pinned } : {}) };
+      const { icon: before, ...rest } = current;
+      const kept = icon === undefined ? before : icon ?? undefined;
+      const next: Space = { ...rest, ...(title !== undefined ? { title } : {}), ...(kept !== undefined ? { icon: kept } : {}) };
       this.writeIndex({ ...index, spaces: index.spaces.map((s) => (s.id === id ? next : s)) });
       return next;
+    });
+  }
+
+  /**
+   * Off the list, and its folder (the instructions) moved to
+   * `archive/<id>-<time>/` with the space's record beside it. The id is
+   * not handed out again (nextId stays). Nothing is deleted.
+   */
+  remove(id: string): ArchivedSpace {
+    return this.locked(() => {
+      const index = this.readIndex();
+      const space = index.spaces.find((s) => s.id === id);
+      if (!space) throw new SpaceError("space_not_found");
+      const name = `${id}-${this.now()}`;
+      const to = join(this.dir, ARCHIVE_DIR, name);
+      mkdirSync(to, { recursive: true, mode: 0o700 });
+      writeFileAtomicSync(join(to, "space.json"), `${JSON.stringify(space, null, 2)}\n`, { mode: 0o600 });
+      const from = join(this.dir, id);
+      if (existsSync(from)) renameSync(from, join(to, "files"));
+      this.writeIndex({ ...index, spaces: index.spaces.filter((s) => s.id !== id) });
+      return { space, name };
     });
   }
 

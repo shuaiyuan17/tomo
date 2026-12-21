@@ -64,6 +64,7 @@ export const ROUTES: readonly Route[] = [
   // Spaces
   { method: "POST", path: "/api/v1/spaces", gate: "owner", handle: spaces.createSpace },
   { method: "PATCH", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})$/, gate: "owner", handle: spaces.updateSpace },
+  { method: "DELETE", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})$/, gate: "owner", handle: spaces.deleteSpace },
   { method: "GET", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})\/instructions$/, gate: "owner-read", handle: spaces.spaceInstructions },
   { method: "PUT", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})\/instructions$/, gate: "owner", handle: spaces.saveSpaceInstructions },
   { method: "GET", path: /^\/api\/v1\/link-assets\/([a-f0-9]{32})$/, gate: "read", handle: chat.linkAsset },

@@ -180,11 +180,13 @@ Scrolling never moves you against your intent.
 
 A space is a conversation the owner makes and names, apart from the DM: its own session (`space:<id>`), whose prompt is the instructions written for it and its own memory's MEMORY.md. No persona files or other tools; its memory (`memory/private/spaces/<id>/`) is written only by the space, and the DM reads it only when asked. Design: `docs/spaces-design.md`.
 
-- **Sidebar**: "Spaces" with **+** (New space: a name, 60 characters at most), the pinned ones as places to go, and for the space on screen **Instructions**, rename and pin. Every space is also in the conversation picker and the command palette, tagged "space".
-- **Instructions**: the whole of the space's prompt, edited in place (32 KiB). Saving starts the space's next conversation, as `/new` would (a running turn is stopped): the SDK resends a conversation's first prompt on every resume. A save over instructions changed elsewhere is refused (409 `space_changed`).
+- **Sidebar**: "Spaces", its own section under the conversation picker, lists every space by its icon (one emoji, or the default) and name; a click opens its conversation. **+** makes one (New space: a name, 60 characters at most, and an icon from a grid or typed). Spaces are not in the conversation picker; the command palette finds them, tagged "space".
+- **Its menu**: right-click a space (a long press on a phone, or the row's ⋯ button) for **Edit instructions…**, **Rename…**, **Change icon…** and **Delete…**. Nothing about instructions shows when making or opening one.
+- **Instructions**: the space's prompt, edited in place (32 KiB). Saving keeps the conversation: its next turn is told the new instructions in full. A save over instructions changed elsewhere is refused (409 `space_changed`).
+- **Delete** asks first, then the space leaves the sidebar at once; its instructions and transcript go to `data/spaces/archive/`, its memory to `memory/private/archive/spaces/`. Nothing is erased.
 - **Writing**: as in the DM (requests, replies block by block, typing, Stop), each in the space's own browser session. No attachments (400 `space_attachments`; the + is disabled), no link cards. A request a restart cut off is shown and told only in its own space.
-- **Routes** (owner gate): `POST /api/v1/spaces`, `PATCH /api/v1/spaces/:id` (title, pinned), `GET` (owner-read) and `PUT /api/v1/spaces/:id/instructions`; `POST /api/v1/messages` and `POST /api/v1/stop` take a space's id. The daemon writes `data/spaces/` (`src/spaces/store.ts`); the web process only reads it for the catalog.
-- 50 spaces at most; none can be deleted yet.
+- **Routes** (owner gate): `POST /api/v1/spaces` (title, icon), `PATCH /api/v1/spaces/:id` (title, icon; null for the default), `DELETE /api/v1/spaces/:id` (`{ confirm: true }`), `GET` (owner-read) and `PUT /api/v1/spaces/:id/instructions`; `POST /api/v1/messages` and `POST /api/v1/stop` take a space's id. The daemon writes `data/spaces/` (`src/spaces/store.ts`); the web process only reads it for the catalog.
+- 50 spaces at most.
 
 ### Link cards
 

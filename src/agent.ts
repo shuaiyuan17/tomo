@@ -22,8 +22,7 @@ import type { CronTurnOptions } from "./agent/agent-turn-types.js";
 import { AgentParts } from "./agent/agent-parts.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
 import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
-import { spaceSessionKey } from "./sessions/keys.js";
-import { instructionsRevision, SpaceError } from "./spaces/store.js";
+import { spaceService } from "./spaces/service.js";
 import {
   ACP_SHUTDOWN_TIMEOUT_MS, CHANNEL_QUIESCE_TIMEOUT_MS, CHANNEL_TEARDOWN_TIMEOUT_MS, MCP_SWEEP_SHUTDOWN_TIMEOUT_MS,
   OPENCODE_SHUTDOWN_TIMEOUT_MS, REWIND_SHUTDOWN_TIMEOUT_MS, USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, boundedShutdownStep,
@@ -138,35 +137,22 @@ export class Agent extends AgentParts {
     return this.subsessionWiring.webSubsessions();
   }
 
-  /**
-   * The owner's spaces for the web. Saved instructions start the space's next
-   * conversation, as `/new` would: the SDK resends a conversation's first
-   * system prompt on every resume, so an edit would not reach it otherwise.
-   */
+  /** The owner's spaces for the web (src/spaces/service.ts). */
   webSpaces(): WebSpaceAccess {
-    const store = this.spaces;
-    return {
-      list: () => store.list(),
-      create: (title) => store.create(title),
-      update: (id, change) => store.update(id, change),
-      instructions: (id) => {
-        if (!store.get(id)) throw new SpaceError("space_not_found");
-        const text = store.readInstructions(id);
-        return { text, rev: instructionsRevision(text) };
+    return spaceService({
+      store: this.spaces,
+      tomoHome: config.tomoHome,
+      workspaceDir: config.workspaceDir,
+      replaceNote: (key, note, replaces) => {
+        while (this.pendingNotesQueue.withdrawNote(key, replaces)) { /* every older one */ }
+        return this.pendingNotesQueue.queueNote(key, note);
       },
-      saveInstructions: (id, text, rev) => {
-        store.checkInstructions(id, text, rev);
-        // The conversation ends before the new text is written: a save cut off
-        // between the two leaves a new conversation on the old instructions,
-        // never an old one resumed with new text shown.
-        const key = spaceSessionKey(id);
+      endConversation: (key) => {
         this.liveSessionManager.closeForNewSession(key);
         this.sessions.clearSdkSessionId(key);
-        // Also with OpenCode off: a later switch must hand over nothing from before.
-        try { this.sessions.markConversationStart(key); } catch (err) { log.warn({ err, key }, "Could not record where the space's new conversation begins"); }
-        return { text, rev: store.writeInstructions(id, text, rev) };
       },
-    };
+      archiveTranscripts: (key, dir) => this.sessions.archiveTranscripts(key, dir),
+    });
   }
 
   /** How replies are spoken (src/voice/reply.ts); unset: no voice replies. */

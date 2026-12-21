@@ -12,7 +12,7 @@ import type { View } from "./app-header.js";
 import { CompactButton } from "./compact-button.js";
 import { PlanUsage } from "./plan-usage.js";
 import { SpacesSection } from "./spaces.js";
-import { pinOwnerFirst } from "./session-order.js";
+import { pickerSessions as pickerList } from "./session-order.js";
 import type { Theme } from "./theme.js";
 import { useWebSelector, type WebState, type WebStore } from "./use-web.js";
 import { useTranslation } from "./i18n/index.js";
@@ -90,7 +90,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
 
 const mainTag = "ml-auto flex shrink-0 items-center gap-1 pl-3 tracking-[0.02em] text-[11px] whitespace-nowrap text-muted-foreground";
 
-/** The conversation picker: the main (owner) session first, set apart; the rest keep the catalog's order. */
+/** The conversation picker: the main (owner) session first, set apart; the rest keep the catalog's order. Spaces are not in it: they have their own section. */
 function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDrawer }: {
   sessions: WebSession[]; ownerId: string | null; session?: WebSession; onSelect: (id: string) => void; drawer: boolean; closeDrawer: (refocus: boolean) => void;
 }) {
@@ -101,14 +101,16 @@ function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDraw
   const pickedInDrawer = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { t } = useTranslation();
-  const pickerSessions = useMemo(() => pinOwnerFirst(sessions, ownerId), [sessions, ownerId]);
+  const pickerSessions = useMemo(() => pickerList(sessions, ownerId), [sessions, ownerId]);
+  // On a space, the picker names none of its own: the space is lit in its section instead.
+  const picked = session?.kind === "space" ? undefined : session;
   return <DropdownMenu modal={false}>
-    <DropdownMenuTrigger asChild disabled={!sessions.length}>
+    <DropdownMenuTrigger asChild disabled={!pickerSessions.length}>
       <Button ref={trigger} variant="outline" data-press="row" aria-labelledby="session-label session-value"
         className="h-9 w-full min-w-0 justify-between rounded-lg bg-card px-3 text-[13px] max-phone:h-10 font-normal shadow-xs hover:bg-accent">
         <span id="session-value" className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="truncate" title={session?.title}>{session ? session.kind === "group" ? t("sidebar.groupTitle", { title: session.title }) : session.title : t("sidebar.noSession")}</span>
-          {session && session.id === ownerId && <Tip label={t("sidebar.mainSession")}><span data-testid="session-main" role="img" aria-label={t("sidebar.mainSession")} className="ml-auto flex shrink-0 pl-1"><Pin aria-hidden="true" className="size-3.5 text-primary" strokeWidth={2} /></span></Tip>}
+          <span className={cn("truncate", !picked && session && "text-muted-foreground")} title={picked?.title}>{picked ? picked.kind === "group" ? t("sidebar.groupTitle", { title: picked.title }) : picked.title : session ? t("sidebar.choose") : t("sidebar.noSession")}</span>
+          {picked && picked.id === ownerId && <Tip label={t("sidebar.mainSession")}><span data-testid="session-main" role="img" aria-label={t("sidebar.mainSession")} className="ml-auto flex shrink-0 pl-1"><Pin aria-hidden="true" className="size-3.5 text-primary" strokeWidth={2} /></span></Tip>}
         </span>
         <ChevronsUpDown className="text-muted-foreground" /></Button>
     </DropdownMenuTrigger>
@@ -121,13 +123,12 @@ function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDraw
         else if (pickedByPointer.current) { event.preventDefault(); trigger.current?.focus({ focusVisible: false } as FocusOptions); }
         pickedByPointer.current = false; pickedInDrawer.current = false; }}>
       <DropdownMenuLabel className="px-2 py-1.5 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{t("sidebar.picker")}</DropdownMenuLabel>
-      <DropdownMenuRadioGroup value={session?.id ?? ""} onValueChange={(value) => { onSelect(value); if (drawer) { pickedInDrawer.current = true; closeDrawer(!pickedByPointer.current); } }}>
+      <DropdownMenuRadioGroup value={picked?.id ?? ""} onValueChange={(value) => { onSelect(value); if (drawer) { pickedInDrawer.current = true; closeDrawer(!pickedByPointer.current); } }}>
         {pickerSessions.map((s, i) => <Fragment key={s.id}>
           <DropdownMenuRadioItem value={s.id} className="rounded-lg py-2 text-[13px]">
             <span className="min-w-0 truncate" title={s.title}>{s.title}</span>
             {s.id === ownerId ? <span className={mainTag}><Pin aria-hidden="true" className="size-3 text-primary" strokeWidth={2} />{t("sidebar.mainTag")}</span>
-              : s.kind === "group" ? <span className={mainTag}>{t("sidebar.readOnlyTag")}</span>
-              : s.kind === "space" && <span className={mainTag}>{t("sidebar.spaceTag")}</span>}
+              : s.kind === "group" && <span className={mainTag}>{t("sidebar.readOnlyTag")}</span>}
           </DropdownMenuRadioItem>
           {s.id === ownerId && i < pickerSessions.length - 1 && <DropdownMenuSeparator />}
         </Fragment>)}

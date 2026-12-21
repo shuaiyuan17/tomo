@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { appendLinesSync, isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { sniffImageType } from "./image-type.js";
-import { findAttachmentTags } from "../agent/text-utils.js";
+import { findAttachmentTags, isExistingFile } from "../agent/text-utils.js";
 import { MAX_FILE_BYTES, sanitizeAttachmentFilename } from "../channels/fileStore.js";
 
 /**
@@ -186,10 +186,12 @@ export class OutgoingMediaStore {
   }
 
   /**
-   * Each tag the senders would act on becomes its token, judged without the
-   * file (history outlives it): what was never filed, or a Telegram sticker
-   * file_id, is "gone". Any other `MEDIA:web:` in the text is broken up, so
-   * the model cannot write a token of its own.
+   * Each tag the senders would have acted on becomes its token: what was
+   * filed at delivery. One never filed is "gone" (a Telegram sticker file_id,
+   * a file refused, pruned, or deleted since), unless its file is not there
+   * now either: then it most likely went out as text, and stays text, as the
+   * chat shows it. Any other `MEDIA:web:` in the text is broken up, so the
+   * model cannot write a token of its own.
    */
   rewrite(sessionKey: string, turns: readonly (string | undefined)[], content: string): { content: string; ids: string[] } {
     if (!/MEDIA:|STICKER:/.test(content)) return { content, ids: [] };
@@ -200,7 +202,8 @@ export class OutgoingMediaStore {
     for (const tag of findAttachmentTags(content, () => true)) {
       const filed = this.lookup(sessionKey, turns, tag.value);
       if (filed) ids.push(filed.id);
-      out += defuse(content.slice(from, tag.index)) + (filed ? tokenFor(filed) : `${WEB_MEDIA_TOKEN}gone`);
+      const sentAsText = !filed && tag.value.startsWith("/") && !isExistingFile(tag.value);
+      out += defuse(content.slice(from, tag.index)) + (filed ? tokenFor(filed) : sentAsText ? tag.text : `${WEB_MEDIA_TOKEN}gone`);
       from = tag.index + tag.text.length;
     }
     return { content: out + defuse(content.slice(from)), ids };

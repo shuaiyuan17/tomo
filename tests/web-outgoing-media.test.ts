@@ -35,7 +35,7 @@ describe("OutgoingMediaStore", () => {
     const path = write("a.png", PNG);
     store.file("dm:owner", ["req-1"], path);
     expect(store.rewrite("dm:owner", ["req-2"], `MEDIA:${path}`).content).toBe("MEDIA:web:gone");
-    expect(store.rewrite("dm:owner", [undefined], "MEDIA:/tmp/old.jpg").content).toBe("MEDIA:web:gone");
+    expect(store.rewrite("dm:owner", [undefined], `MEDIA:${path}`).content).toBe("MEDIA:web:gone");
     expect(store.rewrite("dm:owner", ["req-1"], "STICKER:CAACAgIAAxkBAAE").content).toBe("MEDIA:web:gone");
     expect(store.rewrite("telegram:-1", ["req-1"], `MEDIA:${path}`).content).toBe("MEDIA:web:gone");
   });

@@ -902,6 +902,26 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
     });
   });
 
+  it("sends and mirrors a `~/` picture or sticker as the expanded path", async () => {
+    await withPhotos(async (a, b, dir) => {
+      const home = process.env.HOME;
+      process.env.HOME = dir;
+      try {
+        const mirrored: string[] = [];
+        const h = makeHarness({ mirrorMedia: (_key: string, _ref: string, path: string) => { mirrored.push(path); } });
+        expect(await h.service.sendToSession("telegram:12345", "hi\nMEDIA:~/a.png\nSTICKER:~/b.png")).toEqual({ ok: true });
+        expect(h.channel.sent).toEqual([
+          { chatId: "12345", text: "hi" },
+          { chatId: "12345", photo: a, text: "" },
+          { chatId: "12345", sticker: b, text: "" },
+        ]);
+        expect(mirrored).toEqual([a, b]);
+      } finally {
+        process.env.HOME = home;
+      }
+    });
+  });
+
   it("keeps separate sends with an effect or a reply target (a group carries neither)", async () => {
     await withPhotos(async (a) => {
       const channel = new GroupingChannel();

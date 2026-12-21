@@ -11,7 +11,7 @@ import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
-import { defuseAttachmentTags, hasAttachmentTag } from "../text-utils.js";
+import { defuseAttachmentTags, extractAttachments, hasAttachmentTag } from "../text-utils.js";
 import { isReportNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type SpeakKind } from "./notes.js";
 import { TERMINAL_STATUSES, type SubsessionInput, type SubsessionRecord } from "./types.js";
 import type { SpeakResult } from "./service-types.js";
@@ -133,7 +133,7 @@ export class TaskSpeech {
     }
     // An answer to the owner's message from the web task panel stays there.
     // Not one with a file: the panel shows text only, so the main session sends it.
-    const via = (kind === "reply" || kind === "fallback") && !/^\s*MEDIA:/m.test(body) && this.answersPanel(record) ? "panel" : "main";
+    const via = (kind === "reply" || kind === "fallback") && !carriesAttachment(body) && this.answersPanel(record) ? "panel" : "main";
     return via === "panel" ? this.keepInPanel(record, kind, body) : this.handToMain(record, kind, body);
   }
 
@@ -337,4 +337,10 @@ export class TaskSpeech {
     if (delivered) this.host.tally.get(id)?.undelivered.delete(words);
     else this.host.tallyOf(id).undelivered.add(words);
   }
+}
+
+/** A file or sticker the senders would send (extractAttachments). */
+function carriesAttachment(text: string): boolean {
+  const { mediaPaths, stickerIds } = extractAttachments(text);
+  return mediaPaths.length > 0 || stickerIds.length > 0;
 }

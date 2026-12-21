@@ -39,10 +39,11 @@ export function endsWithTrailingNoReply(text: string): boolean {
 }
 
 /**
- * A `MEDIA:` / `STICKER:` tag the senders act on. Only one that opens a line
- * (indentation allowed), in capitals, outside fenced code, counts: anything
- * else is prose about the tags and goes out as written. Its value is quoted or
- * runs to the next whitespace; the rest of the line stays text.
+ * A `MEDIA:` / `STICKER:` tag the senders act on. Only one in capitals that
+ * opens a line (at most three spaces before it: four make a code block),
+ * outside fenced code and code spans, counts: anything else is prose about the
+ * tags and goes out as written. One per line: its value is quoted or runs to
+ * the next whitespace, and the rest of the line, a second tag included, is text.
  */
 export interface AttachmentTag {
   kind: "media" | "sticker";
@@ -50,16 +51,17 @@ export interface AttachmentTag {
   index: number;
   /** The tag as written, from its name to the end of its value. */
   text: string;
-  /** The path or sticker id as written, trimmed. */
+  /** The path (a leading `~/` expanded) or the sticker id. */
   value: string;
 }
 
-/** Is `path` (absolute or `~/`) to be sent as an attachment? */
+/** Is `path` (absolute) to be sent as an attachment? */
 export type AttachableCheck = (path: string) => boolean;
 
-const TAG_LINE = /^([ \t]*)(MEDIA|STICKER):[ \t]*(?:"([^"\n]+)"|([^\s"]+))/;
+const TAG_LINE = /^( {0,3})(MEDIA|STICKER):[ \t]*(?:"([^"\n]+)"|([^\s"]+))/;
 /** A fence may sit in a list item or a quote; its own indentation is not limited to three spaces. */
 const FENCE_OPEN = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ \t]?)*(`{3,}|~{3,})/;
+const FENCE_CLOSE = /^[ \t]*(?:>[ \t]?)*(`{3,}|~{3,})[ \t]*$/;
 /** A Telegram sticker `file_id`. */
 const STICKER_FILE_ID = /^[A-Za-z0-9_-]+$/;
 const ABSOLUTE = /^(?:\/|~\/)/;
@@ -74,39 +76,67 @@ export function isExistingFile(path: string): boolean {
   try { return statSync(expandHome(path)).isFile(); } catch { return false; }
 }
 
+/** The code spans of one paragraph, as [start, end) offsets: a backtick run closed by the next run of the same length, across lines. */
+function codeSpans(text: string, from: number, to: number, into: Array<[number, number]>): void {
+  const runs = [...text.slice(from, to).matchAll(/`+/g)].map((m) => ({ at: from + m.index, length: m[0].length }));
+  for (let i = 0; i < runs.length; i++) {
+    const open = runs[i]!;
+    const close = runs.findIndex((r, j) => j > i && r.length === open.length);
+    if (close === -1) continue;
+    into.push([open.at, runs[close]!.at + open.length]);
+    i = close;
+  }
+}
+
 /**
  * Every tag the senders act on, in order: see {@link AttachmentTag}. A `MEDIA:`
  * value must be absolute (or `~/`) and pass `attachable`; a `STICKER:` value is
  * either such a path or a Telegram `file_id`. `attachable` defaults to "a file
- * is there"; a guard that must see every tag that could become one passes
+ * is there"; a reader that must see every tag that could have been one passes
  * `() => true`. Every reader of one text must use the same check, or they
  * disagree on what is caption and what is attachment.
  */
 export function findAttachmentTags(text: string, attachable: AttachableCheck = isExistingFile): AttachmentTag[] {
-  const tags: AttachmentTag[] = [];
+  const candidates: Array<{ lineStart: number; line: string }> = [];
+  const spans: Array<[number, number]> = [];
   let fence: { char: string; length: number } | null = null;
+  let paragraph: number | null = null;
   let offset = 0;
+  const endParagraph = (at: number) => {
+    if (paragraph !== null) codeSpans(text, paragraph, at, spans);
+    paragraph = null;
+  };
   for (const line of text.split("\n")) {
     const lineStart = offset;
     offset += line.length + 1;
     if (fence) {
-      const close = /^[ \t]*(?:>[ \t]?)*(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+      const close = FENCE_CLOSE.exec(line)?.[1];
       if (close && close[0] === fence.char && close.length >= fence.length) fence = null;
       continue;
     }
     const open = FENCE_OPEN.exec(line)?.[1];
     if (open) {
+      endParagraph(lineStart);
       fence = { char: open[0]!, length: open.length };
       continue;
     }
+    if (!line.trim()) { endParagraph(lineStart); continue; }
+    paragraph ??= lineStart;
+    candidates.push({ lineStart, line });
+  }
+  endParagraph(text.length);
+  const tags: AttachmentTag[] = [];
+  for (const { lineStart, line } of candidates) {
     const m = TAG_LINE.exec(line);
     if (!m) continue;
-    const value = String(m[3] ?? m[4]).trim();
+    const index = lineStart + m[1]!.length;
+    if (spans.some(([start, end]) => index > start && index < end)) continue;
+    const written = String(m[3] ?? m[4]).trim();
     const kind = m[2] === "MEDIA" ? "media" : "sticker";
-    const ok = ABSOLUTE.test(value) ? attachable(value) : kind === "sticker" && STICKER_FILE_ID.test(value);
+    const value = ABSOLUTE.test(written) ? expandHome(written) : written;
+    const ok = ABSOLUTE.test(written) ? attachable(value) : kind === "sticker" && STICKER_FILE_ID.test(written);
     if (!ok) continue;
-    const indent = m[1]!.length;
-    tags.push({ kind, index: lineStart + indent, text: m[0].slice(indent), value });
+    tags.push({ kind, index, text: m[0].slice(m[1]!.length), value });
   }
   return tags;
 }

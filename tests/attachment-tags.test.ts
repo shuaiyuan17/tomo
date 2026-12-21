@@ -69,6 +69,9 @@ const PROSE: Array<[what: string, text: string]> = [
   ["naming a missing file", `MEDIA:${MISSING}`],
   ["naming a missing sticker file", `STICKER:${MISSING}`],
   ["naming a directory", `MEDIA:${root}`],
+  ["in a code span across lines", `Write \`the\nMEDIA:${REAL}\ntag\` like so.`],
+  ["indented four spaces (a code block)", `Example:\n\n    MEDIA:${REAL}`],
+  ["indented with a tab", `Example:\n\tMEDIA:${REAL}`],
 ];
 
 describe("a tag that is prose stays text", () => {
@@ -84,6 +87,16 @@ describe("a tag that is prose stays text", () => {
     expect(sent).toEqual([{ chatId: "chat", text }]);
   });
 
+  it("a backtick never closed in its paragraph opens no code span", () => {
+    expect(extractAttachments(`a \` stray\nMEDIA:${REAL}`).mediaPaths).toEqual([REAL]);
+    expect(extractAttachments(`\`open\n\nMEDIA:${REAL}\n\``).mediaPaths).toEqual([REAL]);
+  });
+
+  it("only the first tag of a line counts; a second stays in the text as written", async () => {
+    const { sent } = await deliver(`MEDIA:${REAL} MEDIA:${REAL_STICKER}`);
+    expect(sent).toEqual([{ chatId: "chat", photo: REAL, text: `MEDIA:${REAL_STICKER}` }]);
+  });
+
   it("a line-start tag after a closed fence counts again", () => {
     const { mediaPaths, cleanText } = extractAttachments(`\`\`\`\nMEDIA:${MISSING}\n\`\`\`\nMEDIA:${REAL}`);
     expect(mediaPaths).toEqual([REAL]);
@@ -97,17 +110,20 @@ describe("a tag that opens a line and names a real file is sent", () => {
     expect(sent).toEqual([{ chatId: "chat", photo: REAL, text: "Here's the chart" }]);
   });
 
-  it("indented, quoted", async () => {
+  it("indented up to three spaces, quoted", async () => {
     const { sent } = await deliver(`Here\n   MEDIA: "${REAL}"`);
     expect(sent).toEqual([{ chatId: "chat", photo: REAL, text: "Here" }]);
   });
 
-  it("with `~/`", async () => {
+  it("with `~/`: checked, sent and filed as the expanded path", async () => {
     const home = process.env.HOME;
     process.env.HOME = root;
     try {
-      expect(extractAttachments("MEDIA:~/chart.png").mediaPaths).toEqual(["~/chart.png"]);
       expect(extractAttachments("MEDIA:~/missing.png").mediaPaths).toEqual([]);
+      const shipped: string[] = [];
+      const { sent } = await deliver("here\nMEDIA:~/chart.png\nSTICKER:~/sticker.png", { onMediaShipped: (p) => shipped.push(p) });
+      expect(sent).toEqual([{ chatId: "chat", photo: REAL, text: "here" }, { chatId: "chat", sticker: REAL_STICKER, text: "" }]);
+      expect(shipped).toEqual([REAL, REAL_STICKER]);
     } finally {
       process.env.HOME = home;
     }
@@ -150,6 +166,11 @@ describe("the web history", () => {
     const out = store.rewrite("dm:owner", ["t1"], content);
     expect(out.ids).toEqual([filed.id]);
     expect(out.content).toBe(`Write MEDIA:${REAL} on its own line, or \`MEDIA:/x.png\`.\nMEDIA:web:file:${filed.id}:3:chart.png`);
+  });
+
+  it("leaves a tag whose file is not there as text (it went out as text); one there but never filed is gone", () => {
+    const out = store.rewrite("dm:owner", ["t9"], `MEDIA:${MISSING}\nMEDIA:${REAL}`);
+    expect(out.content).toBe(`MEDIA:${MISSING}\nMEDIA:web:gone`);
   });
 
   it("breaks a web token the model wrote itself, so the browser does not show it", () => {

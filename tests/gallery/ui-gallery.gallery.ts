@@ -1151,9 +1151,10 @@ function seedShelf(): void {
   const fixtures = resolve("tests/fixtures/shelf");
   for (const name of readdirSync(fixtures)) copyFileSync(join(fixtures, name), join(dir, name));
   writeFileSync(join(dir, "sunset-palette.png"), solidPng(64, 40, [199, 105, 79]));
+  writeFileSync(join(dir, "coastline.png"), solidPng(64, 40, [79, 139, 171]));
   writeFileSync(join(dir, "Q4 budget.xlsx"), "PK");
   writeFileSync(join(dir, "kyoto-trip.pptx"), "PK");
-  const ages: Record<string, number> = { "pour-over-calculator.html": 0.4, "weekly-notes.md": 3, "how-the-shelf-works.html": 20, "winter-reading-list.pdf": 30, "sunset-palette.png": 50, "kyoto-trip.pptx": 80, "Q4 budget.xlsx": 200 };
+  const ages: Record<string, number> = { "pour-over-calculator.html": 0.4, "weekly-notes.md": 3, "how-the-shelf-works.html": 20, "winter-reading-list.pdf": 30, "sunset-palette.png": 50, "coastline.png": 60, "kyoto-trip.pptx": 80, "Q4 budget.xlsx": 200 };
   for (const [name, hours] of Object.entries(ages)) { const at = (BASE - hours * 3_600_000) / 1000; utimesSync(join(dir, name), at, at); }
   // Two folders: one with a few things of different kinds (so its chips show), one empty.
   mkdirSync(join(dir, "Kyoto trip"));
@@ -1232,6 +1233,16 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });
     await page.locator("[data-shelf-ask]").click();
     await page.getByTestId("shelf-ask-strip").getByRole("group").waitFor();
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  await s("shelf", "picture", async (snap) => {
+    await reset(page, "#shelf/sunset-palette.png");
+    // Wide, the pane shows it and a click opens the viewer; narrow, the address opens the viewer.
+    const inPane = page.getByTestId("shelf-pane").locator("[data-shelf-picture]");
+    await page.locator('[data-shelf-picture], [data-lightbox] img[data-current]').first().waitFor();
+    if (await inPane.isVisible()) await inPane.click();
+    await page.locator('[data-lightbox][data-state="open"] img[data-current]').waitFor();
     await snap();
     await page.keyboard.press("Escape");
   });

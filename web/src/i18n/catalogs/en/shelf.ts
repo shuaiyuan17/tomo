@@ -34,6 +34,7 @@ export const shelf = {
   pane: {
     pick: "Pick something on the left to see it here.",
     expand: "Full screen", collapse: "Exit full screen",
+    viewPicture: "View {{title}}",
     noPreview: "No preview for this kind of file.",
     newTab: "New tab", newTabLabel: "Open {{name}} in a new tab",
     download: "Download",

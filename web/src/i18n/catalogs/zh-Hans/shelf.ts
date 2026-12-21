@@ -36,6 +36,7 @@ export const shelf = {
   pane: {
     pick: "在左边选一项，在这里预览。",
     expand: "全屏", collapse: "退出全屏",
+    viewPicture: "查看 {{title}}",
     noPreview: "这种文件没法预览。",
     newTab: "新标签页", newTabLabel: "在新标签页打开 {{name}}",
     download: "下载",

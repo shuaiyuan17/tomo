@@ -33,6 +33,7 @@ import { isVideoName, VideoPlayer } from "../video-player.js";
 import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
 import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
 import type { ShelfAsk } from "./ask.js";
+import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.js";
 import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions } from "./item-actions.js";
 import { shelfFolderSearch, shelfQuery, shelfSearch } from "./search.js";
 import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
@@ -145,6 +146,11 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
   // A server from before folders sends none; pinned folders lead.
   const folders = useMemo(() => shelfFoldersPinnedFirst(listing?.folders ?? [], pins), [listing, pins]);
   const inFolder = folder && listing ? folders.find((f) => f.name === folder) : undefined;
+  // The pictures a picture's viewer pages through: its folder's (or the top's), newest first.
+  const picturesIn = useCallback((where: string | undefined) => {
+    const pool = where === undefined ? listing?.items ?? [] : folders.find((f) => f.name === where)?.items ?? [];
+    return shelfSorted(pool.filter((entry) => entry.kind === "image"), "recent");
+  }, [listing, folders]);
   const folderGone = !!folder && !!listing && !inFolder;
   const items = listing ? (folder ? inFolder?.items ?? [] : listing.items) : undefined;
   const item = name && items ? items.find((i) => i.name === name) : undefined;
@@ -220,10 +226,10 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk }: { folder: str
       {header}{body}
     </main>;
   }
-  return <ShelfActionsContext.Provider value={actions}><div ref={measure} className="flex min-h-0 min-w-0 flex-1">{page}</div>
+  return <ShelfActionsContext.Provider value={actions}><ShelfPicturesContext.Provider value={picturesIn}><div ref={measure} className="flex min-h-0 min-w-0 flex-1">{page}</div>
     <DeleteDialog item={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
     <ShelfToast toast={toast} onDone={endToast} />
-  </ShelfActionsContext.Provider>;
+  </ShelfPicturesContext.Provider></ShelfActionsContext.Provider>;
 }
 
 /** The page's way to write: the session's bootstrap (with its capabilities) and how to renew it (Study's Mutator). */
@@ -645,6 +651,7 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
     else if (file.kind === "markdown" || file.kind === "text") void file.open();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the address names this item
   }, [autoOpen]);
+  const pictures = useShelfPictures(item, picture);
   const actions = useContext(ShelfActionsContext);
   const [menu, setMenu] = useState(false);
   const press = useLongPress(() => setMenu(true));
@@ -674,7 +681,7 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
       className={grid ? "top-2 right-2 bg-card/90" : "top-1/2 right-2 -translate-y-1/2"} />
     {/* Overlays go to <body>: the card moves (hover lift, entrance), and a transformed ancestor would trap a fixed overlay inside it. */}
     {createPortal(<>{file.overlay}
-      {item.kind === "image" && <Lightbox src={picture} pictures={picture ? [picture] : []} onShow={() => {}} onClose={closePicture} />}</>, document.body)}
+      {item.kind === "image" && <Lightbox src={pictures.src} pictures={pictures.pictures} resolve={pictures.resolve} onShow={pictures.show} onClose={closePicture} />}</>, document.body)}
   </div>;
 });
 
@@ -733,12 +740,15 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
   // is brought back by focusin; the Exit button is always there.
   useEffect(() => {
     if (!expanded) return;
+    // The picture viewer opened from the pane is its own modal, over this one.
+    const viewing = () => !!document.querySelector("[data-lightbox]");
     const onKey = (e: KeyboardEvent) => {
+      if (viewing()) return;
       if (e.key === "Escape") { e.preventDefault(); setExpanded(false); return; }
       if (e.key === "Tab" && pane.current) trapTab(pane.current, e, "iframe");
     };
     const onFocus = (e: FocusEvent) => {
-      if (pane.current && e.target instanceof Node && !pane.current.contains(e.target)) pane.current.querySelector<HTMLElement>("button")?.focus();
+      if (!viewing() && pane.current && e.target instanceof Node && !pane.current.contains(e.target)) pane.current.querySelector<HTMLElement>("button")?.focus();
     };
     window.addEventListener("keydown", onKey);
     document.addEventListener("focusin", onFocus);
@@ -781,7 +791,7 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
     const failed = reads ? read.state === "failed" : pdf === "failed";
     content = <p className={cn("m-0 p-4 text-[13px]", failed ? "text-destructive" : "text-muted-foreground")}>{failed ? t("failed") : t("pane.loading")}</p>;
   } else if (read.state === "ready" && read.picture) {
-    content = <div className="grid size-full place-items-center overflow-auto rounded-xl border bg-muted/30 p-4"><img src={read.picture} alt={item.title} className="max-h-full max-w-full object-contain" /></div>;
+    content = <PanePicture key={version} item={item} src={read.picture} />;
   } else if (read.state === "ready") {
     content = <div className={cn(card, "size-full overflow-auto")}>
       {read.truncated && <p className="m-0 border-b bg-muted/40 px-4 py-1.5 text-[12px] text-muted-foreground">{t("pane.truncated", { shown: formatSize(PREVIEW_LIMIT) })}</p>}

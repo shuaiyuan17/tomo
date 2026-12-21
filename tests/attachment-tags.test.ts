@@ -87,6 +87,14 @@ describe("a tag that is prose stays text", () => {
     expect(sent).toEqual([{ chatId: "chat", text }]);
   });
 
+  it("a fence inside an indented code block is code, not a fence: the tag after it counts", () => {
+    expect(extractAttachments(`Example:\n\n    \`\`\`\n\nMEDIA:${REAL}`).mediaPaths).toEqual([REAL]);
+  });
+
+  it("an escaped backtick opens no code span", () => {
+    expect(extractAttachments(`a \\\` b\nMEDIA:${REAL}\nc \``).mediaPaths).toEqual([REAL]);
+  });
+
   it("a backtick never closed in its paragraph opens no code span", () => {
     expect(extractAttachments(`a \` stray\nMEDIA:${REAL}`).mediaPaths).toEqual([REAL]);
     expect(extractAttachments(`\`open\n\nMEDIA:${REAL}\n\``).mediaPaths).toEqual([REAL]);

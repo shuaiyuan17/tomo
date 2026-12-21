@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
+import { inCode, markdownRegions } from "../markdown-regions.js";
 
 export function isSilentReply(text: string): boolean {
   return /^\s*NO_REPLY\s*$/i.test(text);
@@ -41,7 +42,7 @@ export function endsWithTrailingNoReply(text: string): boolean {
 /**
  * A `MEDIA:` / `STICKER:` tag the senders act on. Only one in capitals that
  * opens a line (at most three spaces before it: four make a code block),
- * outside fenced code and code spans, counts: anything else is prose about the
+ * outside code by a CommonMark parse (markdownRegions), counts: anything else is prose about the
  * tags and goes out as written. One per line: its value is quoted or runs to
  * the next whitespace, and the rest of the line, a second tag included, is text.
  */
@@ -59,9 +60,7 @@ export interface AttachmentTag {
 export type AttachableCheck = (path: string) => boolean;
 
 const TAG_LINE = /^( {0,3})(MEDIA|STICKER):[ \t]*(?:"([^"\n]+)"|([^\s"]+))/;
-/** A fence may sit in a list item or a quote; its own indentation is not limited to three spaces. */
-const FENCE_OPEN = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ \t]?)*(`{3,}|~{3,})/;
-const FENCE_CLOSE = /^[ \t]*(?:>[ \t]?)*(`{3,}|~{3,})[ \t]*$/;
+const MAY_HOLD_TAG = /^ {0,3}(?:MEDIA|STICKER):/m;
 /** A Telegram sticker `file_id`. */
 const STICKER_FILE_ID = /^[A-Za-z0-9_-]+$/;
 const ABSOLUTE = /^(?:\/|~\/)/;
@@ -76,18 +75,6 @@ export function isExistingFile(path: string): boolean {
   try { return statSync(expandHome(path)).isFile(); } catch { return false; }
 }
 
-/** The code spans of one paragraph, as [start, end) offsets: a backtick run closed by the next run of the same length, across lines. */
-function codeSpans(text: string, from: number, to: number, into: Array<[number, number]>): void {
-  const runs = [...text.slice(from, to).matchAll(/`+/g)].map((m) => ({ at: from + m.index, length: m[0].length }));
-  for (let i = 0; i < runs.length; i++) {
-    const open = runs[i]!;
-    const close = runs.findIndex((r, j) => j > i && r.length === open.length);
-    if (close === -1) continue;
-    into.push([open.at, runs[close]!.at + open.length]);
-    i = close;
-  }
-}
-
 /**
  * Every tag the senders act on, in order: see {@link AttachmentTag}. A `MEDIA:`
  * value must be absolute (or `~/`) and pass `attachable`; a `STICKER:` value is
@@ -97,40 +84,17 @@ function codeSpans(text: string, from: number, to: number, into: Array<[number, 
  * disagree on what is caption and what is attachment.
  */
 export function findAttachmentTags(text: string, attachable: AttachableCheck = isExistingFile): AttachmentTag[] {
-  const candidates: Array<{ lineStart: number; line: string }> = [];
-  const spans: Array<[number, number]> = [];
-  let fence: { char: string; length: number } | null = null;
-  let paragraph: number | null = null;
-  let offset = 0;
-  const endParagraph = (at: number) => {
-    if (paragraph !== null) codeSpans(text, paragraph, at, spans);
-    paragraph = null;
-  };
-  for (const line of text.split("\n")) {
-    const lineStart = offset;
-    offset += line.length + 1;
-    if (fence) {
-      const close = FENCE_CLOSE.exec(line)?.[1];
-      if (close && close[0] === fence.char && close.length >= fence.length) fence = null;
-      continue;
-    }
-    const open = FENCE_OPEN.exec(line)?.[1];
-    if (open) {
-      endParagraph(lineStart);
-      fence = { char: open[0]!, length: open.length };
-      continue;
-    }
-    if (!line.trim()) { endParagraph(lineStart); continue; }
-    paragraph ??= lineStart;
-    candidates.push({ lineStart, line });
-  }
-  endParagraph(text.length);
+  if (!MAY_HOLD_TAG.test(text)) return [];
+  const regions = markdownRegions(text);
   const tags: AttachmentTag[] = [];
-  for (const { lineStart, line } of candidates) {
+  let lineStart = 0;
+  for (const line of text.split("\n")) {
+    const start = lineStart;
+    lineStart += line.length + 1;
     const m = TAG_LINE.exec(line);
     if (!m) continue;
-    const index = lineStart + m[1]!.length;
-    if (spans.some(([start, end]) => index > start && index < end)) continue;
+    const index = start + m[1]!.length;
+    if (inCode(regions, index)) continue;
     const written = String(m[3] ?? m[4]).trim();
     const kind = m[2] === "MEDIA" ? "media" : "sticker";
     const value = ABSOLUTE.test(written) ? expandHome(written) : written;

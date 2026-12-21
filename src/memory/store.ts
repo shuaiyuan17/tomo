@@ -20,7 +20,10 @@ import {
   isListedMemoryPath,
   isPeopleMemoryPath,
   isPrivateMemoryPath,
+  isSpaceCoreMemoryPath,
+  isSpaceMemoryPath,
   memoryVersion,
+  SPACE_MEMORY_CORE_KB,
   readMemoryFile,
   MEMORY_FILE_HARD_KB,
   MEMORY_HARD_KB,
@@ -68,6 +71,12 @@ export interface MemoryAccess {
   view?: MemoryViewLike;
   /** Who writes, for the ledger (memory/origin.ts). Absent: `unknown`. */
   origin?: string;
+  /**
+   * A space's turn: its folder (`spaceMemoryDir`). Every path it gives is
+   * relative to that folder and is resolved inside it; nothing else is read
+   * or written. Absent: `private/spaces/` is read-only.
+   */
+  spaceDir?: string;
 }
 
 /** The one folder a sub-session writes in. */
@@ -159,6 +168,14 @@ export const CONTENT_FILE_REFUSAL =
 function subsessionMark(id: string, date: string): string {
   return `<!-- written by sub-session ${id}, ${date} -->`;
 }
+
+/** A listed topic file, or a space's file other than its MEMORY.md: what memory_list shows by its description. */
+function needsDescription(rel: string): boolean {
+  return isListedMemoryPath(rel) || (isSpaceMemoryPath(rel) && !isSpaceCoreMemoryPath(rel));
+}
+
+export const SPACE_MEMORY_WRITE_REFUSAL =
+  "private/spaces/ holds each space's own memory, which only that space writes. Read it here; to change it, ask in the space.";
 
 const READ_ONLY_REFUSAL =
   "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.";
@@ -252,6 +269,10 @@ export class MemoryStore {
     if (parts.some((p) => p.startsWith("."))) {
       throw new MemoryToolError(`${path}: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.`);
     }
+    if (access.spaceDir !== undefined) {
+      parts.unshift(...access.spaceDir.split("/"));
+      if (parts.length > MEMORY_PATH_MAX_DEPTH) throw new MemoryToolError(`${path} is too deep: at most ${MEMORY_PATH_MAX_DEPTH - access.spaceDir.split("/").length} levels.`);
+    }
     rel = parts.join("/");
     if (!/\.md$/i.test(rel)) throw new MemoryToolError(`${rel}: memory files are Markdown, so the path ends in .md.`);
     if (isPeopleMemoryPath(rel)) throw new MemoryToolError(PEOPLE_PATH_REFUSAL);
@@ -264,6 +285,7 @@ export class MemoryStore {
     if (mode === "write" && access.canWrite && access.privateBarred && access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
     if (access.privateBarred && isOtherGroupMemoryPath(rel, access.groupDir)) throw new MemoryToolError(OTHER_GROUP_REFUSAL);
     if (access.privateBarred && access.view && !isMemoryPathVisible(rel, access.view, access.groupDir)) throw new MemoryToolError(HIDDEN_MEMORY_REFUSAL);
+    if (mode === "write" && access.spaceDir === undefined && isSpaceMemoryPath(rel)) throw new MemoryToolError(SPACE_MEMORY_WRITE_REFUSAL);
     if (mode === "write") {
       if (!access.canWrite) throw new MemoryToolError(READ_ONLY_REFUSAL);
       if (access.subsession !== undefined && (!isInsideMemoryFolder(rel, SUBSESSION_WRITE_FOLDER) || isCoreMemoryPath(rel))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
@@ -290,7 +312,9 @@ export class MemoryStore {
 
   /** Null when absent. Real location checked after opening, so a path swapped for a link mid-call reads nothing it shouldn't. */
   private current(r: Resolved, access: MemoryAccess): Current | null {
-    const read = readMemoryFile(r.abs, this.root(), access.privateBarred, access.groupDir);
+    // A space's file must really be in its folder: a folder swapped for a link reads nothing outside it.
+    const within = access.spaceDir !== undefined ? join(this.root(), access.spaceDir) : this.root();
+    const read = readMemoryFile(r.abs, within, access.privateBarred, access.groupDir);
     if (read === null) return null;
     if ("refused" in read) {
       if (read.refused === "private") throw new MemoryToolError(PRIVATE_BARRED_REFUSAL);
@@ -334,6 +358,13 @@ export class MemoryStore {
 
   /** A write that does not grow a dimension is never refused for it, so an over-limit file can always shrink. */
   private checkSize(rel: string, before: string | null, after: string): string | undefined {
+    if (isSpaceCoreMemoryPath(rel)) {
+      const a = Buffer.byteLength(after, "utf8");
+      if (a > SPACE_MEMORY_CORE_KB * KB && a > (before === null ? 0 : Buffer.byteLength(before, "utf8"))) {
+        throw new MemoryToolError(`MEMORY.md would be ${kb(a)}, over its ${SPACE_MEMORY_CORE_KB} KB limit. Write this to another file instead, or shorten MEMORY.md first.`);
+      }
+      return undefined;
+    }
     if (isCoreMemoryPath(rel)) {
       const a = coreSize(after);
       const b = before === null ? { lines: 0, bytes: 0 } : coreSize(before);
@@ -387,6 +418,8 @@ export class MemoryStore {
     if (access.privateBarred && landsInPrivate(real, { cwd: root, memoryDir: root, privateDir: join(root, PRIVATE_MEMORY_SUBDIR) })) {
       throw new MemoryToolError(PRIVATE_BARRED_REFUSAL);
     }
+    // A space's write, by its real place too: inside its own folder.
+    if (access.spaceDir !== undefined && !isInsideExact(real, join(root, access.spaceDir))) throw new MemoryToolError(`${r.rel} leads outside this space's memory; memory tools don't follow links.`);
     // A sub-session's write, by its real place too.
     if (access.subsession !== undefined && !isInsideExact(real, join(root, SUBSESSION_WRITE_FOLDER))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
     // The real place, not the spelled one, inside the turn's own group folder.
@@ -494,6 +527,8 @@ export class MemoryStore {
         if (!above) throw new MemoryToolError(HIDDEN_MEMORY_REFUSAL);
       }
     }
+    // A space lists its own folder, whatever it names in it.
+    if (access.spaceDir !== undefined) folder = folder ? `${access.spaceDir}/${folder}` : access.spaceDir;
     const root = this.root();
     const collected = collectMemoryFiles({ memoryDir: root, excludePrivate: access.privateBarred, ownGroupDir: access.groupDir, prefix: folder, includeUnlisted: true, now: this.now });
     const all = { ...collected, entries: this.visibleOnly(access, collected.entries) };
@@ -560,6 +595,9 @@ export class MemoryStore {
       includeCores: true,
       // Not read at all, so a big journal doesn't use up the time the other files need.
       skipJournal: !opts.journal,
+      // The spaces' memory goes with the journal; a space searches its own folder only.
+      includeSpaces: opts.journal === true,
+      ...(access.spaceDir !== undefined ? { prefix: access.spaceDir } : {}),
       withContent: true,
       // Bounded by time, not by a file count, so no part of a large tree is out of reach for good.
       maxFiles: Number.POSITIVE_INFINITY,
@@ -634,7 +672,7 @@ export class MemoryStore {
     } else if (cur.version !== ifVersion) {
       throw this.stale(r.rel, cur);
     }
-    if (isListedMemoryPath(r.rel) && descriptionProblem(content) !== null) throw this.missingDescription(r.rel);
+    if (needsDescription(r.rel) && descriptionProblem(content) !== null) throw this.missingDescription(r.rel);
     const note = this.checkSize(r.rel, cur?.text ?? null, content);
     const kept = cur ? this.keep(r, cur) : undefined;
     const version = this.write(r, access, cur, content);
@@ -652,7 +690,7 @@ export class MemoryStore {
     if (at < 0) throw new MemoryToolError(`\`old\` does not appear in ${r.rel}. Read the file with memory_read and copy the text exactly.`);
     if (cur.text.indexOf(oldText, at + 1) >= 0) throw new MemoryToolError(`\`old\` appears more than once in ${r.rel}. Widen it with nearby text until it appears exactly once.`);
     const next = cur.text.slice(0, at) + newText + cur.text.slice(at + oldText.length);
-    if (isListedMemoryPath(r.rel) && descriptionProblem(cur.text) === null && descriptionProblem(next) !== null) throw this.missingDescription(r.rel);
+    if (needsDescription(r.rel) && descriptionProblem(cur.text) === null && descriptionProblem(next) !== null) throw this.missingDescription(r.rel);
     const note = this.checkSize(r.rel, cur.text, next);
     // A replacement that shortens the file is the one that loses content worth
     // keeping; so is any rewrite of bytes that weren't valid UTF-8.
@@ -696,7 +734,7 @@ export class MemoryStore {
       if (err === exists) throw err;
       if (!isEnoent(err)) throw err;
     }
-    if (isListedMemoryPath(b.rel) && !isListedMemoryPath(a.rel) && descriptionProblem(cur.text) !== null) throw this.missingDescription(b.rel);
+    if (needsDescription(b.rel) && !needsDescription(a.rel) && descriptionProblem(cur.text) !== null) throw this.missingDescription(b.rel);
     this.placeOk(a, access);
     this.placeOk(b, access);
     mkdirSync(dirname(b.abs), { recursive: true });

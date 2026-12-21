@@ -4,11 +4,11 @@ Status: built in this PR, as agreed in review. What the page does: `docs/web-ui.
 
 ## What a space is
 
-A conversation the owner creates and names, beside the main DM: in effect a group whose only member is the owner. Each space is its own session, `space:<id>`, with its own instructions. By default a turn carries only those instructions: no persona files, no memory, no tools. Each of those can be opened per space later; this PR builds none of the switches. A space can be pinned to the sidebar or not.
+A conversation the owner creates and names, beside the main DM: in effect a group whose only member is the owner. Each space is its own session, `space:<id>`, with its own instructions. A turn carries those instructions and the space's own memory (below): no persona files, none of the owner's memory, and no tool but its memory tools. A space can be pinned to the sidebar or not.
 
 A first space might be "Rewrite": paste a draft, get it back in the owner's voice (`docs/examples/space-rewrite.example.md` is an example; nobody's real instructions ship in the repository).
 
-How a space links to the main DM (shared memory, forwarding, hand-offs) is a later design. Here a space stands alone: it reads and writes no memory, and nothing moves between it and the DM.
+How a space links to the main DM (forwarding, hand-offs) is a later design. A space reads and writes only its own memory; the owner's conversation can read that memory when asked, and nothing else moves between them.
 
 ## How it follows groups
 
@@ -21,7 +21,8 @@ How a space links to the main DM (shared memory, forwarding, hand-offs) is a lat
 | Title, list | `chatTitle` on the registry entry, set from inbound | `data/spaces/spaces.json` (id, title, pinned), since a space exists before its first message; the daemon alone writes it, under `file-lock.ts`; the web process reads it for the catalog |
 | Instructions | (none) | `data/spaces/<id>/INSTRUCTIONS.md`, written by the daemon |
 | Prompt | `buildSystemPrompt` with the shared variant | `buildSessionPrompt` (`agent/session-prompt.ts`) takes the space's instructions as its static prompt, as sub-sessions take theirs; `# SESSION` and `# RUNTIME` stay |
-| Tools | per group policy | none: `tools: []`, no `tomo-internal`, no external MCP, plugins, skills or CLAUDE.md (`sdk-options.ts`); on OpenCode `builtinTools: []`, `tools: []` (`opencode-wiring.ts`) |
+| Tools | per group policy | its six memory tools only (`SPACE_MEMORY_TOOL_NAMES`): `tools: []`, `tomo-internal` with those tools alone and `allowedTools` naming them, no external MCP, plugins, skills or CLAUDE.md (`sdk-options.ts`); on OpenCode `builtinTools: []` and those tools (`opencode-wiring.ts`) |
+| Memory | its folder under `groups/` | `memory/private/spaces/<id>/` (below) |
 | Compaction | LCM | the runtime's own, as sub-sessions (`usesLcmCompact` false): LCM nudges call tools a space does not have |
 | Web list | session picker (`data.ts` `catalog()`, `sidebar.tsx` `SessionPicker`), read-only | the same picker, writable (`WebSession.kind` `"space"`); a pinned space also gets its own sidebar line |
 | Web writes | refused | owner only: `api/chat.ts` and `WebChannel.receiveOne` accept the owner's DM or a space |
@@ -31,14 +32,22 @@ How a space links to the main DM (shared memory, forwarding, hand-offs) is a lat
 ## Security
 
 - **Owner only.** Writes behind the owner gate; spaces are listed only to the signed-in browser. No group, sub-session or chat channel has a route into a space.
-- **No tools.** A turn cannot read files, run commands, read memory or send anything, whatever the pasted text says. Defence in depth: `buildTomoInternalTools` and the external MCP list return nothing for a space key even if the options were changed.
+- **Its memory tools only.** A turn cannot read files, run commands, read the owner's memory or send anything, whatever the pasted text says. Defence in depth: `buildTomoInternalTools` returns only the space's memory tools for a space key, OpenCode keeps only those names, and the external MCP list is empty even if the options were changed.
 - **Where the data lives.** `data/` is closed to sandboxed groups like the rest of Tomo's state. An unsandboxed group's shell can read `~/.tomo/data`, spaces included, exactly as it can read the DM transcripts there today. This is "no worse than now", not a protection.
 - **No per-token deltas on the shared stream.** Replies go out in whole blocks, like every other web turn. Partial text would need an owner filter on the shared SSE stream, which it does not have; adding token streaming is out of scope.
 
+## A space's memory
+
+- **Where.** `memory/private/spaces/<id>/`: a `MEMORY.md` and any topic files. Under `private/`, so the private-memory guard and the group sandbox keep groups, summoned turns, guests and a group's sub-sessions out, as for the rest of private memory; backups and the kept old versions (`data/memory-history`) cover it like any memory file.
+- **The space.** Its prompt carries its own `MEMORY.md` (at most `SPACE_MEMORY_CORE_KB`, 8 KB; the tools refuse to grow it past that) as it was when the conversation began. Its tools are `memory_list`, `memory_read`, `memory_search`, `memory_write`, `memory_str_replace` and `memory_append`, with `MemoryAccess.spaceDir`: every path is relative to its folder and resolved inside it (`MemoryStore.resolve`), listing and search stay in it, and the answers name paths as the space gave them. No move or delete. Topic files need a description; its `MEMORY.md` does not.
+- **The owner's conversation: nothing unasked.** The memory files list, the change notes, the memory status, the weekly `said` scan and every other walk of memory skip `private/spaces/` without reading it (`collectMemoryFiles`, `isListedMemoryPath`), so the prompt, the tool schemas and each turn are the same with or without space memory (tests: `workspace.test.ts`, `space-memory.test.ts`). It reads on request: `memory_read` with the path, `memory_list` with the folder, `memory_search` with `include_journal` (its description names the folder). It writes none of it: the memory tools refuse (`SPACE_MEMORY_WRITE_REFUSAL`), and the memory-store guard refuses a direct write or removal there in every `storeGuard` mode.
+- **Not checked, not shown.** A space's writes are not in the memory ledger and the outside-edit scan skips the folder, so the nightly check never covers them; the web Memory page shows no private memory. Its conversation is compacted by the runtime, not rolled up with the owner's.
+
 ## Not in this PR
 
-- Any link with the owner DM (memory, forwarding, hand-offs, notifications).
-- Per-space switches for persona files, memory or tools.
+- Any link with the owner DM (forwarding, hand-offs, notifications).
+- Per-space switches for persona files or more tools.
+- Deleting a space (and what happens to its memory).
 - Learning from edits (paste back what was sent, suggest instruction changes).
 - Token streaming.
 - Reaching a space from Telegram or iMessage.

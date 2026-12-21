@@ -21,7 +21,8 @@ import { memoryHistoryDir } from "../memory/history.js";
 import { MemoryLedger, memoryLedgerMissedPath } from "../memory/ledger.js";
 import { groupOrigin, taskOrigin, TURN_ORIGIN } from "../memory/origin.js";
 import { join } from "node:path";
-import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, spaceIdFromSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
+import { spaceMemoryDir } from "../workspace/memory-index.js";
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { managedReady, managedRepo } from "../agent/managed/wiring.js";
@@ -73,8 +74,8 @@ function callIdOf(extra: unknown): string | undefined {
  * audience at call time (`CallerScope`).
  */
 export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTool[] {
-  // A space has no tools (sdk-options.ts, opencode-wiring.ts); none are built for it either.
-  if (isSpaceSessionKey(callerSessionKey)) return [];
+  // A space has its own memory and nothing else (sdk-options.ts, opencode-wiring.ts).
+  if (isSpaceSessionKey(callerSessionKey)) return spaceMemoryTools(callerSessionKey);
   const scope = callerScope(ports, callerSessionKey);
   if (isTaskSessionKey(callerSessionKey)) return withoutDenied(buildSubsessionTools(ports, callerSessionKey), ports.access.taskToolsDenied(callerSessionKey));
 
@@ -113,6 +114,22 @@ export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: s
     ...permissionTools(scope),
     ...ownerTakeoverTools(scope),
   ], denied);
+}
+
+/**
+ * A space's memory tools, in its own folder (`private/spaces/<id>/`). Not in
+ * the ledger: the nightly check and the outside-edit scan leave the spaces'
+ * memory alone. A key that names no well-formed space gets none.
+ */
+function spaceMemoryTools(callerSessionKey: string): RuntimeTool[] {
+  const id = spaceIdFromSessionKey(callerSessionKey);
+  if (id === undefined) return [];
+  const spaceDir = spaceMemoryDir(id);
+  return buildMemoryTools({
+    store: () => new MemoryStore({ memoryDir: join(config.workspaceDir, "memory"), historyDir: memoryHistoryDir(config.tomoHome) }),
+    access: () => ({ privateBarred: false, canWrite: true, canWriteCore: false, spaceDir, origin: callerSessionKey }),
+    spaceDir,
+  });
 }
 
 /** The owner's DM only, and refused on a turn a group is part of (a summoned group, full access or not). */

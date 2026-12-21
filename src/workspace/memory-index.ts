@@ -46,6 +46,33 @@ export function isPrivateMemoryPath(rel: string): boolean {
   return folded(rel)[0] === PRIVATE_MEMORY_SUBDIR;
 }
 
+/**
+ * Each space's own memory: `private/spaces/<id>/`. Written by that space only;
+ * the memory files list, the scans and the checks leave it out, so the owner's
+ * conversation carries none of it unless it asks (memory_read, memory_list
+ * with the folder, memory_search with include_journal).
+ */
+export const SPACES_MEMORY_DIR = `${PRIVATE_MEMORY_SUBDIR}/spaces`;
+
+/** A space's MEMORY.md: its prompt carries it whole, so the tools don't let it grow past this. */
+export const SPACE_MEMORY_CORE_KB = 8;
+
+export function spaceMemoryDir(spaceId: string): string {
+  return `${SPACES_MEMORY_DIR}/${spaceId}`;
+}
+
+/** At or under `private/spaces/`, folded as the private-memory guard compares. */
+export function isSpaceMemoryPath(rel: string): boolean {
+  const f = folded(rel);
+  return f.length >= 2 && f[0] === PRIVATE_MEMORY_SUBDIR && f[1] === "spaces";
+}
+
+/** A space's own MEMORY.md: `private/spaces/<id>/MEMORY.md`, which its prompt carries. */
+export function isSpaceCoreMemoryPath(rel: string): boolean {
+  const f = folded(rel);
+  return f.length === 4 && isSpaceMemoryPath(rel) && f[3] === "memory.md";
+}
+
 /** Where group chats save: one folder per group, `groups/<dir>/`. */
 export const GROUPS_MEMORY_SUBDIR = "groups";
 
@@ -133,10 +160,10 @@ export function isArchiveMemoryPath(rel: string): boolean {
   return folded(rel).slice(0, -1).includes("archive");
 }
 
-/** Not the cores, journal/, archive/, the people registry or attachments. */
+/** Not the cores, journal/, archive/, the spaces' memory, the people registry or attachments. */
 export function isListedMemoryPath(rel: string): boolean {
   return !isCoreMemoryPath(rel) && !isJournalMemoryPath(rel) && !isArchiveMemoryPath(rel)
-    && !isPeopleMemoryPath(rel) && !isIncomingMemoryPath(rel);
+    && !isPeopleMemoryPath(rel) && !isIncomingMemoryPath(rel) && !isSpaceMemoryPath(rel);
 }
 
 /** Folded and literal blocks are joined by spaces; quotes dropped. */
@@ -269,6 +296,8 @@ export interface CollectOptions {
   skipGroups?: boolean;
   /** Leave out journal/ folders, without reading them, also with `includeUnlisted`. */
   skipJournal?: boolean;
+  /** Walk into `private/spaces/` too. Without it the spaces' memory is not read at all, unless `prefix` lies in it. */
+  includeSpaces?: boolean;
   /** Stop after this many files (default 5000). */
   maxFiles?: number;
   /** Stop after this long (default 500 ms). */
@@ -321,6 +350,7 @@ export function collectMemoryFiles(opts: CollectOptions): { entries: MemoryFileE
         // Nothing under journal/ or archive/ can be listed: without includeUnlisted, don't spend the budget there.
         if (!opts.includeUnlisted && ["journal", "archive"].includes(foldPath(name))) continue;
         if (opts.skipJournal && foldPath(name) === "journal") continue;
+        if (isSpaceMemoryPath(rel) && !opts.includeSpaces && !(prefix && isSpaceMemoryPath(prefix))) continue;
         if (depth < 8) walk(rel, depth + 1);
         continue;
       }

@@ -157,6 +157,30 @@ describe("buildSystemPrompt", () => {
     });
   });
 
+  describe("the spaces' memory", () => {
+    const memoryDir = join(TOMO_WORKSPACE, "memory");
+    afterEach(() => {
+      rmSync(join(memoryDir, "private"), { recursive: true, force: true });
+      rmSync(join(memoryDir, "travel.md"), { force: true });
+    });
+
+    it("adds not a byte to the owner's prompt or the memory it tracks for change notes", () => {
+      mkdirSync(join(memoryDir, "private"), { recursive: true });
+      writeFileSync(join(memoryDir, "travel.md"), "---\ndescription: Trips.\n---\n- Tokyo\n");
+      writeFileSync(join(memoryDir, "private", "health.md"), "---\ndescription: Health.\n---\n- x\n");
+      const before = { full: buildSystemPrompt(), shared: buildSystemPrompt({ shared: true }), group: buildSystemPrompt({ isGroup: true }), lines: promptContextSnapshot() };
+      const space = join(memoryDir, "private", "spaces", "c1");
+      mkdirSync(join(space, "journal"), { recursive: true });
+      writeFileSync(join(space, "MEMORY.md"), "- SPACE-CORE-MARK\n");
+      for (let i = 0; i < 20; i++) writeFileSync(join(space, `note-${i}.md`), `---\ndescription: SPACE-TOPIC-MARK ${i}.\n---\n- x\n`);
+      writeFileSync(join(space, "journal", "2026-12-21.md"), "- SPACE-JOURNAL-MARK\n");
+      const after = { full: buildSystemPrompt(), shared: buildSystemPrompt({ shared: true }), group: buildSystemPrompt({ isGroup: true }), lines: promptContextSnapshot() };
+      expect(after.full).toContain("private/health.md");
+      expect(Buffer.byteLength(after.full)).toBe(Buffer.byteLength(before.full));
+      expect(after).toEqual(before);
+    });
+  });
+
   describe("prompt context snapshot", () => {
     const memoryDir = join(TOMO_WORKSPACE, "memory");
     const memoryFile = join(memoryDir, "MEMORY.md");

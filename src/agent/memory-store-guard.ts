@@ -6,6 +6,7 @@ import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
 import { ALLOW, deny } from "../runtime/tool-gate.js";
 import { asPreToolUseHook } from "./claude-tool-call.js";
 import { abs, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
+import { isSpaceMemoryPath, SPACES_MEMORY_DIR } from "../workspace/memory-index.js";
 import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, writerAt, redirectTargets } from "./bash-write-targets.js";
 
 /**
@@ -20,7 +21,8 @@ import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, wri
  *
  * `memory.storeGuard`: `enforce` (default), `warn` (allow and log, to find
  * direct writers), `off`. A private-memory-barred turn always denies: the
- * shared core it would write goes into the owner's prompt.
+ * shared core it would write goes into the owner's prompt. So does a write
+ * into the spaces' memory (`private/spaces/`), which only each space writes.
  */
 export type MemoryStoreGuardMode = "enforce" | "warn" | "off";
 
@@ -134,12 +136,18 @@ function withoutHeredocBodies(command: string): string {
 }
 
 function bashMemoryWrite(command: string, ctx: Ctx): string | null {
+  return bashMemoryWrites(command, ctx, false)[0] ?? null;
+}
+
+/** The memory paths a command writes: the first only, or with `all` every one (for the spaces' check). */
+function bashMemoryWrites(command: string, ctx: Ctx, all: boolean): string[] {
+  const found: string[] = [];
   for (const { segment, cwd } of storeCommandSegments(withoutHeredocBodies(command), ctx.cwd)) {
     const here = { cwd, memoryDir: ctx.memoryDir };
     // Every `>` counts: a segment cut at `$(` can hold half of a quoted run.
     for (const t of redirectTargets(segment, true)) {
       const hit = isMemoryNote(t, here);
-      if (hit) return hit;
+      if (hit) { found.push(hit); if (!all) return found; }
     }
     // Words as the shell splits them (a quoted path keeps its spaces), without redirections.
     const words = argumentWords(segment);
@@ -151,7 +159,7 @@ function bashMemoryWrite(command: string, ctx: Ctx): string | null {
     if (verb === "dd") {
       for (const of of args.filter((w) => w.startsWith("of=")).map((w) => w.slice(3))) {
         const hit = isMemoryNote(of, here);
-        if (hit) return hit;
+        if (hit) { found.push(hit); if (!all) return found; }
       }
       continue;
     }
@@ -162,7 +170,7 @@ function bashMemoryWrite(command: string, ctx: Ctx): string | null {
       const sources = t !== -1 ? operands.filter((o) => o !== dest) : operands.slice(0, -1);
       if (dest === undefined) continue;
       const hit = isMemoryNote(dest, here) ?? (sources.some((src) => isMarkdown(src) || maybeDir(src, cwd)) ? intoMemoryFolder(dest, here) : undefined);
-      if (hit) return hit;
+      if (hit) { found.push(hit); if (!all) return found; }
       continue;
     }
     if (verb === "mv") {
@@ -171,20 +179,20 @@ function bashMemoryWrite(command: string, ctx: Ctx): string | null {
       const sources = operands.slice(0, -1);
       for (const s of sources) {
         const hit = isMemoryTree(s, here);
-        if (hit) return hit;
+        if (hit) { found.push(hit); if (!all) return found; }
       }
       if (dest !== undefined) {
         const hit = isMemoryNote(dest, here) ?? (sources.some((src) => isMarkdown(src) || maybeDir(src, cwd)) ? intoMemoryFolder(dest, here) : undefined);
-        if (hit) return hit;
+        if (hit) { found.push(hit); if (!all) return found; }
       }
       continue;
     }
     for (const o of operands) {
       const hit = DESTRUCTIVE.has(verb) ? isMemoryTree(o, here) : isMemoryNote(o, here);
-      if (hit) return hit;
+      if (hit) { found.push(hit); if (!all) return found; }
     }
   }
-  return null;
+  return found;
 }
 
 /** A folder under memory/ (not an attachment folder) a `.md` is copied or moved into. */
@@ -214,6 +222,22 @@ export function memoryGuardCallTarget(call: ToolCall, ctx: Ctx, judge: (call: To
   }
 }
 
+/** Does any path the call writes (every one in a command, not only the first) reach the spaces' memory? */
+function writesSpaceMemory(call: ToolCall, first: string, ctx: Ctx): boolean {
+  let targets = [first];
+  if (call.kind === "shell" && call.command !== undefined) {
+    try { targets = bashMemoryWrites(call.command, ctx, true); } catch { /* judged by the first, which was found */ }
+  }
+  return targets.some((t) => reachesSpaceMemory(t, ctx));
+}
+
+/** The spaces' memory, or a folder holding it: only each space writes there (its memory tools), in every mode. */
+function reachesSpaceMemory(target: string, ctx: Ctx): boolean {
+  const rel = underMemory(target, ctx);
+  if (rel === undefined) return containsMemory(target, ctx);
+  return rel === "" || isSpaceMemoryPath(rel) || `${SPACES_MEMORY_DIR}/`.startsWith(`${rel.replace(/\/+$/, "")}/`);
+}
+
 /**
  * The gate. `mode`, `memoryDir` and `barred` are read per call; `barred` (the
  * turn is private-memory-barred) makes it `enforce` whatever the mode.
@@ -226,10 +250,11 @@ export function memoryStoreGate(
   barred: (agentId?: string) => boolean = () => false,
 ): ToolGate {
   return (call) => {
-    const m = barred(call.caller?.agentId) ? "enforce" : mode();
-    if (m === "off") return ALLOW;
-    const target = memoryGuardCallTarget(call, { cwd, memoryDir: join(workspaceDir(), "memory") });
+    const ctx = { cwd, memoryDir: join(workspaceDir(), "memory") };
+    const target = memoryGuardCallTarget(call, ctx);
     if (target === null) return ALLOW;
+    const m = barred(call.caller?.agentId) || writesSpaceMemory(call, target, ctx) ? "enforce" : mode();
+    if (m === "off") return ALLOW;
     // The type can be there without an id: the session's own thread in a session that runs as an agent.
     const { agentType, agentId } = call.caller ?? {};
     const who = { key: sessionKey, tool: call.name, path: target, ...(agentType ? { agentType } : {}), ...(agentId ? { agentId } : {}) };

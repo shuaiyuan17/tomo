@@ -637,6 +637,22 @@ describe("memoryStoreGate: a call that is not Claude's", () => {
     expect(await judge({ name: "Monitor", input: { command: "echo x > memory/a.md" }, kind: "other", background: true })).toStrictEqual({ allow: true });
   });
 
+  it("refuses a write into the spaces' memory, or removing a folder that holds it, in every mode", async () => {
+    for (const mode of ["enforce", "warn", "off"] as const) {
+      expect(await judge(write("memory/private/spaces/c1/MEMORY.md"), mode), mode).toStrictEqual(refused);
+      expect(await judge(write("memory/Private/Spaces/c1/notes.md"), mode), mode).toStrictEqual(refused);
+      expect(await judge(shell("echo x >> memory/private/spaces/c1/MEMORY.md"), mode), mode).toStrictEqual(refused);
+      expect(await judge(shell("rm -rf memory/private/spaces"), mode), mode).toStrictEqual(refused);
+      expect(await judge(shell("rm -rf memory/private"), mode), mode).toStrictEqual(refused);
+      // Not only the first path a command writes.
+      expect(await judge(shell("mv memory/private/work.md memory/private/spaces/c1/MEMORY.md"), mode), mode).toStrictEqual(refused);
+      expect(await judge(shell("echo a > memory/a.md; echo b > memory/private/spaces/c1/MEMORY.md"), mode), mode).toStrictEqual(refused);
+    }
+    // The rest of memory/ still follows the mode.
+    expect(await judge(write("memory/private/travel.md"), "off")).toStrictEqual({ allow: true });
+    expect(await judge(write("memory/private/spaces.md"), "off")).toStrictEqual({ allow: true });
+  });
+
   it("the caller's type is logged with or without an id", async () => {
     await judge({ ...write("memory/travel.md"), caller: { agentType: "researcher" } });
     expect(logged.calls[0][1]).toStrictEqual({ key: "dm:owner", tool: "apply_patch", path: "memory/travel.md", agentType: "researcher" });

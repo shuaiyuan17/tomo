@@ -85,6 +85,17 @@ describe("the first scan", () => {
 });
 
 describe("edits outside the memory tools", () => {
+  it("leaves the spaces' memory alone: a space writes there without the ledger, and the nightly check does not cover it", () => {
+    hand("a.md", topic("- a\n"));
+    mkdirSync(join(mem, "private", "spaces", "c1"), { recursive: true });
+    hand("private/spaces/c1/MEMORY.md", "- first\n");
+    scanNow();
+    hand("private/spaces/c1/MEMORY.md", "- changed\n");
+    hand("private/spaces/c1/notes.md", topic("- new\n"));
+    expect(scanNow()).toEqual({ baseline: false, recorded: 0, partial: false });
+    expect(db().all<{ path: string }>("SELECT path FROM memory_file_versions ORDER BY path").map((r) => r.path)).toEqual(["a.md"]);
+  });
+
   it("a change, a new file and a deletion by hand are one row each: origin outside, no text, never checked", () => {
     hand("a.md", topic("- a\n"));
     hand("b.md", topic("- b\n"));

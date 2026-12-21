@@ -178,7 +178,7 @@ Scrolling never moves you against your intent.
 
 ### Spaces
 
-A space is a conversation the owner makes and names, apart from the DM: its own session (`space:<id>`), whose prompt is only the instructions written for it. No persona files, memory or tools; nothing moves between it and the DM. Design: `docs/spaces-design.md`.
+A space is a conversation the owner makes and names, apart from the DM: its own session (`space:<id>`), whose prompt is the instructions written for it and its own memory's MEMORY.md. No persona files or other tools; its memory (`memory/private/spaces/<id>/`) is written only by the space, and the DM reads it only when asked. Design: `docs/spaces-design.md`.
 
 - **Sidebar**: "Spaces" with **+** (New space: a name, 60 characters at most), the pinned ones as places to go, and for the space on screen **Instructions**, rename and pin. Every space is also in the conversation picker and the command palette, tagged "space".
 - **Instructions**: the whole of the space's prompt, edited in place (32 KiB). Saving starts the space's next conversation, as `/new` would (a running turn is stopped): the SDK resends a conversation's first prompt on every resume. A save over instructions changed elsewhere is refused (409 `space_changed`).

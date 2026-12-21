@@ -138,7 +138,7 @@ export class LiveSessionManager {
   private dispatches = new Map<string, Set<{ interrupted: boolean }>>();
   /**
    * Per-key generation, bumped by suspendForRewind, a forced compaction's
-   * hold and /new. A build that sees it (or the SDK id it resumes) changed
+   * hold, /new and retirePrompt. A build that sees it (or the SDK id it resumes) changed
    * refuses to publish a session from before.
    */
   private generations = new Map<string, number>();
@@ -1004,6 +1004,13 @@ export class LiveSessionManager {
    */
   closeToResume(key: string, session = this.liveSessions.get(key)): void {
     if (session && this.liveSessions.get(key) === session && !this.closingWait(key)) this.closeTimedOut(key, session);
+  }
+
+  /** The key's prompt changed: its live session is closed at its next idle boundary, and the conversation resumes on the new prompt. */
+  retirePrompt(key: string): void {
+    // A build under way read the old prompt: it is discarded and built again.
+    this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
+    this.promptRetirement.retireKey(key);
   }
 
   /** /new: close the session and end every dispatched turn, none retried (it would run in the new conversation). */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { pinOwnerFirst } from "../web/src/session-order.js";
+import { pickerSessions, pinOwnerFirst } from "../web/src/session-order.js";
 
 const s = (id: string) => ({ id, title: id });
 const ids = (list: Array<{ id: string }>) => list.map((x) => x.id);
@@ -37,9 +37,14 @@ describe("session picker order: the main session first", () => {
     expect(out[0]).toBe(sessions[1]);
   });
 
+  it("lists no space: they have their own section in the sidebar", () => {
+    const list = [{ id: "g", kind: "group" }, { id: "c1", kind: "space" }, { id: "owner", kind: "dm" }, { id: "c2", kind: "space" }];
+    expect(ids(pickerSessions(list, "owner"))).toEqual(["owner", "g"]);
+  });
+
   it("the picker renders the pinned list, not the raw catalog order", () => {
     const main = readFileSync(new URL("../web/src/sidebar.tsx", import.meta.url), "utf8");
-    expect(main).toMatch(/pinOwnerFirst\(sessions, ownerId\)/);
+    expect(main).toMatch(/pickerList\(sessions, ownerId\)/);
     expect(main).toMatch(/pickerSessions\.map\(/);
     expect(main).not.toMatch(/\{sessions\.map\(\(s\) => <DropdownMenuRadioItem/);
   });

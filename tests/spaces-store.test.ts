@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { instructionsRevision, SpaceError, spacesDir, SpaceStore } from "../src/spaces/store.js";
-import { MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACES } from "../src/spaces/limits.js";
+import { isSpaceIcon, MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACES, SPACE_ICON_CHOICES } from "../src/spaces/limits.js";
 import { buildSpacePrompt } from "../src/spaces/prompt.js";
 import { spaceContextFor } from "../src/spaces/context.js";
 import { SPACE_MEMORY_CORE_KB } from "../src/workspace/memory-index.js";
@@ -20,7 +20,7 @@ const code = (fn: () => unknown): string | undefined => {
 describe("SpaceStore", () => {
   it("has no spaces before the first is made, and hands out c1, c2, … in order", () => {
     expect(store.list()).toEqual([]);
-    expect(store.create("  Rewrite \n drafts ")).toEqual({ id: "c1", title: "Rewrite drafts", pinned: false, createdAt: 1_000 });
+    expect(store.create("  Rewrite \n drafts ")).toEqual({ id: "c1", title: "Rewrite drafts", createdAt: 1_000 });
     expect(store.create("Notes").id).toBe("c2");
     expect(new SpaceStore(home).list().map((s) => s.id)).toEqual(["c1", "c2"]);
   });
@@ -32,12 +32,42 @@ describe("SpaceStore", () => {
     expect(statSync(join(spacesDir(home), "c1", "INSTRUCTIONS.md")).mode & 0o777).toBe(0o600);
   });
 
-  it("renames and pins, and refuses a title that is empty or too long", () => {
+  it("renames, and refuses a title that is empty or too long", () => {
     store.create("Rewrite");
-    expect(store.update("c1", { pinned: true, title: "Rewrite 2" })).toMatchObject({ title: "Rewrite 2", pinned: true });
+    expect(store.update("c1", { title: "Rewrite 2" })).toMatchObject({ title: "Rewrite 2" });
     expect(code(() => store.update("c1", { title: "   " }))).toBe("space_title_invalid");
     expect(code(() => store.create("x".repeat(61)))).toBe("space_title_invalid");
-    expect(code(() => store.update("c9", { pinned: true }))).toBe("space_not_found");
+    expect(code(() => store.update("c9", { title: "x" }))).toBe("space_not_found");
+  });
+
+  it("keeps one emoji as an icon, takes null as the default again, and refuses anything else", () => {
+    expect(store.create("Rewrite", "✍️")).toMatchObject({ icon: "✍️" });
+    expect(store.update("c1", { icon: "👨‍👩‍👧" }).icon).toBe("👨‍👩‍👧");
+    expect(store.update("c1", { icon: "🇯🇵" }).icon).toBe("🇯🇵");
+    expect(store.update("c1", { title: "Renamed" }).icon).toBe("🇯🇵");
+    expect(store.update("c1", { icon: null })).not.toHaveProperty("icon");
+    expect(store.update("c1", { icon: "👍🏽" }).icon).toBe("👍🏽");
+    expect(store.update("c1", { icon: "1️⃣" }).icon).toBe("1️⃣");
+    expect(store.update("c1", { icon: "🏴󠁧󠁢󠁳󠁣󠁴󠁿" }).icon).toBe("🏴󠁧󠁢󠁳󠁣󠁴󠁿");
+    expect(store.update("c1", { icon: "🇯🇵" }).icon).toBe("🇯🇵");
+    const refused = [
+      "", "a", "ab", "1", "<b>", "x".repeat(40), 1, true, {},
+      // Two emoji, a repeated skin tone, a combining mark, a bare regional indicator.
+      "🚀🚀", "👍🏽🏽", "🚀\u0301", "e\u0301", "🇯",
+      // Control characters, whitespace, direction marks.
+      " 🚀", "🚀\n", "\u0000🚀", "🚀\u0007", "\u202e🚀", "🚀\u200f", "\u2066🚀\u2069",
+      // Text-style symbols without the emoji presentation selector.
+      "✍", "❤",
+    ];
+    for (const icon of refused) {
+      expect(code(() => store.update("c1", { icon })), JSON.stringify(icon)).toBe("space_icon_invalid");
+      expect(code(() => store.create("New", icon)), JSON.stringify(icon)).toBe("space_icon_invalid");
+    }
+    // None of the refused ones was written.
+    expect(new SpaceStore(home).get("c1")?.icon).toBe("🇯🇵");
+    // Every icon the picker offers is one the store takes.
+    expect(SPACE_ICON_CHOICES.filter((icon) => !isSpaceIcon(icon))).toEqual([]);
+    expect(new Set(SPACE_ICON_CHOICES).size).toBe(SPACE_ICON_CHOICES.length);
   });
 
   it("stops at the limit", () => {
@@ -74,17 +104,48 @@ describe("SpaceStore", () => {
     }
   });
 
-  it("refuses an entry whose pinned is missing or not a boolean, for reading and writing, and leaves the file as it was", () => {
+  it("refuses an entry whose icon is not one emoji, for reading and writing, and leaves the file as it was", () => {
     mkdirSync(spacesDir(home), { recursive: true });
     const file = join(spacesDir(home), "spaces.json");
-    for (const pinned of [undefined, "true", 1, null]) {
-      const raw = JSON.stringify({ nextId: 2, spaces: [{ id: "c1", title: "A", createdAt: 1, ...(pinned === undefined ? {} : { pinned }) }] });
+    for (const entry of [{ icon: "ab" }, { icon: 1 }, { icon: null }, { icon: "" }, { archivedAt: "yes" }, { archivedAt: null }]) {
+      const raw = JSON.stringify({ nextId: 2, spaces: [{ id: "c1", title: "A", createdAt: 1, ...entry }] });
       writeFileSync(file, raw);
       expect(code(() => store.list()), raw).toBe("space_store_unreadable");
       expect(code(() => store.update("c1", { title: "B" })), raw).toBe("space_store_unreadable");
       expect(code(() => store.create("C")), raw).toBe("space_store_unreadable");
       expect(readFileSync(file, "utf8")).toBe(raw);
     }
+  });
+
+  it("reads a list from before icons, ignoring its pinned whatever it is, and writes it back without", () => {
+    mkdirSync(spacesDir(home), { recursive: true });
+    const file = join(spacesDir(home), "spaces.json");
+    writeFileSync(file, JSON.stringify({ nextId: 3, spaces: [{ id: "c1", title: "A", pinned: true, createdAt: 1 }, { id: "c2", title: "B", pinned: "yes", createdAt: 2 }] }));
+    expect(store.list()).toEqual([{ id: "c1", title: "A", createdAt: 1 }, { id: "c2", title: "B", createdAt: 2 }]);
+    store.update("c1", { title: "A2" });
+    expect(readFileSync(file, "utf8")).not.toContain("pinned");
+  });
+
+  it("deletes a space by a mark: off the list and refused, its files where they were, its id never handed out again", () => {
+    store.create("Rewrite", "✍️");
+    store.writeInstructions("c1", "Be brief.", null);
+    store.create("Other");
+    expect(store.remove("c1")).toEqual({ id: "c1", title: "Rewrite", icon: "✍️", createdAt: 1_000, archivedAt: 1_000 });
+    expect(store.list().map((s) => s.id)).toEqual(["c2"]);
+    expect(store.get("c1")).toBeUndefined();
+    expect(new SpaceStore(home).list().map((s) => s.id)).toEqual(["c2"]);
+    expect(readFileSync(join(spacesDir(home), "c1", "INSTRUCTIONS.md"), "utf8")).toBe("Be brief.");
+    for (const call of [() => store.update("c1", { title: "x" }), () => store.writeInstructions("c1", "x", null), () => store.remove("c1")]) {
+      expect(code(call)).toBe("space_not_found");
+    }
+    expect(readFileSync(join(spacesDir(home), "c1", "INSTRUCTIONS.md"), "utf8")).toBe("Be brief.");
+    expect(store.create("Third").id).toBe("c3");
+  });
+
+  it("counts only the spaces not deleted toward the limit", () => {
+    for (let i = 0; i < MAX_SPACES; i++) store.create(`Space ${i}`);
+    store.remove("c1");
+    expect(store.create("One more").id).toBe(`c${MAX_SPACES + 1}`);
   });
 });
 
@@ -130,5 +191,20 @@ describe("a space's prompt", () => {
     const linked = spaceContextFor(store, home, "space:c1")!.staticPrompt;
     expect(linked).not.toContain("OWNER-PRIVATE-MARK");
     expect(linked).toContain("This space's MEMORY.md is empty.");
+  });
+});
+
+describe("the web's space requests", () => {
+  it("take an icon only as one emoji, null only to clear it, no pinned any more, and a delete only confirmed", async () => {
+    const { spaceCreateSchema, spaceDeleteSchema, spaceUpdateSchema } = await import("../src/web/space-protocol.js");
+    expect(spaceCreateSchema.safeParse({ title: "A", icon: "🚀" }).success).toBe(true);
+    expect(spaceCreateSchema.safeParse({ title: "A", icon: "ab" }).success).toBe(false);
+    expect(spaceCreateSchema.safeParse({ title: "A", icon: null }).success).toBe(false);
+    expect(spaceUpdateSchema.safeParse({ icon: null }).success).toBe(true);
+    expect(spaceUpdateSchema.safeParse({ icon: "🚀🚀" }).success).toBe(false);
+    expect(spaceUpdateSchema.safeParse({ pinned: true }).success).toBe(false);
+    expect(spaceUpdateSchema.safeParse({}).success).toBe(false);
+    expect(spaceDeleteSchema.safeParse({ confirm: true }).success).toBe(true);
+    expect(spaceDeleteSchema.safeParse({}).success).toBe(false);
   });
 });

@@ -82,13 +82,18 @@ export function stopTurn(bootstrap: WebBootstrap, refresh: () => Promise<WebBoot
   return mutate<WebStopResult>("/stop", "POST", sessionId ? { sessionId } : {}, bootstrap, refresh);
 }
 
-export function createSpace(title: string, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSpaceCreated> {
-  return mutate<WebSpaceCreated>("/spaces", "POST", { title }, bootstrap, refresh);
+export function createSpace(title: string, icon: string | null, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSpaceCreated> {
+  return mutate<WebSpaceCreated>("/spaces", "POST", icon ? { title, icon } : { title }, bootstrap, refresh);
 }
 
-/** Rename, pin or unpin a space. */
-export function updateSpace(sessionId: string, change: { title?: string; pinned?: boolean }, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<unknown> {
+/** Rename a space, or change its icon (null: the default). */
+export function updateSpace(sessionId: string, change: { title?: string; icon?: string | null }, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<unknown> {
   return mutate<unknown>(`/spaces/${sessionId}`, "PATCH", change, bootstrap, refresh);
+}
+
+/** Off the sidebar and closed; its files stay where they are. */
+export function deleteSpace(sessionId: string, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<unknown> {
+  return mutate<unknown>(`/spaces/${sessionId}`, "DELETE", { confirm: true }, bootstrap, refresh);
 }
 
 export function spaceInstructions(sessionId: string): Promise<WebSpaceInstructions> {

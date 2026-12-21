@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { chromium, expect as browserExpect, type Browser, type Locator, type Page } from "@playwright/test";
+import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -13,14 +13,16 @@ import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 
-/** A space made, instructed, written to and pinned in the browser, through the real web process, Agent and session store. */
+/** Spaces in the browser, through the real web process, Agent and session store: each in the sidebar with its icon, set up from its context menu. */
 installAgentTestHooks();
 let agent: Agent;
 let channel: WebChannel;
 let supervisor: WebSupervisor;
 let browser: Browser;
 let page: Page;
-beforeAll(async () => { browser = await chromium.launch(); });
+/** Screenshots for review; TOMO_SPACES_SHOTS moves them out of test-results. */
+const SHOTS = process.env.TOMO_SPACES_SHOTS ?? "test-results";
+beforeAll(async () => { browser = await chromium.launch(); mkdirSync(SHOTS, { recursive: true }); });
 afterAll(async () => { await browser?.close(); });
 beforeEach(async () => {
   watchBus.reset();
@@ -33,69 +35,157 @@ beforeEach(async () => {
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
-async function open(width: number, height: number) {
-  page = await browser.newPage({ viewport: { width, height } });
+async function open(width: number, height: number, colorScheme: "light" | "dark" = "light", touch = false) {
+  const context = await browser.newContext({ viewport: { width, height }, colorScheme, hasTouch: touch, isMobile: touch });
+  page = await context.newPage();
   await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
 }
 
-it("is made, given instructions, written to and pinned from the sidebar; its reply stays in it", async () => {
-  await open(1280, 800);
+const spaces = () => page.getByRole("region", { name: "Spaces" });
+
+async function newSpace(name: string, icon?: string) {
   await page.getByRole("button", { name: "New space" }).click();
-  await page.getByLabel("Name").fill("Rewrite");
+  await page.getByLabel("Name").fill(name);
+  if (icon) await page.getByRole("radio", { name: icon }).click();
   await page.getByRole("button", { name: "Create" }).click();
-  const field = page.getByRole("textbox", { name: "Message Tomo" });
-  await browserExpect(field).toHaveAttribute("placeholder", "Write in Rewrite");
+  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveAttribute("placeholder", `Write in ${name}`);
+}
+
+/** A touch held past Radix's 700 ms, as a finger would. */
+async function longPress(target: Locator) {
+  const box = (await target.boundingBox())!;
+  const at = { pointerType: "touch", isPrimary: true, pointerId: 7, button: 0, buttons: 1, clientX: box.x + 20, clientY: box.y + box.height / 2 };
+  await target.dispatchEvent("pointerdown", at);
+  await page.waitForTimeout(900);
+  await target.dispatchEvent("pointerup", { ...at, buttons: 0 });
+}
+
+it("lists each space in its own section with its icon, one click away, and sets it up from its context menu", async () => {
+  await open(1280, 800);
+  await newSpace("Rewrite", "✍️");
+  const row = spaces().getByRole("button", { name: "Rewrite", exact: true });
+  await browserExpect(row).toHaveAttribute("aria-current", "page");
+  await browserExpect(row).toContainText("✍️");
   // Nothing to attach a file with: a space has no tools to read one.
   await browserExpect(page.getByRole("button", { name: /^Attach/ })).toBeDisabled();
+  // Not in the conversation picker: it has its own section.
+  await page.getByRole("button", { name: /Session/ }).first().click();
+  await browserExpect(page.getByRole("menuitemradio")).toHaveCount(1);
+  await browserExpect(page.getByRole("menuitemradio", { name: /Rewrite/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
-  await page.getByRole("button", { name: "Instructions" }).click();
-  await page.getByLabel("Instructions for Rewrite").fill("Rewrite each draft in my voice.");
-  await page.getByRole("button", { name: "Save" }).click();
-  await browserExpect(page.getByText("Saved. The next message starts a new conversation.")).toBeVisible();
-  await page.getByRole("button", { name: "Close" }).click();
-
+  // Instructions from the context menu; the conversation goes on with them.
   mockSdk.responseFn = () => "A better draft.";
+  const field = page.getByRole("textbox", { name: "Message Tomo" });
   await field.fill("make this nicer");
   await field.press("Enter");
   await browserExpect(page.locator(".message.assistant").getByText("A better draft.")).toBeVisible();
-  const prompt = mockSdk.promptsBySession.find((p) => p.sessionKey === "space:c1");
-  expect(prompt?.systemPrompt).toContain("Rewrite each draft in my voice.");
-  expect(prompt?.systemPrompt).not.toContain(mockWorkspace.systemPrompt);
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit instructions…" }).click();
+  await page.getByLabel("Instructions for Rewrite").fill("Rewrite each draft in my voice.");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SHOTS}/spaces-desktop-instructions.png` });
+  await page.getByRole("button", { name: "Save" }).click();
+  await browserExpect(page.getByText("Saved. They apply from your next message.")).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+  mockSdk.responseFn = () => "Another draft.";
+  await field.fill("and this one");
+  await field.press("Enter");
+  await browserExpect(page.locator(".message.assistant").getByText("Another draft.")).toBeVisible();
+  // Still the first conversation: both replies on screen, the second turn resumed it on a prompt with the new text.
+  await browserExpect(page.locator(".message.assistant").getByText("A better draft.")).toBeVisible();
+  const turns = mockSdk.promptsBySession.filter((p) => p.sessionKey === "space:c1");
+  const built = mockSdk.optionsBySession.filter((o) => o.sessionKey === "space:c1").map((o) => (o.options as { resume?: string }).resume);
+  expect(built).toHaveLength(2);
+  expect(built[1]).toBeDefined();
+  expect(turns[0]?.systemPrompt).not.toContain("Rewrite each draft in my voice.");
+  expect(turns.at(-1)?.systemPrompt).toContain("Rewrite each draft in my voice.");
+  expect(turns[0]?.systemPrompt).not.toContain(mockWorkspace.systemPrompt);
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   expect(store.get("dm:owner").messages).toEqual([]);
 
-  await page.getByRole("button", { name: "Pin" }).click();
-  const pinned = page.getByRole("region", { name: "Spaces" }).getByRole("button", { name: "Rewrite" });
-  await browserExpect(pinned).toBeVisible();
-  await page.screenshot({ path: "test-results/spaces-desktop.png" });
+  // Rename and a new icon, from the row's ⋯ button too.
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename…" }).click();
+  await page.getByLabel("Name").fill("Drafts");
+  await page.getByRole("button", { name: "Save" }).click();
+  const renamed = spaces().getByRole("button", { name: "Drafts", exact: true });
+  await browserExpect(renamed).toBeVisible();
+  await page.getByRole("button", { name: "Drafts: more" }).click();
+  await page.getByRole("menuitem", { name: "Change icon…" }).click();
+  // Text that is not one emoji keeps Save off, even with a choice made before it.
+  await page.getByRole("radio", { name: "🚀" }).click();
+  await page.getByLabel("Or type an emoji").fill("ok");
+  await browserExpect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+  await page.getByRole("radio", { name: "🚀" }).click();
+  await browserExpect(page.getByRole("button", { name: "Save" })).toBeEnabled();
+  await page.getByRole("button", { name: "Save" }).click();
+  await browserExpect(renamed).toContainText("🚀");
+  await newSpace("Notes");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SHOTS}/spaces-desktop-light.png` });
 
-  // The owner's DM is still the owner's: picking it shows none of the space's messages, nor a draft left in the space.
-  await field.fill("a draft for the space only");
-  await page.getByRole("button", { name: /Conversations|Session/ }).first().click();
+  // One click from the owner's conversation back to the space, its draft kept.
+  await field.fill("a draft for Notes only");
+  await page.getByRole("button", { name: /Session/ }).first().click();
   await page.getByRole("menuitemradio").first().click();
   await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
   await browserExpect(field).toHaveValue("");
-  await browserExpect(page.locator(".message.assistant").getByText("A better draft.")).toHaveCount(0);
-  await pinned.click();
-  await browserExpect(page.locator(".message.assistant").getByText("A better draft.")).toBeVisible();
-  await browserExpect(field).toHaveValue("a draft for the space only");
+  await renamed.click();
+  await browserExpect(page.locator(".message.assistant").getByText("Another draft.")).toBeVisible();
+  await spaces().getByRole("button", { name: "Notes", exact: true }).click();
+  await browserExpect(field).toHaveValue("a draft for Notes only");
+
+  // Delete asks first, then the row is gone at once.
+  await renamed.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  await browserExpect(page.getByRole("alertdialog")).toContainText("Delete Drafts?");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SHOTS}/spaces-desktop-delete.png` });
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await browserExpect(renamed).toHaveCount(0);
+  await browserExpect(spaces().getByRole("button", { name: "Notes", exact: true })).toBeVisible();
 });
 
-it("fits a phone: the drawer shows the spaces, and nothing runs off the side", async () => {
-  await open(375, 812);
-  await page.getByRole("button", { name: /menu/i }).first().click();
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: "test-results/spaces-phone-drawer.png" });
+it("looks right in the dark", async () => {
+  await open(1280, 800, "dark");
+  await newSpace("Rewrite", "✍️");
+  await newSpace("Notes", "📝");
+  await newSpace("Plain");
+  await spaces().getByRole("button", { name: "Notes", exact: true }).click({ button: "right" });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${SHOTS}/spaces-desktop-dark.png` });
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "New space" }).click();
-  await page.getByLabel("Name").fill("改写");
+  await page.getByLabel("Name").fill("Travel");
+  await page.getByLabel("Or type an emoji").fill("🧭🧭");
+  await browserExpect(page.getByRole("button", { name: "Create" })).toBeDisabled();
+  await page.getByLabel("Or type an emoji").fill("🧭");
+  await browserExpect(page.getByRole("radiogroup", { name: "Icon" }).getByRole("radio", { checked: true })).toHaveCount(0);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SHOTS}/spaces-desktop-new-dark.png` });
   await page.getByRole("button", { name: "Create" }).click();
-  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveAttribute("placeholder", "Write in 改写");
-  await page.waitForTimeout(400);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.screenshot({ path: "test-results/spaces-phone.png" });
-  await page.getByRole("button", { name: /menu/i }).first().click();
-  await page.getByRole("button", { name: "Instructions" }).click();
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: "test-results/spaces-phone-instructions.png" });
+  await browserExpect(spaces().getByRole("button", { name: "Travel", exact: true })).toContainText("🧭");
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  it(`fits a phone (${scheme}): the drawer lists the spaces, a long press opens the menu, nothing runs off the side`, async () => {
+    await open(375, 812, scheme, true);
+    await page.getByRole("button", { name: /menu/i }).first().click();
+    await page.waitForTimeout(400);
+    await newSpace("改写", "✍️");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.getByRole("button", { name: /menu/i }).first().click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${SHOTS}/spaces-phone-${scheme}.png` });
+    await longPress(spaces().getByRole("button", { name: "改写", exact: true }));
+    await browserExpect(page.getByRole("menuitem", { name: "Edit instructions…" })).toBeVisible();
+    await page.screenshot({ path: `${SHOTS}/spaces-phone-menu-${scheme}.png` });
+    await page.getByRole("menuitem", { name: "Edit instructions…" }).click();
+    await browserExpect(page.getByLabel("Instructions for 改写")).toBeEnabled();
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.screenshot({ path: `${SHOTS}/spaces-phone-instructions-${scheme}.png` });
+  });
+}

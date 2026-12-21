@@ -5,8 +5,8 @@ import { SPACE_MEMORY_CORE_KB } from "../workspace/memory-index.js";
  * A space's whole static prompt: a short frame, the owner's instructions and
  * the space's own MEMORY.md. No persona files, the owner's memory or roster.
  * The instructions and the memory are text, still neutralized so they cannot
- * pose as a harness event. The title stays out: renaming a space should not
- * need a new conversation.
+ * pose as a harness event. The title stays out: a rename leaves the prompt,
+ * and its cache, as they were.
  */
 export function buildSpacePrompt(instructions: string, memory = ""): string {
   instructions = instructions.trim();
@@ -21,3 +21,4 @@ export function buildSpacePrompt(instructions: string, memory = ""): string {
   const kept = memory === "" ? "This space's MEMORY.md is empty." : `This space's MEMORY.md:\n\n${neutralizeTomoEventTags(memory)}`;
   return `${frame}\n\n${told}\n\n${kept}`;
 }
+

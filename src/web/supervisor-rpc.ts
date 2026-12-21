@@ -93,10 +93,11 @@ export async function answerRpc(channel: WebChannel, options: WebSupervisorOptio
     return channel.stopOwnerTurn(input.sessionId);
   }
   if (input.method === "space-instructions") return channel.spaceInstructions(input.sessionId);
-  if (input.method === "space-create" || input.method === "space-update" || input.method === "space-instructions-save") {
+  if (input.method === "space-create" || input.method === "space-update" || input.method === "space-delete" || input.method === "space-instructions-save") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
-    if (input.method === "space-create") return channel.createSpace(input.input.title);
+    if (input.method === "space-create") return channel.createSpace(input.input.title, input.input.icon);
     if (input.method === "space-update") return channel.updateSpace(input.sessionId, input.input);
+    if (input.method === "space-delete") return channel.deleteSpace(input.sessionId);
     return channel.saveSpaceInstructions(input.sessionId, input.input.text, input.input.rev);
   }
   if (input.method === "task-action") {

@@ -91,6 +91,18 @@ export class PromptRetirement {
     this.lastPromptHash = currentHash;
   }
 
+  /**
+   * Retire the key's live session at its next idle boundary, whatever kind it
+   * is: its static prompt changed (a space's instructions), and the next
+   * session resumes the conversation on the new one.
+   */
+  retireKey(key: string): void {
+    for (const [k, session] of this.host.sessions()) {
+      if (k !== key || this.promptStale.has(session) || this.host.isClosing(session)) continue;
+      this.mark(key, session);
+    }
+  }
+
   /** Retire `session` at its next idle boundary (now, if it is idle). */
   private mark(key: string, session: RuntimeSession): void {
     this.promptStale.add(session);

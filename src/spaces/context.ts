@@ -9,9 +9,10 @@ const SPACE_MEMORY_PROMPT_BYTES = SPACE_MEMORY_CORE_KB * 1024;
 import type { SpaceStore } from "./store.js";
 
 /**
- * A space's prompt as its session is built, read then (a change of
- * instructions starts a new conversation, `SpaceService`). A space that is
- * gone gets the empty frame, never the owner's prompt; an unreadable store
+ * A space's prompt as its session is built, read then: every session the
+ * space starts sends it afresh (`snapshot: false`), so saved instructions
+ * apply from the next one (`spaceService`). A deleted or unknown space gets
+ * the empty frame, never the owner's prompt; an unreadable store
  * throws, so the turn fails rather than run without its instructions.
  */
 export function spaceContextFor(store: SpaceStore, workspaceDir: string, key: string): { staticPrompt: string } | undefined {

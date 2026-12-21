@@ -1,8 +1,9 @@
 /**
- * The owner's spaces: `spaces.json` (id, title, pinned) and one
+ * The owner's spaces: `spaces.json` (id, title, icon) and one
  * `<id>/INSTRUCTIONS.md` each, under `<tomoHome>/data/spaces/`. Tomo's state
  * directory, so a sandboxed group can read none of it. The daemon writes,
- * under one file lock; the web process only reads.
+ * under one file lock; the web process only reads. Deleting marks the
+ * entry `archivedAt` and moves nothing; its id is never handed out again.
  */
 
 import { createHash } from "node:crypto";
@@ -12,20 +13,23 @@ import { withFileLockSync } from "../file-lock.js";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { isWellFormedSpaceId } from "../sessions/keys.js";
-import { MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACE_TITLE_CHARS, MAX_SPACES } from "./limits.js";
+import { isSpaceIcon, MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACE_TITLE_CHARS, MAX_SPACES } from "./limits.js";
 
 export interface Space {
   id: string;
   title: string;
-  pinned: boolean;
+  /** One emoji (isSpaceIcon); absent: the default icon. */
+  icon?: string;
   createdAt: number;
+  /** Deleted: gone from every list and refused everywhere; nothing of it moved or erased. */
+  archivedAt?: number;
 }
 
 
 const INDEX_FILE = "spaces.json";
 const INSTRUCTIONS_FILE = "INSTRUCTIONS.md";
 
-export type SpaceErrorCode = "space_not_found" | "space_title_invalid" | "space_limit" | "space_instructions_too_large" | "space_changed" | "space_store_unreadable";
+export type SpaceErrorCode = "space_not_found" | "space_title_invalid" | "space_icon_invalid" | "space_limit" | "space_instructions_too_large" | "space_changed" | "space_store_unreadable";
 
 export class SpaceError extends Error {
   constructor(readonly code: SpaceErrorCode) {
@@ -56,12 +60,23 @@ export function instructionsRevision(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 
+/** An icon to set, or null for the default; throws `space_icon_invalid` for anything else. */
+function checkSpaceIcon(icon: unknown): string | null {
+  if (icon === null || isSpaceIcon(icon)) return icon;
+  throw new SpaceError("space_icon_invalid");
+}
+
+/** `pinned`, from before every space was in the sidebar, is ignored and not written back. */
 function parseSpace(value: unknown): Space | undefined {
   if (!isRecord(value)) return undefined;
-  const { id, title, pinned, createdAt } = value;
-  if (typeof id !== "string" || !isWellFormedSpaceId(id) || typeof title !== "string" || typeof pinned !== "boolean" || typeof createdAt !== "number") return undefined;
-  return { id, title, pinned, createdAt };
+  const { id, title, icon, createdAt, archivedAt } = value;
+  if (typeof id !== "string" || !isWellFormedSpaceId(id) || typeof title !== "string" || typeof createdAt !== "number") return undefined;
+  if (icon !== undefined && !isSpaceIcon(icon)) return undefined;
+  if (archivedAt !== undefined && typeof archivedAt !== "number") return undefined;
+  return { id, title, ...(icon !== undefined ? { icon } : {}), createdAt, ...(archivedAt !== undefined ? { archivedAt } : {}) };
 }
+
+const live = (space: Space): boolean => space.archivedAt === undefined;
 
 export class SpaceStore {
   private readonly dir: string;
@@ -70,21 +85,23 @@ export class SpaceStore {
     this.dir = spacesDir(tomoHome);
   }
 
+  /** The spaces not deleted. */
   list(): Space[] {
-    return this.readIndex().spaces;
+    return this.readIndex().spaces.filter(live);
   }
 
   get(id: string): Space | undefined {
     return this.list().find((s) => s.id === id);
   }
 
-  create(title: unknown, instructions = ""): Space {
+  create(title: unknown, icon?: unknown, instructions = ""): Space {
     const clean = normalizeSpaceTitle(title);
+    const chosen = icon === undefined ? null : checkSpaceIcon(icon);
     checkInstructionsSize(instructions);
     return this.locked(() => {
       const index = this.readIndex();
-      if (index.spaces.length >= MAX_SPACES) throw new SpaceError("space_limit");
-      const space: Space = { id: `c${index.nextId}`, title: clean, pinned: false, createdAt: this.now() };
+      if (index.spaces.filter(live).length >= MAX_SPACES) throw new SpaceError("space_limit");
+      const space: Space = { id: `c${index.nextId}`, title: clean, ...(chosen !== null ? { icon: chosen } : {}), createdAt: this.now() };
       mkdirSync(join(this.dir, space.id), { recursive: true, mode: 0o700 });
       writeFileAtomicSync(join(this.dir, space.id, INSTRUCTIONS_FILE), instructions, { mode: 0o600 });
       this.writeIndex({ nextId: index.nextId + 1, spaces: [...index.spaces, space] });
@@ -92,15 +109,31 @@ export class SpaceStore {
     });
   }
 
-  update(id: string, change: { title?: unknown; pinned?: boolean }): Space {
+  /** `icon`: null puts the default back. */
+  update(id: string, change: { title?: unknown; icon?: unknown }): Space {
     const title = change.title === undefined ? undefined : normalizeSpaceTitle(change.title);
+    const icon = change.icon === undefined ? undefined : checkSpaceIcon(change.icon);
     return this.locked(() => {
       const index = this.readIndex();
-      const current = index.spaces.find((s) => s.id === id);
+      const current = index.spaces.find((s) => s.id === id && live(s));
       if (!current) throw new SpaceError("space_not_found");
-      const next: Space = { ...current, ...(title !== undefined ? { title } : {}), ...(change.pinned !== undefined ? { pinned: change.pinned } : {}) };
+      const { icon: before, ...rest } = current;
+      const kept = icon === undefined ? before : icon ?? undefined;
+      const next: Space = { ...rest, ...(title !== undefined ? { title } : {}), ...(kept !== undefined ? { icon: kept } : {}) };
       this.writeIndex({ ...index, spaces: index.spaces.map((s) => (s.id === id ? next : s)) });
       return next;
+    });
+  }
+
+  /** Deleted: marked `archivedAt` in one write, nothing moved. */
+  remove(id: string): Space {
+    return this.locked(() => {
+      const index = this.readIndex();
+      const space = index.spaces.find((s) => s.id === id && live(s));
+      if (!space) throw new SpaceError("space_not_found");
+      const archived: Space = { ...space, archivedAt: this.now() };
+      this.writeIndex({ ...index, spaces: index.spaces.map((s) => (s.id === id ? archived : s)) });
+      return archived;
     });
   }
 
@@ -133,7 +166,7 @@ export class SpaceStore {
   }
 
   private checkCurrent(id: string, rev: string | null): void {
-    if (!this.readIndex().spaces.some((s) => s.id === id)) throw new SpaceError("space_not_found");
+    if (!this.list().some((s) => s.id === id)) throw new SpaceError("space_not_found");
     if (rev !== null && instructionsRevision(this.readInstructions(id)) !== rev) throw new SpaceError("space_changed");
   }
 

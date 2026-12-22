@@ -321,7 +321,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     {/* A conversation (and a rewritten history) opens afresh: at its last turn. */}
     <LinkCardsEnabled.Provider value={linkCards}>
     <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={arrival}
-      keys={scrollerKeys} top={<>
+      keys={scrollerKeys} firstCall={tools.items[0]?.id} top={<>
       {history.nextCursor && <Button variant="outline" size="sm" className="mx-auto mb-6 flex rounded-full text-xs" onClick={() => void loadOlder()} disabled={historyStatus === "loading-older"}>{historyStatus === "loading-older" ? i18n.t("common:state.loading") : i18n.t("chat:history.earlier")}</Button>}
       {!tools.complete && <p className="mx-auto mb-4 max-w-[740px] text-center text-[11.5px] text-muted-foreground" role="note">{i18n.t("chat:history.olderTools")}</p>}
       {tools.unreadable && <ToolsUnreadableNote />}

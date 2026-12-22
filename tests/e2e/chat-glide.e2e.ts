@@ -364,6 +364,41 @@ it("a reader up in the history is not moved by what comes, nor by a suggestion",
   expect(await gliding(page)).toBe(0);
 });
 
+/** Sets the room under rows, counted from the first (from the last when negative), all in one frame; resolves once the page has answered it. */
+const pad = (page: Page, rows: Record<number, number>) => history(page).evaluate((el, rows) => new Promise<void>((done) => {
+  const all = [...el.querySelectorAll<HTMLElement>("[data-message-id]")];
+  for (const [at, px] of Object.entries(rows)) all.at(Number(at))!.style.paddingBottom = `${px}px`;
+  requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+}), rows);
+
+it("a reader up in the history keeps their place as rows above change height, and as earlier messages load", async () => {
+  seed(140);
+  const page = await open();
+  await history(page).hover();
+  await page.mouse.wheel(0, -1500);
+  await browserExpect.poll(() => toEnd(page)).toBeGreaterThan(1000);
+  await page.waitForTimeout(300);
+  /** The first row on screen, and where it is. */
+  const place = () => history(page).evaluate((el) => {
+    const top = el.getBoundingClientRect().top, row = [...el.querySelectorAll<HTMLElement>("[data-message-id]")].find((row) => row.getBoundingClientRect().bottom > top)!;
+    return { id: row.dataset.messageId!, top: row.getBoundingClientRect().top - top };
+  });
+  const expectStill = async (was: { id: string; top: number }, what: string) => {
+    const now = await place();
+    expect(now.id, what).toBe(was.id);
+    expect(Math.abs(now.top - was.top), what).toBeLessThan(1.5);
+  };
+  const was = await place();
+  await pad(page, { 5: 200 }); await expectStill(was, "taller above");
+  await pad(page, { 5: 0, [-1]: 200 }); await expectStill(was, "shorter above, taller below");
+  const rows = page.locator("[data-message-id]"), shown = await rows.count();
+  // (Pressed by script: a real click would first scroll the button into view.)
+  await page.getByRole("button", { name: "Load earlier messages" }).evaluate((el: HTMLElement) => el.click());
+  await browserExpect.poll(() => rows.count()).toBeGreaterThan(shown);
+  await page.waitForTimeout(300);
+  await expectStill(was, "earlier messages");
+});
+
 it("a sent picture has its size from the first moment: its message never changes height, from the local copy to the filed one", async () => {
   seed(30);
   const page = await open({ viewport: { width: 390, height: 760 } });

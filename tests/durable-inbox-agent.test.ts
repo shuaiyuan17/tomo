@@ -419,6 +419,19 @@ describe("durable inbox: what a clean stop excuses", () => {
     expect(await crashesUntilGivenUp(5)).toBe(3);
   });
 
+  it("a message two crashes already counted is not given up on, until the next crash", async () => {
+    await stopWithQueued("at-the-limit", "583");
+    crash((await boot(60_000)).agent);
+    crash((await boot(60_000)).agent);
+    const counted = await boot(60_000);
+    expect(replays()).toEqual([2]);
+    await counted.agent.stop();
+    const clean = await boot(60_000);
+    expect(replays()).toEqual([2]);
+    crash(clean.agent);
+    expect(await crashesUntilGivenUp(0)).toBe(0);
+  });
+
   it("nothing when the mark cannot be removed at the start", async () => {
     await stopWithQueued("stuck-mark", "581");
     const run = await bootWith("imessage", (write) => { if (write === "cleanStop") failingWrite(write); }, { imessageInboundSettleMs: 60_000 });
@@ -432,6 +445,9 @@ describe("durable inbox: what a clean stop excuses", () => {
     }],
     ["the live sessions fail to close", (run: { agent: Agent; channel: MockChannel }) => {
       agentInternals(run.agent).liveSessionManager.stop = async () => { throw new Error("close failed"); };
+    }],
+    ["a turn does not settle in time", (run: { agent: Agent; channel: MockChannel }) => {
+      agentInternals(run.agent).liveSessionManager.stop = async () => false;
     }],
   ])("nothing when %s: every such restart counts, and the message is given up on", async (_name, breakStop) => {
     const first = await boot(60_000);

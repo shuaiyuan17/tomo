@@ -562,8 +562,8 @@ export class Agent {
         // turns still have to flush the blocks they delivered into the
         // transcript. Channels are still alive here, so a block produced
         // during this drain still reaches the user.
-        await this.parts.liveSessionManager.stop();
-        inboundSettled = quiesced && rewindsStopped;
+        const turnsSettled = await this.parts.liveSessionManager.stop();
+        inboundSettled = quiesced && rewindsStopped && turnsSettled;
         // Its sessions are closed by the manager above; this ends the host. Nothing when no OpenCode session ever ran.
         const opencodeClosing = this.parts.opencodeHost.shutdown();
         if (opencodeClosing) await boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);

@@ -1561,7 +1561,8 @@ export class LiveSessionManager {
    * Close every live session for shutdown; no retries from here. Awaited: a
    * turn must still observe its rejection and flush what it delivered.
    */
-  async stop(): Promise<void> {
+  /** False when an in-flight turn did not settle in time. */
+  async stop(): Promise<boolean> {
     // Set before any await: it is the admission gate (runWithRetry), the
     // don't-publish flag for a session still being built (publishOrDiscard)
     // and the refusal gate for new hot-mounts, so nothing is added behind the
@@ -1585,7 +1586,7 @@ export class LiveSessionManager {
     }
     // Also a mark a waiting retirement still holds on a session no longer mapped.
     this.promptRetirement.clear();
-    await this.awaitInFlightFlush();
+    return await this.awaitInFlightFlush();
   }
 
   /**
@@ -1593,8 +1594,8 @@ export class LiveSessionManager {
    * joining meanwhile is not abandoned. Each pass awaits at least one new
    * promise, so the loop cannot starve the timeout timer.
    */
-  private async awaitInFlightFlush(): Promise<void> {
-    if (this.inFlightTurns.size === 0) return;
+  private async awaitInFlightFlush(): Promise<boolean> {
+    if (this.inFlightTurns.size === 0) return true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expiry = new Promise<"timeout">((resolve) => {
       timer = setTimeout(() => resolve("timeout"), SHUTDOWN_FLUSH_TIMEOUT_MS);
@@ -1603,7 +1604,7 @@ export class LiveSessionManager {
     try {
       for (;;) {
         const pending = [...this.inFlightTurns].filter((turn) => !awaited.has(turn));
-        if (pending.length === 0) return;
+        if (pending.length === 0) return true;
         for (const turn of pending) awaited.add(turn);
 
         const outcome = await Promise.race([
@@ -1615,7 +1616,7 @@ export class LiveSessionManager {
             { turns: this.inFlightTurns.size, timeoutMs: SHUTDOWN_FLUSH_TIMEOUT_MS },
             "Gave up waiting for in-flight turns to flush their block transcripts",
           );
-          return;
+          return false;
         }
       }
     } finally {

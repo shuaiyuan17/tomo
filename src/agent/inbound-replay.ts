@@ -35,9 +35,9 @@ export interface InboxReplayDeps {
  * daemon down each time it ran: it is recorded as not processed and the owner
  * told, rather than replayed at every start for the whole replay window. Two,
  * not one, so a message that only sat in its queue across one crash too many is
- * not given up. A start after a clean stop does not count: a clean stop leaves
- * queued, unstarted messages for replay on purpose, so a busy session's queue
- * can cross several restarts without the message having stopped anything.
+ * not given up. A start after a clean stop neither counts nor gives up: that stop
+ * leaves queued, unstarted messages for replay on purpose, so a busy session's
+ * queue can cross several restarts without the message having stopped anything.
  */
 const INBOX_MAX_REPLAYS = 2;
 
@@ -143,7 +143,7 @@ export class InboxReplay {
         continue;
       }
       // A sub-session's message may wait in the task's queue across restarts: never given up on here.
-      if (!forTask && (rec.replays ?? 0) >= INBOX_MAX_REPLAYS) {
+      if (!forTask && opts.countReplays && (rec.replays ?? 0) >= INBOX_MAX_REPLAYS) {
         const message = restoreMessage({ ...rec.message, images: undefined, documents: undefined });
         givenUp.set(key, [...(givenUp.get(key) ?? []), { channel, message, inboxId: rec.id, ...(rec.userRecorded ? { userRecorded: true } : {}) }]);
         continue;

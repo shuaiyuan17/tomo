@@ -22,6 +22,8 @@ export interface SessionPromptContext {
     chatTitle?: string;
     participants?: string[];
     isPassive: boolean;
+    /** The group's policy has `strictDelivery`: its reply text is never posted. */
+    strictDelivery?: boolean;
   };
 }
 
@@ -51,6 +53,9 @@ export function renderSessionSection(ctx: SessionPromptContext): string {
       lines.push("- **Listen mode: passive.** You see every message. Reply only when directly addressed or genuinely useful; otherwise reply `NO_REPLY`.");
     } else {
       lines.push("- **Listen mode: mention-required.** Every message you receive explicitly tagged you; respond as in a DM.");
+    }
+    if (g.strictDelivery) {
+      lines.push(`- **Strict delivery is on.** Your reply text in this chat is never delivered to anyone, including text you write between tool calls. The only way to speak here is send_message with mode \`direct\` and target \`${ctx.sessionKey}\`; end a turn that needs no message with \`NO_REPLY\`.`);
     }
   }
   return lines.join("\n");

@@ -104,6 +104,7 @@ What one group may do, in one place (set it here, or in the web UI under Study â
 | `memory.visible`, `memory.core` | the shared memory folders the group sees, and whether `MEMORY.md` is one of them; see [below](#shared-memory-memory) | all of memory, `MEMORY.md` included |
 | `budget.dailyUsd` | what the group may spend in a day, in US dollars; see [below](#spending-budget-model) | no limit |
 | `model` | the model the group runs on, a Claude alias or id | Tomo's `model` |
+| `strictDelivery` | `true`: Tomo's reply text is never posted in the group; it speaks there only by calling `send_message`. See [below](#strict-delivery-strictdelivery) | `false` |
 
 > [!WARNING]
 > **`privateMemory: "blocked"` does not hold an MCP server you open to the group.** A server runs outside the sandbox with your access, and nothing else in the policy holds it either: one that can read files can read private memory for the group, and one that reads mail or controls the screen does that for it too. Opening a weather server to a blocked group is fine, so Tomo does not refuse the two together; what a server can do is yours to judge.
@@ -116,7 +117,7 @@ What one group may do, in one place (set it here, or in the web UI under Study â
 | `owner` | `groupFullAccess` | unsandboxed | on | open |
 | `qa` | `sandboxed` for a group that only asks and gets answers: `shell: "off"`, `outside: "refuse"`, `fileWrite: false`, and Tomo's tools that act beyond the chat turned off (a message to another chat, an edit, unsend or reaction, which can name a message in any chat, a schedule made or removed, a to-do, a memory or people write, a task) | off | off | blocked |
 
-`owner` stands alone: no other setting can go with it but `budget` and `model`, and no other setting reaches `"open"`.
+`owner` stands alone: no other setting can go with it but `budget`, `model` and `strictDelivery`, and no other setting reaches `"open"`.
 
 ### MCP servers in groups
 
@@ -186,6 +187,24 @@ The group's own chat gets the sub-session tools (`task_spawn`, `task_status`, `t
 - `model`: the group's model unless someone sets one with `/model`; `/status` and `/model` show it; an idle conversation picks a change up at its next message.
 - Both go with any preset, `owner` too, and are not access: the web page saves them without asking.
 
+### Strict delivery (`strictDelivery`)
+
+```json
+{ "groupPolicies": { "telegram:-1001234567890": { "strictDelivery": true } } }
+```
+
+Normally each piece of text Tomo writes in a turn is posted as soon as it is complete, so a working note written between two tool calls lands in the chat and cannot be taken back. With `strictDelivery: true` nothing Tomo writes as reply text is posted in that group: not between tool calls, not at the end of the turn. It speaks there only by calling `send_message` to the group, so every message is one it chose to send.
+
+- Off by default, and per group: other groups and your private chat are not affected. It is not access: it goes with any preset, `owner` too, and takes effect at the group's next message, no restart. A turn already running when you turn it on is not affected (it still posts its text); the setting applies from the next turn. A group named in the older settings (`groupSandbox`, `groupShellAllowlist`, `groupFullAccess`) has to move to `groupPolicies` first.
+- It covers every turn on the group's own conversation: a message's turn, its scheduled jobs, a request handed to it from another conversation, and the report after a background agent. A group summoned into your private chat already works this way (Tomo's text goes to you, the group gets `send_message`).
+- Such a send is always sent as written (`direct`), whatever `mode` says; `reply_to` threads it onto a message, and a `MEDIA:` or `STICKER:` line in it attaches a file under the same rules as a reply. No spoken (voice) replies in such a group.
+- Tomo is told in the group's prompt and again on every message there. A conversation that was already running keeps its recorded prompt, so the per-message line is what tells it until the next `/new`.
+- **A reply written and never sent.** When someone addressed Tomo (a mention or reply on Telegram; any message in an iMessage group) and the turn ends with reply text that was left unsaid, Tomo gets one follow-up turn saying the text was not delivered: send it, or answer `NO_REPLY`. Only once. If that turn too ends on unsent text, it is logged and you get a private notice naming the group (at most one per group per 30 minutes; none with `notifyOwnerOnSuppressedErrors: false`). The text itself is never posted for it; the first turn's text is in the group's transcript marked `[not delivered]`. Chatter Tomo only overheard gets no follow-up (a mention that joins such a turn while it runs makes it addressed).
+  - Left unsaid means: no `send_message` reached the group during the turn, or Tomo went on working (another tool call) after the last one that did. So "on it, five minutes", more work, then the answer written as plain text is caught; a turn whose last act is the send, with `NO_REPLY` or a word after it, is not. On an OpenCode model tool calls are not seen, so only a turn that sent nothing is caught.
+  - Notes a turn wrote before ending on `NO_REPLY` are marked `[not delivered]` in the transcript as well.
+- What Tomo's harness says itself still reaches the group: a turn's error message (as in any group; not in a passive one, where you are told instead), the notice that a permission request is waiting, the daily-budget line.
+- Not with `send_message` turned off (`tomoTools.deny`, or preset `qa`): the group would hear nothing.
+
 **Settings that make each other untrue are refused**, with the two named and what to change:
 
 | Refused | Because |
@@ -201,6 +220,7 @@ The group's own chat gets the sub-session tools (`task_spawn`, `task_status`, `t
 | `files.deny` through a symbolic link | the group might be able to remove the link, and the deny with it. Name the real path |
 | `fileWrite: false` with a `files.write` directory or an unsandboxed shell | the directory could not be written; that shell writes anything |
 | `memory.visible` or `memory.core: false` with an unsandboxed shell or `localhost` | each reads all of memory |
+| `strictDelivery` with `send_message` in `tomoTools.deny` (preset `qa` has it) | the group hears only what `send_message` sends, so nothing would reach it |
 
 **Directories that cannot be listed.** Judged by where the path really leads (links followed, case ignored), when the config is read and again on every call, so a link changed later opens nothing:
 

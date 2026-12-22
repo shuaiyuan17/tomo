@@ -12,7 +12,7 @@ import {
   resolveSenderTimeZone,
   type PeopleSnapshot,
 } from "../people.js";
-import { groupSpending } from "../permissions/group-policy.js";
+import { groupSpending, groupStrictDelivery } from "../permissions/group-policy.js";
 import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
@@ -32,6 +32,7 @@ import type { InboundTranscript } from "./inbound-transcript.js";
 import type { OwnerNotices } from "./owner-notices.js";
 import { backupConfigFile } from "./model-switch.js";
 import { SteerDeclinedError } from "./sdk-result.js";
+import { strictDeliveryReminder, watchStrictTurn, type StrictDeliveryNudge } from "./strict-delivery.js";
 import { isSilentReply } from "./text-utils.js";
 import type { ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
@@ -94,6 +95,7 @@ export interface InboundTurnsDeps {
   voiceReplier: () => VoiceReplier | undefined;
   ownerNotices: Pick<OwnerNotices, "ownerNoticeTarget" | "notifyOwner">;
   transcript: Pick<InboundTranscript, "appendInboundUser" | "formatGroupText" | "summonedGroupOrigin" | "groupLabels">;
+  strictNudge: Pick<StrictDeliveryNudge, "unsent">;
 }
 
 /**
@@ -102,6 +104,9 @@ export interface InboundTurnsDeps {
  * replies, audience switching, and `TurnRunner.runTurn` execution.
  */
 export class InboundTurns {
+  /** The strict-delivery turn in flight on each group's session, and whether anyone addressed Tomo in it. */
+  private readonly strictTurns = new Map<string, { addressed: boolean }>();
+
   constructor(private readonly deps: InboundTurnsDeps) {}
 
   async handleMessage(
@@ -324,12 +329,16 @@ export class InboundTurns {
     const senderZones = new Set(items.map((it) => this.senderTimeZone(it.channel, it.message, people)));
     const senderTimeZone = senderZones.size === 1 ? [...senderZones][0] : undefined;
     if (!isDm && isGroupSessionKey(key)) this.deps.sandboxReload.refresh();
+    // The group's own session only: summoned into the owner's, its text already
+    // goes to the owner and the group hears send_message alone.
+    const strict = !isDm && groupStrictDelivery(key, config);
+    const strictNote = strict ? `\n${strictDeliveryReminder(key)}` : "";
 
     try {
       await this.runUserTurn({
         key,
         // The body is what people wrote, framed; only the notes around it are the harness's.
-        promptText: `${switchNote}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}`,
+        promptText: `${switchNote}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}${strictNote}`,
         ...(transcriptSeqs.length > 0 ? { transcriptSeqs } : {}),
         sourceChannelName: last.channel.name,
         stampSource: stampSource(last.channel.name, last.message.client),
@@ -356,6 +365,7 @@ export class InboundTurns {
         steer: turn.steer,
         steerAudience: items.map((it) => (isDm && isGroupItem(it) ? rawSessionKey(it.channel.name, it.message.chatId) : key)),
         passiveListen: isPassiveGroup,
+        ...(strict ? { strictDelivery: { addressed: items.some((it) => it.message.isMentioned === true) } } : {}),
         ...(ownItem ? { voiceReply: { group: isGroup && !isDm, spoken: spokenTurn } } : {}),
         ...(inboxHooks ? { inboxHooks } : {}),
         ...(turn.webRequestId ? { webRequestId: turn.webRequestId } : {}),
@@ -377,6 +387,31 @@ export class InboundTurns {
   }
 
   private async runUserTurnInner(req: UserTurnRequest, turnId: number): Promise<void> {
+    const strict = req.strictDelivery;
+    if (!strict) return this.runReplyTurn(req, turnId);
+    // A mention steered into a turn that began as overheard chatter makes that
+    // turn addressed; taken back if the steer is declined and runs as its own.
+    const running = req.steer ? this.strictTurns.get(req.key) : undefined;
+    const raised = running !== undefined && !running.addressed && strict.addressed;
+    if (raised) running.addressed = true;
+    const own = { addressed: strict.addressed };
+    if (!this.strictTurns.has(req.key)) this.strictTurns.set(req.key, own);
+    const watch = watchStrictTurn(req.key);
+    let unsent: string | undefined;
+    try {
+      await this.runReplyTurn(req, turnId, (text) => { unsent = text; });
+    } catch (err) {
+      if (raised && err instanceof SteerDeclinedError) running.addressed = false;
+      throw err;
+    } finally {
+      if (this.strictTurns.get(req.key) === own) this.strictTurns.delete(req.key);
+      const { leftUnsaid, sentEarlier } = watch.stop();
+      if (leftUnsaid && unsent !== undefined) this.deps.strictNudge.unsent(req.key, unsent, own.addressed, sentEarlier);
+    }
+  }
+
+  /** `onUnsent`: strict delivery. The turn's text is not delivered, and what it ended on is handed over. */
+  private async runReplyTurn(req: UserTurnRequest, turnId: number, onUnsent?: (text: string) => void): Promise<void> {
     await this.deps.turnRunner.runTurn({
       requestId: req.webRequestId,
       key: req.key,
@@ -397,6 +432,7 @@ export class InboundTurns {
         steer: req.steer,
         steerAudience: req.steerAudience,
         ...(req.voiceReply ? { voiceReply: req.voiceReply } : {}),
+        ...(onUnsent ? { suppressDelivery: true, suppressedLog: "Reply text kept out of the chat (strict delivery: the group hears send_message only)", onSuppressedResponse: onUnsent } : {}),
       },
       silentMatcher: isSilentReply,
       transcript: "always",

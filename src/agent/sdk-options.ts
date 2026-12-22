@@ -84,6 +84,8 @@ export interface SessionContext {
     /** True for iMessage groups (always) and Telegram groups in
      *  config.passiveGroups. Drives the "stay silent unless useful" rule. */
     isPassive: boolean;
+    /** `groupStrictDelivery` when the prompt was built; each turn's reminder carries the live value. */
+    strictDelivery?: boolean;
   };
   onMcpElicitation?: (request: ElicitationRequest) => Promise<ElicitationResult>;
   /**

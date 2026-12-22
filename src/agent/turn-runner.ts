@@ -16,7 +16,7 @@ import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasA
 import { attachmentRefusalReason } from "./private-memory-guard.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { isNothingSent, partsSent } from "../channels/types.js";
-import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
+import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { formatInboundStamp } from "./inbound-markers.js";
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
@@ -91,11 +91,25 @@ export interface RunWithRetryRequest {
 export type ShutdownTurnEnd = "refused" | "interrupted";
 
 
+/** A turn whose own text never reaches the chat; its errors still follow its error policy. */
+interface SuppressedOutput {
+  /**
+   * The turn still runs (housekeeping tools complete) but its model output
+   * never reaches the chat. On a reply: a strict-delivery group
+   * (`groupStrictDelivery`), which speaks through `send_message` alone.
+   */
+  suppressDelivery?: boolean;
+  /** log.info message when suppressed output is dropped. */
+  suppressedLog?: string;
+  /** The text a suppressed turn ended with (not for silence or an error): a task sends it when its tools did not answer. */
+  onSuppressedResponse?(response: string): void;
+}
+
 /**
  * Delivery back to the chat the turn came from (user turns). Carries the
  * turn's inbound attachments and its reply-threading target.
  */
-interface ReplyTurnDelivery {
+interface ReplyTurnDelivery extends SuppressedOutput {
   kind: "reply";
   channel: Channel;
   chatId: string;
@@ -117,28 +131,17 @@ interface ReplyTurnDelivery {
 }
 
 /** Delivery to a target resolved before the turn (cron turns). */
-interface SendTurnDelivery {
+interface SendTurnDelivery extends SuppressedOutput {
   kind: "send";
   channel: Channel;
   chatId: string;
-  /** The turn still runs (housekeeping tools complete) but its model output
-   *  never reaches the chat. */
-  suppressDelivery?: boolean;
-  /** log.info message when suppressed output is dropped. */
-  suppressedLog?: string;
 }
 
 /** Delivery whose target is resolved only after a non-silent, non-error
  *  response (continuity turns). */
-interface DeferredSendTurnDelivery {
+interface DeferredSendTurnDelivery extends SuppressedOutput {
   kind: "deferred-send";
   resolveTarget(): { channel: Channel; chatId: string } | undefined;
-  /** The turn still runs but its model output never reaches the chat. */
-  suppressDelivery?: boolean;
-  /** log.info message when suppressed output is dropped. */
-  suppressedLog?: string;
-  /** The text a suppressed turn ended with (not for silence or an error): a task sends it when its tools did not answer. */
-  onSuppressedResponse?(response: string): void;
 }
 
 export type TurnDelivery = ReplyTurnDelivery | SendTurnDelivery | DeferredSendTurnDelivery;
@@ -177,10 +180,10 @@ function excerptOf(text: string, max = 160): string {
   return line.length > max ? `"${line.slice(0, max)}…"` : `"${line}"`;
 }
 
-/** The note for attachments named in a turn whose output is never delivered (a heartbeat, a sub-session report). */
-function suppressedAttachmentsNote(paths: readonly string[]): string {
+/** The note for attachments named in a turn whose output is never delivered (a heartbeat, a sub-session report; `strict`: a strict-delivery group's reply). */
+function suppressedAttachmentsNote(paths: readonly string[], strict = false): string {
   const shown = paths.slice(0, 5).map((path) => excerptOf(path, 120)).join(", ") + (paths.length > 5 ? `, and ${paths.length - 5} more` : "");
-  return `[not delivered] A background turn's reply named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}), `
+  return `[not delivered] ${strict ? "Your reply in a strict-delivery chat" : "A background turn's reply"} named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}), `
     + `but that turn's text is never delivered, so nobody received ${paths.length === 1 ? "it" : "them"}. To show ${paths.length === 1 ? "it" : "them"}, send with send_message.`;
 }
 
@@ -230,9 +233,8 @@ export function undeliveredBlockNote(channelName: string | undefined, block: str
  * Must this turn stay silent whatever the model writes? Per-block delivery
  * cannot honour a trailing NO_REPLY after earlier blocks shipped.
  */
-function isSuppressed(delivery: TurnDelivery): delivery is SendTurnDelivery | DeferredSendTurnDelivery {
-  return (delivery.kind === "send" || delivery.kind === "deferred-send")
-    && delivery.suppressDelivery === true;
+function isSuppressed(delivery: TurnDelivery): boolean {
+  return delivery.suppressDelivery === true;
 }
 
 interface TurnErrorPolicy {
@@ -726,7 +728,12 @@ export class TurnRunner {
       // A trailing NO_REPLY block shipped nothing; recording it after blocks
       // that did would show the token as text in the web history.
       const recorded = hadTrailingNoReply && deliverText && sink.handledAny() ? deliverText : response;
-      if (!recordedPerBlock) this.appendTranscript(spec, recorded, reply.channel.name);
+      // Text a strict-delivery turn wrote was never sent: recorded as such, its
+      // tags defused so no history takes them for attachments that went out.
+      // Whatever the turn ended on: notes before a NO_REPLY were not said either.
+      const unsentText = isSuppressed(delivery) && deliverText.length > 0 && !spec.silentMatcher(deliverText)
+        && response !== SHUTDOWN_NOT_PROCESSED && !isAgentErrorResponse(response);
+      if (!recordedPerBlock) this.appendTranscript(spec, unsentText ? `${NOT_DELIVERED_MARKER}${defuseAttachmentTags(deliverText)}` : recorded, reply.channel.name);
     }
     // The blocks that went out as voice (makeBlockSink): their audio, after the text.
     this.recordSpokenBlocks(spec, sink.spokenAudio());
@@ -762,7 +769,7 @@ export class TurnRunner {
 
     if (isSuppressed(delivery)) {
       if (delivery.suppressedLog) log.info({ sessionKey: spec.key }, delivery.suppressedLog);
-      if (delivery.kind === "deferred-send" && !silent) delivery.onSuppressedResponse?.(deliverText);
+      if (!silent) delivery.onSuppressedResponse?.(deliverText);
       await stopTyping({ clear: true });
       return true;
     }
@@ -933,7 +940,7 @@ export class TurnRunner {
         if (!isTaskSessionKey(spec.key)) {
           const { mediaPaths, stickerIds } = extractAttachments(block);
           const named = [...mediaPaths, ...stickerIds.filter((id) => /^[/~]/.test(id))];
-          if (named.length) this.queueDeliveryNote(spec.key, suppressedAttachmentsNote(named));
+          if (named.length) this.queueDeliveryNote(spec.key, suppressedAttachmentsNote(named, reply !== undefined));
         }
         return false;
       }

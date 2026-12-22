@@ -120,6 +120,9 @@ describe("changing a group", () => {
     expect(withLevel({ subsessions: true }, "me", {})).toEqual({ preset: "owner" });
     expect(withLevel({ subsessions: true }, "mac", {})).toEqual({ preset: "unsandboxed", subsessions: true });
     expect(withLevel({ preset: "unsandboxed" }, "basic", { subsessions: true })).toEqual({});
+    // How replies are delivered is not access: it stays at any level, like the budget.
+    expect(withLevel({ strictDelivery: true }, "me", {})).toEqual({ preset: "owner", strictDelivery: true });
+    expect(withLevel({ strictDelivery: true }, "mac", {})).toEqual({ preset: "unsandboxed", strictDelivery: true });
   });
 
   it("back on the first level before a save, what was there is there again", async () => {

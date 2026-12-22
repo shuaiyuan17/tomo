@@ -3,7 +3,9 @@ import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
+import { watchBus } from "../watch/bus.js";
 import { OWNER_NOTICE_WINDOW_MS } from "./owner-error-notice.js";
+import { watchSendAttempts } from "./send-attempts.js";
 
 /**
  * Strict delivery (`groupPolicies[key].strictDelivery`, read with
@@ -33,6 +35,43 @@ function unsentReplyEvent(groupKey: string): string {
   );
 }
 
+/**
+ * Watches one turn on a strict-delivery group's session, from before it starts
+ * until `stop()`, which says whether text the turn ended on was left unsaid:
+ * no direct send of the session's own reached the group, or other tool work
+ * ran after the last one that did. "On it, five minutes", then work, then the
+ * answer as plain text is a lost answer; a send as the last act, with a word
+ * after it ("done, told them"), is not. A send counts from where its own tool
+ * call started, so a tool called beside it counts as after. A runtime that
+ * reports no tool calls on the watch bus (OpenCode) shows no work after a
+ * send, and only a turn that sent nothing is caught there.
+ */
+export function watchStrictTurn(groupKey: string): { stop: () => { leftUnsaid: boolean } } {
+  /** Tool calls other than send_message seen so far. */
+  let work = 0;
+  /** `work` when the newest send_message call started; taken by the send that then lands. */
+  let atSendStart: number | undefined;
+  /** `work` at the last send that reached the group. */
+  let atLastSend: number | undefined;
+  const unsubscribe = watchBus.subscribe((event) => {
+    if (event.type !== "tool.start" || event.sessionKey !== groupKey) return;
+    if (/(^|_)send_message$/.test(event.tool)) atSendStart = work;
+    else work += 1;
+  });
+  const sends = watchSendAttempts(groupKey, (target) => {
+    if (target !== groupKey) return;
+    atLastSend = atSendStart ?? work;
+    atSendStart = undefined;
+  });
+  return {
+    stop: () => {
+      unsubscribe();
+      sends.stop();
+      return { leftUnsaid: atLastSend === undefined || work > atLastSend };
+    },
+  };
+}
+
 export interface StrictDeliveryNudgeDeps {
   /** Queue a background turn on the group's session (BackgroundTurns.handleCronMessage). Never rejects. */
   runTurn(message: string, sessionKey: string, options: CronTurnOptions): Promise<boolean>;
@@ -57,8 +96,7 @@ export class StrictDeliveryNudge {
   constructor(private readonly deps: StrictDeliveryNudgeDeps) {}
 
   /**
-   * A user turn on `groupKey` ended on `text` with no direct send of its own
-   * into the group. `addressed`: one of its messages spoke to Tomo (a mention
+   * A user turn on `groupKey` ended on `text`, left unsaid (`watchStrictTurn`). `addressed`: one of its messages spoke to Tomo (a mention
    * or reply on Telegram, any message on iMessage). Chatter it only overheard
    * gets no second turn: silence is the likely intent there.
    */
@@ -71,7 +109,7 @@ export class StrictDeliveryNudge {
     // A background turn: it never comes back through here, so it is asked once.
     void this.deps.runTurn(unsentReplyEvent(groupKey), groupKey, {
       suppressDelivery: true,
-      unsentText: { chat: groupKey, report: (again) => this.gaveUp(groupKey, again) },
+      unsentText: { watch: () => watchStrictTurn(groupKey), report: (again) => this.gaveUp(groupKey, again) },
     }).catch((err: unknown) => {
       log.error({ err, sessionKey: groupKey }, "Strict-delivery follow-up turn failed to queue");
     });

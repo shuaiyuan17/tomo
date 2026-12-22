@@ -32,8 +32,7 @@ import type { InboundTranscript } from "./inbound-transcript.js";
 import type { OwnerNotices } from "./owner-notices.js";
 import { backupConfigFile } from "./model-switch.js";
 import { SteerDeclinedError } from "./sdk-result.js";
-import { watchSendAttempts } from "./send-attempts.js";
-import { strictDeliveryReminder, type StrictDeliveryNudge } from "./strict-delivery.js";
+import { strictDeliveryReminder, watchStrictTurn, type StrictDeliveryNudge } from "./strict-delivery.js";
 import { isSilentReply } from "./text-utils.js";
 import type { ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
@@ -105,6 +104,9 @@ export interface InboundTurnsDeps {
  * replies, audience switching, and `TurnRunner.runTurn` execution.
  */
 export class InboundTurns {
+  /** The strict-delivery turn in flight on each group's session, and whether anyone addressed Tomo in it. */
+  private readonly strictTurns = new Map<string, { addressed: boolean }>();
+
   constructor(private readonly deps: InboundTurnsDeps) {}
 
   async handleMessage(
@@ -385,16 +387,23 @@ export class InboundTurns {
   private async runUserTurnInner(req: UserTurnRequest): Promise<void> {
     const strict = req.strictDelivery;
     if (!strict) return this.runReplyTurn(req);
-    // Watched from before the turn to after it: only a direct send of this
-    // session's own, into this group, counts as having spoken.
-    const sends = watchSendAttempts(req.key);
+    // A mention steered into a turn that began as overheard chatter makes that
+    // turn addressed; taken back if the steer is declined and runs as its own.
+    const running = req.steer ? this.strictTurns.get(req.key) : undefined;
+    const raised = running !== undefined && !running.addressed && strict.addressed;
+    if (raised) running.addressed = true;
+    const own = { addressed: strict.addressed };
+    if (!this.strictTurns.has(req.key)) this.strictTurns.set(req.key, own);
+    const watch = watchStrictTurn(req.key);
     let unsent: string | undefined;
     try {
       await this.runReplyTurn(req, (text) => { unsent = text; });
+    } catch (err) {
+      if (raised && err instanceof SteerDeclinedError) running.addressed = false;
+      throw err;
     } finally {
-      const reached = sends.deliveredTo(req.key);
-      sends.stop();
-      if (unsent !== undefined && !reached) this.deps.strictNudge.unsent(req.key, unsent, strict.addressed);
+      if (this.strictTurns.get(req.key) === own) this.strictTurns.delete(req.key);
+      if (watch.stop().leftUnsaid && unsent !== undefined) this.deps.strictNudge.unsent(req.key, unsent, own.addressed);
     }
   }
 

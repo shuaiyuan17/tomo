@@ -479,7 +479,7 @@ export class BackgroundTurns {
     const suppressDelivery = options.suppressDelivery === true || groupStrictDelivery(key, config);
     const prompt = suppressDelivery ? withUndeliveredReplyNote(message) : message;
     const suppressErrorDelivery = isGroupSessionKey(key) || options.suppressDelivery === true;
-    const sends = suppressDelivery && options.unsentText ? watchSendAttempts(key) : undefined;
+    const sends = suppressDelivery ? options.unsentText?.watch() : undefined;
     let unsent: string | undefined;
 
     const turnId = options.audiences ? this.deps.scope.turnAudiences.begin(key, options.audiences) : undefined;
@@ -543,11 +543,7 @@ export class BackgroundTurns {
       if (turnId !== undefined) this.deps.scope.turnAudiences.end(key, turnId);
       if (memoryRunId !== undefined) this.deps.scope.turnAudiences.endMemoryRun(key, memoryRunId);
       endRouted?.();
-      if (sends && options.unsentText) {
-        const reached = sends.deliveredTo(options.unsentText.chat);
-        sends.stop();
-        if (unsent !== undefined && !reached) options.unsentText.report(unsent);
-      }
+      if (sends?.stop().leftUnsaid && unsent !== undefined) options.unsentText?.report(unsent);
     }
   }
 

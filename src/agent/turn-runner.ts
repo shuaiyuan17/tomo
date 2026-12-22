@@ -730,7 +730,9 @@ export class TurnRunner {
       const recorded = hadTrailingNoReply && deliverText && sink.handledAny() ? deliverText : response;
       // Text a strict-delivery turn wrote was never sent: recorded as such, its
       // tags defused so no history takes them for attachments that went out.
-      const unsentText = isSuppressed(delivery) && !silent && response !== SHUTDOWN_NOT_PROCESSED && !isAgentErrorResponse(response);
+      // Whatever the turn ended on: notes before a NO_REPLY were not said either.
+      const unsentText = isSuppressed(delivery) && deliverText.length > 0 && !spec.silentMatcher(deliverText)
+        && response !== SHUTDOWN_NOT_PROCESSED && !isAgentErrorResponse(response);
       if (!recordedPerBlock) this.appendTranscript(spec, unsentText ? `${NOT_DELIVERED_MARKER}${defuseAttachmentTags(deliverText)}` : recorded, reply.channel.name);
     }
     // The blocks that went out as voice (makeBlockSink): their audio, after the text.

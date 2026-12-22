@@ -24,13 +24,12 @@ export function noteDirectSend(key: string | undefined, target: string): void {
 
 /**
  * Watches `key` until `stop()`, which says whether its session called
- * `send_message` meanwhile. `deliveredTo`: did a direct send of its own reach
- * that session's chat so far?
+ * `send_message` meanwhile. `onDelivered`: told of each direct send of its own
+ * as it lands, with the session it reached.
  */
-export function watchSendAttempts(key: string): { stop: () => boolean; deliveredTo: (target: string) => boolean } {
+export function watchSendAttempts(key: string, onDelivered?: (target: string) => void): { stop: () => boolean } {
   let sent = false;
-  const reached = new Set<string>();
-  const watcher: Watcher = { attempted: () => { sent = true; }, delivered: (target) => { reached.add(target); } };
+  const watcher: Watcher = { attempted: () => { sent = true; }, delivered: (target) => { onDelivered?.(target); } };
   const set = watchers.get(key) ?? new Set();
   set.add(watcher);
   watchers.set(key, set);
@@ -40,6 +39,5 @@ export function watchSendAttempts(key: string): { stop: () => boolean; delivered
       if (set.size === 0 && watchers.get(key) === set) watchers.delete(key);
       return sent;
     },
-    deliveredTo: (target) => reached.has(target),
   };
 }

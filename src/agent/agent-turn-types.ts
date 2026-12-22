@@ -71,10 +71,11 @@ export interface CronTurnOptions {
   suppressDelivery?: boolean;
   /**
    * With `suppressDelivery`: told the text the turn ended on (not silence, not
-   * an error) when no direct send of its session reached `chat`'s session
-   * while it ran. Lives only in this process: a turn stored for later loses it.
+   * an error) when `watch`, started as the turn starts, says it was left
+   * unsaid (strict-delivery.ts). Lives only in this process: a turn stored for
+   * later loses it.
    */
-  unsentText?: { chat: string; report(text: string): void };
+  unsentText?: { watch(): { stop(): { leftUnsaid: boolean } }; report(text: string): void };
   /** Deliver to this exact channel/chat instead of the session's reply target:
    *  a delegate to a raw channel:chatId target canonicalized to a dm key. */
   deliveryTarget?: ReplyTarget;

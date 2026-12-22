@@ -8,7 +8,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import {
-  Agent, MockChannel, SessionStore, drainQueue, expectNoChangeFor, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor,
+  Agent, MockChannel, SessionStore, agentInternals, drainQueue, expectNoChangeFor, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor,
 } from "./helpers/agent-harness.js";
 import { CONTINUITY_DELIVERY_NOTE } from "../src/continuity-defaults.js";
 import { parseGroupPolicies } from "../src/config-group-policies.js";
@@ -17,7 +17,10 @@ import { groupStrictDelivery } from "../src/permissions/group-policy.js";
 import { groupPolicyProblems, PLACES_AS_TYPED } from "../src/permissions/policy-config.js";
 import { canonicalPolicy } from "../src/permissions/policy-levels.js";
 import type { RuntimeTool } from "../src/runtime/types.js";
+import { noteDirectSend } from "../src/agent/send-attempts.js";
+import { watchStrictTurn } from "../src/agent/strict-delivery.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
+import { watchBus } from "../src/watch/bus.js";
 import { renderSessionSection } from "../src/workspace/system-prompt-blocks.js";
 
 installAgentTestHooks();
@@ -119,6 +122,20 @@ describe("strict delivery on", () => {
     // What it wrote is on record as never sent, so no history reads it as said.
     expect(transcript(GROUP).filter((m) => m.role === "assistant").map((m) => m.content))
       .toEqual(["[not delivered] Let me look at the files first.\nThe answer is 42."]);
+    await agent.stop();
+  });
+
+  it("records notes a turn ended on NO_REPLY after as not delivered too; a bare NO_REPLY as it is", async () => {
+    const { agent, tg } = await boot();
+    mockSdk.responseFn = (text) => (text.includes("second") ? "NO_REPLY" : ["Checking the thread first.", READ, "NO_REPLY"]);
+    await tg.simulateMessage(groupMsg("first"));
+    await drainQueue(agent);
+    await tg.simulateMessage(groupMsg("second"));
+    await drainQueue(agent);
+
+    expect(transcript(GROUP).filter((m) => m.role === "assistant").map((m) => m.content))
+      .toEqual(["[not delivered] Checking the thread first.", "NO_REPLY"]);
+    expect(tg.delivered).toEqual([]);
     await agent.stop();
   });
 
@@ -292,6 +309,110 @@ describe("a reply written and never sent", () => {
     await drainQueue(agent);
 
     await expectNoChangeFor(() => expect(prompts(GROUP)).toHaveLength(1));
+    expect(tg.delivered).toEqual([]);
+    await agent.stop();
+  });
+
+  it("a progress message, then work, then the answer as plain text: the answer is asked for", async () => {
+    const { agent, tg } = await boot();
+    mockSdk.responseFn = async (text) => {
+      if (isNudge(text)) {
+        await sendTool(agent, GROUP, { target: GROUP, message: "It is 42." });
+        return "NO_REPLY";
+      }
+      await sendTool(agent, GROUP, { target: GROUP, message: "On it, about five minutes." });
+      return [READ, "It is 42."];
+    };
+    await tg.simulateMessage(groupMsg("what is it?"));
+    await drainQueue(agent);
+    await waitFor(() => expect(toGroup(tg)).toEqual(["On it, about five minutes.", "It is 42."]));
+    await drainQueue(agent);
+
+    expect(prompts(GROUP).map((p) => isNudge(p.text))).toEqual([false, true]);
+    await expectNoChangeFor(() => expect(prompts(GROUP)).toHaveLength(2));
+    expect(toOwner(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it.each([
+    ["NO_REPLY", "NO_REPLY"],
+    ["a word about the send", "Done, told them."],
+  ] as const)("work, then the send as the last act, then %s: nothing more is asked", async (_label, ending) => {
+    const { agent, tg } = await boot();
+    mockSdk.responseFn = async () => {
+      watchBus.publish({ type: "tool.start", sessionKey: GROUP, tool: "Read" });
+      watchBus.publish({ type: "tool.start", sessionKey: GROUP, tool: "mcp__tomo-internal__send_message" });
+      await sendTool(agent, GROUP, { target: GROUP, message: "It is 42." });
+      return ending;
+    };
+    await tg.simulateMessage(groupMsg("what is it?"));
+    await drainQueue(agent);
+
+    await expectNoChangeFor(() => expect(prompts(GROUP)).toHaveLength(1));
+    expect(toGroup(tg)).toEqual(["It is 42."]);
+    await agent.stop();
+  });
+
+  it("what counts as left unsaid: nothing sent, or other tool work after the last send into the group", () => {
+    const tool = (name: string) => watchBus.publish({ type: "tool.start", sessionKey: GROUP, tool: name });
+    const SEND = "mcp__tomo-internal__send_message";
+    const run = (steps: Array<"work" | "send" | "send-elsewhere" | "send+work" | "failed-send">): boolean => {
+      const watch = watchStrictTurn(GROUP);
+      for (const step of steps) {
+        if (step === "work") tool("Bash");
+        else if (step === "send") { tool(SEND); noteDirectSend(GROUP, GROUP); }
+        else if (step === "send-elsewhere") { tool(SEND); noteDirectSend(GROUP, "dm:alex"); }
+        else if (step === "failed-send") tool(SEND);
+        // Called in one step: both calls start before the send lands.
+        else { tool(SEND); tool("Bash"); noteDirectSend(GROUP, GROUP); }
+      }
+      return watch.stop().leftUnsaid;
+    };
+    expect(run([])).toBe(true);
+    expect(run(["work"])).toBe(true);
+    expect(run(["send-elsewhere"])).toBe(true);
+    expect(run(["failed-send"])).toBe(true);
+    expect(run(["send"])).toBe(false);
+    expect(run(["work", "send"])).toBe(false);
+    expect(run(["send", "work", "send"])).toBe(false);
+    expect(run(["send", "send-elsewhere"])).toBe(false);
+    expect(run(["send", "work"])).toBe(true);
+    expect(run(["send", "work", "send", "work"])).toBe(true);
+    expect(run(["send+work"])).toBe(true);
+    // Another session's tools and sends are not this turn's.
+    const watch = watchStrictTurn(GROUP);
+    noteDirectSend("dm:alex", GROUP);
+    expect(watch.stop().leftUnsaid).toBe(true);
+    const other = watchStrictTurn(GROUP);
+    noteDirectSend(GROUP, GROUP);
+    watchBus.publish({ type: "tool.start", sessionKey: "telegram:-100888", tool: "Bash" });
+    expect(other.stop().leftUnsaid).toBe(false);
+  });
+
+  it("a mention steered into a turn that began as overheard chatter makes it addressed", async () => {
+    const { agent, tg } = await boot({ passive: true });
+    mockSdk.steerEcho = true;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let started = false;
+    mockSdk.responseFn = async (text) => {
+      if (isNudge(text)) return "NO_REPLY";
+      if (text.includes("FIRST")) {
+        started = true;
+        await gate;
+        return "Just chatter.";
+      }
+      return "It is 42.";
+    };
+    await tg.simulateMessage(groupMsg("FIRST chatter", { isMentioned: false }));
+    await waitFor(() => expect(started).toBe(true));
+    await tg.simulateMessage(groupMsg("SECOND: what is it?"));
+    const live = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: unknown[] }> }).liveSessions.get(GROUP)!;
+    await waitFor(() => expect(live().pendingSteers).toHaveLength(1));
+    release();
+    await waitFor(() => expect(prompts(GROUP).some((p) => isNudge(p.text))).toBe(true));
+    await drainQueue(agent);
+
     expect(tg.delivered).toEqual([]);
     await agent.stop();
   });

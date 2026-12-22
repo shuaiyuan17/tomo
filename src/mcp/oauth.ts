@@ -677,13 +677,13 @@ export class McpOAuthManager {
     existing: OAuthTokenRecord | undefined,
     sendAuthorizeUrl: (serverName: string, url: string) => Promise<void>,
   ): Promise<OAuthTokenRecord> {
-    const callback = await startCallbackServer(oauth.redirectUri);
+    const state = base64Url(randomBytes(24));
+    const callback = await startCallbackServer(state, oauth.redirectUri);
     try {
       const discovery = await this.discover(server, oauth, existing);
       const client = await this.resolveClient(discovery, oauth, callback.redirectUri, existing);
       const verifier = base64Url(randomBytes(32));
       const challenge = base64Url(createHash("sha256").update(verifier).digest());
-      const state = base64Url(randomBytes(24));
       const scope = oauth.scopes.length > 0
         ? oauth.scopes.join(" ")
         : (discovery.resource.scopes_supported ?? discovery.auth.scopes_supported ?? []).join(" ");
@@ -1132,7 +1132,7 @@ function parseCallbackTarget(target: string | undefined): URL | null {
 }
 
 /** Exported for tests: nothing outside this module starts one. */
-export async function startCallbackServer(configuredRedirectUri?: string) {
+export async function startCallbackServer(expectedState: string, configuredRedirectUri?: string) {
   const configured = configuredRedirectUri ? URL.parse(configuredRedirectUri) : undefined;
   if (configured === null || configured && configured.hostname !== "127.0.0.1" && configured.hostname !== "localhost") {
     // Only loopback: Tomo captures the callback itself.
@@ -1178,6 +1178,13 @@ export async function startCallbackServer(configuredRedirectUri?: string) {
     if (url.pathname !== expectedPath) {
       res.writeHead(404);
       res.end("Not found");
+      return;
+    }
+    // Anything on this machine can reach the port: only the sign-in's own
+    // answer settles it, so a stray request cannot end the wait.
+    if (url.searchParams.get("state") !== expectedState) {
+      res.writeHead(400);
+      res.end("This is not the sign-in Tomo is waiting for. You can close this tab.");
       return;
     }
     const error = url.searchParams.get("error");

@@ -77,9 +77,9 @@ export class InboxReplay {
    * back in line for the owner's session). `started`: not rerun (tools may have
    * run), with a note to check. Too old, channel gone, or past
    * {@link INBOX_MAX_REPLAYS} (owner told): recorded as not processed.
-   * `countReplays: false` after a clean stop (see {@link INBOX_MAX_REPLAYS}).
+   * `countReplays: false` after a clean stop (`DurableInbox.takeCleanStop`; see {@link INBOX_MAX_REPLAYS}).
    */
-  replayInbox(records: InboxRecord[], opts: { countReplays?: boolean } = {}): void {
+  replayInbox(records: InboxRecord[], opts: { countReplays: boolean }): void {
     if (!this.inbox || records.length === 0) return;
 
     const maxAgeMs = config.inboxReplayMaxAgeMinutes * 60_000;
@@ -216,7 +216,7 @@ export class InboxReplay {
       ));
       log.info({ sessionKey: key, count }, "Durable inbox: replaying messages received before the restart");
     }
-    if (opts.countReplays !== false) this.inbox.countReplays(replay.map(({ rec }) => rec.id));
+    if (opts.countReplays) this.inbox.countReplays(replay.map(({ rec }) => rec.id));
     for (const { rec, channel } of replay) {
       this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id, recordedPart(rec));
     }

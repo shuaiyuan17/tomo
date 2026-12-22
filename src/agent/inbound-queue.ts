@@ -192,6 +192,9 @@ export class InboundQueue {
     const receiptKey = received.resolution.sessionKey;
     const routedKey = first.resolution.sessionKey;
     if (routedKey !== receiptKey) {
+      // Through enqueueInboundForSession, not a plain queue task: of the queued
+      // tasks the shutdown drain sweeps only queuedInbound, so one still waiting
+      // on a busy key would be neither answered nor recorded this run.
       this.enqueueInboundForSession(routedKey, routed, steer, "rerouting queued group message to summoned session");
       return;
     }
@@ -234,6 +237,9 @@ export class InboundQueue {
         } else if (progress.cutShort) {
           log.info({ sessionKey: routedKey, count: inboxIds.length }, "Durable inbox: turn cut short by shutdown; the next start tells the session");
         } else if (steer) {
+          // A steered message may have merged into another turn (perhaps a web
+          // or cron turn with no inbox row), whose reply lands when that turn's
+          // queue task ends. Done now would let a crash in between drop it.
           this.deps.sessionQueue.enqueue(routedKey, async () => { this.deps.custody.inbox?.markDone(inboxIds); })
             .catch((err) => log.warn({ err, sessionKey: routedKey }, "Durable inbox: deferred done failed"));
         } else {
@@ -249,6 +255,8 @@ export class InboundQueue {
     steer = false,
     action = "in message queue",
   ): void {
+    // After the shutdown drain nothing sweeps queuedInbound again: parked
+    // here, an accepted message would be neither answered nor recorded.
     if (this.inboundDrained) {
       log.warn(
         { sessionKey, count: items.length },

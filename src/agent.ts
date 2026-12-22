@@ -384,6 +384,7 @@ export class Agent {
     // dispatched by live ingress, and replaying it too would run it twice (or
     // misread its fresh turn as interrupted).
     const recovered = this.parts.inboxCustody.inbox?.pending() ?? [];
+    const countReplays = this.parts.inboxCustody.inbox?.takeCleanStop() !== true;
     // Open (check, migrate, import the old notes file into) the database now,
     // not at the first note: damage is found at start, and the owner hears
     // about it below rather than at some later turn.
@@ -420,10 +421,10 @@ export class Agent {
     const waits = (rec: InboxRecord) => rec.status === "received" && (down.has(rec.channel) || retrying.has(rec.channel));
     // Ahead of the inbox: a group message replayed there that never waited goes behind them.
     this.parts.deferredTurns.load();
-    this.replayInbox(recovered.filter((rec) => !waits(rec)));
+    this.replayInbox(recovered.filter((rec) => !waits(rec)), countReplays);
     for (const name of retrying) {
       const held = recovered.filter((rec) => rec.status === "received" && rec.channel === name);
-      if (held.length > 0) whenUp.set(name, () => { whenUp.delete(name); if (!this.state.stopping) this.replayInbox(held); });
+      if (held.length > 0) whenUp.set(name, () => { whenUp.delete(name); if (!this.state.stopping) this.replayInbox(held, countReplays); });
     }
     this.parts.deferredTurns.poll();
     try {
@@ -475,9 +476,9 @@ export class Agent {
   }
 
   /** Replay is recovery, never a startup prerequisite. */
-  private replayInbox(records: InboxRecord[]): void {
+  private replayInbox(records: InboxRecord[], countReplays: boolean): void {
     try {
-      this.parts.inboxReplay.replayInbox(records);
+      this.parts.inboxReplay.replayInbox(records, { countReplays });
     } catch (err) {
       log.error({ err }, "Durable inbox replay failed");
     }
@@ -527,12 +528,17 @@ export class Agent {
     this.parts.pendingNotesNotice.stop();
     this.parts.commands.stop();
 
+    // Before any session closes: a token exchange still in flight gets its
+    // bounded wait to finish the store write, and its hot-mount lands on live sessions.
     if (sweep) {
       await boundedShutdownStep("mcp token sweep", MCP_SWEEP_SHUTDOWN_TIMEOUT_MS, () => sweep);
     }
 
+    let quiesced = false;
+    // Whether the steps that settle inbound messages and their turns all worked.
+    let inboundSettled = false;
     try {
-      await boundedShutdownStep(
+      quiesced = await boundedShutdownStep(
         "channel quiesce",
         CHANNEL_QUIESCE_TIMEOUT_MS,
         () => Promise.all(this.state.channels.map((ch) => ch.quiesce())),
@@ -549,13 +555,15 @@ export class Agent {
         // between waits and attempts and discards any fork) and give it a
         // bounded moment. LiveSessionManager.stop() releases any hold a
         // stalled one still has.
-        await this.parts.rewinds.stop((run) => boundedShutdownStep("rewind", REWIND_SHUTDOWN_TIMEOUT_MS, run));
+        let rewindsStopped = true;
+        await this.parts.rewinds.stop(async (run) => { rewindsStopped = await boundedShutdownStep("rewind", REWIND_SHUTDOWN_TIMEOUT_MS, run); });
 
         // Closing the live sessions rejects their in-flight turns, and those
         // turns still have to flush the blocks they delivered into the
         // transcript. Channels are still alive here, so a block produced
         // during this drain still reaches the user.
         await this.parts.liveSessionManager.stop();
+        inboundSettled = quiesced && rewindsStopped;
         // Its sessions are closed by the manager above; this ends the host. Nothing when no OpenCode session ever ran.
         const opencodeClosing = this.parts.opencodeHost.shutdown();
         if (opencodeClosing) await boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);
@@ -571,6 +579,7 @@ export class Agent {
           CHANNEL_TEARDOWN_TIMEOUT_MS,
           () => Promise.all(this.state.channels.map((ch) => ch.teardown())),
         );
+        if (inboundSettled) this.parts.inboxCustody.inbox?.markCleanStop();
         this.parts.inboxCustody.inbox?.close();
         // After teardown, so a DM refused while channels wound down is kept.
         this.parts.flushIgnoredDms();

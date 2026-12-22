@@ -62,12 +62,12 @@ function crash(agent: Agent): void {
   agentInternals(agent).inboxCustody.inbox?.close();
 }
 
-async function boot(settleMs = 0, opts: { previousRunStoppedCleanly?: boolean } = {}): Promise<{ agent: Agent; channel: MockChannel }> {
+async function boot(settleMs = 0): Promise<{ agent: Agent; channel: MockChannel }> {
   resetConfig({ inbox: true, imessageInboundSettleMs: settleMs, tomoHome: mockConfig.tomoHome });
   const agent = new Agent();
   const channel = new MockChannel("imessage");
   agent.addChannel(channel);
-  await agent.start(opts);
+  await agent.start();
   return { agent, channel };
 }
 
@@ -365,7 +365,7 @@ describe("durable inbox: a message still queued across clean restarts", () => {
     await first.channel.simulateMessage(makeMsg({ id: "queued", chatId: "579", text: "still waiting" }));
     await first.agent.stop();
     for (let i = 0; i < 3; i++) {
-      const again = await boot(60_000, { previousRunStoppedCleanly: true });
+      const again = await boot(60_000);
       expect(openInbox().pending().map((r) => [r.message.id, r.status, r.replays ?? 0])).toEqual([["queued", "received", 0]]);
       await again.agent.stop();
     }
@@ -373,7 +373,7 @@ describe("durable inbox: a message still queued across clean restarts", () => {
     const notify = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
     try {
       mockSdk.responseFn = async () => "answered at last";
-      const last = await boot(0, { previousRunStoppedCleanly: true });
+      const last = await boot();
       await waitFor(() => expect(last.channel.delivered.map((d) => d.text)).toEqual(["answered at last"]));
       expect(transcript("imessage:579")).not.toContain(INBOX_GIVEN_UP_NOT_PROCESSED);
       expect(notify).not.toHaveBeenCalled();
@@ -381,6 +381,70 @@ describe("durable inbox: a message still queued across clean restarts", () => {
     } finally {
       notify.mockRestore();
     }
+  });
+});
+
+describe("durable inbox: what a clean stop excuses", () => {
+  const replays = () => openInbox().pending().map((r) => r.replays ?? 0);
+
+  /** A run that stops cleanly with one message still queued. */
+  async function stopWithQueued(id: string, chatId: string): Promise<void> {
+    const run = await boot(60_000);
+    await run.channel.simulateMessage(makeMsg({ id, chatId, text: `text of ${id}` }));
+    await run.agent.stop();
+  }
+
+  /** Starts, dying after each replay, until the message is given up on; fails past `max`. */
+  async function crashesUntilGivenUp(max: number): Promise<number> {
+    const notify = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
+    try {
+      for (let crashes = 0; crashes <= max; crashes++) {
+        const run = await boot(60_000);
+        const givenUp = openInbox().pending().length === 0;
+        crash(run.agent);
+        if (givenUp) {
+          expect(notify).toHaveBeenCalledTimes(1);
+          return crashes;
+        }
+      }
+      throw new Error(`still replayed after ${max} crashes`);
+    } finally {
+      notify.mockRestore();
+    }
+  }
+
+  it("one start only: a message that then crashes every run is still given up on", async () => {
+    await stopWithQueued("later-poison", "580");
+    // The uncounted replay after the clean stop, then the two counted ones.
+    expect(await crashesUntilGivenUp(5)).toBe(3);
+  });
+
+  it("nothing when the mark cannot be removed at the start", async () => {
+    await stopWithQueued("stuck-mark", "581");
+    const run = await bootWith("imessage", (write) => { if (write === "cleanStop") failingWrite(write); }, { imessageInboundSettleMs: 60_000 });
+    expect(replays()).toEqual([1]);
+    crash(run.agent);
+  });
+
+  it.each([
+    ["a channel fails to quiesce", (run: { agent: Agent; channel: MockChannel }) => {
+      run.channel.quiesce = async () => { throw new Error("quiesce failed"); };
+    }],
+    ["the live sessions fail to close", (run: { agent: Agent; channel: MockChannel }) => {
+      agentInternals(run.agent).liveSessionManager.stop = async () => { throw new Error("close failed"); };
+    }],
+  ])("nothing when %s: every such restart counts, and the message is given up on", async (_name, breakStop) => {
+    const first = await boot(60_000);
+    await first.channel.simulateMessage(makeMsg({ id: "bad-stop", chatId: "582", text: "stops badly" }));
+    breakStop(first);
+    await first.agent.stop().catch(() => {});
+    for (const count of [1, 2]) {
+      const again = await boot(60_000);
+      expect(replays()).toEqual([count]);
+      breakStop(again);
+      await again.agent.stop().catch(() => {});
+    }
+    expect(await crashesUntilGivenUp(0)).toBe(0);
   });
 });
 

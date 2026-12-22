@@ -82,7 +82,7 @@ export type AcceptResult =
   | { status: "unpersisted"; reason: "closed" | "failed" };
 
 /** A write the inbox makes, as named to the test fault seam. */
-export type InboxWrite = "accept" | "recorded" | "waiting" | "replay" | "start" | "selfRestart" | "done";
+export type InboxWrite = "accept" | "recorded" | "waiting" | "replay" | "start" | "selfRestart" | "done" | "cleanStop";
 
 export interface DurableInboxOptions {
   /** Tomo's database (`RuntimePaths.dbPath`). */
@@ -111,6 +111,9 @@ export const INBOX_IMPORTED_KEY = "legacy_inbox_imported";
 
 /** `meta` row: when a rollback export was written (see exportInboxToFile). Cleared by the import of its file. */
 const INBOX_EXPORTED_KEY = "legacy_inbox_exported";
+
+/** `meta` row: the last run stopped cleanly and no run has started since (see {@link DurableInbox.takeCleanStop}). */
+const INBOX_CLEAN_STOP_KEY = "inbox_clean_stop";
 
 /** The old log's file name, in `data/`. */
 export const LEGACY_INBOX_FILENAME = "inbox.jsonl";
@@ -567,6 +570,33 @@ export class DurableInbox {
       });
     } catch (err) {
       log.error({ err, path: this.dbPath, ids }, "Durable inbox: could not count a replay; a message that stops Tomo may be replayed past the limit");
+    }
+  }
+
+  /** The run ends with everything a replay relies on settled. Best effort: lost, the next start counts its replays. */
+  markCleanStop(): void {
+    if (this.closed) return;
+    try {
+      this.write("cleanStop", [], () => setMeta(this.db, INBOX_CLEAN_STOP_KEY, new Date(this.now()).toISOString()));
+    } catch (err) {
+      log.warn({ err, path: this.dbPath }, "Durable inbox: could not record the clean stop");
+    }
+  }
+
+  /**
+   * Whether the last run called {@link markCleanStop}, good for one start. The
+   * mark is in the replay counts' own database, and one that cannot be removed
+   * is not believed: it would excuse every crash after it.
+   */
+  takeCleanStop(): boolean {
+    if (this.closed) return false;
+    try {
+      let marked = false;
+      this.write("cleanStop", [], () => { marked = deleteMeta(this.db, INBOX_CLEAN_STOP_KEY) > 0; });
+      return marked;
+    } catch (err) {
+      log.warn({ err, path: this.dbPath }, "Durable inbox: could not take the clean-stop mark; replays are counted");
+      return false;
     }
   }
 

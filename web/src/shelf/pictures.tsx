@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useIsPresent } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { WebShelfItem } from "../../../src/web/protocol.js";
 import { Lightbox } from "../message-body.js";
@@ -80,8 +81,10 @@ export function useShelfPictures(item: WebShelfItem, own: string | undefined) {
  */
 export function PanePicture({ item, src }: { item: WebShelfItem; src: string }) {
   const { t } = useTranslation("shelf");
+  // The pane on its way out takes its viewer, and the viewer's keys, with it.
+  const present = useIsPresent();
   const [full, setFull] = useState(false);
-  const pictures = useShelfPictures(item, full ? src : undefined);
+  const pictures = useShelfPictures(item, full && present ? src : undefined);
   const close = () => {
     setFull(false);
     if (window.location.hash !== shelfHash(item.name, item.folder ?? null)) window.dispatchEvent(new HashChangeEvent("hashchange"));

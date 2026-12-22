@@ -1,5 +1,6 @@
 import { memo, useContext, useMemo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
+import { AnimatePresence, m, useIsPresent } from "motion/react";
 import { AlertCircle, ArrowLeft, Check, ChevronRight, Download, Layers, Trash2, ExternalLink, Folder as FolderIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, RefreshCw, Search, SearchX, X, Pin } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
 import type { WebShelf, WebShelfFolder, WebShelfItem } from "../../../src/web/protocol.js";
@@ -23,7 +24,7 @@ import { PREVIEW_LIMIT } from "../attachments.js";
 import { formatSize } from "../uploads.js";
 import { onResume } from "../resume.js";
 import { useResource } from "../study-data.js";
-import { useWaitShown } from "../motion.js";
+import { APPEARED_HOLD_MS, entrance, PANE, popMotion, useWaitShown } from "../motion.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { useToday } from "../subsessions.js";
 import { trapTab, useMediaQuery } from "../layers.js";
@@ -36,6 +37,7 @@ import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.
 import { usePdfCheck, useShelfRead } from "./reads.js";
 import { ShelfSelectionBar, ShelfSelectionContext, useShelfSelection, useUnfolded } from "./selection.js";
 import { downloadShelfFile, useRestore, useShelfDelete, type ShelfDeleteTarget, type ShelfMutator } from "./bulk.js";
+import { ShelfGlide } from "./glide.js";
 import { closeToList, enterFolder, fromList, leaveFolder, onList, openShelfItem, topListState } from "./history.js";
 import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice } from "./item-actions.js";
 import { shelfIndex, shelfSearch, shelfWords, type ShelfIndexed, type ShelfRange } from "./search.js";
@@ -198,16 +200,17 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
   const header = <div className="flex items-center gap-2 border-b border-transparent pb-1">
     {listFolder && <Tip label={t("back")} side="bottom">
       <Button variant="ghost" size="icon" aria-label={t("back")} onClick={leaveFolder} data-shelf-back=""
-        className="-ml-1.5 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground"><ArrowLeft strokeWidth={1.75} /></Button>
+        className="motion-fade -ml-1.5 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground"><ArrowLeft strokeWidth={1.75} /></Button>
     </Tip>}
-    <h1 className={cn("m-0 flex min-w-0 flex-1 items-baseline gap-2 px-0.5 leading-9", query !== null && "sr-only")}>
+    <h1 data-glide-title="" className={cn("m-0 flex min-w-0 flex-1 items-baseline gap-2 px-0.5 leading-9", query !== null && "sr-only")}>
       <span className="truncate text-[15px] font-semibold text-foreground">{listFolder ?? t("label")}</span>
       {shownFolder && <span className="shrink-0 text-[12px] text-muted-foreground">{t("count", { count: shownFolder.count })}</span>}</h1>
     <ShelfSearch query={query} onQuery={onQuery} disabled={!listing} inert={inert} />
     <ShelfMenu view={view} onView={setView} category={picked} categories={list?.categories ?? []} onCategory={setCategory} sort={sort} onSort={setSort} onRefresh={refresh} />
   </div>;
-  const body = <div className="min-h-0 flex-1 overflow-y-auto pt-4 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
+  const body = <div data-glide-view="" className="-mx-2 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pt-4 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
     <ChosenBar />
+    <div data-glide-stage="">
     {resource.state === "loading" && <ShelfSkeleton />}
     {resource.state === "error" && <Alert variant="destructive" className={cn(waited && "motion-fade")}><AlertCircle aria-hidden="true" />
       <AlertDescription>{resource.code === "shelf_unreadable" ? t("error.unreadable") : t("error.other")}</AlertDescription></Alert>}
@@ -235,29 +238,31 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
       {t(`filter.${picked}`)}<X className="size-3.5 opacity-70" strokeWidth={2} aria-hidden="true" /></button>}
     {list && (list.sections.length > 0 || (list.folders ?? (picked === "all" && !listFolder ? folders : [])).length > 0) && <ShelfList key={`${listFolder ?? ""}:${searching}`} sections={list.sections}
       folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} sort={sort} folder={folder} name={name} select={wide || crowded} enter={waited && !searching} unfolded={unfolded} />}
+    </div>
   </div>;
-  let page;
   // Narrowed by the conversation or Tasks beside it, an open item takes the Shelf's place, never a dialog over it.
   const alone = !wide && crowded && !!name && !!item;
-  if (wide || alone) {
-    // The list takes the width until something is opened; the same element either way, so it keeps its scroll.
-    // The pane stays where it is in the tree whether the list is beside it or not: a panel opening beside the
-    // Shelf rebuilds nothing in it (a video plays on, focus stays).
-    page = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout={alone ? "item" : "split"} data-pane={name ? "open" : undefined} data-view={view} className="flex min-h-0 min-w-0 flex-1 outline-none">
-      {alone ? null : <section aria-label={t("label")} className={cn("flex min-h-0 flex-col pt-2", name ? "w-[min(440px,40%)] shrink-0 border-r px-6" : "mx-auto w-full max-w-[1040px] min-w-0 flex-1 px-10")}>{header}{body}</section>}
-      {name && (items && !item && !folderGone ? <div className="flex-1 p-6"><Missing name={name} /></div> : <ShelfPane key={item ? shelfPath(item) : ""} item={item} />)}
-    </main>;
-  } else if (name && item?.kind === "page") {
-    page = <PageView item={item} inert={inert} />;
-  } else {
-    page = <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout="list" data-view={view}
-      className={cn("mx-auto flex min-h-0 w-full max-w-[1040px] min-w-0 flex-1 flex-col pt-2 outline-none max-phone:pt-1", side ? "px-4" : "px-10 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4")}>
-      {header}{body}
-    </main>;
-  }
+  const split = wide || alone, pageView = !split && name && item?.kind === "page" ? item : null;
+  // The list takes the width until something is opened; the same element either way, so it keeps its scroll.
+  // The pane stays where it is in the tree whether the list is beside it or not: a panel opening beside the
+  // Shelf rebuilds nothing in it (a video plays on, focus stays).
+  const main = !pageView && <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout={alone ? "item" : wide ? "split" : "list"} data-pane={split && name ? "open" : undefined} data-view={view}
+    className={cn("flex min-h-0 min-w-0 flex-1 outline-none", !split && "mx-auto w-full max-w-[1040px] pt-2 max-phone:pt-1", !split && (side ? "px-4" : "px-10 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4"))}>
+    {alone ? null : <section data-glide-section="" aria-label={wide ? t("label") : undefined}
+      className={cn("flex min-h-0 flex-col", !wide ? "min-w-0 flex-1" : name ? "w-[min(440px,40%)] shrink-0 border-r px-6 pt-2" : "mx-auto w-full max-w-[1040px] min-w-0 flex-1 px-10 pt-2")}>{header}{body}</section>}
+    <AnimatePresence initial={false} custom={!!name}>
+      {split && name && <PaneSlot key={`${folder ?? ""}/${name}`} beside={!alone}>
+        {items && !item && !folderGone ? <div className="flex-1 p-6"><Missing name={name} /></div> : <ShelfPane key={item ? shelfPath(item) : ""} item={item} />}</PaneSlot>}
+    </AnimatePresence>
+  </main>;
   return <ShelfActionsContext.Provider value={actions}><ShelfSelectionContext.Provider value={selection}><ShelfPicturesContext.Provider value={picturesIn}><div ref={measure} data-side={side || undefined} onFocus={keepRow.onFocus} onBlur={keepRow.onBlur}
     // `order`, not a move in the document, so neither the Shelf nor the conversation is rebuilt.
-    className={side ? "order-1 flex min-h-0 w-[clamp(280px,28vw,420px)] shrink-0 border-l" : "flex min-h-0 min-w-0 flex-1"}>{page}</div>
+    className={cn("relative flex min-h-0 overflow-x-clip", side ? "order-1 w-[clamp(280px,28vw,420px)] shrink-0 border-l" : "min-w-0 flex-1")}>
+    <ShelfGlide folder={list ? listFolder : undefined} scope={[searching ? `search ${query}` : "list", category, sort, view].join("\n")}
+      layout={[wide, alone, !!name, !!pageView, selection.selecting, chosen.length > 0].join()}>
+      {main}
+      <AnimatePresence initial={false}>{pageView && <PageView key={shelfPath(pageView)} item={pageView} inert={inert} />}</AnimatePresence>
+    </ShelfGlide></div>
     <DeleteDialog target={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
     <ShelfToast toast={toast} onDone={endToast} stuck={stuck} onDismissStuck={dismissStuck} />
   </ShelfPicturesContext.Provider></ShelfSelectionContext.Provider></ShelfActionsContext.Provider>;
@@ -305,8 +310,9 @@ function ChosenBar() {
   const { t } = useTranslation("shelf");
   const selection = useContext(ShelfSelectionContext);
   const actions = useContext(ShelfActionsContext);
-  if (!selection.selected.size && !selection.selecting) return null;
   const { chosen } = actions;
+  // What is chosen of the rows shown: it goes with the last of them, in one step.
+  if (!chosen.length && !selection.selecting) return null;
   const allPinned = chosen.length > 0 && chosen.every((item) => actions.pinned.has(shelfPath(item)));
   const download = async () => { for (const item of chosen) { try { await downloadShelfFile(item); } catch { actions.notify(t("failed")); } } };
   const pin = async () => { for (const item of chosen) if (actions.pinned.has(shelfPath(item)) === allPinned) await actions.pin(shelfPath(item), !allPinned); };
@@ -429,7 +435,7 @@ function ShelfSearch({ query, onQuery, disabled, inert }: { query: string | null
   }, [open, disabled, inert, onQuery]);
   const close = () => { onQuery(null); requestAnimationFrame(() => button.current?.focus()); };
   if (!open) return <Tip label={t("search.label")} side="bottom">
-    <Button ref={button} variant="ghost" size="icon" aria-label={t("search.label")} aria-keyshortcuts="/" disabled={disabled} onClick={() => onQuery("")} data-shelf-search-open=""
+    <Button ref={button} variant="ghost" size="icon" aria-label={t("search.label")} aria-keyshortcuts="/" disabled={disabled} onClick={() => onQuery("")} data-shelf-search-open="" data-glide-tool="search"
       className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4">
       <Search strokeWidth={1.75} /></Button>
   </Tip>;
@@ -457,7 +463,7 @@ function ShelfMenu({ view, onView, category, categories, onCategory, sort, onSor
   return <DropdownMenu modal={false}>
     <Tip label={t("menu.label")} side="bottom">
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={filtered ? t("menu.labelFiltered", { type: t(`filter.${category}`) }) : t("menu.label")} data-shelf-menu="" data-filtered={filtered || undefined}
+        <Button variant="ghost" size="icon" aria-label={filtered ? t("menu.labelFiltered", { type: t(`filter.${category}`) }) : t("menu.label")} data-shelf-menu="" data-glide-tool="menu" data-filtered={filtered || undefined}
           className={cn("size-8 shrink-0 rounded-lg max-phone:size-9 pointer-coarse:size-9 [&_svg:not([class*='size-'])]:size-4",
             filtered ? "bg-foreground text-background hover:bg-foreground/85 hover:text-background" : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground")}>
           <ListFilter strokeWidth={1.75} /></Button>
@@ -533,43 +539,56 @@ function Missing({ name }: { name: string }) {
  * The folder tags (all of them, wrapping), then the sections. `select`: an
  * item selects itself for the preview beside the list instead of opening.
  * `enter`: the list arrived after a visible wait, and its items rise in, one
- * after another. Arrived at once, the items it opened with are simply there;
- * one shown later (another type, a new item) still rises in.
+ * after another; arrived at once, they are simply there. What comes, goes or
+ * moves later is glide.tsx's (`data-glide`; an item is a row of its section,
+ * so one that is pinned leaves one place and comes in at the other).
  */
 function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, name, select, enter, unfolded }: {
   sections: readonly ShelfSection[]; folders: readonly WebShelfFolder[]; marks?: ReadonlyMap<string, ShelfMarks>; listFolder: string | null; view: ShelfView; sort: ShelfSort;
   folder: string | null; name: string | null; select: boolean; enter: boolean; unfolded: ReturnType<typeof useUnfolded>;
 }) {
   const { t } = useTranslation("shelf");
-  // A folder is kept by `/<name>`, a batch by `//<newest path>`: an item's path never starts with a slash.
-  const [there] = useState(() => new Set(enter ? [] : [...sections.flatMap((s) => s.items.flatMap((e) => isShelfBatch(e) ? [`//${e.batch}`, ...e.items.map(shelfPath)] : [shelfPath(e)])), ...folders.map((f) => `/${f.name}`)]));
-  let index = 0;
-  const delay = () => ({ animationDelay: `${Math.min(index++, 12) * 24}ms` });
   const grid = view === "grid";
-  const row = (key: string, child: React.ReactNode, inner = false) => <li key={key} className={cn("flex min-w-0", inner && !grid && "pl-5", !there.has(key) && "motion-enter")} style={there.has(key) ? undefined : delay()}>{child}</li>;
-  const itemRow = (entry: WebShelfItem, inner = false) => {
+  const arriving = useArrivingOnce(enter);
+  let index = 0;
+  const row = (section: string, key: string, child: React.ReactNode, inner = false) => <li key={key} data-glide={`${section}|${key}`} data-glide-card={grid ? "" : undefined}
+    className={cn("flex min-w-0", !grid && offscreenRow, inner && !grid && "pl-5", arriving && "motion-enter")} style={arriving ? { animationDelay: `${Math.min(index++, 12) * 24}ms` } : undefined}>{child}</li>;
+  const itemRow = (section: string, entry: WebShelfItem, inner = false) => {
     const path = shelfPath(entry);
     const addressed = entry.name === name && (entry.folder ?? null) === folder;
-    return row(path, <ShelfCard item={entry} view={view} inFolder={!!listFolder} mark={marks?.get(path)} autoOpen={!select && addressed} selected={select && addressed} select={select} />, inner);
+    return row(section, path, <ShelfCard item={entry} view={view} inFolder={!!listFolder} mark={marks?.get(path)} autoOpen={!select && addressed} selected={select && addressed} select={select} />, inner);
   };
   return <>
     {folders.length > 0 && <nav aria-label={t("folder.section")} data-shelf-section="folders" className="mb-5">
       <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-        {folders.map((f) => <li key={f.name} className={cn("flex min-w-0", !there.has(`/${f.name}`) && "motion-enter")}><FolderTag folder={f} /></li>)}
+        {folders.map((f) => <li key={f.name} data-glide={`folder|${f.name}`} data-glide-card="" className={cn("flex min-w-0", arriving && "motion-enter")}><FolderTag folder={f} /></li>)}
       </ul>
     </nav>}
+    <div data-glide="start" />
     {sections.map(({ key, items }) => <section key={key} aria-labelledby={key === "all" || key === "results" ? undefined : `shelf-${key}`}
       aria-label={key === "all" ? (sort === "size" ? t("section.bySize") : t("section.byName")) : key === "results" ? t("search.results", { count: items.length }) : undefined} data-shelf-section={key} className="mb-6 last:mb-0">
-      {key !== "all" && key !== "results" && <h2 id={`shelf-${key}`} className="m-0 mb-1.5 px-3 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
+      {key !== "all" && key !== "results" && <h2 data-glide={`${key}|`} id={`shelf-${key}`} className="m-0 mb-1.5 px-3 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
       <ul className={cn("m-0 list-none p-0", grid ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2" : "flex flex-col gap-px")}>
         {items.flatMap((entry) => {
-          if (!isShelfBatch(entry)) return [itemRow(entry)];
+          if (!isShelfBatch(entry)) return [itemRow(key, entry)];
           const shown = unfolded.open.has(entry.batch);
-          return [row(`//${entry.batch}`, <BatchRow batch={entry} view={view} open={shown} onToggle={() => unfolded.toggle(entry.batch)} />), ...shown ? entry.items.map((item) => itemRow(item, true)) : []];
+          return [row(key, `//${entry.batch}`, <BatchRow batch={entry} view={view} open={shown} onToggle={() => unfolded.toggle(entry.batch)} />), ...shown ? entry.items.map((item) => itemRow(key, item, true)) : []];
         })}
       </ul>
     </section>)}
+    <div data-glide="end" />
   </>;
+}
+
+/** True while a list that arrived after a wait has its rows rise in; never again after. */
+function useArrivingOnce(enter: boolean): boolean {
+  const [arriving, setArriving] = useState(enter);
+  useEffect(() => {
+    if (!arriving) return;
+    const timer = setTimeout(() => setArriving(false), 12 * 24 + APPEARED_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [arriving]);
+  return arriving;
 }
 
 /** A batch (files of one place written in one go) as one row: where, how many, the newest one's time; it opens in place. */
@@ -581,7 +600,7 @@ function BatchRow({ batch, view, open, onToggle }: { batch: ShelfBatch<WebShelfI
   const Icon = pictures ? SHELF_ICONS.image : Layers;
   const count = pictures ? t("batch.pictures", { count: batch.items.length }) : t("batch.files", { count: batch.items.length });
   return <button type="button" data-shelf-batch={batch.folder ?? ""} data-press={grid ? "card" : "row"} aria-expanded={open} onClick={onToggle}
-    className={cn("group/batch flex min-w-0 flex-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/60", grid ? gridCard : listRow)}>
+    className={cn("group/batch flex min-w-0 flex-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/60", grid ? gridCard : cn(listRow, "focus-visible:ring-inset"))}>
     {grid
       ? <span className="grid aspect-[4/3] w-full place-items-center" aria-hidden="true">
         <span className={cn("grid size-11 place-items-center rounded-xl", pictures ? TINTS.image : NEUTRAL)}><Icon className="size-5" strokeWidth={1.75} /></span></span>
@@ -598,6 +617,9 @@ function BatchRow({ batch, view, open, onToggle }: { batch: ShelfBatch<WebShelfI
 const listRow = "items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-foreground/[0.04]";
 /** A card in the grid: a faint fill, no outline. */
 const gridCard = "flex-col overflow-hidden rounded-xl bg-foreground/[0.03] transition-[translate,scale,background-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:bg-foreground/[0.055]";
+
+/** Rows off screen are not laid out or painted: a list of hundreds opens and moves as a short one does. The size is a row's own. */
+const offscreenRow = "[contain-intrinsic-size:auto_60px] [content-visibility:auto]";
 
 function EmptyText() {
   const { t } = useTranslation("shelf");
@@ -640,10 +662,11 @@ const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }
   const [menu, setMenu] = useState(false);
   const hasMenu = actions.canPin || actions.canDelete;
   const press = useLongPress(() => { if (hasMenu) setMenu(true); });
+  const tag = useRef<HTMLButtonElement>(null);
   const pinned = actions.pinned.has(`${folder.name}/`);
   const Icon = pinned ? Pin : FolderIcon;
   return <div className="relative flex min-w-0 max-w-full" {...(hasMenu ? press : {})}>
-    <button type="button" data-shelf-folder={folder.name} data-pinned={pinned || undefined} data-press="control" onClick={() => enterFolder(folder.name)}
+    <button ref={tag} type="button" data-shelf-folder={folder.name} data-pinned={pinned || undefined} data-press="control" onClick={() => enterFolder(folder.name)}
       aria-haspopup={hasMenu ? "menu" : undefined} aria-keyshortcuts={hasMenu ? "Shift+F10" : undefined}
       onKeyDown={(e) => { if (hasMenu && e.key === "F10" && e.shiftKey) { e.preventDefault(); setMenu(true); } }}
       aria-label={pinned ? t("folder.openPinned", { name: folder.name, count: folder.count }) : t("folder.open", { name: folder.name, count: folder.count })}
@@ -654,7 +677,8 @@ const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }
     </button>
     {hasMenu && <DropdownMenu modal={false} open={menu} onOpenChange={setMenu}>
       <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0" /></DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-44 rounded-xl p-1">
+      {/* Its trigger only places it and takes no focus: closed, focus left nowhere goes back to the tag. */}
+      <DropdownMenuContent align="start" className="w-44 rounded-xl p-1" onCloseAutoFocus={() => { if (!document.activeElement || document.activeElement === document.body) tag.current?.focus(); }}>
         {actions.canPin && <PinItem path={`${folder.name}/`} className="rounded-lg py-1.5 text-[13px]" />}
         {actions.canDelete && <>{actions.canPin && <DropdownMenuSeparator />}
           <DropdownMenuItem className="rounded-lg py-1.5 text-[13px]" variant="destructive" data-shelf-delete-folder="" onSelect={() => actions.askDelete({ items: folder.items, folder })}>
@@ -739,12 +763,12 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
       className={cn("flex min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset", grid ? "flex-col rounded-xl" : "items-center gap-3 rounded-lg px-3 py-2.5")}>
       {selection.selecting && <span aria-hidden="true" data-shelf-check="" className={cn("grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] transition-colors",
         grid && "absolute top-2 left-2 z-10 bg-card", chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50")}>
-        {chosen && <Check className="size-3" strokeWidth={3} />}</span>}
+        <Check className={cn("size-3 transition-[opacity,scale]", !chosen && "scale-50 opacity-0")} strokeWidth={3} /></span>}
       {grid
         ? <span className="grid aspect-[4/3] w-full place-items-center bg-foreground/[0.025]" aria-hidden="true">
           <span className={cn("grid size-11 place-items-center rounded-xl", TINTS[item.kind])}><Icon className="size-5" strokeWidth={1.75} /></span></span>
-        : <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", TINTS[item.kind])} aria-hidden="true"><Icon className="size-[18px]" strokeWidth={1.75} /></span>}
-      <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", grid ? "px-3 pt-2 pb-2.5" : "pr-7")}>
+        : <span data-glide-face="" className={cn("grid size-9 shrink-0 place-items-center rounded-lg", TINTS[item.kind])} aria-hidden="true"><Icon className="size-[18px]" strokeWidth={1.75} /></span>}
+      <span data-glide-face="" className={cn("flex min-w-0 flex-1 flex-col gap-0.5", grid ? "px-3 pt-2 pb-2.5" : "pr-7")}>
         <span className="truncate text-[14px] leading-snug font-medium text-foreground">{mark?.title.length ? <Marked text={item.title} at={mark.title} /> : item.title}</span>
         <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
           {grid && <Icon className={cn("size-3.5 shrink-0", tintText(item.kind))} strokeWidth={1.75} aria-hidden="true" />}
@@ -758,6 +782,16 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
       {item.kind === "image" && <Lightbox src={pictures.src} pictures={pictures.pictures} resolve={pictures.resolve} onShow={pictures.show} onClose={closePicture} />}</>, document.body)}
   </div>;
 });
+
+/** `inert` leaves a focused frame its keys (Chromium): one on its way out lets go of them itself. */
+function useReleaseFrame(present: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (!present && focused instanceof HTMLIFrameElement && box.current?.contains(focused)) focused.blur();
+  }, [present]);
+  return box;
+}
 
 /**
  * A page or small app, full size, in an iframe sandboxed twice: this
@@ -776,8 +810,11 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
       setFailed(false);
     } catch { setFailed(true); }
   };
-  return <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf-page"
-    className="motion-fade flex min-h-0 w-full min-w-0 flex-1 flex-col gap-2 px-4 pt-2 pb-4 outline-none max-phone:px-2 max-phone:pb-2">
+  // Closing, it goes over the list, which is back already and is the Shelf.
+  const present = useIsPresent();
+  const box = useReleaseFrame(present);
+  return <m.main ref={box} {...popMotion(0.95)} id={present ? "shelf" : undefined} tabIndex={-1} inert={inert || !present} aria-hidden={present ? undefined : true} data-testid={present ? "shelf-page" : undefined}
+    className={cn("flex min-h-0 min-w-0 flex-col gap-2 px-4 pt-2 pb-4 outline-none max-phone:px-2 max-phone:pb-2", present ? "w-full flex-1" : "absolute inset-0 bg-background")}>
     <div className="flex min-w-0 items-center gap-1.5">
       <Tip label={t("back")} side="bottom">
         <Button variant="ghost" size="icon" aria-label={t("back")} onClick={closeToList}
@@ -793,9 +830,22 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
       </Tip>
     </div>
     {/* A page brings its own colours; white behind it, as a browser tab would be. */}
-    <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid="shelf-frame"
+    <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid={present ? "shelf-frame" : undefined}
       className="min-h-0 w-full flex-1 rounded-xl border bg-white shadow-xs" />
-  </main>;
+  </m.main>;
+}
+
+/**
+ * Where the preview is, coming in, going out, and giving its place to another (PANE in motion.ts). On its way out it
+ * lies over what took its place, out of reach; `beside`: right of the list, else all of the Shelf. The outer box is
+ * moved by glide.tsx, the inner one by Motion.
+ */
+function PaneSlot({ beside, children }: { beside: boolean; children: React.ReactNode }) {
+  const present = useIsPresent();
+  const box = useReleaseFrame(present);
+  return <div ref={box} data-glide-pane={present ? "" : undefined} aria-hidden={present ? undefined : true} inert={!present}
+    className={cn("flex min-h-0", present ? "min-w-0 flex-1" : cn("absolute inset-y-0 right-0", beside ? "left-[min(440px,40%)]" : "left-0"))}>
+    <m.div variants={PANE} initial={entrance("from")} animate="in" exit="out" className={cn("flex min-h-0 min-w-0 flex-1", !present && "bg-background")}>{children}</m.div></div>;
 }
 
 /**
@@ -809,12 +859,13 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
  */
 function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
   const [expanded, setExpanded] = useState(false);
+  const present = useIsPresent();
   const pane = useRef<HTMLElement>(null);
   // Full screen is modal: focus stays inside (the page's frame included, so its controls can be reached),
   // Escape leaves. Inside the sandboxed frame its keys are its own: Tab out of it lands outside the pane and
   // is brought back by focusin; the Exit button is always there.
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded || !present) return;
     // The picture viewer opened from the pane is its own modal, over this one.
     const viewing = () => !!document.querySelector("[data-lightbox]");
     const onKey = (e: KeyboardEvent) => {
@@ -828,7 +879,7 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
     window.addEventListener("keydown", onKey);
     document.addEventListener("focusin", onFocus);
     return () => { window.removeEventListener("keydown", onKey); document.removeEventListener("focusin", onFocus); };
-  }, [expanded]);
+  }, [expanded, present]);
   const path = item ? shelfPath(item) : null;
   const close = useCallback(() => {
     if (path === null) return;
@@ -844,7 +895,7 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
     if (!focusRow()) focusWhenThere(focusRow);
   }, [path]);
   useEffect(() => {
-    if (expanded || path === null) return;
+    if (expanded || path === null || !present) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
@@ -857,14 +908,17 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
     // Capturing, before a tooltip's own Escape and the conversation's beside the Shelf (both on the document).
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [expanded, path, close]);
+  }, [expanded, path, close, present]);
   // Not there (yet): the list is still on its way, or the folder went.
-  if (!item) return <section data-testid="shelf-pane" aria-busy="true" className="min-w-0 flex-1" />;
+  if (!item) return <section data-testid={present ? "shelf-pane" : undefined} aria-busy="true" className="min-w-0 flex-1" />;
   return <PaneContent ref={pane} item={item} expanded={expanded} onExpanded={setExpanded} onClose={close} />;
 }
 
 function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HTMLElement>; item: WebShelfItem; expanded: boolean; onExpanded: (expanded: boolean) => void; onClose: () => void }) {
   const { t } = useTranslation("shelf");
+  // One on its way out is not the pane any more: only the one there answers to its name.
+  const present = useIsPresent();
+  const named = (id: string) => present ? id : undefined;
   const url = shelfFileUrl(shelfPath(item));
   // pdfUrl lets the pane's new-tab button frame the PDF route (useFileOpener openPdfTab), not open a blank blob: tab.
   const file = useFileOpener(item.name, url, undefined, shelfPdfUrl(shelfPath(item)));
@@ -881,16 +935,16 @@ function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HT
   const video = isVideoName(item.name) && failedVideo !== version;
   let content;
   if (item.kind === "page") {
-    content = <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid="shelf-frame"
+    content = <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid={named("shelf-frame")}
       className="size-full rounded-xl border bg-white shadow-xs" />;
   } else if (item.kind === "pdf" && framesPdf && pdf === "pdf") {
     // The browser's own viewer, from the PDF route. No sandbox attribute: no browser shows a PDF in a
     // sandboxed frame; the response's CSP sandboxes it where the viewer allows (src/web/api/shelf.ts shelfPdfCsp).
-    content = <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={shelfPdfUrl(shelfPath(item), isWebKit())} title={item.title} referrerPolicy="no-referrer" data-testid="shelf-pdf"
+    content = <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={shelfPdfUrl(shelfPath(item), isWebKit())} title={item.title} referrerPolicy="no-referrer" data-testid={named("shelf-pdf")}
       className="size-full rounded-xl border bg-muted/30 shadow-xs" />;
   } else if (video) {
     content = <div className="grid size-full place-items-center">
-      <VideoPlayer key={version} src={shelfVideoUrl(shelfPath(item))} title={item.title} onFailed={() => setFailedVideo(version)} data-testid="shelf-video"
+      <VideoPlayer key={version} src={shelfVideoUrl(shelfPath(item))} title={item.title} onFailed={() => setFailedVideo(version)} data-testid={named("shelf-video")}
         className="max-h-full max-w-full rounded-xl shadow-xs" /></div>;
   } else if ((reads && read.state !== "ready") || (item.kind === "pdf" && framesPdf && pdf !== "other")) {
     const failed = reads ? read.state === "failed" : pdf === "failed";
@@ -913,8 +967,8 @@ function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HT
         : <Button variant="outline" size="sm" onClick={() => void file.download()}><Download strokeWidth={1.75} />{t("download", { name: item.name })}</Button>}
     </div>;
   }
-  return <section ref={ref} data-testid="shelf-pane" data-expanded={expanded || undefined} aria-label={item.title}
-    role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined}
+  return <section ref={ref} data-testid={named("shelf-pane")} data-expanded={expanded || undefined} aria-label={item.title}
+    role={expanded && present ? "dialog" : undefined} aria-modal={(expanded && present) || undefined}
     className={cn("flex min-h-0 min-w-0 flex-col gap-2", expanded ? "fixed inset-0 z-50 bg-background p-4" : "flex-1 px-6 pt-3 pb-4")}>
     <div className="flex min-w-0 items-center gap-2">
       <div className="flex min-w-0 flex-1 flex-col leading-tight">

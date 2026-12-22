@@ -13,6 +13,7 @@ import { mockSdk } from "../helpers/agent-mocks.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
+import { settledBox } from "../helpers/e2e-box.js";
 import { dayStart, weekStart } from "../../web/src/shelf/groups.js";
 
 /**
@@ -869,9 +870,10 @@ it("pins from the keyboard: focus stays on the row and the tag as they move; Shi
   await page.keyboard.press("Enter");
   await browserExpect(page.locator("[data-shelf-folder]")).toHaveText([/Trip/, /Alpha/]);
   await browserExpect(trip).toBeFocused();
-  // Escape from the tag's menu gives focus back to the tag too.
+  // Escape from the tag's menu gives focus back to the tag too: one opened afresh, not the last caught on its way out.
+  await browserExpect(menu).toHaveCount(0);
   await page.keyboard.press("Shift+F10");
-  await browserExpect(menu).toBeVisible();
+  await browserExpect(menu.getByRole("menuitem", { name: "Unpin" })).toBeFocused();
   await page.keyboard.press("Escape");
   await browserExpect(menu).toHaveCount(0);
   await browserExpect(trip).toBeFocused();
@@ -1011,7 +1013,7 @@ it("on a wide screen the list takes the width until something opens; the preview
   await browserExpect(page).toHaveURL(/#shelf$/);
   await browserExpect(pane).toHaveCount(0);
   await browserExpect(page.getByRole("button", { name: "Open Week of December 7" })).toBeFocused();
-  expect((await list.boundingBox())!.width).toBe(wideList);
+  expect((await settledBox(list)).width).toBe(wideList);
   // Escape in full screen leaves it; once more closes the preview.
   await page.getByRole("button", { name: "Open Week of December 7" }).click();
   await pane.getByRole("button", { name: "Full screen" }).click();

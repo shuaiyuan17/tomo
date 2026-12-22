@@ -101,6 +101,15 @@ export const TRAY_ITEM = {
   animate: RISE.animate,
   exit: { opacity: 0, y: 12, width: 0, paddingLeft: 0, paddingRight: 0, borderLeftWidth: 0, borderRightWidth: 0, marginRight: -8, transition: FADE.out },
 } as const;
+/**
+ * What has the place beside the Shelf's list: it slides in a little from its side and fades; closed, it goes back
+ * the way it came; given up to another (`custom`), it only fades under the one coming in.
+ */
+export const PANE = {
+  from: { opacity: 0, x: 32 },
+  in: { opacity: 1, x: 0, transition: { x: SPRING.page, opacity: FADE.in } },
+  out: (another: boolean) => ({ opacity: 0, ...(another ? {} : { x: 32 }), transition: FADE.out }),
+} as const;
 /** A small badge (the top bar's Tasks count) coming and going: it pops in from smaller and fades, and back. */
 export const badgeMotion = () => popMotion(0.5);
 /** What is gone at once: an exit while the page is still loading. */

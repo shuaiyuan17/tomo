@@ -25,7 +25,7 @@ export interface InboxReplayDeps {
   keepWaiting(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string, since: number): void;
   /** A group's messages to the owner's session that came back too old to run: tell the owner, privately. False when that could be neither told nor put on record. */
   groupMessagesGivenUp(sessionKey: string, messages: readonly IncomingMessage[], channelName: string): Promise<boolean>;
-  /** Write messages to the transcript with a not-processed marker (InboundDispatcher.recordInboundItems). */
+  /** Write messages to the transcript with a not-processed marker (InboundTranscript.recordInboundItems). */
   recordInboundItems(pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name"> }>>, marker: string): void;
   notifyOwner(text: OwnerText): Promise<boolean>;
 }

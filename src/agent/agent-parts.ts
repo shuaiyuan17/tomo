@@ -55,6 +55,7 @@ import { GroupBudget } from "./group-budget.js";
 import { GroupPolicyWeb } from "./group-policy-web.js";
 import { InboundDispatcher, type InboundDispatcherDeps } from "./inbound-dispatcher.js";
 import { InboxReplay } from "./inbound-replay.js";
+import { InboundTranscript, type InboundTranscriptDeps } from "./inbound-transcript.js";
 import { InboundTurns, type InboundTurnsDeps } from "./inbound-turns.js";
 import { InterruptedAgentNotices } from "./interrupted-agent-notices.js";
 import { LiveSessionManager } from "./live-session-manager.js";
@@ -200,7 +201,7 @@ export class AgentParts {
     },
     groupMessagesGivenUp: (key, messages, channelName) =>
       this.inboundDispatcher.tellDeferredGivenUp(key, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []),
-    recordInboundItems: (pending, marker) => this.inboundDispatcher.recordInboundItems(pending, marker),
+    recordInboundItems: (pending, marker) => this.inboundTranscript.recordInboundItems(pending, marker),
     notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
   });
   protected readonly interruptedNotices = new InterruptedAgentNotices({
@@ -316,6 +317,12 @@ export class AgentParts {
     recordTurnOutcome: (sessionKey, ok) => { if (ok) this.lastGoodTurnAt.set(sessionKey, Date.now()); },
   } satisfies AllDeps<TurnRunnerDeps, "blockRetryDelayMs">);
   protected readonly router = this.openRouter();
+  /** How inbound text is framed and written to the transcript (agent/inbound-transcript.ts). */
+  protected readonly inboundTranscript = new InboundTranscript({
+    sessions: this.sessions,
+    router: this.router,
+    inbox: () => this.inbox,
+  } satisfies AllDeps<InboundTranscriptDeps>);
   protected readonly ownerNotices: OwnerNotices = new OwnerNotices({
     sessions: this.sessions,
     router: this.router,
@@ -554,7 +561,6 @@ export class AgentParts {
   } satisfies AllDeps<RewindCoordinatorDeps>);
   protected readonly inboundDispatcher: InboundDispatcher = new InboundDispatcher({
     router: this.router,
-    sessions: this.sessions,
     pauses: this.pauses,
     blockedInbound: this.blockedInbound,
     deferredTurns: this.deferredTurns,
@@ -575,6 +581,7 @@ export class AgentParts {
     enqueueForSession: (key, task) => this.sessionQueue.enqueue(key, task),
     queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
     notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
+    transcript: this.inboundTranscript,
   } satisfies AllDeps<InboundDispatcherDeps>);
   protected readonly inboundTurns: InboundTurns = new InboundTurns({
     scope: this.turnScope,
@@ -589,12 +596,10 @@ export class AgentParts {
     activateGroup: (channel, chatId) => this.inboundDispatcher.activateGroup(channel, chatId),
     // `text`: the message's words as its transcript line has them (formatGroupText), for react_to_message's Target.
     recordLatestInboundMessage: (key, channel, message, text) => this.proactive.recordLatestInboundMessage(key, channel, message, text),
-    appendInboundUser: (key, channel, message, content, opts) => this.inboundDispatcher.appendInboundUser(key, channel, message, content, opts),
     deferInbound: (key, items, refused) => this.inboundDispatcher.deferInbound(key, items, refused),
     voiceReplier: () => this.voiceReplier,
-    ownerNoticeTarget: (sessionKey, turnKind, groupKey) => this.ownerNotices.ownerNoticeTarget(sessionKey, turnKind, groupKey),
-    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
-    groupLabels: (groups) => this.inboundDispatcher.groupLabels(groups),
+    ownerNotices: this.ownerNotices,
+    transcript: this.inboundTranscript,
   } satisfies AllDeps<InboundTurnsDeps>);
   protected readonly backgroundTurns: BackgroundTurns = new BackgroundTurns({
     scope: this.turnScope,

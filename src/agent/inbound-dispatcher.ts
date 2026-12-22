@@ -8,23 +8,20 @@ import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
 import { formatDateTime, joinText, ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { McpOAuthManager } from "../mcp/oauth.js";
-import { createPeopleSnapshot } from "../people.js";
 import type { PermissionBroker } from "../permissions/broker.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
-import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
-import type { SessionMessage, SummonedGroupOrigin } from "../sessions/types.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { InboxTurnHooks, QueuedInboundWork } from "./agent-turn-types.js";
 import { turnOutcome, type BackgroundTurns } from "./background-turns.js";
 import type { BlockedInboundLog } from "./blocked-inbound-log.js";
-import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { backupConfigFile } from "./commands.js";
 import type { DeferredGroupTurns, DeferredTurn, WaitingTurn } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import type { DurableInbox } from "./durable-inbox.js";
 import { InboundBatcher, type InboundItem } from "./inbound-batcher.js";
+import { inboxIdsOf, type InboundTranscript } from "./inbound-transcript.js";
 import type { InboundTurns } from "./inbound-turns.js";
 import { SteerDeclinedError } from "./sdk-result.js";
 import type { LiveSessionManager } from "./live-session-manager.js";
@@ -46,13 +43,8 @@ export class InboxPersistError extends Error {
   }
 }
 
-function inboxIdsOf(items: ReadonlyArray<{ inboxId?: string }>): string[] {
-  return items.flatMap((item) => (item.inboxId ? [item.inboxId] : []));
-}
-
 export interface InboundDispatcherDeps {
   router: Pick<OwnerRouter, "isAllowed" | "isOwnerSender" | "resolve" | "addToAllowlist">;
-  sessions: Pick<SessionStore, "append" | "getEntry">;
   pauses: PauseStore;
   blockedInbound: BlockedInboundLog;
   deferredTurns: DeferredGroupTurns;
@@ -73,6 +65,7 @@ export interface InboundDispatcherDeps {
   enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
   queuePendingNote: (sessionKey: string, note: string) => boolean;
   notifyOwner: (text: OwnerText) => Promise<boolean>;
+  transcript: Pick<InboundTranscript, "recordInboundItems" | "groupLabels">;
 }
 
 /**
@@ -287,7 +280,7 @@ export class InboundDispatcher {
         { sessionKey, count: items.length },
         "Inbound arrived after the shutdown drain; recording without processing",
       );
-      this.recordInboundItems(new Map([[sessionKey, items]]));
+      this.deps.transcript.recordInboundItems(new Map([[sessionKey, items]]));
       return;
     }
     const token = Symbol(sessionKey);
@@ -315,7 +308,7 @@ export class InboundDispatcher {
     const waiting = group.map((item) => ({ ...item, deferredSince: item.deferredSince ?? this.deps.deferredTurns.place() }));
     this.deps.inbox()?.markWaiting(waiting.flatMap((item) => (item.inboxId ? [{ id: item.inboxId, since: item.deferredSince }] : [])));
     if (this.inboundDrained) {
-      this.recordInboundItems(new Map([[key, waiting]]));
+      this.deps.transcript.recordInboundItems(new Map([[key, waiting]]));
       return;
     }
     waiting.forEach((item, i) => {
@@ -345,12 +338,8 @@ export class InboundDispatcher {
     void this.deps.enqueueForSession(key, async () => done());
   }
 
-  groupLabels(groups: readonly string[]): string {
-    return groups.map((g) => this.deps.sessions.getEntry(g)?.chatTitle ?? g).join(", ");
-  }
-
   deferredTurnsLabel(turns: readonly DeferredTurn[]): { group: string; count: number } {
-    return { group: this.groupLabels(this.deferredTurnGroups(turns)), count: turns.length };
+    return { group: this.deps.transcript.groupLabels(this.deferredTurnGroups(turns)), count: turns.length };
   }
 
   async giveUpDeferredTurns(key: string, turns: readonly DeferredTurn[]): Promise<boolean> {
@@ -366,7 +355,7 @@ export class InboundDispatcher {
   }
 
   async tellDeferredGivenUp(sessionKey: string, groups: readonly string[], count: number, background: readonly string[]): Promise<boolean> {
-    const label = this.groupLabels(groups);
+    const label = this.deps.transcript.groupLabels(groups);
     let ownerTold = false;
     try {
       ownerTold = await this.deps.notifyOwner(ownerT("notices")("group.gaveUpOwner", { group: label, count }));
@@ -419,63 +408,7 @@ export class InboundDispatcher {
     for (const [key, items] of batched) {
       pending.set(key, [...(pending.get(key) ?? []), ...items]);
     }
-    this.recordInboundItems(pending);
-  }
-
-  appendInboundUser(
-    key: string,
-    channel: Pick<Channel, "name">,
-    message: IncomingMessage,
-    content: string,
-    opts: { webRequestId: boolean; inboxId?: string; groupOrigin?: SummonedGroupOrigin },
-  ): number | undefined {
-    const record: SessionMessage = {
-      role: "user",
-      content,
-      channel: channel.name,
-      ...(opts.webRequestId && channel.name === "web" ? { requestId: message.id } : {}),
-      senderName: message.senderName,
-      timestamp: message.timestamp,
-      ...(opts.groupOrigin ? { groupOrigin: opts.groupOrigin } : {}),
-    };
-    this.deps.sessions.append(key, record);
-    if (opts.inboxId) this.deps.inbox()?.markRecorded(opts.inboxId, record.seq);
-    return record.seq;
-  }
-
-  recordInboundItems(
-    pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name"> }>>,
-    marker: string = SHUTDOWN_NOT_PROCESSED,
-  ): void {
-    const people = createPeopleSnapshot();
-    const inbox = this.deps.inbox();
-    for (const [key, all] of pending) {
-      const items = all.filter((it) => !(it.inboxId && inbox?.isPending(it.inboxId) && marker === SHUTDOWN_NOT_PROCESSED));
-      const leftForReplay = all.length - items.length;
-      if (leftForReplay > 0) {
-        log.info({ sessionKey: key, count: leftForReplay }, "Inbound messages left in the durable inbox for replay on next start");
-      }
-      if (items.length === 0) continue;
-      for (const { channel, message, userRecorded } of items) {
-        if (!userRecorded) {
-          const turns = this.deps.inboundTurns();
-          const groupOrigin = turns.summonedGroupOrigin(channel, message, key, people);
-          this.appendInboundUser(key, channel, message, turns.formatGroupText(channel, message, key, people), { webRequestId: true, ...(groupOrigin ? { groupOrigin } : {}) });
-        }
-        this.deps.sessions.append(key, {
-          role: "assistant",
-          content: marker,
-          channel: channel.name,
-          ...(channel.name === "web" ? { requestId: message.id } : {}),
-          timestamp: Date.now(),
-        });
-      }
-      inbox?.markDone(inboxIdsOf(items));
-      log.info(
-        { sessionKey: key, count: items.length },
-        "Recorded inbound messages shutdown will not process",
-      );
-    }
+    this.deps.transcript.recordInboundItems(pending);
   }
 
   private async handlePastedMcpCallback(channel: Channel, message: IncomingMessage): Promise<boolean> {

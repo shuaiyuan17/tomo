@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -70,7 +70,7 @@ function policyFor(privateDir: string, writeOnly: readonly string[] = [], deny: 
   return {
     readDirs: [...SYSTEM_READ_DIRS],
     readFiles: [] as string[],
-    writeDirs: ["/dev", ...defaultTempDirs()],
+    writeDirs: ["/dev", ...tempDirs()],
     denyDirs: [privateDir, ...deny],
     denyPrefixes: [] as string[],
     writeDenyDirs: [...writeOnly],
@@ -83,8 +83,10 @@ function resolvedProfile(over: Partial<{ readDirs: string[]; readFiles: string[]
 }
 
 // The sandbox is granted the machine's temp dir, as for the daemon (see
-// OUTER_TMPDIR_ENV); the scratch dirs stay in the run's own, which is below it.
+// OUTER_TMPDIR_ENV), and the run's own, where the scratch dirs are: that is
+// not below it when the run was started with a TMPDIR elsewhere.
 const runTemp = tmpdir();
+const tempDirs = () => [...defaultTempDirs(), realpathSync.native(runTemp)];
 beforeAll(() => { vi.stubEnv("TMPDIR", process.env[OUTER_TMPDIR_ENV]); });
 afterAll(() => { vi.unstubAllEnvs(); });
 
@@ -158,6 +160,31 @@ describe("wrapWithSandbox — the exact command the Bash tool will run", () => {
     // sees the command byte for byte. A scheme that escaped `$` would change
     // the meaning of the command it is supposed to be transporting.
     expect(shellSingleQuote('echo $HOME `id -u` "a\\b"')).toBe(`'echo $HOME \`id -u\` "a\\b"'`);
+  });
+});
+
+describe("the PATH a group's shell gets", () => {
+  const HOME = "/h/a b[x]*";
+  const pathFrom = (PATH: string, env: Record<string, string> = {}) => ["/bin/sh", "/bin/bash", "/bin/zsh"].flatMap((shell) => {
+    const run = spawnSync(shell, ["-c", `${ENV_ALLOWLIST_PREFIX} /usr/bin/printenv PATH`], { encoding: "utf8", env: { HOME, PATH, ...env } });
+    return run.error ? [] : [run.stdout.trimEnd()]; // Linux has no zsh.
+  });
+
+  it.each([
+    ["the CLI's rm folder, first", `${HOME}/.claude/rm-guard/abc:/opt/a b:/bin`, {}, "/opt/a b:/bin"],
+    ["with a config folder of its own", "/c d/rm-guard/abc:/bin", { CLAUDE_CONFIG_DIR: "/c d" }, "/bin"],
+  ])("leaves out %s", (_what, path, env, expected) => {
+    expect(new Set(pathFrom(path, env))).toEqual(new Set([expected]));
+  });
+
+  it.each([
+    ["no such folder", "/opt/homebrew/bin:/usr/bin:/bin"],
+    ["one that is not first", `/usr/bin:${HOME}/.claude/rm-guard/abc:/bin`],
+    ["one of the same name elsewhere", "/other/.claude/rm-guard/abc:/bin"],
+    ["another folder of the CLI's", `${HOME}/.claude/plugins/rm-guard/abc:/bin`],
+    ["a name that only begins the same", `${HOME}/.claude/rm-guard-2/abc:/bin`],
+  ])("is otherwise the one it was given: %s", (_what, path) => {
+    expect(new Set(pathFrom(path))).toEqual(new Set([path]));
   });
 });
 

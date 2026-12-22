@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, sep } from "node:path";
 import { fileURLToPath, URL as NodeURL } from "node:url";
 import { afterAll } from "vitest";
 
@@ -32,6 +32,11 @@ import { afterAll } from "vitest";
 // suites share this file), so pin the cache it was installed into first —
 // read-only, and the same directory `npx playwright install` wrote.
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH) process.env.PLAYWRIGHT_BROWSERS_PATH = playwrightCacheDir(homedir());
+// Started from a Claude session, the run has that CLI's stand-in for `rm` first
+// on PATH. It belongs to the home left behind here, where a group sandbox cannot
+// read it. tests/group-policies-sandbox.test.ts puts one in its own home.
+const rmGuard = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "rm-guard") + sep;
+process.env.PATH = (process.env.PATH ?? "").split(delimiter).filter((dir) => !dir.startsWith(rmGuard)).join(delimiter);
 // node:url's URL, not the global: a test file on the happy-dom environment
 // replaces the global with one that refuses file: URLs.
 const cacheDir = fileURLToPath(new NodeURL("../../node_modules/.cache", import.meta.url));

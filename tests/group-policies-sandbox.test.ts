@@ -172,6 +172,43 @@ it("with Tomo's home elsewhere too, a listed directory that now leads to the hom
   expect(dirs()).not.toContain(read);
 });
 
+describe.skipIf(!runs)("rm", () => {
+  const guard = join(fx.home, ".claude", "rm-guard", "0123abcd");
+  const PATH = process.env.PATH;
+  beforeEach(() => {
+    // As the CLI does for every shell command: its own rm, first on PATH.
+    chmodSync(put(join(guard, "rm"), '#!/bin/sh\necho guarded\nexec /bin/rm "$@"\n'), 0o755);
+    process.env.PATH = `${guard}:${PATH}`;
+  });
+  afterEach(() => {
+    process.env.PATH = PATH;
+    rmSync(join(fx.home, ".claude"), { recursive: true });
+  });
+
+  it("works in a group's shell, which cannot read the CLI's stand-in for it", () => {
+    put(join(fx.ws, "old.txt"));
+    expect(sh({}, "rm old.txt")).toEqual({ ok: true, out: "" });
+    expect(existsSync(join(fx.ws, "old.txt"))).toBe(false);
+    expect(sh({}, `cat '${guard}/rm'`).out).not.toContain("guarded");
+    // The CLI's own shell keeps it.
+    expect(spawnSync("/bin/bash", ["-c", "rm -f nothing"], { encoding: "utf8", cwd: fx.ws }).stdout).toBe("guarded\n");
+  });
+
+  it("deletes nothing outside what the group may write", () => {
+    const entry: GroupPolicyEntry = { files: { read: [NOTES], write: [PROJECT], deny: [KEYS] } };
+    const kept = [join(NOTES, "n.txt"), join(KEYS, "key.txt"), PRIVATE, join(fx.tomoHome, "config.json"), join(fx.home, ".ssh", "id"),
+      put(join(fx.home, "Projects", "other", "o.txt")), join(guard, "rm")];
+    for (const path of kept) {
+      expect(sh(entry, `rm -f '${path}'; rm -rf '${dirname(path)}'; cd '${dirname(path)}' && rm -rf ./*`).ok, path).toBe(false);
+      expect(existsSync(path), path).toBe(true);
+    }
+    // The attempt is a real one: the same goes through where the group may write.
+    put(join(PROJECT, "sub", "s.txt"));
+    expect(sh(entry, `rm -rf '${PROJECT}/sub'`).ok).toBe(true);
+    expect(existsSync(join(PROJECT, "sub"))).toBe(false);
+  });
+});
+
 describe("files.deny", () => {
   const entry: GroupPolicyEntry = { files: { write: [PROJECT], deny: [KEYS] } };
 

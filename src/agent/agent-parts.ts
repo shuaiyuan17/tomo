@@ -593,7 +593,6 @@ export class AgentParts {
     groupBudget: this.groupBudget,
     sandboxReload: this.sandboxReload,
     isRestoring: () => this.commands.isRestoring,
-    activateGroup: (channel, chatId) => this.inboundDispatcher.activateGroup(channel, chatId),
     // `text`: the message's words as its transcript line has them (formatGroupText), for react_to_message's Target.
     recordLatestInboundMessage: (key, channel, message, text) => this.proactive.recordLatestInboundMessage(key, channel, message, text),
     deferInbound: (key, items, refused) => this.inboundDispatcher.deferInbound(key, items, refused),

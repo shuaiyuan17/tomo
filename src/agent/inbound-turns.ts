@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import type { Channel, IncomingMessage } from "../channels/types.js";
-import { config } from "../config.js";
+import { config, CONFIG_PATH } from "../config.js";
+import { withConfigLockSync } from "../config-file.js";
+import { rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { ownerT } from "../i18n/index.js";
 import { log } from "../logger.js";
 import {
@@ -27,6 +30,7 @@ import type { InboundItem } from "./inbound-batcher.js";
 import { stampSource } from "./inbound-markers.js";
 import type { InboundTranscript } from "./inbound-transcript.js";
 import type { OwnerNotices } from "./owner-notices.js";
+import { backupConfigFile } from "./model-switch.js";
 import { SteerDeclinedError } from "./sdk-result.js";
 import { isSilentReply } from "./text-utils.js";
 import type { ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
@@ -50,17 +54,41 @@ export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boo
   );
 }
 
+/** Activate a group chat by adding it to the channel's allowlist. */
+export async function activateGroupChat(router: Pick<OwnerRouter, "addToAllowlist">, channel: Channel, chatId: string): Promise<void> {
+  try {
+    withConfigLockSync(CONFIG_PATH, () => {
+      const cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
+      const channels = (cfg.channels ?? {}) as Record<string, Record<string, unknown>>;
+      const entry = channels[channel.name] || {};
+      channels[channel.name] = entry;
+      const allowlist = ((entry.allowlist ?? []) as string[]);
+      if (!allowlist.includes(chatId)) {
+        allowlist.push(chatId);
+        entry.allowlist = allowlist;
+        cfg.channels = channels;
+        backupConfigFile();
+        writeJsonAtomicSync(rewriteTargetSync(CONFIG_PATH), cfg, { mode: 0o600 });
+      }
+    });
+    router.addToAllowlist(channel.name, chatId);
+    log.info({ channel: channel.name, chatId }, "Group chat activated via secret");
+    await channel.send({ chatId, text: ownerT("notices")("group.activated") });
+  } catch (err) {
+    log.error({ err }, "Failed to activate group");
+  }
+}
+
 export interface InboundTurnsDeps {
   scope: TurnScope;
   routing: DeliveryRouting;
   turnRunner: Pick<TurnRunner, "runTurn">;
-  router: Pick<OwnerRouter, "isAllowed" | "resolve">;
+  router: Pick<OwnerRouter, "isAllowed" | "resolve" | "addToAllowlist">;
   sessions: Pick<SessionStore, "addParticipant" | "setChatTitle">;
   deferredTurns: Pick<DeferredGroupTurns, "mustWait" | "ran">;
   groupBudget: GroupBudget;
   sandboxReload: Pick<GroupSandboxReload, "refresh">;
   isRestoring: () => boolean;
-  activateGroup: (channel: Channel, chatId: string) => Promise<void>;
   recordLatestInboundMessage: (key: string, channel: Channel, message: IncomingMessage, text: string) => void;
   deferInbound: (key: string, items: readonly InboundItem[], refused: boolean) => void;
   voiceReplier: () => VoiceReplier | undefined;
@@ -104,7 +132,7 @@ export class InboundTurns {
     // log file (or the transcript) verbatim.
     if (isGroup && config.groupSecret && message.text.trim() === config.groupSecret) {
       log.info({ channel: channel.name, chat: redactChatIdForLog(message.chatId) }, "Group secret received");
-      await this.deps.activateGroup(channel, message.chatId);
+      await activateGroupChat(this.deps.router, channel, message.chatId);
       return;
     }
 

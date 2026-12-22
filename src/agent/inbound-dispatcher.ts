@@ -1,9 +1,6 @@
-import { readFileSync } from "node:fs";
 import type { Channel, IncomingMessage } from "../channels/types.js";
-import { config, CONFIG_PATH } from "../config.js";
-import { withConfigLockSync } from "../config-file.js";
+import { config } from "../config.js";
 import type { CredentialBroker } from "../credentials/broker.js";
-import { rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
 import { formatDateTime, joinText, ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
@@ -16,7 +13,6 @@ import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../
 import type { InboxTurnHooks, QueuedInboundWork } from "./agent-turn-types.js";
 import { turnOutcome, type BackgroundTurns } from "./background-turns.js";
 import type { BlockedInboundLog } from "./blocked-inbound-log.js";
-import { backupConfigFile } from "./commands.js";
 import type { DeferredGroupTurns, DeferredTurn, WaitingTurn } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import type { DurableInbox } from "./durable-inbox.js";
@@ -44,7 +40,7 @@ export class InboxPersistError extends Error {
 }
 
 export interface InboundDispatcherDeps {
-  router: Pick<OwnerRouter, "isAllowed" | "isOwnerSender" | "resolve" | "addToAllowlist">;
+  router: Pick<OwnerRouter, "isAllowed" | "isOwnerSender" | "resolve">;
   pauses: PauseStore;
   blockedInbound: BlockedInboundLog;
   deferredTurns: DeferredGroupTurns;
@@ -369,31 +365,6 @@ export class InboundDispatcher {
         : "The owner could NOT be told (their chat was unreachable): tell them, with send_message if this turn's own reply is not delivered to them."}`,
     )));
     return noted || ownerTold;
-  }
-
-  /** Activate a group chat by adding it to the channel's allowlist. */
-  async activateGroup(channel: Channel, chatId: string): Promise<void> {
-    try {
-      withConfigLockSync(CONFIG_PATH, () => {
-        const cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
-        const channels = (cfg.channels ?? {}) as Record<string, Record<string, unknown>>;
-        const entry = channels[channel.name] || {};
-        channels[channel.name] = entry;
-        const allowlist = ((entry.allowlist ?? []) as string[]);
-        if (!allowlist.includes(chatId)) {
-          allowlist.push(chatId);
-          entry.allowlist = allowlist;
-          cfg.channels = channels;
-          backupConfigFile();
-          writeJsonAtomicSync(rewriteTargetSync(CONFIG_PATH), cfg, { mode: 0o600 });
-        }
-      });
-      this.deps.router.addToAllowlist(channel.name, chatId);
-      log.info({ channel: channel.name, chatId }, "Group chat activated via secret");
-      await channel.send({ chatId, text: ownerT("notices")("group.activated") });
-    } catch (err) {
-      log.error({ err }, "Failed to activate group");
-    }
   }
 
   /** Write the transcript record for inbound that shutdown or crash will never process. */

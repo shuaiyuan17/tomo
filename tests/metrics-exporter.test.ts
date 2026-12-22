@@ -195,6 +195,20 @@ describe("MetricsExporter", () => {
     expect(await status("/metrics?name=x")).toBe(200);
   });
 
+  it("answers only a request addressed to it by a loopback name or Docker's host name", async () => {
+    const port = exporter.port() ?? 0;
+    const status = (host: string) => new Promise<number | undefined>((resolve, reject) => {
+      get({ host: "127.0.0.1", port, path: "/metrics", headers: { host } }, (res) => { res.resume(); resolve(res.statusCode); }).on("error", reject);
+    });
+    for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `LOCALHOST:${port}`, `[::1]:${port}`, `host.docker.internal:${port}`]) {
+      expect(await status(host), host).toBe(200);
+    }
+    // A rebinding page: its own name, pointed at 127.0.0.1. A wrong port or no port is not this server either.
+    for (const host of [`evil.example:${port}`, "evil.example", "127.0.0.1", `127.0.0.1:${port + 1}`, `localhost.evil.example:${port}`]) {
+      expect(await status(host), host).toBe(403);
+    }
+  });
+
   it("stops cleanly: unsubscribes from the bus and frees the port", async () => {
     const port = exporter.port();
     exporter.stop();

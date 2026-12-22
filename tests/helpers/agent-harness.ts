@@ -220,23 +220,35 @@ interface AgentInternals {
   sessionAccess: AgentType["sessionAccess"];
   inboundTurns: AgentType["inboundTurns"];
   backgroundTurns: AgentType["backgroundTurns"];
-  stopping: AgentType["stopping"];
   commands: AgentType["commands"];
   sessionQueue: AgentType["sessionQueue"];
   pendingNotesQueue: AgentType["pendingNotesQueue"];
   turnRunner: AgentType["turnRunner"];
-  inboundDispatcher: AgentType["inboundDispatcher"];
   inboundQueue: AgentType["inboundQueue"];
-  steering: AgentType["steering"];
-  inboxCustody: AgentType["inboxCustody"];
   doorbell: AgentType["doorbell"];
-  deferredTurns: AgentType["deferredTurns"];
+  deliveryRouting: AgentType["deliveryRouting"];
+  mcpOAuthManager: AgentType["mcpOAuthManager"];
+  usageLedger: AgentType["usageLedger"];
+  forceCompactor: AgentType["forceCompactor"];
+  subsessionWiring: AgentType["subsessionWiring"];
+  drainPendingNotes: AgentType["drainPendingNotes"];
   handleToolResult: AgentType["handleToolResult"];
 }
 
-/** The agent itself, its private members visible. The one cast lives here, so a test that reaches inside keeps the real types. */
+/** The agent's parts, private to it. The one cast lives here, so a test that reaches inside keeps the real types. */
 export function agentInternals(agent: AgentType): AgentInternals {
   return agent as unknown as AgentInternals;
+}
+
+/** The agent's mutable state: what its setters, `start()` and `stop()` write, and its parts read when called. */
+interface AgentStateView {
+  stopping: AgentType["stopping"];
+  channels: AgentType["channels"];
+}
+
+/** The agent's state, writable by a test. */
+export function agentState(agent: AgentType): AgentStateView {
+  return agent as unknown as AgentStateView;
 }
 
 /** Wait for the agent's internal message queues to drain (tasks may enqueue

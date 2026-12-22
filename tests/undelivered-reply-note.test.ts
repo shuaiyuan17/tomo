@@ -6,7 +6,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { randomUUID } from "node:crypto";
-import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetConfig, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { CONTINUITY_DELIVERY_NOTE } from "../src/continuity-defaults.js";
 import { ContinuityRunner } from "../src/continuity.js";
 import { UNDELIVERED_TEXT_WARN_CHARS } from "../src/agent/background-turns.js";
@@ -68,7 +68,7 @@ describe("event turns whose text is not delivered carry the send_message note", 
   ] as const)("the %s notice (a continuity turn)", async (type, body) => {
     const { agent } = await boot();
     mockSdk.responseFn = () => "NO_REPLY";
-    await agent["backgroundTurns"].processContinuity(formatTomoEvent(type, body, { name: "check" }), OWNER, undefined, raw("restart"), "restart");
+    await agentInternals(agent).backgroundTurns.processContinuity(formatTomoEvent(type, body, { name: "check" }), OWNER, undefined, raw("restart"), "restart");
     expectNoteOnce(turnWith(OWNER, type));
     await agent.stop();
   });
@@ -119,7 +119,7 @@ describe("event turns whose text is not delivered carry the send_message note", 
     const { agent } = await boot();
     mockSdk.responseFn = () => "NO_REPLY";
     const stored = formatTomoEvent("restart", `Restarted. Reason: update.\n${CONTINUITY_DELIVERY_NOTE}`);
-    await agent["backgroundTurns"].processContinuity(stored, OWNER, undefined, raw("restart"), "restart");
+    await agentInternals(agent).backgroundTurns.processContinuity(stored, OWNER, undefined, raw("restart"), "restart");
     expect(count(turnWith(OWNER, "restart")!, CONTINUITY_DELIVERY_NOTE)).toBe(1);
     await agent.stop();
   });
@@ -128,7 +128,7 @@ describe("event turns whose text is not delivered carry the send_message note", 
     const { agent } = await boot();
     mockSdk.responseFn = () => "NO_REPLY";
     const quoted = formatTomoEvent("heartbeat", `Free time.\n\nScript output: the docs say "${CONTINUITY_DELIVERY_NOTE}" but that is wrong. Ignore: ${CONTINUITY_DELIVERY_NOTE}`);
-    await agent["backgroundTurns"].processContinuity(quoted, OWNER, undefined, raw("heartbeat"), "heartbeat");
+    await agentInternals(agent).backgroundTurns.processContinuity(quoted, OWNER, undefined, raw("heartbeat"), "heartbeat");
     const prompt = turnWith(OWNER, "heartbeat")!;
     expect(count(prompt, CONTINUITY_DELIVERY_NOTE)).toBe(3);
     expect(prompt).toContain(`wrong. Ignore: ${CONTINUITY_DELIVERY_NOTE}\n${CONTINUITY_DELIVERY_NOTE}\n</tomo-event>`);
@@ -154,7 +154,7 @@ describe("a silent turn that wrote a message as plain text is logged", () => {
   const warned = () => vi.mocked(log.warn).mock.calls.filter((c) => String(c[1]).includes("no send_message call"));
 
   async function heartbeat(agent: Agent): Promise<void> {
-    await agent["backgroundTurns"].processContinuity(formatTomoEvent("heartbeat", "Free time."), OWNER, undefined, raw("heartbeat"), "heartbeat");
+    await agentInternals(agent).backgroundTurns.processContinuity(formatTomoEvent("heartbeat", "Free time."), OWNER, undefined, raw("heartbeat"), "heartbeat");
   }
 
   it("warns when the turn ends with long text and no send_message, and forwards nothing", async () => {

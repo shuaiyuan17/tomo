@@ -18,6 +18,7 @@ import {
   peekPendingNotes,
   resetConfig,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 import { SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { GroupWaitNotices, WAITING_NOTICE_MS, type DeferredTurn } from "../src/agent/deferred-group-turns.js";
@@ -46,7 +47,7 @@ interface Internals {
   deferredTurns: { poll(): void; has(key: string): boolean; now: () => number; keys: Map<string, { turns: DeferredTurn[] }> };
   pendingNotesQueue: { queueNote(key: string, note: string): boolean };
 }
-const internals = (agent: AgentInstance) => agent as unknown as Internals;
+const internals = (agent: AgentInstance) => agentInternals(agent) as unknown as Internals;
 
 const ownerMsg = (text: string) => makeMsg({ chatId: OWNER_CHAT, text });
 let nextId = 0;
@@ -359,7 +360,7 @@ describe("waiting too long", () => {
     const { agent, tg, poll } = await busyWithSummon();
     await tg.simulateMessage(groupMsg("@tomo SLOW-ASK"));
     await drainQueue(agent);
-    const notify = vi.spyOn(agent["ownerNotices"], "notifyOwner").mockResolvedValue(false);
+    const notify = vi.spyOn(agentInternals(agent).ownerNotices, "notifyOwner").mockResolvedValue(false);
     let at = Date.now() + WAITING_NOTICE_MS + 1;
     internals(agent).deferredTurns.now = () => at;
     for (let i = 0; i < 5; i++) await poll();
@@ -489,7 +490,7 @@ describe("a group's background turn while the owner's session is busy", () => {
     internals(agent).router.summonGroup("telegram", GROUP_CHAT);
     const state = busy(agent);
     tg.clearDelivered();
-    await agent["backgroundTurns"].handleRestartForSession("RESTART-NOTICE", GROUP);
+    await agentInternals(agent).backgroundTurns.handleRestartForSession("RESTART-NOTICE", GROUP);
     await drainQueue(agent);
     expect(ran("RESTART-NOTICE")).toEqual([]);
     expect(rows()).toHaveLength(1);

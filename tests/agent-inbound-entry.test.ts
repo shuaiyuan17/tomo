@@ -14,6 +14,7 @@ import {
   mockSdk,
   resetConfig,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import type { IncomingMessage } from "../src/channels/types.js";
@@ -66,7 +67,7 @@ interface Spec {
   };
   errors: { thrown: string; thrownLogMessage?: string; ownerNotice?: unknown };
 }
-const internals = (agent: AgentInstance) => agent as unknown as Internals;
+const internals = (agent: AgentInstance) => agentInternals(agent) as unknown as Internals;
 
 interface Observed {
   key: string;
@@ -1142,7 +1143,7 @@ describe("the stamp's sender zone", () => {
   // Resolving a zone from the people registry is pinned end to end in
   // people-timezone-envelope.test.ts; here only which zone the turn carries.
   const zoneByText = (agent: AgentInstance) => vi.spyOn(
-    agent["inboundTurns"],
+    agentInternals(agent).inboundTurns,
     "senderTimeZone",
   )
     .mockImplementation((_c, m) => (m.text.includes("TOKYO") ? "Asia/Tokyo" : m.text.includes("PARIS") ? "Europe/Paris" : undefined));

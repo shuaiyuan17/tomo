@@ -19,7 +19,7 @@ installAgentTestHooks();
 
 /** The session's side of whose each call is: its PreToolUse gate. */
 const soleSender = (agent: InstanceType<typeof Agent>, key: string, callId: string | undefined) => agentInternals(agent).turnScope.soleSender(key, callId);
-const scope = (agent: unknown) => (agent as { turnScope: { subagentScope(key: string): { gate: (call: ToolCall) => unknown } } }).turnScope.subagentScope(GROUP);
+const scope = (agent: unknown) => (agentInternals(agent as InstanceType<typeof Agent>) as unknown as { turnScope: { subagentScope(key: string): { gate: (call: ToolCall) => unknown } } }).turnScope.subagentScope(GROUP);
 type Hook = (input: Record<string, unknown>, id: string, opts: { signal: AbortSignal }) => Promise<unknown>;
 /** The group session's PreToolUse hooks on one call, as the CLI runs them before the call goes out. */
 async function preToolUse(tool_name: string, tool_use_id: string, agent_id?: string, key = GROUP): Promise<void> {
@@ -88,7 +88,7 @@ describe("a turn nobody sent", () => {
     const cron = agent.handleCronMessage("Daily digest", GROUP, { showTyping: false, suppressDelivery: true });
     await vi.waitFor(() => expect(running).toBe(true));
     await tg.simulateMessage(makeMsg({ chatId: GROUP.slice("telegram:".length), isGroup: true, isMentioned: true, senderId: "777", senderName: "Ann", text: "and me?" }));
-    const live = (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { pendingSteers: unknown[] }> } }).liveSessionManager.liveSessions;
+    const live = (agentInternals(agent) as unknown as { liveSessionManager: { liveSessions: Map<string, { pendingSteers: unknown[] }> } }).liveSessionManager.liveSessions;
     await vi.waitFor(() => expect(live.get(GROUP)?.pendingSteers).toHaveLength(1));
     // The cron turn's own call, made while Ann's message rides along in it.
     await preToolUse("mcp__told__lookup", "cron-1");
@@ -104,7 +104,7 @@ describe("a turn the CLI starts by itself, and one typed in the terminal", () =>
   it("names nobody while a background turn the CLI started runs, though a member's turn is live beside it; after it, as before", async () => {
     const agent = await boot(policies, { mcpServers: SERVERS });
     await telegramGroup(agent).say("hello", "777", "Ann");
-    const request = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } | undefined } }).backgroundTurns.createUnownedTurnRequest(GROUP)!;
+    const request = (agentInternals(agent) as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } | undefined } }).backgroundTurns.createUnownedTurnRequest(GROUP)!;
     // Ann's message, steered into it.
     const ann = registry(agent).begin(GROUP, [GROUP], undefined, [ANN]);
     await preToolUse("mcp__told__lookup", "bg-1");
@@ -165,7 +165,7 @@ describe("the servers a session is handed", () => {
     expect(Object.keys(pushed)).not.toContain("data");
     expect(pushed.told).toBe(first);
     // A sign-in hands the same config again: nothing to push.
-    const manager = agent["liveSessionManager"];
+    const manager = agentInternals(agent).liveSessionManager;
     const sets = mockSdk.mcpServerSets.length;
     await manager.mcp.hotMountExternalMcpServer("told", { command: "srv" });
     expect(mockSdk.mcpServerSets.filter((set) => (set as Record<string, Proxy>).told).slice(sets)).toEqual([]);
@@ -191,7 +191,7 @@ describe("the servers a session is handed", () => {
     const agent = await boot(policies, { mcpServers: SERVERS });
     const { say } = telegramGroup(agent);
     await say();
-    const manager = (agent as unknown as { liveSessionManager: Manager }).liveSessionManager;
+    const manager = (agentInternals(agent) as unknown as { liveSessionManager: Manager }).liveSessionManager;
     const first = (optionsOf(GROUP).mcpServers as Record<string, Proxy>).told!;
     const firstClosed = vi.spyOn(first.instance, "close");
     const realPush = manager.mcp.pushMcpServers.bind(manager.mcp);
@@ -222,7 +222,7 @@ describe("the servers a session is handed", () => {
     const agent = await boot(policies, { mcpServers: SERVERS });
     const { say } = telegramGroup(agent);
     await say();
-    const manager = (agent as unknown as { liveSessionManager: Manager }).liveSessionManager;
+    const manager = (agentInternals(agent) as unknown as { liveSessionManager: Manager }).liveSessionManager;
     const dead = manager.liveSessions.get(GROUP)!;
     const first = (optionsOf(GROUP).mcpServers as Record<string, Proxy>).told!;
     const firstClosed = vi.spyOn(first.instance, "close");
@@ -239,7 +239,7 @@ describe("the servers a session is handed", () => {
   ])("a push that returns after the session closed adds nothing: the new proxy is closed (%s)", async (_name, closeIt) => {
     const agent = await boot(policies, { mcpServers: SERVERS });
     await telegramGroup(agent).say();
-    const manager = (agent as unknown as { liveSessionManager: Manager }).liveSessionManager;
+    const manager = (agentInternals(agent) as unknown as { liveSessionManager: Manager }).liveSessionManager;
     let closed: ReturnType<typeof vi.spyOn> | undefined;
     manager.mcp.pushMcpServers = async (_key, session, desired) => {
       closed = vi.spyOn((desired.told as Proxy).instance, "close");
@@ -255,7 +255,7 @@ describe("the servers a session is handed", () => {
     const agent = await boot(policies, { mcpServers: structuredClone(SERVERS) });
     const { say } = telegramGroup(agent);
     await say();
-    const manager = (agent as unknown as { liveSessionManager: Manager }).liveSessionManager;
+    const manager = (agentInternals(agent) as unknown as { liveSessionManager: Manager }).liveSessionManager;
     let closed: ReturnType<typeof vi.spyOn> | undefined;
     manager.mcp.pushMcpServers = async (_key, session, desired) => {
       closed = vi.spyOn((desired.told as Proxy).instance, "close");

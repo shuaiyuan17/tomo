@@ -15,6 +15,7 @@ import {
   makeMsg,
   mockSdk,
   resetConfig,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 import { restartReasonSessionFile, writeRestartReasonFile } from "../src/restart-reason.js";
 import { log } from "../src/logger.js";
@@ -135,7 +136,7 @@ describe("restart reason routing", () => {
     const firstTg = new MockChannel("telegram");
     beforeRestart.addChannel(firstTg);
     await seedDmAndGroupSessions(beforeRestart, firstTg);
-    beforeRestart["router"].summonGroup("telegram", GROUP_CHAT);
+    agentInternals(beforeRestart).router.summonGroup("telegram", GROUP_CHAT);
     await beforeRestart.stop();
 
     const afterRestart = new Agent();
@@ -143,7 +144,7 @@ describe("restart reason routing", () => {
     afterRestart.addChannel(secondTg);
     mockSdk.responseFn = () => "NO_REPLY";
 
-    await afterRestart["backgroundTurns"].handleRestartForSession(
+    await agentInternals(afterRestart).backgroundTurns.handleRestartForSession(
       `${RESTART_MARKER} resume the group-owned task`,
       GROUP_KEY,
     );
@@ -153,8 +154,8 @@ describe("restart reason routing", () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('type="summon-reminder"');
     expect(prompts[0]).toContain(GROUP_KEY);
-    expect(afterRestart["liveSessionManager"].isAlive("dm:shuai")).toBe(true);
-    expect(afterRestart["liveSessionManager"].isAlive(GROUP_KEY)).toBe(false);
+    expect(agentInternals(afterRestart).liveSessionManager.isAlive("dm:shuai")).toBe(true);
+    expect(agentInternals(afterRestart).liveSessionManager.isAlive(GROUP_KEY)).toBe(false);
     expect(secondTg.delivered).toHaveLength(0);
 
     await afterRestart.stop();

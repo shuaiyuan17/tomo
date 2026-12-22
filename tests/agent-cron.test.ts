@@ -292,7 +292,7 @@ describe("cron message delivery", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    agent["router"].summonGroup("telegram", "-100271");
+    agentInternals(agent).router.summonGroup("telegram", "-100271");
 
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
@@ -330,7 +330,7 @@ describe("cron message delivery", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    agent["router"].summonGroup("telegram", "-100270");
+    agentInternals(agent).router.summonGroup("telegram", "-100270");
     mockSdk.responseFn = () => "NO_REPLY";
 
     await expect(agent.handleCronMessage("Scheduled group task", "telegram:-100270")).resolves.toBe(true);

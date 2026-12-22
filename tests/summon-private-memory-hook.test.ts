@@ -21,6 +21,7 @@ import {
   mockSdk,
   resetConfig,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
 // The MOCKED constants (see workspaceModuleMock) — the same values the guard
@@ -133,7 +134,7 @@ function expectDeniedAsSummoned(probed: Probe): void {
 /** The live session object for a key — `isBusy()` and `pendingSteers` are how
  *  the steering tests observe a turn in flight (tests/agent-steering.test.ts). */
 function liveSession(agent: AgentType, key: string): { isBusy(): boolean; pendingSteers: unknown[] } {
-  return (agent as unknown as {
+  return (agentInternals(agent) as unknown as {
     liveSessionManager: { liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }> };
   }).liveSessionManager.liveSessions.get(key)!;
 }
@@ -161,7 +162,7 @@ function unwrap(result: Probe | Error | undefined): Probe {
 }
 
 function summon(agent: AgentType, chatId: string, identity: string): void {
-  (agent as unknown as {
+  (agentInternals(agent) as unknown as {
     router: { summonGroup(channel: string, chatId: string, identity: string): void };
   }).router.summonGroup("telegram", chatId, identity);
 }

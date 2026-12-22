@@ -197,7 +197,7 @@ describe("the call itself", () => {
   it("on OpenCode too: Tomo's own tools pass, another server's do not", async () => {
     const { agent } = await boot();
     let gates: readonly NamedGate[] | undefined;
-    const manager = (agent as unknown as { liveSessionManager: {
+    const manager = (agentInternals(agent) as unknown as { liveSessionManager: {
       deps: { opencode: { runtime(key: string): Promise<unknown> } };
       createOpencodeSession(key: string, generation: number, model: { providerID: string; modelID: string }): Promise<unknown>;
     } }).liveSessionManager;
@@ -290,7 +290,7 @@ describe("what a group's own session is given", () => {
 
   it("a server that has just signed in is not put into a group that does not have it", async () => {
     const { agent } = await boot({ [GROUP]: { mcpServers: ["weather"] } });
-    const manager = agent["liveSessionManager"];
+    const manager = agentInternals(agent).liveSessionManager;
     await manager.mcp.hotMountExternalMcpServer("mail", { type: "http", url: "https://mail.example/mcp", headers: { a: "b" } });
     expect(mockSdk.mcpServerSets).toHaveLength(1); // the owner's
     await manager.mcp.hotMountExternalMcpServer("weather", { type: "http", url: "https://weather.example/mcp", headers: { a: "b" } });
@@ -335,7 +335,7 @@ describe("telling the owner that groups lost their servers", () => {
 
   it("not delivered: again at the next start", async () => {
     const { agent } = await boot();
-    vi.spyOn(agent["ownerNotices"], "notifyOwner").mockResolvedValue(false);
+    vi.spyOn(agentInternals(agent).ownerNotices, "notifyOwner").mockResolvedValue(false);
     await agent.start();
     await drainQueue(agent);
     expect(existsSync(marker())).toBe(false);

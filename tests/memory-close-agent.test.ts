@@ -12,7 +12,7 @@ vi.mock("../src/lcm/blocks.js", async (importOriginal) => ({
   findDuePromotions: () => due.list,
 }));
 
-import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockSdk, peekPendingNotes, resetConfig } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockSdk, peekPendingNotes, resetConfig, agentInternals } from "./helpers/agent-harness.js";
 import { SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { MEMORY_CHECK_TOOL_REFUSAL } from "../src/mcp/memory-check-tools.js";
@@ -45,7 +45,7 @@ interface Internals {
   router: { summonGroup(channel: string, chatId: string): void; dismissGroup(channel: string, chatId: string): boolean };
   liveSessionManager: { hasSharedPrompt(key: string): boolean | undefined };
 }
-const internals = (agent: AgentInstance) => agent as unknown as Internals;
+const internals = (agent: AgentInstance) => agentInternals(agent) as unknown as Internals;
 
 const ownerMsg = (text: string) => makeMsg({ chatId: OWNER_CHAT, text });
 const groupMsg = (text: string) => makeMsg({ chatId: GROUP_CHAT, isGroup: true, isMentioned: true, senderName: "Alice", chatTitle: "Book club", text });

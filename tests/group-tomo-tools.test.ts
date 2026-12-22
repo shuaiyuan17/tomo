@@ -14,7 +14,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { drainQueue, installAgentTestHooks, makeMsg, mockSdk, waitFor } from "./helpers/agent-harness.js";
+import { drainQueue, installAgentTestHooks, makeMsg, mockSdk, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { DM, GROUP, OTHER, boot, call, denied, judge, optionsOf, reasonOf, setPolicies, stopAll, telegramGroup, text, toolNames, workspace } from "./helpers/group-session.js";
@@ -161,7 +161,7 @@ describe("fileWrite: false", () => {
   it("no write is put to the owner (request_permission): the grant would sit beside a setting that says no", async () => {
     const agent = await boot({ [GROUP]: { fileWrite: false }, [OTHER]: {} });
     const assess = (key: string, access: "read" | "write") =>
-      (agent as unknown as { sessionAccess: { assessPermission(g: string, s: string, p: string, a: string): { verdict: string } } }).sessionAccess.assessPermission(key, key, join(tmpdir(), "x.md"), access).verdict;
+      (agentInternals(agent) as unknown as { sessionAccess: { assessPermission(g: string, s: string, p: string, a: string): { verdict: string } } }).sessionAccess.assessPermission(key, key, join(tmpdir(), "x.md"), access).verdict;
     expect(assess(GROUP, "write")).toBe("never");
     expect(assess(GROUP, "read")).not.toBe("never");
     expect(assess(OTHER, "write")).not.toBe("never");

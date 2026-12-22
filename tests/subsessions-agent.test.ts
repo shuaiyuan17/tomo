@@ -8,7 +8,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { IncomingMessage } from "../src/channels/types.js";
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { PendingNotesQueue } from "../src/agent/pending-notes-queue.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
@@ -202,7 +202,7 @@ describe("sub-sessions through the Agent", () => {
     expect(promptRead()).toContain(`nonce=\\"${first}\\"`);
 
     // Closed and resumed in this process: a new build, a new nonce.
-    (agent as unknown as { liveSessionManager: { closeLiveSession: (key: string) => void } }).liveSessionManager.closeLiveSession("task:s1");
+    (agentInternals(agent) as unknown as { liveSessionManager: { closeLiveSession: (key: string) => void } }).liveSessionManager.closeLiveSession("task:s1");
     await waitFor(() => expect(builds().length).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(taskPrompts("task:s1").length).toBeGreaterThanOrEqual(3));
     expect(builds().at(-1)!.resume).toBeTruthy();
@@ -239,7 +239,7 @@ describe("sub-sessions through the Agent", () => {
     const channel = new MockChannel("telegram");
     channel.sendIds = true;
     const { agent } = await boot(true, channel);
-    agent["router"].summonGroup("telegram", "-100271");
+    agentInternals(agent).router.summonGroup("telegram", "-100271");
     let release!: () => void;
     const gate = new Promise<string>((r) => { release = () => r("NO_REPLY"); });
     mockSdk.responseFn = () => gate;
@@ -250,7 +250,7 @@ describe("sub-sessions through the Agent", () => {
     expect(await agent.subsessions!.notify("task:s1", "the private deploy plan")).toMatchObject({ ok: true, via: "main" });
     expect(channel.delivered.some((d) => d.text.includes("the private deploy plan"))).toBe(false);
     // A note on dm:alex (queued, or already taken by the silent wake turn it asked for).
-    const notes = agent["pendingNotesQueue"];
+    const notes = agentInternals(agent).pendingNotesQueue;
     expect(notes.hasNote("dm:alex", (n) => n.includes("the private deploy plan"))).toBe(true);
 
     mockSdk.responseFn = () => "NO_REPLY";
@@ -280,7 +280,7 @@ describe("sub-sessions through the Agent", () => {
     };
     agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
     await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === "dm:alex" && p.text.includes('<tomo-event type="subsession-report"'))).toBe(true));
-    const ledgerIdle = () => agent["usageLedger"].idle();
+    const ledgerIdle = () => agentInternals(agent).usageLedger.idle();
     for (let i = 0; i < 100 && !ledger().some((r) => r.sessionKey === "dm:alex" && r.source === "task-relay"); i++) {
       await ledgerIdle();
       await new Promise((r) => setTimeout(r, 20));
@@ -346,7 +346,7 @@ describe("sub-sessions through the Agent", () => {
       mockSdk.responseFn = (text) => (text.includes("subsession-") ? new Promise(() => {}) : "owner reply");
       agent.subsessions!.spawn("dm:alex", { title: "Fix it", brief: "b" });
       await waitFor(() => expect(taskPrompts("task:s1").length).toBeGreaterThan(0));
-      const manager = agent["liveSessionManager"];
+      const manager = agentInternals(agent).liveSessionManager;
       const inFlight = manager.hasTurnInFlight.bind(manager);
       let turnEnds = false;
       manager.hasTurnInFlight = (key) => (key === "task:s1" ? !turnEnds : inFlight(key));
@@ -595,7 +595,7 @@ describe("sub-sessions through the Agent", () => {
 
   it("keeps a task's report out of a summoned group's turn on the owner's session, for the owner's next turn", async () => {
     const { agent, channel } = await boot();
-    agent["router"].summonGroup("telegram", "-100271");
+    agentInternals(agent).router.summonGroup("telegram", "-100271");
     mockSdk.responseFn = () => "NO_REPLY";
     await channel.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
     await drainQueue(agent);

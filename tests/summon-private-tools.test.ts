@@ -42,6 +42,7 @@ import {
   mockSdk,
   resetConfig,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 import { createTomoInternalMcpServer, TOMO_INTERNAL_MCP_NAME } from "../src/mcp/internal-server.js";
 import { SEND_MESSAGE_TOOL } from "../src/agent/private-memory-guard.js";
@@ -115,7 +116,7 @@ function names(result: ToolResult): string[] {
 }
 
 function summon(agent: AgentType, chatId: string, identity: string): void {
-  (agent as unknown as {
+  (agentInternals(agent) as unknown as {
     router: { summonGroup(channel: string, chatId: string, identity: string): void };
   }).router.summonGroup("telegram", chatId, identity);
 }
@@ -329,7 +330,7 @@ describe("private tools during a summoned-group turn", () => {
     // The owner types into their DM while the group's turn is in flight.
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "STEERED — who do you know?" }));
     await waitFor(() => expect(
-      (agent as unknown as {
+      (agentInternals(agent) as unknown as {
         liveSessionManager: { liveSessions: Map<string, { pendingSteers: unknown[] }> };
       }).liveSessionManager.liveSessions.get(OWNER_DM)!.pendingSteers.length,
     ).toBe(1));

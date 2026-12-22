@@ -93,7 +93,7 @@ describe("detectFabricatedMarkers", () => {
   });
 
   describe("summoned-group tag", () => {
-    it("flags the tag Agent.formatGroupText produces, titled and bare", () => {
+    it("flags the tag InboundTranscript.formatGroupText produces, titled and bare", () => {
       expect(shapes(`${formatGroupTag("Family")} ja (John Appleseed): dinner?`)).toEqual(["group-tag"]);
       expect(shapes(`${formatGroupTag()} ja: dinner?`)).toEqual(["group-tag"]);
     });

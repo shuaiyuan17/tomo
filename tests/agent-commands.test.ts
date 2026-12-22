@@ -33,6 +33,8 @@ import {
   mockSdk,
   ownerIdentity,
   resetConfig,
+  agentInternals,
+  agentState,
 } from "./helpers/agent-harness.js";
 import { PetStore } from "../src/mcp/pet-store.js";
 import { COMMAND_HANDOFF_WAIT_MS, isDetachableCommand } from "../src/agent/command-handoff.js";
@@ -50,7 +52,7 @@ function readConfigFile(): { model?: string; sessionModelOverrides?: Record<stri
 /** Swap the agent's Claude login flow for spies: no real `claude` process. */
 function withFakeLogin<T extends Record<string, ReturnType<typeof vi.fn>>>(agent: InstanceType<typeof Agent>, overrides: T = {} as T) {
   const fakeLogin = { start: vi.fn(), complete: vi.fn(), cancel: vi.fn(), stop: vi.fn(), ...overrides };
-  (agent as unknown as { commands: { claudeLogin: typeof fakeLogin } }).commands.claudeLogin = fakeLogin;
+  (agentInternals(agent) as unknown as { commands: { claudeLogin: typeof fakeLogin } }).commands.claudeLogin = fakeLogin;
   return fakeLogin;
 }
 
@@ -115,11 +117,11 @@ describe("chat commands", () => {
     let finish!: (v: { verified: boolean }) => void;
     withFakeLogin(agent, { complete: vi.fn(() => new Promise((resolve) => { finish = resolve; })) });
     const { log } = await import("../src/logger.js");
-    const commands = agent["commands"];
+    const commands = agentInternals(agent).commands;
     const handled = commands.handle(tg, "login", "12345", "Shuai", "secret-code#test", "12345");
     // Agent.stop() marks itself stopping before its first await, long before
     // it reaches commands.stop(): that alone must already rule a restart out.
-    agent["stopping"] = true;
+    agentState(agent).stopping = true;
     finish({ verified: true });
     await handled;
     expect(vi.mocked(log.info)).toHaveBeenCalledWith("Not restarting after a command: Tomo is stopping");
@@ -145,7 +147,7 @@ describe("chat commands", () => {
       cancel: vi.fn(() => false),
     });
     const scheduleRestart = vi.fn();
-    (agent as unknown as { commands: { scheduleRestart: typeof scheduleRestart } }).commands.scheduleRestart = scheduleRestart;
+    (agentInternals(agent) as unknown as { commands: { scheduleRestart: typeof scheduleRestart } }).commands.scheduleRestart = scheduleRestart;
 
     await tg.simulateCommand("login", "12345", "Shuai", "secret-code#test", "12345");
 
@@ -171,7 +173,7 @@ describe("chat commands", () => {
 
     expect(fakeLogin.start).not.toHaveBeenCalled();
     expect(tg.sent[0].text).toContain("private DM");
-    expect(agent["sessions"].listActiveEntries()).toHaveLength(0);
+    expect(agentInternals(agent).sessions.listActiveEntries()).toHaveLength(0);
 
     await agent.stop();
   });
@@ -240,8 +242,8 @@ describe("chat commands", () => {
       reused: false,
       startedAt: Date.now(),
     }));
-    agent["mcpOAuthManager"].getServerStatuses = getServerStatuses;
-    agent["mcpOAuthManager"].startLogin = startLogin;
+    agentInternals(agent).mcpOAuthManager.getServerStatuses = getServerStatuses;
+    agentInternals(agent).mcpOAuthManager.startLogin = startLogin;
 
     await tg.simulateCommand("mcp", "12345", "Shuai", undefined, "12345");
 
@@ -269,13 +271,13 @@ describe("chat commands", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
     const startLogin = vi.fn();
-    agent["mcpOAuthManager"].startLogin = startLogin;
+    agentInternals(agent).mcpOAuthManager.startLogin = startLogin;
 
     await tg.simulateCommand("mcp", "-100123", "Shuai", "login cloudflare-api", "12345");
 
     expect(startLogin).not.toHaveBeenCalled();
     expect(tg.sent[0].text).toContain("private DM");
-    expect(agent["sessions"].listActiveEntries()).toHaveLength(0);
+    expect(agentInternals(agent).sessions.listActiveEntries()).toHaveLength(0);
 
     await agent.stop();
   });
@@ -350,7 +352,7 @@ describe("chat commands", () => {
         expiresAt: 4_600_000,
       })
       .mockResolvedValueOnce({ status: "unknown-state" as const });
-    agent["mcpOAuthManager"].completeAuthorizationFromChat = completeAuthorizationFromChat;
+    agentInternals(agent).mcpOAuthManager.completeAuthorizationFromChat = completeAuthorizationFromChat;
 
     const callback = "http://localhost:53682/callback?code=secret&state=pending";
     await tg.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text: callback }));
@@ -358,7 +360,7 @@ describe("chat commands", () => {
     expect(completeAuthorizationFromChat).toHaveBeenCalledWith(callback);
     expect(tg.sent[0].text).toContain('MCP login completed for "cloudflare-api"');
     expect(mockSdk.userContents).toHaveLength(0);
-    expect(agent["sessions"].listActiveEntries()).toHaveLength(0);
+    expect(agentInternals(agent).sessions.listActiveEntries()).toHaveLength(0);
 
     await tg.simulateMessage(makeMsg({
       chatId: "12345",
@@ -401,7 +403,7 @@ describe("chat commands", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
     const completeAuthorizationFromChat = vi.fn();
-    agent["mcpOAuthManager"].completeAuthorizationFromChat = completeAuthorizationFromChat;
+    agentInternals(agent).mcpOAuthManager.completeAuthorizationFromChat = completeAuthorizationFromChat;
     mockSdk.responseFn = () => "NO_REPLY";
 
     await tg.simulateMessage(makeMsg({
@@ -422,7 +424,7 @@ describe("chat commands", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const sessions = agent["sessions"];
+    const sessions = agentInternals(agent).sessions;
     // The query mock's call history is not cleared between tests, so count
     // from where this test starts.
     const before = queryCallCount();
@@ -456,7 +458,7 @@ describe("chat commands", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const sessions = agent["sessions"];
+    const sessions = agentInternals(agent).sessions;
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
     await drainQueue(agent);
     await tg.simulateCommand("new", "12345", "TestUser");
@@ -699,7 +701,7 @@ describe("chat commands", () => {
 
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
     await drainQueue(agent);
-    const store = agent["sessions"];
+    const store = agentInternals(agent).sessions;
     expect(store.getSdkSessionId("dm:owner")).toBe("mock-sdk-session-123");
 
     await tg.simulateCommand("model", "12345", "TestUser", "opus-1m", "12345");

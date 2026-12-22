@@ -6,7 +6,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { randomUUID } from "node:crypto";
-import { Agent, MockChannel, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "../src/agent/subsessions/wakes.js";
 import type { BackoffTimers } from "../src/agent/keyed-backoff.js";
@@ -38,7 +38,7 @@ type RetryInternals = {
   subsessions: { deps: { queuePendingNote(k: string, n: string): boolean; messageWake(k: string): void } };
   wakes: { retry: { timerApi: BackoffTimers } };
 };
-const retryInternals = (agent: Agent) => agent as unknown as RetryInternals;
+const retryInternals = (agent: Agent) => agentInternals(agent) as unknown as RetryInternals;
 
 /** The message wake's retry timers, held for the test to fire (nothing fires by itself). */
 function interceptRetryTimers(agent: Agent): Array<{ fn: () => void; ms: number; cleared: boolean }> {
@@ -134,7 +134,7 @@ describe("via-main through the Agent", () => {
   it("at start, a session holding an unread sub-session note is woken even when the task table names no task there", async () => {
     const { agent } = await boot();
     mockSdk.responseFn = () => "NO_REPLY";
-    const internals = agent as unknown as {
+    const internals = agentInternals(agent) as unknown as {
       sessions: { ensureEntry(k: string): void };
       wakes: { wakeUnread(): void };
       subsessions: { deps: { queuePendingNote(k: string, n: string): boolean } };
@@ -334,7 +334,7 @@ describe("report notes through the Agent", () => {
   it("at start, a session holding an unread report note is woken", async () => {
     const { agent } = await boot();
     mockSdk.responseFn = () => "NO_REPLY";
-    const internals = agent as unknown as { sessions: { ensureEntry(k: string): void }; wakes: { wakeUnread(): void }; subsessions: { deps: { queuePendingNote(k: string, n: string): boolean } } };
+    const internals = agentInternals(agent) as unknown as { sessions: { ensureEntry(k: string): void }; wakes: { wakeUnread(): void }; subsessions: { deps: { queuePendingNote(k: string, n: string): boolean } } };
     internals.sessions.ensureEntry("dm:alex");
     internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-report", "REPORT-AT-START", { name: "s7#1" }));
     internals.wakes.wakeUnread();

@@ -30,6 +30,7 @@ import {
   mockSdk,
   resetConfig,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
@@ -113,7 +114,7 @@ describe("shutdown does not silently drop inbound messages", () => {
     await agent.start();
     let release!: () => void;
     const compactorStopped = new Promise<void>((resolve) => { release = resolve; });
-    agent["forceCompactor"].stop = () => compactorStopped;
+    agentInternals(agent).forceCompactor.stop = () => compactorStopped;
 
     const stopping = agent.stop();
     const accepted = await channel.simulateMessage(makeMsg({ chatId: "558", text: "while the compactor stops" }));
@@ -129,7 +130,7 @@ describe("shutdown does not silently drop inbound messages", () => {
     const channel = new MockChannel("imessage");
     agent.addChannel(channel);
     await agent.start();
-    agent["subsessionWiring"].stopBackends = () => new Promise<void>(() => {});
+    agentInternals(agent).subsessionWiring.stopBackends = () => new Promise<void>(() => {});
     // The steps' deadlines as 20 ms: what matters is that each one is bounded and in what order they run.
     shutdownSteps.labels = [];
     shutdownSteps.deadline = () => 20;
@@ -313,7 +314,7 @@ describe("shutdown records non-coalescing group messages parked in sessionQueue"
     await agent.start();
 
     const sessionKey = "telegram:mention-group";
-    const queue = agent["sessionQueue"];
+    const queue = agentInternals(agent).sessionQueue;
 
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
@@ -370,7 +371,7 @@ describe("inbound accepted after the drain is recorded, not parked", () => {
     agent.recordUnprocessedInboundOnCrash();
 
     const sessionKey = "telegram:late-group";
-    const queue = agent["sessionQueue"];
+    const queue = agentInternals(agent).sessionQueue;
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
     queue.enqueue(sessionKey, () => blockerGate);

@@ -20,6 +20,7 @@ import {
   ownerIdentity,
   resetConfig,
   useRealAdmission,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
@@ -63,7 +64,7 @@ describe("DM message routing", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    agent["router"].summonGroup("telegram", "-100270");
+    agentInternals(agent).router.summonGroup("telegram", "-100270");
 
     mockSdk.responseFn = () => "private side-note for the owner";
 
@@ -184,7 +185,7 @@ describe("DM message routing", () => {
     expect(matched).toMatchObject({ ok: true, reacted: { channel: "telegram", at: 1_700_000_000_123, text: "Ship it now" } });
     // The session and timestamp are the transcript record's own.
     const session = (matched as { reacted: { session: string } }).reacted.session;
-    const sessions = agent["sessions"];
+    const sessions = agentInternals(agent).sessions;
     expect(sessions.get(session).messages.filter((m) => m.role === "user" && m.timestamp === 1_700_000_000_123).map((m) => m.content)).toEqual(["Ship   it\nnow"]);
 
     type Tool = { name: string; handler: (args: never, extra: never) => Promise<{ content: Array<{ text: string }> }> };

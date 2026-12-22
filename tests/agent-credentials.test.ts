@@ -13,7 +13,7 @@ vi.mock("../src/credentials/store.js", async (original) => {
 });
 
 import { log } from "../src/logger.js";
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, useRealAdmission } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, useRealAdmission, agentInternals } from "./helpers/agent-harness.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { CREDENTIAL_SCOPE_REFUSAL } from "../src/mcp/credential-tools.js";
 import { clearSecretValuesForTests } from "../src/credentials/redactor.js";
@@ -66,7 +66,7 @@ function setup(enabled = true) {
   const tg = new DeletingChannel("telegram");
   agent.addChannel(im);
   agent.addChannel(tg);
-  const registry = agent["turnScope"].turnAudiences;
+  const registry = agentInternals(agent).turnScope.turnAudiences;
   const tools = (sessionKey: string) =>
     (createTomoInternalMcpServer(agent.toolPorts, sessionKey) as unknown as { tools: ToolHandle[] }).tools;
   const call = (sessionKey: string, name: string, args: Record<string, unknown>) =>
@@ -240,7 +240,7 @@ describe("credential broker through the Agent", () => {
 
     await tg.simulateMessage(makeMsg({ id: "4243", chatId: TG_OWNER, senderId: TG_OWNER, text: FAKE, rawText: FAKE, attachmentCount: 0 }));
     await drainQueue(agent);
-    await agent["doorbell"].flush();
+    await agentInternals(agent).doorbell.flush();
 
     expect(tg.sent.map((m) => m.text)).toContain("github is set up");
     expect(tg.sent.map((m) => m.text)).not.toContain("Something new for you. Open the app to read it.");

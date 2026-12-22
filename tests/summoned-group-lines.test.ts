@@ -8,7 +8,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk, resetConfig, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { readHistoryPage } from "../src/sessions/history-reader.js";
 import { LEGACY_LINES_BEFORE, summonedGroupLine } from "../src/sessions/summoned-group-line.js";
@@ -34,7 +34,7 @@ interface Internals {
   router: { summonGroup(channel: string, chatId: string): void };
   sessions: { get(key: string): { messages: SessionMessage[] } };
 }
-const internals = (agent: InstanceType<typeof Agent>) => agent as unknown as Internals;
+const internals = (agent: InstanceType<typeof Agent>) => agentInternals(agent) as unknown as Internals;
 
 const msg = (o: Partial<IncomingMessage>): IncomingMessage => {
   seq += 1;

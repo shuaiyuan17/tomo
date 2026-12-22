@@ -15,6 +15,7 @@ import {
   mockSdk,
   resetConfig,
   useRealAdmission,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
@@ -41,7 +42,7 @@ interface Internals {
   };
 }
 
-const internals = (agent: Agent) => agent as unknown as Internals;
+const internals = (agent: Agent) => agentInternals(agent) as unknown as Internals;
 const groupMsg = (text: string) =>
   makeMsg({ chatId: GROUP, text, isGroup: true, isMentioned: true, senderName: "Alice", senderId: "555" });
 
@@ -70,7 +71,7 @@ describe("receipt-time /pause gate (Agent.enqueueMessage)", () => {
   });
 });
 
-describe("processing-time allowlist re-check (Agent.processInboundItems)", () => {
+describe("processing-time allowlist re-check (InboundQueue.processInboundItems)", () => {
   it("drops a coalesced batch whose group left the allowlist while it waited", async () => {
     // A batch of several items goes to handleBatchedMessages, which has no
     // allowlist check of its own — this re-check is the only one on that path.

@@ -7,7 +7,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, mockConfig, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, mockConfig, peekPendingNotes, resetConfig, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { OwnerNotices } from "../src/agent/owner-notices.js";
 
 installAgentTestHooks();
@@ -41,7 +41,7 @@ describe("a pending notes file that will not read", () => {
     writeFileSync(notesFile(), "{not json");
     const agent = await boot();
     // The first read (here a note queued for some session) finds it.
-    (agent as unknown as Internals).pendingNotesQueue.queueNote("imessage:700", "a note");
+    (agentInternals(agent) as unknown as Internals).pendingNotesQueue.queueNote("imessage:700", "a note");
     await waitFor(() => expect(ownerNotice).toHaveBeenCalledTimes(1));
     expect(asides()).toHaveLength(1);
     expect(String(ownerNotice.mock.calls[0][0])).toContain(join(mockConfig.sessionsDir, asides()[0]));
@@ -71,7 +71,7 @@ describe("a pending notes file that will not read", () => {
     writeFileSync(aside, "{not json");
     writeFileSync(marker(), JSON.stringify({ asides: [aside] }));
     const agent = await boot();
-    const internals = agent as unknown as Internals;
+    const internals = agentInternals(agent) as unknown as Internals;
     await waitFor(() => expect(internals.pendingNotesNotice.timer).toBeDefined());
     expect(existsSync(marker())).toBe(true);
     // Fire the retry timer by hand rather than wait out its delay.
@@ -97,7 +97,7 @@ describe("a pending notes file that will not read", () => {
     writeFileSync(marker(), "{garbled");
     const agent = await boot({});
     await waitFor(() => expect(ownerNotice).toHaveBeenCalledTimes(1));
-    await expectNoChangeFor(() => expect((agent as unknown as Internals).pendingNotesNotice.timer).toBeUndefined(), 50);
+    await expectNoChangeFor(() => expect((agentInternals(agent) as unknown as Internals).pendingNotesNotice.timer).toBeUndefined(), 50);
     expect(existsSync(marker())).toBe(true);
     await agent.stop();
   });

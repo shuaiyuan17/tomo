@@ -46,7 +46,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 // DYNAMIC, and that is the whole point: a static import is hoisted above the
 // `vi.stubEnv` above, so the module graph would resolve its paths against the
 // developer's real HOME before the stub ever ran.
-const { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk } = await import("./helpers/agent-harness.js");
+const { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk, agentInternals } = await import("./helpers/agent-harness.js");
 const { createRestartRequest, formatRestartRequestResult, sweepStaleRestartRequests } = await import("../src/restart-request.js");
 const { RestartCoordinator } = await import("../src/agent/restart-coordinator.js");
 
@@ -76,7 +76,9 @@ beforeEach(() => {
 });
 
 function makeAgent(): RestartHandlers {
-  return new Agent() as unknown as RestartHandlers;
+  const agent = new Agent();
+  const internals = agentInternals(agent) as unknown as Omit<RestartHandlers, "stop">;
+  return { restarts: internals.restarts, handleToolResult: (...args) => internals.handleToolResult(...args), stop: () => agent.stop() };
 }
 
 const pending = () => {

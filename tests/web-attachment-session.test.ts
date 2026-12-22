@@ -7,7 +7,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, agentInternals } from "./helpers/agent-harness.js";
 import { webOutgoingMedia } from "../src/cli/start.js";
 import { log } from "../src/logger.js";
 
@@ -41,7 +41,7 @@ describe("the daemon's web store judges by the turn in flight", () => {
     await drainQueue(agent);
     expect(outcomes).toEqual(["filed"]);
 
-    agent["router"].summonGroup("telegram", GROUP_CHAT_ID);
+    agentInternals(agent).router.summonGroup("telegram", GROUP_CHAT_ID);
     await tg.simulateMessage(makeMsg({ chatId: GROUP_CHAT_ID, text: "@tomo send the look", isGroup: true, isMentioned: true, senderName: "Alice" }));
     await drainQueue(agent);
     expect(outcomes).toEqual(["filed", "private"]);

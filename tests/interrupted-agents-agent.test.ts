@@ -7,7 +7,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { watchBus } from "../src/watch/bus.js";
 import { MAX_AUTO_RESUMES, type RunningAgentsLedger } from "../src/agent/running-agents-ledger.js";
 import type { WatchTask } from "../src/watch/protocol.js";
@@ -26,7 +26,7 @@ afterEach(async () => {
 
 /** The session store's durable pending notes for `key` (what survives a crash). */
 function durableNotes(agent: InstanceType<typeof Agent>, key: string): string {
-  return (agent as unknown as { sessions: { getPendingNotes(k: string): string[] } }).sessions.getPendingNotes(key).join("\n");
+  return (agentInternals(agent) as unknown as { sessions: { getPendingNotes(k: string): string[] } }).sessions.getPendingNotes(key).join("\n");
 }
 
 // Subagents running when the daemon went away: on the next start, the session
@@ -46,7 +46,7 @@ async function boot(overrides: Record<string, unknown> = {}): Promise<{ agent: A
 
 /** SIGKILL: no shutdown code runs; the in-process subscriber goes with the process. */
 function crash(agent: Agent): void {
-  (agent as unknown as { detachRunningAgents?: () => void }).detachRunningAgents?.();
+  (agentInternals(agent) as unknown as { detachRunningAgents?: () => void }).detachRunningAgents?.();
 }
 
 const task = (id: string, extra: Partial<WatchTask> = {}): WatchTask => ({
@@ -187,8 +187,8 @@ describe("interrupted subagents across a restart", () => {
 describe("auto-resume of interrupted subagents", () => {
   afterEach(() => vi.restoreAllMocks());
   const checkTurn = (key: string) => notices(key).find((p) => p.text.includes('name="check"'));
-  const ledgerOf = (agent: Agent) => (agent as unknown as { runningAgents: RunningAgentsLedger }).runningAgents;
-  const gateOf = (agent: Agent) => (agent as unknown as { liveSessionManager: { deps: { resumeGate?: (k: string, id: string) => string | null } } })
+  const ledgerOf = (agent: Agent) => (agentInternals(agent) as unknown as { runningAgents: RunningAgentsLedger }).runningAgents;
+  const gateOf = (agent: Agent) => (agentInternals(agent) as unknown as { liveSessionManager: { deps: { resumeGate?: (k: string, id: string) => string | null } } })
     .liveSessionManager.deps.resumeGate;
 
   it("on (default): the note and the check turn ask for each resumable subagent to be resumed now", async () => {

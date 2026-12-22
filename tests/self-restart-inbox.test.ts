@@ -40,7 +40,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-const { Agent, MockChannel, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } =
+const { Agent, MockChannel, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor, agentInternals } =
   await import("./helpers/agent-harness.js");
 const { DurableInbox } = await import("../src/agent/durable-inbox.js");
 const { createRestartRequest, formatRestartRequestResult } = await import("../src/restart-request.js");
@@ -71,7 +71,7 @@ async function boot(): Promise<{ agent: AgentInstance; channel: InstanceType<typ
   resetConfig({ inbox: true, imessageInboundSettleMs: 0, tomoHome: mockConfig.tomoHome });
   const agent = new Agent();
   const ownerNotices: string[] = [];
-  vi.spyOn(agent["ownerNotices"], "notifyOwner").mockImplementation(async (text) => { ownerNotices.push(JSON.stringify(text)); return true; });
+  vi.spyOn(agentInternals(agent).ownerNotices, "notifyOwner").mockImplementation(async (text) => { ownerNotices.push(JSON.stringify(text)); return true; });
   const channel = new MockChannel("imessage");
   agent.addChannel(channel);
   await agent.start();

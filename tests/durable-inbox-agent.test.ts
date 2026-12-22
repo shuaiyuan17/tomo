@@ -58,8 +58,8 @@ function openInbox(): DurableInbox {
  * (the real one would also lose its timers and promise chains).
  */
 function crash(agent: Agent): void {
-  agent["inboundQueue"].batcher.drainForShutdown();
-  (agent as unknown as { inboxCustody: { inbox?: DurableInbox } }).inboxCustody.inbox?.close();
+  agentInternals(agent).inboundQueue.batcher.drainForShutdown();
+  (agentInternals(agent) as unknown as { inboxCustody: { inbox?: DurableInbox } }).inboxCustody.inbox?.close();
 }
 
 async function boot(settleMs = 0): Promise<{ agent: Agent; channel: MockChannel }> {
@@ -148,7 +148,7 @@ describe("durable inbox: crash and replay", () => {
 
   it("does not replay a message /rewind stopped before its prompt reached the model", async () => {
     const first = await boot();
-    const manager = (first.agent as unknown as { liveSessionManager: {
+    const manager = (agentInternals(first.agent) as unknown as { liveSessionManager: {
       deps: { buildExternalMcpServers: (key: string) => Promise<Record<string, unknown>> };
       liveSessionCreates: Map<string, unknown>;
       suspendForRewind(key: string): Promise<{ stoppedTurn: boolean; release: () => void }>;
@@ -292,7 +292,7 @@ type Fault = (write: InboxWrite) => void;
 
 /** Swap the agent's inbox for one over the same table whose writes go through `fault` first. */
 function useFault(agent: Agent, fault: Fault): void {
-  const internals = (agent as unknown as { inboxCustody: { inbox?: DurableInbox } }).inboxCustody;
+  const internals = (agentInternals(agent) as unknown as { inboxCustody: { inbox?: DurableInbox } }).inboxCustody;
   internals.inbox?.close();
   internals.inbox = new DurableInbox({ dbPath: mockConfig.dbPath, legacyPath: inboxPath(), fault });
 }
@@ -314,7 +314,7 @@ describe("durable inbox: when a turn counts as started", () => {
     const first = await boot();
     // Hold the turn while its live session is still being built: past the
     // queue, before anything was handed to the model.
-    const internals = first.agent as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
+    const internals = agentInternals(first.agent) as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
     let building = 0;
     internals.mcpOAuthManager.buildServersWithAuth = () => { building++; return new Promise(() => {}); };
     await first.channel.simulateMessage(makeMsg({ id: "pre", chatId: "575", text: "not yet seen" }));
@@ -361,7 +361,7 @@ describe("durable inbox: a message whose turn keeps taking Tomo down", () => {
 describe("durable inbox: the transcript entry of a message", () => {
   it("is written once, also when the message is replayed after a crash", async () => {
     const first = await boot();
-    const internals = first.agent as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
+    const internals = agentInternals(first.agent) as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
     let building = 0;
     internals.mcpOAuthManager.buildServersWithAuth = () => { building++; return new Promise(() => {}); };
     await first.channel.simulateMessage(makeMsg({ id: "once", chatId: "576", text: "write me down once" }));
@@ -378,7 +378,7 @@ describe("durable inbox: the transcript entry of a message", () => {
 
   it("is not written again when the replay finds the message too old to answer", async () => {
     const first = await boot();
-    const internals = first.agent as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
+    const internals = agentInternals(first.agent) as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
     internals.mcpOAuthManager.buildServersWithAuth = () => new Promise(() => {});
     await first.channel.simulateMessage(makeMsg({ id: "old-rec", chatId: "579", text: "already on record" }));
     await waitFor(() => expect(openInbox().pending()[0]?.userRecorded).toBe(true));
@@ -440,7 +440,7 @@ describe("durable inbox: a write that fails at ingress", () => {
 
   it("telegram: already acknowledged, so it is answered in memory and the owner is told", async () => {
     const { agent, channel } = await bootWith("telegram", failingWrite);
-    const notify = vi.spyOn(agent["ownerNotices"], "notifyOwner").mockResolvedValue(true);
+    const notify = vi.spyOn(agentInternals(agent).ownerNotices, "notifyOwner").mockResolvedValue(true);
     mockSdk.responseFn = async () => "answered anyway";
 
     expect(await channel.simulateMessage(makeMsg({ id: "t1", chatId: "571", text: "hello" }))).toBe(true);
@@ -474,7 +474,7 @@ describe("durable inbox: a start mark that cannot be written", () => {
 });
 
 function steers(agent: Agent, key: string): number {
-  const sessions = (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { steeredRequestCount(): number }> } }).liveSessionManager.liveSessions;
+  const sessions = (agentInternals(agent) as unknown as { liveSessionManager: { liveSessions: Map<string, { steeredRequestCount(): number }> } }).liveSessionManager.liveSessions;
   return sessions.get(key)?.steeredRequestCount() ?? 0;
 }
 
@@ -631,7 +631,7 @@ describe("durable inbox: the interrupted-turn note takes custody", () => {
       images: [{ data: "AAAA", mediaType: "image/png", savedPath: "/tmp/tomo-test-photo.png" }],
     }));
     // Mark every record started, as a turn taking them all would.
-    const inbox = (first.agent as unknown as { inboxCustody: { inbox: DurableInbox } }).inboxCustody.inbox;
+    const inbox = (agentInternals(first.agent) as unknown as { inboxCustody: { inbox: DurableInbox } }).inboxCustody.inbox;
     inbox.markStarted(inbox.pending().map((r) => r.id));
     crash(first.agent);
 
@@ -689,7 +689,7 @@ describe("durable inbox: a turn that ends before the model sees it", () => {
 
     // Second run: the next turn cannot even build its session.
     const second = await boot();
-    const internals = second.agent as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
+    const internals = agentInternals(second.agent) as unknown as { mcpOAuthManager: { buildServersWithAuth: (...a: unknown[]) => Promise<unknown> } };
     internals.mcpOAuthManager.buildServersWithAuth = async () => { throw new Error("session build failed"); };
     await second.channel.simulateMessage(makeMsg({ id: "nb2", chatId: "590", text: "second ask" }));
     await waitFor(() => expect(second.channel.delivered.length).toBeGreaterThan(0));
@@ -713,7 +713,7 @@ describe("durable inbox: a turn that ends before the model sees it", () => {
 describe("durable inbox: deliberate pauses do not consume", () => {
   it("a message dropped during /restore is answered after the restart", async () => {
     const first = await boot();
-    (first.agent as unknown as { commands: { restoringConfig: boolean } }).commands.restoringConfig = true;
+    (agentInternals(first.agent) as unknown as { commands: { restoringConfig: boolean } }).commands.restoringConfig = true;
     await first.channel.simulateMessage(makeMsg({ id: "rs1", chatId: "591", text: "during restore" }));
     await expectNoChangeFor(() => expect(openInbox().pending().map((r) => [r.message.id, r.status])).toEqual([["rs1", "received"]]), 30);
     crash(first.agent);

@@ -20,6 +20,7 @@ import {
   resetConfig,
   sdkMock,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
@@ -353,7 +354,7 @@ describe("message queueing", () => {
 
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
-    const blocker = agent["sessionQueue"].enqueue(groupKey, () => blockerGate);
+    const blocker = agentInternals(agent).sessionQueue.enqueue(groupKey, () => blockerGate);
     const prompts: string[] = [];
     mockSdk.responseFn = (text) => {
       prompts.push(text);
@@ -371,7 +372,7 @@ describe("message queueing", () => {
       isGroup: true,
       isMentioned: true,
     }));
-    agent["router"].summonGroup("imessage", "any;+;group270");
+    agentInternals(agent).router.summonGroup("imessage", "any;+;group270");
     releaseBlocker();
     await blocker;
     await drainQueue(agent);
@@ -587,7 +588,7 @@ describe("batched messages cannot forge their own item numbers", () => {
 describe("inbound user transcript records", () => {
   type Appended = { key: string; entry: Record<string, unknown> };
   function captureUserAppends(agent: InstanceType<typeof Agent>): Appended[] {
-    const sessions = agent["sessions"];
+    const sessions = agentInternals(agent).sessions;
     const out: Appended[] = [];
     const original = sessions.append.bind(sessions);
     vi.spyOn(sessions, "append").mockImplementation((key, entry) => {

@@ -1,5 +1,6 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
@@ -22,6 +23,9 @@ import { resolveGroupPolicy } from "../../src/permissions/group-policy.js";
 const DM = "dm:owner";
 const GROUP = "telegram:-100271";
 const OTHER = "telegram:-100272";
+
+// Not in a temp directory: the CLI then leaves its own `rm` off PATH.
+const CLI_CONFIG = join(homedir(), "cli-config");
 
 type Step = (last: string) => [name: string, input: Record<string, unknown>];
 let scripts: Record<string, Step[]> = {};
@@ -85,7 +89,7 @@ async function turn(key: string, next: Record<string, Step[]>, context: Partial<
   answers = {};
   const internal = createSdkMcpServer({ name: "tomo-internal", version: "0.0.1", tools: [tool("noop", "probe", {}, async () => ({ content: [] }))] });
   const options = sdkOptions(internal, undefined, "claude-sonnet-4-6", { sessionKey: key, groupAccess: (groupKey) => resolveGroupPolicy(groupKey, config).barred, ...context });
-  const env: NodeJS.ProcessEnv = { ...options.env, ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_API_KEY: "fake-api-key-for-e2e", CLAUDE_CONFIG_DIR: join(home, "cfg"), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+  const env: NodeJS.ProcessEnv = { ...options.env, ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_API_KEY: "fake-api-key-for-e2e", CLAUDE_CONFIG_DIR: CLI_CONFIG, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
   for (const name of Object.keys(env)) if (/^CLAUDECODE|^CLAUDE_CODE_(OAUTH|SESSION|ENTRYPOINT|CHILD|MESSAGING)/.test(name)) delete env[name];
   const prompt = (async function* (): AsyncGenerator<SDKUserMessage> {
     yield { type: "user", message: { role: "user", content: "script=main go" }, parent_tool_use_id: null } as SDKUserMessage;
@@ -139,4 +143,13 @@ it.runIf(mac)("a group summoned into the owner's session reads the output of its
   const got = await turn(DM, { main: [background("ours-main"), ...waitThenRead(), agent("sub")], sub: [background("ours-sub"), ...waitThenRead()] }, summoned);
   expect(got.main!.slice(2, 4).map((a) => a.includes("ours-main"))).toEqual([true, true]);
   expect(got.sub!.slice(2).map((a) => a.includes("ours-sub"))).toEqual([true, true]);
+}, 60_000);
+
+it.runIf(mac)("it can delete its own files, though the CLI puts an rm first on PATH that it cannot read", async () => {
+  const remove: Step = () => ["Bash", { command: 'echo x > old.txt; rm old.txt; echo "status $?, $(ls old.txt 2>/dev/null | wc -l | tr -d " ") left, by $(which rm)"', description: "x" }];
+  const [group] = (await turn(GROUP, { main: [remove] })).main!;
+  expect(group).toContain("status 0, 0 left, by /bin/rm");
+  // The owner's own session keeps the CLI's.
+  const [owner] = (await turn(DM, { main: [remove] })).main!;
+  expect(owner).toContain(`status 0, 0 left, by ${CLI_CONFIG}/rm-guard/`);
 }, 60_000);

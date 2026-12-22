@@ -264,13 +264,21 @@ const SANDBOX_ENV_ALLOWLIST: readonly string[] = [
 ];
 
 /**
+ * `$PATH` without the folder of the CLI's stand-in for `rm`, which the CLI puts
+ * first for its shell commands. A group cannot read that folder, so its `rm`
+ * would stop at a script it may not open. Only a first entry in that very
+ * place goes: should the CLI move it, `rm` fails again and no other entry is lost.
+ */
+const PATH_WITHOUT_RM_GUARD = '${PATH#"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/rm-guard/*:}';
+
+/**
  * `/usr/bin/env -i` plus each allowed variable, expanded by the outer shell so
  * values never appear in the command text; `${V+"V=$V"}` keeps an unset one unset.
  */
 export const ENV_ALLOWLIST_PREFIX = [
   "/usr/bin/env",
   "-i",
-  ...SANDBOX_ENV_ALLOWLIST.map((name) => "${" + name + "+\"" + name + "=$" + name + "\"}"),
+  ...SANDBOX_ENV_ALLOWLIST.map((name) => "${" + name + "+\"" + name + "=" + (name === "PATH" ? PATH_WITHOUT_RM_GUARD : "$" + name) + "\"}"),
   // git stops when it cannot read ~/.gitconfig, and the home is not readable.
   "GIT_CONFIG_GLOBAL=/dev/null",
 ].join(" ");

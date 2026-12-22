@@ -1,13 +1,14 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 
 /**
- * The temp dir the run was started with. Tests use `tmpdir()`; the exception
- * is a file that runs Apple's git or python3 inside a sandbox: those find their
- * tool cache in the machine's temp dir whatever TMPDIR says, and a sandbox
- * granted only the run's own hides it, at 2 to 3 seconds a call.
+ * The machine's temp dir: on macOS the user's own, also when the run was started
+ * with a TMPDIR elsewhere. Tests use `tmpdir()`; the exception is a file that
+ * runs Apple's git or python3 inside a sandbox: those find their tool cache in
+ * the machine's temp dir whatever TMPDIR says, and a sandbox granted only the
+ * run's own hides it, at 2 to 3 seconds a call.
  */
 export const OUTER_TMPDIR_ENV = "TOMO_TEST_OUTER_TMPDIR";
 
@@ -34,7 +35,9 @@ export default function setup(): () => void {
   const root = mkdtempSync(join(outer, "tomo-"));
   // macOS's TMPDIR ends in a slash; code that strips it must still meet one.
   process.env.TMPDIR = before?.endsWith(sep) ? root + sep : root;
-  process.env[OUTER_TMPDIR_ENV] = outer;
+  process.env[OUTER_TMPDIR_ENV] = process.platform === "darwin"
+    ? execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim()
+    : outer;
 
   // A worker can outlive the teardown and write once more, and a run that is
   // killed (a tool's time limit, ^C) gets no teardown at all. So a small shell

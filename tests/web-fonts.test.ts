@@ -45,7 +45,7 @@ describe("web fonts", () => {
       const message: HistoryMessage = { id: role, role, content: "hello", channel: "web", timestamp: 0 };
       const html = renderToStaticMarkup(createElement(RecordedMessage, { message, parsed: { body: "hello" }, reactions: [], showTime: true, showChannel: true,
         pilled: false, flash: false, confirming: false, receipts: false, agent: "Tomo", group: false, writable: true, live: false, sessionId: "s", actions }));
-      return /<div class="([^"]*\bmarkdown\b[^"]*)"/.exec(html)?.[1].split(/\s+/) ?? [];
+      return /<div[^>]* class="([^"]*\bmarkdown\b[^"]*)"/.exec(html)?.[1].split(/\s+/) ?? [];
     };
     expect(row("assistant")).toContain("reading");
     expect(row("user")).toContain("markdown");

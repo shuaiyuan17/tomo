@@ -25,20 +25,21 @@ const pending = (req: WebRequest, sent?: { images?: string[]; files?: Array<{ na
 };
 
 describe("a pending bubble is laid out as its recorded message will be", () => {
-  it("its pictures and files are inside the bubble, before the text", () => {
+  it("its pictures and files are pieces of their own above the bubble with its words", () => {
     const host = pending(request(), { images: ["blob:a"], files: [{ name: "notes.md", size: 120 }] });
-    const bubble = host.querySelector(".own-bubble .markdown")!;
-    expect(bubble).not.toBeNull();
-    expect(bubble.querySelector("img")?.getAttribute("src")).toBe("blob:a");
-    expect(bubble.querySelector("[data-file-card]")).not.toBeNull();
-    expect(bubble.textContent!.indexOf("notes.md")).toBeLessThan(bubble.textContent!.indexOf("Look at this"));
-    // Nothing of it outside the bubble.
+    const above = host.querySelector('[data-slot="user-above"]')!;
+    expect(above.querySelector("img")?.getAttribute("src")).toBe("blob:a");
+    expect(above.querySelector("[data-file-card]")).not.toBeNull();
+    const bubble = host.querySelector('.own-bubble [data-slot="user-bubble"]')!;
+    expect(bubble.textContent).toBe("Look at this");
+    expect(above.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(host.querySelectorAll("img")).toHaveLength(1);
   });
 
-  it("a picture alone still has its bubble", () => {
+  it("a picture alone is the message: no empty bubble", () => {
     const host = pending(request({ text: "" }), { images: ["blob:a"] });
     expect(host.querySelector(".own-bubble img")).not.toBeNull();
+    expect(host.querySelector('[data-slot="user-bubble"]')).toBeNull();
   });
 });
 

@@ -63,8 +63,8 @@ describe("the owner's own message", () => {
     const meta = host.querySelector('[data-slot="owner-meta"]')!;
     expect(meta.querySelector("time")).not.toBeNull();
     expect(meta.textContent).toContain("Web");
-    // The bubble's small corner points at its meta line (bottom right), not up at a header.
-    expect(host.querySelector(".own-bubble .markdown")!.className).toMatch(/\brounded-br-md\b/);
+    // Even on every side: no corner, padding or edge of its own.
+    expect(host.querySelector(".own-bubble .markdown")!.className).not.toMatch(/\b(?:rounded-[trbl]{1,2}-|p[lrtb]-|ring-|border)/);
   });
 
   it("its tapback line sits on the right too", () => {
@@ -87,7 +87,7 @@ describe("what stays on the left", () => {
     const host = recorded(1, true);
     expect(host.querySelector('[data-slot="owner-column"]')).toBeNull();
     expect(host.textContent).toContain("Participant");
-    expect(host.querySelector(".own-bubble .markdown")!.className).toMatch(/\brounded-tl-md\b/);
+    expect(host.querySelector(".own-bubble .markdown")).not.toBeNull();
     expect(recorded(2, true).querySelector('[data-slot="owner-column"]')).toBeNull();
   });
 
@@ -114,7 +114,7 @@ describe("a summoned group's line in the owner's conversation", () => {
   it("someone else's sits on the left under their name and the group's, without the head", () => {
     const host = render(groupLine("g1", { title: "Book club", sender: "Kevin", text: "liner?" }));
     expect(host.querySelector('[data-slot="owner-column"]')).toBeNull();
-    expect(host.querySelector(".own-bubble .markdown")!.className).toMatch(/\brounded-tl-md\b/);
+    expect(host.querySelector(".own-bubble .markdown")).not.toBeNull();
     expect(visibleText(host)).toContain("Kevin");
     expect(visibleText(host)).toContain("In Book club");
     expect(host.querySelector(".markdown")!.textContent).toBe("liner?");

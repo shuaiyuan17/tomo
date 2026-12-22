@@ -18,7 +18,7 @@ import { groupSpending } from "../permissions/group-policy.js";
 import { webSessionId } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
 import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
-import { sniffImageType } from "./image-type.js";
+import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 export { sniffImageType };
@@ -46,7 +46,7 @@ import { addDays, daysBetween, isCalendarDate, localParts } from "../usage/local
 import { usageDataDir } from "../usage/dir.js";
 import { readLatestLimitSample } from "../usage/limits-log.js";
 import { ownerTimeZone } from "../usage/owner-zone.js";
-import type { WebCost, WebMachineSession, WebSkillsLive, WebSkillsView } from "./protocol.js";
+import type { HistoryMessage, WebCost, WebMachineSession, WebSkillsLive, WebSkillsView } from "./protocol.js";
 import { readSkillsFromDisk, workspaceSkillsDir } from "../workspace/skills-dir.js";
 
 /** `path` with the home folder shown as `~`. */
@@ -479,13 +479,20 @@ export class WebData {
    * a renderable image of at most MAX_MEDIA_BYTES.
    */
   async mediaFile(id: string, path: string): Promise<{ type: string; bytes: Buffer }> {
-    const refuse = () => new WebError(404, "media_not_found");
     // Named by a served history page or, in the owner's conversation, one of
     // the owner's own browser uploads (an interrupted request's bubble shows
     // them before any history names them).
     const catalog = this.catalog();
     const named = this.media.get(id)?.has(path) || (id === catalog.ownerId && isImageFiledFor(basename(path), [WEB_IMAGE_KEY]));
-    if (!catalog.keys.has(id) || !named || !this.options.workspaceDir) throw refuse();
+    if (!catalog.keys.has(id) || !named) throw new WebError(404, "media_not_found");
+    try { return await this.readImage(path, (file) => file.readFile()); }
+    catch (error) { throw error instanceof WebError ? error : new WebError(404, "media_not_found"); }
+  }
+
+  /** The file part of mediaFile's checks (a refusal is a WebError); `read` gets the bytes, whole or their head. */
+  private async readImage(path: string, read: (file: FileHandle) => Promise<Buffer>): Promise<{ type: string; bytes: Buffer }> {
+    const refuse = () => new WebError(404, "media_not_found");
+    if (!this.options.workspaceDir) throw refuse();
     const type = MEDIA_TYPES[extname(path).toLowerCase()];
     if (!type) throw refuse();
     let file: FileHandle | undefined;
@@ -498,11 +505,39 @@ export class WebData {
       const stat = await file.stat();
       // The store never hard-links; a second link could alias a file elsewhere.
       if (!stat.isFile() || stat.nlink > 1 || stat.size > MAX_MEDIA_BYTES) throw refuse();
-      const bytes = await file.readFile();
+      const bytes = await read(file);
       if (sniffImageType(bytes.subarray(0, 16)) !== type) throw refuse();
       return { type, bytes };
-    } catch (error) { throw error instanceof WebError ? error : refuse(); }
-    finally { await file?.close(); }
+    } finally { await file?.close(); }
+  }
+
+  /** By path: a filed picture never changes. null: its file does not say (HEIC, damaged, refused). */
+  private sizes = new Map<string, Promise<[number, number] | null>>();
+  /** For a picture the caller found this session may show. */
+  private pictureSize(path: string): Promise<[number, number] | null> {
+    const known = this.sizes.get(path);
+    if (known) return known;
+    if (this.sizes.size >= 4096) this.sizes.clear();
+    const size = this.readPictureSize(path).catch((error: unknown) => {
+      // Missing, or a read that failed: it may be there next time. A refusal stays one.
+      if (!(error instanceof WebError)) this.sizes.delete(path);
+      return null;
+    });
+    this.sizes.set(path, size);
+    return size;
+  }
+  private async readPictureSize(path: string): Promise<[number, number] | null> {
+    // Most say it at once; a photo may have its preview and colour profile first.
+    for (const length of [16 * 1024, IMAGE_HEAD_BYTES]) {
+      const { type, bytes } = await this.readImage(path, async (file) => {
+        const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, 0);
+        return buffer.subarray(0, bytesRead);
+      });
+      const size = imageSize(bytes);
+      if (size) return [size.width, size.height];
+      if (type !== "image/jpeg" || bytes.length < length) return null;
+    }
+    return null;
   }
 
   /** The checks of src/home/files.ts; every refusal the same 404, so nothing about other files leaks. */
@@ -742,6 +777,7 @@ export class WebData {
       const allowed = this.media.get(id) ?? new Set<string>();
       const files = this.files.get(id) ?? new Set<string>();
       const filedAs = imageSessionKeys(key, this.options.owner, owner);
+      const pictured = new Map<string, string[]>();
       // A picture the agent sent: its MEDIA:/STICKER: tag becomes the id it
       // was filed under at delivery, or "gone". The path never goes out.
       page.messages = page.messages.map((message) => message.role !== "assistant" ? message
@@ -751,23 +787,29 @@ export class WebData {
         // A browser upload is filed as web_owner (channels/web.ts), and only a
         // web message may name one; a web message names nothing else.
         const filed = message.channel === "web" ? (owner ? [WEB_IMAGE_KEY] : []) : filedAs;
-        for (const path of imagePaths(message.content)) if (isImageFiledFor(basename(path), filed)) allowed.add(path);
+        const pictures = imagePaths(message.content).filter((path) => isImageFiledFor(basename(path), filed));
         for (const path of attachmentPaths(message.content)) if (isAttachmentFiledFor(basename(path), filed)) files.add(path);
         // A group summoned into the owner's conversation: its line's markers follow the head, and name
         // files filed under that group's chat, which the record names (summoned-group-line.ts).
         if (owner && message.group && message.groupChat) {
           const group = imageSessionKeys(message.groupChat, undefined, false);
-          for (const path of imagePaths(message.group.text)) if (isImageFiledFor(basename(path), group)) allowed.add(path);
+          pictures.push(...imagePaths(message.group.text).filter((path) => isImageFiledFor(basename(path), group)));
           for (const path of attachmentPaths(message.group.text)) if (isAttachmentFiledFor(basename(path), group)) files.add(path);
         }
+        for (const path of pictures) allowed.add(path);
+        if (pictures.length) pictured.set(message.id, pictures);
       }
-      // The group's key stays here.
-      page.messages = page.messages.map((message) => message.groupChat === undefined ? message : (({ groupChat: _groupChat, ...shown }) => shown)(message));
       if (allowed.size > 4096) allowed.clear();
       if (files.size > 4096) files.clear();
       this.media.set(id, allowed);
       this.files.set(id, files);
-      return page;
+      // Only from here on may this wait: another page of the session, read meanwhile, adds to the same sets.
+      const messages = await Promise.all(page.messages.map(async ({ groupChat: _groupChat, ...shown }): Promise<HistoryMessage> => { // The group's key stays here.
+        const sizes = await Promise.all((pictured.get(shown.id) ?? []).map(async (path) => [path, await this.pictureSize(path)] as const));
+        const known = sizes.filter((entry): entry is readonly [string, [number, number]] => entry[1] !== null);
+        return known.length ? { ...shown, pictureSizes: Object.fromEntries(known) } : shown;
+      }));
+      return { ...page, messages };
     }
     catch (error) {
       if (error instanceof HistoryReadError) throw new WebError(

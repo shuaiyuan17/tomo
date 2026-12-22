@@ -73,7 +73,7 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
  * With `url` (the session's route for it) the card opens it (useFileOpener);
  * Download is always there.
  */
-export function FileCard({ name, size, url, pdfUrl }: { name: string; size?: string; url?: string; /** The session's PDF route for it, to frame a PDF. */ pdfUrl?: string }) {
+export function FileCard({ name, size, url, pdfUrl, className }: { className?: string; name: string; size?: string; url?: string; /** The session's PDF route for it, to frame a PDF. */ pdfUrl?: string }) {
   const file = useFileOpener(name, url, undefined, pdfUrl);
   const label = size ? i18n.t("chat:file.labelSize", { name, size }) : i18n.t("chat:file.label", { name });
   const icon = <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
@@ -82,12 +82,12 @@ export function FileCard({ name, size, url, pdfUrl }: { name: string; size?: str
     {file.failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
       : size && <span className="font-sans text-[11px] text-muted-foreground tabular-nums">{size}</span>}</span>;
   if (!url) return <span role="group" aria-label={label} data-file-card=""
-    className="inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2">{icon}{caption}</span>;
+    className={cn("inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2", className)}>{icon}{caption}</span>;
   const { kind } = file;
   const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
   // The press settles the open button, not the card: the card holds the (fixed) preview, which a scaled ancestor would trap.
   return <span role="group" aria-label={label} data-file-card="" data-openable=""
-    className="inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1">
+    className={cn("inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1", className)}>
     <button type="button" onClick={() => void file.open()} aria-label={kind ? i18n.t("chat:file.preview", { name }) : i18n.t("chat:file.download", { name })}
       title={kind ? i18n.t("chat:file.previewTitle") : i18n.t("chat:file.download", { name })}
       data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-foreground/[0.04]">{icon}{caption}</button>
@@ -296,34 +296,48 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
 }
 
 const sentUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/outgoing/${id}`;
-const fileUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
+export const fileUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
 /** A chat's PDF route (src/web/api/files.ts): the frame's address for one the agent sent (`sent`) or the owner sent (`path`). */
 const sentPdfUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/pdf?sent=${id}`;
-const filePdfUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/pdf?path=${encodeURIComponent(path)}`;
-const mediaUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/media?path=${encodeURIComponent(path)}`;
+export const filePdfUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/pdf?path=${encodeURIComponent(path)}`;
+export const mediaUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/media?path=${encodeURIComponent(path)}`;
 
-function Thumbnail({ src, sticker, sent, onOpen }: { src: string; sticker: boolean; /** Sent from here: its size, and the local copy to show until this one is in. */ sent?: SentPicture; onOpen: () => void }) {
+/**
+ * `look`: `framed` in Tomo's replies; `bare`, the picture's own shape with nothing round it; `tile`, a square
+ * as wide as its cell. `local`: this tab's own copy, there at once.
+ */
+export function Thumbnail({ src, sticker, sent, local = false, look = "framed", className: extra, onOpen }: {
+  src: string; sticker: boolean; /** The size it shows at, and for one sent from here the local copy to show until this one is in. */ sent?: SentPicture;
+  local?: boolean; look?: "framed" | "bare" | "tile"; className?: string; onOpen?: () => void;
+}) {
   const [failed, setFailed] = useState(false);
   // Until the picture arrives the button holds a box of its own (not a zero-size sliver that jumps
   // open), and the picture fades in over it instead of popping in line by line.
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(local);
   const seen = useCallback((img: HTMLImageElement | null) => { if (img?.complete && img.naturalWidth > 0) setLoaded(true); }, []);
-  const [preview] = useState(sent?.preview);
-  if (failed) return <Placeholder />;
-  return <button type="button" onClick={onOpen} aria-label={sticker ? i18n.t("chat:image.openSticker") : i18n.t("chat:image.open")}
-    data-loaded={loaded || undefined} data-press="card"
-    className={cn("w-fit max-w-[min(280px,100%)] overflow-hidden rounded-xl border bg-muted/40 p-0 transition-[--fade,scale] hover:fade-90",
-      sticker && "max-w-[140px]", preview && "relative", !loaded && !sent && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"))}>
-    {preview && !loaded && <img src={preview} alt="" className="absolute inset-0 size-full object-contain" />}
-    <img ref={seen} src={src} width={sent?.width} height={sent?.height} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading={sent ? undefined : "lazy"}
+  const [preview] = useState(local ? undefined : sent?.preview);
+  const tile = look === "tile", framed = look === "framed";
+  if (failed) return <Placeholder className={framed ? undefined : cn("rounded-[18px] border-transparent", extra, tile && "aspect-square h-auto w-full")} />;
+  const fit = tile ? "object-cover" : "object-contain";
+  const className = cn("w-fit max-w-[min(280px,100%)] overflow-hidden rounded-xl border bg-muted/40 p-0",
+    !framed && cn("rounded-[18px] border-0", (loaded || preview) && "bg-transparent"), tile && "aspect-square w-full max-w-full",
+    sticker && "max-w-[140px]", !framed && "picture-edge", preview && "relative", !tile && !loaded && !sent?.width && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"), extra);
+  const picture = <>
+    {preview && !loaded && <img src={preview} alt="" className={cn("absolute inset-0 size-full", fit)} />}
+    <img ref={seen} src={src} width={tile ? undefined : sent?.width} height={tile ? undefined : sent?.height}
+      // Its size as sent is in whole pixels: kept once it is in, or the row would change by a fraction.
+      style={sent?.width && !tile ? { aspectRatio: `${sent.width} / ${sent.height}` } : undefined} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading={preview || local ? undefined : "lazy"}
       onLoad={() => setLoaded(true)} onError={() => setFailed(true)}
-      className={cn("block max-h-[280px] max-w-full object-contain",
+      className={cn("block max-h-[280px] max-w-full", fit, tile && "size-full",
         !preview && "transition-opacity duration-[var(--motion-enter)] ease-out",
-        !loaded && "opacity-0", sticker && "max-h-[140px]")} /></button>;
+        !loaded && "opacity-0", sticker && "max-h-[140px]")} /></>;
+  if (!onOpen) return <span className={className}>{picture}</span>;
+  return <button type="button" onClick={onOpen} aria-label={sticker ? i18n.t("chat:image.openSticker") : i18n.t("chat:image.open")}
+    data-loaded={loaded || undefined} data-press="card" className={cn(className, "transition-[--fade,scale] hover:fade-90")}>{picture}</button>;
 }
 
-function Placeholder({ label }: { label?: string }) {
-  return <span className={cn("inline-flex h-16 flex-col items-center justify-center gap-1 rounded-xl border bg-muted/50 px-3 text-[11px] text-muted-foreground", !label && "w-24")}>
+export function Placeholder({ label, className }: { label?: string; className?: string }) {
+  return <span className={cn("inline-flex h-16 flex-col items-center justify-center gap-1 rounded-xl border bg-muted/50 px-3 text-[11px] text-muted-foreground", !label && "w-24", className)}>
     <ImageIcon className="size-4" aria-hidden="true" />{label ?? i18n.t("chat:image.alt")}</span>;
 }
 
@@ -643,9 +657,9 @@ export function ReplyQuote({ reply, onClick }: { reply: ReplyContext; onClick?: 
   const label = reply.verb === "reacting" ? i18n.t("chat:reply.reacting") : i18n.t("chat:reply.replying");
   const content = <>
     <span className="block text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground">{label}</span>
-    <span className="line-clamp-2 text-[12.5px] leading-snug whitespace-pre-line text-muted-foreground">{reply.excerpt ?? i18n.t("chat:reaction.earlier")}</span>
+    <span data-snug-pad="" className="line-clamp-2 text-[12.5px] leading-snug whitespace-pre-line text-muted-foreground">{reply.excerpt ?? i18n.t("chat:reaction.earlier")}</span>
   </>;
-  const className = "mb-2 block w-full rounded-r-md border-l-2 border-muted-foreground/40 bg-foreground/[0.04] py-1 pr-2 pl-2.5 text-left";
+  const className = "-mx-2 mb-2 block w-[calc(100%+1rem)] rounded-[10px] bg-foreground/[0.05] px-2 py-1.5 text-left";
   return onClick
     ? <button type="button" data-press="row" onClick={onClick} title={i18n.t("chat:reaction.showOriginal")} className={cn(className, "cursor-pointer transition-colors hover:bg-foreground/[0.07]")}>{content}</button>
     : <div className={className}>{content}</div>;

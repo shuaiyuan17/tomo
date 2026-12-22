@@ -13,9 +13,9 @@ const byRequest = new Map<string, Array<SentPicture | undefined>>();
 const MAX_KEPT = 64;
 
 /** How large a picture of this natural size shows as a thumbnail. */
-export function thumbSize(naturalWidth: number, naturalHeight: number): { width: number; height: number } | undefined {
+export function thumbSize(naturalWidth: number, naturalHeight: number, max = THUMB_PX): { width: number; height: number } | undefined {
   if (!(naturalWidth > 0 && naturalHeight > 0)) return undefined;
-  const scale = Math.min(1, THUMB_PX / naturalWidth, THUMB_PX / naturalHeight);
+  const scale = Math.min(1, max / naturalWidth, max / naturalHeight);
   return { width: Math.round(naturalWidth * scale), height: Math.round(naturalHeight * scale) };
 }
 

@@ -48,6 +48,7 @@
   --primary: #526346;
   --primary-foreground: #fbf8f1;
   --secondary: #ece5d4;
+  --bubble: #e9e1cd; /* a person's words: no edge of its own, so a step further from the page than secondary */
   --secondary-foreground: #2a2622;
   --muted: #ece5d4;
   --muted-foreground: #6a6057; /* ≥ 4.5:1 on background, card, secondary and accent */
@@ -99,6 +100,7 @@
   --primary: #c9a97a;
   --primary-foreground: #1e1c1b;
   --secondary: #2f2a24;
+  --bubble: #352f28;
   --secondary-foreground: #e8e2d6;
   --muted: #2f2a24;
   --muted-foreground: #b3a899;
@@ -144,6 +146,7 @@
     --primary: #c9a97a;
     --primary-foreground: #1e1c1b;
     --secondary: #2f2a24;
+  --bubble: #352f28;
     --secondary-foreground: #e8e2d6;
     --muted: #2f2a24;
     --muted-foreground: #b3a899;
@@ -213,6 +216,7 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
+  --color-bubble: var(--bubble);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
@@ -319,6 +323,12 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   /* Prose keeps a comfortable measure (about 70 characters a line) inside the 740px column; tables,
      code and pictures may still use the column's whole width. */
   .reading > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 68ch; }
+  /* A picture's own outline, however it is shaped (see-through corners included): a white one on paper and a
+     black one in the dark still end somewhere. A box's border would draw the frame the picture does not have.
+     1px: with less, Safari draws it at the corners only. */
+  .picture-edge { filter: drop-shadow(0 0 1px color-mix(in srgb, var(--foreground) 45%, transparent)); }
+  /* A bubble is as wide as its longest line (snug.ts), which needs lines filled one by one. */
+  [data-slot="user-bubble"] :is(p, li, h1, h2) { text-wrap: wrap; }
   .markdown > :first-child { @apply mt-0; }
   .markdown > :last-child { @apply mb-0; }
   .markdown p, .markdown ul, .markdown ol { @apply my-3; }

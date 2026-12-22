@@ -324,8 +324,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
      code and pictures may still use the column's whole width. */
   .reading > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 68ch; }
   /* A picture's own outline, however it is shaped (see-through corners included): a white one on paper and a
-     black one in the dark still end somewhere. A box's border would draw the frame the picture does not have. */
-  .picture-edge { filter: drop-shadow(0 0 0.5px color-mix(in srgb, var(--foreground) 55%, transparent)); }
+     black one in the dark still end somewhere. A box's border would draw the frame the picture does not have.
+     1px: with less, Safari draws it at the corners only. */
+  .picture-edge { filter: drop-shadow(0 0 1px color-mix(in srgb, var(--foreground) 45%, transparent)); }
   /* A bubble is as wide as its longest line (snug.ts), which needs lines filled one by one. */
   [data-slot="user-bubble"] :is(p, li, h1, h2) { text-wrap: wrap; }
   .markdown > :first-child { @apply mt-0; }

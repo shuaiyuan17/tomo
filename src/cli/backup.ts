@@ -517,8 +517,9 @@ backupCommand
     // A configured directory was checked above and is never created: a plain
     // mkdir fails if its disk went away since, where a recursive one could
     // rebuild the path on the system disk.
-    if (target.configured) mkdirSync(tmpDest);
-    else mkdirSync(tmpDest, { recursive: true });
+    // Owner-only: a backup holds the config, sessions and memory.
+    if (target.configured) mkdirSync(tmpDest, { mode: 0o700 });
+    else mkdirSync(tmpDest, { recursive: true, mode: 0o700 });
 
     console.log(`Creating backup: ${dest}\n`);
 

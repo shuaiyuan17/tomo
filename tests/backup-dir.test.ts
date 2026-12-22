@@ -118,6 +118,14 @@ describe("backup.dir set and usable", () => {
     expectDefaultUntouched();
   });
 
+  it("create makes the backup folder owner-only, and leaves the configured folder's mode alone", async () => {
+    chmodSync(EXTERNAL, 0o755);
+    await run(["create"]);
+    const [name] = readdirSync(EXTERNAL);
+    expect(statSync(join(EXTERNAL, name ?? "")).mode & 0o777).toBe(0o700);
+    expect(statSync(EXTERNAL).mode & 0o777).toBe(0o755);
+  });
+
   it("list reads backup.dir", async () => {
     mkdirSync(join(EXTERNAL, "2026-01-02_0300"));
     const { logs } = await run(["list"]);

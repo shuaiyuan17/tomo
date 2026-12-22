@@ -221,8 +221,9 @@ export const initCommand = new Command("init")
       SESSIONS_DIR,
       LOGS_DIR,
     ];
+    // Owner-only when made here (an existing folder keeps its mode): sessions, memory and the config are private.
     for (const dir of dirs) {
-      mkdirSync(dir, { recursive: true });
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
     }
     s.stop("Directory structure ready");
 
@@ -494,7 +495,7 @@ export function writeInitConfig(
   loaded: Record<string, unknown> | undefined,
   config: Record<string, unknown>,
 ): Record<string, unknown> {
-  mkdirSync(dirname(configPath), { recursive: true });
+  mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
   return withConfigLockSync(configPath, () => {
     const now = readExistingConfig(configPath);
     const merged = typeof now === "object" ? threeWayMerge(loaded ?? {}, config, now) as Record<string, unknown> : config;

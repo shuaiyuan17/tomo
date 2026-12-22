@@ -13,9 +13,11 @@ const METRICS_HOST = "127.0.0.1";
 /**
  * Names a request may come to the exporter by. Any other Host is a web page
  * whose name was pointed at 127.0.0.1 (DNS rebinding) reading the metrics.
- * `host.docker.internal` is how contrib/observability's Prometheus reaches it.
+ * The rest are the names a container reaches its host by: Docker Desktop
+ * (`host.docker.internal`, which contrib/observability's Prometheus uses,
+ * `gateway.docker.internal`, the older `docker.for.mac.localhost`) and OrbStack.
  */
-const METRICS_HOST_NAMES = ["127.0.0.1", "localhost", "[::1]", "host.docker.internal"];
+const METRICS_HOST_NAMES = ["127.0.0.1", "localhost", "[::1]", "host.docker.internal", "gateway.docker.internal", "docker.for.mac.localhost", "host.orb.internal"];
 
 function servesHost(host: string | undefined, port: number | null): boolean {
   if (!host || port === null) return false;

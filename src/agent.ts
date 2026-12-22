@@ -34,7 +34,6 @@ export class Agent {
   private readonly state: AgentState = { channels: [], stopping: false, voiceReplier: undefined, taskSource: undefined };
   private readonly parts: AgentParts = buildAgentParts(this.state);
   private channelHealthListener: ((channel: string, health: ChannelHealth) => void) | undefined;
-  private detachRunningAgents: (() => void) | undefined = this.parts.detachRunningAgents;
 
   /** The web's group permissions page (agent/group-policy-web.ts). */
   readonly groupPolicyPage = this.parts.groupPolicyPage;
@@ -518,8 +517,8 @@ export class Agent {
     // Before the live sessions (and the holds and rewrite slots they own) go:
     // a forced compaction must not publish a rewrite after its slot is released.
     await this.parts.forceCompactor.stop();
-    this.detachRunningAgents?.();
-    this.detachRunningAgents = undefined;
+    // Unsubscribing again (a second stop) is a no-op.
+    this.parts.detachRunningAgents?.();
     await boundedShutdownStep("task backends", ACP_SHUTDOWN_TIMEOUT_MS, () => this.parts.subsessionWiring.stopBackends());
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();

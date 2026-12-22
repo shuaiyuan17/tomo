@@ -23,8 +23,8 @@ import type { TurnScope } from "./turn-scope.js";
 /**
  * Opening what the agent's parts are built on (agent/agent-parts.ts): the
  * session store, the durable inbox, the running-agents ledger, the router with
- * the summons the last run left, the pending notes quarantine notice. Each
- * reads or writes disk when called.
+ * the summons the last run left; each reads or writes disk when called. And
+ * the pending notes quarantine notice, which only installs a hook.
  */
 
 /** The session store; the owner's memory files list names each group's folder by its chat title from it. */

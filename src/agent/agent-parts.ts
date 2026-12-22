@@ -631,7 +631,7 @@ export function buildAgentParts(state: AgentState) {
     wakes,
     opencodeTasks: runtime.tasks,
     taskScopeIsGroup: (key) => sessionAccess.taskScopeIsGroup(key),
-    // Undefined while the service itself is being built.
+    // Undefined until this wiring is built: its port is set right after.
     parentKeyOf: (taskKey) => subsessionsNow()?.parentKeyOf(taskKey),
     enqueueForSession: (key, task) => sessionQueue.enqueue(key, task),
     resolveDeliveryTargetForSession: (sessionKey, source) => deliveryRouting.resolveDeliveryTargetForSession(sessionKey, source),
@@ -784,7 +784,9 @@ export function buildAgentParts(state: AgentState) {
   for (const port of Object.values(ports)) {
     if (!port.isSet()) throw new Error(`${port.name} was never set`);
   }
-  return {
+  // Frozen: the parts hold each other, so a part replaced here would go unseen
+  // by them; replacing one throws instead. A part's own members stay patchable.
+  return Object.freeze({
     sessionQueue, modelOverrides, lastGoodTurnAt, blockedInbound, sessions, turnScope,
     ownerAdoption, pendingNotesQueue, delivery, spaces, usageLedger, usage, quotaGate, doorbell,
     maintenance, runningAgents, detachRunningAgents, flushIgnoredDms, router, ownerNotices,
@@ -795,7 +797,7 @@ export function buildAgentParts(state: AgentState) {
     interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover,
     proactive, subsessionWiring, subsessions, taskRouting, commands, inboundTurns, steering,
     inboundQueue, inboundDispatcher, inboxReplay, toolPorts, groupPolicyPage, mcpWeb,
-  };
+  });
 }
 
 /** Each port is a cycle: the part it names is built from parts that call back into it. */

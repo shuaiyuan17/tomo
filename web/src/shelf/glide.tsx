@@ -82,7 +82,7 @@ function ghost(box: Box, layer: Box): HTMLElement {
   copy.className = box.node.className;
   copy.append(...[...box.node.childNodes].map((child) => child.cloneNode(true)));
   for (const el of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
-    for (const name of el.getAttributeNames()) if (name === "id" || name === "role" || name.startsWith("data-") || (name.startsWith("aria-") && name !== "aria-expanded")) el.removeAttribute(name);
+    for (const name of el.getAttributeNames()) if (name === "id" || name === "role" || name.startsWith("data-") || name.startsWith("aria-")) el.removeAttribute(name);
     el.classList.remove("motion-enter", "motion-fade");
   }
   Object.assign(copy.style, { position: "absolute", margin: "0", left: `${box.left - layer.left}px`, top: `${box.top - layer.top}px`, width: `${box.width}px`, height: `${box.height}px` });

@@ -27,7 +27,7 @@ Strict React/TypeScript, Tailwind v4, shadcn/ui components (`src/components/ui`,
 
 ## The Shelf's list
 
-- **Laid out at once, then it glides** (`src/shelf/glide.tsx`), as the chat does and on its spring: a file deleted, put back, pinned, a batch unfolded, a folder entered, the preview taking its room are one React commit, and what is on screen travels there from where it was by `transform` and `clip-path` (Web Animations). Not Motion's `layout`, which measures every row on every render: the list can hold hundreds, and only rows on screen may be animated.
+- **Laid out at once, then it glides** (`src/shelf/glide.tsx`), as the chat does and on its spring: a file deleted, put back, pinned, a folder entered, the preview taking its room are one React commit, and what is on screen travels there from where it was by `transform` and `clip-path` (Web Animations). Not Motion's `layout`, which measures every row on every render: the list can hold hundreds, and only rows on screen may be animated.
 - **What left is a copy, never the row**: inert, hidden, without its ids and `data-*`. No row is kept mounted to play an exit: the page finds rows by `data-shelf-path` (focus, the pane's close), and one on its way out would be found.
 - A new kind of row, heading or tag takes part by `data-glide` (a key unique in the list); something new that moves the list belongs in `ShelfGlide`'s `layout`. A read that changes nothing leaves what is on its way alone.
 - The preview's coming and going is Motion's (`PANE`, `PaneSlot`): the pane keeps its element through a panel opening beside it, and one on its way out loses its `data-testid` and its keys.

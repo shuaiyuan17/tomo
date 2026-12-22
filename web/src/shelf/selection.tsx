@@ -9,8 +9,7 @@ import { OPEN_OVERLAY } from "./shared.js";
  * Choosing several files, as in Finder: ⌘ or Ctrl and a click adds or takes away one, Shift and a click
  * the run from the last one chosen, ⌘A (Ctrl+A) everything in the list, Escape none. On a touch screen
  * "Select" in an item's menu starts choosing: every row a checkbox, a tap chooses, Done ends it.
- * Paths are shelf paths; `order` is the rows shown: a folded batch's files are not in it, so ⌘A and
- * Shift never reach them, and folding a batch lets go of those chosen in it.
+ * Paths are shelf paths; `order` is the rows shown.
  */
 export interface ShelfSelection {
   selected: ReadonlySet<string>;
@@ -22,19 +21,6 @@ export interface ShelfSelection {
   clear: () => void;
 }
 export const ShelfSelectionContext = createContext<ShelfSelection>({ selected: new Set(), selecting: false, click: () => false, start: () => {}, clear: () => {} });
-
-const NONE: ReadonlySet<string> = new Set();
-
-/** The batches unfolded in one list (`list` names it: another folder or a search starts with all folded). */
-export function useUnfolded(list: string): { open: ReadonlySet<string>; toggle: (batch: string) => void } {
-  const [state, setState] = useState<{ list: string; open: ReadonlySet<string> }>({ list, open: NONE });
-  const toggle = useCallback((batch: string) => setState((current) => {
-    const next = new Set(current.list === list ? current.open : NONE);
-    if (!next.delete(batch)) next.add(batch);
-    return { list, open: next };
-  }), [list]);
-  return { open: state.list === list ? state.open : NONE, toggle };
-}
 
 export function useShelfSelection(order: readonly string[], active: boolean): ShelfSelection {
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());

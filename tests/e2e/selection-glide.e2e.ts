@@ -39,7 +39,6 @@ beforeEach(async () => {
   mkdirSync(shelf, { recursive: true });
   for (const [i, [name, body]] of ([["tool.html", "<title>Pour-over calculator</title><p>hi</p>"], ["weekly-notes.md", "# Week of December 7\n"], ["reading-list.pdf", "%PDF-1.4\n"]] as const).entries()) {
     writeFileSync(join(shelf, name), body);
-    // Twenty minutes apart: three written together would fold into one batch row.
     const at = Date.now() / 1000 - 60 - 1200 * i;
     utimesSync(join(shelf, name), at, at);
   }

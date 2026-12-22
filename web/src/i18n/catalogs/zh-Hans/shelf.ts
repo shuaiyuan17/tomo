@@ -30,7 +30,6 @@ export const shelf = {
   sort: { recent: "最近修改", name: "名称", size: "大小" },
   section: { byName: "按名称", bySize: "按大小" },
   filter: { all: "全部", apps: "应用", docs: "文档", pdf: "PDF", images: "图片", slides: "幻灯片", other: "其他", clear: "显示全部，不只{{type}}" },
-  batch: { pictures_other: "{{count}} 张图片", files_other: "{{count}} 个文件" },
   select: { action: "选择", count_other: "已选 {{count}} 项", done: "完成", clear: "取消选择", bar: "已选的文件",
     delete: "删除所选", pin: "置顶所选", unpin: "取消置顶所选", download: "下载所选" },
   week: { pinned: "置顶", today: "今天", thisWeek: "本周", earlier: "更早" },

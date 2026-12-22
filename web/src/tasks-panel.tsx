@@ -1,4 +1,4 @@
-import { Fragment, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ListChecks, X } from "lucide-react";
 import type { WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { measureExit, useAppeared, useExiting } from "./motion.js";
 import type { TaskControl } from "./subagent-view.js";
 import { isProseDescription, isShellTask, shellLabel } from "./shell.js";
 import { chunk } from "./chunk.js";
+import { lazyView } from "./lazy-view.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
@@ -24,7 +25,7 @@ import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useMinutesSince, useNow } from "./use-now.js";
 
 const loadSubagentView = chunk(() => import("./subagent-view.js"));
-const SubagentView = lazy(() => loadSubagentView().then((m) => ({ default: m.SubagentView })));
+const SubagentView = lazyView(loadSubagentView, (m) => m.SubagentView);
 
 /** `revision`: an open chat re-reads on it. */
 export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone }

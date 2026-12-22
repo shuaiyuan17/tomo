@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent, type CSSProperties, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent, type CSSProperties, type SetStateAction } from "react";
 import { createRoot } from "react-dom/client";
 import type { WebSession } from "../../src/web/protocol.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -22,6 +22,7 @@ import "./styles.css";
 import { useRailWidth } from "./rail-width.js";
 import { AgentNameContext, agentNameOf } from "./agent-name.js";
 import { chunk } from "./chunk.js";
+import { lazyView } from "./lazy-view.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { AppHeader, type View } from "./app-header.js";
 import { Sidebar } from "./sidebar.js";
@@ -39,27 +40,23 @@ const loadScreen = chunk(() => import("./screen.js"));
 const loadHome = chunk(() => import("./home/home-page.js"));
 const loadTasks = chunk(() => Promise.all([import("./tasks-panel.js"), import("./scheduled-section.js")]));
 const loadCommand = chunk(() => import("./command-palette.js"));
-const Study = lazy(() => loadStudy().then((m) => ({ default: m.Study })));
-const ShelfPage = lazy(() => loadShelf().then((m) => ({ default: m.ShelfPage })));
-const ScreenWindow = lazy(() => loadScreen().then((m) => ({ default: m.ScreenWindow })));
+const Study = lazyView(loadStudy, (m) => m.Study);
+const ShelfPage = lazyView(loadShelf, (m) => m.ShelfPage);
+const ScreenWindow = lazyView(loadScreen, (m) => m.ScreenWindow);
 const loadTakeover = chunk(() => import("./takeover-viewer.js"));
-const TakeoverViewer = lazy(() => loadTakeover().then((m) => ({ default: m.TakeoverViewer })));
-/** So the first Tasks or ⌘K opens at once. A failure is silent; opening the view tries again. */
+const TakeoverViewer = lazyView(loadTakeover, (m) => m.TakeoverViewer);
+/** So the first opening of each is immediate. A failure is silent; opening the view tries again. */
 const PRELOAD_AFTER_MS = 1_500;
-const preload = () => { for (const load of [loadTasks, loadCommand, loadHome]) load().catch(() => {}); };
+const preload = () => { for (const load of [loadTasks, loadCommand, loadHome, loadShelf, loadStudy]) load().catch(() => {}); };
 
-const HomePage = lazy(() => loadHome().then((m) => ({ default: m.HomePage })));
-const TasksRailContent = lazy(async () => {
-  const [{ TasksPanel }, { ScheduledSection }] = await loadTasks();
-  return {
-    default: function TasksRailContent({ cronRevision, onScheduledNavigate, onReady, ...props }: Omit<Parameters<typeof TasksPanel>[0], "footer"> & { cronRevision: number; onScheduledNavigate: () => void; onReady: () => void }) {
-      useEffect(() => { onReady(); }, [onReady]);
-      const footer = useMemo(() => <ScheduledSection revision={cronRevision} onNavigate={onScheduledNavigate} />, [cronRevision, onScheduledNavigate]);
-      return <TasksPanel {...props} footer={footer} />;
-    },
-  };
-});
-const CommandPalette = lazy(() => loadCommand().then((m) => ({ default: m.CommandPalette })));
+const HomePage = lazyView(loadHome, (m) => m.HomePage);
+const TasksRailContent = lazyView(loadTasks, ([{ TasksPanel }, { ScheduledSection }]) =>
+  function TasksRailContent({ cronRevision, onScheduledNavigate, onReady, ...props }: Omit<Parameters<typeof TasksPanel>[0], "footer"> & { cronRevision: number; onScheduledNavigate: () => void; onReady: () => void }) {
+    useEffect(() => { onReady(); }, [onReady]);
+    const footer = useMemo(() => <ScheduledSection revision={cronRevision} onNavigate={onScheduledNavigate} />, [cronRevision, onScheduledNavigate]);
+    return <TasksPanel {...props} footer={footer} />;
+  });
+const CommandPalette = lazyView(loadCommand, (m) => m.CommandPalette);
 
 const scrim = "fixed inset-0 top-(--app-header) z-20 bg-[#1a1612]/25 backdrop-blur-[2px] dark:bg-black/45";
 const selectRunningTasks = (state: WebState) => runningCount(state.tasks);

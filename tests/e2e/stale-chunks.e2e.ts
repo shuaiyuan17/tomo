@@ -50,6 +50,8 @@ beforeEach(async () => {
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   // Neither preloaded nor cached: the chunk is first asked for when the view is opened.
   await page.route(/\/assets\/(home-page|tasks-panel|command-palette)-/, (route) => preloads ? route.continue() : route.abort());
+  const opened = new Promise<void>((done) => { studyOpened = done; });
+  await page.route(/\/assets\/study-/, async (route) => { await opened; await route.continue(); });
   preloads = false; loads = 0;
   page.on("domcontentloaded", () => { loads++; });
   await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
@@ -62,6 +64,7 @@ afterEach(async () => {
   rmSync(assets, { recursive: true, force: true });
 });
 let preloads = false;
+let studyOpened!: () => void;
 
 /** A new build in the package: every script of it under another name, and index.html naming the new entry. */
 function upgrade(without?: RegExp): void {
@@ -87,11 +90,12 @@ const draft = () => page.getByRole("textbox", { name: "Message Tomo" });
 const nav = (name: string) => page.getByRole("button", { name, exact: true }).first();
 const notice = () => page.getByText("didn't load. Reload the page");
 const study = () => page.locator("#study");
+const openStudy = async () => { studyOpened(); await nav("The Study").click(); };
 
 it("an upgrade while the page is open: the Study still opens, from the kept copy, with no reload", async () => {
   await draft().fill("half a thought");
   upgrade();
-  await nav("The Study").click();
+  await openStudy();
   await browserExpect(study()).toBeVisible();
   expect(loads).toBe(1);
   await nav("Conversation").click();
@@ -104,7 +108,7 @@ it("the old chunk is gone for good: one reload, into the view asked for, the dra
   const tray = page.getByRole("list", { name: "Attached images" });
   await browserExpect(tray.getByRole("listitem", { name: "shot.png, attached" })).toBeVisible();
   upgrade(); forgetKept();
-  await nav("The Study").click();
+  await openStudy();
   await browserExpect(study()).toBeVisible();
   expect(loads).toBe(2);
   expect(new URL(page.url()).hash).toMatch(/^#study/);
@@ -146,7 +150,7 @@ it("a rebuild served without a restart is kept too", async () => {
   // The list is written last: with the chunk named there, the ones it imports are copied too.
   await browserExpect.poll(() => readFileSync(join(kept, "current.json"), "utf8")).toContain(study);
   upgrade();
-  await nav("The Study").click();
+  await openStudy();
   await browserExpect(page.locator("#study")).toBeVisible();
   expect(loads).toBe(2);
 });
@@ -162,7 +166,7 @@ it("an upload that finishes while a read-only group is on screen still comes bac
   const uploaded = page.waitForResponse(/\/api\/v1\/uploads/);
   release(); await uploaded;
   upgrade(); forgetKept();
-  await nav("The Study").click();
+  await openStudy();
   await browserExpect(study()).toBeVisible();
   expect(loads).toBe(2);
   await nav("Conversation").click();
@@ -171,7 +175,7 @@ it("an upload that finishes while a read-only group is on screen still comes bac
 
 it("a chunk the new build cannot serve either: reloaded once, then the note with its button, never a loop", async () => {
   upgrade(/^study-/); forgetKept();
-  await nav("The Study").click();
+  await openStudy();
   await browserExpect(notice()).toBeVisible({ timeout: 15_000 });
   expect(loads).toBe(2);
   await page.waitForTimeout(2_500);
@@ -185,7 +189,7 @@ it("an upload still going holds the reload back until it is done", async () => {
   await draft().fill("with a picture");
   await page.locator("input[type=file]").setInputFiles([{ name: "slow.png", mimeType: "image/png", buffer: solidPng(3, 3) }]);
   upgrade(); forgetKept();
-  await nav("The Study").click();
+  await openStudy();
   await browserExpect(notice()).toBeVisible();
   await page.waitForTimeout(1_200);
   expect(loads).toBe(1);
@@ -200,7 +204,7 @@ it("an upload still going holds the reload back until it is done", async () => {
 it("the server away for a few seconds: the Study opens by itself once it is back, with no reload", async () => {
   await draft().fill("half a thought");
   await page.context().setOffline(true);
-  await nav("The Study").click();
+  await openStudy();
   await page.waitForTimeout(3_000);
   await browserExpect(notice()).toHaveCount(0);
   await page.context().setOffline(false);
@@ -215,7 +219,7 @@ it("text written anywhere else is never reloaded away; the note's own button sti
   // A field of another part of the page (a task's composer, a form): nothing hands its text over.
   await page.evaluate(() => { const field = document.createElement("textarea"); field.value = "unsent"; document.body.append(field); });
   upgrade(); forgetKept();
-  await nav("The Study").click();
+  await openStudy();
   await browserExpect(notice()).toBeVisible();
   await page.waitForTimeout(1_200);
   expect(loads).toBe(1);

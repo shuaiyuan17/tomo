@@ -4,7 +4,7 @@ Strict React/TypeScript, Tailwind v4, shadcn/ui components (`src/components/ui`,
 
 - **Radix overlays stay non-modal (`modal={false}`).** Modal ones inject a `<style>` tag, which the CSP (`style-src 'self'`) blocks.
 - No literal text in JSX or user-visible attributes: it comes from a catalog.
-- **A lazy view loads through `chunk()`** (`src/chunk.ts`) inside a `ChunkBoundary`, never a bare `import()`: the server may be restarting or have a newer build. Something new that holds unsent input outside a text field must hold back `reloadWhenSafe` (`src/safe-reload.ts`).
+- **A lazy view loads through `chunk()`** (`src/chunk.ts`) and `lazyView()` (`src/lazy-view.ts`, not `React.lazy`: a preloaded view would sit behind an empty placeholder for 300 ms) inside a `ChunkBoundary`, never a bare `import()`: the server may be restarting or have a newer build. Something new that holds unsent input outside a text field must hold back `reloadWhenSafe` (`src/safe-reload.ts`).
 
 ## Motion
 

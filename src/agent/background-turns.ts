@@ -9,7 +9,7 @@ import { groupSpending } from "../permissions/group-policy.js";
 import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
@@ -105,7 +105,7 @@ export class BackgroundTurns {
       if (!channel) { log.warn("Continuity: no channel available"); return; }
       const chatId = this.deps.routing.findLastChatId(channel.name);
       if (!chatId) { log.debug("Continuity: no active session, skipping"); return; }
-      key = `${channel.name}:${chatId}`;
+      key = rawSessionKey(channel.name, chatId);
     }
 
     return this.deps.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat"))
@@ -132,7 +132,7 @@ export class BackgroundTurns {
     let routedPrompt = prompt;
     if (summonedKey) {
       const parsed = parseRawSessionKey(sessionKey)!;
-      routedPrompt = `${prompt}\n${buildSummonReminder([`${parsed.channelName}:${parsed.chatId}`])}`;
+      routedPrompt = `${prompt}\n${buildSummonReminder([rawSessionKey(parsed.channelName, parsed.chatId)])}`;
       log.info({ from: sessionKey, to: summonedKey }, "Group restart notice handed to active summoned session");
     }
 
@@ -340,7 +340,7 @@ export class BackgroundTurns {
     const summonedKey = this.deps.summonedDmKeyForGroupSession(sessionKey);
     if (summonedKey) {
       const parsed = parseRawSessionKey(sessionKey)!;
-      const prompt = `${message}\n${buildSummonReminder([`${parsed.channelName}:${parsed.chatId}`])}`;
+      const prompt = `${message}\n${buildSummonReminder([rawSessionKey(parsed.channelName, parsed.chatId)])}`;
       log.info({ from: sessionKey, to: summonedKey }, "Group background turn handed to active summoned session");
       const handoff = this.enqueueCronTurn(summonedKey, prompt, {
         ...options,
@@ -348,7 +348,7 @@ export class BackgroundTurns {
         memoryOrigin: undefined,
         audiences: [...new Set([
           ...(options.audiences ?? []).filter((a) => a !== "dm"),
-          `${parsed.channelName}:${parsed.chatId}`,
+          rawSessionKey(parsed.channelName, parsed.chatId),
         ])],
       });
       if (options.waitForHandoff) {

@@ -6,7 +6,7 @@ import { log } from "../logger.js";
 import { ownerSessionKey } from "../owner.js";
 import { OwnerRouter } from "../router.js";
 import { SessionStore } from "../sessions/index.js";
-import { isGroupSessionKey, spaceIdFromSessionKey } from "../sessions/keys.js";
+import { dmSessionKeyForIdentity, isGroupSessionKey, rawSessionKey, spaceIdFromSessionKey } from "../sessions/keys.js";
 import { SummonStore } from "../sessions/summon-store.js";
 import type { SpaceStore } from "../spaces/store.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
@@ -66,9 +66,9 @@ export function openRouter(parts: {
   // message (`notifyGroup`), not on a read from `/summon`, `/status` or
   // `/dismiss`.
   router.onSummonExpired = (channelName, chatId, identity, notifyGroup) => {
-    const rawKey = `${channelName}:${chatId}`;
+    const rawKey = rawSessionKey(channelName, chatId);
     const groupLabel = sessions.getEntry(rawKey)?.chatTitle ?? rawKey;
-    pendingNotesQueue.queueNote(`dm:${identity}`, formatTomoEvent("summon-expired",
+    pendingNotesQueue.queueNote(dmSessionKeyForIdentity(identity), formatTomoEvent("summon-expired",
       `Your summon into the group "${neutralizeTomoEventTags(groupLabel)}" expired after inactivity — its messages no longer reach this session; the group's own Tomo session has taken back over.`,
       { name: rawKey }));
     if (!notifyGroup) return;

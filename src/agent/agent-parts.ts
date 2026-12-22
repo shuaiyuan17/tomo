@@ -20,7 +20,7 @@ import type { PermissionBroker } from "../permissions/broker.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { ShellCall } from "../runtime/session.js";
-import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { SpaceStore } from "../spaces/store.js";
 import { spaceContextFor } from "../spaces/context.js";
 import { PauseStore } from "../sessions/pause-store.js";
@@ -532,7 +532,7 @@ export function buildAgentParts(state: AgentState) {
       const parsed = parseRawSessionKey(key);
       if (!parsed) return undefined;
       const identity = router.getSummonedIdentity(parsed.channelName, parsed.chatId);
-      return identity ? `dm:${identity}` : undefined;
+      return identity ? dmSessionKeyForIdentity(identity) : undefined;
     },
     firstChannel: () => state.channels[0],
     getChannel,
@@ -686,7 +686,7 @@ export function buildAgentParts(state: AgentState) {
     sendToOwnerDm: async (owner, text) => {
       const target = router.dmReplyTarget(ownerSessionKey(owner));
       // Only a private DM: a reply target that is a group must not receive it.
-      if (!target || isGroupSessionKey(`${target.channelName}:${target.chatId}`)) return false;
+      if (!target || isGroupSessionKey(rawSessionKey(target.channelName, target.chatId))) return false;
       const dm = getChannel(target.channelName);
       if (!dm) return false;
       await dm.send({ chatId: target.chatId, text });

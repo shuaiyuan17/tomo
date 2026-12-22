@@ -16,7 +16,7 @@ import { groupSpending } from "../permissions/group-policy.js";
 import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
-import { isDmSessionKey, isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { voiceReplyNote, type VoiceReplier } from "../voice/reply.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
@@ -169,7 +169,7 @@ export class InboundTurns {
     if (isGroup) {
       // Track group metadata under the raw group key even while summoned, so
       // the group's own session entry stays fresh for when it takes back over.
-      this.updateGroupContext(`${channel.name}:${message.chatId}`, message.senderName, message.chatTitle, message.senderId, people);
+      this.updateGroupContext(rawSessionKey(channel.name, message.chatId), message.senderName, message.chatTitle, message.senderId, people);
     }
     this.deps.recordLatestInboundMessage(key, channel, message, textForAgent);
 
@@ -235,7 +235,7 @@ export class InboundTurns {
 
     for (const item of items) {
       const { channel, message, userRecorded } = item;
-      if (message.isGroup) this.updateGroupContext(`${channel.name}:${message.chatId}`, message.senderName, message.chatTitle, message.senderId, people);
+      if (message.isGroup) this.updateGroupContext(rawSessionKey(channel.name, message.chatId), message.senderName, message.chatTitle, message.senderId, people);
       const transcriptText = this.deps.transcript.formatGroupText(channel, message, key, people);
       this.deps.recordLatestInboundMessage(key, channel, message, transcriptText);
       if (channel.name === "web") {
@@ -292,7 +292,7 @@ export class InboundTurns {
     const isDm = isDmSessionKey(key);
     const isGroupItem = (it: InboundItem) => it.message.isGroup ?? false;
     const summonTargets = isDm
-      ? [...new Set(items.filter(isGroupItem).map((it) => `${it.channel.name}:${it.message.chatId}`))]
+      ? [...new Set(items.filter(isGroupItem).map((it) => rawSessionKey(it.channel.name, it.message.chatId)))]
       : [];
     // Other group turns wait on this session: this one goes behind them.
     if (summonTargets.length > 0 && this.deps.deferredTurns.mustWait(key, items.find(isGroupItem)?.deferredSince)) {
@@ -349,10 +349,10 @@ export class InboundTurns {
           inboxHooks?.requeued();
         },
         suppressErrors: isPassiveGroup,
-        ...(isPassiveGroup ? { ownerNotice: this.deps.ownerNotices.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), `${last.channel.name}:${last.message.chatId}`) } : {}),
+        ...(isPassiveGroup ? { ownerNotice: this.deps.ownerNotices.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), rawSessionKey(last.channel.name, last.message.chatId)) } : {}),
         errorLogMessage: turn.errorLogMessage,
         steer: turn.steer,
-        steerAudience: items.map((it) => (isDm && isGroupItem(it) ? `${it.channel.name}:${it.message.chatId}` : key)),
+        steerAudience: items.map((it) => (isDm && isGroupItem(it) ? rawSessionKey(it.channel.name, it.message.chatId) : key)),
         passiveListen: isPassiveGroup,
         ...(ownItem ? { voiceReply: { group: isGroup && !isDm, spoken: spokenTurn } } : {}),
         ...(inboxHooks ? { inboxHooks } : {}),

@@ -6,6 +6,7 @@ import {
   isDmSessionKey,
   isGroupSessionKey,
   legacySessionKeysForBinding,
+  rawSessionKey,
   replyTargetFromRawSessionKey,
   spaceIdFromSessionKey,
 } from "./sessions/keys.js";
@@ -80,7 +81,7 @@ export class OwnerRouter {
    */
   isAllowed(channelName: string, chatId: string): boolean {
     if (channelName === "web") return this.ownerConfig !== undefined && (chatId === "owner" || this.isOwnSpace(chatId));
-    if (isGroupSessionKey(`${channelName}:${chatId}`)) {
+    if (isGroupSessionKey(rawSessionKey(channelName, chatId))) {
       const allowlist = this.allowlists[channelName];
       if (!allowlist) return false;
       if (allowlist.has(chatId)) return true;
@@ -125,13 +126,13 @@ export class OwnerRouter {
     if (!this.ownerConfig) return;
     // The store keeps the lowercased owner name, the value a legacy identity
     // summon holds, so a persisted one still resolves.
-    this.summons.set(`${channelName}:${chatId}`, this.ownerConfig.name.toLowerCase());
+    this.summons.set(rawSessionKey(channelName, chatId), this.ownerConfig.name.toLowerCase());
     log.info({ channel: channelName, chatId }, "Group summoned to main session");
   }
 
   /** Hand a summoned group back to its own session. Returns false if it wasn't summoned. */
   dismissGroup(channelName: string, chatId: string): boolean {
-    const dismissed = this.summons.delete(`${channelName}:${chatId}`);
+    const dismissed = this.summons.delete(rawSessionKey(channelName, chatId));
     if (dismissed) log.info({ channel: channelName, chatId }, "Group dismissed back to group session");
     return dismissed;
   }
@@ -162,7 +163,7 @@ export class OwnerRouter {
    * guard read from a command must not post to the group.
    */
   private resolveSummon(channelName: string, chatId: string, touch: boolean): string | undefined {
-    const rawKey = `${channelName}:${chatId}`;
+    const rawKey = rawSessionKey(channelName, chatId);
     const { entry, expired } = this.summons.get(rawKey);
     if (expired) {
       log.info({ channel: channelName, chatId, identity: expired.identity }, "Summon expired after inactivity");
@@ -191,8 +192,8 @@ export class OwnerRouter {
     // the group is reached only by an explicit send_message.
     if (isGroup) {
       let summoned = this.resolveSummon(channelName, chatId, true);
-      if (summoned && !this.summonAllowed(`${channelName}:${chatId}`)) {
-        this.summons.delete(`${channelName}:${chatId}`);
+      if (summoned && !this.summonAllowed(rawSessionKey(channelName, chatId))) {
+        this.summons.delete(rawSessionKey(channelName, chatId));
         log.info({ channel: channelName, chatId }, "Ended a summon: the group's policy no longer allows one");
         summoned = undefined;
       }
@@ -208,11 +209,11 @@ export class OwnerRouter {
           return { sessionKey: this.maybeMigrate(owner), replyTarget, identityName: summoned };
         }
         // Its output is promised private: with no private target, drop the summon.
-        this.summons.delete(`${channelName}:${chatId}`);
+        this.summons.delete(rawSessionKey(channelName, chatId));
         log.warn({ channel: channelName, chatId, identity: summoned }, "Dropped stale summon: no owner private reply target for it");
       }
       return {
-        sessionKey: `${channelName}:${chatId}`,
+        sessionKey: rawSessionKey(channelName, chatId),
         replyTarget: { channelName, chatId },
       };
     }
@@ -222,7 +223,7 @@ export class OwnerRouter {
       // kept total so a caller that skips admission still gets a raw key
       // rather than the owner's session.
       return {
-        sessionKey: `${channelName}:${chatId}`,
+        sessionKey: rawSessionKey(channelName, chatId),
         replyTarget: { channelName, chatId },
       };
     }

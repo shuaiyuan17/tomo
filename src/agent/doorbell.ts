@@ -15,6 +15,7 @@
 import type { Channel, OutgoingMessage, StopTyping } from "../channels/types.js";
 import type { ProactiveDeliveryMode } from "../config/turns.js";
 import { log } from "../logger.js";
+import { rawSessionKey } from "../sessions/keys.js";
 
 /** Wait this long after the first message before ringing, so a burst rings once. */
 export const DOORBELL_GATHER_MS = 2_000;
@@ -84,7 +85,7 @@ export class Doorbell {
   /** Something new is in the conversation: ring the chat (`"app"`), coalesced. */
   ring(channel: Channel, chatId: string): void {
     if (this.deps.mode() !== "app") return;
-    const key = `${channel.name}:${chatId}`;
+    const key = rawSessionKey(channel.name, chatId);
     const state = this.rings.get(key) ?? { lastAt: Number.NEGATIVE_INFINITY };
     this.rings.set(key, state);
     if (state.pending) return;
@@ -104,7 +105,7 @@ export class Doorbell {
 
   /** Take back the waiting ring: the message went to the chat in full after all. */
   cancel(channel: Channel, chatId: string): void {
-    const state = this.rings.get(`${channel.name}:${chatId}`);
+    const state = this.rings.get(rawSessionKey(channel.name, chatId));
     if (!state?.pending) return;
     (this.deps.clearTimer ?? defaultClearTimer)(state.pending.timer);
     state.pending = undefined;

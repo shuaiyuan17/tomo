@@ -9,9 +9,11 @@ import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
 import type { ReplyTarget, SessionEntry } from "../sessions/types.js";
 import {
-  isGroupSessionKey,
   dmIdentityFromSessionKey,
+  dmSessionKeyForIdentity,
   isDmSessionKey,
+  isGroupSessionKey,
+  rawSessionKey,
 } from "../sessions/keys.js";
 import { extractAttachments, isExistingFile, isSilentReply, type AttachableCheck } from "./text-utils.js";
 import { attachmentRefusalReason, isPrivateAttachmentPath } from "./private-memory-guard.js";
@@ -344,7 +346,7 @@ export class ProactiveSendService {
     // from the summoning identity's main session when the caller is that
     // session: any session can direct-send into a summoned group.
     const summoned = this.deps.getSummonedIdentity(replyTarget.channelName, replyTarget.chatId);
-    const fromSummoner = summoned !== undefined && callerSessionKey === `dm:${summoned}`;
+    const fromSummoner = summoned !== undefined && callerSessionKey === dmSessionKeyForIdentity(summoned);
 
     try {
       this.deps.appendAssistantTranscript(
@@ -463,7 +465,7 @@ export class ProactiveSendService {
       return { ok: false, error: `Unknown target "${target}". Call list_sessions to see valid group keys.` };
     }
     const { sessionKey, replyTarget } = resolved;
-    const rawKey = `${replyTarget.channelName}:${replyTarget.chatId}`;
+    const rawKey = rawSessionKey(replyTarget.channelName, replyTarget.chatId);
 
     if (!isGroupSessionKey(rawKey)) {
       return { ok: false, error: `Target "${target}" is not a group chat session` };

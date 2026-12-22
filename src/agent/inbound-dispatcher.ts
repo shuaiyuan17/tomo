@@ -7,7 +7,7 @@ import { log } from "../logger.js";
 import type { McpOAuthManager } from "../mcp/oauth.js";
 import type { PermissionBroker } from "../permissions/broker.js";
 import type { OwnerRouter } from "../router.js";
-import { isSpaceSessionKey } from "../sessions/keys.js";
+import { isSpaceSessionKey, rawSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
 import type { BlockedInboundLog } from "./blocked-inbound-log.js";
 import type { InboundQueue, InboxCustody } from "./inbound-queue.js";
@@ -82,7 +82,7 @@ export class InboundDispatcher {
       if (consumed) return true;
     }
 
-    if (isGroup && this.deps.pauses.isPaused(`${channel.name}:${message.chatId}`)) {
+    if (isGroup && this.deps.pauses.isPaused(rawSessionKey(channel.name, message.chatId))) {
       log.debug({ channel: channel.name, chatId: message.chatId }, "Message dropped (group is paused via /pause)");
       return true;
     }

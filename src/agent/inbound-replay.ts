@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
-import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isTaskSessionKey, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { GroupWaitNotices } from "./deferred-group-turns.js";
 import { INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
@@ -65,7 +65,7 @@ export class InboxReplay {
   }
   /** A group's messages to the owner's session that came back too old to run, from one channel. */
   private groupMessagesGivenUp(sessionKey: string, messages: readonly IncomingMessage[], channelName: string): Promise<boolean> {
-    return this.deps.waitNotices.tellDeferredGivenUp(sessionKey, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []);
+    return this.deps.waitNotices.tellDeferredGivenUp(sessionKey, [...new Set(messages.map((m) => rawSessionKey(channelName, m.chatId)))], messages.length, []);
   }
 
   /**

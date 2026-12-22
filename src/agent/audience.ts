@@ -1,10 +1,11 @@
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
+import { rawSessionKey } from "../sessions/keys.js";
 
 /** Audience identifier for an inbound message on a unified dm: session —
  *  "dm" for private messages, the raw "<channel>:<chatId>" key for (summoned)
  *  group messages. */
 export function audienceOf(channelName: string, message: { isGroup?: boolean; chatId: string }): string {
-  return message.isGroup ? `${channelName}:${message.chatId}` : "dm";
+  return message.isGroup ? rawSessionKey(channelName, message.chatId) : "dm";
 }
 
 /**

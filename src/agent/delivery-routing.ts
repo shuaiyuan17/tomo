@@ -8,6 +8,7 @@ import {
   dmIdentityFromSessionKey,
   isGroupSessionKey,
   privateReplyTargetFromSessionKey,
+  rawSessionKey,
   replyTargetFromRawSessionKey,
 } from "../sessions/keys.js";
 import type { ReplyTarget } from "../sessions/types.js";
@@ -222,7 +223,7 @@ export class DeliveryRouting {
   }
 
   isPassiveReplyTarget(channelName: string, chatId: string): boolean {
-    return isGroupSessionKey(`${channelName}:${chatId}`) && this.isPassiveListenGroup(channelName, chatId);
+    return isGroupSessionKey(rawSessionKey(channelName, chatId)) && this.isPassiveListenGroup(channelName, chatId);
   }
 
   private typingStartDelayMs(channelName: string, passiveListen = false): number {

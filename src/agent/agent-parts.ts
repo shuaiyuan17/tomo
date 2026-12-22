@@ -66,7 +66,6 @@ import { McpAuthPrompts } from "./mcp-auth-prompts.js";
 import { McpWebAdmin, type McpWebAdminDeps } from "./mcp-web-admin.js";
 import { OpencodeHostService, opencodeContextNotice } from "./opencode-wiring.js";
 import { OwnerAdoption } from "./owner-adoption.js";
-import { OwnerErrorNotifier } from "./owner-error-notice.js";
 import { OwnerNotices } from "./owner-notices.js";
 import { PendingNotesNotice } from "./pending-notes-notice.js";
 import { PendingNotesQueue } from "./pending-notes-queue.js";
@@ -150,11 +149,6 @@ export class AgentParts {
   /** End time of each session's last successful turn this process saw: the
    *  start of the range an owner notice suggests compacting. */
   protected readonly lastGoodTurnAt = new Map<string, number>();
-  /** Owner DMs for errors kept out of a chat (rate-limited). */
-  protected readonly ownerErrorNotifier = new OwnerErrorNotifier({
-    send: (text, report) => this.ownerNotices.sendOwnerNotice(text, report.deliverTo),
-    enabled: () => config.notifyOwnerOnSuppressedErrors !== false,
-  });
   /** Where proactive messages to the owner go (config `proactiveDelivery`, agent/doorbell.ts). */
   protected readonly doorbell = new Doorbell({
     mode: () => config.proactiveDelivery,
@@ -308,7 +302,6 @@ export class AgentParts {
     getChannel: (name) => this.getChannel(name),
     isStopping: () => this.stopping,
     lastGoodTurnAt: this.lastGoodTurnAt,
-    ownerErrorNotifier: this.ownerErrorNotifier,
     routeNotice: (target) => this.doorbell.route(target),
     recordNotice: (text, channelName) => {
       const key = this.router.ownerSessionKey();

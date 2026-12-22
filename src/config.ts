@@ -197,11 +197,36 @@ function checkWorkspaceDirRenderable(workspaceDir: string): void {
   }
 }
 
+/** The top-level keys config.json has, and those building `config` read. */
+const fileKeys = { present: [] as string[], read: new Set<string>() };
+
+/**
+ * Top-level keys of config.json nothing reads: a typo or a setting of another
+ * version. Ignored, never a blocker (the file may be shared with a newer Tomo).
+ */
+export function unknownConfigKeys(): string[] {
+  return fileKeys.present.filter((key) => !fileKeys.read.has(key));
+}
+
+/** The warning for `unknownConfigKeys`, or undefined when there are none. */
+export function unknownConfigNotice(): string | undefined {
+  const keys = unknownConfigKeys();
+  return keys.length > 0 ? `Not a Tomo setting, ignored: ${keys.join(", ")} (check the spelling in ${CONFIG_PATH})` : undefined;
+}
+
 // The order of the steps below is the order of `configIssues` and of the
 // ignored environment overrides: keep it.
 function buildConfig(): TomoConfig {
   const issuesBeforeFile = issues.length;
-  const file = loadConfigFile();
+  const loaded = loadConfigFile();
+  fileKeys.present = Object.keys(loaded);
+  // Every key a parser looks at counts as known, so the list cannot drift from the parsers.
+  const file = new Proxy(loaded, {
+    get: (target, key, receiver) => {
+      if (typeof key === "string") fileKeys.read.add(key);
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
   const fileProblems = issues.slice(issuesBeforeFile);
   if (file.maxTurns !== undefined && file.maxTurns !== null) retireKey("maxTurns");
   if (envVar("TOMO_MAX_TURNS") !== undefined) retireKey("TOMO_MAX_TURNS");

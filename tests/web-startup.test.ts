@@ -45,7 +45,7 @@ vi.mock("../src/config.js", () => ({
   },
   assertSetUp: () => {}, configFileUnreadable: () => false, assertConfigValid: () => {}, assertAuthConfigured: () => {}, assertChannelsConfigured: assertChannels,
   ignoredEnvOverrideNames: [], ignoredEnvOverridesNotice: () => "",
-  retiredConfigKeys: [], retiredConfigNotice: () => undefined,
+  retiredConfigKeys: [], retiredConfigNotice: () => undefined, unknownConfigKeys: () => [], unknownConfigNotice: () => undefined,
   mcpMissingEnvVars: {}, mcpMissingEnvNotice: () => undefined, mcpConfigFingerprints: {},
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: (...args: unknown[]) => fixture.warnings.push(args.at(-1)), error: (...args: unknown[]) => fixture.errors.push(args.at(-1)), debug: () => {} }, configureLogRotation: () => {} }));

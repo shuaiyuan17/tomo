@@ -273,6 +273,8 @@ async function startLogging(
   if (envNotice) log.info({ vars: [...cfg.ignoredEnvOverrideNames] }, envNotice);
   const retiredNotice = cfg.retiredConfigNotice();
   if (retiredNotice) log.warn({ keys: [...cfg.retiredConfigKeys] }, retiredNotice);
+  const unknownNotice = cfg.unknownConfigNotice();
+  if (unknownNotice) log.warn({ keys: cfg.unknownConfigKeys() }, unknownNotice);
   const mcpEnvNotice = cfg.mcpMissingEnvNotice();
   if (mcpEnvNotice) log.warn({ mcpMissingEnv: cfg.mcpMissingEnvVars }, mcpEnvNotice);
   startupReporter?.mcpMissingEnv(cfg.mcpMissingEnvVars);

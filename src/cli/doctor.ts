@@ -56,6 +56,8 @@ export interface DoctorEnv {
   configIssues: readonly string[];
   /** `retiredConfigNotice()`: settings still in the config that no longer do anything. */
   retiredConfigNotice?: string;
+  /** `unknownConfigNotice()`: top-level keys of config.json Tomo does not read. */
+  unknownConfigNotice?: string;
   authMethod: string;
   /** Why the configured Anthropic authentication can't work, or null. */
   authError: string | null;
@@ -114,9 +116,10 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 24 or newer)`, fix: "Install Node 24 (brew install node@24), then reinstall Tomo: npm install -g tomo-ai" });
 
   // Config
+  const configNotices = [env.retiredConfigNotice, env.unknownConfigNotice].filter((notice) => notice !== undefined);
   add(env.configIssues.length === 0
-    ? env.retiredConfigNotice
-      ? { name: "Config", status: "warn", detail: env.retiredConfigNotice, fix: "Remove the setting from ~/.tomo/config.json (or the environment); Tomo runs the same without it" }
+    ? configNotices.length > 0
+      ? { name: "Config", status: "warn", detail: configNotices.join("; "), fix: "Remove the setting from ~/.tomo/config.json (or the environment), or correct its name; Tomo runs the same without it" }
       : { name: "Config", status: "ok", detail: "valid" }
     : { name: "Config", status: "fail", detail: env.configIssues[0] + (env.configIssues.length > 1 ? ` (and ${env.configIssues.length - 1} more)` : ""), fix: "Fix the value in ~/.tomo/config.json, or change it with `tomo config`" });
 
@@ -501,7 +504,7 @@ export async function claudeLoginState(
 async function realDoctorEnv(): Promise<DoctorEnv> {
   const { execFile } = await import("node:child_process");
   const { release } = await import("node:os");
-  const { config, configIssues, imessageConfigured, retiredConfigNotice } = await import("../config.js");
+  const { config, configIssues, imessageConfigured, retiredConfigNotice, unknownConfigNotice } = await import("../config.js");
   const { resolveClaudeExecutable } = await import("../agent/claude-login.js");
   const { readClaudeCredentials } = await import("../agent/usage-credentials.js");
   const { isRecordedProcessLive, readPidFileRecord } = await import("./pidfile.js");
@@ -530,6 +533,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     darwinMajor: process.platform === "darwin" ? Number(release().split(".")[0]) : null,
     configIssues,
     retiredConfigNotice: retiredConfigNotice(),
+    unknownConfigNotice: unknownConfigNotice(),
     authMethod: config.auth.method,
     authError: config.auth.error,
     owner: config.owner,

@@ -1,6 +1,6 @@
 # Configuration
 
-Run `tomo config` for interactive setup, or edit `~/.tomo/config.json` directly. Config is validated at startup: an invalid entry refuses daemon start with a message naming it (`tomo config` still runs, so you can repair it). Tomo writes `config.json` and `config.json.bak` with owner-only (`0600`) permissions; `/restore` in chat rolls back to the backup.
+Run `tomo config` for interactive setup, or edit `~/.tomo/config.json` directly. Config is validated at startup: an invalid entry refuses daemon start with a message naming it (`tomo config` still runs, so you can repair it). A top-level key Tomo does not read (a misspelling, a setting it no longer has) is ignored with a startup warning, also shown by `tomo doctor`. Tomo writes `config.json` and `config.json.bak` with owner-only (`0600`) permissions; `/restore` in chat rolls back to the backup.
 
 - [Example `config.json`](#example-configjson)
 - [Authentication](#authentication)

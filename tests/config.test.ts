@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DEFAULT_MODEL } from "../src/models.js";
@@ -257,6 +257,23 @@ describe("config file validation", () => {
     expect(loaded.retiredConfigNotice()).toBe(
       `${GATEWAY_NOTICE} (ignoring model "chatgpt/gpt-5.5" (using ${DEFAULT_MODEL})); maxTurns is no longer used; turns are not capped (ignoring maxTurns)`,
     );
+  });
+
+  it("names a top-level key nothing reads, as a warning that does not refuse startup", async () => {
+    const loaded = await load({ model: "claude-sonnet-5", streaming: true, groupSecrett: "typo", lcm: { nudgeAtPct: 85 } });
+    expect(loaded.configIssues).toEqual([]);
+    expect(() => loaded.assertConfigValid()).not.toThrow();
+    expect(loaded.unknownConfigKeys()).toEqual(["streaming", "groupSecrett"]);
+    expect(loaded.unknownConfigNotice()).toMatch(/^Not a Tomo setting, ignored: streaming, groupSecrett \(check the spelling in /);
+  });
+
+  it("counts every key of the documented example config as known", async () => {
+    const doc = readFileSync(join(import.meta.dirname, "..", "docs", "configuration.md"), "utf-8");
+    const example = /## Example `config\.json`\n\n```json\n([\s\S]*?)\n```/.exec(doc)?.[1];
+    expect(example).toBeDefined();
+    const loaded = await load(JSON.parse(example ?? "{}") as never);
+    expect(loaded.unknownConfigKeys()).toEqual([]);
+    expect(loaded.unknownConfigNotice()).toBeUndefined();
   });
 
   it("warns about nothing when no retired key is set", async () => {

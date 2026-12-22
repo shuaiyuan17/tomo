@@ -1279,6 +1279,23 @@ it("on a narrow screen a video plays in the file overlay, and one that cannot sa
   expect((await download).suggestedFilename()).toBe("broken.mov");
 });
 
+it("on a narrow screen a PDF opens in the file overlay, in the browser's own viewer, not in a new tab", async () => {
+  put("Reading list.pdf", "%PDF-1.4\n%%EOF\n", 10);
+  await page.setViewportSize({ width: 900, height: 900 });
+  // This headless browser has no PDF viewer (pdfViewerEnabled is false).
+  await page.evaluate(() => { Object.defineProperty(Navigator.prototype, "pdfViewerEnabled", { get: () => true }); });
+  let tabs = 0;
+  page.context().on("page", () => { tabs++; });
+  await goShelf();
+  await page.getByRole("button", { name: "Open Reading list.pdf" }).click();
+  const preview = page.locator("[data-file-preview]");
+  await browserExpect(preview.locator("iframe")).toHaveAttribute("src", "/api/v1/shelf/pdf?name=Reading%20list.pdf");
+  expect(tabs).toBe(0);
+  await page.keyboard.press("Escape");
+  await browserExpect(preview).toHaveCount(0);
+  await browserExpect(page.locator('[data-shelf-item="Reading list.pdf"]')).toBeVisible();
+});
+
 it("on a touch screen a PDF is not framed (iPadOS draws only its first page): the pane offers the new tab", async () => {
   put("Reading list.pdf", "%PDF-1.4\n%%EOF\n", 10);
   const touch = await browser.newPage({ viewport: { width: 1600, height: 900 }, hasTouch: true });

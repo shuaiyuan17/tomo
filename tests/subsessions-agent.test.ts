@@ -5,6 +5,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
@@ -144,6 +145,29 @@ describe("sub-sessions through the Agent", () => {
     expect(await afterBatch()).toEqual([]);
     // Not sent as a turn of its own: the session still has only the first prompt.
     expect(taskPrompts("task:s1")).toHaveLength(1);
+    await agent.stop();
+  });
+
+  it("tells the web when the owner's word joins a finished task's running turn: from then on it is answering", async () => {
+    const { agent } = await boot();
+    mockSdk.responseFn = () => { agent.subsessions!.finish("task:s1", "done"); return "Done."; };
+    agent.subsessions!.spawn("dm:alex", { title: "Long", brief: "b" });
+    await waitFor(() => expect(agent.subsessions!.get("s1")).toMatchObject({ status: "finished", pendingInput: [] }));
+    // A turn on the finished task, for a note that is not the owner's.
+    mockSdk.responseFn = () => new Promise(() => {});
+    expect(agent.subsessions!.relay("s1", "for your information").ok).toBe(true);
+    await waitFor(() => expect(JSON.stringify(taskPrompts("task:s1"))).toContain("for your information"));
+    const web = agent.webSubsessions()!;
+    expect(web.message("s1", "and this?", randomUUID())).toMatchObject({ ok: true });
+    expect(web.get("s1")).toMatchObject({ status: "finished" });
+    expect(web.get("s1")).not.toHaveProperty("answering");
+    const changed = vi.fn();
+    agent.onSubsessionsChanged(changed);
+    type Hook = (input: { agent_id?: string }) => Promise<unknown>;
+    const options = mockSdk.optionsBySession.filter((o) => o.sessionKey === "task:s1").at(-1)!.options as { hooks?: Record<string, { hooks: Hook[] }[]> };
+    for (const hook of (options.hooks?.PostToolBatch ?? []).flatMap((e) => e.hooks)) await hook({});
+    expect(changed).toHaveBeenCalled();
+    expect(web.get("s1")).toMatchObject({ status: "finished", answering: true });
     await agent.stop();
   });
 

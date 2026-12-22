@@ -4,6 +4,7 @@ import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } 
 import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
 import { defuseAttachmentTags } from "../text-utils.js";
+import { keepPastReport } from "./record-helpers.js";
 import { OWNER_ACTION_MAX, oneLine, type SubsessionInput } from "./types.js";
 import type { FinishOutcome } from "./service-types.js";
 import { truncate } from "../../truncate.js";
@@ -67,12 +68,13 @@ export class FinishGate {
     const through = this.host.inflight.get(id)?.through ?? 0;
     let unread: SubsessionInput[] = [];
     let forced = false;
+    let read = 0;
     const outcome = this.host.transition(id, "finish", {
       guard: (r) => {
         // In a background turn, input held for the owner's wake is not
         // waited for: no turn comes for it until the owner writes, and it
         // stays pending (held) once the task is finished too.
-        const read = turn === undefined ? r.heldThrough ?? 0 : through;
+        read = turn === undefined ? r.heldThrough ?? 0 : through;
         unread = r.pendingInput.filter((i) => i.seq > read);
         if (unread.length === 0) return undefined;
         const prev = this.finishRefusals.get(id);
@@ -93,9 +95,13 @@ export class FinishGate {
           kept.push({ seq: previous, text: r.report, ...(delivered ? { noted: true } : {}) });
         }
         r.earlierReports = kept.length > 0 ? kept : undefined;
+        keepPastReport(r, previous);
         r.reportSeq = previous + 1;
         r.report = forced ? withUnreadAtFinish(report.trim(), unread) : report.trim();
         r.reportDelivered = false;
+        r.reportAt = this.host.now();
+        r.reportAfter = r.conversationSeq;
+        r.reportThrough = read;
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.
         if (action) { r.ownerAction = action; r.ownerActionAt = this.host.now(); }
         else { delete r.ownerAction; delete r.ownerActionAt; }

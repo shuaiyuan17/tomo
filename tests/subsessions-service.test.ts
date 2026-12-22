@@ -6,7 +6,7 @@ import { FINISHED_KEEP_MS } from "../src/agent/subsessions/table-upkeep.js";
 import { MAX_FINISH_REFUSALS } from "../src/agent/subsessions/finish-gate.js";
 import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import { validateTaskModel } from "../src/agent/subsessions/spawn-admission.js";
-import { DONE_STEPS_KEEP, PLAN_MAX_STEPS, PLAN_STEP_MAX, UPDATES_KEEP, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
+import { DONE_STEPS_KEEP, PAST_REPORT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, UPDATES_KEEP, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { subsessionDetail } from "../src/web/subsessions-view.js";
 import { harness, messageNotes, noticeNotes, path, spawn, useTempTable, working, type Harness, isNoticeNote } from "./subsessions-service-harness.js";
@@ -838,6 +838,78 @@ describe("SubsessionService: a later task_finish keeps an unread report", () => 
     await flush();
     expect(h.store.get(t.id)).toMatchObject({ report: "report 3", reportSeq: 3 });
     expect(h.store.get(t.id)?.earlierReports).toBeUndefined();
+  });
+
+  it("keeps the newest reports it replaced, read ones too, with their round and time", async () => {
+    const h = harness({}, working((turn, hh) => { hh.service.finish(turn.key, "report 1"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    const times = [h.store.get(t.id)!.reportAt!];
+    for (let n = 2; n <= 7; n++) {
+      h.notes.set("dm:owner", []); // every report so far was read
+      h.onTurn = working((turn, hh) => { hh.service.reopen(turn.key); hh.service.finish(turn.key, n === 6 ? "r".repeat(PAST_REPORT_MAX + 5) : `report ${n}`); });
+      expect(h.service.relay(t.id, `again ${n}`).ok).toBe(true);
+      await flush();
+      times.push(h.store.get(t.id)!.reportAt!);
+    }
+    const record = h.store.get(t.id)!;
+    expect(record).toMatchObject({ report: "report 7", reportSeq: 7 });
+    expect(record.earlierReports).toBeUndefined();
+    expect(record.pastReports?.map((p) => [p.seq, p.at])).toEqual([2, 3, 4, 5, 6].map((seq) => [seq, times[seq - 1]]));
+    expect(record.pastReports?.[0].text).toBe("report 2");
+    expect(record.pastReports?.at(-1)).toMatchObject({ text: "r".repeat(PAST_REPORT_MAX), cut: true });
+  });
+
+  it("dates a replaced report from the log on a record that did not keep its time", async () => {
+    const h = harness({}, working((turn, hh) => { hh.service.finish(turn.key, "report 1"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.store.update(t.id, (r) => { delete r.reportAt; for (const e of r.transitions) if (e.event === "finish") e.at = 1234; });
+    h.onTurn = working((turn, hh) => { hh.service.reopen(turn.key); hh.service.finish(turn.key, "report 2"); });
+    h.service.relay(t.id, "again");
+    await flush();
+    expect(h.store.get(t.id)?.pastReports).toEqual([{ seq: 1, at: 1234, after: 0, text: "report 1" }]);
+  });
+
+  it("keeps each report's place in the conversation, whatever the clock says", async () => {
+    const h = harness({}, working((turn, hh) => { hh.service.reply(turn.key, "started"); hh.service.finish(turn.key, "report 1"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ report: "report 1", reportAfter: 1 });
+    h.onTurn = working((turn, hh) => { hh.service.reopen(turn.key); hh.service.reply(turn.key, "again"); hh.service.finish(turn.key, "report 2"); });
+    h.service.ownerMessage("dm:owner", t.id, "one more thing");
+    await flush();
+    const record = h.store.get(t.id)!;
+    expect(record.conversation.map((e) => e.text)).toEqual(["started", "one more thing", "again"]);
+    expect(record.pastReports).toMatchObject([{ seq: 1, after: 1 }]);
+    expect(record.reportAfter).toBe(3);
+  });
+
+  it("is answering the owner only while the turn that has their word runs, not the one it came during", async () => {
+    const seen: boolean[] = [];
+    const look = (hh: Harness, key: string) => seen.push(hh.service.answering(hh.store.byKey(key)!));
+    const h = harness({}, working((turn, hh) => { hh.service.finish(turn.key, "report 1"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    // The turn that finishes again carries the message its new report answers; one more comes before it ends.
+    let turns = 0;
+    h.onTurn = working((turn, hh) => {
+      turns += 1;
+      if (turns > 1) { look(hh, turn.key); void hh.service.reply(turn.key, "It does."); return; }
+      hh.service.reopen(turn.key);
+      hh.service.finish(turn.key, "report 2");
+      look(hh, turn.key);
+      expect(hh.service.ownerMessage("dm:owner", t.id, "and this?", { messageId: "m2" }).ok).toBe(true);
+      look(hh, turn.key);
+    });
+    expect(h.service.ownerMessage("dm:owner", t.id, "once more", { messageId: "m1" }).ok).toBe(true);
+    await flush();
+    look(h, t.sessionKey);
+    expect(seen).toEqual([false, false, true, false]);
   });
 
   it("keeps every unread earlier report, however many (no cap drops one)", async () => {

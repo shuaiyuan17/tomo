@@ -124,6 +124,8 @@ export interface WebSubsession {
   working: boolean;
   /** Waiting, but its own background work still runs and will wake it: shown as working. */
   background?: true;
+  /** Finished, and the running turn has what the owner wrote after its report (not one still waiting for a turn). `status` stays finished until the task reopens itself. */
+  answering?: true;
   /** The model id its turns run on (its own, else the configured default), resolved: e.g. claude-sonnet-5-6. */
   model?: string;
   /** `managed`: Anthropic's cloud (Claude Managed Agents); `acp`: another vendor's agent CLI here (see `agent`). */
@@ -186,7 +188,8 @@ interface WebSubsessionEntry {
 /** A step of a task's plan not done (task_plan). `left`: not done when the task finished; stays so after a reopen until the task sets a new plan. */
 export interface WebSubsessionPlanStep { text: string; status: "pending" | "in_progress" | "left" }
 /** A plan step the task marked done, with its one-line result. */
-export interface WebSubsessionDoneStep { at: number; text: string; result?: string }
+/** `earlier`: done before the task was last reopened, so not counted in `progress`. */
+export interface WebSubsessionDoneStep { at: number; text: string; result?: string; earlier?: true }
 /** A lifecycle milestone shown among a task's updates (drawn from its status changes). */
 export type WebSubsessionMilestone = "started" | "waitingOwner" | "finished" | "reopened" | "cancelled" | "failed";
 /** One entry of "Decisions and updates": a line the task recorded (task_update), or a milestone of its lifecycle. */
@@ -213,8 +216,20 @@ export interface WebSubsessionDetail extends WebSubsession {
   checkpoint?: string;
   /** Reports a later one replaced before they were read, oldest first (the newest few). */
   earlierReports?: Array<{ seq: number; text: string; truncated?: true }>;
+  /**
+   * The reports later ones replaced, read or not, oldest first (the newest 5 since Tomo keeps
+   * them). `round`: 1 for the task's first report, one more each time it was reopened and finished again.
+   * `at`: when it was made; `after`: the `seq` of the last conversation entry there was then (0: none), so it
+   * comes right after that entry, or first when that one is no longer sent. Both absent when an older record does
+   * not say: it comes somewhere before the next round's.
+   */
+  pastReports?: Array<{ round: number; at?: number; after?: number; text: string; truncated?: true }>;
   report?: string;
   reportTruncated?: boolean;
+  /** The latest report's round, time and place in the conversation (as in `pastReports`), with `report`. */
+  reportRound?: number;
+  reportAt?: number;
+  reportAfter?: number;
   /** The times its conversation was compacted (failed tries left out), oldest first. Absent when none. */
   compactions?: WebSubsessionCompaction[];
 }

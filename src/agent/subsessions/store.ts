@@ -29,6 +29,8 @@ import {
   TERMINAL_STATUSES,
   TRANSITION_LOG_KEEP,
   type SubsessionCompaction,
+  type SubsessionPastReport,
+  PAST_REPORTS_KEEP,
   type SubsessionInput,
   type SubsessionPlanStep,
   type SubsessionDoneStep,
@@ -631,6 +633,7 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
       ? { earlierReports: (r.earlierReports as unknown[]).filter((e): e is { seq: number; text: string } =>
         !!e && typeof e === "object" && typeof (e as { seq?: unknown }).seq === "number" && typeof (e as { text?: unknown }).text === "string") }
       : { earlierReports: undefined }),
+    ...parseReportFacts(r),
     ...(r.handedBack === true ? { handedBack: true } : { handedBack: undefined }),
     ...(typeof r.ownerAction === "string" && r.ownerAction.trim() ? { ownerAction: r.ownerAction } : { ownerAction: undefined }),
     ...(isTimestamp(r.ownerActionAt) ? { ownerActionAt: r.ownerActionAt } : { ownerActionAt: undefined }),
@@ -675,6 +678,30 @@ function parseAcp(value: unknown): AcpTaskState | undefined {
     ...(v.prompted === true ? { prompted: true } : {}),
     ...(typeof v.reopened === "number" && Number.isSafeInteger(v.reopened) && v.reopened > 0 ? { reopened: v.reopened } : {}),
   };
+}
+
+/** What is kept of when the reports were made; each part unset when unreadable. */
+function parseReportFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "reportAt" | "reportAfter" | "reportThrough" | "pastReports"> {
+  const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
+  return {
+    reportAt: isTimestamp(r.reportAt) ? r.reportAt : undefined,
+    reportAfter: count(r.reportAfter),
+    reportThrough: count(r.reportThrough),
+    pastReports: Array.isArray(r.pastReports) ? parsePastReports(r.pastReports) : undefined,
+  };
+}
+
+/** Replaced reports shaped like one, oldest first; anything else is dropped. */
+function parsePastReports(value: unknown[]): SubsessionPastReport[] {
+  const out: SubsessionPastReport[] = [];
+  for (const e of value) {
+    if (!e || typeof e !== "object") continue;
+    const p = e as Record<string, unknown>;
+    if (typeof p.seq !== "number" || !Number.isSafeInteger(p.seq) || p.seq < 1 || typeof p.text !== "string") continue;
+    const after = typeof p.after === "number" && Number.isSafeInteger(p.after) && p.after >= 0 ? { after: p.after } : {};
+    out.push({ seq: p.seq, ...(isTimestamp(p.at) ? { at: p.at } : {}), ...after, text: p.text, ...(p.cut === true ? { cut: true } : {}) });
+  }
+  return out.slice(-PAST_REPORTS_KEEP);
 }
 
 /** Compaction entries shaped like one (a time a Date can show, who asked); anything else is dropped. */

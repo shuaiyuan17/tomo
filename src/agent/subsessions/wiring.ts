@@ -139,7 +139,12 @@ export class SubsessionWiring {
       ...(parent !== undefined && isGroupSessionKey(parent) ? { groupKey: parent } : {}),
       ...(effort && (EFFORT_LEVELS as readonly string[]).includes(effort) ? { effort: effort as EffortLevel } : {}),
       ...(service ? { midTurnInput: {
-        take: () => service.takeMidTurnInput(key, nonce),
+        take: () => {
+          const text = service.takeMidTurnInput(key, nonce);
+          // No record changes, but what the turn has read does (`answering`).
+          if (text !== undefined) this.tellListeners();
+          return text;
+        },
         installed: () => service.armMidTurnInput(key, nonce),
       } } : {}),
     };
@@ -164,6 +169,7 @@ export class SubsessionWiring {
     };
     const live = (record: SubsessionRecord): SubsessionLive => ({
       ...modelAndBackground(record),
+      answering: service.answering(record),
       pullRequests: this.pullRequests?.view(record),
     });
     // The owner's view: their own tasks, and every group's (each named as the sessions list names its chat) when the

@@ -1,5 +1,5 @@
 /** Pure helpers over a task record and its inputs; each edits only the record it is given, where it says so. */
-import { MAIN_RELEASABLE_PAUSES, OWNER_MESSAGE_MARKER, PENDING_INPUT_MAX, QUOTA_PASS_FALLBACK_MS, appendInput, lastInputSeq, needsOwner, type InputOrigin, type SubsessionConversationEntry, type SubsessionInput, type SubsessionPlanStep, type SubsessionRecord } from "./types.js";
+import { MAIN_RELEASABLE_PAUSES, OWNER_MESSAGE_MARKER, PAST_REPORTS_KEEP, PAST_REPORT_MAX, PENDING_INPUT_MAX, QUOTA_PASS_FALLBACK_MS, appendInput, isTimestamp, lastInputSeq, needsOwner, type InputOrigin, type SubsessionConversationEntry, type SubsessionInput, type SubsessionPlanStep, type SubsessionRecord } from "./types.js";
 import { truncate } from "../../truncate.js";
 
 /** Is the question standing after a transition the same one (same note) as before it? */
@@ -140,4 +140,35 @@ export function planNeedsReason(before: readonly SubsessionPlanStep[], after: re
   const kept = before.map((s) => s.text).filter((text) => !finished.has(text));
   // The steps that stayed must open the new plan, in their order; anything after them is an addition.
   return kept.some((text, i) => after[i]?.text !== text);
+}
+
+/** When the current report was made; `ago` finishes before the last one in the log. */
+export function reportTime(r: Pick<SubsessionRecord, "reportAt" | "transitions">, ago = 0): number | undefined {
+  if (r.reportAt !== undefined) return r.reportAt;
+  // Read as the table holds it: an entry not shaped like a transition is skipped.
+  const at = r.transitions.filter((t) => t?.event === "finish" && t.to === "finished").at(-1 - ago)?.at;
+  return isTimestamp(at) ? at : undefined;
+}
+
+/** The seq of the last conversation entry there was when the current report was made (0: none); `at`, its time, places one from an older record. */
+export function reportPlace(r: Pick<SubsessionRecord, "reportAfter" | "conversation">, at: number | undefined): number | undefined {
+  if (r.reportAfter !== undefined || at === undefined) return r.reportAfter;
+  return r.conversation.filter((e) => e.at <= at).at(-1)?.seq ?? 0;
+}
+
+/** In a finish's patch, before the new report is written (its transition is already in the log): the report `seq` it replaces. */
+export function keepPastReport(r: SubsessionRecord, seq: number): void {
+  if (r.report === undefined || seq < 1) return;
+  const at = reportTime(r, 1);
+  const after = reportPlace(r, at);
+  const chars = Array.from(r.report);
+  const cut = chars.length > PAST_REPORT_MAX;
+  r.pastReports = [...(r.pastReports ?? []).filter((p) => p.seq !== seq),
+    { seq, ...(at !== undefined ? { at } : {}), ...(after !== undefined ? { after } : {}), text: cut ? chars.slice(0, PAST_REPORT_MAX).join("") : r.report, ...(cut ? { cut: true as const } : {}) }].slice(-PAST_REPORTS_KEEP);
+}
+
+/** Finished, with a word of the owner's its report does not answer (nor one kept for their next message) in the turn that carries inputs up to `through`. */
+export function answersOwner(r: Pick<SubsessionRecord, "status" | "reportThrough" | "heldThrough" | "pendingInput">, through: number): boolean {
+  const seen = Math.max(r.reportThrough ?? 0, r.heldThrough ?? 0);
+  return r.status === "finished" && r.pendingInput.some((i) => i.seq > seen && i.seq <= through && isOwnerInput(i));
 }

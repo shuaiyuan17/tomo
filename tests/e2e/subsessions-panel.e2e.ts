@@ -655,3 +655,28 @@ it("a row says how long ago the task was active, whole at the end of its small l
     expect(seen.offLine).toBeLessThanOrEqual(1);
   }
 });
+
+it("a Shelf file in an opened task is a chip in its line: no taller than the lines around it, and never wider than the rail", async () => {
+  const long = "a-very-long-file-name-for-the-measurements-of-the-album-thumbnails-on-every-device-we-have-final.md";
+  const file = (name: string) => ({ name, kind: "markdown", title: name, size: 1, updatedAt: 1 });
+  await page.route("**/api/v1/shelf", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [file("plan.md"), file(long)], folders: [] }) }));
+  await page.route("**/api/v1/shelf/file?*", (route) => route.fulfill({ status: 200, contentType: "application/octet-stream", body: "# The plan" }));
+  expect(agent.subsessions!.spawn("dm:owner", { title: "Album", brief: "x" }).ok).toBe(true);
+  await agent.subsessions!.reply("task:s1", `- No file here\n- See [plan.md](shelf://plan.md), ok\n- [${long}](shelf://${long})`);
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await rail().locator('[data-subsession-row="s1"]').getByRole("button").first().click();
+  const chips = rail().locator('[data-shelf-link="found"]');
+  await browserExpect(chips).toHaveCount(2);
+  const heights = await rail().locator('[data-from="task"] li').evaluateAll((items) => items.map((li) => li.getBoundingClientRect().height));
+  expect(heights[1]).toBeCloseTo(heights[0]!, 0);
+  expect(heights[2]).toBeCloseTo(heights[0]!, 0);
+  const cut = await chips.nth(1).evaluate((chip) => ({ right: chip.getBoundingClientRect().right, room: chip.closest("li")!.getBoundingClientRect().right }));
+  expect(cut.right).toBeLessThanOrEqual(cut.room + 0.5);
+  // The ellipsis touches the kept ending, and goes once the name fits.
+  const ending = chips.nth(1).locator("[data-cut]");
+  await browserExpect(ending).toHaveText(/^a-very-long.*…$/);
+  expect(await ending.evaluate((el) => el.parentElement!.nextElementSibling!.getBoundingClientRect().left - el.getBoundingClientRect().right)).toBeCloseTo(0, 0);
+  await browserExpect(chips.first().locator("[data-cut]")).toHaveCount(0);
+  await chips.first().click();
+  await browserExpect(page.locator("[data-preview-markdown] h1")).toHaveText("The plan");
+});

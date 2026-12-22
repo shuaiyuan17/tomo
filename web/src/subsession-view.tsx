@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, Reveal } from "@/components/ui/collapsible";
 import { api, ApiError, SUBSESSION_GROUPS } from "./api.js";
 import { Text } from "./markdown.js";
+import { ShelfLinksInline } from "./shelf-link.js";
 import { PullRequestRow } from "./pull-requests.js";
 import { ModelBadge } from "./model-badge.js";
 import { IdPill } from "./id-pill.js";
@@ -121,7 +122,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
     updatePending(id, (old) => old.some((m) => m.state === "sent" && m.revision !== undefined && detail.revision >= m.revision)
       ? old.filter((m) => !(m.state === "sent" && m.revision !== undefined && detail.revision >= m.revision)) : old);
   }, [detail, id, pending.length]);
-  return <section className="motion-from-right flex min-h-0 flex-1 flex-col" aria-labelledby="subsession-heading" data-subsession={id}>
+  return <ShelfLinksInline value={true}><section className="motion-from-right flex min-h-0 flex-1 flex-col" aria-labelledby="subsession-heading" data-subsession={id}>
     <div className="mb-2 flex items-start gap-1.5 pr-2.5">
       <Button variant="ghost" size="sm" onClick={onBack} aria-label={t("back")}
         className="h-8 shrink-0 gap-1 rounded-lg px-2 text-[13px] text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground">
@@ -158,7 +159,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       </div> : undefined} />
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-[11.5px] text-muted-foreground">{t("subsession.gone")}</p>}
     {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} group={shown.group ? subsessionGroupName(shown.group) : undefined} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
-  </section>;
+  </section></ShelfLinksInline>;
 }
 
 /** Done steps shown before "show earlier", and updates before "show all": folded under the brief, and with the view to themselves (`roomy`). */

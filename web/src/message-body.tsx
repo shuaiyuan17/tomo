@@ -467,7 +467,7 @@ function usePictureZoom(dialog: React.RefObject<HTMLDivElement | null>, open: bo
  * address (undefined: still being read, a placeholder shows). Without it the
  * keys are the addresses.
  */
-export function Lightbox({ src, pictures, onShow, onClose, resolve }: { src?: string; pictures: readonly string[]; onShow: (src: string) => void; onClose: () => void; resolve?: (key: string) => string | undefined }) {
+export function Lightbox({ src, pictures, onShow, onClose, resolve, download }: { src?: string; pictures: readonly string[]; onShow: (src: string) => void; onClose: () => void; resolve?: (key: string) => string | undefined; /** A Download button beside Close, where what opened the picture has none. */ download?: { name: string; save: () => void } }) {
   const open = !!src;
   const motion = useMountedFor(open, 180);
   const last = useRef<string | undefined>(undefined);
@@ -612,6 +612,7 @@ export function Lightbox({ src, pictures, onShow, onClose, resolve }: { src?: st
     <div aria-hidden="true" data-lightbox-backdrop="" className="absolute inset-0 bg-black/70" />
     <button ref={close} type="button" data-press="icon" aria-label={i18n.t("chat:image.close")} onClick={onClose}
       className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-[background-color,scale] hover:bg-black/60"><X className="size-5" /></button>
+    {download && <LightboxDownload {...download} />}
     {paged && <span aria-live="polite" aria-label={i18n.t("chat:image.position", { index: at + 1, count: pictures.length })} data-lightbox-position=""
       className="absolute top-[max(1.25rem,calc(env(safe-area-inset-top)+0.25rem))] left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 font-sans text-[13px] text-white tabular-nums">
       {at + 1} / {pictures.length}</span>}
@@ -629,6 +630,12 @@ export function Lightbox({ src, pictures, onShow, onClose, resolve }: { src?: st
       </div>
     </div>
   </div>, document.body);
+}
+
+function LightboxDownload({ name, save }: { name: string; save: () => void }) {
+  const label = i18n.t("chat:file.download", { name });
+  return <button type="button" data-press="icon" aria-label={label} title={label} onClick={(e) => { e.stopPropagation(); save(); }}
+    className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[calc(max(1rem,env(safe-area-inset-right))+3rem)] z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-[background-color,scale] hover:bg-black/60"><Download className="size-[18px]" /></button>;
 }
 
 /** The message a reply quotes: one or two muted lines; clickable when the original is in view. */

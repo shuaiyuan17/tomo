@@ -43,13 +43,13 @@ function inUseAbove(view: HTMLElement, row: Element): boolean {
     || [...view.querySelectorAll("[role=dialog]")].some(above) || [...view.querySelectorAll<HTMLMediaElement>("video, audio")].some((media) => !media.paused && above(media));
 }
 
-/** `keys`: messageKey / pendingKey / blockKey, so a streamed reply and its recorded copy count once. `top`: not rows. */
-export function ChatScroller(props: { keys: readonly string[]; lastRowId?: string; busy: boolean; top: ReactNode; handle: Ref<ChatScrollerHandle>; children: ReactNode;
+/** `keys`: messageKey / pendingKey / blockKey, so a streamed reply and its recorded copy count once. `top`: not rows. `firstCall`: the oldest tool call kept. */
+export function ChatScroller(props: { keys: readonly string[]; firstCall?: string; lastRowId?: string; busy: boolean; top: ReactNode; handle: Ref<ChatScrollerHandle>; children: ReactNode;
   /** The entrance (intro.ts) for the rows and what is above them, as one. */ intro?: { className?: string; style?: CSSProperties } }) {
   return <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor"><Frame {...props} /></MessageScrollerProvider>;
 }
 
-function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Parameters<typeof ChatScroller>[0]) {
+function Frame({ keys, firstCall, lastRowId, busy, top, handle, children, intro }: Parameters<typeof ChatScroller>[0]) {
   useTranslation("chat");
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
   const viewport = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null);
@@ -81,14 +81,15 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
     note();
     return () => watch.disconnect();
   }, []);
-  // Shorter at the top (use-history.ts, `letGo`): the browser moves the list up by as much, which the scroller would
-  // take for the reader leaving the end if something new comes in the same frame.
-  const count = useRef(keys.length);
+  // Shorter at the top (use-history.ts, `letGo`; the oldest tool calls, inline-tools.ts): the browser moves the list up
+  // by as much, which the scroller would take for the reader leaving the end if something new comes in the same frame.
+  const count = useRef(keys.length), first = useRef(firstCall);
   useLayoutEffect(() => {
-    const shorter = keys.length < count.current;
-    count.current = keys.length;
-    if (shorter && viewport.current?.clientHeight && followsEnd(viewport.current)) scrollToEnd({ behavior: "auto" });
-  }, [keys.length, scrollToEnd]);
+    const shorter = keys.length < count.current || (!!first.current && first.current !== firstCall);
+    count.current = keys.length; first.current = firstCall;
+    const el = viewport.current;
+    if (shorter && el?.clientHeight && followsEnd(el) && pastEnd(el) <= 0.5) scrollToEnd({ behavior: "auto" });
+  }, [keys.length, firstCall, scrollToEnd]);
   const jump = useCallback(() => {
     scrollToEnd({ behavior: reducedMotion() ? "auto" : "smooth" });
     // The pill goes away under the pointer; keyboard focus stays in the conversation.

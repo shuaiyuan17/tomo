@@ -69,14 +69,15 @@ async function more(page: Page): Promise<void> {
   await page.waitForTimeout(400);
 }
 
-/** `count` messages, five tool calls before each. Eighty of them are as many calls as one read brings (session-tools.ts). */
-function withCalls(count: number): void {
-  for (let i = 0; i < count; i++) {
-    const at = new Date(start + (last + 1) * 1_000 - 500).toISOString(), id = (k: number) => `c${last + 1}-${k}`;
-    const line = (type: string, content: unknown) => `${JSON.stringify({ type, timestamp: at, message: { role: type, content } })}\n`;
-    appendFileSync(resolve(mockConfig.sdkSessionsDir, "sdk-long.jsonl"), [0, 1, 2, 3, 4].map((k) => line("assistant", [{ type: "tool_use", id: id(k), name: "Read", input: { file_path: `/repo/${id(k)}.txt` } }]) + line("user", [{ type: "tool_result", tool_use_id: id(k), content: "x" }])).join(""));
-    append(1);
-  }
+/** `count` tool calls after the last message. */
+function calls(count: number): void {
+  const at = new Date(start + (last + 1) * 1_000 - 500).toISOString(), id = (k: number) => `c${last + 1}-${k}`;
+  const line = (type: string, content: unknown) => `${JSON.stringify({ type, timestamp: at, message: { role: type, content } })}\n`;
+  appendFileSync(resolve(mockConfig.sdkSessionsDir, "sdk-long.jsonl"), Array.from({ length: count }, (_, k) => line("assistant", [{ type: "tool_use", id: id(k), name: "Read", input: { file_path: `/repo/${id(k)}.txt` } }]) + line("user", [{ type: "tool_result", tool_use_id: id(k), content: "x" }])).join(""));
+}
+/** `count` messages, `each` tool calls before each. Eighty of them with five are as many calls as one read brings (session-tools.ts). */
+function withCalls(count: number, each = 5): void {
+  for (let i = 0; i < count; i++) { calls(each); append(1); }
 }
 function recordCalls(): void {
   store.setSdkSessionId("dm:owner", "sdk-long");
@@ -163,6 +164,38 @@ it("a day of tool calls, messages close on each other: the calls of what stays a
   await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
   await browserExpect.poll(() => toEnd(page)).toBeLessThan(2);
   expect(await page.evaluate(() => (window as typeof window & { bare$: number }).bare$)).toBe(0);
+});
+
+it("more tool calls than are kept: as the oldest go in the frame the latest come, the list still follows its end; a reader further up is not taken there", async () => {
+  recordCalls();
+  const page = await open(true);
+  const used = () => watchBus.publish({ type: "tool.end", ts: Date.now(), sessionKey: "dm:owner", tool: "Read", ok: true });
+  // A thousand are kept (inline-tools.ts: a call and its result are two items): from here on each read lets as many go as it brings.
+  for (let i = 0; i < 5; i++) { withCalls(10, 25); publish(); used(); await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last); await browserExpect.poll(() => bare(page, 10)).toBe(0); }
+  expect(await bare(page, 39)).toBe(0);
+  expect(await bare(page, 50)).toBeGreaterThan(5);
+  const without = () => history(page).evaluate((el) => [...el.querySelectorAll("[data-message-id]")].filter((row) => !row.querySelector("[data-slot=turn-block]")).length);
+  /** A hundred calls, no message: the rows of four turns go, and one comes under the last message. */
+  const work = async () => {
+    // For a moment after it went to the end itself the scroller takes nothing for the reader.
+    await browserExpect(history(page)).not.toHaveAttribute("data-autoscrolling");
+    const was = await without();
+    calls(100); used();
+    await browserExpect.poll(without).toBeGreaterThan(was + 2);
+    await page.waitForTimeout(300);
+  };
+  for (let i = 0; i < 3; i++) {
+    await work();
+    expect(await toEnd(page)).toBeLessThan(2);
+    append(1); publish();
+    await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
+    await browserExpect.poll(() => toEnd(page)).toBeLessThan(2);
+  }
+  await page.mouse.wheel(0, -900);
+  await browserExpect.poll(() => toEnd(page)).toBeGreaterThan(800);
+  await page.waitForTimeout(300);
+  await work();
+  expect(await toEnd(page)).toBeGreaterThan(700);
 });
 
 it("Load earlier reads the tool calls anew, the latest ones only: none that is shown goes", async () => {

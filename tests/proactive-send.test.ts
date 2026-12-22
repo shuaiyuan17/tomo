@@ -31,6 +31,7 @@ vi.mock("../src/logger.js", () => ({
 }));
 
 const { ProactiveSendService } = await import("../src/agent/proactive-send.js");
+type ChatReach = import("../src/agent/proactive-send.js").ChatReach;
 type Deps = ConstructorParameters<typeof ProactiveSendService>[0];
 
 class FakeChannel implements Channel {
@@ -871,6 +872,24 @@ describe("ProactiveSendService: a group's turn acts only in its own chat", () =>
     } finally {
       mockConfig.identities = [];
     }
+  });
+
+  it("tells a group's turn nothing about which session keys exist: an unknown target gets the out-of-reach answer", async () => {
+    const known = new Set(["telegram:-100grp", "telegram:-100other", "telegram:12345"]);
+    const h = makeHarness({ sessionReplyTarget: (key) => (known.has(key) ? replyTargetFromRawSessionKey(key) : undefined) });
+    const answers = async (target: string, reach: ChatReach) => [
+      await h.service.reactToMessage(target, "like", false, undefined, reach),
+      await h.service.editSentMessage(target, "changed", undefined, reach),
+      await h.service.unsendMessage(target, undefined, reach),
+      await h.service.renameGroupChat(target, "Renamed", reach),
+    ];
+    for (const reach of [GROUP, "none"] as const) {
+      const missing = await answers("telegram:-100missing", reach);
+      expect(missing).toEqual(await answers("telegram:-100other", reach));
+      // A DM key, which is no group: the same answer again, not "not a group chat".
+      expect(missing).toEqual(await answers("telegram:12345", reach));
+    }
+    for (const result of await answers("telegram:-100missing", "any")) expect(result).toMatchObject({ ok: false, error: expect.stringContaining("Unknown target") });
   });
 
   it("a turn spanning several chats acts in none; the owner's own turn in any", async () => {

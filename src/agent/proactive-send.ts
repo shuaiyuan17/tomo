@@ -43,12 +43,26 @@ const REACTED_TEXT_LIMIT = 60;
  */
 export type ChatReach = "any" | "none" | { channelName: string; chatId: string };
 
+/** Why a turn of limited reach may not act in a chat. */
+function reachRefusal(reach: Exclude<ChatReach, "any">): { ok: false; error: string } {
+  return reach === "none"
+    ? { ok: false, error: "This turn's messages come from more than one chat, so it can act in none of them. Answer in text instead." }
+    : { ok: false, error: "This turn belongs to a group chat: it can act only on that chat's own messages, not in another conversation." };
+}
+
 /** The refusal for an action in a chat out of `reach`; undefined when it is in reach. Checked before the chat is read. */
 function outOfReach(reach: ChatReach, channelName: string, chatId: string): { ok: false; error: string } | undefined {
   if (reach === "any") return undefined;
-  if (reach === "none") return { ok: false, error: "This turn's messages come from more than one chat, so it can act in none of them. Answer in text instead." };
-  if (reach.channelName === channelName && reach.chatId === chatId) return undefined;
-  return { ok: false, error: "This turn belongs to a group chat: it can act only on that chat's own messages, not in another conversation." };
+  if (reach !== "none" && reach.channelName === channelName && reach.chatId === chatId) return undefined;
+  return reachRefusal(reach);
+}
+
+/**
+ * A target that names no session. To a turn of limited reach, the same answer
+ * as one out of reach: anything else would tell it which session keys exist.
+ */
+function unknownTarget(reach: ChatReach, error: string): { ok: false; error: string } {
+  return reach === "any" ? { ok: false, error } : reachRefusal(reach);
 }
 
 export interface SessionCatalog {
@@ -476,16 +490,17 @@ export class ProactiveSendService {
 
     const resolved = this.resolveSendTarget(target);
     if (!resolved) {
-      return { ok: false, error: `Unknown target "${target}". Call list_sessions to see valid group keys.` };
+      return unknownTarget(reach, `Unknown target "${target}". Call list_sessions to see valid group keys.`);
     }
     const { sessionKey, replyTarget } = resolved;
+    // Before saying what kind of chat the target is, for the same reason.
+    const refused = outOfReach(reach, replyTarget.channelName, replyTarget.chatId);
+    if (refused) return refused;
     const rawKey = `${replyTarget.channelName}:${replyTarget.chatId}`;
 
     if (!isGroupSessionKey(rawKey)) {
       return { ok: false, error: `Target "${target}" is not a group chat session` };
     }
-    const refused = outOfReach(reach, replyTarget.channelName, replyTarget.chatId);
-    if (refused) return refused;
 
     const channel = this.deps.getChannel(replyTarget.channelName);
     if (!channel) {
@@ -514,7 +529,7 @@ export class ProactiveSendService {
   async reactToMessage(target: string, reaction: MessageReaction, remove = false, match?: string, reach: ChatReach = "any"): Promise<SendResult> {
     const resolved = this.resolveSendTarget(target);
     if (!resolved) {
-      return { ok: false, error: `Unknown target "${target}". Use the current session key or call list_sessions.` };
+      return unknownTarget(reach, `Unknown target "${target}". Use the current session key or call list_sessions.`);
     }
 
     const latest = this.latestInboundMessages.get(resolved.sessionKey);
@@ -629,7 +644,7 @@ export class ProactiveSendService {
   ): { ok: true; channel: Channel; chatId: string; message: RecentChatMessage; sessionKey: string } | { ok: false; error: string } {
     const resolved = this.resolveSendTarget(target);
     if (!resolved) {
-      return { ok: false, error: `Unknown target "${target}". Use the current session key or call list_sessions.` };
+      return unknownTarget(reach, `Unknown target "${target}". Use the current session key or call list_sessions.`);
     }
 
     // Chat scope mirrors reactToMessage: an explicitly named channel:chat

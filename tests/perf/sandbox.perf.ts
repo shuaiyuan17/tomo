@@ -121,11 +121,11 @@ it("serves until it is told to stop", async () => {
       const number = (name: string) => Number(searchParams.get(name) ?? 0);
       const act = async () => {
         switch (pathname) {
-          case "/say": // `n` messages, `ms` apart, each with its calls
+          case "/say": // `n` messages, close together or `slow`, each with its calls
             for (let i = 0; i < number("n"); i++, said++) {
               for (let k = 0; k < CALLS; k++) tool();
               store.append("dm:owner", { role: asked(said) ? "user" : "assistant", content: asked(said) ? say(1) : reply(), channel: "telegram", timestamp: Date.now() });
-              await sleep(number("ms"));
+              await sleep(number("slow") ? 1_500 : 150);
             }
             break;
           case "/call": tool(false); break; // one that does not end
@@ -135,7 +135,7 @@ it("serves until it is told to stop", async () => {
         }
         res.end();
       };
-      act().catch((error: unknown) => { res.statusCode = 500; res.end(String(error)); });
+      act().catch((error: unknown) => { console.error(error); res.statusCode = 500; res.end(); });
     });
     server.listen(0, "127.0.0.1", () => {
       const about = { url: `http://127.0.0.1:${supervisor.status().port}`, token: readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim(), control: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };

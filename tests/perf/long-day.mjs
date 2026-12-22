@@ -29,7 +29,7 @@ async function report(name) {
   const cost = await quiet(async () => {
     await throttle(cdp, true);
     const before = await counters(cdp);
-    await control("/say?n=5&ms=1500");
+    await control("/say?n=5&slow=1");
     await sleep(1_500);
     const after = await counters(cdp), back = [];
     for (let i = 0; i < 5; i++) {
@@ -44,7 +44,7 @@ async function report(name) {
   console.log(name, { "heap MB": Math.round(heapMB), ...size, ...cost, offEnd: await page.evaluate(() => window.offEnd$) });
 }
 await report("at first");
-await control("/say?n=400&ms=150");
+await control("/say?n=400");
 await sleep(2_000);
 await report("400 messages later");
 await browser.close();

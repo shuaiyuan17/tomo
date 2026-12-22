@@ -32,6 +32,7 @@ while (!existsSync(info)) {
 const measure = spawn(process.execPath, [join(here, `${name}.mjs`)], { env, stdio: "inherit" });
 process.on("exit", () => measure.kill());
 const status = await new Promise((done) => { measure.on("exit", (code) => done(code ?? 1)); });
+if (status) console.error(log);
 await fetch(`${JSON.parse(readFileSync(info, "utf8")).control}/stop`);
 await ended;
 process.exit(status);

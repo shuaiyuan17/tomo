@@ -316,6 +316,10 @@ export function App() {
     else if (target === "shelf") window.location.hash = "shelf";
     else setStudy(target === "conversation" ? null : studyNow.current ?? "todos");
   }, [setStudy]);
+  const openSession = useCallback((id: string) => { setSelected(id); navigate("conversation"); }, [setSelected, navigate]);
+  // "Conversation" is a place of its own beside the spaces: from a space (or one just deleted) it leads to the owner's.
+  const inSpace = !session || session.kind === "space";
+  const openPlace = useCallback((target: View) => { if (target === "conversation" && inSpace && ownerId) openSession(ownerId); else navigate(target); }, [inSpace, ownerId, openSession, navigate]);
   const onStudyPage = useCallback((page: StudyPage) => setStudy(page), [setStudy]);
   // "Ask about this" on the Shelf: the owner's conversation in the panel beside it (over it, narrow), its composer holding the file.
   const askShelf = useCallback((ask: ShelfAsk) => {
@@ -358,8 +362,8 @@ export function App() {
     <div data-arrive={arriving} onAnimationEnd={arriving ? onArrived : undefined} className="flex min-h-0 flex-1 min-overlay:overflow-hidden">
       {phone && drawerMotion.mounted && <div aria-hidden="true" data-slot="scrim" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
         className="fixed inset-0 top-(--app-header) z-20 bg-[#1a1612]/25 backdrop-blur-[2px] transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
-      <Sidebar sidebarRef={sidebar} view={view} onNavigate={navigate} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
-        sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
+      <Sidebar sidebarRef={sidebar} view={view} onNavigate={openPlace} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
+        sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} onOpenSpace={openSession} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
       {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
       {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} side={chatMain} />}
       {shelf && <ChunkBoundary what={t("nav.shelf")} className={chatMain ? "order-1 min-h-0 w-[clamp(280px,28vw,420px)] shrink-0" : "min-h-0 min-w-0 flex-1"}>
@@ -395,7 +399,7 @@ export function App() {
         closed={connection === "live" && !takeovers.some((takeover) => takeover.id === takeoverOpen.id)} /></ChunkBoundary>}
     {commandMounted && <ChunkBoundary what={t("command.trigger")} className={commandOpen ? "fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md" : "hidden"}>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} view={view} study={study} sessions={sessions} ownerId={ownerId} selectedSessionId={selectedId} theme={theme}
-        onNavigate={navigate} onStudyPage={onStudyPage} onSelectSession={setSelected} onTheme={setTheme} onToggleTasks={toggleTasks} />
+        onNavigate={openPlace} onStudyPage={onStudyPage} onOpenSession={openSession} onTheme={setTheme} onToggleTasks={toggleTasks} />
     </ChunkBoundary>}
   </div></AgentNameContext.Provider></TooltipProvider>;
 }

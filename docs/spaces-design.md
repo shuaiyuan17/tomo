@@ -4,7 +4,7 @@ Status: built in this PR, as agreed in review. What the page does: `docs/web-ui.
 
 ## What a space is
 
-A conversation the owner creates and names, beside the main DM: in effect a group whose only member is the owner. Each space is its own session, `space:<id>`, with its own instructions. A turn carries those instructions and the space's own memory (below): no persona files, none of the owner's memory, and no tool but its memory tools. Every space has its own line in the sidebar, with an emoji icon if the owner picked one.
+A conversation the owner creates and names, beside the main DM: in effect a group whose only member is the owner. Each space is its own session, `space:<id>`, with its own instructions. A turn carries those instructions and the space's own memory (below): no persona files, none of the owner's memory, and no tool but its memory tools. Every space has its own line in the sidebar, with an icon if the owner picked one.
 
 A first space might be "Rewrite": paste a draft, get it back in the owner's voice (`docs/examples/space-rewrite.example.md` is an example; nobody's real instructions ship in the repository).
 
@@ -18,7 +18,7 @@ How a space links to the main DM (forwarding, hand-offs) is a later design. A sp
 | Session flow | `InboundDispatcher.enqueueMessage` → `router.resolve` → `TurnRunner` → runtime | the same; the web message names the space (`router.ts` `isAllowed` / `resolve`, `inbound-dispatcher.ts`) |
 | Runtime | Claude, or OpenCode with `runtimes.opencode.groups` | Claude or OpenCode on a listed model: owner-only, so `chooseRuntime` (`runtime/select.ts`) treats it like the owner's DM |
 | Transcript, registry | `_sessions.json` entry, `transcriptFileStem(key)` | the same, nothing new |
-| Title, list | `chatTitle` on the registry entry, set from inbound | `data/spaces/spaces.json` (id, title, icon: one RGI emoji, `isSpaceIcon`; `archivedAt` once deleted; a `pinned` from before is ignored and not written back), since a space exists before its first message; the daemon alone writes it, under `file-lock.ts`; the web process reads it for the catalog |
+| Title, list | `chatTitle` on the registry entry, set from inbound | `data/spaces/spaces.json` (id, title, icon: a line icon's name (`SPACE_ICON_NAMES`) or one RGI emoji, `isSpaceIcon`; one this version does not know is kept and shown as the default; `archivedAt` once deleted; a `pinned` from before is ignored and not written back), since a space exists before its first message; the daemon alone writes it, under `file-lock.ts`; the web process reads it for the catalog |
 | Instructions | (none) | `data/spaces/<id>/INSTRUCTIONS.md`, written by the daemon |
 | Prompt | `buildSystemPrompt` with the shared variant | `buildSessionPrompt` (`agent/session-prompt.ts`) takes the space's instructions as its static prompt, as sub-sessions take theirs; `# SESSION` and `# RUNTIME` stay |
 | Tools | per group policy | its six memory tools only (`SPACE_MEMORY_TOOL_NAMES`): `tools: []`, `tomo-internal` with those tools alone and `allowedTools` naming them, no external MCP, plugins, skills or CLAUDE.md (`sdk-options.ts`); on OpenCode `builtinTools: []` and those tools (`opencode-wiring.ts`) |

@@ -70,7 +70,7 @@ export interface CommandPaletteProps {
   theme: Theme;
   onNavigate: (target: View) => void;
   onStudyPage: (page: StudyPage) => void;
-  onSelectSession: (id: string) => void;
+  onOpenSession: (id: string) => void;
   onTheme: (theme: Theme) => void;
   onToggleTasks: () => void;
 }
@@ -101,7 +101,7 @@ function CommandPaletteDialog({
   theme,
   onNavigate,
   onStudyPage,
-  onSelectSession,
+  onOpenSession,
   onTheme,
   onToggleTasks,
 }: CommandPaletteProps) {
@@ -123,7 +123,7 @@ function CommandPaletteDialog({
   const items = useMemo<CommandItem[]>(() => {
     const run = (fn: () => void) => () => { fn(); closeRef.current(); };
     const navItems: CommandItem[] = [
-      { id: "nav-conversation", group: "navigation", label: t("nav.conversation"), keywords: "chat dm", icon: <MessageCircle className="size-4" strokeWidth={1.75} />, active: view === "conversation", onSelect: run(() => onNavigate("conversation")) },
+      { id: "nav-conversation", group: "navigation", label: t("nav.conversation"), keywords: "chat dm", icon: <MessageCircle className="size-4" strokeWidth={1.75} />, active: view === "conversation" && sessions.find((s) => s.id === selectedSessionId)?.kind !== "space", onSelect: run(() => onNavigate("conversation")) },
       { id: "nav-home", group: "navigation", label: t("nav.home"), keywords: "room 3d", icon: <House className="size-4" strokeWidth={1.75} />, active: view === "home", onSelect: run(() => onNavigate("home")) },
       { id: "nav-shelf", group: "navigation", label: t("nav.shelf"), keywords: "artifacts made documents pages 书架", icon: <Library className="size-4" strokeWidth={1.75} />, active: view === "shelf", onSelect: run(() => onNavigate("shelf")) },
       { id: "nav-study", group: "navigation", label: t("nav.study"), keywords: "workspace settings", icon: <BookOpen className="size-4" strokeWidth={1.75} />, active: view === "study", onSelect: run(() => onNavigate("study")) },
@@ -145,7 +145,7 @@ function CommandPaletteDialog({
       icon: s.id === ownerId ? <Pin className="size-4 text-primary" strokeWidth={1.75} /> : <MessageCircle className="size-4" strokeWidth={1.75} />,
       active: view === "conversation" && selectedSessionId === s.id,
       badge: s.id === ownerId ? t("sidebar.mainTag") : s.kind === "group" ? t("sidebar.readOnlyTag") : s.kind === "space" ? t("sidebar.spaceTag") : undefined,
-      onSelect: run(() => { onSelectSession(s.id); onNavigate("conversation"); }),
+      onSelect: run(() => onOpenSession(s.id)),
     }));
     const actionItems: CommandItem[] = [
       { id: "action-tasks", group: "actions", label: t("command.toggleTasks"), keywords: "tasks rail subagents", icon: <ListChecks className="size-4" strokeWidth={1.75} />, onSelect: run(onToggleTasks) },
@@ -154,7 +154,7 @@ function CommandPaletteDialog({
       { id: "theme-dark", group: "actions", label: t("theme.dark"), keywords: "theme color", icon: <Moon className="size-4" strokeWidth={1.75} />, active: theme === "dark", onSelect: run(() => onTheme("dark")) },
     ];
     return [...navItems, ...studyItems, ...sessionItems, ...actionItems];
-  }, [t, view, study, sessions, ownerId, selectedSessionId, theme, onNavigate, onStudyPage, onSelectSession, onTheme, onToggleTasks]);
+  }, [t, view, study, sessions, ownerId, selectedSessionId, theme, onNavigate, onStudyPage, onOpenSession, onTheme, onToggleTasks]);
 
   const filtered = useMemo(() => filterCommands(items, query), [items, query]);
   const grouped = useMemo(() => {

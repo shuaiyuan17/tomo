@@ -35,10 +35,16 @@ export const common = {
     saved: "Saved. They apply from your next message.",
     rename: "Rename…", changeIcon: "Change icon…", delete: "Delete…",
     iconLabel: "Icon", iconDefault: "Default icon", iconTyped: "Or type an emoji", iconFor: "Icon for {{title}}",
+    icons: {
+      pen: "Pen", notebook: "Notebook", briefcase: "Briefcase", book: "Book", graduation: "Graduation cap", palette: "Palette",
+      brain: "Brain", lightbulb: "Light bulb", code: "Code", wrench: "Wrench", flask: "Flask", chart: "Chart",
+      globe: "Globe", plane: "Plane", music: "Music", utensils: "Fork and knife", dumbbell: "Dumbbell", wallet: "Wallet",
+      heart: "Heart", cat: "Cat", sprout: "Sprout", star: "Star", rocket: "Rocket",
+    },
     deleteTitle: "Delete {{title}}?", deleteBody: "It leaves the sidebar and can no longer be opened. Its conversation, instructions and memory stay on this Mac; nothing is erased.",
     deleteConfirm: "Delete", deleteFailed: "Couldn't delete it. Try again.",
     error: {
-      space_title_invalid: "Give it a name of up to 60 characters.", space_icon_invalid: "Pick one emoji.", space_limit: "You have as many spaces as Tomo keeps.",
+      space_title_invalid: "Give it a name of up to 60 characters.", space_icon_invalid: "Pick an icon, or type one emoji.", space_limit: "You have as many spaces as Tomo keeps.",
       space_changed: "The instructions changed elsewhere. Close and open them again.", space_instructions_too_large: "That is longer than a space's instructions can be.",
       other: "Couldn't save. Try again.",
     },

@@ -139,6 +139,14 @@ describe("a space", () => {
     web.updateSpace(spaceId, { title: "Drafts", icon: "🚀" });
     expect(new SpaceStore(mockConfig.tomoHome).get("c1")).toMatchObject({ title: "Drafts", icon: "🚀" });
     expect(new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog().sessions.find((s) => s.id === spaceId)).toMatchObject({ title: "Drafts", icon: "🚀" });
+    web.updateSpace(spaceId, { icon: "flask" });
+    const shown = () => new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog().sessions.find((s) => s.id === spaceId);
+    expect(shown()).toMatchObject({ icon: "flask" });
+    // One it does not know (a later version's) is no error: the page gets none, and shows the default.
+    const file = join(spacesDir(mockConfig.tomoHome), "spaces.json");
+    writeFileSync(file, readFileSync(file, "utf8").replace('"flask"', '"from-a-later-version"'));
+    expect(shown()).toMatchObject({ title: "Drafts" });
+    expect(shown()).not.toHaveProperty("icon");
     web.updateSpace(spaceId, { icon: null });
     expect(new SpaceStore(mockConfig.tomoHome).get("c1")).not.toHaveProperty("icon");
     expect(await refusal(Promise.resolve().then(() => web.updateSpace(spaceId, { icon: "ab" })))).toBe("400 space_icon_invalid");

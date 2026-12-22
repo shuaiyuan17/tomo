@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Ellipsis, FilePenLine, PencilLine, Plus, Shapes, SmilePlus, Trash2 } from "lucide-react";
+import { Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
-import { isSpaceIcon, MAX_SPACE_TITLE_CHARS, SPACE_ICON_CHOICES } from "../../src/spaces/limits.js";
+import { isSpaceEmoji, MAX_SPACE_TITLE_CHARS, SPACE_ICON_NAMES } from "../../src/spaces/limits.js";
 import { ApiError, createSpace, deleteSpace, saveSpaceInstructions, spaceInstructions, updateSpace } from "./api.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -9,15 +9,17 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SelectionPill, selectionContent } from "@/components/ui/selection-pill";
 import { Textarea } from "@/components/ui/textarea";
 import { Tip } from "@/components/ui/tooltip";
 import { useTranslation } from "./i18n/index.js";
+import { SpaceIcon } from "./space-icon.js";
 import { PHONE_QUERY, useMediaQuery } from "./layers.js";
 import type { WebStore } from "./use-web.js";
 import { useWebSelector } from "./use-web.js";
 import { cn } from "@/lib/utils";
 
-const row = "relative h-8 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-foreground/[0.08] aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px] select-none [-webkit-touch-callout:none]";
+const row = "relative h-8 w-full justify-start gap-2.5 rounded-lg px-3 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px] select-none [-webkit-touch-callout:none]";
 const formButton = "h-8 rounded-lg text-[12px]";
 
 
@@ -31,32 +33,26 @@ function errorKey(err: unknown): SpaceErrorKey {
   return SPACE_ERRORS.find((known) => err instanceof ApiError && err.code === known) ?? "other";
 }
 
-/** The space's emoji, or the default icon. */
-function SpaceIcon({ icon, className }: { icon?: string | undefined; className?: string }) {
-  return icon
-    ? <span aria-hidden="true" className={cn("inline-flex size-4 shrink-0 items-center justify-center text-[14px] leading-none", className)}>{icon}</span>
-    : <Shapes aria-hidden="true" strokeWidth={1.75} className={cn("size-4 shrink-0", className)} />;
-}
-
 /**
  * The sidebar's spaces, each always there: its icon and name, one click to
  * its conversation. Right-click (a long press on a phone), or the row's ⋯
  * button, for its instructions, name, icon, or deleting it.
  */
-export function SpacesSection({ store, sessions, session, onOpen }: {
-  store: WebStore; sessions: WebSession[]; session?: WebSession;
+export function SpacesSection({ store, sessions, current, pill, onOpen }: {
+  store: WebStore; sessions: WebSession[]; /** The space on screen, if one is. */ current: string | undefined;
+  /** The sidebar's one highlight (`layoutId`), which the places above share. */ pill: string;
   /** Show this conversation. */ onOpen: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const spaces = sessions.filter((s) => s.kind === "space");
-  return <section aria-labelledby="spaces-heading" className="mt-5 flex flex-col gap-0.5">
+  return <section aria-labelledby="spaces-heading" className="isolate mt-5 flex flex-col gap-0.5">
     <div className="mb-1 flex items-center justify-between gap-2 px-0.5">
       <p id="spaces-heading" className="eyebrow">{t("spaces.heading")}</p>
       <NewSpace store={store} onCreated={onOpen} />
     </div>
     {spaces.length > 0
       ? <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-        {spaces.map((s) => <li key={s.id}><SpaceRow store={store} space={s} current={s.id === session?.id} onOpen={onOpen} /></li>)}
+        {spaces.map((s) => <li key={s.id}><SpaceRow store={store} space={s} current={s.id === current} pill={pill} onOpen={onOpen} /></li>)}
       </ul>
       : <p className="m-0 px-0.5 text-[12px] leading-relaxed text-muted-foreground">{t("spaces.empty")}</p>}
   </section>;
@@ -64,7 +60,7 @@ export function SpacesSection({ store, sessions, session, onOpen }: {
 
 type Editing = "instructions" | "rename" | "icon";
 
-function SpaceRow({ store, space, current, onOpen }: { store: WebStore; space: WebSession; current: boolean; onOpen: (id: string) => void }) {
+function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; space: WebSession; current: boolean; pill: string; onOpen: (id: string) => void }) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState<Editing | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -88,13 +84,14 @@ function SpaceRow({ store, space, current, onOpen }: { store: WebStore; space: W
           <div className="group/space relative">
             <ContextMenuTrigger asChild>
               <Button variant="ghost" data-press="row" className={cn(row, "pr-9")} aria-current={current ? "page" : undefined} onClick={() => onOpen(space.id)}>
-                <SpaceIcon icon={space.icon} /><span className="truncate" title={space.title}>{space.title}</span>
+                {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-foreground/[0.08]" />}
+                <span className={selectionContent}><SpaceIcon icon={space.icon} /></span><span className={cn("truncate", selectionContent)} title={space.title}>{space.title}</span>
               </Button>
             </ContextMenuTrigger>
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" aria-label={t("spaces.actions", { title: space.title })}
-                  className={cn("absolute top-1/2 right-1 size-6 -translate-y-1/2 rounded-md text-muted-foreground opacity-0 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 group-hover/space:opacity-100 data-[state=open]:opacity-100 max-phone:hidden [&_svg:not([class*='size-'])]:size-3.5", current && "opacity-100")}>
+                  className={cn("absolute top-1/2 right-1 z-[2] size-6 -translate-y-1/2 rounded-md text-muted-foreground opacity-0 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 group-hover/space:opacity-100 data-[state=open]:opacity-100 max-phone:hidden [&_svg:not([class*='size-'])]:size-3.5", current && "opacity-100")}>
                   <Ellipsis strokeWidth={1.75} />
                 </Button>
               </DropdownMenuTrigger>
@@ -128,24 +125,26 @@ function MenuEntry({ item, Item, Separator, onChoose }: {
   return item.key === "delete" ? <><Separator />{entry}</> : entry;
 }
 
-/** A grid of common emoji, a field for any other, and the default. `value` null: the default icon. `onInvalid`: the field holds something that is not one emoji. */
+// i18n-dynamic: common:spaces.icons.*
+/** A grid of line icons, the default first, and a field for an emoji instead. `value` null: the default icon. `onInvalid`: the field holds something that is not one emoji. */
 function IconPicker({ value, onChange, onInvalid }: { value: string | null; onChange: (icon: string | null) => void; onInvalid: (invalid: boolean) => void }) {
   const { t } = useTranslation();
-  const [typed, setTyped] = useState(value !== null && !SPACE_ICON_CHOICES.includes(value) ? value : "");
+  const [typed, setTyped] = useState(isSpaceEmoji(value) ? value : "");
+  const pick = (icon: string | null) => { setTyped(""); onInvalid(false); onChange(icon); };
   return <div className="flex flex-col gap-2">
     <div role="radiogroup" aria-label={t("spaces.iconLabel")} className="grid grid-cols-8 gap-0.5">
-      <IconChoice label={t("spaces.iconDefault")} selected={value === null} onSelect={() => { setTyped(""); onInvalid(false); onChange(null); }}><Shapes aria-hidden="true" strokeWidth={1.75} className="size-4" /></IconChoice>
-      {SPACE_ICON_CHOICES.map((icon) => <IconChoice key={icon} label={icon} selected={value === icon} onSelect={() => { setTyped(""); onInvalid(false); onChange(icon); }}>{icon}</IconChoice>)}
+      <IconChoice label={t("spaces.iconDefault")} selected={value === null} onSelect={() => pick(null)}><SpaceIcon /></IconChoice>
+      {SPACE_ICON_NAMES.map((name) => <IconChoice key={name} label={t(`spaces.icons.${name}`)} selected={value === name} onSelect={() => pick(name)}><SpaceIcon icon={name} /></IconChoice>)}
     </div>
     <Input aria-label={t("spaces.iconTyped")} placeholder={t("spaces.iconTyped")} value={typed} maxLength={32}
-      onChange={(e) => { const next = e.target.value.trim(); setTyped(e.target.value); onInvalid(next !== "" && !isSpaceIcon(next)); if (isSpaceIcon(next)) onChange(next); }}
-      aria-invalid={typed.trim() !== "" && !isSpaceIcon(typed.trim())} className="h-8 text-[16px] md:text-[13px]" />
+      onChange={(e) => { const next = e.target.value.trim(); setTyped(e.target.value); onInvalid(next !== "" && !isSpaceEmoji(next)); if (isSpaceEmoji(next)) onChange(next); }}
+      aria-invalid={typed.trim() !== "" && !isSpaceEmoji(typed.trim())} className="h-8 text-[16px] md:text-[13px]" />
   </div>;
 }
 
 function IconChoice({ label, selected, onSelect, children }: { label: string; selected: boolean; onSelect: () => void; children: ReactNode }) {
   return <button type="button" role="radio" aria-checked={selected} aria-label={label} onClick={onSelect}
-    className={cn("flex size-7 items-center justify-center rounded-md text-[15px] leading-none text-muted-foreground outline-hidden hover:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring max-phone:size-8", selected && "bg-foreground/[0.1] text-foreground")}>{children}</button>;
+    className={cn("flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-phone:size-8", selected && "bg-foreground/[0.08] text-foreground hover:bg-foreground/[0.08]")}>{children}</button>;
 }
 
 function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: string) => void }) {

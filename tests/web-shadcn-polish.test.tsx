@@ -93,7 +93,7 @@ describe("shadcn UI upgrades", () => {
       theme: "dark" as const,
       onNavigate: vi.fn(),
       onStudyPage,
-      onSelectSession: vi.fn(),
+      onOpenSession: vi.fn(),
       onTheme: vi.fn(),
       onToggleTasks: vi.fn(),
     };
@@ -146,6 +146,7 @@ describe("shadcn UI upgrades", () => {
       sidebarRef: null,
       view: "study",
       onNavigate: () => {},
+      onOpenSpace: () => {},
       drawer: false,
       phone: false,
       inert: false,

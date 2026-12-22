@@ -9,6 +9,7 @@ import { SessionStore } from "../sessions/store.js";
 import { claudeSessionId } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, spaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isSpaceIcon } from "../spaces/limits.js";
 import { SpaceStore, type Space } from "../spaces/store.js";
 import { readSubsessionParents, readSubsessionTitles } from "../agent/subsessions/store.js";
 import { groupPolicyEntrySchema } from "../config-group-policies.js";
@@ -447,7 +448,7 @@ export class WebData {
       const id = webSessionId(key);
       const entry = entries.find((e) => e.channelKey === key);
       keys.set(id, key);
-      sessions.push({ id, title: space.title, kind: "space", writable: true, ...(space.icon ? { icon: space.icon } : {}),
+      sessions.push({ id, title: space.title, kind: "space", writable: true, ...(isSpaceIcon(space.icon) ? { icon: space.icon } : {}),
         lastActiveAt: entry?.lastActiveAt ?? null,
         stats: { contextUsed: entry?.stats?.contextUsed ?? 0, contextMax: entry?.stats?.contextMax ?? 0, contextEstimated: entry?.stats?.contextEstimated } });
     }

@@ -47,7 +47,7 @@ const spaces = () => page.getByRole("region", { name: "Spaces" });
 async function newSpace(name: string, icon?: string) {
   await page.getByRole("button", { name: "New space" }).click();
   await page.getByLabel("Name").fill(name);
-  if (icon) await page.getByRole("radio", { name: icon }).click();
+  if (icon) await page.getByRole("radio", { name: icon, exact: true }).click();
   await page.getByRole("button", { name: "Create" }).click();
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveAttribute("placeholder", `Write in ${name}`);
 }
@@ -63,10 +63,10 @@ async function longPress(target: Locator) {
 
 it("lists each space in its own section with its icon, one click away, and sets it up from its context menu", async () => {
   await open(1280, 800);
-  await newSpace("Rewrite", "✍️");
+  await newSpace("Rewrite", "Pen");
   const row = spaces().getByRole("button", { name: "Rewrite", exact: true });
   await browserExpect(row).toHaveAttribute("aria-current", "page");
-  await browserExpect(row).toContainText("✍️");
+  await browserExpect(row.locator("svg.lucide-pen-line")).toBeVisible();
   // Nothing to attach a file with: a space has no tools to read one.
   await browserExpect(page.getByRole("button", { name: /^Attach/ })).toBeDisabled();
   // Not in the conversation picker: it has its own section.
@@ -115,13 +115,13 @@ it("lists each space in its own section with its icon, one click away, and sets 
   await page.getByRole("button", { name: "Drafts: more" }).click();
   await page.getByRole("menuitem", { name: "Change icon…" }).click();
   // Text that is not one emoji keeps Save off, even with a choice made before it.
-  await page.getByRole("radio", { name: "🚀" }).click();
-  await page.getByLabel("Or type an emoji").fill("ok");
+  await page.getByRole("radio", { name: "Rocket" }).click();
+  await page.getByLabel("Or type an emoji").fill("star");
   await browserExpect(page.getByRole("button", { name: "Save" })).toBeDisabled();
-  await page.getByRole("radio", { name: "🚀" }).click();
+  await page.getByRole("radio", { name: "Rocket" }).click();
   await browserExpect(page.getByRole("button", { name: "Save" })).toBeEnabled();
   await page.getByRole("button", { name: "Save" }).click();
-  await browserExpect(renamed).toContainText("🚀");
+  await browserExpect(renamed.locator("svg.lucide-rocket")).toBeVisible();
   await newSpace("Notes");
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${SHOTS}/spaces-desktop-light.png` });
@@ -148,14 +148,14 @@ it("lists each space in its own section with its icon, one click away, and sets 
   await browserExpect(spaces().getByRole("button", { name: "Notes", exact: true })).toBeVisible();
 });
 
-it("looks right in the dark", async () => {
-  await open(1280, 800, "dark");
-  await newSpace("Rewrite", "✍️");
-  await newSpace("Notes", "📝");
+for (const scheme of ["light", "dark"] as const) it(`offers line icons, and an emoji typed instead (${scheme})`, async () => {
+  await open(1280, 800, scheme);
+  await newSpace("Rewrite", "Pen");
+  await newSpace("Notes", "Notebook");
   await newSpace("Plain");
   await spaces().getByRole("button", { name: "Notes", exact: true }).click({ button: "right" });
   await page.waitForTimeout(300);
-  await page.screenshot({ path: `${SHOTS}/spaces-desktop-dark.png` });
+  await page.screenshot({ path: `${SHOTS}/spaces-desktop-menu-${scheme}.png` });
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "New space" }).click();
   await page.getByLabel("Name").fill("Travel");
@@ -164,17 +164,108 @@ it("looks right in the dark", async () => {
   await page.getByLabel("Or type an emoji").fill("🧭");
   await browserExpect(page.getByRole("radiogroup", { name: "Icon" }).getByRole("radio", { checked: true })).toHaveCount(0);
   await page.waitForTimeout(400);
-  await page.screenshot({ path: `${SHOTS}/spaces-desktop-new-dark.png` });
+  await page.screenshot({ path: `${SHOTS}/spaces-desktop-new-${scheme}.png` });
   await page.getByRole("button", { name: "Create" }).click();
   await browserExpect(spaces().getByRole("button", { name: "Travel", exact: true })).toContainText("🧭");
+  // The emoji is kept as it was, and shown in the field, until a line icon replaces it.
+  const travel = spaces().getByRole("button", { name: "Travel", exact: true });
+  await travel.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Change icon…" }).click();
+  await browserExpect(page.getByLabel("Or type an emoji")).toHaveValue("🧭");
+  await page.keyboard.press("Escape");
+  await spaces().getByRole("button", { name: "Notes", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Change icon…" }).click();
+  await browserExpect(page.getByRole("radio", { name: "Notebook" })).toBeChecked();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SHOTS}/spaces-desktop-picker-${scheme}.png` });
+  await page.keyboard.press("Escape");
+  await travel.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Change icon…" }).click();
+  await page.getByRole("radio", { name: "Plane" }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await browserExpect(travel.locator("svg.lucide-plane")).toBeVisible();
+  await browserExpect(travel).not.toContainText("🧭");
 });
+
+for (const phone of [false, true]) {
+  it(`lights one place at a time, and Conversation leads from a space back to the owner's (${phone ? "phone" : "wide"})`, async () => {
+    await open(phone ? 375 : 1280, 812, "light", phone);
+    const field = page.getByRole("textbox", { name: "Message Tomo" });
+    const sidebar = page.locator("#sidebar");
+    const conversation = sidebar.getByRole("button", { name: "Conversation", exact: true });
+    const row = (name: string) => spaces().getByRole("button", { name, exact: true });
+    const menu = async () => { if (phone) { await page.getByRole("button", { name: /menu/i }).first().click(); await browserExpect(conversation).toBeVisible(); } };
+    /** The one lit place, to the eye and to a screen reader. */
+    const lit = async (name: string) => {
+      await browserExpect(sidebar.locator('[aria-current="page"]')).toHaveText([name]);
+      await browserExpect(sidebar.locator('nav [data-slot="selection-pill"], section [data-slot="selection-pill"]')).toHaveCount(1);
+      await browserExpect(sidebar.locator('[aria-current="page"] [data-slot="selection-pill"]')).toHaveCount(1);
+    };
+    /** The palette's ticked places. */
+    const ticked = async (names: RegExp[]) => {
+      await page.keyboard.press("ControlOrMeta+k");
+      await browserExpect(page.getByRole("option").filter({ has: page.locator("svg.lucide-check") }).filter({ hasNotText: /theme|system/i })).toHaveText(names);
+      await page.keyboard.press("Escape");
+      await browserExpect(page.locator('[data-slot="command-dialog"]')).toHaveCount(0);
+    };
+
+    await menu();
+    await lit("Conversation");
+    await newSpace("Rewrite", "Pen");
+    await menu();
+    await lit("Rewrite");
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${SHOTS}/spaces-current-${phone ? "phone" : "desktop"}.png` });
+    await conversation.click();
+    await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
+    await menu();
+    await lit("Conversation");
+    await row("Rewrite").click();
+    await browserExpect(field).toHaveAttribute("placeholder", "Write in Rewrite");
+    if (!phone) await ticked([/^Rewrite/]);
+
+    // On another page the space last open is not lit; Conversation still leads to the owner's.
+    await menu();
+    await sidebar.getByRole("button", { name: "Shelf", exact: true }).click();
+    await menu();
+    await lit("Shelf");
+    // Drawn as the places above it are: same place, size, stroke and color.
+    const look = (target: Locator) => target.locator("svg").evaluate((svg) => {
+      const { width, height, color, strokeWidth } = getComputedStyle(svg);
+      return { x: svg.getBoundingClientRect().x, width, height, color, strokeWidth };
+    });
+    await page.mouse.move(0, 0);
+    await expect.poll(async () => JSON.stringify(await look(row("Rewrite"))) === JSON.stringify(await look(sidebar.getByRole("button", { name: "Home", exact: true })))).toBe(true);
+    await conversation.click();
+    await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
+
+    // From the palette too, both ways.
+    if (!phone) {
+      const pick = async (id: string) => { await page.keyboard.press("ControlOrMeta+k"); await page.getByRole("combobox").fill(id); await page.getByRole("option").first().click(); };
+      await pick("Rewrite");
+      await browserExpect(field).toHaveAttribute("placeholder", "Write in Rewrite");
+      await lit("Rewrite");
+      await pick("chat dm");
+      await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
+      await lit("Conversation");
+      // Its space deleted while it is open: Conversation is the way out.
+      await row("Rewrite").click();
+      await row("Rewrite").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Delete…" }).click();
+      await page.getByRole("button", { name: "Delete", exact: true }).click();
+      await browserExpect(row("Rewrite")).toHaveCount(0);
+      await conversation.click();
+      await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
+    }
+  });
+}
 
 for (const scheme of ["light", "dark"] as const) {
   it(`fits a phone (${scheme}): the drawer lists the spaces, a long press opens the menu, nothing runs off the side`, async () => {
     await open(375, 812, scheme, true);
     await page.getByRole("button", { name: /menu/i }).first().click();
     await page.waitForTimeout(400);
-    await newSpace("改写", "✍️");
+    await newSpace("改写", "Pen");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.getByRole("button", { name: /menu/i }).first().click();
     await page.waitForTimeout(400);
@@ -187,5 +278,11 @@ for (const scheme of ["light", "dark"] as const) {
     await page.waitForTimeout(400);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.screenshot({ path: `${SHOTS}/spaces-phone-instructions-${scheme}.png` });
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await longPress(spaces().getByRole("button", { name: "改写", exact: true }));
+    await page.getByRole("menuitem", { name: "Change icon…" }).click();
+    await browserExpect(page.getByRole("radio", { name: "Pen", exact: true })).toBeChecked();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${SHOTS}/spaces-phone-picker-${scheme}.png` });
   });
 }

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { instructionsRevision, SpaceError, spacesDir, SpaceStore } from "../src/spaces/store.js";
-import { isSpaceIcon, MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACES, SPACE_ICON_CHOICES } from "../src/spaces/limits.js";
+import { MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACES, SPACE_ICON_NAMES } from "../src/spaces/limits.js";
 import { buildSpacePrompt } from "../src/spaces/prompt.js";
 import { spaceContextFor } from "../src/spaces/context.js";
 import { SPACE_MEMORY_CORE_KB } from "../src/workspace/memory-index.js";
@@ -40,7 +40,7 @@ describe("SpaceStore", () => {
     expect(code(() => store.update("c9", { title: "x" }))).toBe("space_not_found");
   });
 
-  it("keeps one emoji as an icon, takes null as the default again, and refuses anything else", () => {
+  it("keeps a line icon's name or one emoji as an icon, takes null as the default again, and refuses anything else", () => {
     expect(store.create("Rewrite", "✍️")).toMatchObject({ icon: "✍️" });
     expect(store.update("c1", { icon: "👨‍👩‍👧" }).icon).toBe("👨‍👩‍👧");
     expect(store.update("c1", { icon: "🇯🇵" }).icon).toBe("🇯🇵");
@@ -50,7 +50,12 @@ describe("SpaceStore", () => {
     expect(store.update("c1", { icon: "1️⃣" }).icon).toBe("1️⃣");
     expect(store.update("c1", { icon: "🏴󠁧󠁢󠁳󠁣󠁴󠁿" }).icon).toBe("🏴󠁧󠁢󠁳󠁣󠁴󠁿");
     expect(store.update("c1", { icon: "🇯🇵" }).icon).toBe("🇯🇵");
+    for (const name of SPACE_ICON_NAMES) expect(store.update("c1", { icon: name }).icon).toBe(name);
+    expect(new Set(SPACE_ICON_NAMES).size).toBe(SPACE_ICON_NAMES.length);
+    store.update("c1", { icon: "🇯🇵" });
     const refused = [
+      // Not a name on the list, however close.
+      "no-such-icon", "Flask", "flask ", "flask-conical", "lucide:flask", "toString", "0", ["flask"],
       "", "a", "ab", "1", "<b>", "x".repeat(40), 1, true, {},
       // Two emoji, a repeated skin tone, a combining mark, a bare regional indicator.
       "🚀🚀", "👍🏽🏽", "🚀\u0301", "e\u0301", "🇯",
@@ -65,9 +70,6 @@ describe("SpaceStore", () => {
     }
     // None of the refused ones was written.
     expect(new SpaceStore(home).get("c1")?.icon).toBe("🇯🇵");
-    // Every icon the picker offers is one the store takes.
-    expect(SPACE_ICON_CHOICES.filter((icon) => !isSpaceIcon(icon))).toEqual([]);
-    expect(new Set(SPACE_ICON_CHOICES).size).toBe(SPACE_ICON_CHOICES.length);
   });
 
   it("stops at the limit", () => {
@@ -104,10 +106,10 @@ describe("SpaceStore", () => {
     }
   });
 
-  it("refuses an entry whose icon is not one emoji, for reading and writing, and leaves the file as it was", () => {
+  it("refuses an entry whose mark of deletion is not a time, for reading and writing, and leaves the file as it was", () => {
     mkdirSync(spacesDir(home), { recursive: true });
     const file = join(spacesDir(home), "spaces.json");
-    for (const entry of [{ icon: "ab" }, { icon: 1 }, { icon: null }, { icon: "" }, { archivedAt: "yes" }, { archivedAt: null }]) {
+    for (const entry of [{ archivedAt: "yes" }, { archivedAt: null }]) {
       const raw = JSON.stringify({ nextId: 2, spaces: [{ id: "c1", title: "A", createdAt: 1, ...entry }] });
       writeFileSync(file, raw);
       expect(code(() => store.list()), raw).toBe("space_store_unreadable");
@@ -115,6 +117,18 @@ describe("SpaceStore", () => {
       expect(code(() => store.create("C")), raw).toBe("space_store_unreadable");
       expect(readFileSync(file, "utf8")).toBe(raw);
     }
+  });
+
+  it("reads an entry whose icon it does not know, and keeps that icon through a change to something else", () => {
+    mkdirSync(spacesDir(home), { recursive: true });
+    const file = join(spacesDir(home), "spaces.json");
+    writeFileSync(file, JSON.stringify({ nextId: 4, spaces: [{ id: "c1", title: "A", icon: "from-a-later-version", createdAt: 1 }, { id: "c2", title: "B", icon: "🧪", createdAt: 2 }, { id: "c3", title: "C", icon: 1, createdAt: 3 }] }));
+    expect(store.list().map((s) => s.title)).toEqual(["A", "B", "C"]);
+    store.update("c1", { title: "A2" });
+    store.create("D", "flask");
+    const { spaces } = JSON.parse(readFileSync(file, "utf8")) as { spaces: { icon?: unknown }[] };
+    expect(spaces.map((s) => s.icon)).toEqual(["from-a-later-version", "🧪", undefined, "flask"]);
+    expect(store.update("c1", { icon: "star" }).icon).toBe("star");
   });
 
   it("reads a list from before icons, ignoring its pinned whatever it is, and writes it back without", () => {
@@ -195,9 +209,12 @@ describe("a space's prompt", () => {
 });
 
 describe("the web's space requests", () => {
-  it("take an icon only as one emoji, null only to clear it, no pinned any more, and a delete only confirmed", async () => {
+  it("take an icon only as a known name or one emoji, null only to clear it, no pinned any more, and a delete only confirmed", async () => {
     const { spaceCreateSchema, spaceDeleteSchema, spaceUpdateSchema } = await import("../src/web/space-protocol.js");
     expect(spaceCreateSchema.safeParse({ title: "A", icon: "🚀" }).success).toBe(true);
+    expect(spaceCreateSchema.safeParse({ title: "A", icon: "flask" }).success).toBe(true);
+    expect(spaceUpdateSchema.safeParse({ icon: "flask" }).success).toBe(true);
+    expect(spaceUpdateSchema.safeParse({ icon: "flask-conical" }).success).toBe(false);
     expect(spaceCreateSchema.safeParse({ title: "A", icon: "ab" }).success).toBe(false);
     expect(spaceCreateSchema.safeParse({ title: "A", icon: null }).success).toBe(false);
     expect(spaceUpdateSchema.safeParse({ icon: null }).success).toBe(true);

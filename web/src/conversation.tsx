@@ -44,6 +44,8 @@ function revokeSentImages(requestId: string, entry?: SentAttachments) {
 }
 const PREVIEW_GRACE_MS = 10_000;
 const HOLD_MS = 400;
+/** After what came is laid out and the view is at its end again (a frame or two): not in the same frame. */
+const LET_GO_AFTER_MS = 100;
 
 /** `panel`: open beside Home's room or the Shelf, pinned when wide, modal when narrow. */
 export const Conversation = memo(function Conversation({ store, agent, session, sessionId, ownerConversation, history: loaded, hidden, inert, panel }: {
@@ -66,7 +68,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const sessionActivity = useWebSelector(store, (s) => s.activity[sessionId] ?? "");
   const revision = useWebSelector(store, (s) => s.revision);
 
-  const { status: historyStatus, reload, loadOlder } = loaded;
+  const { status: historyStatus, reload, loadOlder, cut, letGo: letGoOfOld, gone } = loaded;
   const history = useSettledHistory(loaded.history, allBlocks);
   const intro = useIntro(!!sessionId && historyStatus !== "loading");
   // Only a wait on screen counts: one behind another view showed no skeleton.
@@ -157,12 +159,12 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     },
   }), [canAttach, filesOn]);
 
-  const durable = useMemo(() => recordedReplyIds(history), [history]);
+  const durable = useMemo(() => recordedReplyIds(history, gone), [history, gone]);
   useEffect(() => { store.discardRecordedBlocks(durable); }, [durable, store]);
   const blocks = useMemo(() => allBlocks.filter((b) => b.sessionId === sessionId && !durable.has(b.turnId ?? b.requestId)), [allBlocks, sessionId, durable]);
   const sentIds = useMemo(() => new Set(Object.keys(sent)), [sent]);
-  const pendingUsers = useMemo(() => pendingUserMessages(requests, history, sessionId, sentIds), [requests, history, sessionId, sentIds]);
-  const pendingWithoutSent = useMemo(() => pendingUserMessages(requests, history, sessionId), [requests, history, sessionId]);
+  const pendingUsers = useMemo(() => pendingUserMessages(requests, history, sessionId, sentIds, gone), [requests, history, sessionId, sentIds, gone]);
+  const pendingWithoutSent = useMemo(() => pendingUserMessages(requests, history, sessionId, undefined, gone), [requests, history, sessionId, gone]);
   const requestById = useMemo(() => new Map(requests.map((r) => [r.requestId, r])), [requests]);
 
   // Once a sent request is recorded in canonical history (or refused), release its preview ObjectURLs.
@@ -276,6 +278,16 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     const before = parsed[index - 1];
     return row.message.role === "assistant" && own?.body.trim() === "NO_REPLY" && !!before?.parsed.tapback && !pilled.has(before.message.id);
   };
+  // Hours in one tab: what is far above the end goes back to "Load earlier", but only as something new comes and with
+  // nobody up there. A message waiting for its owner's say (resend, dismiss) stays.
+  const waiting = requests.some((request) => request.sessionId === sessionId && awaitingOwner(request));
+  const newest = history.messages.at(-1)?.id, newestSeen = useRef(newest);
+  useEffect(() => {
+    if (newestSeen.current === newest) return; // An earlier page was read, by a reader who wants it.
+    if (!cut || waiting) { newestSeen.current = newest; return; }
+    const timer = setTimeout(() => { newestSeen.current = newest; if (scroller.current?.idleAbove(rowId(cut))) letGoOfOld(); }, LET_GO_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [cut, waiting, newest, letGoOfOld]);
   const claim = useCallback((key: string) => scroller.current?.claim(key), []);
   const onSent = useCallback((requestId: string, value: SentAttachments) => setSent((old) => ({ ...old, [requestId]: value })), []);
   const onDismiss = useCallback(() => setConfirmDismiss(null), []);

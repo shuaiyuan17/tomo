@@ -4,6 +4,13 @@ import type { HistoryMessage, HistoryPage } from "../../src/web/protocol.js";
 
 export type HistoryStatus = "loading" | "loading-older" | "ready" | "error";
 const EMPTY: HistoryPage = { messages: [], nextCursor: null };
+/** More messages than this, and the older ones may go back to what "Load earlier" reads (`letGo`). Two pages: one stays. */
+const MAX_LOADED = 200;
+/** Where the latest page read begins, and the cursor to what is before it. */
+type Tail = { id: string; cursor: string };
+/** The messages let go, by the ids that say a request, or a turn's reply, is recorded: `history` no longer does. */
+export type Gone = { sent: ReadonlySet<string>; replies: ReadonlySet<string> };
+export const NOTHING_GONE: Gone = { sent: new Set(), replies: new Set() };
 
 function sameStringList(a?: readonly string[], b?: readonly string[]): boolean {
   if (a === b) return true;
@@ -59,15 +66,22 @@ export function mergeOlder(old: HistoryPage, page: HistoryPage, cursor: string):
   return { revision: page.revision, messages: [...page.messages.filter((m) => !known.has(m.id)), ...old.messages], nextCursor: page.nextCursor };
 }
 
+/** The message a long history would begin with once cut to the latest page; undefined when it is short enough. One that was loaded whole goes on from the latest page's cursor too. */
+function cutAt(history: HistoryPage, tail: Tail | null): HistoryMessage | undefined {
+  if (!tail || history.messages.length <= MAX_LOADED) return undefined;
+  const at = history.messages.findIndex((m) => m.id === tail.id);
+  return at > 0 ? history.messages[at] : undefined;
+}
+
 /** Re-reads the latest page whenever `revision` changes or `reload` is called. */
 export function useHistory(sessionId: string, revision: number) {
   // One state, so a response is judged in an updater against what is loaded then, not a lagging render.
   // `restarts`: an updater dropped everything to start again from the latest page.
-  const [state, setState] = useState<{ sessionId: string; history: HistoryPage; status: HistoryStatus; restarts: number }>(
-    { sessionId, history: EMPTY, status: "loading", restarts: 0 });
+  const [state, setState] = useState<{ sessionId: string; history: HistoryPage; status: HistoryStatus; restarts: number; tail: Tail | null; gone: Gone }>(
+    { sessionId, history: EMPTY, status: "loading", restarts: 0, tail: null, gone: NOTHING_GONE });
   // Reset before the children render; a later visit to the same session is a new generation too.
-  const { history, status, restarts } = state;
-  if (state.sessionId !== sessionId) setState({ sessionId, history: EMPTY, status: "loading", restarts: restarts + 1 });
+  const { history, status, restarts, tail, gone } = state;
+  if (state.sessionId !== sessionId) setState({ sessionId, history: EMPTY, status: "loading", restarts: restarts + 1, tail: null, gone: NOTHING_GONE });
   const [reloads, setReloads] = useState(0);
   const olderRequest = useRef<AbortController | null>(null);
   useEffect(() => () => { olderRequest.current?.abort(); }, [sessionId, restarts]);
@@ -86,7 +100,10 @@ export function useHistory(sessionId: string, revision: number) {
         // replaced no longer matters.
         const pending = old.status === "loading-older" && old.history.nextCursor === next.nextCursor;
         const status = pending ? "loading-older" : "ready";
-        return old.history === next && old.status === status ? old : { ...old, history: next, status };
+        const [first] = page.messages;
+        const tail = first && page.nextCursor !== null ? { id: first.id, cursor: page.nextCursor } : null;
+        const sameTail = tail?.id === old.tail?.id && tail?.cursor === old.tail?.cursor;
+        return old.history === next && old.status === status && sameTail ? old : { ...old, history: next, status, tail: sameTail ? old.tail : tail };
       });
     }).catch(() => { if (!controller.signal.aborted) setState((old) => old.restarts === restarts ? { ...old, status: "error" } : old); });
     return () => controller.abort();
@@ -109,10 +126,22 @@ export function useHistory(sessionId: string, revision: number) {
       if (controller.signal.aborted) return;
       const rotated = error instanceof ApiError && error.status === 409 && error.code === "history_changed";
       setState((old) => old.restarts !== restarts || old.history.nextCursor !== cursor ? old
-        : rotated ? { sessionId, history: EMPTY, status: "loading", restarts: old.restarts + 1 }
+        : rotated ? { sessionId, history: EMPTY, status: "loading", restarts: old.restarts + 1, tail: null, gone: NOTHING_GONE }
         : { ...old, status: "error" });
     }
   }, [cursor, status, sessionId, restarts]);
 
-  return useMemo(() => ({ history, status, reload, loadOlder }), [history, status, reload, loadOlder]);
+  const cut = status === "ready" ? cutAt(history, tail) : undefined;
+  const letGo = useCallback(() => setState((old) => {
+    const first = old.status === "ready" ? cutAt(old.history, old.tail) : undefined;
+    if (!first) return old;
+    const at = old.history.messages.indexOf(first);
+    const sent = new Set(old.gone.sent), replies = new Set(old.gone.replies);
+    for (const m of old.history.messages.slice(0, at)) {
+      if (m.role === "user") { if (m.requestId) sent.add(m.requestId); }
+      else for (const id of [m.requestId, m.turnId]) if (id) replies.add(id);
+    }
+    return { ...old, history: { ...old.history, messages: old.history.messages.slice(at), nextCursor: old.tail!.cursor }, gone: { sent, replies } };
+  }), []);
+  return useMemo(() => ({ history, status, reload, loadOlder, cut, letGo, gone }), [history, status, reload, loadOlder, cut, letGo, gone]);
 }

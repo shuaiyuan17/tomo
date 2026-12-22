@@ -79,6 +79,7 @@ Scrolling never moves you against your intent.
 - A message you send moves near the top, under a slice of the previous one; the reply grows below, and once it fills the screen the view follows its end.
 - The view follows only while you are at the end. Scrolling up (wheel, touch, keys, scrollbar) or jumping to a quote lets go; a new message, even a channel's new question, does not pull you.
 - "Load earlier messages", pictures loading and tool groups opening keep your place.
+- A page open for hours keeps 100 to 200 messages, not the whole day's: as something new comes while you are at the end, what is above the latest 100 goes back behind "Load earlier messages". Never while you are further up, are pulling past the end, or have something up there in use (selected text, focus, an open file, a recording playing), nor while an interrupted message waits for you to resend or dismiss it.
 - With content below and something new or the end out of view, a pill above the composer says "2 new messages" and jumps to the end (following again); focus stays in the conversation. Jumps are instant with reduced motion.
 
 ### Message meta and layout

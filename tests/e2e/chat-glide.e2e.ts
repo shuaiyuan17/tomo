@@ -419,9 +419,10 @@ it("a flick that goes on past the end never scrolls the list (it would end Safar
   const page = await open();
   await history(page).hover();
   await countWrites(page);
-  const heard = history(page).evaluate((el) => new Promise<void>((done) => { let n = 0; el.addEventListener("wheel", () => { if (++n === 8) done(); }); }));
+  const wheels = () => page.evaluate(() => (window as typeof window & { wheels$: number }).wheels$);
+  await history(page).evaluate((el) => { const w = window as typeof window & { wheels$: number }; w.wheels$ = 0; el.addEventListener("wheel", () => { w.wheels$++; }); });
   for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 40);
-  await heard;
+  await browserExpect.poll(wheels).toBe(8);
   await page.waitForTimeout(200);
   expect(await writes(page)).toBe(0);
   inbound("Came after.\n\nWith more.", "assistant");

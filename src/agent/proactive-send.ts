@@ -12,6 +12,7 @@ import {
   isGroupSessionKey,
   dmIdentityFromSessionKey,
   isDmSessionKey,
+  parseRawSessionKey,
 } from "../sessions/keys.js";
 import { extractAttachments, isExistingFile, isSilentReply, type AttachableCheck } from "./text-utils.js";
 import { attachmentRefusalReason, isPrivateAttachmentPath } from "./private-memory-guard.js";
@@ -34,6 +35,21 @@ export interface ReactedMessage { session: string; channel: string; at: number; 
 const MAX_INBOUND_RECORDS = 1_000;
 /** What ReactedMessage carries of the text: enough to tell two messages of one second (Telegram's grain) apart. */
 const REACTED_TEXT_LIMIT = 60;
+
+/**
+ * The chats a turn's chat action (react, edit, unsend, rename) may touch, and
+ * the groups `list_sessions` names to it: any for the owner's own turn, the
+ * turn's own chat for a group's, none for a turn spanning several chats.
+ */
+export type ChatReach = "any" | "none" | { channelName: string; chatId: string };
+
+/** The refusal for an action in a chat out of `reach`; undefined when it is in reach. Checked before the chat is read. */
+function outOfReach(reach: ChatReach, channelName: string, chatId: string): { ok: false; error: string } | undefined {
+  if (reach === "any") return undefined;
+  if (reach === "none") return { ok: false, error: "This turn's messages come from more than one chat, so it can act in none of them. Answer in text instead." };
+  if (reach.channelName === channelName && reach.chatId === chatId) return undefined;
+  return { ok: false, error: "This turn belongs to a group chat: it can act only on that chat's own messages, not in another conversation." };
+}
 
 export interface SessionCatalog {
   /** The one person Tomo works for; pass `name` (or "owner") to send_message. */
@@ -452,7 +468,7 @@ export class ProactiveSendService {
   }
 
   /** Rename a group chat via its channel API and persist the local title immediately. */
-  async renameGroupChat(target: string, title: string): Promise<SendResult> {
+  async renameGroupChat(target: string, title: string, reach: ChatReach = "any"): Promise<SendResult> {
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       return { ok: false, error: "Group title cannot be empty" };
@@ -468,6 +484,8 @@ export class ProactiveSendService {
     if (!isGroupSessionKey(rawKey)) {
       return { ok: false, error: `Target "${target}" is not a group chat session` };
     }
+    const refused = outOfReach(reach, replyTarget.channelName, replyTarget.chatId);
+    if (refused) return refused;
 
     const channel = this.deps.getChannel(replyTarget.channelName);
     if (!channel) {
@@ -493,7 +511,7 @@ export class ProactiveSendService {
    * React/tapback to a provider message in a session: the latest inbound one
    * by default, or the newest recent message whose text contains `match`.
    */
-  async reactToMessage(target: string, reaction: MessageReaction, remove = false, match?: string): Promise<SendResult> {
+  async reactToMessage(target: string, reaction: MessageReaction, remove = false, match?: string, reach: ChatReach = "any"): Promise<SendResult> {
     const resolved = this.resolveSendTarget(target);
     if (!resolved) {
       return { ok: false, error: `Unknown target "${target}". Use the current session key or call list_sessions.` };
@@ -508,6 +526,9 @@ export class ProactiveSendService {
     const chatRef = resolved.rawReplyTarget
       ?? latest
       ?? { channelName: resolved.replyTarget.channelName, chatId: resolved.replyTarget.chatId };
+    // Before `match` reads the chat: a miss would tell what is not in it.
+    const outside = outOfReach(reach, chatRef.channelName, chatRef.chatId);
+    if (outside) return outside;
 
     const channel = this.deps.getChannel(chatRef.channelName);
     if (!channel) {
@@ -533,6 +554,8 @@ export class ProactiveSendService {
       // pinned scope: react where the message lives.
       chatId = latest.chatId;
       messageId = latest.messageId;
+      const elsewhere = outOfReach(reach, chatRef.channelName, chatId);
+      if (elsewhere) return elsewhere;
     }
 
     try {
@@ -553,13 +576,13 @@ export class ProactiveSendService {
    * recent own message by default, or the newest own message whose text
    * contains `match`.
    */
-  async editSentMessage(target: string, rawNewText: string, match?: string): Promise<SendResult> {
+  async editSentMessage(target: string, rawNewText: string, match?: string, reach: ChatReach = "any"): Promise<SendResult> {
     const newText = rawNewText;
     if (!newText.trim()) {
       return { ok: false, error: "Edited message text cannot be empty" };
     }
 
-    const resolved = this.resolveOwnMessage(target, match, "editMessage");
+    const resolved = this.resolveOwnMessage(target, match, "editMessage", reach);
     if (!resolved.ok) return resolved;
 
     try {
@@ -578,8 +601,8 @@ export class ProactiveSendService {
    * recent own message by default, or the newest own message whose text
    * contains `match`.
    */
-  async unsendMessage(target: string, match?: string): Promise<SendResult> {
-    const resolved = this.resolveOwnMessage(target, match, "unsendMessage");
+  async unsendMessage(target: string, match?: string, reach: ChatReach = "any"): Promise<SendResult> {
+    const resolved = this.resolveOwnMessage(target, match, "unsendMessage", reach);
     if (!resolved.ok) return resolved;
 
     try {
@@ -602,6 +625,7 @@ export class ProactiveSendService {
     target: string,
     match: string | undefined,
     capability: "editMessage" | "unsendMessage",
+    reach: ChatReach,
   ): { ok: true; channel: Channel; chatId: string; message: RecentChatMessage; sessionKey: string } | { ok: false; error: string } {
     const resolved = this.resolveSendTarget(target);
     if (!resolved) {
@@ -615,6 +639,8 @@ export class ProactiveSendService {
     const chatRef = resolved.rawReplyTarget
       ?? latest
       ?? { channelName: resolved.replyTarget.channelName, chatId: resolved.replyTarget.chatId };
+    const outside = outOfReach(reach, chatRef.channelName, chatRef.chatId);
+    if (outside) return outside;
 
     const channel = this.deps.getChannel(chatRef.channelName);
     if (!channel) {
@@ -699,8 +725,8 @@ export class ProactiveSendService {
   /** Catalog of valid send_message targets, with friendly metadata for groups. Backs the `list_sessions` tool.
    *  Uses active entries (not just linked SDK sessions) so groups known only
    *  through metadata (summoned before ever running their own turn) are
-   *  still listed as send targets. */
-  listSessionCatalog(): SessionCatalog {
+   *  still listed as send targets. A group's turn is shown its own chat only. */
+  listSessionCatalog(reach: ChatReach = "any"): SessionCatalog {
     const owner = config.owner
       ? { name: config.owner.name, ...(config.owner.displayName ? { displayName: config.owner.displayName } : {}) }
       : null;
@@ -709,6 +735,8 @@ export class ProactiveSendService {
     for (const entry of this.deps.listActiveEntries()) {
       const key = entry.channelKey;
       if (!isGroupSessionKey(key)) continue;
+      const chat = parseRawSessionKey(key);
+      if (!chat || outOfReach(reach, chat.channelName, chat.chatId)) continue;
       groups.push({
         key,
         ...(entry.chatTitle ? { title: entry.chatTitle } : {}),

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
 import { buildTomoInternalTools } from "../src/mcp/internal-server.js";
 import { toolOutcome } from "../src/web/activity.js";
+import { MIXED_AUDIENCE_KEY } from "../src/agent/audience.js";
 import { join } from "node:path";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
@@ -195,10 +196,11 @@ describe("DM message routing", () => {
     };
     const here = await react(session);
     expect(toolOutcome("mcp__tomo-internal__react_to_message", here)).toEqual({ reacted: { channel: "telegram", at: 1_700_000_000_456, text: "ok" } });
-    // Called from another conversation: nothing of this one's message comes back.
+    // Called from a group's conversation: refused, and nothing of this one's message comes back.
     const elsewhere = await react("telegram:-100other");
-    expect(elsewhere).toBe("OK. Reaction sent.");
-    expect(toolOutcome("mcp__tomo-internal__react_to_message", elsewhere)).toEqual({});
+    expect(elsewhere).toMatch(/only on that chat's own messages/);
+    expect(elsewhere).not.toContain("ok");
+    expect(tg.reacted.map((r) => r.chatId)).toEqual(["12345", "12345", "12345"]);
     await agent.stop();
   });
 
@@ -220,6 +222,86 @@ describe("DM message routing", () => {
     spy.mockResolvedValueOnce(reacted("12345"));
     expect(await call()).toContain("Target: ");
     await agent.stop();
+  });
+
+  describe("a group's turn acts only in its own chat", () => {
+    type Tool = { name: string; handler: (args: never, extra: never) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> };
+    const OUT_OF_REACH = /only on that chat's own messages/;
+
+    async function setUp() {
+      resetConfig({ identities: [ownerIdentity("owner", { telegram: "12345" })] });
+      const agent = new Agent();
+      const tg = new MockChannel("telegram");
+      const edited: string[] = [];
+      const unsent: string[] = [];
+      Object.assign(tg, {
+        recentMessages: () => [{ id: "mine", text: "hello there", timestamp: 1, fromMe: true }, { id: "theirs", text: "hello there", timestamp: 1, fromMe: false }],
+        editMessage: async (chatId: string) => { edited.push(chatId); },
+        unsendMessage: async (chatId: string) => { unsent.push(chatId); },
+      });
+      agent.addChannel(tg);
+      mockSdk.responseFn = () => "NO_REPLY";
+      await tg.simulateMessage(makeMsg({ id: "dm-1", chatId: "12345", text: "private" }));
+      await tg.simulateMessage(makeMsg({ id: "g-1", chatId: "-100grp", text: "ours", isGroup: true, chatTitle: "Ours" }));
+      await tg.simulateMessage(makeMsg({ id: "o-1", chatId: "-100other", text: "theirs", isGroup: true, chatTitle: "Theirs" }));
+      await drainQueue(agent);
+      const tools = (caller: string) => buildTomoInternalTools(agent.toolPorts, caller) as unknown as Tool[];
+      const call = async (caller: string, name: string, args: Record<string, unknown>) => {
+        const tool = tools(caller).find((t) => t.name === name);
+        if (!tool) throw new Error(`no ${name}`);
+        return (await tool.handler(args as never, undefined as never)).content[0].text;
+      };
+      return { agent, tg, edited, unsent, call };
+    }
+
+    const listedGroups = (text: string) => (JSON.parse(text) as { groups: Array<{ key: string }> }).groups.map((g) => g.key);
+
+    it("on the group's own session: every chat action elsewhere is refused, its own chat works, and it lists only itself", async () => {
+      const { agent, tg, edited, unsent, call } = await setUp();
+      const group = "telegram:-100grp";
+      for (const target of ["owner", "telegram:12345", "telegram:-100other"]) {
+        expect(await call(group, "react_to_message", { target, reaction: "like", remove: false })).toMatch(OUT_OF_REACH);
+        expect(await call(group, "react_to_message", { target, reaction: "like", remove: false, match: "hello" })).toMatch(OUT_OF_REACH);
+        expect(await call(group, "edit_message", { target, new_text: "rewritten" })).toMatch(OUT_OF_REACH);
+        expect(await call(group, "unsend_message", { target })).toMatch(OUT_OF_REACH);
+      }
+      expect(await call(group, "rename_group_chat", { target: "telegram:-100other", title: "Renamed" })).toMatch(OUT_OF_REACH);
+      expect([tg.reacted, edited, unsent, tg.renamed]).toEqual([[], [], [], []]);
+
+      expect(await call(group, "react_to_message", { target: group, reaction: "like", remove: false })).toMatch(/^OK/);
+      expect(await call(group, "edit_message", { target: group, new_text: "rewritten" })).toBe("OK. Message edited.");
+      expect(await call(group, "unsend_message", { target: group })).toBe("OK. Message unsent.");
+      expect(await call(group, "rename_group_chat", { target: group, title: "Renamed" })).toMatch(/^OK/);
+      expect(tg.reacted.map((r) => r.chatId)).toEqual(["-100grp"]);
+      expect([edited, unsent, tg.renamed.map((r) => r.chatId)]).toEqual([["-100grp"], ["-100grp"], ["-100grp"]]);
+
+      expect(listedGroups(await call(group, "list_sessions", {}))).toEqual([group]);
+      await agent.stop();
+    });
+
+    it("summoned into the owner's session: the group's own chat only; a turn spanning several chats, none; the owner's own turn, every chat", async () => {
+      const { agent, tg, edited, call } = await setUp();
+      const isOwn = vi.spyOn(agent.toolPorts.turns, "isOwnAudienceTurn").mockReturnValue(false);
+      const scoped = vi.spyOn(agent.toolPorts.turns, "scopedCallerKey").mockReturnValue("telegram:-100grp");
+      expect(await call("dm:owner", "edit_message", { target: "owner", new_text: "rewritten" })).toMatch(OUT_OF_REACH);
+      expect(await call("dm:owner", "rename_group_chat", { target: "telegram:-100other", title: "Renamed" })).toMatch(OUT_OF_REACH);
+      expect(await call("dm:owner", "react_to_message", { target: "telegram:-100other", reaction: "like", remove: false })).toMatch(OUT_OF_REACH);
+      expect(listedGroups(await call("dm:owner", "list_sessions", {}))).toEqual(["telegram:-100grp"]);
+      expect(await call("dm:owner", "edit_message", { target: "telegram:-100grp", new_text: "rewritten" })).toBe("OK. Message edited.");
+
+      scoped.mockReturnValue(MIXED_AUDIENCE_KEY);
+      expect(await call("dm:owner", "edit_message", { target: "telegram:-100grp", new_text: "again" })).toMatch(/more than one chat/);
+      expect(listedGroups(await call("dm:owner", "list_sessions", {}))).toEqual([]);
+      expect(edited).toEqual(["-100grp"]);
+
+      isOwn.mockReturnValue(true);
+      scoped.mockReturnValue("dm:owner");
+      expect(await call("dm:owner", "react_to_message", { target: "telegram:-100other", reaction: "like", remove: false })).toMatch(/^OK/);
+      expect(await call("dm:owner", "rename_group_chat", { target: "telegram:-100other", title: "Renamed" })).toMatch(/^OK/);
+      expect(listedGroups(await call("dm:owner", "list_sessions", {})).sort()).toEqual(["telegram:-100grp", "telegram:-100other"]);
+      expect(tg.reacted.map((r) => r.chatId)).toEqual(["-100other"]);
+      await agent.stop();
+    });
   });
 
   it("names nothing for a message it never saw come in (no guess)", async () => {

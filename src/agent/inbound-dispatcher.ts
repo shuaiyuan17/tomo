@@ -2,7 +2,7 @@ import type { Channel, IncomingMessage } from "../channels/types.js";
 import { config } from "../config.js";
 import type { CredentialBroker } from "../credentials/broker.js";
 import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
-import { formatDateTime, joinText, ownerT, type OwnerText } from "../i18n/index.js";
+import { formatDateTime, joinText, ownerT } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { McpOAuthManager } from "../mcp/oauth.js";
 import type { PermissionBroker } from "../permissions/broker.js";
@@ -14,17 +14,14 @@ import { turnOutcome, type BackgroundTurns } from "./background-turns.js";
 import type { BlockedInboundLog } from "./blocked-inbound-log.js";
 import type { DeferredGroupTurns, DeferredTurn, WaitingTurn } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
-import type { DurableInbox } from "./durable-inbox.js";
 import { InboundBatcher, type InboundItem } from "./inbound-batcher.js";
+import type { InboxCustody } from "./inbound-queue.js";
 import { inboxIdsOf, type InboundTranscript } from "./inbound-transcript.js";
 import type { InboundTurns } from "./inbound-turns.js";
 import { SteerDeclinedError } from "./sdk-result.js";
 import type { LiveSessionManager } from "./live-session-manager.js";
 import type { TaskOwnerRouting } from "./subsessions/owner-routing.js";
 import type { TurnScope } from "./turn-scope.js";
-
-/** Owner DMs about inbox faults: at most one per this window. */
-const INBOX_FAULT_NOTICE_MS = 10 * 60_000;
 
 /**
  * The durable inbox could not persist an inbound message from a channel that
@@ -52,13 +49,12 @@ export interface InboundDispatcherDeps {
   backgroundTurns: () => BackgroundTurns;
   credentialBroker: () => CredentialBroker | null;
   permissionBroker: () => PermissionBroker;
-  inbox: () => DurableInbox | undefined;
   hasSubsessions: () => boolean;
   isOwnAudienceTurn: (sessionKey: string) => boolean;
   isStopping: () => boolean;
   isRestoring: () => boolean;
   enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
-  notifyOwner: (text: OwnerText) => Promise<boolean>;
+  custody: InboxCustody;
   transcript: Pick<InboundTranscript, "recordInboundItems">;
 }
 
@@ -73,8 +69,6 @@ export class InboundDispatcher {
   readonly queuedInbound = new Map<symbol, QueuedInboundWork>();
   /** Set once `recordUnprocessedInbound` has swept `queuedInbound`. */
   private inboundDrained = false;
-  /** Throttle for reportInboxFault's owner DM. */
-  private lastInboxFaultNoticeAt = 0;
   readonly batcher: InboundBatcher;
 
   constructor(private readonly deps: InboundDispatcherDeps) {
@@ -141,7 +135,7 @@ export class InboundDispatcher {
     if (taskKey) resolution = { ...resolution, sessionKey: taskKey };
 
     let inboxId: string | undefined;
-    const inbox = this.deps.inbox();
+    const inbox = this.deps.custody.inbox;
     if (inbox && channel.name !== "web" && !(config.groupSecret && message.text.trim() === config.groupSecret)) {
       const persisted = inbox.accept(channel.name, message, resolution);
       if (persisted.status === "duplicate") {
@@ -153,7 +147,7 @@ export class InboundDispatcher {
         if (channel.redeliversUnacknowledged) {
           throw new InboxPersistError(channel.name, message.id);
         }
-        this.reportInboxFault(
+        this.deps.custody.reportFault(
           ownerT("notices")("inbox.unsaved", { channel: channel.name }),
           { channel: channel.name, messageId: message.id },
         );
@@ -204,7 +198,7 @@ export class InboundDispatcher {
     for (const item of items) {
       if (!allowed.includes(item)) item.channel.settleMessage?.(item.message.id, "refused");
     }
-    this.deps.inbox()?.markDone(inboxIdsOf(items.filter((item) => !allowed.includes(item))));
+    this.deps.custody.inbox?.markDone(inboxIdsOf(items.filter((item) => !allowed.includes(item))));
     const routed = allowed.map((item) => this.rerouteQueuedItemToActiveSummon(item));
     const [received] = allowed;
     const [first] = routed;
@@ -224,9 +218,9 @@ export class InboundDispatcher {
         requeued: () => { progress.requeued = true; },
         cutShort: (selfRestart) => {
           progress.cutShort = true;
-          if (selfRestart) this.deps.inbox()?.markSelfRestart(inboxIds, selfRestart.reason);
+          if (selfRestart) this.deps.custody.inbox?.markSelfRestart(inboxIds, selfRestart.reason);
         },
-        onPromptHandedOff: () => { progress.handedOff = true; this.markInboxStarted(routedKey, inboxIds); },
+        onPromptHandedOff: () => { progress.handedOff = true; this.deps.custody.markStarted(routedKey, inboxIds); },
         rewound: () => { progress.unconsumed = false; },
       }
       : undefined;
@@ -254,10 +248,10 @@ export class InboundDispatcher {
         } else if (progress.cutShort) {
           log.info({ sessionKey: routedKey, count: inboxIds.length }, "Durable inbox: turn cut short by shutdown; the next start tells the session");
         } else if (steer) {
-          this.deps.enqueueForSession(routedKey, async () => { this.deps.inbox()?.markDone(inboxIds); })
+          this.deps.enqueueForSession(routedKey, async () => { this.deps.custody.inbox?.markDone(inboxIds); })
             .catch((err) => log.warn({ err, sessionKey: routedKey }, "Durable inbox: deferred done failed"));
         } else {
-          this.deps.inbox()?.markDone(inboxIds);
+          this.deps.custody.inbox?.markDone(inboxIds);
         }
       }
     }
@@ -300,7 +294,7 @@ export class InboundDispatcher {
     }
     const group = recorded.filter((item) => item.message.isGroup ?? false);
     const waiting = group.map((item) => ({ ...item, deferredSince: item.deferredSince ?? this.deps.deferredTurns.place() }));
-    this.deps.inbox()?.markWaiting(waiting.flatMap((item) => (item.inboxId ? [{ id: item.inboxId, since: item.deferredSince }] : [])));
+    this.deps.custody.inbox?.markWaiting(waiting.flatMap((item) => (item.inboxId ? [{ id: item.inboxId, since: item.deferredSince }] : [])));
     if (this.inboundDrained) {
       this.deps.transcript.recordInboundItems(new Map([[key, waiting]]));
       return;
@@ -383,23 +377,6 @@ export class InboundDispatcher {
         : t("mcpOAuth.completed", { server: result.serverName }),
     });
     return true;
-  }
-
-  private markInboxStarted(sessionKey: string, ids: string[]): void {
-    const unwritten = this.deps.inbox()?.markStarted(ids) ?? [];
-    if (unwritten.length === 0) return;
-    this.reportInboxFault(
-      ownerT("notices")("inbox.unmarked", { count: unwritten.length, session: sessionKey }),
-      { sessionKey, ids: unwritten },
-    );
-  }
-
-  private reportInboxFault(text: OwnerText, context: Record<string, unknown>): void {
-    log.error(context, `Durable inbox fault: ${text}`);
-    const now = Date.now();
-    if (now - this.lastInboxFaultNoticeAt < INBOX_FAULT_NOTICE_MS) return;
-    this.lastInboxFaultNoticeAt = now;
-    void this.deps.notifyOwner(text).catch((err) => log.warn({ err }, "Could not send durable inbox fault notice"));
   }
 
   private rerouteQueuedItemToActiveSummon(item: InboundItem): InboundItem {

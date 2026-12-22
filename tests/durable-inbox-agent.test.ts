@@ -59,7 +59,7 @@ function openInbox(): DurableInbox {
  */
 function crash(agent: Agent): void {
   agent["inboundDispatcher"].batcher.drainForShutdown();
-  (agent as unknown as { inbox?: DurableInbox }).inbox?.close();
+  (agent as unknown as { inboxCustody: { inbox?: DurableInbox } }).inboxCustody.inbox?.close();
 }
 
 async function boot(settleMs = 0): Promise<{ agent: Agent; channel: MockChannel }> {
@@ -292,7 +292,7 @@ type Fault = (write: InboxWrite) => void;
 
 /** Swap the agent's inbox for one over the same table whose writes go through `fault` first. */
 function useFault(agent: Agent, fault: Fault): void {
-  const internals = agent as unknown as { inbox?: DurableInbox };
+  const internals = (agent as unknown as { inboxCustody: { inbox?: DurableInbox } }).inboxCustody;
   internals.inbox?.close();
   internals.inbox = new DurableInbox({ dbPath: mockConfig.dbPath, legacyPath: inboxPath(), fault });
 }
@@ -631,7 +631,7 @@ describe("durable inbox: the interrupted-turn note takes custody", () => {
       images: [{ data: "AAAA", mediaType: "image/png", savedPath: "/tmp/tomo-test-photo.png" }],
     }));
     // Mark every record started, as a turn taking them all would.
-    const inbox = (first.agent as unknown as { inbox: DurableInbox }).inbox;
+    const inbox = (first.agent as unknown as { inboxCustody: { inbox: DurableInbox } }).inboxCustody.inbox;
     inbox.markStarted(inbox.pending().map((r) => r.id));
     crash(first.agent);
 

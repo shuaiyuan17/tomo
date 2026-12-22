@@ -54,6 +54,7 @@ import { ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { GroupBudget } from "./group-budget.js";
 import { GroupPolicyWeb } from "./group-policy-web.js";
 import { InboundDispatcher, type InboundDispatcherDeps } from "./inbound-dispatcher.js";
+import { InboxCustody, type InboxCustodyDeps } from "./inbound-queue.js";
 import { InboxReplay } from "./inbound-replay.js";
 import { InboundTranscript, type InboundTranscriptDeps } from "./inbound-transcript.js";
 import { InboundTurns, type InboundTurnsDeps } from "./inbound-turns.js";
@@ -180,11 +181,11 @@ export class AgentParts {
   protected readonly taskRouting = new TaskOwnerRouting({
     subsessions: () => this.subsessions,
     router: () => this.router,
-    inbox: () => this.inbox,
+    inbox: () => this.inboxCustody.inbox,
     dispatchInbound: (channel, message, resolution, inboxId) => this.inboundDispatcher.dispatchInbound(channel, message, resolution, inboxId),
   });
   protected readonly inboxReplay = new InboxReplay({
-    inbox: () => this.inbox,
+    inbox: () => this.inboxCustody.inbox,
     router: () => this.router,
     taskRouting: () => this.taskRouting,
     pendingNotesQueue: () => this.pendingNotesQueue,
@@ -248,12 +249,11 @@ export class AgentParts {
     stopping: () => this.stopping,
     sessionsDir: () => config.sessionsDir,
   });
-  /**
-   * Durable record of every accepted inbound message until a turn consumes
-   * it (see DurableInbox). Undefined when `config.inbox` is off or the log
-   * could not be opened: messages are then held in memory only.
-   */
-  protected readonly inbox = openInbox();
+  /** The durable inbox, and the throttle on owner notices about its faults (agent/inbound-queue.ts). */
+  protected readonly inboxCustody = new InboxCustody({
+    inbox: openInbox(),
+    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
+  } satisfies AllDeps<InboxCustodyDeps>);
   /** Subagents/background commands running per session, mirrored to disk (see running-agents-ledger.ts). */
   protected readonly runningAgents = openRunningAgents(this.sessions);
   protected detachRunningAgents: (() => void) | undefined = this.runningAgents?.attach(watchBus);
@@ -319,12 +319,12 @@ export class AgentParts {
   protected readonly inboundTranscript = new InboundTranscript({
     sessions: this.sessions,
     router: this.router,
-    inbox: () => this.inbox,
+    inbox: () => this.inboxCustody.inbox,
   } satisfies AllDeps<InboundTranscriptDeps>);
   /** What the owner is told about group turns waiting on the owner's session (agent/deferred-group-turns.ts). */
   protected readonly groupWaitNotices = new GroupWaitNotices({
     transcript: this.inboundTranscript,
-    inbox: () => this.inbox,
+    inbox: () => this.inboxCustody.inbox,
     notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
     queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
   } satisfies AllDeps<GroupWaitNoticesDeps>);
@@ -578,13 +578,12 @@ export class AgentParts {
     backgroundTurns: () => this.backgroundTurns,
     credentialBroker: () => this.credentialBroker,
     permissionBroker: () => this.permissionBroker,
-    inbox: () => this.inbox,
+    custody: this.inboxCustody,
     hasSubsessions: () => this.subsessions !== undefined,
     isOwnAudienceTurn: (key) => this.turnScope.isOwnAudienceTurn(key),
     isStopping: () => this.stopping,
     isRestoring: () => this.commands.isRestoring,
     enqueueForSession: (key, task) => this.sessionQueue.enqueue(key, task),
-    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
     transcript: this.inboundTranscript,
   } satisfies AllDeps<InboundDispatcherDeps>);
   protected readonly inboundTurns: InboundTurns = new InboundTurns({

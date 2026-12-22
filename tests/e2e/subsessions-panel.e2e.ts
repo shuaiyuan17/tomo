@@ -651,7 +651,8 @@ it("keeps what is read in its place when anything above it changes: a decision, 
 });
 
 it("a new report is shown from its start to whoever is at the end; to one who reads elsewhere it is offered, and nothing moves", async () => {
-  const said = [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer"))];
+  // Twice the rail's height in any font: reading its start is nowhere near its end.
+  const said = [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 40))];
   const view = await openTask({ conversation: said });
   const { scroll } = view;
   const offer = rail().getByTestId("subsession-new-report");

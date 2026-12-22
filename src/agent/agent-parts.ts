@@ -45,7 +45,6 @@ import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWait
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
-import type { DurableInbox } from "./durable-inbox.js";
 import { ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { GroupBudget } from "./group-budget.js";
 import { GroupPolicyWeb } from "./group-policy-web.js";
@@ -124,77 +123,21 @@ class Port<T> {
 export type AgentParts = ReturnType<typeof buildAgentParts>;
 
 /**
- * What an Agent is built from. The sections run in order, each handed the
- * parts built before it; inside one, every part is a const that reaches only
- * those above it (lint: `no-use-before-define` on this file). A later part is
- * reached only through a named port. Constructors with side effects keep their
- * order: the session store, the inbox, the running-agents ledger, the summon
- * store, the credential and permission brokers, the sub-session wiring.
+ * What an Agent is built from: every part is a const, in build order, that
+ * reaches only those above it, closures included (lint: `no-use-before-define`
+ * on this file). A later part is reached only through a named port. The
+ * constructors with side effects keep their order: the session store, the
+ * inbox, the running-agents ledger, the summon store, the credential and
+ * permission brokers, the sub-session wiring; the pending notes quarantine
+ * hook is installed after the summon store, before any pending note is read.
  */
 export function buildAgentParts(state: AgentState) {
   const ports = makePorts();
-  const ctx: BuildContext = {
-    state,
-    ports,
-    getChannel: (name) => state.channels.find((ch) => ch.name === name),
-    subsessionsNow: () => (ports.subsessions.isSet() ? ports.subsessions.get().service : undefined),
-  };
-  const { inbox, ...stores } = buildStores(ctx);
-  const throughPeople = { ...stores, ...buildPeople(ctx, stores, inbox) };
-  const throughEngine = { ...throughPeople, ...buildEngine(ctx, throughPeople) };
-  const throughTurns = { ...throughEngine, ...buildTurns(ctx, throughEngine) };
-  const throughServices = { ...throughTurns, ...buildServices(ctx, throughTurns) };
-  const throughSubsessions = { ...throughServices, ...buildSubsessions(ctx, throughServices) };
-  const throughInbound = { ...throughSubsessions, ...buildInbound(ctx, throughSubsessions) };
-  const parts = { ...throughInbound, ...buildToolsAndViews(ctx, throughInbound) };
-  for (const port of Object.values(ports)) {
-    if (!port.isSet()) throw new Error(`${port.name} was never set`);
-  }
-  return parts;
-}
-
-/** Each port is a cycle: the part it names is built from parts that call back into it. */
-function makePorts() {
-  return {
-    /** Finishing a turn, a compaction, a task note or a session's own report starts a harness turn, which runs on the turn runner and live sessions. */
-    harnessTurns: new Port<BackgroundTurns>("harnessTurns"),
-    /** The sub-session wiring (task context, pull-request notes): its service runs on the turn runner, live sessions, session access and harness turns, which ask it about `task:` keys. */
-    subsessions: new Port<SubsessionWiring>("subsessions"),
-    /** Group policy consults the broker's grants; the broker answers by running a turn that policy gates. */
-    permissionBroker: new Port<PermissionBroker>("permissionBroker"),
-    /** Tomo's tools are built from the parts that run sessions, and sessions mount the tools. */
-    tools: new Port<TomoToolPorts>("tools"),
-    /** Live sessions report an overflow; the compactor holds and quiesces them. */
-    forceCompactor: new Port<ForceCompactor>("forceCompactor"),
-    /** Routing asks whether a person's turn is running; the runner routes its own output through routing. */
-    turnRunner: new Port<Pick<TurnRunner, "hasUserTurnInFlight">>("turnRunner"),
-    /** A server whose sign-in completes is mounted into live sessions, which build their servers through the OAuth manager. */
-    liveSessions: new Port<LiveSessionManager>("liveSessions"),
-    /** A waiting group turn goes back through the queue that put it there; a refused one goes back to wait. */
-    inboundQueue: new Port<InboundQueue>("inboundQueue"),
-  };
-}
-
-/** What every section is handed besides the parts before it. */
-interface BuildContext {
-  state: AgentState;
-  ports: ReturnType<typeof makePorts>;
-  getChannel(name: string): Channel | undefined;
+  const getChannel = (name: string): Channel | undefined => state.channels.find((ch) => ch.name === name);
   /** The sub-session service; undefined until its wiring is built, and while `subsessions.enabled` is off. */
-  subsessionsNow(): SubsessionService | undefined;
-}
+  const subsessionsNow = (): SubsessionService | undefined => (ports.subsessions.isSet() ? ports.subsessions.get().service : undefined);
 
-type Stores = Omit<ReturnType<typeof buildStores>, "inbox">;
-type ThroughPeople = Stores & ReturnType<typeof buildPeople>;
-type ThroughEngine = ThroughPeople & ReturnType<typeof buildEngine>;
-type ThroughTurns = ThroughEngine & ReturnType<typeof buildTurns>;
-type ThroughServices = ThroughTurns & ReturnType<typeof buildServices>;
-type ThroughSubsessions = ThroughServices & ReturnType<typeof buildSubsessions>;
-type ThroughInbound = ThroughSubsessions & ReturnType<typeof buildInbound>;
-
-/** Stores: config and each other only. */
-function buildStores(ctx: BuildContext) {
-  const { getChannel } = ctx;
+  // Stores: config and each other only.
   /**
    * Serializes work on a session key across all ingress paths, FIFO, so one
    * send() is in flight per key. With `steering`, LiveSession.steer() is the
@@ -244,13 +187,8 @@ function buildStores(ctx: BuildContext) {
   const detachRunningAgents: (() => void) | undefined = runningAgents?.attach(watchBus);
   /** Flush the ignored-DM record, if one was made. */
   const flushIgnoredDms = (): void => { ignoredDms?.flushPending(); };
-  return { sessionQueue, modelOverrides, lastGoodTurnAt, blockedInbound, sessions, turnScope, ownerAdoption, pendingNotesQueue, delivery, spaces, usageLedger, usage, quotaGate, doorbell, maintenance, inbox, runningAgents, detachRunningAgents, flushIgnoredDms };
-}
 
-/** People, owner notices, group policy. */
-function buildPeople(ctx: BuildContext, p: Stores, inbox: DurableInbox | undefined) {
-  const { state, getChannel, ports, subsessionsNow } = ctx;
-  const { lastGoodTurnAt, sessions, turnScope, ownerAdoption, pendingNotesQueue, spaces, doorbell } = p;
+  // People, owner notices, group policy.
   const router = openRouter({ sessions, turnScope, ownerAdoption, spaces, pendingNotesQueue, getChannel });
   const ownerNotices = new OwnerNotices({
     sessions,
@@ -354,13 +292,8 @@ function buildPeople(ctx: BuildContext, p: Stores, inbox: DurableInbox | undefin
     if (!turnScope.isOwnAudienceTurn(key)) return { shared: true, required: true };
     return { shared: router.hasActiveSummonInto(key), required: false };
   };
-  return { router, ownerNotices, sandboxReload, pauses, pendingNotesNotice, inboxCustody, inboundTranscript, groupWaitNotices, sessionAccess, groupBudget, restarts, deliveryRouting, mcpAuthPrompts, mcpOAuthManager, promptVariantFor };
-}
 
-/** The engine: runtimes and live sessions. */
-function buildEngine(ctx: BuildContext, p: ThroughPeople) {
-  const { state, ports, subsessionsNow } = ctx;
-  const { sessionQueue, modelOverrides, sessions, usage, turnScope, spaces, runningAgents, router, ownerNotices, sessionAccess, restarts, deliveryRouting, mcpAuthPrompts, mcpOAuthManager, promptVariantFor } = p;
+  // The engine: runtimes and live sessions.
   /** The OpenCode runtime's host, with the owner's tool catalog. */
   const opencodeHost = new OpencodeHostService({
     catalog: () => {
@@ -477,13 +410,8 @@ function buildEngine(ctx: BuildContext, p: ThroughPeople) {
       writeMcpConnectionStatus(mcpConnectionStatusPath(config.tomoHome), { pid: process.pid, updatedAt: Date.now(), servers }),
   } satisfies AllDeps<LiveSessionManagerDeps, "resumeGate">);
   ports.liveSessions.set(liveSessionManager);
-  return { opencodeHost, runtime, contextNudger, wakes, handleToolResult, liveSessionManager };
-}
 
-/** The turn runner and harness turns. */
-function buildTurns(ctx: BuildContext, p: ThroughEngine) {
-  const { state, getChannel, ports, subsessionsNow } = ctx;
-  const { sessionQueue, lastGoodTurnAt, sessions, turnScope, pendingNotesQueue, delivery, router, ownerNotices, sandboxReload, groupWaitNotices, sessionAccess, groupBudget, deliveryRouting, promptVariantFor, contextNudger, wakes, liveSessionManager } = p;
+  // The turn runner and harness turns.
   /**
    * Will the turn about to run get the owner's full prompt? Asked when notes
    * are drained: the owner's own turn, no group summoned, on a live session
@@ -608,13 +536,8 @@ function buildTurns(ctx: BuildContext, p: ThroughEngine) {
     isStopping: () => state.stopping,
   } satisfies AllDeps<BackgroundTurnsDeps>);
   ports.harnessTurns.set(backgroundTurns);
-  return { drainPendingNotes, turnRunner, rewinds, deferredTurns, backgroundTurns };
-}
 
-/** The services that answer through harness turns. */
-function buildServices(ctx: BuildContext, p: ThroughTurns) {
-  const { getChannel, ports } = ctx;
-  const { sessionQueue, sessions, turnScope, pendingNotesQueue, usage, doorbell, runningAgents, router, ownerNotices, sandboxReload, sessionAccess, deliveryRouting, liveSessionManager, backgroundTurns } = p;
+  // The services that answer through harness turns.
   const interruptedNotices = new InterruptedAgentNotices({
     runningAgents: () => runningAgents,
     sessions: () => sessions,
@@ -694,13 +617,8 @@ function buildServices(ctx: BuildContext, p: ThroughTurns) {
         ...(audiences ? { audiences } : {}),
       }),
   } satisfies AllDeps<ProactiveSendDeps>);
-  return { interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover, proactive };
-}
 
-/** Sub-sessions and chat commands. */
-function buildSubsessions(ctx: BuildContext, p: ThroughServices) {
-  const { state, getChannel, ports, subsessionsNow } = ctx;
-  const { sessionQueue, modelOverrides, sessions, pendingNotesQueue, usageLedger, quotaGate, router, ownerNotices, sandboxReload, pauses, inboxCustody, sessionAccess, deliveryRouting, mcpOAuthManager, runtime, wakes, liveSessionManager, turnRunner, rewinds, backgroundTurns } = p;
+  // Sub-sessions and chat commands.
   /** Sub-sessions: the service, its backends and the web Tasks rail (agent/subsessions/wiring.ts). */
   const subsessionWiring: SubsessionWiring = new SubsessionWiring({
     sessions,
@@ -769,13 +687,8 @@ function buildSubsessions(ctx: BuildContext, p: ThroughServices) {
       return true;
     },
   } satisfies AllDeps<ChatCommandDeps, "todoStore">);
-  return { subsessionWiring, subsessions, taskRouting, commands };
-}
 
-/** Inbound: turns, steering, the queue, the front door, the replay. */
-function buildInbound(ctx: BuildContext, p: ThroughSubsessions) {
-  const { state, getChannel, ports } = ctx;
-  const { sessionQueue, blockedInbound, sessions, turnScope, pendingNotesQueue, router, ownerNotices, sandboxReload, pauses, inboxCustody, inboundTranscript, groupWaitNotices, groupBudget, deliveryRouting, mcpOAuthManager, liveSessionManager, turnRunner, deferredTurns, backgroundTurns, credentialBroker, permissionBroker, proactive, taskRouting, commands } = p;
+  // Inbound: turns, steering, the queue, the front door, the replay.
   const inboundTurns: InboundTurns = new InboundTurns({
     scope: turnScope,
     routing: deliveryRouting,
@@ -841,13 +754,8 @@ function buildInbound(ctx: BuildContext, p: ThroughSubsessions) {
     waitNotices: groupWaitNotices,
     notifyOwner: (text) => ownerNotices.notifyOwner(text),
   } satisfies AllDeps<InboxReplayDeps>);
-  return { inboundTurns, steering, inboundQueue, inboundDispatcher, inboxReplay };
-}
 
-/** Tomo's tools and the web views. */
-function buildToolsAndViews(ctx: BuildContext, p: ThroughInbound) {
-  const { ports } = ctx;
-  const { sessions, turnScope, router, sandboxReload, sessionAccess, restarts, mcpOAuthManager, promptVariantFor, liveSessionManager, credentialBroker, permissionBroker, browserTakeover, proactive, subsessions } = p;
+  // Tomo's tools and the web views.
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
   const toolPorts: TomoToolPorts = {
     access: sessionAccess, turns: turnScope, send: proactive, sessions, compact: liveSessionManager,
@@ -872,7 +780,44 @@ function buildToolsAndViews(ctx: BuildContext, p: ThroughInbound) {
     ownerSessionKey: () => router.ownerSessionKey(),
     requestRestart: (key, reason) => restarts.requestRestart(key, reason),
   } satisfies AllDeps<McpWebAdminDeps>);
-  return { toolPorts, groupPolicyPage, mcpWeb };
+
+  for (const port of Object.values(ports)) {
+    if (!port.isSet()) throw new Error(`${port.name} was never set`);
+  }
+  return {
+    sessionQueue, modelOverrides, lastGoodTurnAt, blockedInbound, sessions, turnScope,
+    ownerAdoption, pendingNotesQueue, delivery, spaces, usageLedger, usage, quotaGate, doorbell,
+    maintenance, runningAgents, detachRunningAgents, flushIgnoredDms, router, ownerNotices,
+    sandboxReload, pauses, pendingNotesNotice, inboxCustody, inboundTranscript, groupWaitNotices,
+    sessionAccess, groupBudget, restarts, deliveryRouting, mcpAuthPrompts, mcpOAuthManager,
+    promptVariantFor, opencodeHost, runtime, contextNudger, wakes, handleToolResult,
+    liveSessionManager, drainPendingNotes, turnRunner, rewinds, deferredTurns, backgroundTurns,
+    interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover,
+    proactive, subsessionWiring, subsessions, taskRouting, commands, inboundTurns, steering,
+    inboundQueue, inboundDispatcher, inboxReplay, toolPorts, groupPolicyPage, mcpWeb,
+  };
+}
+
+/** Each port is a cycle: the part it names is built from parts that call back into it. */
+function makePorts() {
+  return {
+    /** Finishing a turn, a compaction, a task note or a session's own report starts a harness turn, which runs on the turn runner and live sessions. */
+    harnessTurns: new Port<BackgroundTurns>("harnessTurns"),
+    /** The sub-session wiring (task context, pull-request notes): its service runs on the turn runner, live sessions, session access and harness turns, which ask it about `task:` keys. */
+    subsessions: new Port<SubsessionWiring>("subsessions"),
+    /** Group policy consults the broker's grants; the broker answers by running a turn that policy gates. */
+    permissionBroker: new Port<PermissionBroker>("permissionBroker"),
+    /** Tomo's tools are built from the parts that run sessions, and sessions mount the tools. */
+    tools: new Port<TomoToolPorts>("tools"),
+    /** Live sessions report an overflow; the compactor holds and quiesces them. */
+    forceCompactor: new Port<ForceCompactor>("forceCompactor"),
+    /** Routing asks whether a person's turn is running; the runner routes its own output through routing. */
+    turnRunner: new Port<Pick<TurnRunner, "hasUserTurnInFlight">>("turnRunner"),
+    /** A server whose sign-in completes is mounted into live sessions, which build their servers through the OAuth manager. */
+    liveSessions: new Port<LiveSessionManager>("liveSessions"),
+    /** A waiting group turn goes back through the queue that put it there; a refused one goes back to wait. */
+    inboundQueue: new Port<InboundQueue>("inboundQueue"),
+  };
 }
 
 /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */

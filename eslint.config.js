@@ -124,7 +124,12 @@ export default tseslint.config(
   // later const read inside a closure, which the compiler lets through.
   {
     files: ["src/agent/agent-parts.ts"],
-    rules: { "@typescript-eslint/no-use-before-define": ["error", { functions: false, classes: true, variables: true, typedefs: false, ignoreTypeReferences: true }] },
+    rules: {
+      "@typescript-eslint/no-use-before-define": ["error", { functions: false, classes: true, variables: true, typedefs: false, ignoreTypeReferences: true }],
+      // The composition root is one flat list of constructions whose order the
+      // rule above checks; splitting it would need parameter plumbing between parts.
+      "max-lines-per-function": "off",
+    },
   },
   // The two classic hook rules only. The plugin's v7 React Compiler rules
   // (refs, set-state-in-effect, purity, ...) are left off: the web UI does not

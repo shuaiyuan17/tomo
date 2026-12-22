@@ -58,7 +58,7 @@ function openInbox(): DurableInbox {
  * (the real one would also lose its timers and promise chains).
  */
 function crash(agent: Agent): void {
-  agent["inboundDispatcher"].batcher.drainForShutdown();
+  agent["inboundQueue"].batcher.drainForShutdown();
   (agent as unknown as { inboxCustody: { inbox?: DurableInbox } }).inboxCustody.inbox?.close();
 }
 

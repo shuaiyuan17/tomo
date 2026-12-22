@@ -6,22 +6,12 @@ import { formatDateTime, joinText, ownerT } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { McpOAuthManager } from "../mcp/oauth.js";
 import type { PermissionBroker } from "../permissions/broker.js";
-import type { OwnerRouter, SessionResolution } from "../router.js";
-import { isDmSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import type { OwnerRouter } from "../router.js";
+import { isSpaceSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
-import type { InboxTurnHooks, QueuedInboundWork } from "./agent-turn-types.js";
-import { turnOutcome, type BackgroundTurns } from "./background-turns.js";
 import type { BlockedInboundLog } from "./blocked-inbound-log.js";
-import type { DeferredGroupTurns, DeferredTurn, WaitingTurn } from "./deferred-group-turns.js";
-import type { DeliveryRouting } from "./delivery-routing.js";
-import { InboundBatcher, type InboundItem } from "./inbound-batcher.js";
-import type { InboxCustody } from "./inbound-queue.js";
-import { inboxIdsOf, type InboundTranscript } from "./inbound-transcript.js";
-import type { InboundTurns } from "./inbound-turns.js";
-import { SteerDeclinedError } from "./sdk-result.js";
-import type { LiveSessionManager } from "./live-session-manager.js";
+import type { InboundQueue, InboxCustody } from "./inbound-queue.js";
 import type { TaskOwnerRouting } from "./subsessions/owner-routing.js";
-import type { TurnScope } from "./turn-scope.js";
 
 /**
  * The durable inbox could not persist an inbound message from a channel that
@@ -37,51 +27,27 @@ export class InboxPersistError extends Error {
 
 export interface InboundDispatcherDeps {
   router: Pick<OwnerRouter, "isAllowed" | "isOwnerSender" | "resolve">;
-  pauses: PauseStore;
-  blockedInbound: BlockedInboundLog;
-  deferredTurns: DeferredGroupTurns;
-  turnScope: TurnScope;
-  deliveryRouting: DeliveryRouting;
-  liveSessionManager: Pick<LiveSessionManager, "isBusy" | "isInteractiveTurn" | "hasSharedPrompt">;
+  pauses: Pick<PauseStore, "isPaused">;
+  blockedInbound: Pick<BlockedInboundLog, "record">;
+  credentialBroker: Pick<CredentialBroker, "handleInbound"> | null;
+  permissionBroker: Pick<PermissionBroker, "handleInbound">;
   mcpOAuthManager: Pick<McpOAuthManager, "completeAuthorizationFromChat">;
-  taskRouting: TaskOwnerRouting;
-  inboundTurns: () => InboundTurns;
-  backgroundTurns: () => BackgroundTurns;
-  credentialBroker: () => CredentialBroker | null;
-  permissionBroker: () => PermissionBroker;
+  taskRouting: Pick<TaskOwnerRouting, "routeOwnerToTask">;
+  custody: InboxCustody;
+  queue: Pick<InboundQueue, "dispatchInbound" | "queueGroupSecret">;
   hasSubsessions: () => boolean;
-  isOwnAudienceTurn: (sessionKey: string) => boolean;
   isStopping: () => boolean;
   isRestoring: () => boolean;
-  enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
-  custody: InboxCustody;
-  transcript: Pick<InboundTranscript, "recordInboundItems">;
 }
 
 /**
- * Owns the full inbound message lifecycle from channel receipt to turn
- * dispatch: admission/pause/broker gates, durable inbox custody, batching,
- * steering eligibility, summon re-routing, deferred group turns, and
- * shutdown/crash unprocessed-inbound recording.
+ * The front door for inbound messages: admission and the other gates in
+ * order (the group secret, the brokers, a pasted OAuth callback, /pause, a
+ * sub-session address), then the durable inbox, then hand-over to the
+ * InboundQueue. Resolves to whether custody was taken.
  */
 export class InboundDispatcher {
-  /** Inbound work accepted by a channel whose per-session task has not started yet. */
-  readonly queuedInbound = new Map<symbol, QueuedInboundWork>();
-  /** Set once `recordUnprocessedInbound` has swept `queuedInbound`. */
-  private inboundDrained = false;
-  readonly batcher: InboundBatcher;
-
-  constructor(private readonly deps: InboundDispatcherDeps) {
-    this.batcher = new InboundBatcher({
-      enqueueForSession: (key, task) => this.deps.enqueueForSession(key, task),
-      processInboundItems: (items, steer) => this.processInboundItems(items, steer),
-      hasBusyLiveSession: (key) => this.deps.liveSessionManager.isBusy(key),
-      canSteerIntoSession: (key, items) => !this.deps.turnScope.hasWebRequests(key) && !this.steerNeedsSharedPrompt(key, items)
-        && !this.deps.deliveryRouting.hasRoutedTurn(key)
-        && !(this.deps.deferredTurns.holdsSteers(key) && items.some((it) => it.message.isGroup ?? false)),
-      enqueueInbound: (key, items) => this.enqueueInboundForSession(key, items),
-    });
-  }
+  constructor(private readonly deps: InboundDispatcherDeps) {}
 
   /**
    * Route an inbound message into the InboundBatcher or per-session queue.
@@ -93,19 +59,18 @@ export class InboundDispatcher {
 
     if (!this.deps.router.isAllowed(channel.name, message.chatId)) {
       if (isGroup && config.groupSecret && message.text.trim() === config.groupSecret) {
-        this.deps.enqueueForSession(`${channel.name}:${message.chatId}`, () => this.deps.inboundTurns().handleMessage(channel, message))
-          .catch((err) => log.error({ err, chatId: message.chatId }, "Unhandled error in message queue"));
+        this.deps.queue.queueGroupSecret(channel, message);
       } else {
         this.deps.blockedInbound.record(channel.name, message.chatId, isGroup);
       }
       return true;
     }
 
-    const credBroker = this.deps.credentialBroker();
+    const credBroker = this.deps.credentialBroker;
     if (credBroker && await credBroker.handleInbound(channel, message)) {
       return true;
     }
-    if (await this.deps.permissionBroker().handleInbound(channel, message)) {
+    if (await this.deps.permissionBroker.handleInbound(channel, message)) {
       return true;
     }
 
@@ -154,191 +119,8 @@ export class InboundDispatcher {
       }
     }
 
-    const accepted = this.dispatchInbound(channel, message, resolution, inboxId);
+    const accepted = this.deps.queue.dispatchInbound(channel, message, resolution, inboxId);
     return accepted || inboxId !== undefined;
-  }
-
-  /** Hand an accepted message to the batcher or the per-session queue (shared by live ingress and inbox replay). */
-  dispatchInbound(
-    channel: Channel,
-    message: IncomingMessage,
-    resolution: SessionResolution,
-    inboxId: string | undefined,
-    recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">,
-  ): boolean {
-    if (isTaskSessionKey(resolution.sessionKey)) return this.deps.taskRouting.deliverToTask(channel, message, resolution, inboxId);
-    const isGroup = message.isGroup ?? false;
-    const sessionKey = resolution.sessionKey;
-    const isPassiveGroup = isGroup && this.deps.deliveryRouting.isPassiveListenGroup(channel.name, message.chatId);
-    if (channel.name === "web" && config.steering && this.deps.liveSessionManager.isBusy(sessionKey)
-      && this.deps.isOwnAudienceTurn(sessionKey) && this.deps.liveSessionManager.isInteractiveTurn(sessionKey)) {
-      void this.processInboundItems([{ channel, message, resolution }], true).catch((err) => {
-        channel.settleMessage?.(message.id, "unknown");
-        log.error({ err }, "Web steering failed");
-      });
-      return true;
-    }
-    const canCoalesce = (!isGroup || isPassiveGroup) && channel.name !== "web";
-
-    if (!canCoalesce) {
-      this.enqueueInboundForSession(resolution.sessionKey, [{ channel, message, resolution, ...(inboxId ? { inboxId } : {}), ...recorded }]);
-      return true;
-    }
-
-    return this.batcher.enqueue(resolution.sessionKey, channel, message, resolution, inboxId, recorded);
-  }
-
-  async processInboundItems(items: InboundItem[], steer = false): Promise<void> {
-    const allowed = items.filter((it) =>
-      this.deps.router.isAllowed(it.channel.name, it.message.chatId)
-      && !((it.message.isGroup ?? false) && this.deps.pauses.isPaused(`${it.channel.name}:${it.message.chatId}`)));
-    if (allowed.length < items.length) {
-      log.debug({ dropped: items.length - allowed.length }, "Batched items dropped (no longer in allowlist, or group paused)");
-    }
-    for (const item of items) {
-      if (!allowed.includes(item)) item.channel.settleMessage?.(item.message.id, "refused");
-    }
-    this.deps.custody.inbox?.markDone(inboxIdsOf(items.filter((item) => !allowed.includes(item))));
-    const routed = allowed.map((item) => this.rerouteQueuedItemToActiveSummon(item));
-    const [received] = allowed;
-    const [first] = routed;
-    if (received === undefined || first === undefined) return;
-    const receiptKey = received.resolution.sessionKey;
-    const routedKey = first.resolution.sessionKey;
-    if (routedKey !== receiptKey) {
-      this.enqueueInboundForSession(routedKey, routed, steer, "rerouting queued group message to summoned session");
-      return;
-    }
-
-    const inboxIds = inboxIdsOf(routed);
-    const progress = { unconsumed: false, handedOff: false, cutShort: false, requeued: false };
-    const hooks: InboxTurnHooks | undefined = inboxIds.length > 0
-      ? {
-        notConsumed: () => { progress.unconsumed = true; },
-        requeued: () => { progress.requeued = true; },
-        cutShort: (selfRestart) => {
-          progress.cutShort = true;
-          if (selfRestart) this.deps.custody.inbox?.markSelfRestart(inboxIds, selfRestart.reason);
-        },
-        onPromptHandedOff: () => { progress.handedOff = true; this.deps.custody.markStarted(routedKey, inboxIds); },
-        rewound: () => { progress.unconsumed = false; },
-      }
-      : undefined;
-    let requeued = false;
-    try {
-      if (routed.length === 1) {
-        await this.deps.inboundTurns().handleMessage(first.channel, first.message, steer, first.resolution, first.userRecorded, hooks, first);
-        return;
-      }
-      await this.deps.inboundTurns().handleBatchedMessages(routed, steer, hooks);
-    } catch (err) {
-      if (!(err instanceof SteerDeclinedError)) {
-        // Thrown before the model had the prompt (a transcript append that
-        // failed, say): nothing consumed it, so it stays for replay.
-        if (!progress.handedOff) progress.unconsumed = true;
-        throw err;
-      }
-      requeued = true;
-      log.info({ sessionKey: routedKey, count: routed.length }, "Steer declined at injection; queued as its own turn");
-      this.enqueueInboundForSession(routedKey, routed.map((item) => ({ ...item, userRecorded: true })));
-    } finally {
-      if (inboxIds.length > 0 && !requeued && !progress.requeued) {
-        if (progress.unconsumed && !progress.handedOff) {
-          log.warn({ sessionKey: routedKey, count: inboxIds.length }, "Durable inbox: turn ended before its prompt reached the model; left for replay on next start");
-        } else if (progress.cutShort) {
-          log.info({ sessionKey: routedKey, count: inboxIds.length }, "Durable inbox: turn cut short by shutdown; the next start tells the session");
-        } else if (steer) {
-          this.deps.enqueueForSession(routedKey, async () => { this.deps.custody.inbox?.markDone(inboxIds); })
-            .catch((err) => log.warn({ err, sessionKey: routedKey }, "Durable inbox: deferred done failed"));
-        } else {
-          this.deps.custody.inbox?.markDone(inboxIds);
-        }
-      }
-    }
-  }
-
-  enqueueInboundForSession(
-    sessionKey: string,
-    items: InboundItem[],
-    steer = false,
-    action = "in message queue",
-  ): void {
-    if (this.inboundDrained) {
-      log.warn(
-        { sessionKey, count: items.length },
-        "Inbound arrived after the shutdown drain; recording without processing",
-      );
-      this.deps.transcript.recordInboundItems(new Map([[sessionKey, items]]));
-      return;
-    }
-    const token = Symbol(sessionKey);
-    this.queuedInbound.set(token, { sessionKey, items, steer });
-    this.deps.enqueueForSession(sessionKey, async () => {
-      const work = this.queuedInbound.get(token);
-      if (!work) return; // shutdown already recorded it
-      this.queuedInbound.delete(token);
-      try { await this.processInboundItems(work.items, work.steer); }
-      catch (err) {
-        for (const item of work.items) item.channel.settleMessage?.(item.message.id, "unknown");
-        throw err;
-      }
-    }).catch((err) => log.error({ err, sessionKey }, `Unhandled error ${action}`));
-  }
-
-  deferInbound(key: string, items: readonly InboundItem[], refused: boolean): void {
-    const recorded = items.map((item) => ({ ...item, userRecorded: true }));
-    const own = recorded.filter((item) => !(item.message.isGroup ?? false));
-    if (own.length > 0) {
-      log.info({ sessionKey: key, count: own.length }, "Group turn waits: the owner's own messages in its batch are queued as their own turn");
-      this.enqueueInboundForSession(key, own);
-    }
-    const group = recorded.filter((item) => item.message.isGroup ?? false);
-    const waiting = group.map((item) => ({ ...item, deferredSince: item.deferredSince ?? this.deps.deferredTurns.place() }));
-    this.deps.custody.inbox?.markWaiting(waiting.flatMap((item) => (item.inboxId ? [{ id: item.inboxId, since: item.deferredSince }] : [])));
-    if (this.inboundDrained) {
-      this.deps.transcript.recordInboundItems(new Map([[key, waiting]]));
-      return;
-    }
-    waiting.forEach((item, i) => {
-      this.deps.deferredTurns.add(key, {
-        kind: "inbound",
-        since: item.deferredSince,
-        items: [item],
-        passive: this.deps.deliveryRouting.isPassiveListenGroup(item.channel.name, item.message.chatId),
-      }, refused && i === group.length - 1);
-    });
-  }
-
-  requeueDeferredTurns(key: string, turns: readonly DeferredTurn[], done: () => void): void {
-    for (const turn of turns) {
-      if (turn.kind === "inbound") {
-        this.enqueueInboundForSession(key, turn.items, false, "running a group turn that waited");
-        continue;
-      }
-      const waiting: WaitingTurn = { since: turn.since, ...(turn.rowId !== undefined ? { rowId: turn.rowId } : {}) };
-      this.deps.enqueueForSession(key, () => (turn.run ? turn.run(waiting) : this.deps.backgroundTurns().runStoredBackgroundTurn(key, turn.turn, waiting)))
-        .then(turnOutcome)
-        .then(turn.settle, (err) => {
-          log.error({ err, sessionKey: key }, "A group's background turn that waited failed in queue");
-          turn.settle(false);
-        });
-    }
-    void this.deps.enqueueForSession(key, async () => done());
-  }
-
-  /** Write the transcript record for inbound that shutdown or crash will never process. */
-  recordUnprocessedInbound(): void {
-    const batched = this.batcher.drainForShutdown();
-    this.inboundDrained = true;
-    const pending = this.deps.deferredTurns.drainForShutdown();
-    for (const [token, work] of this.queuedInbound) {
-      pending.set(work.sessionKey, [...(pending.get(work.sessionKey) ?? []), ...work.items]);
-      this.queuedInbound.delete(token);
-    }
-    for (const [key, items] of batched) {
-      pending.set(key, [...(pending.get(key) ?? []), ...items]);
-    }
-    this.deps.transcript.recordInboundItems(pending);
   }
 
   private async handlePastedMcpCallback(channel: Channel, message: IncomingMessage): Promise<boolean> {
@@ -379,19 +161,4 @@ export class InboundDispatcher {
     return true;
   }
 
-  private rerouteQueuedItemToActiveSummon(item: InboundItem): InboundItem {
-    if (!(item.message.isGroup ?? false) || isDmSessionKey(item.resolution.sessionKey)) return item;
-    const current = this.deps.router.resolve(item.channel.name, item.message.chatId, true);
-    if (!isDmSessionKey(current.sessionKey)) return item;
-    log.info(
-      { from: item.resolution.sessionKey, to: current.sessionKey, messageId: item.message.id },
-      "Queued group message handed to active summoned session",
-    );
-    return { ...item, resolution: current };
-  }
-
-  private steerNeedsSharedPrompt(key: string, items: readonly InboundItem[]): boolean {
-    return isDmSessionKey(key) && items.some((it) => it.message.isGroup ?? false)
-      && this.deps.liveSessionManager.hasSharedPrompt(key) === false;
-  }
 }

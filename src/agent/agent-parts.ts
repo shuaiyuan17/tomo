@@ -54,7 +54,7 @@ import { ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { GroupBudget } from "./group-budget.js";
 import { GroupPolicyWeb } from "./group-policy-web.js";
 import { InboundDispatcher, type InboundDispatcherDeps } from "./inbound-dispatcher.js";
-import { InboxCustody, type InboxCustodyDeps } from "./inbound-queue.js";
+import { InboundQueue, InboxCustody, SteeringGate, type InboundQueueDeps, type InboxCustodyDeps, type SteeringGateDeps } from "./inbound-queue.js";
 import { InboxReplay } from "./inbound-replay.js";
 import { InboundTranscript, type InboundTranscriptDeps } from "./inbound-transcript.js";
 import { InboundTurns, type InboundTurnsDeps } from "./inbound-turns.js";
@@ -171,7 +171,7 @@ export class AgentParts {
   /** Group turns waiting until the owner's session can be reloaded without their private context. */
   protected readonly deferredTurns = new DeferredGroupTurns({
     readiness: (key) => this.liveSessionManager.sharedTurnReadiness(key),
-    requeue: (key, turns, done) => this.inboundDispatcher.requeueDeferredTurns(key, turns, done),
+    requeue: (key, turns, done) => this.inboundQueue.requeueDeferredTurns(key, turns, done),
     tellWaiting: (key, turns, never) => this.groupWaitNotices.tellWaiting(key, turns, never),
     giveUp: (key, turns) => this.groupWaitNotices.giveUpDeferredTurns(key, turns),
     maxWaitMs: () => (config.inboxReplayMaxAgeMinutes || DEFAULT_DEFERRED_MAX_MINUTES) * 60_000,
@@ -182,7 +182,7 @@ export class AgentParts {
     subsessions: () => this.subsessions,
     router: () => this.router,
     inbox: () => this.inboxCustody.inbox,
-    dispatchInbound: (channel, message, resolution, inboxId) => this.inboundDispatcher.dispatchInbound(channel, message, resolution, inboxId),
+    dispatchInbound: (channel, message, resolution, inboxId) => this.inboundQueue.dispatchInbound(channel, message, resolution, inboxId),
   });
   protected readonly inboxReplay = new InboxReplay({
     inbox: () => this.inboxCustody.inbox,
@@ -191,13 +191,8 @@ export class AgentParts {
     pendingNotesQueue: () => this.pendingNotesQueue,
     getChannel: (name) => this.getChannel(name),
     queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
-    dispatchInbound: (channel, message, resolution, inboxId, recorded) => this.inboundDispatcher.dispatchInbound(channel, message, resolution, inboxId, recorded),
-    keepWaiting: (channel, message, resolution, inboxId, since) => {
-      this.deferredTurns.add(resolution.sessionKey, {
-        kind: "inbound", since, items: [{ channel, message, resolution, inboxId, userRecorded: true, deferredSince: since }],
-        passive: this.deliveryRouting.isPassiveListenGroup(channel.name, message.chatId),
-      }, false);
-    },
+    dispatchInbound: (channel, message, resolution, inboxId, recorded) => this.inboundQueue.dispatchInbound(channel, message, resolution, inboxId, recorded),
+    keepWaiting: (channel, message, resolution, inboxId, since) => this.inboundQueue.keepWaiting(channel, message, resolution, inboxId, since),
     groupMessagesGivenUp: (key, messages, channelName) =>
       this.groupWaitNotices.tellDeferredGivenUp(key, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []),
     recordInboundItems: (pending, marker) => this.inboundTranscript.recordInboundItems(pending, marker),
@@ -564,28 +559,6 @@ export class AgentParts {
     workspaceDir: () => config.workspaceDir,
     sdkSessionsDir: () => config.sdkSessionsDir,
   } satisfies AllDeps<RewindCoordinatorDeps>);
-  protected readonly inboundDispatcher: InboundDispatcher = new InboundDispatcher({
-    router: this.router,
-    pauses: this.pauses,
-    blockedInbound: this.blockedInbound,
-    deferredTurns: this.deferredTurns,
-    turnScope: this.turnScope,
-    deliveryRouting: this.deliveryRouting,
-    liveSessionManager: this.liveSessionManager,
-    mcpOAuthManager: this.mcpOAuthManager,
-    taskRouting: this.taskRouting,
-    inboundTurns: () => this.inboundTurns,
-    backgroundTurns: () => this.backgroundTurns,
-    credentialBroker: () => this.credentialBroker,
-    permissionBroker: () => this.permissionBroker,
-    custody: this.inboxCustody,
-    hasSubsessions: () => this.subsessions !== undefined,
-    isOwnAudienceTurn: (key) => this.turnScope.isOwnAudienceTurn(key),
-    isStopping: () => this.stopping,
-    isRestoring: () => this.commands.isRestoring,
-    enqueueForSession: (key, task) => this.sessionQueue.enqueue(key, task),
-    transcript: this.inboundTranscript,
-  } satisfies AllDeps<InboundDispatcherDeps>);
   protected readonly inboundTurns: InboundTurns = new InboundTurns({
     scope: this.turnScope,
     routing: this.deliveryRouting,
@@ -598,7 +571,7 @@ export class AgentParts {
     isRestoring: () => this.commands.isRestoring,
     // `text`: the message's words as its transcript line has them (formatGroupText), for react_to_message's Target.
     recordLatestInboundMessage: (key, channel, message, text) => this.proactive.recordLatestInboundMessage(key, channel, message, text),
-    deferInbound: (key, items, refused) => this.inboundDispatcher.deferInbound(key, items, refused),
+    deferInbound: (key, items, refused) => this.inboundQueue.deferInbound(key, items, refused),
     voiceReplier: () => this.voiceReplier,
     ownerNotices: this.ownerNotices,
     transcript: this.inboundTranscript,
@@ -668,6 +641,42 @@ export class AgentParts {
   } satisfies AllDeps<SubsessionWiringDeps>);
   /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */
   readonly subsessions: SubsessionService | undefined = this.subsessionWiring.service;
+  /** Whether inbound may steer into a running turn (agent/inbound-queue.ts). */
+  protected readonly steering = new SteeringGate({
+    liveSessions: this.liveSessionManager,
+    turnScope: this.turnScope,
+    routing: this.deliveryRouting,
+    deferredTurns: this.deferredTurns,
+  } satisfies AllDeps<SteeringGateDeps>);
+  /** Accepted inbound work until its turn starts: batcher, session queue, deferral, shutdown sweep (agent/inbound-queue.ts). */
+  protected readonly inboundQueue: InboundQueue = new InboundQueue({
+    sessionQueue: this.sessionQueue,
+    router: this.router,
+    pauses: this.pauses,
+    custody: this.inboxCustody,
+    transcript: this.inboundTranscript,
+    deferredTurns: this.deferredTurns,
+    turns: this.inboundTurns,
+    backgroundTurns: this.backgroundTurns,
+    taskRouting: this.taskRouting,
+    steering: this.steering,
+    routing: this.deliveryRouting,
+  } satisfies AllDeps<InboundQueueDeps>);
+  /** The front door: admission and the gates, the durable inbox, then the queue (agent/inbound-dispatcher.ts). */
+  protected readonly inboundDispatcher: InboundDispatcher = new InboundDispatcher({
+    router: this.router,
+    pauses: this.pauses,
+    blockedInbound: this.blockedInbound,
+    credentialBroker: this.credentialBroker,
+    permissionBroker: this.permissionBroker,
+    mcpOAuthManager: this.mcpOAuthManager,
+    taskRouting: this.taskRouting,
+    custody: this.inboxCustody,
+    queue: this.inboundQueue,
+    hasSubsessions: () => this.subsessions !== undefined,
+    isStopping: () => this.stopping,
+    isRestoring: () => this.commands.isRestoring,
+  } satisfies AllDeps<InboundDispatcherDeps>);
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
   readonly toolPorts: TomoToolPorts = {
     access: this.sessionAccess, turns: this.turnScope, send: this.proactive, sessions: this.sessions, compact: this.liveSessionManager,

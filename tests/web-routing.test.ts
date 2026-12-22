@@ -267,7 +267,7 @@ describe("web routing through the real Agent", () => {
       return "Answer";
     };
     await sendProvider("FIRST"); await waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(1));
-    const internal = (agent as unknown as { inboundDispatcher: { processInboundItems(...args: unknown[]): Promise<void> } }).inboundDispatcher;
+    const internal = (agent as unknown as { inboundQueue: { processInboundItems(...args: unknown[]): Promise<void> } }).inboundQueue;
     const original = internal.processInboundItems.bind(internal);
     const preparation = vi.spyOn(internal, "processInboundItems").mockImplementationOnce(async (...args) => { await preparationGate; return original(...args); });
     const id = randomUUID(); await web.receive({ requestId: id, text: "PRIVATE" });
@@ -377,7 +377,7 @@ it.each(["background", "audience"])("rechecks web steering after async ingress p
     return "Private browser answer";
   };
   await sendProvider("FIRST"); await waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(1));
-  const internal = (agent as unknown as { inboundDispatcher: { processInboundItems(...args: unknown[]): Promise<void> } }).inboundDispatcher;
+  const internal = (agent as unknown as { inboundQueue: { processInboundItems(...args: unknown[]): Promise<void> } }).inboundQueue;
   const original = internal.processInboundItems.bind(internal);
   const preparation = vi.spyOn(internal, "processInboundItems").mockImplementationOnce(async (...args) => { await preparationGate; return original(...args); });
   const id = randomUUID(); await web.receive({ requestId: id, text: "PRIVATE" });

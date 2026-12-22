@@ -226,6 +226,9 @@ interface AgentInternals {
   pendingNotesQueue: AgentType["pendingNotesQueue"];
   turnRunner: AgentType["turnRunner"];
   inboundDispatcher: AgentType["inboundDispatcher"];
+  inboundQueue: AgentType["inboundQueue"];
+  steering: AgentType["steering"];
+  inboxCustody: AgentType["inboxCustody"];
   doorbell: AgentType["doorbell"];
   deferredTurns: AgentType["deferredTurns"];
   handleToolResult: AgentType["handleToolResult"];

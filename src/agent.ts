@@ -513,7 +513,7 @@ export class Agent extends AgentParts {
         // The batcher cannot grow any more. These messages were sent and will
         // not be answered; the transcript record makes that a visible
         // non-answer, not a silent drop.
-        this.inboundDispatcher.recordUnprocessedInbound();
+        this.inboundQueue.recordUnprocessedInbound();
 
         // A rewind still working would hold its key past shutdown (turns
         // parked behind it) or publish a fork mid-teardown. Abort it (it stops
@@ -551,7 +551,7 @@ export class Agent extends AgentParts {
 
   /** Crash path for `recordUnprocessedInbound`, from `uncaughtException`: a synchronous transcript append, no awaits, no channels. */
   recordUnprocessedInboundOnCrash(): void {
-    this.inboundDispatcher.recordUnprocessedInbound();
+    this.inboundQueue.recordUnprocessedInbound();
   }
 
 }

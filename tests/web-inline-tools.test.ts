@@ -72,6 +72,12 @@ describe("mergeTools", () => {
     expect(tail.end).toBe(20);
     expect(mergeTools(tail, page(b, 5, "other"), "newer").items).toEqual(b);
   });
+  it("a scan that stopped at its cap takes away no call that is here; one of a shorter transcript does", () => {
+    const [a, b, c] = [call("a", "Read", 1), call("b", "Bash", 2), call("c", "Read", 3)];
+    const loaded = mergeTools(NO_TOOLS, page([...a, ...b], 20), "full");
+    expect(mergeTools(loaded, page([...b, ...c], 30), "full").items).toEqual([...a, ...b, ...c]);
+    expect(mergeTools(loaded, page(b, 10), "full").items).toEqual(b);
+  });
   it("a scan that stopped at its cap is marked incomplete (the chat says older calls are not shown); tails keep the mark", () => {
     const capped = mergeTools(NO_TOOLS, { items: call("a", "Read", 1), end: 10, transcript: "t", complete: false }, "full");
     expect(capped.complete).toBe(false);

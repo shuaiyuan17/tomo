@@ -51,12 +51,12 @@ const toEnd = (page: Page) => history(page).evaluate((el) => el.scrollHeight - e
 /** The numbers of the lines loaded, in order. */
 const lines = (page: Page) => history(page).evaluate((el) => [...el.querySelectorAll("article.message")].map((m) => /Line (\d+)/.exec(m.textContent ?? "")?.[1]).filter((n) => n !== undefined).map(Number));
 const run = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
-async function open(motion = false): Promise<Page> {
-  append(150);
+async function open(motion = false, count = 150): Promise<Page> {
+  append(count);
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: motion ? "no-preference" : "reduce" });
   await page.goto(`${url}/?t=${token}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
-  await browserExpect.poll(() => lines(page)).toEqual(run(50, 149));
+  await browserExpect.poll(() => lines(page)).toEqual(run(Math.max(0, count - 100), count - 1));
   await history(page).hover();
   await browserExpect.poll(async () => { await page.mouse.wheel(0, 4_000); return toEnd(page); }).toBeLessThan(2);
   await page.waitForTimeout(300);
@@ -68,6 +68,22 @@ async function more(page: Page): Promise<void> {
   await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
   await page.waitForTimeout(400);
 }
+
+/** `count` messages, five tool calls before each. Eighty of them are as many calls as one read brings (session-tools.ts). */
+function withCalls(count: number): void {
+  for (let i = 0; i < count; i++) {
+    const at = new Date(start + (last + 1) * 1_000 - 500).toISOString(), id = (k: number) => `c${last + 1}-${k}`;
+    const line = (type: string, content: unknown) => `${JSON.stringify({ type, timestamp: at, message: { role: type, content } })}\n`;
+    appendFileSync(resolve(mockConfig.sdkSessionsDir, "sdk-long.jsonl"), [0, 1, 2, 3, 4].map((k) => line("assistant", [{ type: "tool_use", id: id(k), name: "Read", input: { file_path: `/repo/${id(k)}.txt` } }]) + line("user", [{ type: "tool_result", tool_use_id: id(k), content: "x" }])).join(""));
+    append(1);
+  }
+}
+function recordCalls(): void {
+  store.setSdkSessionId("dm:owner", "sdk-long");
+  mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
+}
+/** How many of the latest `count` messages show no calls before them. */
+const bare = (page: Page, count: number) => history(page).evaluate((el, count) => [...el.querySelectorAll("[data-message-id]")].slice(-count).filter((row) => !row.querySelector("[data-slot=turn-block]")).length, count);
 
 it("at the end: the old rows go, what is on screen never moves down nor away from the end, and Load earlier has them again", async () => {
   const page = await open(true);
@@ -109,22 +125,26 @@ it("at the end: the old rows go, what is on screen never moves down nor away fro
   expect(await lines(page)).toEqual(run(from - 100, last));
 });
 
+it("a new conversation, loaded whole, that grows long: its old rows go too, and Load earlier reads back to the first line", async () => {
+  const page = await open(false, 10);
+  for (let i = 0; i < 6; i++) await more(page);
+  await browserExpect.poll(async () => (await lines(page)).length).toBeLessThanOrEqual(200);
+  expect(await toEnd(page)).toBeLessThan(2);
+  const earlier = page.getByRole("button", { name: "Load earlier messages" });
+  while ((await lines(page))[0] !== 0) {
+    const from = (await lines(page))[0]!;
+    await earlier.click();
+    await browserExpect.poll(async () => (await lines(page))[0]).toBeLessThan(from);
+  }
+  expect(await lines(page)).toEqual(run(0, last));
+  await browserExpect(earlier).toHaveCount(0);
+});
+
 it("a day of tool calls, messages close on each other: the calls of what stays are all still there, and the list still follows its end", async () => {
-  // More calls than one read of them brings (session-tools.ts), so reading them anew would lose some.
-  store.setSdkSessionId("dm:owner", "sdk-long");
-  mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
-  const withCalls = (count: number) => {
-    for (let i = 0; i < count; i++) {
-      const at = new Date(start + (last + 1) * 1_000 - 500).toISOString(), id = (k: number) => `c${last + 1}-${k}`;
-      const line = (type: string, content: unknown) => `${JSON.stringify({ type, timestamp: at, message: { role: type, content } })}\n`;
-      appendFileSync(resolve(mockConfig.sdkSessionsDir, "sdk-long.jsonl"), [0, 1, 2, 3, 4].map((k) => line("assistant", [{ type: "tool_use", id: id(k), name: "Read", input: { file_path: `/repo/${id(k)}.txt` } }]) + line("user", [{ type: "tool_result", tool_use_id: id(k), content: "x" }])).join(""));
-      append(1);
-    }
-  };
+  recordCalls();
   const page = await open(true);
-  const without = () => history(page).evaluate((el) => [...el.querySelectorAll("[data-message-id]")].slice(-99).filter((row) => !row.querySelector("[data-slot=turn-block]")).length);
   for (let i = 0; i < 10; i++) { withCalls(10); publish(); await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last); }
-  await browserExpect.poll(without).toBe(0);
+  await browserExpect.poll(() => bare(page, 99)).toBe(0);
   // One by one from here, over the next cut.
   await history(page).evaluate((el) => {
     const w = window as typeof window & { bare$: number }; w.bare$ = 0;
@@ -143,6 +163,19 @@ it("a day of tool calls, messages close on each other: the calls of what stays a
   await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
   await browserExpect.poll(() => toEnd(page)).toBeLessThan(2);
   expect(await page.evaluate(() => (window as typeof window & { bare$: number }).bare$)).toBe(0);
+});
+
+it("Load earlier reads the tool calls anew, the latest ones only: none that is shown goes", async () => {
+  recordCalls();
+  const page = await open();
+  for (let i = 0; i < 9; i++) { withCalls(10); publish(); await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last); }
+  await browserExpect.poll(() => bare(page, 90)).toBe(0);
+  const read = page.waitForResponse((response) => response.url().includes("/tools?from="));
+  await page.getByRole("button", { name: "Load earlier messages" }).click();
+  await read;
+  await browserExpect.poll(() => lines(page)).toEqual(run(0, last));
+  await page.waitForTimeout(300);
+  expect(await bare(page, 90)).toBe(0);
 });
 
 it("a reader anywhere above the end keeps every row and their place; once back at the end, the next message lets the old ones go", async () => {
@@ -185,9 +218,9 @@ it("an earlier page still on its way: nothing goes until it is there, and no lin
   release();
   await browserExpect.poll(async () => (await lines(page))[0]).toBe(0);
   expect(await lines(page)).toEqual(run(0, last));
-  // All of it is loaded now, which some pills count on: it stays whole.
+  // All of it is loaded now, and the next message lets the old ones go again.
   await more(page);
-  expect(await lines(page)).toEqual(run(0, last));
+  await browserExpect.poll(() => lines(page)).toEqual(run(last - 99, last));
 });
 
 it("pulled past the end (Safari's bounce): nothing goes and nothing is scrolled until it is back", async () => {

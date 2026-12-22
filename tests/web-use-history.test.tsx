@@ -179,16 +179,31 @@ describe("useHistory: letting go of a long history", () => {
     expect(shown()).toEqual(ids(51, 250));
   });
 
-  it("not while an earlier page is on its way, nor when the whole history is loaded", async () => {
+  it("not while an earlier page is on its way", async () => {
     await upTo(250);
     act(() => { void state.loadOlder(); });
     expect(state.cut).toBeUndefined();
     act(() => state.letGo());
     expect(shown()).toHaveLength(250);
-    await act(async () => calls.at(-1)!.settle.resolve(page(["m0"], null, "r1")));
-    expect(state.cut).toBeUndefined();
+  });
+
+  it("a conversation loaded whole, from its first message on, too: what went is read from the latest page's cursor", async () => {
+    render(0);
+    await act(async () => calls.at(-1)!.settle.resolve(page(ids(1, 60), null, "r1")));
+    render(1);
+    await act(async () => calls.at(-1)!.settle.resolve(page(ids(51, 150), "c51", "r1")));
+    render(2);
+    await act(async () => calls.at(-1)!.settle.resolve(page(ids(141, 240), "c141", "r1")));
+    expect(state.history.nextCursor).toBeNull();
+    expect(state.cut?.id).toBe("m141");
     act(() => state.letGo());
-    expect(shown()).toHaveLength(251);
+    expect(shown()).toEqual(ids(141, 240));
+    act(() => { void state.loadOlder(); });
+    expect(calls.at(-1)!.path).toContain("cursor=c141");
+    await act(async () => calls.at(-1)!.settle.resolve(page(ids(41, 140), "c41", "r1")));
+    act(() => { void state.loadOlder(); });
+    await act(async () => calls.at(-1)!.settle.resolve(page(ids(1, 40), null, "r1")));
+    expect(shown()).toEqual(ids(1, 240));
   });
 
   it("remembers which requests and replies it let go are recorded, each for what it is", async () => {

@@ -66,9 +66,9 @@ export function mergeOlder(old: HistoryPage, page: HistoryPage, cursor: string):
   return { revision: page.revision, messages: [...page.messages.filter((m) => !known.has(m.id)), ...old.messages], nextCursor: page.nextCursor };
 }
 
-/** The message a long history would begin with once cut to the latest page; undefined when it is short enough, or loaded whole (a short quote's match counts on that: reactions.ts). */
+/** The message a long history would begin with once cut to the latest page; undefined when it is short enough. One that was loaded whole goes on from the latest page's cursor too. */
 function cutAt(history: HistoryPage, tail: Tail | null): HistoryMessage | undefined {
-  if (!tail || history.nextCursor === null || history.messages.length <= MAX_LOADED) return undefined;
+  if (!tail || history.messages.length <= MAX_LOADED) return undefined;
   const at = history.messages.findIndex((m) => m.id === tail.id);
   return at > 0 ? history.messages[at] : undefined;
 }

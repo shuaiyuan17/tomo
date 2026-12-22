@@ -20,10 +20,15 @@ export const NO_TOOLS: ToolsState = { transcript: "", end: 0, items: [], complet
 /** Items kept in memory for one conversation; the oldest go first. */
 const MAX_KEPT_TOOL_ITEMS = 2_000;
 
-/** A fresh scan (`from`) replaces; a tail read (`after`) appends what is new, by item id (a byte offset, so stable). */
+/**
+ * A tail read (`after`) appends what is new, by item id (a byte offset, so stable). A fresh scan (`from`) brings the
+ * latest calls up to a cap: those before them that are here stay. It replaces them when the transcript is another, or shorter.
+ */
 export function mergeTools(state: ToolsState, page: SessionTools, kind: "full" | "newer"): ToolsState {
   if (kind === "full" || page.transcript !== state.transcript) {
-    return { transcript: page.transcript, end: page.end, items: page.items.slice(-MAX_KEPT_TOOL_ITEMS), complete: page.complete, unreadable: !!page.unreadable };
+    const read = new Set(page.items.map((item) => item.id));
+    const before = page.transcript === state.transcript && page.end >= state.end ? state.items.filter((item) => !read.has(item.id)) : [];
+    return { transcript: page.transcript, end: page.end, items: [...before, ...page.items].slice(-MAX_KEPT_TOOL_ITEMS), complete: page.complete, unreadable: !!page.unreadable };
   }
   const seen = new Set(state.items.map((item) => item.id));
   const fresh = page.items.filter((item) => !seen.has(item.id));

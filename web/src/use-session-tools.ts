@@ -19,7 +19,7 @@ export type ToolEvents = (listener: (sessionId: string) => void) => () => void;
  * with nothing to continue from (the scan failed, or the conversation had no
  * transcript yet, as right after /new). The state changes only when a read
  * finds something new. A later `since` (use-history.ts, `letGo`) reads
- * nothing: a scan has a cap, so it could take away calls already shown.
+ * nothing: every call it needs is here.
  */
 export function useSessionTools(sessionId: string, since: number | null, revision: number, active: boolean, onToolEvent: ToolEvents): ToolsState {
   const [state, setState] = useState<ToolsState>(NO_TOOLS);

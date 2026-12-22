@@ -1,14 +1,15 @@
 import type { HistoryPage, WebRequest } from "../../src/web/protocol.js";
+import { NOTHING_GONE, type Gone } from "./use-history.js";
 import { i18n } from "./i18n/index.js";
 
-/** Request and turn ids of assistant replies the canonical history records. */
-export function recordedReplyIds(history: HistoryPage): Set<string> {
-  return new Set(history.messages.filter((m) => m.role === "assistant").flatMap((m) => [m.requestId, m.turnId]).filter((id): id is string => !!id));
+/** Request and turn ids of assistant replies the canonical history records. `gone`: recorded, but no longer loaded. */
+export function recordedReplyIds(history: HistoryPage, gone: Gone = NOTHING_GONE): Set<string> {
+  return new Set([...gone.replies, ...history.messages.filter((m) => m.role === "assistant").flatMap((m) => [m.requestId, m.turnId]).filter((id): id is string => !!id)]);
 }
-export function pendingUserMessages(requests: WebRequest[], history: HistoryPage, sessionId: string, withImages: ReadonlySet<string> = new Set()): WebRequest[] {
+export function pendingUserMessages(requests: WebRequest[], history: HistoryPage, sessionId: string, withImages: ReadonlySet<string> = new Set(), gone: Gone = NOTHING_GONE): WebRequest[] {
   const recorded = new Set(history.messages.filter((m) => m.role === "user").map((m) => m.requestId));
   // Attachment-only messages and reactions have no text but still show.
-  return requests.filter((r) => r.sessionId === sessionId && (r.text || r.images?.length || r.files?.length || r.reply?.reaction || withImages.has(r.requestId)) && !recorded.has(r.requestId) && r.state !== "refused");
+  return requests.filter((r) => r.sessionId === sessionId && (r.text || r.images?.length || r.files?.length || r.reply?.reaction || withImages.has(r.requestId)) && !recorded.has(r.requestId) && !gone.sent.has(r.requestId) && r.state !== "refused");
 }
 export function pendingLabel(request: WebRequest): string {
   if (request.joined) return i18n.t("chat:pending.joined");

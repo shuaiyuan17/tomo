@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { ArrowDown } from "lucide-react";
 import {
@@ -9,7 +9,7 @@ import { openingAnchors, type ChatRow as Row } from "./chat-rows.js";
 import { jumpLabel, jumpVisible, unseenKeys } from "./inline-tools.js";
 import { useChatGlide } from "./chat-glide.js";
 import { reducedMotion, useMountedFor } from "./motion.js";
-import { endOf, useRubberBand } from "./rubber-band.js";
+import { endOf, pastEnd, useRubberBand } from "./rubber-band.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /**
@@ -22,6 +22,8 @@ export interface ChatScrollerHandle {
   scrollToRow(id: string): boolean;
   /** A message this tab is sending: never "new", and it takes the reader to the end. */
   claim(key: string): void;
+  /** The view is at its end, and nobody is busy with anything above row `id`: what is up there can go. */
+  idleAbove(id: string): boolean;
 }
 
 const NONE: ReadonlySet<string> = new Set();
@@ -29,6 +31,17 @@ const NONE: ReadonlySet<string> = new Set();
 const Anchors = createContext<ReadonlySet<string>>(NONE);
 const DOWN_KEYS: ReadonlySet<string> = new Set(["End", "PageDown", "ArrowDown", " "]);
 const RELEASE = ["pointerup", "pointercancel", "blur"] as const;
+
+/** Whether the Message Scroller keeps the end in view (it then reports nothing further down). */
+const followsEnd = (view: HTMLElement) => !view.dataset.scrollable?.split(" ").includes("end");
+
+/** Something the reader is busy with sits above `row`: text selected, focus, an open file (an overlay in its message), a recording playing. */
+function inUseAbove(view: HTMLElement, row: Element): boolean {
+  const above = (node: Node | null) => !!node && view.contains(node) && !!(row.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING) && !node.contains(row);
+  const selection = getSelection();
+  return above(document.activeElement) || (!!selection && !selection.isCollapsed && (above(selection.anchorNode) || above(selection.focusNode)))
+    || [...view.querySelectorAll("[role=dialog]")].some(above) || [...view.querySelectorAll<HTMLMediaElement>("video, audio")].some((media) => !media.paused && above(media));
+}
 
 /** `keys`: messageKey / pendingKey / blockKey, so a streamed reply and its recorded copy count once. `top`: not rows. */
 export function ChatScroller(props: { keys: readonly string[]; lastRowId?: string; busy: boolean; top: ReactNode; handle: Ref<ChatScrollerHandle>; children: ReactNode;
@@ -50,8 +63,32 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
   if (!opening.current && keys.length) opening.current = openingAnchors(keys, claimed.current);
   useImperativeHandle(handle, () => ({
     scrollToRow: (id) => scrollToMessage(id, { align: "center", behavior: reducedMotion() ? "auto" : "smooth" }),
+    idleAbove: (id) => {
+      const el = viewport.current;
+      if (!el || (el.clientHeight ? !followsEnd(el) || pastEnd(el) > 0.5 || endOf(el) - el.scrollTop > 2 : !leftAtEnd.current)) return false;
+      const row = el.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+      return !!row && !inUseAbove(el, row);
+    },
     claim: (key) => { baseline.current?.add(key); claimed.current.add(key); scrollToEnd({ behavior: "auto" }); },
   }), [scrollToMessage, scrollToEnd]);
+  // Behind another view it has no size to tell the end by: how it was left counts.
+  const leftAtEnd = useRef(false);
+  useEffect(() => {
+    const el = viewport.current!;
+    const note = () => { if (el.clientHeight) leftAtEnd.current = followsEnd(el); };
+    const watch = new MutationObserver(note);
+    watch.observe(el, { attributeFilter: ["data-scrollable"] });
+    note();
+    return () => watch.disconnect();
+  }, []);
+  // Shorter at the top (use-history.ts, `letGo`): the browser moves the list up by as much, which the scroller would
+  // take for the reader leaving the end if something new comes in the same frame.
+  const count = useRef(keys.length);
+  useLayoutEffect(() => {
+    const shorter = keys.length < count.current;
+    count.current = keys.length;
+    if (shorter && viewport.current?.clientHeight && followsEnd(viewport.current)) scrollToEnd({ behavior: "auto" });
+  }, [keys.length, scrollToEnd]);
   const jump = useCallback(() => {
     scrollToEnd({ behavior: reducedMotion() ? "auto" : "smooth" });
     // The pill goes away under the pointer; keyboard focus stays in the conversation.

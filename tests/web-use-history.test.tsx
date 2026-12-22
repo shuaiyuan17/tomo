@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { HistoryMessage, HistoryPage } from "../src/web/protocol.js";
+import type { HistoryMessage, HistoryPage, WebRequest } from "../src/web/protocol.js";
 
 const calls: { path: string; settle: { resolve: (page: HistoryPage) => void; reject: (error: unknown) => void } }[] = [];
 vi.mock("../web/src/api.js", async (importOriginal) => ({
@@ -11,6 +11,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
 }));
 const { ApiError } = await import("../web/src/api.js");
 const { useHistory } = await import("../web/src/use-history.js");
+const { pendingUserMessages, recordedReplyIds } = await import("../web/src/pending.js");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const msg = (id: string): HistoryMessage => ({ id, role: "user", content: id, channel: "web", timestamp: Number(id.replace(/\D/g, "")) });
@@ -151,4 +152,61 @@ it("keeps the history handle stable across unrelated renders and unchanged reads
   expect(state).toBe(before);
   await act(async () => calls[1].settle.resolve(page(["m2"], "c", "r")));
   expect(state).toBe(before);
+});
+
+describe("useHistory: letting go of a long history", () => {
+  const ids = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `m${from + i}`);
+  const shown = () => state.history.messages.map((m) => m.id);
+  /** The latest page again and again, half a page on each time. */
+  const upTo = async (last: number) => {
+    for (let end = 100; end <= last; end += 50) { render(end); await act(async () => calls.at(-1)!.settle.resolve(page(ids(end - 99, end), end === 100 ? "c1" : `c${end - 99}`, "r1"))); }
+  };
+
+  it("offers to only past two pages, keeps the latest one, and reads on from where that begins", async () => {
+    await upTo(200);
+    expect(state.cut).toBeUndefined();
+    await upTo(250);
+    expect(shown()).toEqual(ids(1, 250));
+    const kept = state.history.messages[150];
+    expect(state.cut).toBe(kept);
+    act(() => state.letGo());
+    expect(shown()).toEqual(ids(151, 250));
+    expect(state.history.messages[0]).toBe(kept);
+    expect(state.cut).toBeUndefined();
+    act(() => { void state.loadOlder(); });
+    expect(calls.at(-1)!.path).toContain("cursor=c151");
+    await act(async () => calls.at(-1)!.settle.resolve(page(ids(51, 150), "c51", "r1")));
+    expect(shown()).toEqual(ids(51, 250));
+  });
+
+  it("not while an earlier page is on its way, nor when the whole history is loaded", async () => {
+    await upTo(250);
+    act(() => { void state.loadOlder(); });
+    expect(state.cut).toBeUndefined();
+    act(() => state.letGo());
+    expect(shown()).toHaveLength(250);
+    await act(async () => calls.at(-1)!.settle.resolve(page(["m0"], null, "r1")));
+    expect(state.cut).toBeUndefined();
+    act(() => state.letGo());
+    expect(shown()).toHaveLength(251);
+  });
+
+  it("remembers which requests and replies it let go are recorded, each for what it is", async () => {
+    await upTo(200);
+    render(1); // A page whose first messages carry their ids.
+    const asked = { ...msg("m120"), requestId: "q1", turnId: "t1" }, answered: HistoryMessage = { ...msg("m121"), role: "assistant", requestId: "q0", turnId: "t0" };
+    const with2 = page(ids(101, 200), "c101", "r1");
+    with2.messages[19] = asked; with2.messages[20] = answered;
+    await act(async () => calls.at(-1)!.settle.resolve(with2));
+    await act(async () => { render(2); });
+    await act(async () => calls.at(-1)!.settle.resolve(page(ids(151, 250), "c151", "r1")));
+    act(() => state.letGo());
+    expect(shown()).toEqual(ids(151, 250));
+    expect([...state.gone.sent]).toEqual(["q1"]);
+    expect([...state.gone.replies].sort()).toEqual(["q0", "t0"]);
+    const request = (requestId: string): WebRequest => ({ requestId, sessionId: "s1", state: "completed", text: "x", timestamp: 1 });
+    expect(pendingUserMessages([request("q1"), request("q2")], state.history, "s1", undefined, state.gone).map((r) => r.requestId)).toEqual(["q2"]);
+    // The question is recorded, its reply is not: a block of it still shows.
+    expect(recordedReplyIds(state.history, state.gone)).toEqual(new Set(["q0", "t0"]));
+  });
 });

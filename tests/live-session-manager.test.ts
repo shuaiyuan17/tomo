@@ -2409,7 +2409,7 @@ describe("LiveSessionManager.runWithRetry", () => {
     await flushMicrotasks();
 
     let stopped = false;
-    const stopping = manager.stop().then(() => { stopped = true; });
+    const stopping = manager.stop().then((settled) => { stopped = settled; });
     await flushMicrotasks();
     expect(stopped).toBe(false);
 
@@ -2431,7 +2431,7 @@ describe("LiveSessionManager.runWithRetry", () => {
 
       const stopping = manager.stop();
       await vi.advanceTimersByTimeAsync(SHUTDOWN_FLUSH_TIMEOUT_MS);
-      await expect(stopping).resolves.toBeUndefined();
+      await expect(stopping).resolves.toBe(false);
       expect(log.warn).toHaveBeenCalledWith(
         expect.objectContaining({ turns: 1 }),
         expect.stringContaining("Gave up waiting for in-flight turns"),

@@ -30,11 +30,14 @@ export interface InboxReplayDeps {
 }
 
 /**
- * Starts that may dispatch one message again. A message still waiting after
- * that many has, most likely, taken the daemon down each time it ran: it is
- * recorded as not processed and the owner told, rather than replayed at every
- * start for the whole replay window. Two, not one, so a message that only sat
- * in its queue across one restart too many is not given up.
+ * Starts that may dispatch one message again after a run that did not stop
+ * cleanly. A message still waiting after that many has, most likely, taken the
+ * daemon down each time it ran: it is recorded as not processed and the owner
+ * told, rather than replayed at every start for the whole replay window. Two,
+ * not one, so a message that only sat in its queue across one crash too many is
+ * not given up. A start after a clean stop neither counts nor gives up: that stop
+ * leaves queued, unstarted messages for replay on purpose, so a busy session's
+ * queue can cross several restarts without the message having stopped anything.
  */
 const INBOX_MAX_REPLAYS = 2;
 
@@ -74,8 +77,9 @@ export class InboxReplay {
    * back in line for the owner's session). `started`: not rerun (tools may have
    * run), with a note to check. Too old, channel gone, or past
    * {@link INBOX_MAX_REPLAYS} (owner told): recorded as not processed.
+   * `countReplays: false` after a clean stop (`DurableInbox.takeCleanStop`; see {@link INBOX_MAX_REPLAYS}).
    */
-  replayInbox(records: InboxRecord[]): void {
+  replayInbox(records: InboxRecord[], opts: { countReplays: boolean }): void {
     if (!this.inbox || records.length === 0) return;
 
     const maxAgeMs = config.inboxReplayMaxAgeMinutes * 60_000;
@@ -139,7 +143,7 @@ export class InboxReplay {
         continue;
       }
       // A sub-session's message may wait in the task's queue across restarts: never given up on here.
-      if (!forTask && (rec.replays ?? 0) >= INBOX_MAX_REPLAYS) {
+      if (!forTask && opts.countReplays && (rec.replays ?? 0) >= INBOX_MAX_REPLAYS) {
         const message = restoreMessage({ ...rec.message, images: undefined, documents: undefined });
         givenUp.set(key, [...(givenUp.get(key) ?? []), { channel, message, inboxId: rec.id, ...(rec.userRecorded ? { userRecorded: true } : {}) }]);
         continue;
@@ -212,7 +216,7 @@ export class InboxReplay {
       ));
       log.info({ sessionKey: key, count }, "Durable inbox: replaying messages received before the restart");
     }
-    this.inbox.countReplays(replay.map(({ rec }) => rec.id));
+    if (opts.countReplays) this.inbox.countReplays(replay.map(({ rec }) => rec.id));
     for (const { rec, channel } of replay) {
       this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id, recordedPart(rec));
     }

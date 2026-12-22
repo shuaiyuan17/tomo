@@ -342,6 +342,12 @@ export class BackgroundTurns {
       const parsed = parseRawSessionKey(sessionKey)!;
       const prompt = `${message}\n${buildSummonReminder([rawSessionKey(parsed.channelName, parsed.chatId)])}`;
       log.info({ from: sessionKey, to: summonedKey }, "Group background turn handed to active summoned session");
+      // The turn runs on the owner's key with the group's prompt and audience.
+      // No direct delivery (group output goes through the send path the
+      // reminder names) and never an owner memory job. The group is registered
+      // so session-scoped tools stay group-scoped; "dm" is dropped, not unioned
+      // (an owner request into a group is group-facing), and another group's
+      // audience is kept so the union fails closed.
       const handoff = this.enqueueCronTurn(summonedKey, prompt, {
         ...options,
         deliveryTarget: undefined,
@@ -566,6 +572,10 @@ export class BackgroundTurns {
         usage: { source: usageSource, ...(taskId ? { taskId } : {}), ...(triggerSnippet(prompt) ? { trigger: triggerSnippet(prompt) } : {}) },
         prompt: withUndeliveredReplyNote(prompt),
         ...(groupHooks ?? {}),
+        // Suppressed by the harness, not left to a trailing NO_REPLY: blocks are
+        // delivered as they complete, so narration before the tool call would
+        // already be on the owner's phone. The target is still resolved for the
+        // error policy and send_message.
         delivery: {
           kind: "deferred-send",
           suppressDelivery: true,

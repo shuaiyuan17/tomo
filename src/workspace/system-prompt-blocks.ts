@@ -8,6 +8,7 @@
  * it flattens them.
  */
 
+import { neutralizeTomoEventTags } from "../tomo-event.js";
 import { groupMemoryDir } from "./memory-index.js";
 
 /** Restated, not imported: most tests mock the SDK without it. Typed as the SDK's literal, so tsc catches a change. */
@@ -37,9 +38,11 @@ export function renderSessionSection(ctx: SessionPromptContext): string {
     const g = ctx.group;
     lines.push("");
     lines.push("## Group Chat Context");
-    if (g.chatTitle) lines.push(`- Group title: "${g.chatTitle}"`);
+    // The group names itself and its members: outside text, kept to its own
+    // line and unable to open a harness envelope.
+    if (g.chatTitle) lines.push(`- Group title: ${JSON.stringify(oneLine(g.chatTitle))}`);
     if (g.participants && g.participants.length > 0) {
-      lines.push(`- Known participants: ${g.participants.join(", ")}`);
+      lines.push(`- Known participants: ${g.participants.map(oneLine).join(", ")}`);
     }
     lines.push("- Incoming messages identify the sender. A canonical PEOPLE name in parentheses refers to the same person.");
     // Per group, so it lives here and not in the shared, cacheable prompt.
@@ -51,6 +54,13 @@ export function renderSessionSection(ctx: SessionPromptContext): string {
     }
   }
   return lines.join("\n");
+}
+
+const LINE_BREAKING_RE = /[\p{Cc}\u2028\u2029]+/gu;
+
+/** Outside text on one prompt line: control characters and line breaks become a space. */
+function oneLine(text: string): string {
+  return neutralizeTomoEventTags(text).replace(LINE_BREAKING_RE, " ");
 }
 
 /** The `# RUNTIME` block: the model serving this session. */

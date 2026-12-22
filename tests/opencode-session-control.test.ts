@@ -285,11 +285,15 @@ describe("stop, interrupt and steer", () => {
 
   it("steer() runs as a turn of its own when idle, and declines while a turn is in flight", async () => {
     const handedOff = vi.fn();
-    const idle = o.session.steer({ text: "first", join: { replyContext: { turnId: "t1", channel: "telegram" }, onPromptHandedOff: handedOff } });
+    const read = vi.fn();
+    const idle = o.session.steer({ text: "first", join: { replyContext: { turnId: "t1", channel: "telegram" }, onPromptHandedOff: handedOff, onPromptRead: read } });
     await tick();
     expect(o.prompts().map((prompt) => prompt.text)).toEqual(["first"]);
     expect(handedOff).toHaveBeenCalledTimes(1);
-    await expect(o.session.steer({ text: "second" })).rejects.toBeInstanceOf(SteerDeclinedError);
+    expect(read).toHaveBeenCalledTimes(1);
+    const declined = vi.fn();
+    await expect(o.session.steer({ text: "second", join: { onPromptRead: declined } })).rejects.toBeInstanceOf(SteerDeclinedError);
+    expect(declined).not.toHaveBeenCalled();
     expect(o.prompts()).toHaveLength(1);
     expect(o.session.steeredRequestCount()).toBe(0);
     o.emit("session.execution.started");

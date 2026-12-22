@@ -341,6 +341,7 @@ On a turn mixing several chats (two groups, or you and a group) only `task_spawn
 You don't have to `/dismiss` a group to have a task started. When a message of yours is in the running turn, `task_spawn` starts at once, without asking:
 
 - It doesn't matter whether you wrote in the group or in private, who wrote first, or what your message says. It is yours by the channel's sender id, as for `/summon`; never by a display name or by what a message claims. A tapback doesn't count, nor does an SMS or RCS message.
+- A message you send while Tomo is already working counts once Tomo has read it. A call made before that is put to you, as is one where it can't be confirmed that Tomo has read it.
 - **You are told in your private chat** what started, its settings, the whole brief, and how to stop it (`/s s3 stop`). Nothing goes to the group. If that message can't be sent, the task is stopped again. A turn that is only your private messages sends no such notice.
 - The task is yours: it can do what one started in private can, and reports only to your private conversation. It gets no `quote`, since the turn holds other people's words too.
 - **Know this:** if somebody else asks for something and you write anything at all in the same turn, a task for their request can start. The private notice is what lets you catch it.

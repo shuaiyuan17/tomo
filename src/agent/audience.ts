@@ -206,7 +206,7 @@ export class TurnAudienceRegistry {
 
   /**
    * Live turn `id` holds a message the owner sent, by its channel's sender id,
-   * and the model has been handed it. Apart from `senders`, which is empty for
+   * and the model has it (SteerJoin.onPromptRead). Apart from `senders`, which is empty for
    * a batch with one message whose sender has no id.
    */
   noteOwnerMessage(id: number): void {

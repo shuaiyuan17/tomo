@@ -38,6 +38,13 @@ interface SteerJoin {
   onHandedOff?: () => void;
   /** See MessageRequest.onPromptHandedOff (any steered input, not only web). */
   onPromptHandedOff?: () => void;
+  /**
+   * The model has the prompt. A steered message: the CLI echoed it back, which
+   * it does as it puts the message in the next model call; never on the
+   * hand-off, when calls the model made before reading it may still run. Not
+   * called if no echo comes. A turn of its own: as it is handed off.
+   */
+  onPromptRead?: () => void;
 }
 /** The input fields send() and steer() share. */
 interface TurnInputOptions {

@@ -143,6 +143,8 @@ export class LiveSession implements RuntimeSession {
   private inputQueue: SDKUserMessage[] = [];
   /** Called as the SDK takes a message off inputQueue (see messageGenerator). */
   private readonly onInputTaken = new WeakMap<SDKUserMessage, () => void>();
+  /** Steered messages the CLI has not echoed yet, by client uuid (SteerJoin.onPromptRead). */
+  private readonly onSteerEchoed = new Map<string, () => void>();
   private inputWaiter: (() => void) | null = null;
   // The request that owns the in-flight turn: its callbacks receive the
   // turn's collected blocks and it resolves with the turn's full response.
@@ -879,6 +881,7 @@ export class LiveSession implements RuntimeSession {
     }
 
     if (event.type === "user" && event.message?.content && (event as { isReplay?: boolean }).isReplay === true) {
+      this.noteSteerRead(event.uuid);
       this.matchSteerEchoes(event.message.content);
     }
 
@@ -1289,6 +1292,19 @@ export class LiveSession implements RuntimeSession {
     this.mergedRequests.push(req);
   }
   /**
+   * The CLI echoed the steered message sent as `uuid`: the model has it from
+   * its next call on. By uuid, never by text, which two people can both write.
+   * Of several steers that missed the turn and ran as one batch, only the
+   * first and last are echoed under their own uuid; the others stay unconfirmed.
+   */
+  private noteSteerRead(uuid: string | undefined): void {
+    const read = uuid === undefined ? undefined : this.onSteerEchoed.get(uuid);
+    if (uuid === undefined || !read) return;
+    this.onSteerEchoed.delete(uuid);
+    try { read(); } catch (err) { log.warn({ err, session: this.sessionKey }, "onPromptRead threw"); }
+  }
+
+  /**
    * Steer bookkeeping from the CLI's replay events (`--replay-user-messages`):
    * a pending steer echoed mid-turn was injected, fold it in; the promoted
    * steer echoed at its turn's start means the rest were batched into it.
@@ -1398,14 +1414,14 @@ export class LiveSession implements RuntimeSession {
    */
   async steer(options: SteerOptions): Promise<string> {
     const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, audience, join = {} } = options;
-    const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff } = join;
+    const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff, onPromptRead } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Re-checked at injection with no await: missing audience evidence fails
     // closed, back to the queue (SteerDeclinedError).
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff });
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff: () => { onPromptHandedOff?.(); onPromptRead?.(); } });
 
     // A suppressed turn never delivers its reply text, so the note travels with
     // the message saying where to answer: the asker's chat (a summoned group's
@@ -1417,6 +1433,8 @@ export class LiveSession implements RuntimeSession {
       : text;
 
     const content = buildContentBlocks(injected, images, documents);
+    const uuid = randomUUID();
+    if (onPromptRead) this.onSteerEchoed.set(uuid, onPromptRead);
 
     return new Promise<string>((resolve, reject) => {
       const req: MessageRequest = {
@@ -1426,6 +1444,7 @@ export class LiveSession implements RuntimeSession {
         // getCommandsByMaxPriority("next")) does not depend on the default.
         message: {
           type: "user",
+          uuid,
           message: { role: "user", content: content as never },
           parent_tool_use_id: null,
           priority: "next",
@@ -1442,7 +1461,7 @@ export class LiveSession implements RuntimeSession {
       this.pendingSteers.push({ req, text: injected });
       this.pushInput(req.message, replyContext?.requestId, onPromptHandedOff);
       onHandedOff?.();
-    });
+    }).finally(() => { this.onSteerEchoed.delete(uuid); });
   }
 
   getSessionId(): string | null {

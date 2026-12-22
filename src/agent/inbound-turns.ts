@@ -439,10 +439,10 @@ export class InboundTurns {
       onSharedPromptUnavailable: req.onSharedPromptUnavailable,
       onPromptHandedOff: () => {
         req.inboxHooks?.onPromptHandedOff();
-        // Not before: a turn is registered while it still waits for the session, beside one that has not seen its messages.
-        if (req.fromOwner) this.deps.scope.turnAudiences.noteOwnerMessage(turnId);
         if (req.audiences?.some((a) => isGroupSessionKey(a))) this.deps.deferredTurns.ran(req.key);
       },
+      // Not before: a turn is registered while it still waits for the session, or to be steered in, beside one that has not seen its messages.
+      ...(req.fromOwner ? { onPromptRead: () => this.deps.scope.turnAudiences.noteOwnerMessage(turnId) } : {}),
       ...(req.inboxHooks ? {
         onRewound: req.inboxHooks.rewound,
         onShutdown: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => { if (kind === "interrupted") req.inboxHooks?.cutShort(selfRestart); },

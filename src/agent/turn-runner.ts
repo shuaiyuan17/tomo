@@ -50,6 +50,8 @@ export interface RunWithRetryRequest {
   onHandedOff?: () => void;
   /** See MessageRequest.onPromptHandedOff. May fire once per attempt. */
   onPromptHandedOff?: () => void;
+  /** See SteerJoin.onPromptRead. May fire once per attempt. */
+  onPromptRead?: () => void;
   /** The owner's /rewind stopped this turn (not another interrupt). */
   onRewound?: () => void;
   key: string;
@@ -293,6 +295,8 @@ export interface TurnSpec {
   shutdownInterrupted?: boolean;
   /** The prompt reached the SDK's input queue (see MessageRequest.onPromptHandedOff). */
   onPromptHandedOff?: () => void;
+  /** The model has the prompt; a steered one only once the CLI echoed it (SteerJoin.onPromptRead). */
+  onPromptRead?: () => void;
   /** The owner's /rewind stopped this turn (not another interrupt). */
   onRewound?: () => void;
   /** Set once the SDK has taken this turn's prompt (notes included). */
@@ -637,7 +641,7 @@ export class TurnRunner {
           spec.handedOff = true;
           watchBus.publish({ type: "turn.handoff", sessionKey: spec.key, requestId: spec.requestId! });
         } } : {}),
-        onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); },
+        onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); }, onPromptRead: spec.onPromptRead,
         ...(spec.onRewound ? { onRewound: spec.onRewound } : {}),
         flushOnShutdown: sink.flushBlockTranscript,
         onShutdownInterrupted: () => {

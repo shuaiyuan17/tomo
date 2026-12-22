@@ -854,6 +854,40 @@ describe("LiveSession steering", () => {
     await expect(p2).resolves.toBe(STEER_MERGED);
   });
 
+  it("onPromptRead: a steered message is read when its own uuid is echoed, not when it is handed off", async () => {
+    const { session, harness } = makeSession();
+    const seen: string[] = [];
+    const join = (name: string) => ({ onPromptHandedOff: () => { seen.push(`${name} taken`); }, onPromptRead: () => { seen.push(`${name} read`); } });
+    const echo = (at: number) => ({ ...userEcho("ok"), uuid: harness.uuids[at] });
+    // Idle: a turn of its own, read as it is handed off.
+    const turns = [session.steer({ text: "first", join: join("own") })];
+    await waitFor(() => harness.inputs.length === 1);
+    expect(seen).toEqual(["own taken", "own read"]);
+    // Two people write the same words; the text says nothing of whose was read.
+    turns.push(session.steer({ text: "ok", join: join("a") }), session.steer({ text: "ok", join: join("b") }));
+    await waitFor(() => harness.inputs.length === 3);
+    harness.pushEvent(userEcho("ok"));
+    harness.pushEvent(echo(2));
+    await waitFor(() => seen.includes("b read"));
+    expect(seen.slice(2)).toEqual(["a taken", "b taken", "b read"]);
+    // One that missed the turn runs next, and is read once that turn echoes it.
+    turns.push(session.steer({ text: "late", join: join("late") }));
+    await waitFor(() => harness.inputs.length === 4);
+    harness.pushEvent(assistantEvent("one"));
+    harness.pushEvent(resultEvent());
+    await expect(turns[0]).resolves.toBe("one");
+    expect(seen).not.toContain("late read");
+    harness.pushEvent({ ...userEcho("late"), uuid: harness.uuids[3] });
+    await waitFor(() => seen.includes("late read"));
+    harness.pushEvent(assistantEvent("two"));
+    harness.pushEvent(resultEvent());
+    await Promise.all(turns);
+    // Never confirmed, and settled: a later echo of it says nothing.
+    harness.pushEvent(echo(1));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(seen).not.toContain("a read");
+  });
+
   it("ignores non-replay user events for merge detection", async () => {
     const { session, harness } = makeSession();
 

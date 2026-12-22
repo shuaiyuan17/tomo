@@ -237,6 +237,22 @@ describe("task_spawn on a turn the owner did not write in", () => {
     expect(h.agent.permissionBroker.views()).toEqual([]);
   });
 
+  it("the owner's steered message does not count before the CLI has echoed it, and does once it has", async () => {
+    const h = await setup();
+    let early: ToolResult | undefined;
+    let afterEarly: { tasks: number; asked: number } | undefined;
+    // The SDK has taken it; a call the model made without having read it still runs.
+    mockSdk.beforeSteerEcho = async () => {
+      early = await h.spawn()();
+      afterEarly = { tasks: h.tasks().length, asked: h.agent.permissionBroker.views().length };
+    };
+    const late = await h.turn([ask(), { from: OWNER, in: GROUP, text: "no, leave it" }], h.spawn({ ...SPAWN, title: "Read first" }));
+    expect(text(early!)).toContain("pending_owner");
+    expect(afterEarly).toEqual({ tasks: 0, asked: 1 });
+    expect(text(late)).toContain("Started s1");
+    expect(h.tasks()).toMatchObject([{ id: "s1", title: "Read first" }]);
+  });
+
   it("the owner's message that waits for the session does not count before the model is handed it", async () => {
     const h = await setup();
     const r = await h.turn([ask()], async () => {

@@ -1180,14 +1180,18 @@ export async function startCallbackServer(expectedState: string, configuredRedir
       res.end("Not found");
       return;
     }
-    // Anything on this machine can reach the port: only the sign-in's own
-    // answer settles it, so a stray request cannot end the wait.
-    if (url.searchParams.get("state") !== expectedState) {
+    // Anything on this machine can reach the port: a code settles the wait
+    // only with this sign-in's state, and nothing with another state does.
+    // An error with no state at all still fails it at once: some providers
+    // leave the state off an error redirect, and the sign-in would otherwise
+    // wait out its whole timeout behind a page that says nothing.
+    const state = url.searchParams.get("state");
+    const error = url.searchParams.get("error");
+    if (state === null ? !error : state !== expectedState) {
       res.writeHead(400);
       res.end("This is not the sign-in Tomo is waiting for. You can close this tab.");
       return;
     }
-    const error = url.searchParams.get("error");
     if (error) {
       res.writeHead(400);
       res.end("OAuth failed. You can close this tab.");

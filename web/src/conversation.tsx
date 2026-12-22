@@ -95,8 +95,10 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     else if (!main.current?.contains(document.activeElement)) composer.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || inert) return;
+      // A menu or the picture viewer over the panel has these keys to itself (the panel is a dialog too, when modal).
+      const layer = (event.target as Element | null)?.closest?.("[role=menu], [role=listbox], [role=dialog]");
+      if (layer && layer !== main.current) return;
       if (event.key === "Escape") {
-        if (!panelModal && (event.target as Element | null)?.closest?.("[role=menu], [role=listbox], [role=dialog]")) return;
         event.preventDefault(); closePanel.current?.(); return;
       }
       if (panelModal && event.key === "Tab" && main.current) trapTab(main.current, event);

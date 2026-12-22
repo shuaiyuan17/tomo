@@ -98,7 +98,7 @@ export const chat = {
     keptNote: "Draft kept. Review the conversation before sending it again.", keep: "Keep draft for review", drop: "Drop to attach",
   },
   attach: {
-    list: "Attachments", images: "Attached images", retry: "Retry upload", retryWith: "Retry upload ({{error}})", remove: "Remove {{name}}",
+    list: "Attachments", images: "Attached images", retry: "Retry upload", retryWith: "Retry upload ({{error}})", remove: "Remove {{name}}", open: "Open {{name}}",
     fileN: "File {{n}}", imageN: "Image {{n}}", failed: "Upload failed", progress: "Upload progress", sizeProgress: "{{size}} · {{percent}}%",
     maxAttachments_one: "Up to {{count}} attachment per message.", maxAttachments_other: "Up to {{count}} attachments per message.",
     maxImages_one: "Up to {{count}} image per message.", maxImages_other: "Up to {{count}} images per message.",

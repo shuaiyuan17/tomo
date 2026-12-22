@@ -99,7 +99,7 @@ export const chat = {
     keptNote: "草稿已保留。再发之前先看一下对话。", keep: "保留草稿稍后看", drop: "松开即可添加",
   },
   attach: {
-    list: "附件", images: "已添加的图片", retry: "重新上传", retryWith: "重新上传（{{error}}）", remove: "移除 {{name}}",
+    list: "附件", images: "已添加的图片", retry: "重新上传", retryWith: "重新上传（{{error}}）", remove: "移除 {{name}}", open: "打开 {{name}}",
     fileN: "文件 {{n}}", imageN: "图片 {{n}}", failed: "上传失败", progress: "上传进度", sizeProgress: "{{size}} · {{percent}}%",
     maxAttachments_other: "每条消息最多 {{count}} 个附件。",
     maxImages_other: "每条消息最多 {{count}} 张图片。",

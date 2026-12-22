@@ -127,7 +127,8 @@ export const ToolGroup = memo(function ToolGroup({ tools, steps, open, onOpenCha
     <TraceCollapsibleTrigger>
       <TraceLine>
         <TraceIcon>{running ? <RunningMark /> : <LayersIcon />}</TraceIcon>
-        <TraceTitle>{label.lead}{label.running && <span className="shimmer">{label.running}</span>}</TraceTitle>
+        <TraceTitle className={label.running ? "flex" : undefined}>{label.running && label.lead ? <span className="max-w-full shrink-0 truncate whitespace-pre">{label.lead}</span> : label.lead}
+          {label.running && <span className="shimmer min-w-0 truncate">{label.running}</span>}</TraceTitle>
         {failed > 0 && <TraceDescription className="text-destructive/80">{t("trace.failedCount", { count: failed })}</TraceDescription>}
         {duration && <TraceDescription>{duration}</TraceDescription>}
       </TraceLine>

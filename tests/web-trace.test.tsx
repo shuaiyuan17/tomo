@@ -137,7 +137,7 @@ describe("Trace rows (markup)", () => {
     const tools = viewRows([...call("a", "Read"), ...call("b", "Read"), ...call("c", "Bash", { done: false })]) as ToolRow[];
     const out = html(createElement(ToolGroup, { tools, open: false, onOpenChange: () => {}, running: true }));
     expect(out).not.toContain("Read 2 files");
-    expect(out).toContain('<span class="shimmer">Bash x…</span>');
+    expect(out).toContain('<span class="shimmer min-w-0 truncate">Bash x…</span>');
     expect(html(createElement(ToolGroup, { tools: tools.slice(0, 2), open: false, onOpenChange: () => {}, running: false }))).toContain("Read 2 files<");
   });
   it("thinking is a folded Trace line in the sans", () => {

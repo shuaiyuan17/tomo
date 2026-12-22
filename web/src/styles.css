@@ -87,6 +87,7 @@
   --font-serif: "Source Serif 4", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", monospace;
+  --surface: var(--background);
 }
 .dark {
   color-scheme: dark;
@@ -239,10 +240,11 @@
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
   --animate-shimmer: shimmer 2s linear infinite;
-  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+  @keyframes shimmer { from { transform: translateX(-66.667%); } to { transform: none; } }
+  @keyframes skeleton { from { background-position: 100% 0; } to { background-position: 0% 0; } }
   /* The logo ring drawing itself, then running out the other end: "working". The path has pathLength 100. */
-  --animate-mark: mark-draw 1.9s cubic-bezier(0.45, 0.05, 0.3, 0.95) infinite;
-  @keyframes mark-draw { 0% { stroke-dashoffset: 100; } 55% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -100; } }
+  --animate-mark: mark-draw 1.9s steps(114) infinite;
+  @keyframes mark-draw { to { transform: translateY(-100%); } }
   /* A running row's mark (status-mark.tsx): its halo swells and fades, a loop like the shimmer. */
   --animate-breathe: status-breathe 2s ease-in-out infinite;
   @keyframes status-breathe { 0%, 100% { transform: scale(1); opacity: 0.3; } 50% { transform: scale(1.35); opacity: 0.12; } }
@@ -289,15 +291,21 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
   /* "Working": a bright glint sweeping across dim text, like the old slide-to-unlock. The band is about
      a third of the word wide, with soft edges. A running Trace line (components/ui/trace.tsx) shimmers
-     its title the same way. */
-  .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
-    @apply animate-shimmer bg-clip-text text-transparent;
-    background-image: linear-gradient(100deg, var(--shimmer-base) 0%, var(--shimmer-base) 43%, var(--shimmer-glint) 50%, var(--shimmer-base) 57%, var(--shimmer-base) 100%);
-    background-size: 300% 100%;
-    background-repeat: no-repeat;
+     its title the same way. What moves is a veil in the colour the text lies on (--veil), a transform
+     the compositor runs alone: a sweep painted into the text repaints the page every frame, all day. */
+  .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] { position: relative; color: var(--shimmer-text); }
+  .shimmer::after, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"]::after {
+    content: ""; position: absolute; inset: 0 auto 0 0; width: 300%; pointer-events: none;
+    background: linear-gradient(100deg, var(--shimmer-rest) 43%, var(--shimmer-peak) 50%, var(--shimmer-rest) 57%);
+    animation: var(--animate-shimmer);
   }
+  span.shimmer:not(.truncate) { display: inline-block; max-width: 100%; text-overflow: inherit; }
+  /* A pill in the line keeps its own colours, above the veil. */
+  :is(.shimmer, [data-slot="trace-title"]) :is(.inline-block, .inline-flex) { position: relative; z-index: 1; }
+  @media (hover: hover) { [class*="hover:bg-foreground/[0.06]"]:hover { --hovered: color-mix(in srgb, var(--foreground) 6%, var(--surface)); } }
   @media (prefers-reduced-motion: reduce) {
-    .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] { color: var(--shimmer-base); background: none; }
+    .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] { color: var(--shimmer-base); }
+    .shimmer::after, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"]::after { content: none; }
   }
 
   /* Skeleton placeholders: a quiet paper shimmer in the same rhythm as Trace, still under reduced motion. */
@@ -306,7 +314,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
     background-image: linear-gradient(100deg, transparent 25%, color-mix(in srgb, var(--foreground) 6%, transparent) 50%, transparent 75%);
     background-size: 240% 100%;
     background-repeat: no-repeat;
-    animation: shimmer 1.8s linear infinite;
+    animation: skeleton 1.8s linear infinite;
   }
   @media (prefers-reduced-motion: reduce) {
     [data-slot="skeleton"] { background-image: none; }
@@ -394,6 +402,19 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .dark .link-map { filter: invert(1) hue-rotate(180deg) saturate(0.22) sepia(0.3) brightness(0.78) contrast(0.88); }
 }
 
+.shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
+  contain: paint; /* Not overflow: in Safari that moves an inline block's text off the line's baseline. */
+  /* The row's hover fades in, so its colour here does too, in the same time; a press is there at once. */
+  --ground: var(--hovered, var(--surface));
+  transition: --ground var(--ground-fade, 200ms) var(--default-transition-timing-function);
+  --veil: color-mix(in srgb, var(--foreground) var(--pressed, 0%), var(--ground));
+  /* On paper the glint is paler than the text: the veil is clear but for the glint. In the dark it is brighter: the veil dims all but the glint. */
+  --shimmer-text: var(--shimmer-base); --shimmer-rest: transparent; --shimmer-peak: color-mix(in srgb, var(--veil) 72%, transparent);
+}
+[data-slot="trace-collapsible-trigger"] { --ground-fade: var(--default-transition-duration); }
+.dark :is(.shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"]) {
+  --shimmer-text: var(--shimmer-glint); --shimmer-rest: color-mix(in srgb, var(--veil) 64%, transparent); --shimmer-peak: transparent;
+}
 /* Text inside a shimmering line that brings its own colour (a name in bold, a word in another tone)
    would sit on the sweep as a solid island. It takes the line's colour instead: clear while the glint
    sweeps, the plain dim tone under reduced motion. A box of its own in the line (an id pill: inline-block
@@ -576,6 +597,12 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
 @property --fade { syntax: "<number>"; inherits: false; initial-value: 1; }
 @property --lift { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --grow { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --ground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+/* A background says which colour lies under the text on it (the shimmer's veil is cut from it), whatever variant sets it. */
+@utility bg-background { --surface: var(--background); --hovered: initial; --pressed: initial; }
+@utility bg-card { --surface: var(--card); --hovered: initial; --pressed: initial; }
+@utility bg-popover { --surface: var(--popover); --hovered: initial; --pressed: initial; }
+@utility bg-sidebar-surface { background-color: var(--sidebar-surface); --surface: var(--sidebar-surface); --hovered: initial; --pressed: initial; }
 @utility fade-* { --fade: calc(--value(integer) / 100); opacity: var(--fade); }
 @utility lifts { translate: 0 var(--lift); }
 @layer base {
@@ -601,6 +628,7 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
 }
 [data-press="row"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) {
   background-image: linear-gradient(color-mix(in srgb, var(--foreground) 4.5%, transparent) 0 0);
+  --pressed: 4.5%;
 }
 
 /* Home in the light theme (home-page.tsx): the room sits in a warm dusk that fades into the paper,

@@ -295,6 +295,7 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     expect(run(`mkdir -p ${q(join(fx.ws, ".claude"))} && echo x > ${q(join(fx.ws, ".claude", "settings.json"))}`).code).not.toBe(0);
   });
 
+  // On a fresh CI runner the first python3 and git each start cold (5 s was not enough there).
   it("keeps the everyday toolchain working", () => {
     const r = run([
       "python3 -c 'print(40+2)'",
@@ -304,7 +305,7 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     expect(r).toMatchObject({ code: 0 });
     expect(r.out).toContain("42");
     expect(r.out).toContain("git-ok");
-  });
+  }, 60_000);
 
   it("cannot read a file created in Tomo's home after the policy was built, at any depth", () => {
     const p = policy();

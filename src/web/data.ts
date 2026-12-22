@@ -485,10 +485,11 @@ export class WebData {
     const catalog = this.catalog();
     const named = this.media.get(id)?.has(path) || (id === catalog.ownerId && isImageFiledFor(basename(path), [WEB_IMAGE_KEY]));
     if (!catalog.keys.has(id) || !named) throw new WebError(404, "media_not_found");
-    return this.readImage(path, (file) => file.readFile());
+    try { return await this.readImage(path, (file) => file.readFile()); }
+    catch (error) { throw error instanceof WebError ? error : new WebError(404, "media_not_found"); }
   }
 
-  /** The file part of mediaFile's checks; `read` gets the bytes, whole or their head. */
+  /** The file part of mediaFile's checks (a refusal is a WebError); `read` gets the bytes, whole or their head. */
   private async readImage(path: string, read: (file: FileHandle) => Promise<Buffer>): Promise<{ type: string; bytes: Buffer }> {
     const refuse = () => new WebError(404, "media_not_found");
     if (!this.options.workspaceDir) throw refuse();
@@ -507,30 +508,36 @@ export class WebData {
       const bytes = await read(file);
       if (sniffImageType(bytes.subarray(0, 16)) !== type) throw refuse();
       return { type, bytes };
-    } catch (error) { throw error instanceof WebError ? error : refuse(); }
-    finally { await file?.close(); }
+    } finally { await file?.close(); }
   }
 
-  /** By path: a filed picture never changes. */
-  private sizes = new Map<string, [number, number]>();
-  /** For pictures the caller found this session may show. */
-  private async pictureSizes(paths: readonly string[]): Promise<Record<string, [number, number]> | undefined> {
-    const found: Record<string, [number, number]> = {};
-    for (const path of paths) {
-      let size = this.sizes.get(path);
-      if (!size) {
-        const head = await this.readImage(path, async (file) => {
-          const { buffer, bytesRead } = await file.read(Buffer.alloc(IMAGE_HEAD_BYTES), 0, IMAGE_HEAD_BYTES, 0);
-          return buffer.subarray(0, bytesRead);
-        }).catch(() => undefined);
-        const read = head && imageSize(head.bytes);
-        if (!read) continue;
-        if (this.sizes.size >= 4096) this.sizes.clear();
-        this.sizes.set(path, size = [read.width, read.height]);
-      }
-      found[path] = size;
+  /** By path: a filed picture never changes. null: its file does not say (HEIC, damaged, refused). */
+  private sizes = new Map<string, Promise<[number, number] | null>>();
+  /** For a picture the caller found this session may show. */
+  private pictureSize(path: string): Promise<[number, number] | null> {
+    const known = this.sizes.get(path);
+    if (known) return known;
+    if (this.sizes.size >= 4096) this.sizes.clear();
+    const size = this.readPictureSize(path).catch((error: unknown) => {
+      // Missing, or a read that failed: it may be there next time. A refusal stays one.
+      if (!(error instanceof WebError)) this.sizes.delete(path);
+      return null;
+    });
+    this.sizes.set(path, size);
+    return size;
+  }
+  private async readPictureSize(path: string): Promise<[number, number] | null> {
+    // Most say it at once; a photo may have its preview and colour profile first.
+    for (const length of [16 * 1024, IMAGE_HEAD_BYTES]) {
+      const { type, bytes } = await this.readImage(path, async (file) => {
+        const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, 0);
+        return buffer.subarray(0, bytesRead);
+      });
+      const size = imageSize(bytes);
+      if (size) return [size.width, size.height];
+      if (type !== "image/jpeg" || bytes.length < length) return null;
     }
-    return Object.keys(found).length ? found : undefined;
+    return null;
   }
 
   /** The checks of src/home/files.ts; every refusal the same 404, so nothing about other files leaks. */
@@ -770,7 +777,7 @@ export class WebData {
       const allowed = this.media.get(id) ?? new Set<string>();
       const files = this.files.get(id) ?? new Set<string>();
       const filedAs = imageSessionKeys(key, this.options.owner, owner);
-      const sizes = new Map<string, Record<string, [number, number]>>();
+      const pictured = new Map<string, string[]>();
       // A picture the agent sent: its MEDIA:/STICKER: tag becomes the id it
       // was filed under at delivery, or "gone". The path never goes out.
       page.messages = page.messages.map((message) => message.role !== "assistant" ? message
@@ -790,18 +797,18 @@ export class WebData {
           for (const path of attachmentPaths(message.group.text)) if (isAttachmentFiledFor(basename(path), group)) files.add(path);
         }
         for (const path of pictures) allowed.add(path);
-        const pictureSizes = pictures.length ? await this.pictureSizes(pictures) : undefined;
-        if (pictureSizes) sizes.set(message.id, pictureSizes);
+        if (pictures.length) pictured.set(message.id, pictures);
       }
-      // The group's key stays here.
-      const messages: HistoryMessage[] = page.messages.map(({ groupChat: _groupChat, ...shown }) => {
-        const pictureSizes = sizes.get(shown.id);
-        return pictureSizes ? { ...shown, pictureSizes } : shown;
-      });
       if (allowed.size > 4096) allowed.clear();
       if (files.size > 4096) files.clear();
       this.media.set(id, allowed);
       this.files.set(id, files);
+      // Only from here on may this wait: another page of the session, read meanwhile, adds to the same sets.
+      const messages = await Promise.all(page.messages.map(async ({ groupChat: _groupChat, ...shown }): Promise<HistoryMessage> => { // The group's key stays here.
+        const sizes = await Promise.all((pictured.get(shown.id) ?? []).map(async (path) => [path, await this.pictureSize(path)] as const));
+        const known = sizes.filter((entry): entry is readonly [string, [number, number]] => entry[1] !== null);
+        return known.length ? { ...shown, pictureSizes: Object.fromEntries(known) } : shown;
+      }));
       return { ...page, messages };
     }
     catch (error) {

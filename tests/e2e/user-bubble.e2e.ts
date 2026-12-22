@@ -35,13 +35,14 @@ async function open(options: Parameters<Browser["newPage"]>[0]): Promise<Page> {
   // Every width a bubble is painted at, frame by frame.
   await page.addInitScript(() => {
     const w = window as typeof window & { widths$: Map<Element, Set<number>> }; w.widths$ = new Map();
-    // From a message posted in the frame's callback: after its resize observers, so what it painted.
-    const painted = new MessageChannel();
+    // From a message posted in the frame's callback: after its resize observers, so what it painted. Only the
+    // bubbles that were there in the callback: one that came between the two has not been in a frame yet.
+    const painted = new MessageChannel(); let shown: Element[] = [];
     painted.port1.onmessage = () => {
-      for (const el of document.querySelectorAll('[data-slot="user-bubble"]')) w.widths$.set(el, (w.widths$.get(el) ?? new Set()).add(el.getBoundingClientRect().width));
+      for (const el of shown) if (el.isConnected) w.widths$.set(el, (w.widths$.get(el) ?? new Set()).add(el.getBoundingClientRect().width));
       frame();
     };
-    const frame = () => requestAnimationFrame(() => painted.port2.postMessage(0));
+    const frame = () => requestAnimationFrame(() => { shown = [...document.querySelectorAll('[data-slot="user-bubble"]')]; painted.port2.postMessage(0); });
     frame();
   });
   await page.goto(`${url}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
@@ -89,6 +90,22 @@ it("a history's bubbles are painted at one width from the first frame", async ()
   const widths = await page.evaluate(() => [...(window as typeof window & { widths$: Map<Element, Set<number>> }).widths$.values()].map((seen) => seen.size));
   expect(widths).toHaveLength(TEXTS.length);
   expect(Math.max(...widths)).toBe(1);
+});
+
+it("fonts that come in late have every bubble measured again, one whose row keeps its size too", async () => {
+  const page = await open({ viewport: { width: 1280, height: 900 } });
+  await painted(page, 1280);
+  // Another font in the bubble, as a late one swaps in: narrower or wider lines, the row no taller.
+  const fitted = await page.locator('[data-slot="user-bubble"]').nth(3).evaluate((el: HTMLElement) => el.style.width);
+  expect(fitted).not.toBe("");
+  await page.locator('[data-slot="user-bubble"]').evaluateAll((all) => { for (const el of all) (el as HTMLElement).style.letterSpacing = "-0.4px"; });
+  await painted(page, 1280);
+  const uneven = (await measure(page)).map((row) => row.uneven);
+  expect(Math.max(...uneven)).toBeGreaterThan(5);
+  // One of the page's own that nothing here has used yet.
+  expect(await page.evaluate(async () => (await document.fonts.load('italic 600 16px "Source Serif 4"')).length)).toBe(1);
+  await painted(page, 1280);
+  for (const row of await measure(page)) expect(row.uneven, row.text).toBeLessThan(1.5);
 });
 
 it("pictures have no frame: one keeps its shape, several are a full rectangle of squares before any has loaded", async () => {

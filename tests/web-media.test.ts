@@ -263,3 +263,51 @@ describe("a picture's size", () => {
     expect(messages.map((message) => message.pictureSizes)).toEqual([{ [mine]: [64, 32] }, undefined]);
   });
 });
+
+describe("a history page's pictures", () => {
+  const HEIC = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic"), Buffer.alloc(40)]);
+  /** How often each file is opened for its size. */
+  const reads = () => vi.spyOn(data as unknown as { readImage(path: string): Promise<unknown> }, "readImage");
+
+  it("two pages read at once both leave their pictures and files servable", async () => {
+    const paths = Array.from({ length: 2 }, (_, i) => join(images, name("telegram_test-owner", `aaaa-000${i}`)));
+    for (const path of paths) writeFileSync(path, solidPng(20, 10));
+    inbound([paths[0]!]);
+    for (let i = 0; i < 100; i++) store.append("dm:owner", { role: "assistant", channel: "telegram", timestamp: Date.now(), content: `reply ${i}` });
+    inbound([paths[1]!]);
+    const { nextCursor } = await new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner, workspaceDir }).history(ownerId);
+    expect(nextCursor).toBeTruthy();
+    const pages = await Promise.all([data.history(ownerId), data.history(ownerId, nextCursor!)]);
+    expect(pages.map((page) => page.messages.flatMap((message) => Object.keys(message.pictureSizes ?? {})))).toEqual([[paths[1]], [paths[0]]]);
+    for (const path of paths) expect(await data.mediaFile(ownerId, path)).toMatchObject({ type: "image/png" });
+  });
+
+  it("are read side by side, each once, the ones that do not say included; a missing one is looked for again", async () => {
+    const good = join(images, name("telegram_test-owner", "good-0000")), gone = join(images, name("telegram_test-owner", "gone-0000"));
+    const heic = join(images, name("telegram_test-owner", "heic-0000").replace(/\.png$/, ".heic")), broken = join(images, name("telegram_test-owner", "brok-0000"));
+    writeFileSync(good, solidPng(20, 10)); writeFileSync(heic, HEIC); writeFileSync(broken, "not a picture");
+    inbound([good, heic, broken, gone]);
+    const opened = reads();
+    const sizes = async () => (await data.history(ownerId)).messages.at(-1)!.pictureSizes;
+    let open = 0, together = 0;
+    const real = opened.getMockImplementation() ?? (Object.getPrototypeOf(data) as { readImage(...args: unknown[]): Promise<unknown> }).readImage.bind(data);
+    opened.mockImplementation(async (...args: unknown[]) => { together = Math.max(together, ++open); try { return await real(...args); } finally { open--; } });
+    expect(await sizes()).toEqual({ [good]: [20, 10] });
+    expect(together).toBe(4);
+    opened.mockClear();
+    writeFileSync(gone, solidPng(6, 4));
+    expect(await sizes()).toEqual({ [good]: [20, 10], [gone]: [6, 4] });
+    expect(opened.mock.calls.map(([path]) => path)).toEqual([gone]);
+    opened.mockClear();
+    await sizes();
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it("a photo whose size comes after a long preview is read further", async () => {
+    const photo = join(images, name("telegram_test-owner", "phot-0000").replace(/\.png$/, ".jpg"));
+    const preview = Buffer.concat([Buffer.from([0xff, 0xe2, 0xea, 0x60]), Buffer.alloc(0xea60 - 2)]);
+    writeFileSync(photo, Buffer.concat([Buffer.from([0xff, 0xd8]), preview, Buffer.from([0xff, 0xc0, 0, 9, 8, 0, 50, 0, 80, 3, 0])]));
+    inbound([photo]);
+    expect((await data.history(ownerId)).messages.at(-1)!.pictureSizes).toEqual({ [photo]: [80, 50] });
+  });
+});

@@ -45,6 +45,16 @@ function fitSnug(targets: Iterable<HTMLElement>): void {
 }
 
 /**
+ * A font that comes in late has other widths, in a row that may well keep its size: no resize would say so.
+ * Each face is asked, as WebKit does not always send the set's `loadingdone`.
+ */
+function refitOnFonts(): void {
+  for (const face of document.fonts ?? []) {
+    if (face.status !== "loaded") face.loaded.then(() => fitSnug([...boxes.values()].flatMap((inRow) => [...inRow])), () => {});
+  }
+}
+
+/**
  * Keeps `ref`'s box snug. Its message's row is what is watched: as wide as the column whatever the box's
  * width, it is reported once when it comes (before its first paint) and again when the column changes.
  */
@@ -52,7 +62,10 @@ export function useSnug(ref: RefObject<HTMLElement | null>, content: string): vo
   useLayoutEffect(() => {
     const box = ref.current, row = box?.closest("article");
     if (!box || !row || typeof ResizeObserver === "undefined") return;
-    observer ??= new ResizeObserver((entries) => fitSnug(entries.flatMap(({ target }) => [...boxes.get(target) ?? []])));
+    if (!observer) {
+      observer = new ResizeObserver((entries) => fitSnug(entries.flatMap(({ target }) => [...boxes.get(target) ?? []])));
+      refitOnFonts();
+    }
     const inRow = boxes.get(row) ?? new Set();
     boxes.set(row, inRow.add(box));
     // Watched anew, so a changed text is reported even in a row of the same size.

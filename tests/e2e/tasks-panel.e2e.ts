@@ -292,6 +292,48 @@ it("what loops while something runs is a transform or a fade: anything else repa
   expect(loops.flatMap((l) => l.moves).filter((property) => property !== "transform" && property !== "opacity")).toEqual([]);
 });
 
+it("the veil over a shimmering text has the colour it lies on: on the page, a card and the sidebar, under the pointer and pressed", async () => {
+  const ROUNDING = 3; // Two tints and the veil, each rounded to 8 bits. The page's colour under a card's veil is 6 off.
+  const reader = await browser.newPage();
+  /** The most any pixel differs from the first one, in one channel. */
+  const spread = async (png: Buffer) => reader.evaluate(async (data) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const { data: pixels } = context.getImageData(0, 0, image.width, image.height);
+    let most = 0;
+    for (let i = 0; i < pixels.length; i++) most = Math.max(most, Math.abs(pixels[i]! - pixels[i % 4]!));
+    return most;
+  }, png.toString("base64"));
+  for (const colorScheme of ["dark", "light"] as const) for (const [place, width] of [["page", 1280], ["card", 1280], ["#sidebar", 1280], ["#sidebar", 390]] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme });
+    await page.reload(); // Not in the middle of the theme's own change.
+    await browserExpect(page.locator("#sidebar")).toBeAttached();
+    // A row with nothing written in it: all there is to see is the veil.
+    await page.evaluate((place) => {
+      const holder = document.createElement("div");
+      holder.id = "veil-check";
+      holder.className = place === "card" ? "bg-card" : place === "page" ? "bg-background" : document.querySelector(place)!.className;
+      holder.style.cssText = "position: fixed; inset: 0 auto auto 0; z-index: 9999; width: 300px; height: 100px; padding: 10px; translate: none; transform: none;";
+      holder.innerHTML = '<button type="button" data-press="row" class="flex w-full p-3 hover:bg-foreground/[0.06]" style="transition: none"><span class="shimmer" style="width: 200px">&nbsp;</span></button>';
+      document.body.append(holder);
+      for (const a of holder.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1_000; }
+    }, place);
+    const row = page.locator("#veil-check button"), at = `${place} ${width} ${colorScheme}`;
+    const box = (await row.boundingBox())!, clip = { x: box.x + 6, y: box.y + 6, width: box.width - 12, height: box.height - 12 };
+    await page.mouse.move(700, 700);
+    expect(await spread(await page.screenshot({ clip })), at).toBeLessThanOrEqual(ROUNDING);
+    await row.hover();
+    expect(await spread(await page.screenshot({ clip })), `${at}, hovered`).toBeLessThanOrEqual(ROUNDING);
+    await page.mouse.down();
+    expect(await spread(await page.screenshot({ clip })), `${at}, pressed`).toBeLessThanOrEqual(ROUNDING);
+    await page.mouse.up();
+    await page.locator("#veil-check").evaluate((el) => el.remove());
+  }
+  await reader.close();
+});
+
 it("a compaction's notice fits the narrow sidebar (≤800px) instead of starting off the screen's left edge", async () => {
   await page.setViewportSize({ width: 720, height: 800 });
   channel.events.publish({ type: "compact", request: { requestId: "r1", state: "declined", at: Date.now() } });

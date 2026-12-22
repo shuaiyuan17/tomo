@@ -39,7 +39,7 @@ function fitSnug(targets: Iterable<HTMLElement>): void {
     if (end === undefined) return undefined;
     const { left, width } = box.getBoundingClientRect();
     const snug = Math.ceil(end - left + parseFloat(getComputedStyle(box).paddingRight));
-    return snug < width - 1 ? snug : undefined;
+    return snug < width ? snug : undefined;
   });
   all.forEach((box, i) => { if (widths[i] !== undefined) box.style.width = `${widths[i]}px`; });
 }

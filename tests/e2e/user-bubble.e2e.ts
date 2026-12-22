@@ -49,6 +49,14 @@ async function open(options: Parameters<Browser["newPage"]>[0]): Promise<Page> {
   return page;
 }
 
+/** Two frames painted at this width: a rect read before the first is of a layout nobody saw, its observers still to run. */
+const painted = (page: Page, width: number) => page.waitForFunction((want) => innerWidth === want && new Promise<boolean>((done) => {
+  const channel = new MessageChannel(); let left = 2;
+  const frame = () => requestAnimationFrame(() => channel.port2.postMessage(0));
+  channel.port1.onmessage = () => { if (--left) frame(); else done(true); };
+  frame();
+}), width);
+
 /** Each bubble's room left and right of its text, and its height beside what it would have unfitted. */
 const measure = (page: Page) => page.locator('[data-slot="user-bubble"]').evaluateAll((all) => all.map((el) => {
   const box = el as HTMLElement, range = document.createRange(), texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
@@ -66,14 +74,12 @@ const measure = (page: Page) => page.locator('[data-slot="user-bubble"]').evalua
 for (const [where, viewport] of [["a desktop", { width: 1280, height: 900 }], ["a phone", { width: 390, height: 844 }]] as const) {
   it(`on ${where}, every bubble has the same room on both sides of its longest line, breaks no line anew for it, and keeps up with the window`, async () => {
     const page = await open({ viewport });
-    const even = async () => { for (const row of await measure(page)) { expect(row.uneven, row.text).toBeLessThan(1.6); expect(Math.abs(row.refolded), row.text).toBeLessThan(0.01); } };
-    await even();
-    await page.setViewportSize({ width: viewport.width === 1280 ? 700 : 340, height: 844 });
-    await page.waitForTimeout(150);
-    await even();
-    await page.setViewportSize(viewport);
-    await page.waitForTimeout(150);
-    await even();
+    const even = async () => { for (const row of await measure(page)) { expect(row.uneven, row.text).toBeLessThan(1.1); expect(Math.abs(row.refolded), row.text).toBeLessThan(0.01); } };
+    for (const width of [viewport.width, viewport.width === 1280 ? 700 : 340, viewport.width]) {
+      await page.setViewportSize({ width, height: 844 });
+      await painted(page, width);
+      await even();
+    }
   });
 }
 

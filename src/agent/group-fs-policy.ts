@@ -422,8 +422,11 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const tempPrefix = input.ownTempDir === undefined ? null : groupTempPrefix(input.ownTempDir);
   const writeDirs = ["/dev", ...tempDirs, ...(input.readOnly ? [] : [input.workspaceDir, ...extraWrite])];
   const above: string[] = [];
-  for (let at = dirname(input.workspaceDir); at !== dirname(at); at = dirname(at)) {
-    if (writeDirs.some((dir) => isInside(realOrSpelled(at), realOrSpelled(dir)))) above.push(at);
+  // From where the workspace really lies too: the CLI loads these files from above its real cwd.
+  for (const from of new Set([input.workspaceDir, realOrSpelled(input.workspaceDir)])) {
+    for (let at = dirname(from); at !== dirname(at); at = dirname(at)) {
+      if (writeDirs.some((dir) => isInside(realOrSpelled(at), realOrSpelled(dir)))) above.push(at);
+    }
   }
   const loadedFiles = [
     ...[input.workspaceDir, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))),

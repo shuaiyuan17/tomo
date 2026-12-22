@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
@@ -31,6 +31,37 @@ it.each([
 ])("the SDK finds the transcript with %s in the workspace path", async (_label, name) => {
   const workspace = join(root, name);
   mkdirSync(workspace, { recursive: true });
+  await expectSdkFindsTranscript(workspace);
+});
+
+it.each([
+  ["is a symlink", "link"],
+  ["is under a symlink", "link/below"],
+])("the SDK finds the transcript when the workspace %s", async (_label, name) => {
+  mkdirSync(join(root, "real", "below"), { recursive: true });
+  symlinkSync(join(root, "real"), join(root, "link"));
+  await expectSdkFindsTranscript(join(root, name));
+  expect(sdkSessionsDirForWorkspace(join(root, name), root))
+    .toBe(sdkSessionsDirForWorkspace(join(root, name.replace("link", "real")), root));
+});
+
+it("a workspace not made yet gets the folder it has once it is there", () => {
+  mkdirSync(join(root, "real"));
+  symlinkSync(join(root, "real"), join(root, "link"));
+  const workspace = join(root, "link", "new", "workspace");
+  const before = sdkSessionsDirForWorkspace(workspace, root);
+  mkdirSync(workspace, { recursive: true });
+  expect(before).toBe(sdkSessionsDirForWorkspace(workspace, root));
+});
+
+it("the SDK finds the transcript with a decomposed name in the workspace path", async () => {
+  const workspace = join(root, "e\u0301te\u0301");
+  mkdirSync(workspace);
+  await expectSdkFindsTranscript(workspace);
+  expect(sdkSessionsDirForWorkspace(workspace, root)).toMatch(process.platform === "darwin" ? /--t-$/ : /-e-te-$/);
+});
+
+async function expectSdkFindsTranscript(workspace: string): Promise<void> {
   const dir = sdkSessionsDirForWorkspace(workspace, root);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${SESSION}.jsonl`), JSON.stringify({
@@ -40,4 +71,4 @@ it.each([
   }) + "\n");
 
   expect(await getSessionMessages(SESSION, { dir: workspace })).toHaveLength(1);
-});
+}

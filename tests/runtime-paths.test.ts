@@ -27,7 +27,7 @@ describe("runtime paths", () => {
     expect(paths.tomoHome).toBe("/Users/tester/.tomo");
     expect(paths.workspaceDir).toBe("/Users/tester/.tomo/workspace");
     expect(paths.sessionsDir).toBe("/Users/tester/.tomo/data/sessions");
-    expect(paths.sdkSessionsDir).toContain("/Users/tester/.claude/projects/");
+    expect(paths.sdkSessionsDir).toBe("/Users/tester/.claude/projects/-Users-tester--tomo-workspace");
     expect(paths.ignoredEnvOverrides).toEqual([]);
   });
 

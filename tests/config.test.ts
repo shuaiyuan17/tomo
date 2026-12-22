@@ -50,9 +50,9 @@ describe("config", () => {
   });
 
   it("derives SDK session storage from TOMO_WORKSPACE", async () => {
-    await expect(loadWorkspacePaths("/tmp/custom-tomo.workspace")).resolves.toEqual({
-      workspaceDir: "/tmp/custom-tomo.workspace",
-      sdkSessionsDir: expect.stringMatching(/\/\.claude\/projects\/-tmp-custom-tomo-workspace$/),
+    await expect(loadWorkspacePaths("/srv/custom-tomo.workspace")).resolves.toEqual({
+      workspaceDir: "/srv/custom-tomo.workspace",
+      sdkSessionsDir: expect.stringMatching(/\/\.claude\/projects\/-srv-custom-tomo-workspace$/),
     });
   });
 

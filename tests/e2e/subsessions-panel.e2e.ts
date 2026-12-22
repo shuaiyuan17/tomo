@@ -659,7 +659,9 @@ it("keeps what is read in its place when anything above it changes: a decision, 
 });
 
 it("keeps what is read in its place when only sizes change: the rail made narrower, something above that loads late, the box grown; at the end it stays at the end", async () => {
-  const view = await openTask({ conversation: [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 40))] });
+  // Long enough to break differently at the two widths in any font.
+  const long = Array.from({ length: 40 }, (_, i) => `Answer paragraph ${i + 1}, ${"with a good many words in it, one after the other, ".repeat(6)}and an end.`).join("\n\n");
+  const view = await openTask({ conversation: [entry(1, "owner", "Go on"), entry(2, "task", long)] });
   const { scroll } = view;
   const width = async (to: string) => { await page.locator("#tasks-rail").evaluate((el, w) => { (el as HTMLElement).style.width = w; }, to); await frames(); };
   const line = scroll.getByText("Answer paragraph 20,");
@@ -667,19 +669,19 @@ it("keeps what is read in its place when only sizes change: the rail made narrow
   const still = async (y: number) => { await frames(); expect(Math.abs((await settledBox(line)).y - y)).toBeLessThanOrEqual(1); };
   const height = () => scroll.evaluate((el) => el.scrollHeight);
 
-  await width("520px");
+  await width("600px");
   let y = await read();
   const wide = await height();
   await width("300px");
   await browserExpect.poll(height).toBeGreaterThan(wide + 200);
   await still(y);
-  await width("520px");
+  await width("600px");
   await browserExpect.poll(height).toBe(wide);
   await still(y);
   // Dragged, a little at a time: what rounding leaves out does not add up.
-  for (let w = 519; w > 480; w--) await width(`${w}.5px`);
+  for (let w = 599; w > 560; w--) await width(`${w}.5px`);
   await still(y);
-  await width("520px");
+  await width("600px");
   // As a picture that has just loaded does.
   await scroll.getByTestId("subsession-history").evaluate((el: HTMLElement) => { el.style.height = "340px"; });
   await still(y);

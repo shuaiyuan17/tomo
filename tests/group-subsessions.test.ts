@@ -165,7 +165,7 @@ describe("the group's own chat", () => {
     const agent = await boot({ [GROUP]: UNSANDBOXED_WITH_TASKS });
     expect(agent.subsessions!.spawn(DM, { title: "Owner's", brief: "Private work." }).ok).toBe(true);
     const status = await call(agent, DM, [[GROUP]], "task_status", {});
-    expect([status.isError, text(status)]).toEqual([true, expect.stringContaining("isn't the owner's private turn")]);
+    expect([status.isError, text(status)]).toEqual([true, expect.stringContaining("a group has a part in this turn")]);
     // Put to the owner (or refused, with no chat to ask in), as for any summoned group: nothing starts, nothing is the group's.
     const spawned = await call(agent, DM, [[GROUP]], "task_spawn", { title: "Fix it", brief: "b" });
     expect(text(spawned)).toMatch(/pending_owner|was not run/);

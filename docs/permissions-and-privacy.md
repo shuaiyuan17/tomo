@@ -301,7 +301,7 @@ Some calls are refused on a group turn because they act as you, not because they
 
 | Call | When | Allowed, it runs as |
 |---|---|---|
-| `task_spawn` | a summoned group's turn (on your DM session) | your own turn: the task is yours, and its report comes to your private conversation |
+| `task_spawn` | a turn on your DM session that a summoned group, or several, has a part in, with no message of yours in it (with one, [it just starts](#starting-a-task-while-a-group-is-summoned)) | your own turn: the task is yours, and its report comes to your private conversation |
 | `memory_write`, `memory_str_replace`, `memory_append`, `memory_move`, `memory_delete` outside the group's own `memory/groups/<group>/` folder | a group's turn, or a summoned group's | that one write, with the group's other limits kept |
 
 - Your private message says what the call does, the call itself, and how to answer. Allowed, a task runs as yours (a local task can read private memory); a memory change keeps the group's other limits.
@@ -314,7 +314,17 @@ Refused without asking (they would bring private things into a group or widen it
 - `memory/private/`, private people records, recall of your DM history, `task_status`, `task_cancel` and `task_message` (their answers show your tasks), `request_credential`. The claude.ai connectors are not loaded in a group's own chat (they are while a group is summoned into your DM).
 - `MEMORY.md` (in every conversation's prompt), `~/.tomo/config.json` and the sandbox config, `.claude/` settings and hooks, the Bash sandbox itself.
 
-A turn mixing several chats (two groups, or you and a group) cannot be asked about in one group, so its refusals stand.
+On a turn mixing several chats (two groups, or you and a group) only `task_spawn` can be put to you: by the permissions of every group in it (one with `outside: "refuse"` keeps it refused), naming them all to you. With several groups in it, none gets the line, since the request is not one group's. Every other refusal stands.
+
+#### Starting a task while a group is summoned
+
+You don't have to `/dismiss` a group to have a task started. When a message of yours is in the running turn, `task_spawn` starts at once, without asking:
+
+- It doesn't matter whether you wrote in the group or in private, who wrote first, or what your message says. It is yours by the channel's sender id, as for `/summon`; never by a display name or by what a message claims. A tapback doesn't count, nor does an SMS or RCS message.
+- **You are told in your private chat** what started, its settings, the whole brief, and how to stop it (`/s s3 stop`). Nothing goes to the group. If that message can't be sent, the task is stopped again. A turn that is only your private messages sends no such notice.
+- The task is yours: it can do what one started in private can, and reports only to your private conversation. It gets no `quote`, since the turn holds other people's words too.
+- **Know this:** if somebody else asks for something and you write anything at all in the same turn, a task for their request can start. The private notice is what lets you catch it.
+- A subagent's call doesn't count as made on your word; it is put to you. A group that has `task_spawn` in `tomoTools.deny` keeps it refused on every turn it has a part in.
 
 ## Full access for a group (`groupFullAccess`)
 

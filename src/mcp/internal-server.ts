@@ -177,14 +177,15 @@ function memoryCheckTools({ ownerFullPromptTurn, key: callerSessionKey, ownerSes
 }
 
 /**
- * The owner's DM; on a summoned group's turn task_spawn becomes a request to
- * the owner and the rest stay refused (their answers show the owner's tasks).
+ * The owner's DM; on a turn a summoned group has a part in, task_spawn starts
+ * when the owner wrote in it too, else becomes a request to the owner, and the
+ * rest stay refused (their answers show the owner's tasks).
  * A `groupFullAccess` group's session, and one with `subsessions` on for its
  * own turns (group limits, no message counts as the owner's words), get them
  * scoped to the group.
  */
 function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
-  const { access, subsessions, key: callerSessionKey, ownerSession, fullAccessSession, taskGroupSession, isOwnAudience, fullAccessTurn, askOwner } = scope;
+  const { access, subsessions, key: callerSessionKey, ownerSession, fullAccessSession, taskGroupSession, isOwnAudience, fullAccessTurn, askOwnerToSpawn, turns, notifyOwner } = scope;
   return (ownerSession || fullAccessSession || taskGroupSession) && subsessions ? buildTaskOwnerTools({
     service: () => subsessions,
     scope: () => (taskGroupSession ? access.groupTaskScope(callerSessionKey)
@@ -193,9 +194,14 @@ function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
     managedReady,
     managedRepo,
     acpAgents: () => (config.acp.enabled ? config.acp.agents : undefined),
-    // A summoned group's turn asks the owner in that group; allowed, the call runs as the owner's own.
+    // Allowed, the call runs as the owner's own.
     // Not for a `subsessions` group: a turn it may not manage them on is refused.
-    ...(taskGroupSession ? {} : { askOwner, ownerScope: callerSessionKey }),
+    ...(taskGroupSession ? {} : { askOwner: askOwnerToSpawn, ownerScope: callerSessionKey }),
+    ...(ownerSession ? { onOwnersWord: {
+      // A subagent may have been started by a turn the owner had no part in. OpenCode passes no `extra` and has no subagents.
+      holds: (extra) => (extra === undefined || turns.takeMainThreadCall(callerSessionKey, callIdOf(extra))) && turns.hasOwnerMessage(callerSessionKey),
+      tellOwner: notifyOwner,
+    } } : {}),
     // A group's task runs on Claude only (runtime/select.ts): no OpenCode model is offered to it.
     providerModels: config.runtimes.opencode.enabled && !taskGroupSession ? config.runtimes.opencode.models : [],
   }) : [];

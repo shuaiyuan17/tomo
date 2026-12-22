@@ -124,6 +124,8 @@ export class TurnAudienceRegistry {
    * would read as unattributable.
    */
   private memoryRuns = new Map<string, Map<number, string>>();
+  /** The live turns that hold a message the owner sent ({@link noteOwnerMessage}). */
+  private ownerMessages = new Set<number>();
   /** Turns nobody sent (a cron job, a heartbeat, continuity), per session: while one runs, the session's turns have no sole sender. */
   private unsent = new Map<string, Set<number>>();
   private nextId = 1;
@@ -153,6 +155,7 @@ export class TurnAudienceRegistry {
   end(sessionKey: string, id: number): void {
     this.origins.delete(id);
     this.senders.delete(id);
+    this.ownerMessages.delete(id);
     const turns = this.live.get(sessionKey);
     if (!turns) return;
     turns.delete(id);
@@ -199,6 +202,20 @@ export class TurnAudienceRegistry {
     }
     const distinct = new Set(all.map((s) => `${s.channel}\u0000${s.id}\u0000${s.person ?? ""}`));
     return distinct.size === 1 ? { ...all[0]! } : undefined;
+  }
+
+  /**
+   * Live turn `id` holds a message the owner sent, by its channel's sender id,
+   * and the model has been handed it. Apart from `senders`, which is empty for
+   * a batch with one message whose sender has no id.
+   */
+  noteOwnerMessage(id: number): void {
+    if (this.isLive(id)) this.ownerMessages.add(id);
+  }
+
+  /** Does any live turn of this session hold a message the owner sent? Says nothing of who else wrote in it. */
+  hasOwnerMessage(sessionKey: string): boolean {
+    return this.liveTurnIds(sessionKey).some((id) => this.ownerMessages.has(id));
   }
 
   /** A turn nobody sent runs on this session until {@link endUnsent}: {@link soleSender} names nobody meanwhile. */

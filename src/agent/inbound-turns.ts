@@ -83,7 +83,7 @@ export interface InboundTurnsDeps {
   scope: TurnScope;
   routing: DeliveryRouting;
   turnRunner: Pick<TurnRunner, "runTurn">;
-  router: Pick<OwnerRouter, "isAllowed" | "resolve" | "addToAllowlist">;
+  router: Pick<OwnerRouter, "isAllowed" | "isOwnerSender" | "resolve" | "addToAllowlist">;
   sessions: Pick<SessionStore, "addParticipant" | "setChatTitle">;
   deferredTurns: Pick<DeferredGroupTurns, "mustWait" | "ran">;
   groupBudget: GroupBudget;
@@ -342,6 +342,8 @@ export class InboundTurns {
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...this.turnSenders(items, people),
+        // A tapback is not something the owner said.
+        fromOwner: items.some((it) => it.message.isReaction !== true && this.deps.router.isOwnerSender(it.channel.name, it.message.senderId)),
         onSharedPromptUnavailable: () => {
           // It runs later, and is told of the audience switch then.
           this.deps.scope.forgetAudienceSwitch(key, audiences, audienceBefore);
@@ -367,14 +369,14 @@ export class InboundTurns {
   }
 
   private async runUserTurn(req: UserTurnRequest): Promise<void> {
-    await this.deps.scope.withUserTurn(req, async () => {
+    await this.deps.scope.withUserTurn(req, async (turnId) => {
       // Until the SDK takes the prompt, this turn has not consumed its messages.
       req.inboxHooks?.notConsumed();
-      await this.runUserTurnInner(req);
+      await this.runUserTurnInner(req, turnId);
     });
   }
 
-  private async runUserTurnInner(req: UserTurnRequest): Promise<void> {
+  private async runUserTurnInner(req: UserTurnRequest, turnId: number): Promise<void> {
     await this.deps.turnRunner.runTurn({
       requestId: req.webRequestId,
       key: req.key,
@@ -401,6 +403,8 @@ export class InboundTurns {
       onSharedPromptUnavailable: req.onSharedPromptUnavailable,
       onPromptHandedOff: () => {
         req.inboxHooks?.onPromptHandedOff();
+        // Not before: a turn is registered while it still waits for the session, beside one that has not seen its messages.
+        if (req.fromOwner) this.deps.scope.turnAudiences.noteOwnerMessage(turnId);
         if (req.audiences?.some((a) => isGroupSessionKey(a))) this.deps.deferredTurns.ran(req.key);
       },
       ...(req.inboxHooks ? {

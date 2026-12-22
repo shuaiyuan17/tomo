@@ -44,6 +44,8 @@ export interface UserTurnRequest {
   transcriptSeqs?: readonly number[];
   /** Who sent each of the turn's messages, when every one has a sender id (TurnAudienceRegistry.soleSender). */
   senders?: TurnSender[];
+  /** One of the turn's messages is the owner's, by its sender id (TurnAudienceRegistry.noteOwnerMessage). */
+  fromOwner?: boolean;
   /** Owner DM notice for an error `suppressErrors` keeps out of the chat. */
   ownerNotice?: OwnerNoticeTarget;
   /** This turn's inbound audiences, in order ("dm" or a summoned group's key); session-scoped tools resolve against these. */

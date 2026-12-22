@@ -1,6 +1,6 @@
-import { audienceSwitchNote, TurnAudienceRegistry, type TurnOrigin, type TurnSender } from "./audience.js";
+import { audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type TurnOrigin, type TurnSender } from "./audience.js";
 import { SubagentAudiences } from "./subagent-audiences.js";
-import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { BUILT_IN_MCP_SERVER } from "../permissions/policy-config.js";
 import type { ToolCall } from "../runtime/tool-gate.js";
 import type { UserTurnRequest } from "./agent-turn-types.js";
@@ -28,7 +28,7 @@ export class TurnScope {
   // summoning, one session interleaves private and group traffic; this detects
   // the hop so the model is told the audience changed.
   private readonly lastAudiences = new Map<string, string>();
-  /** MCP calls the session's own thread made, by the CLI's id, until a `passSender` server asks (soleSender). */
+  /** MCP calls the session's own thread made, by the CLI's id, until one is asked about (takeMainThreadCall). */
   private readonly mainThreadCalls = new Map<string, Set<string>>();
   private readonly deps: TurnScopeDeps;
 
@@ -58,7 +58,7 @@ export class TurnScope {
   /** Run a user turn with its web request id and audience registered, per turn (turns overlap under steering). */
   async withUserTurn<T>(
     req: Pick<UserTurnRequest, "key" | "audiences" | "origins" | "senders" | "webRequestId">,
-    run: () => Promise<T>,
+    run: (turnId: number) => Promise<T>,
   ): Promise<T> {
     if (req.webRequestId) {
       const requests = this.webRequestIds.get(req.key) ?? new Set<string>();
@@ -67,7 +67,7 @@ export class TurnScope {
     }
     const turnId = this.turnAudiences.begin(req.key, req.audiences, req.origins, req.senders);
     try {
-      return await run();
+      return await run(turnId);
     } finally {
       this.turnAudiences.end(req.key, turnId);
       if (req.webRequestId) {
@@ -147,9 +147,24 @@ export class TurnScope {
   /** The turn's sole sender when it is the session's own audience (soleSender), told to `passSender` servers per call. */
   soleSender(sessionKey: string, callId: string | undefined): TurnSender | undefined {
     // Only a call the session's own thread made: a subagent may have been started by another turn, another sender.
-    const own = this.mainThreadCalls.get(sessionKey);
-    if (callId === undefined || !own?.delete(callId)) return undefined;
-    return this.turnAudiences.soleSender(sessionKey);
+    return this.takeMainThreadCall(sessionKey, callId) ? this.turnAudiences.soleSender(sessionKey) : undefined;
+  }
+
+  /** Did the session's own thread make this call? Once: the id is not good for a second. */
+  takeMainThreadCall(sessionKey: string, callId: string | undefined): boolean {
+    return callId !== undefined && this.mainThreadCalls.get(sessionKey)?.delete(callId) === true;
+  }
+
+  /** {@link TurnAudienceRegistry.hasOwnerMessage}. */
+  hasOwnerMessage(sessionKey: string): boolean {
+    return this.turnAudiences.hasOwnerMessage(sessionKey);
+  }
+
+  /** The groups with a part in the turns live on this session; undefined when there is none, or one of them is not known. */
+  liveGroups(sessionKey: string): string[] | undefined {
+    const live = this.turnAudiences.liveAudiences(sessionKey) ?? [];
+    const groups = live.filter((a) => isGroupSessionKey(a));
+    return groups.length > 0 && !live.includes(MIXED_AUDIENCE_KEY) ? groups : undefined;
   }
 
   /** Note an MCP call the session's own thread made (no subagent's), by the CLI's id; at most 100 per session. */

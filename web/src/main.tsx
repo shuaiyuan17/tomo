@@ -21,7 +21,7 @@ import { useShelfRoute } from "./shelf/route.js";
 import "./styles.css";
 import { useRailWidth } from "./rail-width.js";
 import { AgentNameContext, agentNameOf } from "./agent-name.js";
-import { chunk } from "./chunk.js";
+import { chunk, serverBuild } from "./chunk.js";
 import { lazyView } from "./lazy-view.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { AppHeader, type View } from "./app-header.js";
@@ -45,9 +45,11 @@ const ShelfPage = lazyView(loadShelf, (m) => m.ShelfPage);
 const ScreenWindow = lazyView(loadScreen, (m) => m.ScreenWindow);
 const loadTakeover = chunk(() => import("./takeover-viewer.js"));
 const TakeoverViewer = lazyView(loadTakeover, (m) => m.TakeoverViewer);
-/** So the first opening of each is immediate. A failure is silent; opening the view tries again. */
+/** So the first opening of each is immediate. One try, and only while the server answers: once a file that a module imports has failed, WebKit fails that module for the page's life, and the view with it. */
 const PRELOAD_AFTER_MS = 1_500;
-const preload = () => { for (const load of [loadTasks, loadCommand, loadHome, loadShelf, loadStudy]) load().catch(() => {}); };
+const preload = async () => {
+  if (await serverBuild() === "same") for (const load of [loadTasks, loadCommand, loadHome, loadShelf, loadStudy]) load.once().catch(() => {});
+};
 
 const HomePage = lazyView(loadHome, (m) => m.HomePage);
 const TasksRailContent = lazyView(loadTasks, ([{ TasksPanel }, { ScheduledSection }]) =>
@@ -204,7 +206,7 @@ export function App() {
     const focused = document.activeElement;
     if (tasksModalNow.current && (focused === rail.current || !rail.current?.contains(focused))) rail.current?.querySelector<HTMLElement>("[data-tasks-close]")?.focus();
   }, []);
-  useEffect(() => { const timer = setTimeout(preload, PRELOAD_AFTER_MS); return () => clearTimeout(timer); }, []);
+  useEffect(() => { const timer = setTimeout(() => void preload(), PRELOAD_AFTER_MS); return () => clearTimeout(timer); }, []);
   const subsessionList = useSubsessions(subsessionRevision);
   // Activity cards read a task's live state by id from this store (activity-env.tsx), not through props.
   useEffect(() => { publishSubsessions(subsessionList.tasks, subsessionList.available); }, [subsessionList]);

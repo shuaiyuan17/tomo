@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, createElement, Suspense, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { chunk, ChunkLoadError, type ServerBuild } from "../web/src/chunk.js";
+import { chunk, type ServerBuild } from "../web/src/chunk.js";
 import { ChunkBoundary } from "../web/src/chunk-boundary.js";
 import { lazyView } from "../web/src/lazy-view.js";
 
@@ -46,13 +46,13 @@ it("one still on its way shows the placeholder, then the view, and keeps it moun
 
 it("one that failed ahead of time is not taken for arrived: opening it tries again", async () => {
   let tries = 0;
-  const load = chunk(async () => { if (++tries <= 2) throw new TypeError("import failed"); return { View }; }, deps("other"));
-  await expect(load()).rejects.toBeInstanceOf(ChunkLoadError);
+  const load = chunk(async () => { if (++tries === 1) throw new TypeError("import failed"); return { View }; }, deps("other"));
+  await expect(load.once()).rejects.toBeInstanceOf(TypeError);
   expect(load.loaded()).toBeUndefined();
   const Lazy = lazyView(load, (m) => m.View);
   await act(async () => show(Lazy));
   await vi.waitFor(() => expect(host.textContent).toBe("here"));
-  expect(tries).toBe(3);
+  expect(tries).toBe(2);
 });
 
 it("one another build no longer has still ends in the boundary's note", async () => {

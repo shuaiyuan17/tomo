@@ -209,8 +209,10 @@ it("a Study chunk that fails to load shows Reload in its place; the rest of the 
 });
 
 it("a view fetched ahead is there with the change that opens it, never after an empty placeholder", async () => {
-  await browserExpect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").filter((entry) => /\/(tasks-panel|scheduled-section|home-page|shelf-page|study)-[\w-]+\.js$/.test(entry.name)).length)).toBe(5);
-  await page.waitForTimeout(300);
+  const urls = () => page.evaluate(() => performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => /\/(tasks-panel|scheduled-section|home-page|shelf-page|study)-[\w-]+\.js$/.test(name)));
+  await browserExpect.poll(async () => (await urls()).length).toBe(5);
+  // The page's own modules: each import settles once that one has arrived and run. (A string: Vitest rewrites `import()` in a function.)
+  await page.evaluate(`Promise.all(${JSON.stringify(await urls())}.map((url) => import(url))).then(() => {})`);
   // The first change to the page that shows `opened`: is `content` already in it?
   const first = async (opened: string, title: string | null, content: string, open: () => Promise<unknown>) => {
     await page.evaluate(([opened, title, content]) => {

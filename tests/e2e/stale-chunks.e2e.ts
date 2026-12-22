@@ -228,3 +228,20 @@ it("text written anywhere else is never reloaded away; the note's own button sti
   await nav("Conversation").click();
   await browserExpect(draft()).toHaveValue("half a thought");
 });
+
+it("the server away when views would be fetched ahead: asked once, nothing fetched; opened later, the view is there with no reload", async () => {
+  preloads = true; studyOpened();
+  let asked = 0; const fetched: string[] = [];
+  const probe = (url: URL) => url.pathname === "/";
+  await page.route(probe, (route) => { if (route.request().resourceType() === "document") return route.continue(); asked++; return route.abort(); });
+  page.on("request", (request) => { if (/\/assets\/(study|shelf-page|home-page|tasks-panel|command-palette)-/.test(request.url())) fetched.push(request.url()); });
+  await page.reload();
+  await browserExpect.poll(() => asked).toBe(1);
+  await page.waitForTimeout(1_500);
+  expect(asked).toBe(1);
+  expect(fetched).toEqual([]);
+  await page.unroute(probe);
+  await nav("The Study").click();
+  await browserExpect(study()).toBeVisible();
+  expect(loads).toBe(2);
+});

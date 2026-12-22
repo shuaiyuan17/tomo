@@ -7,9 +7,8 @@ import { log } from "../logger.js";
 import type { McpOAuthManager } from "../mcp/oauth.js";
 import type { PermissionBroker } from "../permissions/broker.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
-import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
-import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { InboxTurnHooks, QueuedInboundWork } from "./agent-turn-types.js";
 import { turnOutcome, type BackgroundTurns } from "./background-turns.js";
 import type { BlockedInboundLog } from "./blocked-inbound-log.js";
@@ -59,9 +58,8 @@ export interface InboundDispatcherDeps {
   isStopping: () => boolean;
   isRestoring: () => boolean;
   enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
-  queuePendingNote: (sessionKey: string, note: string) => boolean;
   notifyOwner: (text: OwnerText) => Promise<boolean>;
-  transcript: Pick<InboundTranscript, "recordInboundItems" | "groupLabels">;
+  transcript: Pick<InboundTranscript, "recordInboundItems">;
 }
 
 /**
@@ -334,39 +332,6 @@ export class InboundDispatcher {
     void this.deps.enqueueForSession(key, async () => done());
   }
 
-  deferredTurnsLabel(turns: readonly DeferredTurn[]): { group: string; count: number } {
-    return { group: this.deps.transcript.groupLabels(this.deferredTurnGroups(turns)), count: turns.length };
-  }
-
-  async giveUpDeferredTurns(key: string, turns: readonly DeferredTurn[]): Promise<boolean> {
-    const settled = await this.tellDeferredGivenUp(
-      key,
-      this.deferredTurnGroups(turns),
-      turns.length,
-      turns.flatMap((turn) => (turn.kind === "background" ? [turn.turn.what] : [])),
-    );
-    if (settled) this.deps.inbox()?.markDone(turns.flatMap((turn) => (turn.kind === "inbound" ? inboxIdsOf(turn.items) : [])));
-    else log.warn({ sessionKey: key }, "Given-up group turns could be neither recorded nor told; their records stay open for the next start");
-    return settled;
-  }
-
-  async tellDeferredGivenUp(sessionKey: string, groups: readonly string[], count: number, background: readonly string[]): Promise<boolean> {
-    const label = this.deps.transcript.groupLabels(groups);
-    let ownerTold = false;
-    try {
-      ownerTold = await this.deps.notifyOwner(ownerT("notices")("group.gaveUpOwner", { group: label, count }));
-    } catch (err) {
-      log.warn({ err }, "Could not tell the owner about group turns that were given up");
-    }
-    const noted = this.deps.queuePendingNote(sessionKey, markOwnerAudience(formatTomoEvent(
-      "summon-busy",
-      `${count} turn(s) from the group ${neutralizeTomoEventTags(label)} waited too long for this session and were not run${background.length > 0 ? ` (${background.join("; ")})` : ""}. Nothing reached you for them; a message from the group is in the conversation history. The group was told nothing. ${ownerTold
-        ? "The owner has been sent a notice about it."
-        : "The owner could NOT be told (their chat was unreachable): tell them, with send_message if this turn's own reply is not delivered to them."}`,
-    )));
-    return noted || ownerTold;
-  }
-
   /** Write the transcript record for inbound that shutdown or crash will never process. */
   recordUnprocessedInbound(): void {
     const batched = this.batcher.drainForShutdown();
@@ -451,11 +416,5 @@ export class InboundDispatcher {
   private steerNeedsSharedPrompt(key: string, items: readonly InboundItem[]): boolean {
     return isDmSessionKey(key) && items.some((it) => it.message.isGroup ?? false)
       && this.deps.liveSessionManager.hasSharedPrompt(key) === false;
-  }
-
-  private deferredTurnGroups(turns: readonly DeferredTurn[]): string[] {
-    return [...new Set(turns.flatMap((turn) => (turn.kind === "inbound"
-      ? turn.items.map((it) => `${it.channel.name}:${it.message.chatId}`)
-      : turn.turn.audiences.filter((a) => isGroupSessionKey(a)))))];
   }
 }

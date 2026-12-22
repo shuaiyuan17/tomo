@@ -45,7 +45,7 @@ import { createTakeoverService } from "./takeover-wiring.js";
 import { ChatCommandHandler, type ChatCommandDeps } from "./commands.js";
 import { ContextNudger } from "./context-nudger.js";
 import { subagentTranscriptExists } from "./cross-session-guard.js";
-import { DeferredGroupTurns, DeferredTurnStore } from "./deferred-group-turns.js";
+import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWaitNoticesDeps } from "./deferred-group-turns.js";
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
@@ -171,10 +171,8 @@ export class AgentParts {
   protected readonly deferredTurns = new DeferredGroupTurns({
     readiness: (key) => this.liveSessionManager.sharedTurnReadiness(key),
     requeue: (key, turns, done) => this.inboundDispatcher.requeueDeferredTurns(key, turns, done),
-    tellWaiting: (_key, turns, never) => this.ownerNotices.notifyOwner(never
-      ? ownerT("notices")("group.waitingOwnerModel", this.inboundDispatcher.deferredTurnsLabel(turns))
-      : ownerT("notices")("group.waitingOwner", this.inboundDispatcher.deferredTurnsLabel(turns))),
-    giveUp: (key, turns) => this.inboundDispatcher.giveUpDeferredTurns(key, turns),
+    tellWaiting: (key, turns, never) => this.groupWaitNotices.tellWaiting(key, turns, never),
+    giveUp: (key, turns) => this.groupWaitNotices.giveUpDeferredTurns(key, turns),
     maxWaitMs: () => (config.inboxReplayMaxAgeMinutes || DEFAULT_DEFERRED_MAX_MINUTES) * 60_000,
     store: new DeferredTurnStore(config.dbPath),
   });
@@ -200,7 +198,7 @@ export class AgentParts {
       }, false);
     },
     groupMessagesGivenUp: (key, messages, channelName) =>
-      this.inboundDispatcher.tellDeferredGivenUp(key, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []),
+      this.groupWaitNotices.tellDeferredGivenUp(key, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []),
     recordInboundItems: (pending, marker) => this.inboundTranscript.recordInboundItems(pending, marker),
     notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
   });
@@ -323,6 +321,13 @@ export class AgentParts {
     router: this.router,
     inbox: () => this.inbox,
   } satisfies AllDeps<InboundTranscriptDeps>);
+  /** What the owner is told about group turns waiting on the owner's session (agent/deferred-group-turns.ts). */
+  protected readonly groupWaitNotices = new GroupWaitNotices({
+    transcript: this.inboundTranscript,
+    inbox: () => this.inbox,
+    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
+    queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
+  } satisfies AllDeps<GroupWaitNoticesDeps>);
   protected readonly ownerNotices: OwnerNotices = new OwnerNotices({
     sessions: this.sessions,
     router: this.router,
@@ -579,7 +584,6 @@ export class AgentParts {
     isStopping: () => this.stopping,
     isRestoring: () => this.commands.isRestoring,
     enqueueForSession: (key, task) => this.sessionQueue.enqueue(key, task),
-    queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
     notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
     transcript: this.inboundTranscript,
   } satisfies AllDeps<InboundDispatcherDeps>);

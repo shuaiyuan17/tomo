@@ -19,6 +19,7 @@ export * as sdkMock from "@anthropic-ai/claude-agent-sdk";
 export { agentEnv, mockConfig, mockSdk, mockWorkspace, queryState } from "./agent-mocks.js";
 
 import type { Agent as AgentType } from "../../src/agent.js";
+import type { AgentParts, AgentState } from "../../src/agent/agent-parts.js";
 
 export interface Delivery {
   chatId: string;
@@ -210,45 +211,14 @@ export function makeMsg(overrides: Partial<IncomingMessage> = {}): IncomingMessa
   };
 }
 
-/** The Agent members tests reach past `private`, typed as the Agent declares them (an indexed access type reads a private member). */
-interface AgentInternals {
-  liveSessionManager: AgentType["liveSessionManager"];
-  sessions: AgentType["sessions"];
-  router: AgentType["router"];
-  turnScope: AgentType["turnScope"];
-  ownerNotices: AgentType["ownerNotices"];
-  sessionAccess: AgentType["sessionAccess"];
-  inboundTurns: AgentType["inboundTurns"];
-  backgroundTurns: AgentType["backgroundTurns"];
-  commands: AgentType["commands"];
-  sessionQueue: AgentType["sessionQueue"];
-  pendingNotesQueue: AgentType["pendingNotesQueue"];
-  turnRunner: AgentType["turnRunner"];
-  inboundQueue: AgentType["inboundQueue"];
-  doorbell: AgentType["doorbell"];
-  deliveryRouting: AgentType["deliveryRouting"];
-  mcpOAuthManager: AgentType["mcpOAuthManager"];
-  usageLedger: AgentType["usageLedger"];
-  forceCompactor: AgentType["forceCompactor"];
-  subsessionWiring: AgentType["subsessionWiring"];
-  drainPendingNotes: AgentType["drainPendingNotes"];
-  handleToolResult: AgentType["handleToolResult"];
+/** The agent's parts (src/agent/agent-parts.ts), private to it: the one place a test reaches past `private`. */
+export function agentInternals(agent: AgentType): AgentParts {
+  return agent["parts"];
 }
 
-/** The agent's parts, private to it. The one cast lives here, so a test that reaches inside keeps the real types. */
-export function agentInternals(agent: AgentType): AgentInternals {
-  return agent as unknown as AgentInternals;
-}
-
-/** The agent's mutable state: what its setters, `start()` and `stop()` write, and its parts read when called. */
-interface AgentStateView {
-  stopping: AgentType["stopping"];
-  channels: AgentType["channels"];
-}
-
-/** The agent's state, writable by a test. */
-export function agentState(agent: AgentType): AgentStateView {
-  return agent as unknown as AgentStateView;
+/** The agent's state: what its setters, `start()` and `stop()` write, and its parts read when called. Writable by a test. */
+export function agentState(agent: AgentType): AgentState {
+  return agent["state"];
 }
 
 /** Wait for the agent's internal message queues to drain (tasks may enqueue

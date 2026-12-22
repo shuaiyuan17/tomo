@@ -19,7 +19,7 @@ import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate
 import { consumeRestartReasonFile } from "./restart-reason.js";
 import type { WatchSessionInfo } from "./watch/protocol.js";
 import type { CronTurnOptions } from "./agent/agent-turn-types.js";
-import { AgentParts } from "./agent/agent-parts.js";
+import { buildAgentParts, type AgentHost, type AgentParts, type AgentState } from "./agent/agent-parts.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
 import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
 import { spaceService } from "./spaces/service.js";
@@ -29,10 +29,38 @@ import {
 } from "./agent/shutdown-step.js";
 import { isSilentReply } from "./agent/text-utils.js";
 
-export class Agent extends AgentParts {
+export class Agent implements AgentHost {
+  private readonly state: AgentState = { channels: [], stopping: false, voiceReplier: undefined, taskSource: undefined };
+  private readonly parts: AgentParts = buildAgentParts(this.state, this);
+  private channelHealthListener: ((channel: string, health: ChannelHealth) => void) | undefined;
+  private detachRunningAgents: (() => void) | undefined = this.parts.detachRunningAgents;
+
+  /** The web's group permissions page (agent/group-policy-web.ts). */
+  readonly groupPolicyPage = this.parts.groupPolicyPage;
+  /** The owner's spaces (src/spaces/): their titles and instructions. */
+  readonly spaces = this.parts.spaces;
+  /** The web Study's MCP view and actions. */
+  readonly mcpWeb = this.parts.mcpWeb;
+  /** Null unless `credentialBroker.enabled`. Read by the internal MCP server. */
+  readonly credentialBroker = this.parts.credentialBroker;
+  /** `request_permission`: a sandboxed group asks the owner for a path. Read by the internal MCP server. */
+  readonly permissionBroker = this.parts.permissionBroker;
+  /** `browser_takeover`: the owner operates one ego tab from the web UI. Read by the internal MCP server and the web channel. */
+  readonly browserTakeover = this.parts.browserTakeover;
+  /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. The parts read it here, when called (AgentHost). */
+  readonly subsessions = this.parts.subsessions;
+  /** What Tomo's own tools are built from (mcp/internal-server.ts). */
+  readonly toolPorts = this.parts.toolPorts;
+
+  /** Does the key's live session have background work a compact reload would cut? The parts ask it here (AgentHost). */
+  hasBackgroundWork(sessionKey: string): boolean {
+    const state = this.parts.liveSessionManager.backgroundState(sessionKey);
+    return state.activeBackgroundTasks > 0 || state.awaitingTaskReport;
+  }
+
   /** Give /tasks the web Tasks panel's board, so the chat list and the panel share one state. */
   setTaskSource(source: Pick<TaskBoard, "listFor">): void {
-    this.taskSource = source;
+    this.state.taskSource = source;
   }
 
   /** Hear each channel's start result (up, down and why). Set before start(). */
@@ -41,13 +69,13 @@ export class Agent extends AgentParts {
   }
 
   addChannel(channel: Channel): void {
-    warnIfChannelHasNoOwner(this.router, channel.name);
+    warnIfChannelHasNoOwner(this.parts.router, channel.name);
     channel.onOwnMessageObserved?.((chatId, id, text) => this.permissionBroker.observePrompt(channel.name, chatId, id, text));
-    channel.onMessage((msg) => this.inboundDispatcher.enqueueMessage(channel, msg));
+    channel.onMessage((msg) => this.parts.inboundDispatcher.enqueueMessage(channel, msg));
     // The ingress allowlist, offered early so the channel can skip downloading
     // what enqueueMessage will drop. Advisory: the channel still dispatches,
     // and enqueueMessage's decision is the one that counts.
-    channel.onAdmission?.((chatId) => this.router.isAllowed(channel.name, chatId));
+    channel.onAdmission?.((chatId) => this.parts.router.isAllowed(channel.name, chatId));
     // A channel fault the channel cannot fix itself goes to the owner's DM.
     channel.onOwnerNotice?.(async (notice) => {
       const text = channelFaultText(notice);
@@ -58,22 +86,22 @@ export class Agent extends AgentParts {
       if (told) return true;
       // A skipped message must not go unsaid: their session hears of it, and keeps it across a restart.
       if (notice.kind !== "imsgMessageSkipped") return false;
-      const owner = this.router.ownerSessionKey();
+      const owner = this.parts.router.ownerSessionKey();
       // No owner set up: there is nobody to tell, so nothing to wait for.
-      return owner === undefined || this.pendingNotesQueue.queueNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${neutralizeTomoEventTags(text)}`)));
+      return owner === undefined || this.parts.pendingNotesQueue.queueNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${neutralizeTomoEventTags(text)}`)));
     });
     channel.onCommand((cmd, chatId, senderName, args, senderId) => {
-      const run = this.commands.handle(channel, cmd, chatId, senderName, args, senderId);
+      const run = this.parts.commands.handle(channel, cmd, chatId, senderName, args, senderId);
       // A command waiting on something outside Tomo (/login) holds the
       // channel's inbound queue for a bounded time only.
       return isDetachableCommand(cmd) ? boundCommandHandoff(run, { command: cmd, channel: channel.name }) : run;
     });
-    this.channels.push(channel);
+    this.state.channels.push(channel);
   }
 
   /** Which of these browser requests reached the owner session's transcript (agent/web-requests.ts). */
   recordedWebRequests(requestIds: string[], chatId: string): Set<string> {
-    return recordedWebRequests(this.router, this.sessions, requestIds, chatId);
+    return recordedWebRequests(this.parts.router, this.parts.sessions, requestIds, chatId);
   }
 
   /**
@@ -87,9 +115,9 @@ export class Agent extends AgentParts {
     if (items.length === 0) return true;
     // A space that cannot be found now is not told this run; it is kept for the next.
     // Neither is a chat that is neither the DM nor a space (a damaged journal line).
-    if (!this.router.isAllowed("web", chatId)) return false;
-    const key = this.router.resolve("web", chatId, false).sessionKey;
-    return this.pendingNotesQueue.queueNote(key, interruptedWebRequestsNote(items));
+    if (!this.parts.router.isAllowed("web", chatId)) return false;
+    const key = this.parts.router.resolve("web", chatId, false).sessionKey;
+    return this.parts.pendingNotesQueue.queueNote(key, interruptedWebRequestsNote(items));
   }
 
   /**
@@ -101,19 +129,19 @@ export class Agent extends AgentParts {
    */
   prepareOwner(): void {
     logOwnerNotices();
-    this.ownerAdoption.finishInterruptedAdoption();
-    const key = this.router.prepareOwnerSession();
+    this.parts.ownerAdoption.finishInterruptedAdoption();
+    const key = this.parts.router.prepareOwnerSession();
     if (key) log.info({ sessionKey: key }, "Owner session ready");
   }
 
   /** Active sessions as [sessionKey, sdkSessionId] pairs (RollupRunner etc). */
   listActiveSessions(): [string, string][] {
-    return this.sessions.listSdkSessionIds();
+    return this.parts.sessions.listSdkSessionIds();
   }
 
   /** Is a group summoned into this dm: session right now? (The rollup runner defers on it.) */
   hasActiveSummonInto(sessionKey: string): boolean {
-    return this.router.hasActiveSummonInto(sessionKey);
+    return this.parts.router.hasActiveSummonInto(sessionKey);
   }
 
   /**
@@ -123,28 +151,28 @@ export class Agent extends AgentParts {
    */
   requestOwnerCompact(sessionKey: string, onSettled?: (outcome: "done" | "unverified" | "failed") => void): "queued" | "already_requested" | "no_owner" {
     if (!config.owner) return "no_owner";
-    return this.contextNudger.requestCompact(sessionKey, onSettled);
+    return this.parts.contextNudger.requestCompact(sessionKey, onSettled);
   }
 
   /** A browser just read the sub-sessions. */
-  subsessionsViewed(): void { this.subsessionWiring.viewed(); }
+  subsessionsViewed(): void { this.parts.subsessionWiring.viewed(); }
   /** Be told whenever the sub-session table changes; returns the unsubscribe. */
   onSubsessionsChanged(listener: () => void): () => void {
-    return this.subsessionWiring.onChanged(listener);
+    return this.parts.subsessionWiring.onChanged(listener);
   }
 
   webSubsessions(): WebSubsessionAccess | undefined {
-    return this.subsessionWiring.webSubsessions();
+    return this.parts.subsessionWiring.webSubsessions();
   }
 
   /** The owner's spaces for the web (src/spaces/service.ts). */
   webSpaces(): WebSpaceAccess {
-    return spaceService({ store: this.spaces, retireSession: (key) => this.liveSessionManager.retirePrompt(key) });
+    return spaceService({ store: this.spaces, retireSession: (key) => this.parts.liveSessionManager.retirePrompt(key) });
   }
 
   /** How replies are spoken (src/voice/reply.ts); unset: no voice replies. */
   setVoiceReplier(replier: VoiceReplier): void {
-    this.voiceReplier = replier;
+    this.state.voiceReplier = replier;
   }
 
   /**
@@ -152,12 +180,12 @@ export class Agent extends AgentParts {
    * are stale (see QuotaGateReader). Set once by the daemon's start.
    */
   setQuotaRefresh(refresh: () => Promise<unknown>): void {
-    this.quotaGate.setRefresh(refresh);
+    this.parts.quotaGate.setRefresh(refresh);
   }
 
   /** The web Study's view of a session key's model. Never creates a session. */
   webModelView(sessionKey: string): ReturnType<typeof describeSessionModel> {
-    return describeSessionModel(this.modelOverrides, sessionKey, this.liveSessionManager.hasTurnInFlight(sessionKey), this.runtime.providerModels.listed(sessionKey));
+    return describeSessionModel(this.parts.modelOverrides, sessionKey, this.parts.liveSessionManager.hasTurnInFlight(sessionKey), this.parts.runtime.providerModels.listed(sessionKey));
   }
 
   /**
@@ -169,10 +197,10 @@ export class Agent extends AgentParts {
    */
   switchModelFromWeb(sessionKey: string, model: string, from: string): ModelSwitchOutcome {
     const outcome = switchSessionModel({
-      modelOverrides: this.modelOverrides,
-      closeToResume: (key) => this.liveSessionManager.closeToResume(key),
-      hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
-      providerModels: this.runtime.providerModels,
+      modelOverrides: this.parts.modelOverrides,
+      closeToResume: (key) => this.parts.liveSessionManager.closeToResume(key),
+      hasTurnInFlight: (key) => this.parts.liveSessionManager.hasTurnInFlight(key),
+      providerModels: this.parts.runtime.providerModels,
     }, sessionKey, model, { expectedCurrent: from, unchangedIsNoop: true });
     if (outcome.ok && outcome.changed) log.info({ sessionKey, model: outcome.model, previous: outcome.previous }, "Model switched from the web UI");
     else if (!outcome.ok) log.info({ sessionKey, reason: outcome.reason }, "Model switch from the web UI refused");
@@ -180,16 +208,16 @@ export class Agent extends AgentParts {
   }
 
   async handleCronMessage(message: string, sessionKey: string, options: CronTurnOptions = {}): Promise<boolean> {
-    return this.backgroundTurns.handleCronMessage(message, sessionKey, options);
+    return this.parts.backgroundTurns.handleCronMessage(message, sessionKey, options);
   }
 
   async handleContinuity(prompt: string): Promise<void> {
-    return this.backgroundTurns.handleContinuity(prompt);
+    return this.parts.backgroundTurns.handleContinuity(prompt);
   }
 
   /** Recall over a session's transcript and the group chats, from the daemon's session store (the memory check). */
   recallSource(sessionKey: string): ReturnType<typeof storeRecallSource> {
-    return storeRecallSource(this.sessions, sessionKey);
+    return storeRecallSource(this.parts.sessions, sessionKey);
   }
 
   /**
@@ -198,51 +226,51 @@ export class Agent extends AgentParts {
    * (markOwnerPrivate). False without an owner or when nothing committed.
    */
   queueMemoryCheckNoteWith(body: string, also: () => void): boolean {
-    const owner = this.router.ownerSessionKey();
+    const owner = this.parts.router.ownerSessionKey();
     if (!owner || !body) return false;
-    return this.pendingNotesQueue.queueNoteWith(owner, markOwnerPrivate(formatTomoEvent("memory-check", body, { name: "urgent" })), also);
+    return this.parts.pendingNotesQueue.queueNoteWith(owner, markOwnerPrivate(formatTomoEvent("memory-check", body, { name: "urgent" })), also);
   }
 
   /** Is a memory check note queued for the owner's DM, on disk, and not yet taken by a turn? */
   hasQueuedMemoryCheckNote(): boolean {
-    const owner = this.router.ownerSessionKey();
+    const owner = this.parts.router.ownerSessionKey();
     if (!owner) return false;
-    return this.pendingNotesQueue.hasQueuedDurableNote(owner, isMemoryCheckNote);
+    return this.parts.pendingNotesQueue.hasQueuedDurableNote(owner, isMemoryCheckNote);
   }
 
   /** Read-only: a background shell's full command, by its tool_use id (web task view). */
   readToolCommand(sessionKey: string, toolUseId: string): string | undefined {
-    return this.liveSessionManager.toolCommand(sessionKey, toolUseId);
+    return this.parts.liveSessionManager.toolCommand(sessionKey, toolUseId);
   }
 
   /** Is `memory/private/` closed to the session's turn in flight (SessionAccess.isPrivateMemoryBarred)? */
   isPrivateMemoryBarred(sessionKey: string): boolean {
-    return this.sessionAccess.isPrivateMemoryBarred(sessionKey);
+    return this.parts.sessionAccess.isPrivateMemoryBarred(sessionKey);
   }
 
   /** Stop the session's running turn at the owner's request (web Stop). False when nothing runs. */
   stopTurn(sessionKey: string): Promise<boolean> {
-    return this.liveSessionManager.stopTurn(sessionKey);
+    return this.parts.liveSessionManager.stopTurn(sessionKey);
   }
 
   /** Stop one running task at the owner's request (web task view). False when it could not be asked. */
   stopTask(sessionKey: string, taskId: string): Promise<boolean> {
-    return this.liveSessionManager.stopTask(sessionKey, taskId);
+    return this.parts.liveSessionManager.stopTask(sessionKey, taskId);
   }
 
   /** Move a foreground task to the background at the owner's request (web task view). */
   backgroundTask(sessionKey: string, toolUseId: string): Promise<boolean> {
-    return this.liveSessionManager.backgroundTask(sessionKey, toolUseId);
+    return this.parts.liveSessionManager.backgroundTask(sessionKey, toolUseId);
   }
 
   /** Read-only: a shell/Monitor task's output tail (web task view). */
   readTaskOutput(sessionKey: string, taskId: string): Promise<{ output: string; size: number } | undefined> {
-    return this.liveSessionManager.taskOutput(sessionKey, taskId);
+    return this.parts.liveSessionManager.taskOutput(sessionKey, taskId);
   }
 
   /** The key's last recorded context usage (tokens), if the registry has one. */
   contextUsageOf(sessionKey: string): { used: number; max: number } | undefined {
-    const stats = this.sessions.getEntry(sessionKey)?.stats;
+    const stats = this.parts.sessions.getEntry(sessionKey)?.stats;
     return stats && stats.contextMax > 0 ? { used: stats.contextUsed, max: stats.contextMax } : undefined;
   }
 
@@ -252,22 +280,22 @@ export class Agent extends AgentParts {
    * this daemon knows has no live session to reload: approved without a mark.
    */
   reserveCompactForSdkSession(sdkSessionId: string): CompactReservation {
-    const key = this.liveSessionManager.keyForSdkSession(sdkSessionId)
+    const key = this.parts.liveSessionManager.keyForSdkSession(sdkSessionId)
       ?? this.listActiveSessions().find(([, sid]) => sid === sdkSessionId)?.[0];
     if (!key) return { ok: true, key: null, reservationId: null };
-    return this.liveSessionManager.reserveCompact(key, sdkSessionId);
+    return this.parts.liveSessionManager.reserveCompact(key, sdkSessionId);
   }
 
   /** The approved rewrite is over (succeeded, failed, or its client went away). */
   finishCompact(reservation: CompactReservation): void {
-    this.liveSessionManager.finishCompact(reservation);
+    this.parts.liveSessionManager.finishCompact(reservation);
   }
 
   /** Channel + per-session vitals snapshot for the watch server. */
   watchOverview(): { channels: string[]; sessions: WatchSessionInfo[] } {
     return {
-      channels: this.channels.map((ch) => ch.name),
-      sessions: this.sessions.listActiveEntries().map((e) => ({
+      channels: this.state.channels.map((ch) => ch.name),
+      sessions: this.parts.sessions.listActiveEntries().map((e) => ({
         key: e.channelKey,
         ...(e.chatTitle ? { chatTitle: e.chatTitle } : {}),
         lastActiveAt: e.lastActiveAt,
@@ -286,19 +314,19 @@ export class Agent extends AgentParts {
    * don't wait out a multi-minute turn for an ack.
    */
   async handleWatchChat(text: string): Promise<void> {
-    const key = this.router.ownerSessionKey();
+    const key = this.parts.router.ownerSessionKey();
     if (!key) throw new Error("No dm session yet — message Tomo from a connected channel first");
-    const delivery = this.deliveryRouting.resolveDeliveryTargetForSession(key, "Watch chat");
+    const delivery = this.parts.deliveryRouting.resolveDeliveryTargetForSession(key, "Watch chat");
     if (!delivery) throw new Error("No delivery target for the dm session");
     const { channel, chatId } = delivery;
     const record: SessionMessage = { role: "user", content: text, channel: "terminal", timestamp: Date.now() };
-    this.sessions.append(key, record);
+    this.parts.sessions.append(key, record);
 
     // Typed in the terminal, with no channel sender to name: no sole sender while it runs (passSender).
-    this.sessionQueue.enqueue(key, async () => {
-      const id = this.turnScope.turnAudiences.beginUnsent(key);
+    this.parts.sessionQueue.enqueue(key, async () => {
+      const id = this.parts.turnScope.turnAudiences.beginUnsent(key);
       try {
-        return await this.turnRunner.runTurn({
+        return await this.parts.turnRunner.runTurn({
           key,
           source: "user",
           prompt: text,
@@ -311,7 +339,7 @@ export class Agent extends AgentParts {
           errors: { visibleError: "reply", response: "deliver", thrown: "deliver", thrownLogMessage: "Watch chat turn failed" },
         });
       } finally {
-        this.turnScope.turnAudiences.endUnsent(key, id);
+        this.parts.turnScope.turnAudiences.endUnsent(key, id);
       }
     }).catch((err) => {
       log.error({ err, sessionKey: key }, "Watch chat failed in queue");
@@ -325,7 +353,7 @@ export class Agent extends AgentParts {
    * still finds it damaged says so again.
    */
   private tellDatabaseDamaged(): void {
-    const damage = this.sessions.pendingNotesDbDamage();
+    const damage = this.parts.sessions.pendingNotesDbDamage();
     if (!damage) return;
     const text = ownerT("notices")("databaseDamaged", { file: damage.path });
     void this.notifyOwner(text).catch((err) => log.warn({ err }, "Could not tell the owner the database is damaged"));
@@ -336,29 +364,29 @@ export class Agent extends AgentParts {
    * private chat. Resolves false when nothing was sent.
    */
   async notifyOwner(text: OwnerText): Promise<boolean> {
-    return this.ownerNotices.notifyOwner(text);
+    return this.parts.ownerNotices.notifyOwner(text);
   }
 
   /** Message the owner with no model call. With no owner configured, the first private session gets it; never a group. */
   async sendNotification(text: OwnerText): Promise<void> {
-    return this.ownerNotices.sendNotification(text);
+    return this.parts.ownerNotices.sendNotification(text);
   }
 
   async start(): Promise<void> {
-    log.info({ channels: this.channels.length }, "Starting Tomo");
+    log.info({ channels: this.state.channels.length }, "Starting Tomo");
     // Before any turn: from here on the ledger owns every turn (backfilled history stops here).
-    this.usageLedger.markStarted();
+    this.parts.usageLedger.markStarted();
     // Before a session of this run reports its own.
     const mcpServersSeen = seenMcpServerNames(mcpConnectionStatusPath(config.tomoHome));
     // Snapshot what the previous run left before any channel starts ingesting:
     // a message accepted while another channel is still starting is already
     // dispatched by live ingress, and replaying it too would run it twice (or
     // misread its fresh turn as interrupted).
-    const recovered = this.inboxCustody.inbox?.pending() ?? [];
+    const recovered = this.parts.inboxCustody.inbox?.pending() ?? [];
     // Open (check, migrate, import the old notes file into) the database now,
     // not at the first note: damage is found at start, and the owner hears
     // about it below rather than at some later turn.
-    this.sessions.preparePendingNotes();
+    this.parts.sessions.preparePendingNotes();
     try {
       // Sub-session restart recovery runs before any channel ingests, so no
       // input can reach a task recovery has not looked at yet. It schedules
@@ -368,21 +396,21 @@ export class Agent extends AgentParts {
       log.error({ err }, "Sub-session recovery failed");
     }
     // Before any channel ingests (see OpencodeHostService.warm). Nothing to wait for with the switch off.
-    const opencodeWarming = this.opencodeHost.warm();
+    const opencodeWarming = this.parts.opencodeHost.warm();
     if (opencodeWarming) await opencodeWarming;
     // A channel broken by a setup mistake is reported and left out; the rest run (agent/channel-starter.ts).
-    const configured = this.channels.map((ch) => ch.name);
+    const configured = this.state.channels.map((ch) => ch.name);
     const whenUp = new Map<string, () => void>();
-    this.channels = await startChannels(this.channels, {
+    this.state.channels = await startChannels(this.state.channels, {
       onHealth: (name, health) => {
         this.channelHealthListener?.(name, health);
         if (health.state === "up") whenUp.get(name)?.();
       },
     });
-    const down = new Set(configured.filter((name) => !this.channels.some((ch) => ch.name === name)));
-    const retrying = new Set(this.channels.filter((ch) => ch.reachable?.() === false).map((ch) => ch.name));
+    const down = new Set(configured.filter((name) => !this.state.channels.some((ch) => ch.name === name)));
+    const retrying = new Set(this.state.channels.filter((ch) => ch.reachable?.() === false).map((ch) => ch.name));
     // A file moved aside before now (this start, or a run that went away before telling the owner).
-    this.pendingNotesNotice.start();
+    this.parts.pendingNotesNotice.start();
     this.tellDatabaseDamaged();
     // A message whose channel did not come up stays in the inbox for the
     // next start, and one whose channel is still retrying waits for it to
@@ -390,15 +418,15 @@ export class Agent extends AgentParts {
     // need no channel; they become notes.
     const waits = (rec: InboxRecord) => rec.status === "received" && (down.has(rec.channel) || retrying.has(rec.channel));
     // Ahead of the inbox: a group message replayed there that never waited goes behind them.
-    this.deferredTurns.load();
+    this.parts.deferredTurns.load();
     this.replayInbox(recovered.filter((rec) => !waits(rec)));
     for (const name of retrying) {
       const held = recovered.filter((rec) => rec.status === "received" && rec.channel === name);
-      if (held.length > 0) whenUp.set(name, () => { whenUp.delete(name); if (!this.stopping) this.replayInbox(held); });
+      if (held.length > 0) whenUp.set(name, () => { whenUp.delete(name); if (!this.state.stopping) this.replayInbox(held); });
     }
-    this.deferredTurns.poll();
+    this.parts.deferredTurns.poll();
     try {
-      this.interruptedNotices.notifyInterruptedAgents();
+      this.parts.interruptedNotices.notifyInterruptedAgents();
     } catch (err) {
       log.warn({ err }, "Could not report interrupted subagents");
     }
@@ -409,7 +437,7 @@ export class Agent extends AgentParts {
     } catch (err) {
       log.error({ err }, "Sub-session start failed");
     }
-    this.wakes.wakeUnread();
+    this.parts.wakes.wakeUnread();
     try {
       // Requests the last run left open died with it: denied (restart), and their sessions told.
       this.permissionBroker.reconcileAfterRestart();
@@ -422,9 +450,9 @@ export class Agent extends AgentParts {
     } catch (err) {
       log.warn({ err }, "Could not close the browser takeovers the last run left open");
     }
-    this.sessionAccess.tellWithheldDirectories();
-    this.sessionAccess.tellGroupMcpOff(mcpServersSeen).catch((err) => log.warn({ err }, "Could not tell the owner about the groups' MCP servers; tried again at the next start"));
-    this.maintenance.start(this.sessions, this.mcpOAuthManager, (id) => this.liveSessionManager.keyForSdkSession(id) !== undefined);
+    this.parts.sessionAccess.tellWithheldDirectories();
+    this.parts.sessionAccess.tellGroupMcpOff(mcpServersSeen).catch((err) => log.warn({ err }, "Could not tell the owner about the groups' MCP servers; tried again at the next start"));
+    this.parts.maintenance.start(this.parts.sessions, this.parts.mcpOAuthManager, (id) => this.parts.liveSessionManager.keyForSdkSession(id) !== undefined);
     log.info("Tomo is running");
 
     // A restart reason attributed to a session (its key rides in the reason
@@ -439,8 +467,8 @@ export class Agent extends AgentParts {
       log.info({ reason, sessionKey }, "Restart reason found, notifying agent");
       const prompt = formatTomoEvent("restart", `Restarted. Reason: ${neutralizeTomoEventTags(reason)}`);
       const delivery = sessionKey
-        ? this.backgroundTurns.handleRestartForSession(prompt, sessionKey)
-        : this.backgroundTurns.handleContinuity(prompt);
+        ? this.parts.backgroundTurns.handleRestartForSession(prompt, sessionKey)
+        : this.parts.backgroundTurns.handleContinuity(prompt);
       delivery.catch((err) => log.error({ err }, "Failed to send restart reason"));
     }
   }
@@ -448,7 +476,7 @@ export class Agent extends AgentParts {
   /** Replay is recovery, never a startup prerequisite. */
   private replayInbox(records: InboxRecord[]): void {
     try {
-      this.inboxReplay.replayInbox(records);
+      this.parts.inboxReplay.replayInbox(records);
     } catch (err) {
       log.error({ err }, "Durable inbox replay failed");
     }
@@ -468,10 +496,10 @@ export class Agent extends AgentParts {
     // Set before anything awaits: turns are still draining, and each one that
     // ends runs the deferred-restart check. From here on a restart request is
     // dropped, so `tomo stop` cannot be reversed by one.
-    this.stopping = true;
+    this.state.stopping = true;
     // First, before any await: a refused message stays with its channel
     // (imsg keeps its cursor, Telegram sends an unconfirmed update again).
-    for (const ch of this.channels) {
+    for (const ch of this.state.channels) {
       try {
         ch.closeIngestion();
       } catch (err) {
@@ -480,23 +508,23 @@ export class Agent extends AgentParts {
         log.error({ err, channel: ch.name }, "Channel closeIngestion threw");
       }
     }
-    this.subsessionWiring.stopService();
-    this.wakes.stop();
+    this.parts.subsessionWiring.stopService();
+    this.parts.wakes.stop();
     // Before any session is closed: closing empties its task set, and what is
     // still running now was interrupted, not finished.
-    this.runningAgents?.freeze();
+    this.parts.runningAgents?.freeze();
     // Before the live sessions (and the holds and rewrite slots they own) go:
     // a forced compaction must not publish a rewrite after its slot is released.
-    await this.forceCompactor.stop();
+    await this.parts.forceCompactor.stop();
     this.detachRunningAgents?.();
     this.detachRunningAgents = undefined;
-    await boundedShutdownStep("task backends", ACP_SHUTDOWN_TIMEOUT_MS, () => this.subsessionWiring.stopBackends());
+    await boundedShutdownStep("task backends", ACP_SHUTDOWN_TIMEOUT_MS, () => this.parts.subsessionWiring.stopBackends());
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
     this.browserTakeover.shutdown();
-    const sweep = this.maintenance.stop();
-    this.pendingNotesNotice.stop();
-    this.commands.stop();
+    const sweep = this.parts.maintenance.stop();
+    this.parts.pendingNotesNotice.stop();
+    this.parts.commands.stop();
 
     if (sweep) {
       await boundedShutdownStep("mcp token sweep", MCP_SWEEP_SHUTDOWN_TIMEOUT_MS, () => sweep);
@@ -506,52 +534,52 @@ export class Agent extends AgentParts {
       await boundedShutdownStep(
         "channel quiesce",
         CHANNEL_QUIESCE_TIMEOUT_MS,
-        () => Promise.all(this.channels.map((ch) => ch.quiesce())),
+        () => Promise.all(this.state.channels.map((ch) => ch.quiesce())),
       );
     } finally {
       try {
         // The batcher cannot grow any more. These messages were sent and will
         // not be answered; the transcript record makes that a visible
         // non-answer, not a silent drop.
-        this.inboundQueue.recordUnprocessedInbound();
+        this.parts.inboundQueue.recordUnprocessedInbound();
 
         // A rewind still working would hold its key past shutdown (turns
         // parked behind it) or publish a fork mid-teardown. Abort it (it stops
         // between waits and attempts and discards any fork) and give it a
         // bounded moment. LiveSessionManager.stop() releases any hold a
         // stalled one still has.
-        await this.rewinds.stop((run) => boundedShutdownStep("rewind", REWIND_SHUTDOWN_TIMEOUT_MS, run));
+        await this.parts.rewinds.stop((run) => boundedShutdownStep("rewind", REWIND_SHUTDOWN_TIMEOUT_MS, run));
 
         // Closing the live sessions rejects their in-flight turns, and those
         // turns still have to flush the blocks they delivered into the
         // transcript. Channels are still alive here, so a block produced
         // during this drain still reaches the user.
-        await this.liveSessionManager.stop();
+        await this.parts.liveSessionManager.stop();
         // Its sessions are closed by the manager above; this ends the host. Nothing when no OpenCode session ever ran.
-        const opencodeClosing = this.opencodeHost.shutdown();
+        const opencodeClosing = this.parts.opencodeHost.shutdown();
         if (opencodeClosing) await boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);
       } finally {
         // The last turns' ledger rows are queued writes; let them land
         // before the doorbell and teardown spend what is left of the deadline.
-        await boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.usageLedger.idle());
+        await boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.parts.usageLedger.idle());
         // While the chats are still up, after the last turns drained: a
         // message already in the app conversation keeps its ping.
-        await boundedShutdownStep("doorbell", DOORBELL_SHUTDOWN_TIMEOUT_MS, () => this.doorbell.flush());
+        await boundedShutdownStep("doorbell", DOORBELL_SHUTDOWN_TIMEOUT_MS, () => this.parts.doorbell.flush());
         await boundedShutdownStep(
           "channel teardown",
           CHANNEL_TEARDOWN_TIMEOUT_MS,
-          () => Promise.all(this.channels.map((ch) => ch.teardown())),
+          () => Promise.all(this.state.channels.map((ch) => ch.teardown())),
         );
-        this.inboxCustody.inbox?.close();
+        this.parts.inboxCustody.inbox?.close();
         // After teardown, so a DM refused while channels wound down is kept.
-        this.ignoredDms?.flushPending();
+        this.parts.flushIgnoredDms();
       }
     }
   }
 
   /** Crash path for `recordUnprocessedInbound`, from `uncaughtException`: a synchronous transcript append, no awaits, no channels. */
   recordUnprocessedInboundOnCrash(): void {
-    this.inboundQueue.recordUnprocessedInbound();
+    this.parts.inboundQueue.recordUnprocessedInbound();
   }
 
 }

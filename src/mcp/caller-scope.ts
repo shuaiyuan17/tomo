@@ -15,7 +15,7 @@ import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { textResult } from "./define-tool.js";
 import type { AskOwner } from "./subsession-tools.js";
 
-/** What Tomo's own tools are built from: the daemon's collaborators, each narrowed to what the tools call (`AgentParts.toolPorts`). */
+/** What Tomo's own tools are built from: the daemon's collaborators, each narrowed to what the tools call (`toolPorts` in agent/agent-parts.ts). */
 export interface TomoToolPorts {
   /** What a session's turn may reach. */
   access: Pick<SessionAccess, "barredGroupAccess" | "fullAccessGroup" | "groupTaskScope" | "isPrivateMemoryBarred" | "mayAskOwner" | "taskToolsDenied">;

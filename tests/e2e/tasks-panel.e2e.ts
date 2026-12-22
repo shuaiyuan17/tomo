@@ -221,8 +221,9 @@ it("a long kind and a long model, nested as deep as rows go in the narrowest rai
   const seen = await deepest.evaluate((li) => {
     const box = li.querySelector("[data-row-meta]")!.getBoundingClientRect();
     // Whole: drawn, inside the small line's box, and none of its own text cut.
+    const text = (el: Element) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().width; };
     const whole = (selector: string) => { const el = li.querySelector<HTMLElement>(selector)!; const r = el.getBoundingClientRect();
-      return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && el.scrollWidth <= el.clientWidth; };
+      return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && text(el) <= r.width + 1; };
     const cut = (selector: string) => { const el = li.querySelector<HTMLElement>(selector)!; return el.scrollWidth > el.clientWidth; };
     return { state: whole("[data-row-state]"), time: whole("[data-row-time]"), timeText: li.querySelector("[data-row-time]")!.textContent, background: whole("[data-testid=task-background]"),
       kindCut: cut("[data-task-kind]"), modelCut: cut("[data-row-model]"), step: li.querySelector("[data-row-detail]")!.getBoundingClientRect().height > 0,
@@ -261,14 +262,34 @@ it("text with its own colour inside a shimmering line shimmers with it, not as a
     line.innerHTML = 'Reading <b class="text-foreground">notes.md</b> for <span class="inline-block text-muted-foreground"><i>s3</i></span>';
     document.body.append(line);
     const out = { line: getComputedStyle(line).color, child: getComputedStyle(line.querySelector("b")!).color,
-      // A pill is a box of its own the sweep does not paint through: it keeps its colour, or it would vanish.
-      pill: getComputedStyle(line.querySelector("i")!).color };
+      own: getComputedStyle(document.body).color,
+      // A pill is a box of its own, above the sweep: it keeps its colour.
+      pill: getComputedStyle(line.querySelector("i")!).color, above: getComputedStyle(line.querySelector("span")!).zIndex };
     line.remove();
     return out;
   });
-  expect(colours.line).toBe("rgba(0, 0, 0, 0)");
+  expect(colours.line).not.toBe(colours.own);
   expect(colours.child).toBe(colours.line);
-  expect(colours.pill).not.toBe("rgba(0, 0, 0, 0)");
+  expect(colours.pill).not.toBe(colours.line);
+  expect(colours.above).toBe("1");
+});
+
+it("what loops while something runs is a transform or a fade: anything else repaints the page every frame, for hours", async () => {
+  const { loops, wider } = await page.evaluate(() => {
+    const box = document.createElement("div");
+    box.innerHTML = '<span class="shimmer">Working</span><div class="flex" data-slot="trace-line" data-status="running"><span data-slot="trace-title">Read notes.md</span></div><i class="animate-mark"></i><i class="status-breathe"></i>';
+    box.style.cssText = "overflow: auto; width: 100px";
+    document.body.append(box);
+    for (const a of box.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1_890; } // The veil at its furthest right.
+    const wider = box.scrollWidth - box.clientWidth;
+    const loops = box.getAnimations({ subtree: true }).map((a) => ({ name: (a as CSSAnimation).animationName,
+      moves: [...new Set((a.effect as KeyframeEffect).getKeyframes().flatMap((k) => Object.keys(k)))].filter((k) => !["offset", "computedOffset", "easing", "composite"].includes(k)).sort() }));
+    box.remove();
+    return { loops, wider };
+  });
+  expect(wider, "the veil gives what it is in nothing to scroll to").toBe(0);
+  expect(loops.map((l) => l.name).sort()).toEqual(["mark-draw", "shimmer", "shimmer", "status-breathe"]);
+  expect(loops.flatMap((l) => l.moves).filter((property) => property !== "transform" && property !== "opacity")).toEqual([]);
 });
 
 it("a compaction's notice fits the narrow sidebar (≤800px) instead of starting off the screen's left edge", async () => {

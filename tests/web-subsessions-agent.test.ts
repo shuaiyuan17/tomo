@@ -156,7 +156,7 @@ describe("the web's access to sub-sessions", () => {
     const moved = (agent.subsessions as unknown as { store: { transition: (id: string, e: string, o: object) => { ok: boolean } } })
       .store.transition("s1", "wait_external", { reason: "waiting for its scheduled check-back", expectFrom: ["active"] });
     expect(moved.ok).toBe(true);
-    const background = vi.spyOn(agent, "hasBackgroundWork").mockImplementation((key) => key === "task:s1");
+    const background = vi.spyOn(agentInternals(agent).liveSessionManager, "hasBackgroundWork").mockImplementation((key) => key === "task:s1");
     const web = agent.webSubsessions()!;
     expect(web.list().tasks[0]).toMatchObject({ id: "s1", status: "waiting", waitingOn: "external", background: true });
     expect(web.get("s1")).toMatchObject({ background: true });

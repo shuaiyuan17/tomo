@@ -479,10 +479,9 @@ describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
         seen.push(agent.toolPorts.memoryOriginFor(OWNER));
         registry(agent).end(OWNER, inbound);
         // Background work running in the session (a subagent writes through the same tools): the owner's turn.
-        const real = agent.hasBackgroundWork.bind(agent);
-        agent.hasBackgroundWork = () => true;
+        const background = vi.spyOn(agentInternals(agent).liveSessionManager, "hasBackgroundWork").mockReturnValue(true);
         seen.push(agent.toolPorts.memoryOriginFor(OWNER));
-        agent.hasBackgroundWork = real;
+        background.mockRestore();
       }
       if (text.includes("plain job")) seen.push(agent.toolPorts.memoryOriginFor(OWNER));
       return "NO_REPLY";

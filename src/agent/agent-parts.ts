@@ -102,16 +102,6 @@ export interface AgentState {
   taskSource: Pick<TaskBoard, "listFor"> | undefined;
 }
 
-/**
- * What the parts read from the Agent itself, when called: members its other
- * callers use too, so all of them get one answer.
- */
-export interface AgentHost {
-  hasBackgroundWork(sessionKey: string): boolean;
-  /** Undefined until the parts are built, and while `subsessions.enabled` is off. */
-  readonly subsessions: SubsessionService | undefined;
-}
-
 /** A later part an earlier one must reach (a true cycle): set once, right after the part it names is built. */
 class Port<T> {
   private value: T | undefined;
@@ -141,14 +131,13 @@ export type AgentParts = ReturnType<typeof buildAgentParts>;
  * order: the session store, the inbox, the running-agents ledger, the summon
  * store, the credential and permission brokers, the sub-session wiring.
  */
-export function buildAgentParts(state: AgentState, agent: AgentHost) {
+export function buildAgentParts(state: AgentState) {
   const ports = makePorts();
   const ctx: BuildContext = {
     state,
-    agent,
     ports,
     getChannel: (name) => state.channels.find((ch) => ch.name === name),
-    subsessionsNow: () => agent.subsessions,
+    subsessionsNow: () => (ports.subsessions.isSet() ? ports.subsessions.get().service : undefined),
   };
   const { inbox, ...stores } = buildStores(ctx);
   const throughPeople = { ...stores, ...buildPeople(ctx, stores, inbox) };
@@ -189,10 +178,9 @@ function makePorts() {
 /** What every section is handed besides the parts before it. */
 interface BuildContext {
   state: AgentState;
-  agent: AgentHost;
   ports: ReturnType<typeof makePorts>;
   getChannel(name: string): Channel | undefined;
-  /** The sub-session service, as the Agent has it (AgentHost.subsessions). */
+  /** The sub-session service; undefined until its wiring is built, and while `subsessions.enabled` is off. */
   subsessionsNow(): SubsessionService | undefined;
 }
 
@@ -711,7 +699,7 @@ function buildServices(ctx: BuildContext, p: ThroughTurns) {
 
 /** Sub-sessions and chat commands. */
 function buildSubsessions(ctx: BuildContext, p: ThroughServices) {
-  const { state, agent, getChannel, ports, subsessionsNow } = ctx;
+  const { state, getChannel, ports, subsessionsNow } = ctx;
   const { sessionQueue, modelOverrides, sessions, pendingNotesQueue, usageLedger, quotaGate, router, ownerNotices, sandboxReload, pauses, inboxCustody, sessionAccess, deliveryRouting, mcpOAuthManager, runtime, wakes, liveSessionManager, turnRunner, rewinds, backgroundTurns } = p;
   /** Sub-sessions: the service, its backends and the web Tasks rail (agent/subsessions/wiring.ts). */
   const subsessionWiring: SubsessionWiring = new SubsessionWiring({
@@ -732,7 +720,7 @@ function buildSubsessions(ctx: BuildContext, p: ThroughServices) {
     notifyOwner: (text) => ownerNotices.notifyOwner(text),
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),
     runRelayTurn: (body, parentKey, turnKind, taskId) => backgroundTurns.processContinuity(body, parentKey, undefined, turnKind, "task-relay", taskId).then(() => {}),
-    hasBackgroundWork: (key) => agent.hasBackgroundWork(key),
+    hasBackgroundWork: (key) => liveSessionManager.hasBackgroundWork(key),
     isStopping: () => state.stopping,
   } satisfies AllDeps<SubsessionWiringDeps>);
   ports.subsessions.set(subsessionWiring);
@@ -858,7 +846,7 @@ function buildInbound(ctx: BuildContext, p: ThroughSubsessions) {
 
 /** Tomo's tools and the web views. */
 function buildToolsAndViews(ctx: BuildContext, p: ThroughInbound) {
-  const { agent, ports } = ctx;
+  const { ports } = ctx;
   const { sessions, turnScope, router, sandboxReload, sessionAccess, restarts, mcpOAuthManager, promptVariantFor, liveSessionManager, credentialBroker, permissionBroker, browserTakeover, proactive, subsessions } = p;
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
   const toolPorts: TomoToolPorts = {
@@ -867,7 +855,7 @@ function buildToolsAndViews(ctx: BuildContext, p: ThroughInbound) {
     takeover: config.web?.enabled ? browserTakeover : undefined,
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
     ownerFullPromptTurn: (key) => !!config.owner && key === ownerSessionKey(config.owner) && !promptVariantFor(key).shared && liveSessionManager.hasSharedPrompt(key) === false,
-    memoryOriginFor: (key) => turnScope.memoryOriginFor(key, agent.hasBackgroundWork(key)),
+    memoryOriginFor: (key) => turnScope.memoryOriginFor(key, liveSessionManager.hasBackgroundWork(key)),
   } satisfies AllDeps<TomoToolPorts>;
   ports.tools.set(toolPorts);
   /** The web's group permissions page (agent/group-policy-web.ts). */

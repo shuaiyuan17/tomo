@@ -55,7 +55,7 @@ export interface SubsessionWiringDeps {
   wakes: Pick<SubsessionWakes, "mirror" | "message">;
   opencodeTasks: ReturnType<typeof createSessionRuntime>["tasks"];
   taskScopeIsGroup: (key: string) => boolean;
-  /** A task's parent key, read where `taskScopeIsGroup` reads it (`Agent.subsessions`), so the two never disagree. */
+  /** A task's parent key, read where `taskScopeIsGroup` reads it (this wiring's `service`), so the two never disagree. */
   parentKeyOf: (taskKey: string) => string | undefined;
   enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
   resolveDeliveryTargetForSession: (sessionKey: string, source: string) => { channel: Channel; chatId: string } | undefined;

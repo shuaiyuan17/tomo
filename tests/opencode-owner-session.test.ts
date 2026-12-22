@@ -336,7 +336,7 @@ describe("a task's own group folder", () => {
   it("the agent names a group-scoped task's parent group, and none for the owner's task or one with no record", async () => {
     const { agent } = setup({ runtimes: ON });
     let parent: string | undefined = GROUP;
-    Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "parentKeyOf" ? () => parent : () => undefined) }) });
+    Object.assign(agentInternals(agent).subsessionWiring, { service: new Proxy({}, { get: (_target, name) => (name === "parentKeyOf" ? () => parent : () => undefined) }) });
     const { deps } = (agentInternals(agent) as unknown as { liveSessionManager: { deps: { subsessionContext(key: string): { groupScope: boolean; groupKey?: string } } } }).liveSessionManager;
     expect(deps.subsessionContext("task:s1")).toMatchObject({ groupScope: true, groupKey: GROUP });
     parent = OWNER;
@@ -353,7 +353,7 @@ describe("everything else stays on Claude", () => {
   it("hands the selector a task's parent and scope: the owner's task on a listed model is chosen for OpenCode, a group's is not", async () => {
     const { agent } = setup({ runtimes: ON });
     let parent: string | undefined = OWNER;
-    Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "modelFor" ? () => GPT : name === "parentKeyOf" ? () => parent : () => undefined) }) });
+    Object.assign(agentInternals(agent).subsessionWiring, { service: new Proxy({}, { get: (_target, name) => (name === "modelFor" ? () => GPT : name === "parentKeyOf" ? () => parent : () => undefined) }) });
     oc.choices.length = 0;
     const deps = (agentInternals(agent) as unknown as { liveSessionManager: { deps: { opencode: { chooseRuntime(key: string): unknown }; getModelOverride(key: string): string | undefined } } }).liveSessionManager.deps;
     expect(deps.getModelOverride("task:s1")).toBe(GPT);

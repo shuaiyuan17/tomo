@@ -217,7 +217,7 @@ it("shows a task's own model, and a task waiting on a check-back with background
   const moved = (agent.subsessions as unknown as { store: { transition: (id: string, e: string, o: object) => { ok: boolean } } })
     .store.transition("s1", "wait_external", { reason: "waiting for its scheduled check-back", expectFrom: ["active"] });
   expect(moved.ok).toBe(true);
-  vi.spyOn(agent, "hasBackgroundWork").mockImplementation((key) => key === "task:s1");
+  vi.spyOn(agentInternals(agent).liveSessionManager, "hasBackgroundWork").mockImplementation((key) => key === "task:s1");
   channel.publishSubsessionsChanged();
   await browserExpect(row).toContainText("Waiting on background work");
   await row.getByRole("button").click();

@@ -3,7 +3,7 @@
 Rules that cross files; module headers hold the detail. Sub-sessions: `subsessions/AGENTS.md`. Compaction, nudges, the spawn gate: `src/lcm/AGENTS.md`.
 
 - Agent owns startup and shutdown; `maintenance.ts` owns the background timers and gives shutdown the pending OAuth refresh to drain before sessions close.
-- **The Agent's parts** (`buildAgentParts`, `agent-parts.ts`) are consts in build order, in sections that each get only the parts built before them. A later part is reached only through a named port, for a true cycle, read once the agent is built; lint (`no-use-before-define` on that file) enforces the order. Read a part when called: never pass a part's method or destructure one out of it, since tests patch instances and prototypes after construction. The Agent holds `state` (what it changes after build) and `parts`; parts read `state` and the Agent's own `hasBackgroundWork` and `subsessions` (`AgentHost`) when called.
+- **The Agent's parts** (`buildAgentParts`, `agent-parts.ts`) are consts in build order, in sections that each get only the parts built before them. A later part is reached only through a named port, for a true cycle, read once the agent is built; lint (`no-use-before-define` on that file) enforces the order. Read a part when called: never pass a part's method or destructure one out of it, since tests patch instances and prototypes after construction. The Agent holds `state` (what it changes after build, which parts read when called) and `parts`; parts never see the Agent.
 - `session-usage.ts`: only committed ledger rows advance cost, token totals and resume baselines.
 - Per-turn facts live on the request or its `ReplyContext`, never in a flag on the session.
 

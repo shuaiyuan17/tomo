@@ -19,19 +19,20 @@ import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate
 import { consumeRestartReasonFile } from "./restart-reason.js";
 import type { WatchSessionInfo } from "./watch/protocol.js";
 import type { CronTurnOptions } from "./agent/agent-turn-types.js";
-import { buildAgentParts, type AgentHost, type AgentParts, type AgentState } from "./agent/agent-parts.js";
+import { buildAgentParts, type AgentParts, type AgentState } from "./agent/agent-parts.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
 import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
 import { spaceService } from "./spaces/service.js";
+import type { SubsessionService } from "./agent/subsessions/service.js";
 import {
   ACP_SHUTDOWN_TIMEOUT_MS, CHANNEL_QUIESCE_TIMEOUT_MS, CHANNEL_TEARDOWN_TIMEOUT_MS, MCP_SWEEP_SHUTDOWN_TIMEOUT_MS,
   OPENCODE_SHUTDOWN_TIMEOUT_MS, REWIND_SHUTDOWN_TIMEOUT_MS, USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, boundedShutdownStep,
 } from "./agent/shutdown-step.js";
 import { isSilentReply } from "./agent/text-utils.js";
 
-export class Agent implements AgentHost {
+export class Agent {
   private readonly state: AgentState = { channels: [], stopping: false, voiceReplier: undefined, taskSource: undefined };
-  private readonly parts: AgentParts = buildAgentParts(this.state, this);
+  private readonly parts: AgentParts = buildAgentParts(this.state);
   private channelHealthListener: ((channel: string, health: ChannelHealth) => void) | undefined;
   private detachRunningAgents: (() => void) | undefined = this.parts.detachRunningAgents;
 
@@ -47,15 +48,16 @@ export class Agent implements AgentHost {
   readonly permissionBroker = this.parts.permissionBroker;
   /** `browser_takeover`: the owner operates one ego tab from the web UI. Read by the internal MCP server and the web channel. */
   readonly browserTakeover = this.parts.browserTakeover;
-  /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. The parts read it here, when called (AgentHost). */
-  readonly subsessions = this.parts.subsessions;
+  /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */
+  get subsessions(): SubsessionService | undefined {
+    return this.parts.subsessionWiring.service;
+  }
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
   readonly toolPorts = this.parts.toolPorts;
 
-  /** Does the key's live session have background work a compact reload would cut? The parts ask it here (AgentHost). */
+  /** Does the key's live session have background work a compact reload would cut? */
   hasBackgroundWork(sessionKey: string): boolean {
-    const state = this.parts.liveSessionManager.backgroundState(sessionKey);
-    return state.activeBackgroundTasks > 0 || state.awaitingTaskReport;
+    return this.parts.liveSessionManager.hasBackgroundWork(sessionKey);
   }
 
   /** Give /tasks the web Tasks panel's board, so the chat list and the panel share one state. */

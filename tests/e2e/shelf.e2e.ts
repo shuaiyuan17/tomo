@@ -870,9 +870,10 @@ it("pins from the keyboard: focus stays on the row and the tag as they move; Shi
   await page.keyboard.press("Enter");
   await browserExpect(page.locator("[data-shelf-folder]")).toHaveText([/Trip/, /Alpha/]);
   await browserExpect(trip).toBeFocused();
-  // Escape from the tag's menu gives focus back to the tag too.
+  // Escape from the tag's menu gives focus back to the tag too: one opened afresh, not the last caught on its way out.
+  await browserExpect(menu).toHaveCount(0);
   await page.keyboard.press("Shift+F10");
-  await browserExpect(menu).toBeVisible();
+  await browserExpect(menu.getByRole("menuitem", { name: "Unpin" })).toBeFocused();
   await page.keyboard.press("Escape");
   await browserExpect(menu).toHaveCount(0);
   await browserExpect(trip).toBeFocused();

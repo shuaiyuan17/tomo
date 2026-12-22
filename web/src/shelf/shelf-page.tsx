@@ -662,10 +662,11 @@ const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }
   const [menu, setMenu] = useState(false);
   const hasMenu = actions.canPin || actions.canDelete;
   const press = useLongPress(() => { if (hasMenu) setMenu(true); });
+  const tag = useRef<HTMLButtonElement>(null);
   const pinned = actions.pinned.has(`${folder.name}/`);
   const Icon = pinned ? Pin : FolderIcon;
   return <div className="relative flex min-w-0 max-w-full" {...(hasMenu ? press : {})}>
-    <button type="button" data-shelf-folder={folder.name} data-pinned={pinned || undefined} data-press="control" onClick={() => enterFolder(folder.name)}
+    <button ref={tag} type="button" data-shelf-folder={folder.name} data-pinned={pinned || undefined} data-press="control" onClick={() => enterFolder(folder.name)}
       aria-haspopup={hasMenu ? "menu" : undefined} aria-keyshortcuts={hasMenu ? "Shift+F10" : undefined}
       onKeyDown={(e) => { if (hasMenu && e.key === "F10" && e.shiftKey) { e.preventDefault(); setMenu(true); } }}
       aria-label={pinned ? t("folder.openPinned", { name: folder.name, count: folder.count }) : t("folder.open", { name: folder.name, count: folder.count })}
@@ -676,7 +677,8 @@ const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }
     </button>
     {hasMenu && <DropdownMenu modal={false} open={menu} onOpenChange={setMenu}>
       <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0" /></DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-44 rounded-xl p-1">
+      {/* Its trigger only places it and takes no focus: closed, focus left nowhere goes back to the tag. */}
+      <DropdownMenuContent align="start" className="w-44 rounded-xl p-1" onCloseAutoFocus={() => { if (!document.activeElement || document.activeElement === document.body) tag.current?.focus(); }}>
         {actions.canPin && <PinItem path={`${folder.name}/`} className="rounded-lg py-1.5 text-[13px]" />}
         {actions.canDelete && <>{actions.canPin && <DropdownMenuSeparator />}
           <DropdownMenuItem className="rounded-lg py-1.5 text-[13px]" variant="destructive" data-shelf-delete-folder="" onSelect={() => actions.askDelete({ items: folder.items, folder })}>

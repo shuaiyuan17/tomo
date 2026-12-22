@@ -189,7 +189,14 @@ export function buildAgentParts(state: AgentState) {
   const flushIgnoredDms = (): void => { ignoredDms?.flushPending(); };
 
   // People, owner notices, group policy.
-  const router = openRouter({ sessions, turnScope, ownerAdoption, spaces, pendingNotesQueue, getChannel });
+  const router = openRouter({
+    sessions, turnScope, ownerAdoption, spaces, pendingNotesQueue, getChannel,
+    // A group whose policy limits the memory it sees is not summoned (commands.ts /summon), also when that came later.
+    summonAllowed: (groupKey) => {
+      ports.sandboxReload.get().refresh();
+      return seesAllMemory(resolveGroupPolicy(groupKey, config).barred.memory);
+    },
+  });
   const ownerNotices = new OwnerNotices({
     sessions,
     router,
@@ -210,8 +217,7 @@ export function buildAgentParts(state: AgentState) {
       : t("policyNeedsRestart", { groups: notice.groups.map((key) => sessions.getEntry(key)?.chatTitle || key).join(", ") }))
       .catch((err) => log.warn({ err }, "Could not tell the owner about groupPolicies"));
   });
-  // A group whose policy limits the memory it sees is not summoned (commands.ts /summon), also when that came later.
-  router.summonAllowed = (groupKey) => { sandboxReload.refresh(); return seesAllMemory(resolveGroupPolicy(groupKey, config).barred.memory); };
+  ports.sandboxReload.set(sandboxReload);
   // /pause state: raw group keys whose inbound messages are dropped at receipt.
   const pauses = new PauseStore(join(config.tomoHome, "data", "pauses.json"));
   /** Owner notices about a moved-aside pending notes file: sent once the channels are up. */
@@ -819,6 +825,8 @@ function makePorts() {
     liveSessions: new Port<LiveSessionManager>("liveSessions"),
     /** A waiting group turn goes back through the queue that put it there; a refused one goes back to wait. */
     inboundQueue: new Port<InboundQueue>("inboundQueue"),
+    /** Routing asks whether a summon's group policy still allows it; the policy reload tells the owner through notices built on routing. */
+    sandboxReload: new Port<GroupSandboxReload>("sandboxReload"),
   };
 }
 

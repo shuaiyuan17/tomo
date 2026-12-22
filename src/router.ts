@@ -30,8 +30,6 @@ export class OwnerRouter {
    * a real group message, the one path that posts the group's notice.
    */
   onSummonExpired?: (channelName: string, chatId: string, identityName: string, notifyGroup: boolean) => void;
-  /** Asked per group message: a summon its policy no longer allows ends there. */
-  summonAllowed: (groupKey: string) => boolean = () => true;
   /** Is there a space under this `space:` key? None until the Agent wires its store. */
   spaceExists: (spaceKey: string) => boolean = () => false;
 
@@ -46,6 +44,9 @@ export class OwnerRouter {
     // Agent passes one that also moves the session's cron jobs and model
     // override (OwnerAdoption.adoptLegacySession); the default only re-keys.
     private readonly adopt: (from: string, to: string) => void = (from, to) => sessions.migrateSessionKey(from, to),
+    // Asked per group message: a summon its policy no longer allows ends
+    // there. Without one, none is allowed.
+    private readonly summonAllowed: (groupKey: string) => boolean = () => false,
   ) {
     // Group allowlists. DM entries are kept in the set but never consulted:
     // only the owner's DMs are answered (see isAllowed).

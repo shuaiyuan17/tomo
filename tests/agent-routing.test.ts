@@ -83,6 +83,22 @@ describe("DM message routing", () => {
     await agent.stop();
   });
 
+  it("ends a summon whose group's policy limits the memory it sees, and keeps one whose policy does not", async () => {
+    resetConfig({
+      identities: [{ name: "shuai", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
+      groupPolicies: { "telegram:-100271": { memory: { visible: [] } } },
+    });
+    const agent = new Agent();
+    const { router } = agentInternals(agent);
+    router.summonGroup("telegram", "-100270");
+    router.summonGroup("telegram", "-100271");
+
+    expect(router.resolve("telegram", "-100270", true).sessionKey).toBe("dm:shuai");
+    expect(router.resolve("telegram", "-100271", true).sessionKey).toBe("telegram:-100271");
+
+    await agent.stop();
+  });
+
   it("routes DM and replies on the same channel", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");

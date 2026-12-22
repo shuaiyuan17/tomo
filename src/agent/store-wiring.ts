@@ -39,10 +39,7 @@ export function openSessionStore(): SessionStore {
   return sessions;
 }
 
-/**
- * The router, with the summons the last run left and the summon hooks it calls
- * back; the caller sets `summonAllowed` once the policy reload exists.
- */
+/** The router, with the summons the last run left and the summon hooks it calls back. */
 export function openRouter(parts: {
   sessions: SessionStore;
   turnScope: TurnScope;
@@ -50,13 +47,15 @@ export function openRouter(parts: {
   spaces: SpaceStore;
   pendingNotesQueue: PendingNotesQueue;
   getChannel(name: string): Channel | undefined;
+  /** Whether a group's policy still allows its summon (asked per group message). */
+  summonAllowed(groupKey: string): boolean;
 }): OwnerRouter {
-  const { sessions, turnScope, ownerAdoption, spaces, pendingNotesQueue, getChannel } = parts;
+  const { sessions, turnScope, ownerAdoption, spaces, pendingNotesQueue, getChannel, summonAllowed } = parts;
   const summons = new SummonStore(join(config.tomoHome, "data", "summons.json"), config.summonExpiryMinutes * 60_000);
   // A summon from before this start: the owner's session may hold agents of its group (of an unknown one, when the file is unreadable).
   if (config.owner) turnScope.noteInitialSummons(ownerSessionKey(config.owner), summons.isUnreadable() ? [MIXED_AUDIENCE_KEY] : summons.keys());
   const router = new OwnerRouter(config.owner, sessions, config.channelAllowlists, summons,
-    (from, to) => ownerAdoption.adoptLegacySession(from, to));
+    (from, to) => ownerAdoption.adoptLegacySession(from, to), summonAllowed);
   router.spaceExists = (key) => {
     const id = spaceIdFromSessionKey(key);
     try { return id !== undefined && spaces.get(id) !== undefined; } catch { return false; }

@@ -78,7 +78,7 @@ it("sits between Model and Cron, opens on today, and a picked day survives a rel
   await browserExpect(quota.getByText("72%")).toHaveCount(0);
   await phone.close();
   // Over-counted days are drawn and labelled, and never the busiest.
-  await browserExpect(page.getByText("over-counted (before #389)")).toBeVisible();
+  await browserExpect(page.getByText("over-counted (before Sep 23)")).toBeVisible();
 
   const target = day(9);
   await page.locator(`[data-day="${target}"]`).click();
@@ -118,7 +118,7 @@ it("a ledger a few days old shows those days and leaves the rest of the calendar
   await browserExpect(page.getByRole("region", { name: "Ten weeks" }).getByRole("button")).toHaveCount(3);
   await browserExpect(page.getByText(/^since /)).toBeVisible();
   await browserExpect(page.locator("#study").getByRole("region", { name: "Plan usage" })).toHaveCount(0);
-  await browserExpect(page.getByText("over-counted (before #389)")).toHaveCount(0);
+  await browserExpect(page.getByText("over-counted (before Sep 23)")).toHaveCount(0);
   await browserExpect(page.getByRole("region", { name: "At a glance" }).getByText("No fair comparison yet")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

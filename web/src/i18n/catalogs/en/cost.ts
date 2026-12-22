@@ -18,13 +18,13 @@ export const cost = {
   est: { label: "est.", title: "Estimated at API list prices by the Claude SDK. On a subscription this is not what you pay." },
   heatmap: {
     nothing: "{{day}}: nothing recorded", title: "{{day}}: {{cost}}", overcountedTitle: "{{day}}: {{cost}} (over-counted, before the Sep 23 fix)",
-    overcountedLabel: "{{day}}: {{cost}}, over-counted", top: "{{cost}}+", overcounted: "over-counted (before #389)",
+    overcountedLabel: "{{day}}: {{cost}}, over-counted", top: "{{cost}}+", overcounted: "over-counted (before Sep 23)",
   },
   byHour: "by hour", byHourLabel: "Cost by hour", loading: "Loading cost",
   error: { cost_unavailable: "Cost data is not available on this install.", invalid_range: "That day cannot be shown.", other: "Cost is unavailable right now." },
   empty: { heading: "Nothing recorded yet", body: "Every turn from now on is written to the usage ledger, and its estimated cost shows up here as soon as it finishes." },
   calendar: { heading: "Ten weeks", since: "since {{day}}", pick: "pick a day" },
-  footnote: "Dollar figures are the Claude SDK's estimate at API list prices. On a subscription you pay a flat fee, so read them as how much work was done, not as a bill. Before Sep 23 resumed sessions were over-counted (#389); those days are shown dashed and never compared.",
+  footnote: "Dollar figures are the Claude SDK's estimate at API list prices. On a subscription you pay a flat fee, so read them as how much work was done, not as a bill. Before Sep 23 resumed sessions were over-counted; those days are shown dashed and never compared.",
   quota: { sampled: "Sampled {{when}}", asOf: " · as of {{when}}" },
   glance: {
     heading: "At a glance", apiEquivalent: "API-equivalent", thisWeek: "This week", noComparison: "No fair comparison yet", weekBefore: "{{cost}} the week before",
@@ -34,7 +34,7 @@ export const cost = {
   },
   dayPanel: {
     notRecorded: "Nothing was recorded this day: the usage ledger starts later.",
-    overcounted: "Over-counted: until the fix on Sep 23 (#389) a resumed session was charged its whole history, so this day is too high and is never compared.",
+    overcounted: "Over-counted: until the fix on Sep 23 a resumed session was charged its whole history, so this day is too high and is never compared.",
     noTurns: "No turns this day.",
     turns_one: "{{count}} turn", turns_other: "{{count}} turns",
     turnsPeak_one: "{{count}} turn · busiest around {{hour}}", turnsPeak_other: "{{count}} turns · busiest around {{hour}}",

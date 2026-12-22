@@ -52,7 +52,6 @@ import { log } from "../src/logger.js";
 import { LOCAL_TRAITS, OPENCODE_TRAITS } from "../src/agent/subsessions/backend.js";
 import { ownerTaskToolCatalog } from "../src/mcp/internal-server.js";
 import { z } from "zod";
-import type { SessionStore } from "../src/sessions/store.js";
 
 installAgentTestHooks();
 
@@ -64,7 +63,7 @@ const GPT = "openai/gpt-6.1-sol";
 const ON = { opencode: { enabled: true, models: [GPT] } };
 
 type AgentInstance = InstanceType<typeof Agent>;
-const sessions = (agent: AgentInstance) => (agentInternals(agent) as unknown as { sessions: SessionStore }).sessions;
+const sessions = (agent: AgentInstance) => agentInternals(agent).sessions;
 const host = () => oc.host as FakeOpencodeHost;
 const harness = () => oc.harness as PluginHarness;
 const prompts = () => host().calls.filter(([name]) => name === "sessions.prompt").map(([, input]) => input as { sessionID: string; text: string });
@@ -151,7 +150,7 @@ describe("the owner's task on a listed OpenCode model", () => {
     expect(sessions(agent).getSessionLink("task:s1")).toEqual({ runtime: "opencode", id: turn.sessionID });
     expect(claudeOpened("task:s1")).toEqual([]);
     // Its context is Tomo's, as the owner's conversation's is: a view on every model call and overflow recovery.
-    expect((agentInternals(agent) as unknown as { opencodeHost: { contextFor(key: string): unknown } }).opencodeHost.contextFor("task:s1")).toBeDefined();
+    expect(agentInternals(agent).opencodeHost.contextFor("task:s1")).toBeDefined();
 
     await waitFor(() => expect(agent.subsessions!.get("s1")).toMatchObject({ status: "finished" }));
     // Through the owner's session: the report is a note its next (Claude) turn reads.
@@ -246,7 +245,7 @@ describe("an OpenCode task's conversation outlives its live session", () => {
   it("resumes the same conversation for the owner's answer after the session was closed", async () => {
     const { agent } = await boot({ runtimes: ON });
     const sessionID = await waitingOpencodeTask(agent);
-    (agentInternals(agent) as unknown as { liveSessionManager: { closeLiveSession(key: string): void } }).liveSessionManager.closeLiveSession("task:s1");
+    agentInternals(agent).liveSessionManager.closeLiveSession("task:s1");
     expect(agent.subsessions!.ownerMessage(OWNER, "s1", "A")).toMatchObject({ ok: true });
     const second = await runTurn(2, async (id) => { await call(id, "tomo-internal_task_finish", { report: "done" }); });
     expect(second.sessionID).toBe(sessionID);
@@ -259,7 +258,7 @@ describe("an OpenCode task's conversation outlives its live session", () => {
   it("fails a task that finished a turn when OpenCode no longer has its conversation, instead of starting a new one", async () => {
     const { agent } = await boot({ runtimes: ON });
     const sessionID = await waitingOpencodeTask(agent);
-    (agentInternals(agent) as unknown as { liveSessionManager: { closeLiveSession(key: string): void } }).liveSessionManager.closeLiveSession("task:s1");
+    agentInternals(agent).liveSessionManager.closeLiveSession("task:s1");
     // OpenCode's database lost it; the registry still links it.
     host().known.delete(sessionID);
     expect(agent.subsessions!.ownerMessage(OWNER, "s1", "A")).toMatchObject({ ok: true });

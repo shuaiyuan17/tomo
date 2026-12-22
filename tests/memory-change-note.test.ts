@@ -33,7 +33,7 @@ describe("memory change note on a live session", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const store = (agentInternals(agent) as unknown as { sessions: { getPendingNotes(key: string): string[] } }).sessions;
+    const store = agentInternals(agent).sessions;
 
     mockWorkspace.promptContext = { memory: ["- [Travel](travel.md)"], people: [] };
     await tg.simulateMessage(makeMsg({ text: "hello" }));
@@ -140,7 +140,7 @@ describe("memory change note on a live session", () => {
 
     it("a change too large to list keeps the session, and the next turn is told to read the memory again", async () => {
       const { agent, key } = await liveAgent();
-      const live = (agentInternals(agent) as unknown as { liveSessionManager: { liveSessions: Map<string, unknown> } }).liveSessionManager.liveSessions;
+      const live = (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, unknown> }).liveSessions;
       const first = live.get(key);
       mockWorkspace.promptContext = { memory: ["# New heading", "- [Travel](travel.md)"], people: [] };
       mockSdk.promptsBySession = [];

@@ -104,7 +104,7 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
 it("lists the groups' sub-sessions folded under the owner's, named by group; a group's question is its chat's to answer, yet the owner can answer it from the rail", async () => {
   const service = agent.subsessions!;
   mockConfig.subsessions = { ...mockConfig.subsessions, maxRunning: 5 };
-  const sessions = (agentInternals(agent) as unknown as { sessions: { ensureEntry: (key: string) => unknown; setChatTitle: (key: string, title: string) => void } }).sessions;
+  const sessions = agentInternals(agent).sessions;
   sessions.ensureEntry("telegram:-1");
   sessions.setChatTitle("telegram:-1", "Book club");
   expect(service.spawn("dm:owner", { title: "My own work", brief: "b" }).ok).toBe(true);

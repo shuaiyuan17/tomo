@@ -41,7 +41,7 @@ describe("a pending notes file that will not read", () => {
     writeFileSync(notesFile(), "{not json");
     const agent = await boot();
     // The first read (here a note queued for some session) finds it.
-    (agentInternals(agent) as unknown as Internals).pendingNotesQueue.queueNote("imessage:700", "a note");
+    agentInternals(agent).pendingNotesQueue.queueNote("imessage:700", "a note");
     await waitFor(() => expect(ownerNotice).toHaveBeenCalledTimes(1));
     expect(asides()).toHaveLength(1);
     expect(String(ownerNotice.mock.calls[0][0])).toContain(join(mockConfig.sessionsDir, asides()[0]));

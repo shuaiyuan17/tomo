@@ -202,7 +202,7 @@ describe("sub-sessions through the Agent", () => {
     expect(promptRead()).toContain(`nonce=\\"${first}\\"`);
 
     // Closed and resumed in this process: a new build, a new nonce.
-    (agentInternals(agent) as unknown as { liveSessionManager: { closeLiveSession: (key: string) => void } }).liveSessionManager.closeLiveSession("task:s1");
+    agentInternals(agent).liveSessionManager.closeLiveSession("task:s1");
     await waitFor(() => expect(builds().length).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(taskPrompts("task:s1").length).toBeGreaterThanOrEqual(3));
     expect(builds().at(-1)!.resume).toBeTruthy();

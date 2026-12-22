@@ -41,11 +41,7 @@ const SECRET = { reason: "PRIVATE-REASON", lines: "- PRIVATE-LINE", evidence: "P
 type AgentInstance = InstanceType<typeof Agent>;
 type ToolResult = { content: Array<{ type: string; text: string }>; isError?: boolean };
 type SdkTool = { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<ToolResult> };
-interface Internals {
-  router: { summonGroup(channel: string, chatId: string): void; dismissGroup(channel: string, chatId: string): boolean };
-  liveSessionManager: { hasSharedPrompt(key: string): boolean | undefined };
-}
-const internals = (agent: AgentInstance) => agentInternals(agent) as unknown as Internals;
+const internals = (agent: AgentInstance) => agentInternals(agent);
 
 const ownerMsg = (text: string) => makeMsg({ chatId: OWNER_CHAT, text });
 const groupMsg = (text: string) => makeMsg({ chatId: GROUP_CHAT, isGroup: true, isMentioned: true, senderName: "Alice", chatTitle: "Book club", text });

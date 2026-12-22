@@ -180,10 +180,10 @@ async function reachOn(agent: AgentInstance, key: string): Promise<{ files: stri
  */
 async function opencodeGates(agent: AgentInstance, key: string): Promise<ToolGate> {
   let gates: readonly NamedGate[] | undefined;
-  const manager = (agentInternals(agent) as unknown as { liveSessionManager: {
+  const manager = agentInternals(agent).liveSessionManager as unknown as {
     deps: { opencode: { runtime(key: string): Promise<unknown> } };
     createOpencodeSession(key: string, generation: number, model: { providerID: string; modelID: string }): Promise<unknown>;
-  } }).liveSessionManager;
+  };
   manager.deps.opencode.runtime = async () => ({
     prepare: async (request: { gates(): readonly NamedGate[] }) => { gates = request.gates(); throw new Error("no host here"); },
   });

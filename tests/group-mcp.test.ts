@@ -197,10 +197,10 @@ describe("the call itself", () => {
   it("on OpenCode too: Tomo's own tools pass, another server's do not", async () => {
     const { agent } = await boot();
     let gates: readonly NamedGate[] | undefined;
-    const manager = (agentInternals(agent) as unknown as { liveSessionManager: {
+    const manager = agentInternals(agent).liveSessionManager as unknown as {
       deps: { opencode: { runtime(key: string): Promise<unknown> } };
       createOpencodeSession(key: string, generation: number, model: { providerID: string; modelID: string }): Promise<unknown>;
-    } }).liveSessionManager;
+    };
     manager.deps.opencode.runtime = async () => ({ prepare: async (r: { gates(): readonly NamedGate[] }) => { gates = r.gates(); throw new Error("no host here"); } });
     await expect(manager.createOpencodeSession(GROUP, 0, { providerID: "openai", modelID: "gpt-test" })).rejects.toThrow("no host here");
     const gate = composeGates(gates!);

@@ -116,9 +116,7 @@ function names(result: ToolResult): string[] {
 }
 
 function summon(agent: AgentType, chatId: string, identity: string): void {
-  (agentInternals(agent) as unknown as {
-    router: { summonGroup(channel: string, chatId: string, identity: string): void };
-  }).router.summonGroup("telegram", chatId, identity);
+  (agentInternals(agent).router as unknown as { summonGroup(channel: string, chatId: string, identity: string): void }).summonGroup("telegram", chatId, identity);
 }
 
 const OWNER = { name: "shuai", channels: { telegram: "12345" }, replyPolicy: "last-active" as const };
@@ -330,9 +328,7 @@ describe("private tools during a summoned-group turn", () => {
     // The owner types into their DM while the group's turn is in flight.
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "STEERED — who do you know?" }));
     await waitFor(() => expect(
-      (agentInternals(agent) as unknown as {
-        liveSessionManager: { liveSessions: Map<string, { pendingSteers: unknown[] }> };
-      }).liveSessionManager.liveSessions.get(OWNER_DM)!.pendingSteers.length,
+      (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: unknown[] }> }).liveSessions.get(OWNER_DM)!.pendingSteers.length,
     ).toBe(1));
 
     steerLanded();

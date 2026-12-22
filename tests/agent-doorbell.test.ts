@@ -244,8 +244,7 @@ describe("proactiveDelivery: app", () => {
 
   it("keeps the owner's own message out of a routed turn: it waits and is answered in the chat", async () => {
     const { agent, tg } = await setup("app");
-    const live = () => (agentInternals(agent) as unknown as { liveSessionManager: { liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }> } })
-      .liveSessionManager.liveSessions.get(OWNER_KEY)!;
+    const live = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }> }).liveSessions.get(OWNER_KEY)!;
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     mockSdk.responseFn = async (text) => {
@@ -383,8 +382,7 @@ describe("proactiveDelivery: app", () => {
 
   it("refuses a steer at injection while a routed turn is in flight", async () => {
     const { agent } = await setup("app");
-    const refuses = () => (agentInternals(agent) as unknown as { liveSessionManager: { deps: { refusesSteer(k: string): boolean } } })
-      .liveSessionManager.deps.refusesSteer(OWNER_KEY);
+    const refuses = () => (agentInternals(agent).liveSessionManager as unknown as { deps: { refusesSteer(k: string): boolean } }).deps.refusesSteer(OWNER_KEY);
     let during: boolean | undefined;
     mockSdk.responseFn = () => { during = refuses(); return "Daily briefing"; };
 
@@ -410,10 +408,10 @@ describe("proactiveDelivery: app", () => {
 
   it("declines a steer that reaches the live session while a routed turn runs", async () => {
     const { agent } = await setup("app");
-    const manager = (agentInternals(agent) as unknown as { liveSessionManager: {
+    const manager = agentInternals(agent).liveSessionManager as unknown as {
       runWithRetry(req: { key: string; prompt: string; steer?: boolean }): Promise<string>;
       liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }>;
-    } }).liveSessionManager;
+    };
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     mockSdk.responseFn = async (text) => {

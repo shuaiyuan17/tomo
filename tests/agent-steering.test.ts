@@ -35,9 +35,7 @@ type SteerableSession = {
 };
 
 function getLiveSession(agent: InstanceType<typeof Agent>, key: string): SteerableSession {
-  const sessions = (agentInternals(agent) as unknown as {
-    liveSessionManager: { liveSessions: Map<string, SteerableSession> };
-  }).liveSessionManager.liveSessions;
+  const sessions = (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, SteerableSession> }).liveSessions;
   return sessions.get(key)!;
 }
 

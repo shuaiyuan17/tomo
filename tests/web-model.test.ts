@@ -40,7 +40,7 @@ describe("model switch from the web (agent side)", () => {
     writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: "claude-haiku-4-5", litellm }) + "\n");
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
     await drainQueue(agent);
-    const internals = agentInternals(agent) as unknown as Internals;
+    const internals = agentInternals(agent);
     expect(internals.liveSessionManager.isAlive("dm:owner")).toBe(true);
 
     const before = agent.webModelView("dm:owner");
@@ -50,7 +50,7 @@ describe("model switch from the web (agent side)", () => {
     expect(savedOverrides()?.["dm:owner"]).toBe("claude-sonnet-5-6");
     expect(JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8"))).toMatchObject({ model: "claude-haiku-4-5", litellm });
     expect(internals.liveSessionManager.isAlive("dm:owner")).toBe(false);
-    expect((agentInternals(agent) as unknown as { sessions: SessionStore }).sessions.getSdkSessionId("dm:owner")).toBe("mock-sdk-session-123");
+    expect(agentInternals(agent).sessions.getSdkSessionId("dm:owner")).toBe("mock-sdk-session-123");
     expect(agent.webModelView("dm:owner")).toMatchObject({ model: { id: "claude-sonnet-5-6", label: "Sonnet 5.6 (fast)" }, overridden: true });
 
     // The chat command reads the same override.

@@ -49,7 +49,7 @@ describe("/tasks chat command", () => {
 
   it("puts the owner's open sub-sessions first in their DM, with or without other tasks, and never in a group", async () => {
     const { agent, tg, board } = setup();
-    const deps = (agentInternals(agent) as unknown as { commands: { deps: { openSubsessions: (key: string) => string[]; listTasks: unknown } } }).commands.deps;
+    const deps = (agentInternals(agent).commands as unknown as { deps: { openSubsessions: (key: string) => string[]; listTasks: unknown } }).deps;
     deps.openSubsessions = (key) => [`s1 · Fix CI — working (${key})`];
     await tg.simulateCommand("tasks", OWNER_ID, "Shuai", undefined, OWNER_ID);
     expect(tg.sent[0].text).toMatch(/^s1 · Fix CI — working \(dm:shuai\)\n\nTasks · 1 running[^]*\n\n\/s lists every sub-session/);

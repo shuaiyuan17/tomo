@@ -134,9 +134,7 @@ function expectDeniedAsSummoned(probed: Probe): void {
 /** The live session object for a key — `isBusy()` and `pendingSteers` are how
  *  the steering tests observe a turn in flight (tests/agent-steering.test.ts). */
 function liveSession(agent: AgentType, key: string): { isBusy(): boolean; pendingSteers: unknown[] } {
-  return (agentInternals(agent) as unknown as {
-    liveSessionManager: { liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }> };
-  }).liveSessionManager.liveSessions.get(key)!;
+  return (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }> }).liveSessions.get(key)!;
 }
 
 /** Probe the guard from INSIDE a turn without throwing there.
@@ -162,9 +160,7 @@ function unwrap(result: Probe | Error | undefined): Probe {
 }
 
 function summon(agent: AgentType, chatId: string, identity: string): void {
-  (agentInternals(agent) as unknown as {
-    router: { summonGroup(channel: string, chatId: string, identity: string): void };
-  }).router.summonGroup("telegram", chatId, identity);
+  (agentInternals(agent).router as unknown as { summonGroup(channel: string, chatId: string, identity: string): void }).summonGroup("telegram", chatId, identity);
 }
 
 /** Owner DM turn that creates the dm: live session (and so its guard hook). */

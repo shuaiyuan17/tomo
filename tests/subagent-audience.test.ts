@@ -345,7 +345,7 @@ describe("through the Agent, on every guard", () => {
   }
   /** An event of the CLI's stream, as the key's live session gets it. */
   async function stream(agent: AgentInstance, key: string, event: unknown): Promise<void> {
-    const { liveSessions } = (agentInternals(agent) as unknown as { liveSessionManager: { liveSessions: Map<string, { handleEvent(event: unknown): Promise<void> }> } }).liveSessionManager;
+    const { liveSessions } = agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { handleEvent(event: unknown): Promise<void> }> };
     await liveSessions.get(key)!.handleEvent(event);
   }
   async function reach(key: string, agentId?: string) {

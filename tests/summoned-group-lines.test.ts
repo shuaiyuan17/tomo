@@ -13,7 +13,6 @@ import type { IncomingMessage } from "../src/channels/types.js";
 import { readHistoryPage } from "../src/sessions/history-reader.js";
 import { LEGACY_LINES_BEFORE, summonedGroupLine } from "../src/sessions/summoned-group-line.js";
 import { transcriptFileStem } from "../src/sessions/transcript-names.js";
-import type { SessionMessage } from "../src/sessions/types.js";
 
 /**
  * A group summoned into the owner's conversation: its messages are recorded
@@ -30,11 +29,7 @@ const OWNER_CHAT = "12345";
 const GROUP_CHAT = "-100270";
 let seq = 0;
 
-interface Internals {
-  router: { summonGroup(channel: string, chatId: string): void };
-  sessions: { get(key: string): { messages: SessionMessage[] } };
-}
-const internals = (agent: InstanceType<typeof Agent>) => agentInternals(agent) as unknown as Internals;
+const internals = (agent: InstanceType<typeof Agent>) => agentInternals(agent);
 
 const msg = (o: Partial<IncomingMessage>): IncomingMessage => {
   seq += 1;

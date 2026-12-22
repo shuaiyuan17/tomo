@@ -52,7 +52,7 @@ function readConfigFile(): { model?: string; sessionModelOverrides?: Record<stri
 /** Swap the agent's Claude login flow for spies: no real `claude` process. */
 function withFakeLogin<T extends Record<string, ReturnType<typeof vi.fn>>>(agent: InstanceType<typeof Agent>, overrides: T = {} as T) {
   const fakeLogin = { start: vi.fn(), complete: vi.fn(), cancel: vi.fn(), stop: vi.fn(), ...overrides };
-  (agentInternals(agent) as unknown as { commands: { claudeLogin: typeof fakeLogin } }).commands.claudeLogin = fakeLogin;
+  (agentInternals(agent).commands as unknown as { claudeLogin: typeof fakeLogin }).claudeLogin = fakeLogin;
   return fakeLogin;
 }
 
@@ -147,7 +147,7 @@ describe("chat commands", () => {
       cancel: vi.fn(() => false),
     });
     const scheduleRestart = vi.fn();
-    (agentInternals(agent) as unknown as { commands: { scheduleRestart: typeof scheduleRestart } }).commands.scheduleRestart = scheduleRestart;
+    (agentInternals(agent).commands as unknown as { scheduleRestart: typeof scheduleRestart }).scheduleRestart = scheduleRestart;
 
     await tg.simulateCommand("login", "12345", "Shuai", "secret-code#test", "12345");
 

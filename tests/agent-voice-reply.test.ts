@@ -148,7 +148,7 @@ describe("a voice turn is the owner's own private voice message, in a batch too"
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
     agentInternals(agent).router.summonGroup("telegram", "-100");
-    const runner = (agentInternals(agent) as unknown as { turnRunner: { runTurn(spec: { source?: string; prompt: string; delivery: { voiceReply?: unknown } }): Promise<boolean> } }).turnRunner;
+    const runner = agentInternals(agent).turnRunner as unknown as { runTurn(spec: { source?: string; prompt: string; delivery: { voiceReply?: unknown } }): Promise<boolean> };
     const runTurn = runner.runTurn.bind(runner);
     const seen: Array<{ prompt: string; voiceReply: unknown }> = [];
     vi.spyOn(runner, "runTurn").mockImplementation(async (spec) => {

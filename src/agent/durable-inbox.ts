@@ -11,9 +11,10 @@ import { fileTimestamp } from "../sessions/transcript-names.js";
 
 /**
  * Durable inbound inbox: one `inbox` row in `tomo.db` per message, committed
- * before custody returns to the channel (which acks at that moment: imsg moves
- * its cursor, grammY confirms the update), so a crash before the turn loses
- * nothing. Status moves one way: `received` (re-dispatched at the next start),
+ * before custody returns to the channel, which acks only after that: imsg
+ * moves its cursor, and Telegram's middleware returns so grammY confirms the
+ * update at its next poll (but for detached media work, see
+ * `TelegramChannel.ingest`). A crash before the turn loses nothing. Status moves one way: `received` (re-dispatched at the next start),
  * `started` (never re-run: the turn may have acted; the session is told), `done`
  * (kept without the message only as a dedup tombstone, then pruned). Dedup on
  * (channel, chatId, message id) makes persist-before-ack safe.

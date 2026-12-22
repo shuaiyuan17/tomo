@@ -675,6 +675,34 @@ describe("TelegramChannel shutdown phases", () => {
 
     expect(Math.max(...offsets)).toBe(11);
   });
+
+  // grammY confirms a batch with its next getUpdates, once the middleware has
+  // returned: before custody, a crash would lose a message Telegram counts delivered.
+  it("confirms an update to Telegram only once the agent has taken custody of it", async () => {
+    const offsets: number[] = [];
+    let polls = 0;
+    const { channel, bot } = makeChannel();
+    bot.api.deleteWebhook = async () => true;
+    bot.api.getUpdates = (params: { offset: number; timeout?: number }, signal?: AbortSignal) => {
+      if (params.timeout === undefined) return Promise.resolve([]);
+      offsets.push(params.offset);
+      if (polls++ === 0) return Promise.resolve([textUpdate(10, "hello")]);
+      return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    };
+    let takeCustody: ((accepted: boolean) => void) | undefined;
+    channel.onMessage(() => new Promise<boolean>((resolve) => { takeCustody = resolve; }));
+    (channel as unknown as { startPolling(): void }).startPolling();
+
+    await vi.waitFor(() => expect(takeCustody).toBeDefined());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(offsets).toEqual([1]);
+
+    takeCustody?.(true);
+    await vi.waitFor(() => expect(offsets).toEqual([1, 11]));
+    channel.closeIngestion();
+    await channel.quiesce();
+    await channel.teardown();
+  });
 });
 
 // Markdown fallback. Telegram's Bot API answers a malformed Markdown body with

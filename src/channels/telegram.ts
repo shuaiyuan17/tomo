@@ -225,7 +225,7 @@ export class TelegramChannel implements Channel {
       if (ctx.message.text.startsWith("/") && !looksLikeTaskAddress(ctx.message.text)) return;
 
 
-      this.dispatch({
+      await this.dispatch({
         ...this.baseInbound(ctx),
         text: this.cleanMention(ctx.message.text),
         // What was typed, for the credential broker (Telegram puts no marker in `text`).
@@ -252,7 +252,7 @@ export class TelegramChannel implements Channel {
       const marker = formatImageMarker(1, savedPaths) + (admitted && !image ? ` ${NOT_DOWNLOADED}` : "");
       const text = caption ? `${marker} ${caption}` : marker;
 
-      this.dispatch({
+      await this.dispatch({
         ...this.baseInbound(ctx),
         text,
         images: image ? [image] : undefined,
@@ -274,7 +274,7 @@ export class TelegramChannel implements Channel {
       if (!isSupportedDocumentMime(doc.mime_type)) {
         const caption = this.cleanMention(ctx.message.caption ?? "");
         const note = formatUnsupportedDocumentNotice(doc.file_name, doc.mime_type);
-        this.dispatch({
+        await this.dispatch({
           ...this.baseInbound(ctx),
           text: caption ? `${note} ${caption}` : note,
           rawText: ctx.message.caption ?? "",
@@ -304,7 +304,7 @@ export class TelegramChannel implements Channel {
         : formatDocumentMarker(1, savedPaths) + (admitted && !document ? ` ${NOT_DOWNLOADED}` : "");
       const text = caption ? `${marker} ${caption}` : marker;
 
-      this.dispatch({
+      await this.dispatch({
         ...this.baseInbound(ctx),
         text,
         documents: document ? [document] : undefined,
@@ -336,7 +336,7 @@ export class TelegramChannel implements Channel {
           await cleanup();
         }
       }
-      this.dispatch({
+      await this.dispatch({
         ...this.baseInbound(ctx),
         text: caption ? `${markers} ${caption}` : markers,
         rawText: ctx.message.caption ?? "",
@@ -350,7 +350,7 @@ export class TelegramChannel implements Channel {
     this.bot.on("message:sticker", (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       const sticker = ctx.message.sticker;
 
-      this.dispatch({
+      await this.dispatch({
         ...this.baseInbound(ctx),
         text: this.describeSticker({
           fileId: sticker.file_id,
@@ -365,7 +365,7 @@ export class TelegramChannel implements Channel {
 
     // Reactions (Telegram's tapbacks). Polling asks for them explicitly (TELEGRAM_ALLOWED_UPDATES).
     this.bot.on("message_reaction", (ctx) => this.ingest(String(ctx.messageReaction.chat.id), `reaction:${ctx.messageReaction.message_id}`, async () => {
-      this.handleInboundReaction(ctx.messageReaction);
+      await this.handleInboundReaction(ctx.messageReaction);
     }));
   }
 
@@ -374,7 +374,7 @@ export class TelegramChannel implements Channel {
    * Removals are noise; unknown emoji pass as they are. Never recorded in the
    * ring, so substring targeting never lands on a reaction.
    */
-  private handleInboundReaction(update: MessageReactionUpdated): void {
+  private async handleInboundReaction(update: MessageReactionUpdated): Promise<void> {
     if (update.user?.is_bot) return;
     const before = new Set(update.old_reaction.map(reactionKey));
     const added = update.new_reaction.find((r) => !before.has(reactionKey(r)));
@@ -384,7 +384,7 @@ export class TelegramChannel implements Channel {
     const original = this.recent.find(chatId, messageId)?.text;
     const isGroup = isGroupChatType(update.chat.type);
     const user = update.user;
-    this.dispatch({
+    await this.dispatch({
       // Its own id: one person's reaction at one moment, never the message's.
       id: `reaction:${messageId}:${user?.id ?? update.actor_chat?.id ?? "anonymous"}:${update.date}`,
       chatId,
@@ -404,11 +404,14 @@ export class TelegramChannel implements Channel {
 
   /**
    * The guard is checked once, before work starts; begun work is never revoked
-   * (Telegram already counts it delivered) and `quiesce()` waits for it.
+   * (`bot.stop()` confirms the update in hand) and `quiesce()` waits for it.
+   * grammY confirms a batch at its next `getUpdates`, once the middleware of
+   * every update in it has returned, so the work is returned to it and ends at
+   * custody: a crash before then leaves the update for Telegram to send again.
    * grammY handles updates one at a time, so slow work (a voice message's
-   * download and transcription) is `detach`ed off its loop. Order within a chat
-   * is kept, not across chats. Cost: a crash before detached work ends loses
-   * that update.
+   * download and transcription) is `detach`ed off its loop, as is work queued
+   * behind it in the same chat. Order within a chat is kept, not across chats.
+   * Cost: a crash before detached or queued work reaches custody loses that update.
    */
   private ingest(chatId: string, updateId: string, work: () => Promise<void>, options: { detach?: boolean } = {}): Promise<void> {
     if (this.stopping) {
@@ -444,7 +447,7 @@ export class TelegramChannel implements Channel {
         marker = formatFileMarker([await this.downloadToStore(media.file_id, mimeType, filename, media.file_size, String(chat.id), isGroupChatType(chat.type))]);
       }
       const caption = this.cleanMention(message.caption ?? "");
-      this.dispatch({
+      await this.dispatch({
         ...this.baseInbound(ctx),
         text: caption ? `${marker} ${caption}` : marker,
         rawText: message.caption ?? "",
@@ -682,7 +685,8 @@ export class TelegramChannel implements Channel {
     }
   }
 
-  private dispatch(msg: IncomingMessage, options: { remember?: boolean } = {}): void {
+  /** Resolves once every handler has taken custody (or refused); never rejects. */
+  private dispatch(msg: IncomingMessage, options: { remember?: boolean } = {}): Promise<void> {
     if (options.remember !== false && msg.id && msg.text.trim()) {
       this.recent.record(msg.chatId, {
         id: msg.id,
@@ -693,14 +697,16 @@ export class TelegramChannel implements Channel {
       });
     }
 
-    // No shutdown guard here (it is at `ingest`): Telegram already counts the
-    // update delivered. Not awaited, so rapid messages pile up for the queue
-    // to coalesce; tracked, so shutdown still waits.
+    // No shutdown guard here (it is at `ingest`): the update is already in
+    // hand. A handler resolves at custody (the durable inbox has the message),
+    // not when the turn ends, so rapid messages still reach the queue to
+    // coalesce; tracked, so shutdown still waits.
+    const settled: Array<Promise<void>> = [];
     for (const handler of this.handlers) {
       const done = handler(msg)
         .then((accepted) => {
-          // Acknowledged upstream and refused here: a real loss, which the
-          // entry guard plus quiesce should make unreachable.
+          // Refused once in hand: grammY confirms the update all the same, so
+          // a real loss, which the entry guard plus quiesce should make unreachable.
           if (!accepted) {
             log.error(
               { chatId: msg.chatId, messageId: msg.id },
@@ -711,7 +717,9 @@ export class TelegramChannel implements Channel {
         .catch((err) => log.error({ err: this.redactToken(err) }, "Telegram message handler failed"))
         .finally(() => { this.inFlightUpdates.delete(done); });
       this.inFlightUpdates.add(done);
+      settled.push(done);
     }
+    return Promise.all(settled).then(() => undefined);
   }
 
   /** Private chats only, within 48 hours. Throws when Telegram refuses. */

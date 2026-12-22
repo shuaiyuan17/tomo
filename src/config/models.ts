@@ -2,7 +2,7 @@ import { z } from "zod";
 import { DEFAULT_MODEL } from "../models.js";
 import { isGroupSessionKey, isSpaceSessionKey } from "../sessions/keys.js";
 import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, type OpencodeRuntimeConfig } from "../runtime/model-ref.js";
-import { block, boolLike, envVar, validated } from "./validate.js";
+import { block, boolLike, envOr, validated } from "./validate.js";
 import { isRetiredGatewayModel, retireGateway } from "./retired.js";
 
 /** The reasoning-effort levels the Agent SDK accepts (`EffortLevel` in
@@ -46,7 +46,7 @@ export function parseModelSettings(file: Record<string, unknown>): ModelSettings
   const configuredModel = validated(
     "model (CLAUDE_MODEL)",
     z.string().min(1, "expected a non-empty model name"),
-    envVar("CLAUDE_MODEL") ?? file.model,
+    envOr("CLAUDE_MODEL", file, "model"),
     DEFAULT_MODEL,
   );
   const model = isRetiredGatewayModel(configuredModel) ? DEFAULT_MODEL : configuredModel;

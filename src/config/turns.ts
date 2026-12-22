@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { boolLike, envVar, nonNegativeInt, positiveInt, validated } from "./validate.js";
+import { boolLike, envOr, envVar, nonNegativeInt, positiveInt, validated } from "./validate.js";
 
 const DEFAULT_LIVE_SESSION_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_LIVE_SESSION_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
@@ -43,18 +43,18 @@ export function parseTurnSettings(file: Record<string, unknown>): TurnSettings {
     ? file.interruptedAgents as { enabled?: unknown; autoResume?: unknown }
     : undefined;
   return {
-    steering: validated("steering (TOMO_STEERING)", boolLike, envVar("TOMO_STEERING") ?? file.steering, true),
+    steering: validated("steering (TOMO_STEERING)", boolLike, envOr("TOMO_STEERING", file, "steering"), true),
     proactiveDelivery: validated(
       "proactiveDelivery (TOMO_PROACTIVE_DELIVERY)",
       z.enum(PROACTIVE_DELIVERY_MODES),
-      envVar("TOMO_PROACTIVE_DELIVERY") ?? file.proactiveDelivery,
+      envOr("TOMO_PROACTIVE_DELIVERY", file, "proactiveDelivery"),
       "chat",
     ),
-    inbox: validated("inbox (TOMO_INBOX)", boolLike, envVar("TOMO_INBOX") ?? file.inbox, true),
+    inbox: validated("inbox (TOMO_INBOX)", boolLike, envOr("TOMO_INBOX", file, "inbox"), true),
     inboxReplayMaxAgeMinutes: validated(
       "inboxReplayMaxAgeMinutes (TOMO_INBOX_REPLAY_MAX_AGE_MINUTES)",
       nonNegativeInt,
-      envVar("TOMO_INBOX_REPLAY_MAX_AGE_MINUTES") ?? file.inboxReplayMaxAgeMinutes,
+      envOr("TOMO_INBOX_REPLAY_MAX_AGE_MINUTES", file, "inboxReplayMaxAgeMinutes"),
       360,
     ),
     interruptedAgents: validated(
@@ -65,23 +65,23 @@ export function parseTurnSettings(file: Record<string, unknown>): TurnSettings {
       "interruptedAgents.autoResume (TOMO_INTERRUPTED_AGENTS_AUTO_RESUME)", boolLike,
       envVar("TOMO_INTERRUPTED_AGENTS_AUTO_RESUME") ?? interruptedAgentsBlock?.autoResume, true,
     ),
-    showThinking: validated("showThinking (TOMO_SHOW_THINKING)", boolLike, envVar("TOMO_SHOW_THINKING") ?? file.showThinking, false),
+    showThinking: validated("showThinking (TOMO_SHOW_THINKING)", boolLike, envOr("TOMO_SHOW_THINKING", file, "showThinking"), false),
     notifyOwnerOnSuppressedErrors: validated(
       "notifyOwnerOnSuppressedErrors (TOMO_NOTIFY_OWNER_ON_SUPPRESSED_ERRORS)",
       boolLike,
-      envVar("TOMO_NOTIFY_OWNER_ON_SUPPRESSED_ERRORS") ?? file.notifyOwnerOnSuppressedErrors,
+      envOr("TOMO_NOTIFY_OWNER_ON_SUPPRESSED_ERRORS", file, "notifyOwnerOnSuppressedErrors"),
       true,
     ),
     liveSessionTimeoutMs: validated(
       "liveSessionTimeoutMs (TOMO_LIVE_SESSION_TIMEOUT_MS)",
       positiveInt,
-      envVar("TOMO_LIVE_SESSION_TIMEOUT_MS") ?? file.liveSessionTimeoutMs,
+      envOr("TOMO_LIVE_SESSION_TIMEOUT_MS", file, "liveSessionTimeoutMs"),
       DEFAULT_LIVE_SESSION_TIMEOUT_MS,
     ),
     liveSessionIdleTimeoutMs: validated(
       "liveSessionIdleTimeoutMs (TOMO_LIVE_SESSION_IDLE_TIMEOUT_MS)",
       nonNegativeInt,
-      envVar("TOMO_LIVE_SESSION_IDLE_TIMEOUT_MS") ?? file.liveSessionIdleTimeoutMs,
+      envOr("TOMO_LIVE_SESSION_IDLE_TIMEOUT_MS", file, "liveSessionIdleTimeoutMs"),
       DEFAULT_LIVE_SESSION_IDLE_TIMEOUT_MS,
     ),
   };

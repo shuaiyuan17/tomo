@@ -98,13 +98,13 @@ describe("what an opened task asks", () => {
     expect(ask.querySelector("p")!.className).toContain("text-[13px]");
     expect(q("subsession-state")!.textContent).toMatch(/^Needs you/);
     expect(ask.nextElementSibling!.getAttribute("aria-label")).toBe("Report");
-    expect(ask.querySelector("[data-testid=subsession-done] button")!.textContent).toBe("Done");
+    expect(ask.querySelector("[data-testid=subsession-done]")!.textContent).toBe("Done");
   });
   it("once done, it stays, greyed: its button can be neither seen nor pressed, and keeps its room", async () => {
     read.detail = detailOf(needsYou, shown);
     const done = vi.fn(async () => task({ status: "finished", working: false }));
     await act(async () => { root.render(<SubsessionView key="done" summary={needsYou} revision={1} onBack={() => {}} done={done} />); });
-    await press(q("subsession-done")!.querySelector("button"));
+    await press(q("subsession-done"));
     expect(done).toHaveBeenCalledWith("s3", 2);
     const ask = q("subsession-ask")!;
     expect(ask.querySelector("p")!.className).toContain("text-muted-foreground");

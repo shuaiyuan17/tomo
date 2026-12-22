@@ -18,7 +18,7 @@ import { endsWithQuestion, ownerWroteLast, readStory, type TaskStory } from "./t
 import { Ask, History, OWNER_BUBBLE, StoryRow, When } from "./task-story-view.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { canRetrySend, contextIsHigh, shownContext, contextReading, SUBSESSIONS_RETRY_MS, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, subsessionAsk, withListBackground, showableTime, subsessionGroupName, type PendingSubsessionMessage } from "./subsessions.js";
+import { answered, canRetrySend, contextIsHigh, shownContext, contextReading, SUBSESSIONS_RETRY_MS, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, subsessionAsk, withListBackground, showableTime, subsessionGroupName, type PendingSubsessionMessage } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 // i18n-dynamic: tasks:subsession.error.*
@@ -81,7 +81,11 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   // wins: a newer report, or the same one asking again (the main conversation put it back, newer activity).
   const [marked, setMarked] = useState<{ task: WebSubsession; report: number }>();
   const current = marked && summary.ownerAction !== undefined && summary.reportSeq === marked.report && summary.lastActivityAt <= marked.task.lastActivityAt ? marked.task : summary;
-  const shown = withListBackground(detail, current);
+  /** A Done on its way, by its report's number, or why it failed. */
+  const [marking, setMarking] = useState<{ report: number; error?: keyof typeof DONE_ERRORS }>();
+  // An answer on its way counts at once; one that fails brings back what was asked.
+  const answer = current.reportSeq !== undefined && ((marking?.report === current.reportSeq && !marking.error) || pending.some((m) => m.state === "sending" && m.answers === current.reportSeq));
+  const shown = withListBackground(detail, answer ? answered(current) : current);
   const state = subsessionState(shown);
   // Not before the conversation has been read: a message must have somewhere to show.
   const writable = !!send && shown.writable && status !== "gone" && !!detail;
@@ -89,8 +93,9 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
 
   const deliver = (message: PendingSubsessionMessage) => {
     if (!send) return;
-    setPending((old) => [...old.filter((m) => m.requestId !== message.requestId), { ...message, state: "sending", error: undefined }]);
     const asked = summary.ownerAction !== undefined ? summary.reportSeq : undefined;
+    setMarking(undefined);
+    setPending((old) => [...old.filter((m) => m.requestId !== message.requestId), { ...message, state: "sending", error: undefined, answers: asked }]);
     void send(id, message.requestId, message.text).then((task) => {
       if (asked !== undefined && task.ownerAction === undefined) setMarked({ task, report: asked });
       // Kept (as sent) until a read of the conversation has it, so it never blinks out in between.
@@ -105,7 +110,11 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   if (detail && (read?.detail !== detail || read.asks !== asks))
     setRead({ detail, asks, story: readStory(read?.story, detail, asks === undefined ? undefined : { text: asks, ...(shown.reportSeq !== undefined ? { round: shown.reportSeq } : {}) }) });
   const story = read?.story;
-  const onDone = useCallback((task: WebSubsession, report: number) => { setMarked({ task, report }); setReload((n) => n + 1); }, []);
+  const markDone = done && ((report: number) => {
+    setMarking({ report });
+    void done(id, report).then((task) => { setMarking(undefined); setMarked({ task, report }); setReload((n) => n + 1); },
+      (error: unknown) => { setMarking({ report, error: doneErrorKey(error) }); });
+  });
   const context = contextReading(shownContext(detail, current));
   // What it waits for, unless that is the question the page ends on; of a failed task, why it failed.
   const reason = state === "waitingOwner" || state === "waiting" ? (detail && story && endsWithQuestion(detail, story) ? undefined : detail?.waitingReason)
@@ -123,7 +132,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
         <ArrowLeft className="size-4" strokeWidth={1.75} />{t("heading")}</Button>
     </div>
     <StoryPage id={id} task={current} detail={detail} story={story} status={detail ? "ready" : status} pending={pending} onRetry={deliver} running={running}
-      asks={asks} answering={current.answering === true} report={shown.reportSeq} done={done} onDone={onDone}>
+      asks={asks} answering={current.answering === true} report={shown.reportSeq} markDone={markDone}>
       <div className="mb-3 px-2.5">
         <h2 id="subsession-heading" className="m-0 text-[15px] leading-snug font-semibold text-wrap [overflow-wrap:anywhere]"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}</h2>
         <div className="mt-1 flex items-start gap-1.5">
@@ -142,6 +151,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
     </StoryPage>
     {work && <WorkDock {...work} />}
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-[11.5px] text-muted-foreground">{t("subsession.gone")}</p>}
+    {marking?.error && asks !== undefined && marking.report === shown.reportSeq && <p role="status" data-testid="subsession-done-error" className="m-0 mx-2.5 mb-1.5 text-[11.5px] text-muted-foreground">{i18n.t(DONE_ERRORS[marking.error])}</p>}
     {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} group={shown.group ? subsessionGroupName(shown.group) : undefined} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
   </section></ShelfLinksInline>;
 }
@@ -150,8 +160,8 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
  * The page itself: `children` (its header, which stays), then what scrolls. Its order and what is
  * folded are the story's; where it is scrolled to is StoryScroll's.
  */
-function StoryPage({ id, task, detail, story, status, pending, onRetry, running, asks, answering, report, done, onDone, children }: { id: string; task: WebSubsession; detail: WebSubsessionDetail | undefined; story: TaskStory | undefined; status: Status;
-  pending: readonly PendingSubsessionMessage[]; onRetry: (message: PendingSubsessionMessage) => void; running: boolean; asks: string | undefined; answering: boolean; report: number | undefined; done: SubsessionDone | undefined; onDone: (task: WebSubsession, report: number) => void; children: ReactNode }) {
+function StoryPage({ id, task, detail, story, status, pending, onRetry, running, asks, answering, report, markDone, children }: { id: string; task: WebSubsession; detail: WebSubsessionDetail | undefined; story: TaskStory | undefined; status: Status;
+  pending: readonly PendingSubsessionMessage[]; onRetry: (message: PendingSubsessionMessage) => void; running: boolean; asks: string | undefined; answering: boolean; report: number | undefined; markDone: ((report: number) => void) | undefined; children: ReactNode }) {
   const { t } = useTranslation("tasks");
   const scroller = useRef<HTMLDivElement | null>(null);
   const gutter = useScrollbarInPadding<HTMLDivElement>();
@@ -173,12 +183,14 @@ function StoryPage({ id, task, detail, story, status, pending, onRetry, running,
   if (story && !first) setFirst(new Set(story.items.map((item) => item.key)));
   const waits = !!detail && detail.status === "finished" && !!story && ownerWroteLast(story) && onTheirWay.length === 0;
   const items = story?.items ?? [];
-  const orphanAsk = latest === undefined && (detail || status !== "loading") ? asks : undefined;
-  // `done` is a new function on every reading of the list; the rows are not drawn again for it.
-  const markDone = useRef(done);
-  useLayoutEffect(() => { markDone.current = done; });
-  const canMark = !!done;
-  const button = useCallback((of: number) => canMark && <MarkDone key={of} id={id} report={of} done={(task, report) => markDone.current!(task, report)} onDone={onDone} />, [id, canMark, onDone]);
+  /** An ask with no report on the page to stand over; it stays, greyed, like one that has. */
+  const [alone, setAlone] = useState<{ text: string; report: number | undefined }>();
+  if (asks !== undefined && latest === undefined && (detail || status !== "loading") && (alone?.text !== asks || alone.report !== report)) setAlone({ text: asks, report });
+  // `markDone` is a new function on every reading of the list; the rows are not drawn again for it.
+  const mark = useRef(markDone);
+  useLayoutEffect(() => { mark.current = markDone; });
+  const canMark = !!markDone;
+  const button = useCallback((of: number) => canMark && <MarkDone onClick={() => mark.current?.(of)} />, [canMark]);
   return <StoryScroll scroller={scroller} drawn={[task, detail, story, pending]} story={story} sending={onTheirWay.map((m) => m.requestId)}
     opensAtEnd={onTheirWay.length > 0 || (!!detail && !!story && endsWithQuestion(detail, story))} onReportMissed={() => setMissed(latest)}>
     {children}
@@ -187,7 +199,7 @@ function StoryPage({ id, task, detail, story, status, pending, onRetry, running,
         {status !== "ready" && <p className="m-0 px-1.5 text-[13px] text-muted-foreground" role="status">{status === "loading" ? t("note.loading") : status === "gone" ? t("subsession.gone") : t("note.error")}</p>}
         <ol className="m-0 flex list-none flex-col gap-3 p-0">
           {detail && story && <li className="min-w-0"><History id={id} story={story} detail={detail} task={task} /></li>}
-          {orphanAsk !== undefined && <li className="min-w-0"><Ask text={orphanAsk} asks button={report !== undefined && button(report)} /></li>}
+          {alone && latest === undefined && <li className="min-w-0"><Ask text={alone.text} asks={asks !== undefined} button={alone.report !== undefined && button(alone.report)} /></li>}
           {items.map((item) => <li key={item.key} data-story-item={item.key} className={cn("min-w-0", item.kind === "report" && item.folded && "-mt-1", !first?.has(item.key) && !(item.kind === "entry" && item.entry.from === "owner") && "motion-fade")}>
             <StoryRow id={id} item={item} running={item.kind === "plan" && running} button={button}
               asks={asks !== undefined && item.kind === "report" && item.key === latest && item.asked === report} /></li>)}
@@ -283,22 +295,10 @@ function SubsessionComposer({ id, writable, ended, group, onSend }: { id: string
 /**
  * "Done" on a task whose report asks the owner to do something: the same as
  * `/s <id> done <report>`. It names the report it was shown with, so a newer
- * report's ask is never cleared by it. Keyed by that report, so a new one starts fresh.
+ * report's ask is never cleared by it.
  */
-function MarkDone({ id, report, done, onDone }: { id: string; report: number; done: SubsessionDone; onDone: (task: WebSubsession, report: number) => void }) {
+function MarkDone({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation("tasks");
-  const [state, setState] = useState<{ marking: boolean; error?: keyof typeof DONE_ERRORS }>({ marking: false });
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const mark = () => {
-    setState({ marking: true });
-    void done(id, report).then((task) => { if (!mounted.current) return; setState({ marking: false }); onDone(task, report); },
-      (error: unknown) => { if (!mounted.current) return; setState({ marking: false, error: doneErrorKey(error) }); });
-  };
-  return <div className="flex flex-col items-end gap-1" data-testid="subsession-done">
-    <Button type="button" size="sm" onClick={mark} disabled={state.marking} title={t("subsession.markDone.title")}
-      className="h-7 gap-1 rounded-lg px-2 text-[12px]"><Check className="size-3.5" aria-hidden="true" />
-      {state.marking ? t("subsession.markDone.marking") : t("subsession.markDone.label")}</Button>
-    {state.error ? <span role="status" className="text-[11px] text-muted-foreground">{i18n.t(DONE_ERRORS[state.error])}</span> : null}
-  </div>;
+  return <Button type="button" size="sm" data-testid="subsession-done" onClick={onClick} title={t("subsession.markDone.title")}
+    className="h-7 gap-1 rounded-lg px-2 text-[12px]"><Check className="size-3.5" aria-hidden="true" />{t("subsession.markDone.label")}</Button>;
 }

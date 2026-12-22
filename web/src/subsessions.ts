@@ -105,6 +105,13 @@ export function withListBackground<D extends Partial<WebSubsession>>(detail: D |
   return { ...rest, ...summary } as Omit<D, "background" | "ownerAction" | "reportSeq"> & WebSubsession;
 }
 
+/** The task with what its report asks taken for answered. */
+export function answered(task: WebSubsession): WebSubsession {
+  const rest = { ...task };
+  delete rest.ownerAction;
+  return rest;
+}
+
 /** Background work starting or ending (or a report window lapsing) changes no task record, so no `subsessions` event says so. */
 export const SUBSESSIONS_BACKGROUND_REFRESH_MS = 15_000;
 /** For an open pull request: a read is how the daemon knows somebody is looking, and it asks the host only then. */
@@ -180,6 +187,8 @@ export function activeSubsessions(tasks: readonly WebSubsession[]): number {
 
 /** Shown at the end of the chat until the task's conversation has it. */
 export interface PendingSubsessionMessage { requestId: string; text: string; state: "sending" | "failed" | "sent"; error?: string;
+  /** The report whose ask it answers, by its number. */
+  answers?: number | undefined;
   /** sent: the task's revision once it had it; the bubble goes when a read of the conversation is that new. */
   revision?: number }
 

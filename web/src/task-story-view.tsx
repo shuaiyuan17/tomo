@@ -79,7 +79,7 @@ const Report = ({ report }: { report: StoryReport }) => <div className={prose}><
 const numbered = (report: StoryReport) => report.round === undefined ? i18n.t("tasks:subsession.report") : i18n.t("tasks:subsession.numberedReport", { round: report.round });
 
 function ReportCard({ report, title }: { report: StoryReport; title: string }) {
-  return <section aria-label={title} className={cn(CARD, "px-3 py-2.5")}>
+  return <section aria-label={title} tabIndex={-1} className={cn(CARD, "px-3 py-2.5")}>
     <div data-line="" className="mb-1.5 flex justify-between gap-2"><p className={heading}>{title}</p>{report.at !== undefined && <When at={report.at} />}</div>
     <Report report={report} /></section>;
 }
@@ -89,9 +89,24 @@ function EarlierReport({ report, plain = false }: { report: StoryReport; plain?:
   return <FoldRow title={numbered(report)} {...(report.at !== undefined && showableTime(report.at) ? { summary: shortTime(report.at) } : {})} open={open} onToggle={() => setOpen((v) => !v)} testId="subsession-earlier-report" plain={plain}><Report report={report} /></FoldRow>;
 }
 
-/** What a report asks of the owner. Once it no longer does, it greys at the height it had: its button only stops showing. */
+/** What a report asks of the owner. Once it no longer does, it greys at the height it had: its button only stops showing, and a keyboard that was on it goes to what follows, the report. */
 export function Ask({ text, asks, button }: { text: string; asks: boolean; button?: ReactNode }) {
-  return <div data-testid="subsession-ask" data-line="" className={cn("flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 transition-colors", asks ? "bg-warn/[0.1]" : "bg-foreground/[0.05]")}>
+  const box = useRef<HTMLDivElement>(null);
+  /** Where the focus was put, and what it was taken from. */
+  const moved = useRef<{ from: HTMLElement; to: HTMLElement } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (asks) {
+      if (moved.current && at === moved.current.to) moved.current.from.focus({ preventScroll: true });
+      moved.current = undefined;
+    } else if (at instanceof HTMLElement && box.current?.contains(at) && at.matches(":focus-visible")) {
+      const to = box.current.nextElementSibling ?? box.current.closest("[tabindex]");
+      if (!(to instanceof HTMLElement)) return;
+      moved.current = { from: at, to };
+      to.focus({ preventScroll: true });
+    }
+  }, [asks]);
+  return <div ref={box} data-testid="subsession-ask" data-line="" className={cn("flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 transition-colors", asks ? "bg-warn/[0.1]" : "bg-foreground/[0.05]")}>
     <p className={cn("m-0 min-w-0 flex-1 text-[13px] leading-snug [overflow-wrap:anywhere]", asks ? "text-foreground" : "text-muted-foreground")}>{text}</p>
     {button && <div className={cn("shrink-0", !asks && "invisible")} inert={!asks}>{button}</div>}</div>;
 }

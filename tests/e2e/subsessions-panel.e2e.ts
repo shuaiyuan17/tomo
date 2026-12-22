@@ -1,6 +1,6 @@
 /** Sub-sessions in the Tasks rail: their own group, and a chat with one inside the rail, beside the DM. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -512,8 +512,8 @@ it("Done on a task that needs the owner clears what its report asked, as `/s <id
   await browserExpect.poll(() => agent.subsessions!.get("s1")!.ownerAction).toBeUndefined();
   await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
-  // (It had no report to stand over.)
-  await browserExpect(rail().getByTestId("subsession-ask")).toHaveCount(0);
+  // It stays, greyed.
+  await browserExpect(asks.locator("p")).toHaveText("Merge PR #3");
   // Put back by the main conversation under the same report, while the task is still open in the rail: shown again.
   expect(agent.subsessions!.putBackAsk("dm:owner", "s1", "Merge PR #3 today").ok).toBe(true);
   await browserExpect(asks.locator("p")).toHaveText("Merge PR #3 today");
@@ -577,6 +577,13 @@ it("shows the pull requests a task opened: a chip opens the request only, and th
   status.mockRestore();
 });
 
+/** What was just changed has been laid out, and the page has answered it. */
+const frames = () => page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+/** Scrolls the task's page alone (`scrollIntoView` scrolls what holds it too) until `line` is `down` from its top. */
+const toView = async (line: Locator, down: number) => {
+  await line.evaluate((el, d) => { const scroller = el.closest("[data-testid=subsession-scroll]")!; scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - d; }, down);
+  await frames();
+};
 /** The task's page over answers of the test's own: `show` has the page read `next`. */
 async function openTask(first: object) {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Write it up", brief: "x" }).ok).toBe(true);
@@ -602,7 +609,7 @@ async function openTask(first: object) {
       const read = page.waitForResponse(async (response) => /\/subsessions\/s1/.test(response.url()) && (await response.json() as { revision: number }).revision === revision);
       channel.publishSubsessionsChanged();
       await read;
-      await page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+      await frames();
     },
     answerSend: (next: object) => { onSend = next; },
     reopen: async () => { await rail().getByRole("button", { name: "Back to tasks" }).click(); await row.click(); await browserExpect(scroll.getByTestId("subsession-history")).toBeVisible(); await settledBox(scroll); },
@@ -625,18 +632,19 @@ it("keeps what is read in its place when anything above it changes: a decision, 
     expect(box.y).toBeGreaterThan((await scroll.boundingBox())!.y);
     await change();
     await changed();
-    // Half a pixel is a scroll position's own rounding.
-    expect(Math.abs((await settledBox(line)).y - box.y)).toBeLessThanOrEqual(0.5);
+    // Under a pixel is a scroll position's own rounding.
+    expect(Math.abs((await settledBox(line)).y - box.y)).toBeLessThan(1);
   };
   // Inside the opened line, below the decisions: a new one comes in above.
   await scroll.getByTestId("subsession-history").getByRole("button").first().click();
   const checkpoint = scroll.getByText("Checkpoint paragraph 1");
-  await settledBox(checkpoint);
+  // (Its lines stand still while it opens: its own box does not.)
+  await settledBox(scroll.getByTestId("subsession-history"));
   await scroll.evaluate((el) => { el.scrollTop += el.querySelector("[data-testid=subsession-checkpoint]")!.getBoundingClientRect().top - el.getBoundingClientRect().top - 20; });
   await still(checkpoint, () => view.show({ ...base, updates: updates(5) }), () => browserExpect(scroll.getByText("Decision 5")).toBeAttached());
   // Inside the plan: the header above grows by a pull request, and by the reason it waits.
   const step = scroll.getByText("Step 20", { exact: true });
-  await step.evaluate((el) => { el.scrollIntoView({ block: "center" }); });
+  await toView(step, 300);
   const waits = { ...base, updates: updates(5), status: "waiting", waitingOn: "external", waitingReason: "the nightly run, which starts at two and takes the better part of an hour to go through every one of its shards",
     pullRequests: [{ url: "https://github.com/acme/app/pull/1", provider: "github", number: 1, state: "open" }] };
   await still(step, () => view.show(waits), () => browserExpect(rail().getByTestId("subsession-state")).toContainText("the nightly run"));
@@ -648,6 +656,136 @@ it("keeps what is read in its place when anything above it changes: a decision, 
   await browserExpect(scroll.getByText("On it.")).toBeAttached();
   expect(await scroll.evaluate((el) => el.scrollTop)).not.toBe(0);
   expect(top).not.toBe(0);
+});
+
+it("keeps what is read in its place when only sizes change: the rail made narrower, something above that loads late, the box grown; at the end it stays at the end", async () => {
+  const view = await openTask({ conversation: [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 40))] });
+  const { scroll } = view;
+  const width = async (to: string) => { await page.locator("#tasks-rail").evaluate((el, w) => { (el as HTMLElement).style.width = w; }, to); await frames(); };
+  const line = scroll.getByText("Answer paragraph 20,");
+  const read = async () => { await toView(line, 10); return (await settledBox(line)).y; };
+  const still = async (y: number) => { await frames(); expect(Math.abs((await settledBox(line)).y - y)).toBeLessThanOrEqual(1); };
+  const height = () => scroll.evaluate((el) => el.scrollHeight);
+
+  await width("520px");
+  let y = await read();
+  const wide = await height();
+  await width("300px");
+  await browserExpect.poll(height).toBeGreaterThan(wide + 200);
+  await still(y);
+  await width("520px");
+  await browserExpect.poll(height).toBe(wide);
+  await still(y);
+  // Dragged, a little at a time: what rounding leaves out does not add up.
+  for (let w = 519; w > 480; w--) await width(`${w}.5px`);
+  await still(y);
+  await width("520px");
+  // As a picture that has just loaded does.
+  await scroll.getByTestId("subsession-history").evaluate((el: HTMLElement) => { el.style.height = "340px"; });
+  await still(y);
+  // And while it is being scrolled: the frame after.
+  y = (await settledBox(line)).y - 200;
+  await scroll.getByTestId("subsession-history").evaluate(async (el: HTMLElement) => {
+    el.closest("[data-testid=subsession-scroll]")!.scrollTop += 200;
+    await new Promise((next) => { requestAnimationFrame(next); });
+    el.style.height = "80px";
+  });
+  await still(y);
+
+  await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await frames();
+  await width("300px");
+  await browserExpect.poll(height).toBeGreaterThan(wide);
+  await frames();
+  expect(await view.fromEnd()).toBe(0);
+  await rail().getByRole("textbox").fill("one\ntwo\nthree\nfour");
+  await settledBox(scroll);
+  await frames();
+  expect(await view.fromEnd()).toBe(0);
+});
+
+it("measures nothing while it is scrolled, and what is opened by hand opens where it is, at the end too", async () => {
+  const view = await openTask({ conversation: [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 40))], doneSteps: Array.from({ length: 12 }, (_, i) => ({ at: i + 1, text: `Did ${i + 1}` })), plan: [{ text: "Write", status: "in_progress" }] });
+  const { scroll } = view;
+  const measured = await scroll.evaluate(async (el) => {
+    const own = Element.prototype.getBoundingClientRect;
+    let count = 0;
+    Element.prototype.getBoundingClientRect = function () { if (el.contains(this)) count++; return own.call(this); };
+    for (let i = 0; i < 20; i++) { el.scrollTop += 15; await new Promise((next) => { requestAnimationFrame(next); }); }
+    Element.prototype.getBoundingClientRect = own;
+    return count;
+  });
+  expect(measured).toBe(0);
+  await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await frames();
+  const toggle = scroll.getByRole("button", { name: "12 steps done" });
+  const y = (await settledBox(toggle)).y;
+  await toggle.click();
+  await browserExpect(scroll.getByText("Did 12")).toBeVisible();
+  expect(Math.abs((await settledBox(toggle)).y - y)).toBeLessThanOrEqual(1);
+});
+
+it("what a report asks greys as soon as it is answered, by Done or by a message, and is back as it was when that fails", async () => {
+  const asks = { status: "finished", conversation: [entry(1, "owner", "Go on")], report: paragraphs("First", 3), reportRound: 1, reportAfter: 1, reportSeq: 1, ownerAction: "Look at the two screenshots, then merge the pull request if they are what you had in mind" };
+  const view = await openTask(asks);
+  const { scroll } = view;
+  let answer: (route: { status: number; json: object }) => void = () => {};
+  let calls = 0;
+  const held = async (route: { fulfill: (with_: object) => Promise<void> }) => { calls++; await route.fulfill(await new Promise<{ status: number; json: object }>((resolve) => { answer = resolve; })); };
+  await page.route(subsessionsRoute("/s1/done"), held);
+  await page.unroute(subsessionsRoute("/s1/messages"));
+  await page.route(subsessionsRoute("/s1/messages"), held);
+  const refused = { status: 503, json: { error: "subsessions_unavailable" } };
+  const ask = scroll.getByTestId("subsession-ask"), done = ask.getByRole("button", { name: "Done", exact: true });
+  const { height } = await settledBox(ask);
+  const sameHeight = async () => { expect((await settledBox(ask)).height).toBe(height); };
+
+  await done.click();
+  // (By role: a button that can be neither seen nor pressed has none.)
+  await browserExpect(done).toHaveCount(0);
+  await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
+  await sameHeight();
+  // A click takes no focus anywhere.
+  await browserExpect(scroll.getByLabel("Report", { exact: true })).not.toBeFocused();
+  answer(refused);
+  await browserExpect(done).toBeEnabled();
+  await browserExpect(rail().getByTestId("subsession-state")).toContainText("Needs you");
+  const error = rail().getByTestId("subsession-done-error");
+  await browserExpect(error).toHaveText("Sub-sessions can't be reached right now.");
+  await sameHeight();
+
+  await rail().getByRole("textbox").fill("Merged");
+  await rail().getByRole("textbox").press("Enter");
+  await browserExpect(done).toHaveCount(0);
+  await browserExpect(error).toHaveCount(0);
+  await sameHeight();
+  answer(refused);
+  await browserExpect(done).toBeEnabled();
+  await browserExpect(scroll.getByText("Not sent: sub-sessions can't be reached right now.")).toBeAttached();
+  await sameHeight();
+  expect(calls).toBe(2);
+});
+
+it("Done by keyboard leaves the focus on the report, back on the button if it fails", async () => {
+  const asks = { status: "finished", conversation: [entry(1, "owner", "Go on")], report: "All done.", reportRound: 1, reportAfter: 1, reportSeq: 1, ownerAction: "Merge it" };
+  const { scroll } = await openTask(asks);
+  let fails = true;
+  await page.route(subsessionsRoute("/s1/done"), async (route) => {
+    await new Promise((next) => { setTimeout(next, 200); });
+    await route.fulfill(fails ? { status: 503, json: { error: "subsessions_unavailable" } } : { json: { task: { id: "s1", title: "Write it up", status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() + 1000, activeMs: 0, writable: true, revision: 9 } } });
+  });
+  const done = scroll.getByRole("button", { name: "Done", exact: true }), report = scroll.getByLabel("Report", { exact: true });
+  await done.focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(report).toBeFocused();
+  await browserExpect(report).toBeInViewport();
+  await browserExpect(done).toBeFocused();
+  fails = false;
+  await page.keyboard.press("Enter");
+  await browserExpect(report).toBeFocused();
+  await page.waitForTimeout(400);
+  await browserExpect(report).toBeFocused();
+  await browserExpect(done).toHaveCount(0);
 });
 
 it("a new report is shown from its start to whoever is at the end; to one who reads elsewhere it is offered, and nothing moves", async () => {

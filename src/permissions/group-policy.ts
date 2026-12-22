@@ -226,3 +226,13 @@ export function groupSpending(groupKey: string, settings: GroupPolicySettings): 
     ...(model ? { model } : {}),
   };
 }
+
+/**
+ * Strict delivery: the group's own session speaks in its chat only through
+ * `send_message`; the text of its turns is never posted. Not access, so read
+ * for any entry, and per turn like the rest (a reload turns it on or off).
+ */
+export function groupStrictDelivery(groupKey: string, settings: GroupPolicySettings): boolean {
+  const policies = settings.groupPolicies;
+  return isGroupSessionKey(groupKey) && policies !== undefined && Object.hasOwn(policies, groupKey) && policies[groupKey]!.strictDelivery === true;
+}

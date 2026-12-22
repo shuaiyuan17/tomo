@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Groups**: `strictDelivery: true` in a group's policy keeps Tomo's reply text out of that group: it speaks there only by calling `send_message`, so working notes written between tool calls can no longer land in the chat. A reply written and never sent gets one reminder turn, then a private notice to you. Off by default.
 - **Default models are now Claude Opus 5.6 and Sonnet 5.6**: `opus` and `sonnet` (and the unset `model`, `managedAgents.defaultModel`, the forced-compaction and memory-check models) resolve to them; a model id written in the config is kept. Opus 5.6 needs 30-day data retention: on an API organization or workspace with zero data retention it fails with a 400 (the new `managedAgents.defaultModel` too); set `claude-opus-5-5` or `sonnet` there instead. Tomo does not switch models by itself. The forced-compaction summary and the memory check now ask for adaptive thinking on those models, as conversations already did. Agent SDK 0.3.354, which knows the 5.6 models.
 - **Sub-sessions**: once a task finishes, the plan steps it never ticked show in grey, not as in progress; reopened, they stay grey until it sets a new plan (plan step `status: "left"` in the web API). Tasks are told to tick each step as they finish it.
 - **Sub-sessions**: the newest five reports a later one replaced are kept, read ones too (`pastReports`, with round, time and place in the conversation, in the web API), steps from before a reopen are marked (`earlier`), and a finished task reading what you wrote after its report says so (`answering`).

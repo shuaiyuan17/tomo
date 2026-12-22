@@ -22,6 +22,7 @@ import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
 import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";
 import { normalizeSendTarget } from "./send-target.js";
+import { noteDirectSend } from "./send-attempts.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 
 export type SendResult = { ok: true; note?: string; reacted?: ReactedMessage } | { ok: false; error: string };
@@ -415,6 +416,7 @@ export class ProactiveSendService {
     this.deps.queuePendingNote(sessionKey, sendNote);
 
     log.info({ sessionKey, channel: replyTarget.channelName, chars: text.length, effect, fabricatedMarkers: fabricated.length || undefined }, "Message sent (direct)");
+    noteDirectSend(callerSessionKey, sessionKey);
     const note = [fabricatedNote, effectNote, attachmentNote, routedNote].filter((n): n is string => n !== undefined).join(" ");
     return { ok: true, ...(note ? { note } : {}) };
   }

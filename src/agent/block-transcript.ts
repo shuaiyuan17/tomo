@@ -14,6 +14,8 @@
  * recall must not read it back as something he was told.
  */
 export const DELIVERY_FAILED_MARKER = "[delivery failed] ";
+/** Leads the record of reply text a strict-delivery group's turn ended on: written, by rule never sent. */
+export const NOT_DELIVERED_MARKER = "[not delivered] ";
 
 /**
  * Prefix for a block whose send was still in flight when it was given up on

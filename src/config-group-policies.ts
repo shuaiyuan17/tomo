@@ -27,6 +27,7 @@ export const groupPolicyEntrySchema = z.strictObject({
   // Any number and name here: the check says what is wrong with them.
   budget: z.strictObject({ dailyUsd: z.number().optional() }).optional(),
   model: z.string().max(200).optional(),
+  strictDelivery: z.boolean().optional(),
   grants: z.record(z.string(), z.strictObject({
     path: z.string(),
     access: z.enum(["read", "write"]),

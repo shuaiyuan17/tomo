@@ -17,7 +17,7 @@ import { MemoryRuns, SKIP_FORCED_COMPACTION } from "../memory/runs.js";
 import { ownerSessionKey } from "../owner.js";
 import { loadPeople, renderParticipantLabels } from "../people.js";
 import type { PermissionBroker } from "../permissions/broker.js";
-import { resolveGroupPolicy } from "../permissions/group-policy.js";
+import { groupStrictDelivery, resolveGroupPolicy } from "../permissions/group-policy.js";
 import { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { ShellCall } from "../runtime/session.js";
 import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
@@ -48,6 +48,7 @@ import { Doorbell } from "./doorbell.js";
 import { ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { GroupBudget } from "./group-budget.js";
 import { GroupPolicyWeb } from "./group-policy-web.js";
+import { StrictDeliveryNudge, type StrictDeliveryNudgeDeps } from "./strict-delivery.js";
 import { InboundDispatcher, type InboundDispatcherDeps } from "./inbound-dispatcher.js";
 import { InboundQueue, InboxCustody, SteeringGate, type InboundQueueDeps, type InboxCustodyDeps, type SteeringGateDeps } from "./inbound-queue.js";
 import { InboxReplay, type InboxReplayDeps } from "./inbound-replay.js";
@@ -344,7 +345,7 @@ export function buildAgentParts(state: AgentState) {
     ports.subsessions.get().pullRequestsNoted();
   };
   /** Group metadata for the system prompt; undefined for a non-group session. */
-  const groupContext = (sessionKey: string): { chatTitle?: string; participants?: string[]; isPassive: boolean } | undefined => {
+  const groupContext = (sessionKey: string): { chatTitle?: string; participants?: string[]; isPassive: boolean; strictDelivery?: boolean } | undefined => {
     if (!isGroupSessionKey(sessionKey)) return undefined;
     const parsed = parseRawSessionKey(sessionKey);
     const entry = sessions.getEntry(sessionKey);
@@ -355,6 +356,7 @@ export function buildAgentParts(state: AgentState) {
       ...(entry?.chatTitle ? { chatTitle: entry.chatTitle } : {}),
       ...(participants && participants.length > 0 ? { participants } : {}),
       isPassive: parsed ? deliveryRouting.isPassiveListenGroup(parsed.channelName, parsed.chatId) : false,
+      ...(groupStrictDelivery(sessionKey, config) ? { strictDelivery: true } : {}),
     };
   };
   const liveSessionManager: LiveSessionManager = new LiveSessionManager({
@@ -694,6 +696,12 @@ export function buildAgentParts(state: AgentState) {
     },
   } satisfies AllDeps<ChatCommandDeps, "todoStore">);
 
+  /** The forgotten-send net of strict-delivery groups (agent/strict-delivery.ts). */
+  const strictNudge = new StrictDeliveryNudge({
+    runTurn: (message, sessionKey, options) => backgroundTurns.handleCronMessage(message, sessionKey, options),
+    notifyOwner: (text) => ownerNotices.notifyOwner(text),
+    groupLabel: (groupKey) => inboundTranscript.groupLabels([groupKey]),
+  } satisfies AllDeps<StrictDeliveryNudgeDeps, "now">);
   // Inbound: turns, steering, the queue, the front door, the replay.
   const inboundTurns: InboundTurns = new InboundTurns({
     scope: turnScope,
@@ -711,6 +719,7 @@ export function buildAgentParts(state: AgentState) {
     voiceReplier: () => state.voiceReplier,
     ownerNotices,
     transcript: inboundTranscript,
+    strictNudge,
   } satisfies AllDeps<InboundTurnsDeps>);
   /** Whether inbound may steer into a running turn (agent/inbound-queue.ts). */
   const steering = new SteeringGate({

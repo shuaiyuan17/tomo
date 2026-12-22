@@ -19,8 +19,9 @@ export function policyLevel(entry: GroupPolicyEntry): PolicyLevel {
  * back as it is.
  */
 export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
-  // Spending and the model ride along at any level, the owner's equal's too.
-  const kept = { ...(entry.budget ? { budget: entry.budget } : {}), ...(entry.model !== undefined ? { model: entry.model } : {}), ...(entry.grants ? { grants: entry.grants } : {}) };
+  // Spending, the model and strict delivery ride along at any level, the owner's equal's too.
+  const kept = { ...(entry.budget ? { budget: entry.budget } : {}), ...(entry.model !== undefined ? { model: entry.model } : {}),
+    ...(entry.strictDelivery === true ? { strictDelivery: true } : {}), ...(entry.grants ? { grants: entry.grants } : {}) };
   if (groupPolicyProblems(entry).some((p) => p.settings.length === 2)) return entry;
   const level = policyLevel(entry);
   if (level === "me") return { preset: "owner", ...kept };

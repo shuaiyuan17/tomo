@@ -148,6 +148,7 @@ export const notices = {
     gaveUpOwner: "{{group}} 有 {{count}} 个请求没有执行：等了太久（这个 session 一直没能换成不带你私密内容的版本，或者 Tomo 停着）。群里也没有发任何提示；群消息留在记录里。",
     budgetReply: "这个群今天的额度用完了，明天再来找我吧。",
     budgetOwner: "{{group}} 今天的预算用完了（按标价估算 ${{spent}} / ${{limit}}）。群里收到一条简短提示，明天之前不再回复。要调整：Study → Groups，或改它 policy 里的 budget.dailyUsd。",
+    strictUnsent: "{{group}}：Tomo 写了一段回复，但没有发出去。这个群开了严格模式（policy 里的 strictDelivery），正文不会发到群里；提醒过一次后，它还是没有用 send_message 把这段话发出去。这段话没有发到群里（它用 send_message 发过的消息都已送达）；它第一次写的内容在这个群的记录里，标着 [not delivered]。",
     budgetOwnerUnknown: "{{group}} 设了每日预算 ${{limit}}，但 Tomo 读不到今天的花费，只能按已用完处理：群里收到一条简短提示，明天之前不再回复。请检查 ~/.tomo/data/usage 下的用量记录。",
   },
 } satisfies Translation<typeof en>;

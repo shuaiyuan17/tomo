@@ -2,6 +2,8 @@ import { z } from "zod";
 import { config } from "../config.js";
 import { isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
 import { noteSendAttempt } from "../agent/send-attempts.js";
+import { normalizeSendTarget } from "../agent/send-target.js";
+import { groupStrictDelivery } from "../permissions/group-policy.js";
 import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import type { ChatReach } from "../agent/proactive-send.js";
@@ -19,6 +21,16 @@ function chatReach({ barFor, groupOf }: CallerScope): ChatReach {
   if (!bar) return "any";
   const group = groupOf(bar);
   return (group === undefined ? undefined : parseRawSessionKey(group)) ?? "none";
+}
+
+/**
+ * A strict-delivery group's own session naming its own chat. `send_message`
+ * is its only voice there, so the send is direct whatever `mode` says: the
+ * default, `delegate`, would queue one more turn whose text is not delivered
+ * either, and nothing would be said.
+ */
+function strictOwnChat(target: string, callerSessionKey: string): boolean {
+  return groupStrictDelivery(callerSessionKey, config) && normalizeSendTarget(target, config.owner)?.sessionKey === callerSessionKey;
 }
 
 /** Delegate-to-self is not blocked (ProactiveSendService.delegateToSession). */
@@ -97,8 +109,9 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
         "Direct mode only, iMessage only: deliver the message with an expressive-send effect. Bubble effects: impact, loud, gentle, invisibleink. Full-screen effects: confetti, lasers, fireworks, balloons, sparkles, spotlight, echo, love, celebration. Use sparingly, for moments that genuinely warrant it (a real congratulations, big news) — an effect is loud. Best-effort in every failure mode: the message always sends; the effect is dropped (with a note in the result) if the name is unknown, the channel cannot render effects, or the iMessage bridge is down.",
       ),
     },
-    async ({ target, message, mode, reply_to, effect }) => {
+    async ({ target, message, mode: asked, reply_to, effect }) => {
       noteSendAttempt(callerSessionKey);
+      const mode = strictOwnChat(target, callerSessionKey) ? "direct" : asked;
       if (reply_to !== undefined && mode !== "direct") {
         return textResult("send_message failed: reply_to requires mode \"direct\"", true);
       }

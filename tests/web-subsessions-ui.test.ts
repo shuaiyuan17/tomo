@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activeSubsessions, askingSubsessions, railSubsessionSplit, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, compactionSizes, compactionText, contextIsHigh, shownContext } from "../web/src/subsessions.js";
+import { activeSubsessions, askingSubsessions, railSubsessionSplit, canRetrySend, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, compactionSizes, compactionText, contextIsHigh, shownContext } from "../web/src/subsessions.js";
 import type { WebSubsession, WebSubsessionDetail } from "../src/web/protocol.js";
 
 const task = (extra: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s1", title: "T", status: "active", working: false,
@@ -86,14 +86,6 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(updateText({ at: 1, kind: "milestone", milestone: "teleported" as never })).toBe("");
   });
 
-  it("folds a long list to its newest few until asked", () => {
-    const items = [1, 2, 3, 4, 5];
-    expect(folded(items, 3, false, "end")).toEqual({ shown: [3, 4, 5], hidden: 2 });
-    expect(folded(items, 3, false, "start")).toEqual({ shown: [1, 2, 3], hidden: 2 });
-    expect(folded(items, 3, true, "end")).toEqual({ shown: items, hidden: 0 });
-    expect(folded([1, 2], 3, false, "end")).toEqual({ shown: [1, 2], hidden: 0 });
-  });
-
   it("counts only running tasks on the Tasks button", () => {
     expect(activeSubsessions([task(), task({ id: "s2", status: "waiting" }), task({ id: "s3", status: "finished" }), task({ id: "s4", status: "queued" })])).toBe(1);
     expect(isOpenSubsession(task({ status: "queued" }))).toBe(true);
@@ -121,71 +113,6 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(askingSubsessions(tasks)).toBe(2);
   });
 
-  it("lays out the chat: brief, the conversation in order, the report, then messages still on their way", () => {
-    const rows = subsessionChatRows(detail({ quote: ["owner words"], report: "All done.", conversation: [
-      { seq: 1, at: 1, from: "task", kind: "notify", text: "Started." },
-      { seq: 2, at: 2, from: "owner", kind: "message", text: "Use B.", files: 1 },
-      { seq: 3, at: 3, from: "task", kind: "ask", text: "Ship?" },
-      { seq: 4, at: 4, from: "task", kind: "reply", text: "Done with B." },
-    ] }), [{ requestId: "r1", text: "thanks", state: "sending" }]);
-    expect(rows.map((r) => r.kind === "entry" ? `${r.from}:${r.tag ?? "-"}` : r.kind)).toEqual(["brief", "task:notify", "owner:-", "task:ask", "task:-", "report", "pending"]);
-    expect(rows[0]).toMatchObject({ quote: ["owner words"], brief: "Do it." });
-    expect(rows[2]).toMatchObject({ files: 1 });
-    // Earlier reports, replaced before they were read, come before the report.
-    const withEarlier = subsessionChatRows(detail({ report: "Third.", earlierReports: [{ seq: 2, text: "Second." }] }), []);
-    expect(withEarlier.map((r) => r.kind === "report" ? `report:${r.seq ?? "-"}` : r.kind)).toEqual(["brief", "report:2", "report:-"]);
-  });
-
-  it("leads with what the task is doing until something is said, then with the chat", () => {
-    expect(leadsWithChat(subsessionChatRows(detail(), []))).toBe(false);
-    // Any line of the conversation, either way, the report, or the owner's message on its way: the chat leads.
-    expect(leadsWithChat(subsessionChatRows(detail({ conversation: [{ seq: 1, at: 1, from: "owner", kind: "message", text: "hi" }] }), []))).toBe(true);
-    expect(leadsWithChat(subsessionChatRows(detail({ conversation: [{ seq: 1, at: 1, from: "task", kind: "notify", text: "Started." }] }), []))).toBe(true);
-    expect(leadsWithChat(subsessionChatRows(detail({ report: "Done." }), []))).toBe(true);
-    expect(leadsWithChat(subsessionChatRows(detail(), [{ requestId: "r1", text: "go", state: "sending" }]))).toBe(true);
-    // A sent message the conversation already has adds nothing of its own.
-    expect(leadsWithChat(subsessionChatRows(detail({ revision: 3 }), [{ requestId: "r1", text: "go", state: "sent", revision: 3 }]))).toBe(false);
-  });
-
-  it("has something to show of what the task is doing only with a plan, a done step or a line it can word", () => {
-    expect(hasProgress({})).toBe(false);
-    expect(hasProgress({ plan: [{ text: "A", status: "pending" }] })).toBe(true);
-    expect(hasProgress({ doneSteps: [{ at: 1, text: "A" }] })).toBe(true);
-    expect(hasProgress({ updates: [{ at: 1, kind: "milestone", milestone: "started" }] })).toBe(true);
-    expect(hasProgress({ updates: [{ at: 1, kind: "milestone", milestone: "teleported" as never }] })).toBe(false);
-    expect(hasProgress({ checkpoint: "Pushed branch x" })).toBe(true);
-    expect(hasProgress({ compactions: [{ at: 1, by: "auto" }] })).toBe(true);
-    expect(hasProgress({ compactions: [] })).toBe(false);
-  });
-
-  it("folds what it is doing into one line: the step it is on, else the next, else its latest own update, else its last done step", () => {
-    const doneSteps = [{ at: 1, text: "Read the code" }, { at: 2, text: "Wrote the fix" }];
-    const updates = [{ at: 5, kind: "milestone" as const, milestone: "finished" as const }, { at: 4, kind: "update" as const, text: "Chose B" }];
-    // The count is the server's for this stretch, whatever was done before a reopen.
-    expect(progressSummary({ doneSteps, progress: { done: 0, total: 2 }, plan: [{ text: "Test it", status: "in_progress" }, { text: "Ship", status: "pending" }] }, true))
-      .toEqual({ text: "Test it", look: "running", count: { done: 0, total: 2 } });
-    expect(progressSummary({ plan: [{ text: "Test it", status: "in_progress" }] }, false)).toEqual({ text: "Test it", look: "paused" });
-    expect(progressSummary({ doneSteps, progress: { done: 1, total: 2 }, plan: [{ text: "Ship", status: "pending" }] }, true)).toEqual({ text: "Next: Ship", look: "pending", count: { done: 1, total: 2 } });
-    // No plan left (an ended task): its own latest line before a milestone, with no count.
-    // Steps left from before the task finished: neither current, nor next, nor counted.
-    expect(progressSummary({ doneSteps, updates, plan: [{ text: "Ship", status: "left" }] }, true)).toEqual({ text: "Chose B", look: "update" });
-    expect(progressSummary({ doneSteps, updates }, false)).toEqual({ text: "Chose B", look: "update" });
-    expect(progressSummary({ doneSteps, updates: [updates[0]] }, false)).toEqual({ text: "Wrote the fix", look: "done" });
-    expect(progressSummary({ updates: [updates[0]] }, false)).toEqual({ text: "Finished", look: "update" });
-    expect(progressSummary({}, false)).toBeUndefined();
-    expect(progressSummary({ checkpoint: "Pushed branch x" }, false)).toEqual({ text: "Checkpoint", look: "update" });
-    // Nothing but compactions: the newest is the line.
-    expect(progressSummary({ compactions: [{ at: 1, by: "auto", before: 368_000, after: 40_000 }, { at: 2, by: "auto", before: 222_000, after: 42_000 }] }, false)).toEqual({ text: "Compacted: 222k → 42k", look: "update" });
-  });
-
-  it("keeps a sent message until a read of the conversation has it, so it never blinks out", () => {
-    const sent = { requestId: "r1", text: "go", state: "sent" as const, revision: 3 };
-    expect(subsessionChatRows(detail({ revision: 2 }), [sent]).at(-1)).toMatchObject({ kind: "pending" });
-    expect(subsessionChatRows(detail({ revision: 3 }), [sent]).some((r) => r.kind === "pending")).toBe(false);
-    const failed = { requestId: "r2", text: "go", state: "failed" as const, error: "network" };
-    expect(subsessionChatRows(detail({ revision: 9 }), [failed]).at(-1)).toMatchObject({ kind: "pending", message: { state: "failed" } });
-  });
-
   it("keeps messages on their way outside the chat view, so leaving the chat loses none", () => {
     updatePending("s7", (old) => [...old, { requestId: "r1", text: "go", state: "failed", error: "network" }]);
     // A later view of the same task finds it, with the request id a retry reuses.
@@ -193,11 +120,6 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(pendingFor("s8")).toEqual([]);
     updatePending("s7", () => []);
     expect(pendingFor("s7")).toEqual([]);
-  });
-
-  it("shows what is on its way even before (or without) a read of the conversation", () => {
-    const rows = subsessionChatRows(undefined, [{ requestId: "r1", text: "go", state: "failed", error: "network" }, { requestId: "r2", text: "x", state: "sent", revision: 1 }]);
-    expect(rows.map((r) => r.key)).toEqual(["pr1"]);
   });
 
   it("offers a retry for any failed send except to a task that ended or is gone, or of a secret to a cloud task", () => {

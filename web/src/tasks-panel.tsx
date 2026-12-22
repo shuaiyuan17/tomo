@@ -101,8 +101,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     <div className={cn("relative flex min-h-0 flex-1 flex-col", over ? "hidden" : backToSub === openSub.id && "motion-from-left")}>
       <div className="absolute top-0 right-1 z-10">{close}</div>
       <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done}
-        work={work && work.rows.length > 0 ? <SubsessionWork id={openSub.id} rows={work.rows} running={work.running} openFolds={openFolds} setOpenFolds={setOpenFolds}
-          onOpen={handleOpenTask} /> : undefined}
+        work={work && work.running > 0 ? { running: work.running, latest: work.latest, rows: <GroupRows sessionId={`sub/${openSub.id}`} rows={work.rows} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} /> } : undefined}
         onBack={handleBackFromSub} />
     </div>
   </>;
@@ -162,23 +161,6 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
         {footer}
       </div>
       <div aria-hidden="true" className="pointer-events-none absolute top-0 right-2 left-0 h-3 bg-linear-to-t from-transparent to-background" />
-    </div>
-  </section>;
-}
-
-/**
- * What a sub-session has going by itself, in its opened view: its subagents
- * and background commands as the rail's own rows (kind, model, state, time),
- * each opening the same view a conversation's task does.
- */
-function SubsessionWork({ id, rows, running, openFolds, setOpenFolds, onOpen }: { id: string; rows: TaskRow[]; running: number;
-  openFolds: Record<string, boolean>; setOpenFolds: (update: (old: Record<string, boolean>) => Record<string, boolean>) => void; onOpen: (task: WebTask) => void }) {
-  const { t } = useTranslation("tasks");
-  return <section aria-label={t("subsession.work.heading")} data-testid="subsession-work" className="mt-2.5 -mx-2.5">
-    <p className="eyebrow mt-1 mb-1 flex min-w-0 justify-between gap-2 px-2.5"><span>{t("subsession.work.heading")}</span>
-      {running > 0 ? <span className="tabular-nums normal-case tracking-normal">{t("subsession.work.running", { count: running })}</span> : null}</p>
-    <div className="max-h-[32vh] overflow-y-auto">
-      <GroupRows sessionId={`sub/${id}`} rows={rows} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={onOpen} />
     </div>
   </section>;
 }

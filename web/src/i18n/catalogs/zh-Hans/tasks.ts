@@ -35,7 +35,7 @@ export const tasks = {
     groupUntitled: "群聊", inGroups_other: "群里的子会话 · {{n}}", inGroup: "在「{{group}}」里", groupSees: "群「{{group}}」那边会看到你在这里写的话。",
     state: { working: "工作中", background: "等后台任务", active: "进行中", queued: "排队中", waitingOwner: "等你回复", needsYou: "等你处理", waiting: "等待中", finished: "已完成", cancelled: "已取消", failed: "失败" },
     conversation: "和 {{id}} 的对话",
-    you: "你", tag: { ask: "提问", notify: "通知" }, report: "报告", earlierReport: "较早的报告 #{{seq}}",
+    you: "你", tag: { ask: "提问", notify: "通知" }, report: "报告", numberedReport: "第 {{round}} 份报告",
     checkpoint: { heading: "检查点" },
     pullRequest: {
       heading: "Pull request", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
@@ -44,13 +44,17 @@ export const tasks = {
       label: "{{request}}，{{state}}", labelWithCi: "{{request}}，{{state}}，{{ci}}", titled: "{{label}}：{{title}}", changed: "{{request}}，+{{additions}} −{{deletions}}",
       more_other: "还有 {{count}} 个 PR",
     },
-    work: { heading: "后台在跑", running_other: "{{count}} 个在跑" },
+    work: { heading: "后台在跑", running_other: "后台 {{count}} 个在跑" },
     context: {
       reading: "上下文：{{reading}}",
       compacted: "压缩过：{{sizes}}", compactedNoSizes: "压缩过",
     },
-    doing: { heading: "{{agent}} 在做什么", inProgress: "进行中", pending: "未开始", done: "已完成", earlier: "显示更早的 {{count}} 项", fewer: "收起" },
-    progress: { label: "{{agent}} 在做什么：", show: "展开 {{agent}} 在做的事", hide: "收起 {{agent}} 在做的事", next: "下一步：{{step}}", count: "已完成 {{done}}/{{total}} 步" },
+    plan: { heading: "计划", inProgress: "进行中", pending: "未开始", done: "已完成", left: "没做", count: "已完成 {{done}}/{{total}} 步", doneSteps_other: "做完 {{count}} 步" },
+    history: {
+      heading: "经过", steps: "步骤", said: "对话", separator: "、", brief: "任务说明", decisions_other: "{{count}} 条决定", messages_other: "{{count}} 条消息", reports_other: "{{count}} 份报告",
+      steps_other: "{{count}} 步", allDone_other: "{{count}} 步都做完了", someDone: "做完 {{done}}/{{total}} 步",
+    },
+    looking: "在看", newReport: "新报告",
     updates: {
       planChanged: "计划调整：{{reason}}", withReason: "{{label}}：{{reason}}", heading: "决定与进展", more: "全部显示（{{count}}）", fewer: "收起",
       milestone: { started: "开始", waitingOwner: "等你回复", finished: "完成", reopened: "重新打开", cancelled: "已取消", failed: "失败" },

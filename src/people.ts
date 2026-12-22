@@ -352,8 +352,23 @@ export function senderCanonicalName(
   return person && normalizeName(person.name) !== normalizeName(senderName) ? person.name : undefined;
 }
 
+/**
+ * The most bytes of a record's file name taken from the name: Linux allows
+ * 255 bytes in one, and the atomic write's temp file adds `.<pid>.<uuid>.tmp`
+ * to it. A name of 100 characters in a script of 3-byte characters is 300.
+ */
+const MAX_SLUG_BYTES = 120;
+
 function slugForName(name: string): string {
-  const slug = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
+  let slug = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
+  if (Buffer.byteLength(slug) > MAX_SLUG_BYTES) {
+    let cut = "";
+    for (const char of slug) {
+      if (Buffer.byteLength(cut + char) > MAX_SLUG_BYTES) break;
+      cut += char;
+    }
+    slug = cut.replace(/-+$/, "");
+  }
   return slug || "person";
 }
 

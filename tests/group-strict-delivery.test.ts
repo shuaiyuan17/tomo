@@ -247,6 +247,9 @@ describe("a reply written and never sent", () => {
     expect(isNudge(turns[0]!)).toBe(false);
     expect(isNudge(turns[1]!)).toBe(true);
     expect(turns[1]).toContain("reply NO_REPLY");
+    // Nothing was sent in that turn, and the follow-up says so.
+    expect(turns[1]).toContain("no send_message of yours reached the group during the turn");
+    expect(turns[1]).not.toContain("did arrive");
     expect(turns[1]).toContain(CONTINUITY_DELIVERY_NOTE);
     // Once: the reminder's own unsent text starts no third turn.
     await expectNoChangeFor(() => expect(prompts(GROUP)).toHaveLength(2));
@@ -329,6 +332,12 @@ describe("a reply written and never sent", () => {
     await drainQueue(agent);
 
     expect(prompts(GROUP).map((p) => isNudge(p.text))).toEqual([false, true]);
+    // The progress message arrived: the follow-up must not read as if it had not, or it is sent twice.
+    const followUp = prompts(GROUP)[1]!.text;
+    expect(followUp).toContain("that closing text was NOT delivered");
+    expect(followUp).toContain("What you sent earlier in that turn with send_message did arrive; do not send it again.");
+    expect(followUp).not.toContain("no send_message of yours reached the group");
+    expect(followUp).not.toContain("heard nothing");
     await expectNoChangeFor(() => expect(prompts(GROUP)).toHaveLength(2));
     expect(toOwner(tg)).toEqual([]);
     await agent.stop();

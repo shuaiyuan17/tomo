@@ -403,7 +403,8 @@ export class InboundTurns {
       throw err;
     } finally {
       if (this.strictTurns.get(req.key) === own) this.strictTurns.delete(req.key);
-      if (watch.stop().leftUnsaid && unsent !== undefined) this.deps.strictNudge.unsent(req.key, unsent, own.addressed);
+      const { leftUnsaid, sentEarlier } = watch.stop();
+      if (leftUnsaid && unsent !== undefined) this.deps.strictNudge.unsent(req.key, unsent, own.addressed, sentEarlier);
     }
   }
 

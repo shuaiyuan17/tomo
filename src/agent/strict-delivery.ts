@@ -26,11 +26,18 @@ export function strictDeliveryReminder(groupKey: string): string {
   );
 }
 
-/** The one follow-up for a reply written and never sent. Its own text is not delivered either. */
-function unsentReplyEvent(groupKey: string): string {
+/**
+ * The one follow-up for a reply left unsaid. Its own text is not delivered
+ * either. `sentEarlier`: a send of the turn did reach the group before the
+ * text, so the event must not read as if that one failed, or it is sent again.
+ */
+function unsentReplyEvent(groupKey: string, sentEarlier: boolean): string {
+  const what = sentEarlier
+    ? "Your last turn in this group ended with reply text, but strict delivery is on here: that closing text was NOT delivered. What you sent earlier in that turn with send_message did arrive; do not send it again. Only the text you wrote after it is missing from the group."
+    : "Your last turn in this group ended with reply text, but strict delivery is on here: that text was NOT delivered, and no send_message of yours reached the group during the turn, so the people who wrote to you have heard nothing.";
   return formatTomoEvent(
     "strict-delivery",
-    `Your last turn in this group ended with reply text, but strict delivery is on here: that text was NOT delivered, and no send_message of yours reached the group during the turn, so the people who wrote to you have heard nothing. If it was meant for them, send it now with send_message (mode "direct", target "${groupKey}"). If nothing should be said, reply NO_REPLY. You are asked once: text you write in this turn is not delivered either.`,
+    `${what} If ${sentEarlier ? "that closing text" : "it"} was meant for them, send it now with send_message (mode "direct", target "${groupKey}"). If nothing ${sentEarlier ? "more " : ""}should be said, reply NO_REPLY. You are asked once: text you write in this turn is not delivered either.`,
     { name: "unsent" },
   );
 }
@@ -44,9 +51,10 @@ function unsentReplyEvent(groupKey: string): string {
  * after it ("done, told them"), is not. A send counts from where its own tool
  * call started, so a tool called beside it counts as after. A runtime that
  * reports no tool calls on the watch bus (OpenCode) shows no work after a
- * send, and only a turn that sent nothing is caught there.
+ * send, and only a turn that sent nothing is caught there. `sentEarlier`: a
+ * send did reach the group at some point of the turn.
  */
-export function watchStrictTurn(groupKey: string): { stop: () => { leftUnsaid: boolean } } {
+export function watchStrictTurn(groupKey: string): { stop: () => { leftUnsaid: boolean; sentEarlier: boolean } } {
   /** Tool calls other than send_message seen so far. */
   let work = 0;
   /** `work` when the newest send_message call started; taken by the send that then lands. */
@@ -67,7 +75,7 @@ export function watchStrictTurn(groupKey: string): { stop: () => { leftUnsaid: b
     stop: () => {
       unsubscribe();
       sends.stop();
-      return { leftUnsaid: atLastSend === undefined || work > atLastSend };
+      return { leftUnsaid: atLastSend === undefined || work > atLastSend, sentEarlier: atLastSend !== undefined };
     },
   };
 }
@@ -98,16 +106,17 @@ export class StrictDeliveryNudge {
   /**
    * A user turn on `groupKey` ended on `text`, left unsaid (`watchStrictTurn`). `addressed`: one of its messages spoke to Tomo (a mention
    * or reply on Telegram, any message on iMessage). Chatter it only overheard
-   * gets no second turn: silence is the likely intent there.
+   * gets no second turn: silence is the likely intent there. `sentEarlier`: a
+   * send of the turn reached the group before that text.
    */
-  unsent(groupKey: string, text: string, addressed: boolean): void {
+  unsent(groupKey: string, text: string, addressed: boolean, sentEarlier: boolean): void {
     if (!addressed) {
-      log.info({ sessionKey: groupKey, chars: text.length }, "Strict-delivery turn ended on reply text and sent nothing (nobody addressed Tomo: not asked again)");
+      log.info({ sessionKey: groupKey, chars: text.length }, "Strict-delivery turn ended on reply text left unsaid (nobody addressed Tomo: not asked again)");
       return;
     }
-    log.warn({ sessionKey: groupKey, chars: text.length }, "Strict-delivery turn ended on reply text and sent nothing: asking once for send_message or NO_REPLY");
+    log.warn({ sessionKey: groupKey, chars: text.length, sentEarlier }, "Strict-delivery turn ended on reply text left unsaid: asking once for send_message or NO_REPLY");
     // A background turn: it never comes back through here, so it is asked once.
-    void this.deps.runTurn(unsentReplyEvent(groupKey), groupKey, {
+    void this.deps.runTurn(unsentReplyEvent(groupKey, sentEarlier), groupKey, {
       suppressDelivery: true,
       unsentText: { watch: () => watchStrictTurn(groupKey), report: (again) => this.gaveUp(groupKey, again) },
     }).catch((err: unknown) => {
@@ -116,7 +125,7 @@ export class StrictDeliveryNudge {
   }
 
   private gaveUp(groupKey: string, text: string): void {
-    log.warn({ sessionKey: groupKey, chars: text.length }, "Strict-delivery follow-up ended on reply text and sent nothing: that text reached no one");
+    log.warn({ sessionKey: groupKey, chars: text.length }, "Strict-delivery follow-up ended on reply text left unsaid: that text reached no one");
     if (config.notifyOwnerOnSuppressedErrors === false) return;
     const now = (this.deps.now ?? Date.now)();
     const last = this.lastNotice.get(groupKey);

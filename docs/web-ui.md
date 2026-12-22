@@ -569,6 +569,7 @@ npm run test:e2e
 
 - The browser E2E test uses the real HTTP, CSRF, child-process RPC, router, Agent, delivery pipeline and session store; only the SDK and messaging transport are deterministic doubles. Runtime paths are temporary; no real account or daemon. No screenshots (the gallery makes those). CI runs lint, strict TypeScript, Vitest coverage on the Node matrix, and Chromium E2E on Node 24.
 - `npm run build` puts browser assets in `dist/web-assets`; `npm pack` ships them. `npm run dev` serves the built assets, so rebuild after frontend changes; the daemon starts no Vite dev server.
+- `tests/perf/` measures how fast the page is, for a before and an after (`tests/perf/README.md`); not in CI.
 
 ### UI gallery
 

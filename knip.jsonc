@@ -10,7 +10,11 @@
     "web/src/home/embed/i18n.ts",
     "scripts/*.mjs",
     "tests/e2e/*.e2e.ts",
-    "tests/gallery/*.gallery.ts"
+    "tests/gallery/*.gallery.ts",
+    "tests/perf/*.perf.ts",
+    // Run by name from the shell, and by tests/perf/run.mjs.
+    "tests/perf/*.mjs",
+    "vitest.perf.config.ts"
   ],
   "ignore": [
     // Vendored shadcn components: kept as generated, used or not.
@@ -24,6 +28,6 @@
   },
   // pino loads it by name as a transport target; daemon.ts resolves its bin.
   "ignoreDependencies": ["pino-pretty"],
-  // macOS's image tool, run by src/channels/heic.ts.
-  "ignoreBinaries": ["sips"]
+  // macOS's image tool, run by src/channels/heic.ts; the C compiler, for tests/perf/running.mjs.
+  "ignoreBinaries": ["sips", "cc"]
 }

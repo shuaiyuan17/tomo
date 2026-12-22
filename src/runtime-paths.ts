@@ -1,5 +1,6 @@
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 export interface RuntimePaths {
   homeDir: string;
@@ -45,9 +46,28 @@ function sdkProjectName(path: string): string {
   return `${name.slice(0, SDK_PROJECT_NAME_MAX)}-${Math.abs(hash).toString(36)}`;
 }
 
+/**
+ * The path the SDK names a workspace by: the agent process's own cwd, so links
+ * resolved and letters in the case on disk, in NFC on macOS. What does not
+ * exist yet is kept as written.
+ */
+function sdkCwd(path: string): string {
+  const real = realPathSoFar(path);
+  return process.platform === "darwin" ? real.normalize("NFC") : real;
+}
+
+function realPathSoFar(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(realPathSoFar(parent), basename(path));
+  }
+}
+
 /** The SDK's encoded-workspace session dir under ~/.claude/projects, in one place so every feature reads the same JSONL files. */
 export function sdkSessionsDirForWorkspace(workspaceDir: string, homeDir = homedir()): string {
-  return join(homeDir, ".claude", "projects", sdkProjectName(resolve(workspaceDir)));
+  return join(homeDir, ".claude", "projects", sdkProjectName(sdkCwd(resolve(workspaceDir))));
 }
 
 /** Blank is not an override: `resolve("")` is the cwd. */

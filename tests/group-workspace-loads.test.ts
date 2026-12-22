@@ -153,6 +153,21 @@ describe("what is read into the owner's own sessions", () => {
     for (const dir of [fx.root, join(fx.root, "home"), fx.tomoHome, fx.ws]) for (const name of ["CLAUDE.md", "AGENTS.md", ".mcp.json"]) expect(given, dir).toContain(join(dir, name));
     expect(given).not.toContain(join(dirname(fx.root), "CLAUDE.md"));
   });
+
+  it("above where a linked workspace really lies, where a group was given that directory", () => {
+    const real = join(fx.root, "home", "disk", "tomo", "ws");
+    mkdirSync(real, { recursive: true });
+    rmSync(fx.ws, { recursive: true });
+    symlinkSync(real, fx.ws);
+    const given = join(fx.root, "home", "disk");
+    const policy = groupPathPolicy({
+      privateDir: join(fx.ws, "memory", "private"), homeSceneDir: join(fx.ws, "home"), dataDirs: [], userHome: "/nowhere", workspaceDir: fx.ws, tempDirs: [],
+      entry: { extraRead: [], extraWrite: [given] },
+    });
+    const denial = (path: string) => groupPathDenial("Write", { file_path: path, content: "x" }, fx.ws, policy);
+    for (const dir of [given, dirname(real), real]) for (const name of ["CLAUDE.md", "AGENTS.md", ".mcp.json"]) expect(denial(join(dir, name)), join(dir, name)).toContain("never writable");
+    expect(denial(join(given, "notes.md"))).toBeNull();
+  });
 });
 
 describe("a .claude folder anywhere: the CLI runs the commands in a skill it finds there", () => {

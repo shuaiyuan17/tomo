@@ -8,6 +8,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
 import { sanitizeMcpConnections, type McpConnection } from "../mcp/live-status.js";
+import { ModelHolds, readAhead } from "./model-holds.js";
 import { QueryTooling } from "./query-tooling.js";
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
@@ -143,8 +144,8 @@ export class LiveSession implements RuntimeSession {
   private inputQueue: SDKUserMessage[] = [];
   /** Called as the SDK takes a message off inputQueue (see messageGenerator). */
   private readonly onInputTaken = new WeakMap<SDKUserMessage, () => void>();
-  /** Steered messages the CLI has not echoed yet, by client uuid (SteerJoin.onPromptRead). */
-  private readonly onSteerEchoed = new Map<string, () => void>();
+  /** Which messages the model run in flight holds (`onModelHolds`). */
+  private readonly modelHolds = new ModelHolds();
   private inputWaiter: (() => void) | null = null;
   // The request that owns the in-flight turn: its callbacks receive the
   // turn's collected blocks and it resolves with the turn's full response.
@@ -324,9 +325,19 @@ export class LiveSession implements RuntimeSession {
     this.inputWaiter?.();
   }
 
+  /** Push the message of a turn of its own (not a steer). */
+  private pushOwnTurn(req: MessageRequest): void {
+    const { message, onModelHolds } = req;
+    this.pushInput(message, req.replyContext?.requestId, () => {
+      if (onModelHolds && message.uuid) this.modelHolds.handedOff(message.uuid, onModelHolds);
+      req.onPromptHandedOff?.();
+    });
+  }
+
   private async consumeEvents(): Promise<void> {
     try {
-      for await (const event of this.q) {
+      const events = readAhead(this.q, (event) => { if (this.alive) this.modelHolds.observe(event); }, () => this.modelHolds.endAll());
+      for await (const event of events) {
         await this.handleEvent(event);
       }
       await this.shipHeldBeforeFailing();
@@ -365,6 +376,7 @@ export class LiveSession implements RuntimeSession {
    * requests, clear turn state, and wake idle waiters. No-op when idle.
    */
   private failTurn(err: Error): void {
+    this.modelHolds.endAll();
     const requests: TurnRequest[] = [];
     if (this.currentRequest) requests.push(this.currentRequest);
     requests.push(...this.mergedRequests, ...this.pendingSteers.map((e) => e.req));
@@ -881,7 +893,6 @@ export class LiveSession implements RuntimeSession {
     }
 
     if (event.type === "user" && event.message?.content && (event as { isReplay?: boolean }).isReplay === true) {
-      this.noteSteerRead(event.uuid);
       this.matchSteerEchoes(event.message.content);
     }
 
@@ -1118,7 +1129,7 @@ export class LiveSession implements RuntimeSession {
     // A new client uuid: the result of the second run must name this send,
     // not the one that already ended (attributeResult).
     owner.message = { ...owner.message, uuid: randomUUID() };
-    this.pushInput(owner.message, owner.replyContext?.requestId, owner.onPromptHandedOff);
+    this.pushOwnTurn(owner);
     this.refreshActivityTimeout();
     return true;
   }
@@ -1292,19 +1303,6 @@ export class LiveSession implements RuntimeSession {
     this.mergedRequests.push(req);
   }
   /**
-   * The CLI echoed the steered message sent as `uuid`: the model has it from
-   * its next call on. By uuid, never by text, which two people can both write.
-   * Of several steers that missed the turn and ran as one batch, only the
-   * first and last are echoed under their own uuid; the others stay unconfirmed.
-   */
-  private noteSteerRead(uuid: string | undefined): void {
-    const read = uuid === undefined ? undefined : this.onSteerEchoed.get(uuid);
-    if (uuid === undefined || !read) return;
-    this.onSteerEchoed.delete(uuid);
-    try { read(); } catch (err) { log.warn({ err, session: this.sessionKey }, "onPromptRead threw"); }
-  }
-
-  /**
    * Steer bookkeeping from the CLI's replay events (`--replay-user-messages`):
    * a pending steer echoed mid-turn was injected, fold it in; the promoted
    * steer echoed at its turn's start means the rest were batched into it.
@@ -1366,7 +1364,7 @@ export class LiveSession implements RuntimeSession {
           this.turnApiError = null;
           this.turnHadModelFrame = false;
           this.refreshActivityTimeout();
-          this.pushInput(req.message, req.replyContext?.requestId, req.onPromptHandedOff);
+          this.pushOwnTurn(req);
           return;
         }
         // Steered messages can keep the session busy past the turn the
@@ -1378,7 +1376,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   async send(options: SendOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
@@ -1399,6 +1397,7 @@ export class LiveSession implements RuntimeSession {
         ...(onBlockRetract ? { onBlockRetract } : {}),
         ...(silentDelivery ? { silentDelivery } : {}),
         ...(onPromptHandedOff ? { onPromptHandedOff } : {}),
+        ...(onModelHolds ? { onModelHolds } : {}),
         replyContext,
       };
       // Rejects only if the session dies before the claim; once claimed, the
@@ -1413,15 +1412,15 @@ export class LiveSession implements RuntimeSession {
    * when merged, else with that turn's response. A plain send() when idle.
    */
   async steer(options: SteerOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, audience, join = {} } = options;
-    const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff, onPromptRead } = join;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, join = {} } = options;
+    const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Re-checked at injection with no await: missing audience evidence fails
     // closed, back to the queue (SteerDeclinedError).
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff: () => { onPromptHandedOff?.(); onPromptRead?.(); } });
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}) });
 
     // A suppressed turn never delivers its reply text, so the note travels with
     // the message saying where to answer: the asker's chat (a summoned group's
@@ -1434,7 +1433,7 @@ export class LiveSession implements RuntimeSession {
 
     const content = buildContentBlocks(injected, images, documents);
     const uuid = randomUUID();
-    if (onPromptRead) this.onSteerEchoed.set(uuid, onPromptRead);
+    if (onModelHolds) this.modelHolds.steered(uuid, onModelHolds);
 
     return new Promise<string>((resolve, reject) => {
       const req: MessageRequest = {
@@ -1461,7 +1460,7 @@ export class LiveSession implements RuntimeSession {
       this.pendingSteers.push({ req, text: injected });
       this.pushInput(req.message, replyContext?.requestId, onPromptHandedOff);
       onHandedOff?.();
-    }).finally(() => { this.onSteerEchoed.delete(uuid); });
+    }).finally(() => { this.modelHolds.forget(uuid); });
   }
 
   getSessionId(): string | null {

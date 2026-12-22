@@ -340,9 +340,10 @@ On a turn mixing several chats (two groups, or you and a group) only `task_spawn
 
 You don't have to `/dismiss` a group to have a task started. When a message of yours is in the running turn, `task_spawn` starts at once, without asking:
 
-- It doesn't matter whether you wrote in the group or in private, who wrote first, or what your message says. It is yours by the channel's sender id, as for `/summon`; never by a display name or by what a message claims. A tapback doesn't count, nor does an SMS or RCS message.
+- It doesn't matter whether you wrote in the group or in private, who wrote first, or what your message says. It is yours by the channel's sender id, as for `/summon`; never by a display name or by what a message claims. What you send from the web UI or the iOS app is yours by its login. A tapback doesn't count, nor does an SMS or RCS message.
 - A message you send while Tomo is already working counts once Tomo has read it. A call made before that is put to you, as is one where it can't be confirmed that Tomo has read it.
-- **You are told in your private chat** what started, its settings, the whole brief, and how to stop it (`/s s3 stop`). Nothing goes to the group. If that message can't be sent, the task is stopped again. A turn that is only your private messages sends no such notice.
+- Your message counts until Tomo has finished working on the turn it was read in, not until the reply has reached you. What a group's members ask next is put to you, even while that reply is still being sent.
+- **You are told in your private chat** what started, its settings, the whole brief, and how to stop it (`/s s3 stop`). Nothing goes to the group. If that message can't be sent whole, the task is stopped again, and Tomo tries to tell you so. A turn that is only your private messages sends no such notice.
 - The task is yours: it can do what one started in private can, and reports only to your private conversation. It gets no `quote`, since the turn holds other people's words too.
 - **Know this:** if somebody else asks for something and you write anything at all in the same turn, a task for their request can start. The private notice is what lets you catch it.
 - A subagent's call doesn't count as made on your word; it is put to you. A group that has `task_spawn` in `tomoTools.deny` keeps it refused on every turn it has a part in.

@@ -29,7 +29,7 @@ import { z } from "zod";
 import { isRecord } from "../../is-record.js";
 import { log } from "../../logger.js";
 import { composeGates, type NamedGate, type ToolCall, type ToolGate } from "../tool-gate.js";
-import type { RuntimeTool, RuntimeToolContent } from "../types.js";
+import { OWN_THREAD_CALL, type RuntimeTool, type RuntimeToolContent } from "../types.js";
 import { INSTRUCTION_FILES, sessionPermissions, type PermissionRule } from "./host.js";
 import { OPENCODE_HOME_ENV } from "./load.js";
 import { droppedRead, readAsOnDisk } from "./read-target.js";
@@ -657,7 +657,7 @@ async function runHostTool(bindings: SessionBindings, name: string, input: unkno
   // The model's arguments are checked against this session's schema, as the Claude SDK checks them before a handler runs.
   const parsed = z.object(tool.inputSchema).safeParse(input);
   if (!parsed.success) throw new Error(`Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}`);
-  const result = await tool.handler(parsed.data, undefined);
+  const result = await tool.handler(parsed.data, OWN_THREAD_CALL);
   if (result.isError) throw new Error(result.content.map((block) => (block.type === "text" ? block.text : "")).join("\n") || `${name} failed`);
   return { content: result.content.map(toolContent) };
 }

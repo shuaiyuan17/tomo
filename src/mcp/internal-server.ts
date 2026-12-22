@@ -33,7 +33,7 @@ import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
 import { toClaudeMcpServer } from "./claude-server.js";
 import { textResult } from "./define-tool.js";
-import type { RuntimeTool } from "../runtime/types.js";
+import { OWN_THREAD_CALL, type RuntimeTool } from "../runtime/types.js";
 
 export const TOMO_INTERNAL_MCP_NAME = "tomo-internal";
 const TOMO_INTERNAL_MCP_VERSION = "0.1.0";
@@ -198,8 +198,8 @@ function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
     // Not for a `subsessions` group: a turn it may not manage them on is refused.
     ...(taskGroupSession ? {} : { askOwner: askOwnerToSpawn, ownerScope: callerSessionKey }),
     ...(ownerSession ? { onOwnersWord: {
-      // A subagent may have been started by a turn the owner had no part in. OpenCode passes no `extra` and has no subagents.
-      holds: (extra) => (extra === undefined || turns.takeMainThreadCall(callerSessionKey, callIdOf(extra))) && turns.hasOwnerMessage(callerSessionKey),
+      // A subagent may have been started by a turn the owner had no part in: a call not known to be the thread's own counts as one.
+      holds: (extra) => (extra === OWN_THREAD_CALL || turns.takeMainThreadCall(callerSessionKey, callIdOf(extra))) && turns.hasOwnerMessage(callerSessionKey),
       tellOwner: notifyOwner,
     } } : {}),
     // A group's task runs on Claude only (runtime/select.ts): no OpenCode model is offered to it.

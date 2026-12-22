@@ -404,7 +404,7 @@ function own(s: SubsessionService, scope: string, id: string) {
   return record && record.parentKey === scope ? record : undefined;
 }
 
-const SPAWN_REFUSED = "a group has a part in this turn, and this call can neither start a task on the owner's word (it holds no message of theirs, or a subagent made the call) nor be put to them (a group in it may not ask the owner, or not all of its chats are known). Don't call it again on this turn. The owner can ask for the task in their private chat once this turn is over, in a message of its own, or /dismiss the group first.";
+const SPAWN_REFUSED = "a group has a part in this turn, and this call can neither start a task on the owner's word (it holds no message of theirs; or one they sent while you were working is not confirmed as read yet; or a subagent made the call) nor be put to them (a group in it may not ask the owner, or not all of its chats are known). Don't call it again on this turn, unless a message of the owner's has reached you since. The owner can ask for the task in their private chat once this turn is over, in a message of its own, or /dismiss the group first.";
 
 const STARTED_WITH_GROUP = " It is the owner's task: they were just sent its whole brief and how to stop it in their private chat, and its report goes only there. Nothing went to the group; there, say at most that it started, not what the brief says. A `quote` is left out on such a turn: not every message in it is the owner's.";
 
@@ -436,6 +436,12 @@ function taskSpawnTool(deps: TaskOwnerDeps, { context, gated }: OwnerToolKit): R
     }
     if (told) return undefined;
     const stopped = await s.cancel(id, "the owner could not be told of it in private");
+    // A long notice goes out in parts: they may have read that it started, and not this.
+    const t = ownerT("subsessions");
+    const task = { id, title: scrubKnownSecrets(args.title.trim()) };
+    const said = await deps.onOwnersWord?.tellOwner(stopped.ok ? t("startedThenStopped", task) : t("startedNotStopped", task))
+      .catch((err: unknown) => { log.warn({ err, id }, "Could not send the notice's correction"); return true; });
+    if (!said) log.warn({ id }, "The notice's correction reached no chat of the owner's");
     return fail("task_spawn", `the owner has to be told in private about a task started on a turn a group has a part in, and that message could not be sent${stopped.ok ? `, so ${id} was stopped again` : `; ${id} could not be stopped either and may still run`}. The owner can ask for it in their private chat once this turn is over.`);
   };
   /** `onOwnersWord`: started without asking, so the owner is told. */

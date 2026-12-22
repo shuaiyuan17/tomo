@@ -124,7 +124,7 @@ export class TurnAudienceRegistry {
    * would read as unattributable.
    */
   private memoryRuns = new Map<string, Map<number, string>>();
-  /** The live turns that hold a message the owner sent ({@link noteOwnerMessage}). */
+  /** The turns whose message of the owner's the model run in flight holds ({@link noteOwnerMessage}). */
   private ownerMessages = new Set<number>();
   /** Turns nobody sent (a cron job, a heartbeat, continuity), per session: while one runs, the session's turns have no sole sender. */
   private unsent = new Map<string, Set<number>>();
@@ -205,15 +205,17 @@ export class TurnAudienceRegistry {
   }
 
   /**
-   * Live turn `id` holds a message the owner sent, by its channel's sender id,
-   * and the model has it (SteerJoin.onPromptRead). Apart from `senders`, which is empty for
+   * The model run in flight holds a message the owner sent, by its channel's
+   * sender id, that came with live turn `id`; `holds` false: that run is over,
+   * though the turn stays live until its reply is delivered. Apart from `senders`, which is empty for
    * a batch with one message whose sender has no id.
    */
-  noteOwnerMessage(id: number): void {
-    if (this.isLive(id)) this.ownerMessages.add(id);
+  noteOwnerMessage(id: number, holds: boolean): void {
+    if (!holds) this.ownerMessages.delete(id);
+    else if (this.isLive(id)) this.ownerMessages.add(id);
   }
 
-  /** Does any live turn of this session hold a message the owner sent? Says nothing of who else wrote in it. */
+  /** Does the model run in flight on this session hold a message the owner sent? Says nothing of who else wrote in it. */
   hasOwnerMessage(sessionKey: string): boolean {
     return this.liveTurnIds(sessionKey).some((id) => this.ownerMessages.has(id));
   }

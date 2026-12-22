@@ -15,6 +15,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { MockChannel, agentInternals, drainQueue, installAgentTestHooks, makeMsg, mockSdk } from "./helpers/agent-harness.js";
 import { DM, GROUP, OTHER, boot, optionsOf, registry, stopAll, text, type AgentInstance, type ToolResult } from "./helpers/group-session.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
+import { OWN_THREAD_CALL } from "../src/runtime/types.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 
 installAgentTestHooks();
@@ -30,8 +31,8 @@ type Hook = (input: Record<string, unknown>, id: string, opts: { signal: AbortSi
 type SdkTool = { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<ToolResult> };
 let calls = 0;
 
-/** One of Tomo's tools called on the owner's session, through its PreToolUse hooks; `agentId`: by a subagent. */
-async function callTool(agent: AgentInstance, name: string, args: Record<string, unknown>, agentId?: string): Promise<ToolResult> {
+/** One of Tomo's tools called on the owner's session, through its PreToolUse hooks; `agentId`: by a subagent; `extra`: what the runtime passes, in place of the CLI's call id. */
+async function callTool(agent: AgentInstance, name: string, args: Record<string, unknown>, agentId?: string, extra: { given?: unknown } = {}): Promise<ToolResult> {
   const id = `toolu_${++calls}`;
   const { hooks } = optionsOf(DM) as unknown as { hooks: { PreToolUse: Array<{ hooks: Hook[] }> } };
   for (const entry of hooks.PreToolUse) {
@@ -41,13 +42,14 @@ async function callTool(agent: AgentInstance, name: string, args: Record<string,
     }
   }
   const { tools } = createTomoInternalMcpServer(agent.toolPorts, DM) as unknown as { tools: SdkTool[] };
-  return tools.find((t) => t.name === name)!.handler(args, { _meta: { "claudecode/toolUseId": id } });
+  return tools.find((t) => t.name === name)!.handler(args, "given" in extra ? extra.given : { _meta: { "claudecode/toolUseId": id } });
 }
 
 /** A task's own session shares the mock: its turns never end here. */
 const isTaskPrompt = (prompt: string) => prompt.includes("The last line.") || prompt.includes("private work");
-const steersInto = (agent: AgentInstance) =>
-  (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: unknown[] }> }).liveSessions.get(DM)?.pendingSteers.length;
+interface Live { pendingSteers: Array<{ req: { message: { uuid: string } }; text: string }>; close(): void }
+const liveOf = (agent: AgentInstance) => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, Live> }).liveSessions.get(DM);
+const steersInto = (agent: AgentInstance) => liveOf(agent)?.pendingSteers.length;
 
 interface Said { from: string; text: string; in?: string; name?: string; isReaction?: boolean }
 
@@ -97,11 +99,11 @@ async function setup(policies: Record<string, GroupPolicyEntry> = {}) {
     release();
     return result;
   };
-  const spawn = (args: Record<string, unknown> = SPAWN, agentId?: string) => () => callTool(agent, "task_spawn", args, agentId);
+  const spawn = (args: Record<string, unknown> = SPAWN, agentId?: string, extra?: { given?: unknown }) => () => callTool(agent, "task_spawn", args, agentId, extra);
   const inPrivate = () => tg.sent.filter((m) => m.chatId === OWNER).map((m) => m.text ?? "");
   const inGroups = () => tg.sent.filter((m) => m.chatId !== OWNER).map((m) => m.text ?? "");
   const tasks = () => agent.subsessions!.list(DM);
-  return { agent, tg, turn, spawn, inPrivate, inGroups, tasks, letTasksEnd: () => { taskTurn = async () => "ok"; } };
+  return { agent, tg, post, turn, spawn, inPrivate, inGroups, tasks, letTasksEnd: () => { taskTurn = async () => "ok"; } };
 }
 
 const ask = (over: Partial<Said> = {}): Said => ({ from: MEMBER, in: GROUP, text: "please run the spring plan", ...over });
@@ -177,6 +179,44 @@ describe("task_spawn on a turn the owner wrote in", () => {
     expect(h.tasks()).toMatchObject([{ id: "s1", status: "cancelled" }]);
   });
 
+  it("tells the owner it was stopped when part of the notice may have reached them", async () => {
+    const h = await setup();
+    h.letTasksEnd();
+    const send = h.tg.send.bind(h.tg);
+    // As a channel does with a long text: the first part arrives, a later one fails.
+    h.tg.send = async (msg) => {
+      if (!msg.text?.includes("The last line.")) return send(msg);
+      await send({ ...msg, text: msg.text.slice(0, 200) });
+      throw new Error("rate limited");
+    };
+    const r = await h.turn([ask(), { from: OWNER, in: GROUP, text: "ok" }], h.spawn());
+    expect(text(r)).toContain("s1 was stopped again");
+    expect(h.tasks()).toMatchObject([{ id: "s1", status: "cancelled" }]);
+    expect(h.inPrivate()).toHaveLength(2);
+    expect(h.inPrivate()[1]).toMatch(/s1 · Spring plan.*Stopped again/);
+    expect(h.inGroups()).toEqual([]);
+  });
+
+  it("stays refused when a group in the turn has task_spawn in `tomoTools.deny`", async () => {
+    const h = await setup({ [GROUP]: { preset: "sandboxed", tomoTools: { deny: ["task_spawn"] } } });
+    const r = await h.turn([ask(), { from: OWNER, in: GROUP, text: "ok, run it" }], h.spawn());
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain("task_spawn");
+    expect(h.tasks()).toEqual([]);
+    expect(h.agent.permissionBroker.views()).toEqual([]);
+  });
+
+  it("a call not known to be the thread's own is judged as a subagent's; one from a runtime without subagents is the thread's", async () => {
+    const h = await setup();
+    const both = await h.turn([ask(), { from: OWNER, in: GROUP, text: "ok" }], async () => ({
+      unknown: await h.spawn(SPAWN, undefined, { given: undefined })(),
+      own: await h.spawn({ ...SPAWN, title: "Own" }, undefined, { given: OWN_THREAD_CALL })(),
+    }));
+    expect(text(both.unknown)).toContain("pending_owner");
+    expect(text(both.own)).toContain("Started s1");
+    expect(h.tasks()).toMatchObject([{ title: "Own" }]);
+  });
+
   it("opens nothing else: the owner's tasks and private memory stay refused, and the refusal says what to do", async () => {
     const h = await setup();
     expect(h.agent.subsessions!.spawn(DM, { title: "Owner's own", brief: "private work" }).ok).toBe(true);
@@ -193,6 +233,150 @@ describe("task_spawn on a turn the owner wrote in", () => {
     }
     expect(h.tasks()).toMatchObject([{ id: "s1", title: "Owner's own" }]);
     expect(h.tasks()[0]!.status).not.toBe("cancelled");
+  });
+});
+
+describe("task_spawn on a run that comes after the owner's", () => {
+  it("is put to the owner while their own turn still waits for its reply to be delivered", async () => {
+    const h = await setup();
+    let delivered!: () => void;
+    const stuck = new Promise<void>((resolve) => { delivered = resolve; });
+    const send = h.tg.send.bind(h.tg);
+    h.tg.send = async (msg) => { if (msg.text?.includes("Here is the answer")) await stuck; return send(msg); };
+    let answer!: () => void;
+    let r: ToolResult | undefined;
+    mockSdk.responseFn = async (prompt) => {
+      if (prompt.includes("a question")) { await new Promise<void>((resolve) => { answer = resolve; }); return "Here is the answer"; }
+      if (prompt.includes("spring plan")) r ??= await h.spawn()();
+      return "NO_REPLY";
+    };
+    await h.post({ from: OWNER, text: "a question" });
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    // Steered, but the turn ends first: it runs next, on its own.
+    await h.post(ask());
+    await vi.waitFor(() => expect(steersInto(h.agent)).toBe(1));
+    answer();
+    await vi.waitFor(() => expect(r).toBeDefined());
+    expect(registry(h.agent).liveAudiences(DM)).toEqual(["dm", GROUP]);
+    expectAsked(h, r!);
+    delivered();
+    await vi.waitFor(() => expect(h.inPrivate()).toContain("Here is the answer"));
+  });
+
+  it("is put to the owner on the next turn: their word is good for one", async () => {
+    const h = await setup();
+    await h.turn([ask({ text: "hi" }), { from: OWNER, in: GROUP, text: "ok" }], async () => {});
+    await drainQueue(h.agent);
+    expectAsked(h, await h.turn([ask()], h.spawn()));
+  });
+
+  it("is put to the owner while their turn, cut short, waits to be tried again; tried, it starts at once", async () => {
+    const h = await setup();
+    const got: Record<string, ToolResult> = {};
+    let asked = 0;
+    let live: string[] | undefined;
+    mockSdk.responseFn = async (prompt) => {
+      if (isTaskPrompt(prompt)) return new Promise(() => {});
+      if (prompt.includes("a question") && ++asked === 1) return new Promise(() => {});
+      const who = prompt.includes("a question") ? "owner" : "group";
+      if (who === "group") live = registry(h.agent).liveAudiences(DM);
+      got[who] ??= await h.spawn({ ...SPAWN, title: who })();
+      return "NO_REPLY";
+    };
+    await h.post({ from: OWNER, text: "a question" });
+    await vi.waitFor(() => expect(asked).toBe(1));
+    await h.post(ask());
+    await vi.waitFor(() => expect(steersInto(h.agent)).toBe(1));
+    // The owner's retry is the first to ask for a new session, and is held there.
+    let proceed!: () => void;
+    const held = new Promise<void>((resolve) => { proceed = resolve; });
+    const manager = agentInternals(h.agent).liveSessionManager as unknown as { getOrCreateLiveSession(...args: unknown[]): Promise<unknown> };
+    const original = manager.getOrCreateLiveSession.bind(manager);
+    let first = true;
+    manager.getOrCreateLiveSession = async (...args) => {
+      const wait = first;
+      first = false;
+      const session = await original(...args);
+      if (wait) await held;
+      return session;
+    };
+    liveOf(h.agent)!.close();
+    await vi.waitFor(() => expect(got.group).toBeDefined());
+    expect(live).toEqual(["dm", GROUP]);
+    expect(text(got.group!)).toContain("pending_owner");
+    expect(h.tasks()).toEqual([]);
+    proceed();
+    await vi.waitFor(() => expect(got.owner).toBeDefined());
+    expect(text(got.owner!)).toContain("Started s1");
+  });
+
+  it.each([["is echoed too", true], ["is not echoed", false]] as const)("three messages missed the turn and ran as one batch, the owner's in the middle: it counts if it %s", async (_name, echoed) => {
+    const h = await setup();
+    let end!: () => void;
+    let sent: Live["pendingSteers"] = [];
+    let r: ToolResult | undefined;
+    mockSdk.responseFn = async (prompt) => {
+      if (isTaskPrompt(prompt)) return new Promise(() => {});
+      if (prompt.includes("hello")) { await new Promise<void>((resolve) => { end = resolve; }); return "NO_REPLY"; }
+      if (r || !prompt.includes("first")) return "NO_REPLY";
+      // As the CLI does: each under its own uuid, the last with the whole batch.
+      const sdk = mockSdk.queryControllers[0]!;
+      const echo = (at: number, texts: string[]) => sdk.pushEvent({ type: "user", isReplay: true, uuid: sent[at]!.req.message.uuid, message: { content: texts.map((t) => ({ type: "text", text: t })) } });
+      echo(0, [sent[0]!.text]);
+      if (echoed) echo(1, [sent[1]!.text]);
+      echo(2, [`${sent[0]!.text}\n`, `${sent[1]!.text}\n`, sent[2]!.text]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      r = await h.spawn()();
+      return "NO_REPLY";
+    };
+    await h.post(ask({ text: "hello" }));
+    await vi.waitFor(() => expect(end).toBeDefined());
+    for (const m of [ask({ text: "first" }), { from: OWNER, in: GROUP, text: "ok" }, ask({ text: "third" })]) await h.post(m);
+    await vi.waitFor(() => expect(steersInto(h.agent)).toBe(3));
+    sent = [...liveOf(h.agent)!.pendingSteers];
+    end();
+    await vi.waitFor(() => expect(r).toBeDefined());
+    if (echoed) expectStarted(h, r!);
+    else expectAsked(h, r!);
+  });
+});
+
+describe("task_spawn from the owner's web UI or app", () => {
+  /** A message on the web channel, which takes in only what passed the owner's login and names no sender, while a group's turn is still live. */
+  async function fromWeb(h: Setup, over: Record<string, unknown> = {}): Promise<ToolResult> {
+    const web = new MockChannel("web");
+    h.agent.addChannel(web);
+    // Never steered in with a group's messages: it runs on its own, beside a group's turn whose reply is still going out.
+    const id = registry(h.agent).begin(DM, [GROUP]);
+    let r: ToolResult | undefined;
+    mockSdk.responseFn = async (prompt) => {
+      if (isTaskPrompt(prompt)) return new Promise(() => {});
+      r ??= await h.spawn()();
+      return "NO_REPLY";
+    };
+    await web.simulateMessage({ ...makeMsg({ chatId: "owner", isGroup: false, senderName: "Owner", text: "run the spring plan" }), senderId: undefined, ...over });
+    await vi.waitFor(() => expect(r).toBeDefined());
+    registry(h.agent).end(DM, id);
+    return r!;
+  }
+
+  it("a message there is the owner's, though it has no sender id", async () => {
+    const h = await setup();
+    expectStarted(h, await fromWeb(h));
+  });
+
+  it("a reaction there is not something they said, as on their other chats", async () => {
+    const h = await setup();
+    expectAsked(h, await fromWeb(h, { isReaction: true }));
+  });
+
+  it("no other channel's message is the owner's without a sender id, whatever it is called", async () => {
+    const h = await setup();
+    let r: ToolResult | undefined;
+    mockSdk.responseFn = async () => { r ??= await h.spawn()(); return "NO_REPLY"; };
+    await h.tg.simulateMessage({ ...makeMsg({ chatId: chatOf(GROUP), isGroup: true, senderName: "Owner", text: "web: run it" }), senderId: undefined });
+    await vi.waitFor(() => expect(r).toBeDefined());
+    expectAsked(h, r!);
   });
 });
 

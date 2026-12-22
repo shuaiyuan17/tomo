@@ -854,38 +854,100 @@ describe("LiveSession steering", () => {
     await expect(p2).resolves.toBe(STEER_MERGED);
   });
 
-  it("onPromptRead: a steered message is read when its own uuid is echoed, not when it is handed off", async () => {
-    const { session, harness } = makeSession();
-    const seen: string[] = [];
-    const join = (name: string) => ({ onPromptHandedOff: () => { seen.push(`${name} taken`); }, onPromptRead: () => { seen.push(`${name} read`); } });
-    const echo = (at: number) => ({ ...userEcho("ok"), uuid: harness.uuids[at] });
-    // Idle: a turn of its own, read as it is handed off.
-    const turns = [session.steer({ text: "first", join: join("own") })];
-    await waitFor(() => harness.inputs.length === 1);
-    expect(seen).toEqual(["own taken", "own read"]);
-    // Two people write the same words; the text says nothing of whose was read.
-    turns.push(session.steer({ text: "ok", join: join("a") }), session.steer({ text: "ok", join: join("b") }));
-    await waitFor(() => harness.inputs.length === 3);
-    harness.pushEvent(userEcho("ok"));
-    harness.pushEvent(echo(2));
-    await waitFor(() => seen.includes("b read"));
-    expect(seen.slice(2)).toEqual(["a taken", "b taken", "b read"]);
-    // One that missed the turn runs next, and is read once that turn echoes it.
-    turns.push(session.steer({ text: "late", join: join("late") }));
-    await waitFor(() => harness.inputs.length === 4);
-    harness.pushEvent(assistantEvent("one"));
-    harness.pushEvent(resultEvent());
-    await expect(turns[0]).resolves.toBe("one");
-    expect(seen).not.toContain("late read");
-    harness.pushEvent({ ...userEcho("late"), uuid: harness.uuids[3] });
-    await waitFor(() => seen.includes("late read"));
-    harness.pushEvent(assistantEvent("two"));
-    harness.pushEvent(resultEvent());
-    await Promise.all(turns);
-    // Never confirmed, and settled: a later echo of it says nothing.
-    harness.pushEvent(echo(1));
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(seen).not.toContain("a read");
+  describe("onModelHolds", () => {
+    const setup = () => {
+      const { session, harness } = makeSession();
+      const seen: string[] = [];
+      const join = (name: string) => ({ onModelHolds: (holds: boolean) => { seen.push(`${name} ${holds ? "held" : "over"}`); }, join: { onPromptHandedOff: () => { seen.push(`${name} taken`); } } });
+      const echo = (text: string, at: number) => ({ ...userEcho(text), uuid: harness.uuids[at] });
+      return { session, harness, seen, join, echo };
+    };
+
+    it("a steered message is held once its own uuid is echoed, not when it is handed off, and until the run it joined ends", async () => {
+      const { session, harness, seen, join, echo } = setup();
+      // Idle: a turn of its own, held as it is handed off.
+      const turns = [session.steer({ text: "first", ...join("own") })];
+      await waitFor(() => harness.inputs.length === 1);
+      expect(seen).toEqual(["own held", "own taken"]);
+      // Two people write the same words; the text says nothing of whose was read.
+      turns.push(session.steer({ text: "ok", ...join("a") }), session.steer({ text: "ok", ...join("b") }));
+      await waitFor(() => harness.inputs.length === 3);
+      harness.pushEvent(userEcho("ok"));
+      harness.pushEvent(echo("ok", 2));
+      await waitFor(() => seen.includes("b held"));
+      expect(seen.slice(2)).toEqual(["a taken", "b taken", "b held"]);
+      // One that missed the turn runs next, and is held once that turn echoes it.
+      turns.push(session.steer({ text: "late", ...join("late") }));
+      await waitFor(() => harness.inputs.length === 4);
+      harness.pushEvent(assistantEvent("one"));
+      harness.pushEvent(resultEvent());
+      await expect(turns[0]).resolves.toBe("one");
+      expect(seen.slice(5)).toEqual(["late taken", "own over", "b over"]);
+      harness.pushEvent(echo("late", 3));
+      await waitFor(() => seen.includes("late held"));
+      harness.pushEvent(assistantEvent("two"));
+      harness.pushEvent(resultEvent());
+      await Promise.all(turns);
+      expect(seen.at(-1)).toBe("late over");
+      // Never confirmed, and settled: a later echo of it says nothing.
+      harness.pushEvent(echo("ok", 1));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(seen).not.toContain("a held");
+    });
+
+    it("is over as the result arrives, though a block of the reply is still being delivered", async () => {
+      const { session, harness, seen, join } = setup();
+      let deliver!: () => void;
+      const done = session.send({ text: "first", ...join("own"), onBlock: () => new Promise<void>((resolve) => { deliver = resolve; }) });
+      await waitFor(() => harness.inputs.length === 1);
+      harness.pushEvent(assistantEvent("one"));
+      await waitFor(() => deliver !== undefined);
+      expect(seen).toEqual(["own held"]);
+      harness.pushEvent(resultEvent());
+      await waitFor(() => seen.includes("own over"));
+      deliver();
+      await expect(done).resolves.toBe("one");
+      expect(seen).toEqual(["own held", "own over"]);
+    });
+
+    it.each<[string, (h: ReturnType<typeof setup>) => void]>([
+      ["an error result", ({ harness }) => harness.pushEvent({ ...resultEvent(), subtype: "error_during_execution", is_error: true, errors: ["boom"] })],
+      ["a crash", ({ harness }) => harness.fail(new Error("boom"))],
+      ["an interrupt", ({ session }) => session.interrupt(new Error("stopped"))],
+      ["a close", ({ session }) => session.close()],
+    ])("is over after %s", async (_name, end) => {
+      const h = setup();
+      const done = h.session.send({ text: "first", ...h.join("own") }).catch(() => "failed");
+      await waitFor(() => h.harness.inputs.length === 1);
+      end(h);
+      await expect(done).resolves.toBe("failed");
+      expect(h.seen).toEqual(["own held", "own over"]);
+    });
+
+    it("is over after a timeout", async () => {
+      const seen: boolean[] = [];
+      const { session, harness } = makeSession({ timeoutMs: 20 });
+      const done = session.send({ text: "first", onModelHolds: (holds) => { seen.push(holds); } }).catch(() => "failed");
+      await waitFor(() => harness.inputs.length === 1);
+      await expect(done).resolves.toBe("failed");
+      expect(seen).toEqual([true, false]);
+    });
+
+    it("another run's result before its own leaves it held, unless the CLI had already echoed it", async () => {
+      const foreign = { ...resultEvent(), num_turns: 0, origin: { kind: "task-notification" } };
+      const { session, harness, seen, join, echo } = setup();
+      const done = session.send({ text: "first", ...join("own") });
+      await waitFor(() => harness.inputs.length === 1);
+      harness.pushEvent(foreign);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(seen).toEqual(["own held"]);
+      harness.pushEvent(echo("first", 0));
+      harness.pushEvent(foreign);
+      await waitFor(() => seen.includes("own over"));
+      harness.pushEvent(assistantEvent("one"));
+      harness.pushEvent(resultEvent());
+      await expect(done).resolves.toBe("one");
+    });
   });
 
   it("ignores non-replay user events for merge detection", async () => {

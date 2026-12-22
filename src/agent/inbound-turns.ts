@@ -352,7 +352,8 @@ export class InboundTurns {
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...this.turnSenders(items, people),
         // A tapback is not something the owner said.
-        fromOwner: items.some((it) => it.message.isReaction !== true && this.deps.router.isOwnerSender(it.channel.name, it.message.senderId)),
+        // What the web channel takes in (the browser, the iOS app) is the owner's, with no sender id: each request passes their login, as does the web's answer to a permission request (src/web/api/routes.ts).
+        fromOwner: items.some((it) => it.message.isReaction !== true && (it.channel.name === "web" || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId))),
         onSharedPromptUnavailable: () => {
           // It runs later, and is told of the audience switch then.
           this.deps.scope.forgetAudienceSwitch(key, audiences, audienceBefore);
@@ -441,8 +442,8 @@ export class InboundTurns {
         req.inboxHooks?.onPromptHandedOff();
         if (req.audiences?.some((a) => isGroupSessionKey(a))) this.deps.deferredTurns.ran(req.key);
       },
-      // Not before: a turn is registered while it still waits for the session, or to be steered in, beside one that has not seen its messages.
-      ...(req.fromOwner ? { onPromptRead: () => this.deps.scope.turnAudiences.noteOwnerMessage(turnId) } : {}),
+      // Not while the turn is registered: it is so before the model has its messages, and until its reply is delivered, when the next run may be a group's.
+      ...(req.fromOwner ? { onModelHolds: (holds: boolean) => this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds) } : {}),
       ...(req.inboxHooks ? {
         onRewound: req.inboxHooks.rewound,
         onShutdown: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => { if (kind === "interrupted") req.inboxHooks?.cutShort(selfRestart); },

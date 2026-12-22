@@ -4,14 +4,15 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { WebShelf, WebShelfItem } from "../src/web/protocol.js";
 import { MessageBody } from "../web/src/message-body.js";
-import { shelfLinkItem, shelfLinkTargets } from "../web/src/shelf-link.js";
+import { Text } from "../web/src/markdown.js";
+import { shelfLinkItem, shelfLinkTargets, ShelfLinksInline } from "../web/src/shelf-link.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const item = (name: string, kind: WebShelfItem["kind"], folder?: string): WebShelfItem =>
   ({ name, kind, title: name, size: 10, updatedAt: 1, ...(folder ? { folder } : {}) });
 const LISTING: WebShelf = {
-  items: [item("notes.md", "markdown"), item("deck.html", "page")],
+  items: [item("notes.md", "markdown"), item("deck.html", "page"), item("album-compare.png", "image")],
   folders: [{ name: "年会MV", count: 1, updatedAt: 1, items: [item("年会MV_分镜方案.md", "markdown", "年会MV")] }],
 };
 
@@ -121,5 +122,44 @@ describe("a shelf:// link in a message", () => {
     expect(card()).toBeNull();
     expect(host.querySelector("a")?.getAttribute("href")).toBe("https://example.com/notes.md");
     expect(fetched).toEqual([]);
+  });
+});
+
+describe("a shelf:// link where links are inline (an opened task)", () => {
+  const showInline = async (body: string) => {
+    await act(async () => root.render(createElement(ShelfLinksInline, { value: true }, createElement(Text, { children: body }))));
+    await settle();
+  };
+  it("is one button in the sentence, without a type line or a download button, and opens the same preview", async () => {
+    await showInline("See [notes.md](shelf://notes.md), then reply.");
+    expect(card()?.tagName).toBe("BUTTON");
+    expect(card()?.getAttribute("aria-label")).toBe("Open notes.md from the Shelf");
+    expect(host.querySelectorAll("button")).toHaveLength(1);
+    expect(host.textContent).toBe("See notes.md, then reply.");
+    await act(async () => card()!.click());
+    await settle();
+    expect(preview()?.querySelector("[data-preview-markdown] h1")?.textContent).toBe("Plan");
+  });
+  it("a picture is downloaded from its viewer, which the chat's card leaves to its own button", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const download = () => document.querySelector('[data-lightbox] [aria-label="Download album-compare.png"]');
+    await showInline("[Side by side](shelf://album-compare.png)");
+    await act(async () => card()!.click());
+    await settle();
+    expect(document.querySelector("[data-lightbox]")).not.toBeNull();
+    expect(download()).not.toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await show("[Side by side](shelf://album-compare.png)");
+    await act(async () => card()!.querySelector("button")!.click());
+    await settle();
+    expect(document.querySelector("[data-lightbox]")).not.toBeNull();
+    expect(download()).toBeNull();
+  });
+  it("a file the Shelf does not list says so and is no button", async () => {
+    await showInline("[Old plan](shelf://gone.md)");
+    expect(card()?.dataset.shelfLink).toBe("missing");
+    expect(card()?.textContent).toContain("Not on the Shelf");
+    expect(host.querySelector("button")).toBeNull();
   });
 });

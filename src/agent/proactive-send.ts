@@ -718,7 +718,7 @@ export class ProactiveSendService {
     return { owner, identities, groups };
   }
 
-  /** `recorded`: its transcript line's words (InboundTurns.formatGroupText); absent, the message's own text. */
+  /** `recorded`: its transcript line's words (InboundTranscript.formatGroupText); absent, the message's own text. */
   recordLatestInboundMessage(sessionKey: string, channel: Channel, message: IncomingMessage, recorded = message.text): void {
     // Incoming channels are expected to provide provider message ids; keep the
     // guard defensive so synthetic/test messages cannot poison reaction state.

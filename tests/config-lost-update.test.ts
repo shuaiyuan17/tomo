@@ -84,7 +84,7 @@ describe("concurrent group activation vs the Groups menu", () => {
   it("the menu adding group A does not drop group B the daemon activated meanwhile; the menu's removal still applies", () => {
     writeDisk({ channels: { telegram: { token: "t", allowlist: ["-100old", "-100gone"] } } });
     const ui = loadConfig();
-    // Daemon: group secret activates B (activateGroup in src/agent/inbound-dispatcher.ts).
+    // Daemon: group secret activates B (activateGroupChat in src/agent/inbound-turns.ts).
     const d = disk();
     ((d.channels as Record<string, { allowlist: string[] }>).telegram.allowlist).push("-100B");
     writeDisk(d);

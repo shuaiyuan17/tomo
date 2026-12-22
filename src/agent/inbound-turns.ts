@@ -1,13 +1,15 @@
+import { readFileSync } from "node:fs";
 import type { Channel, IncomingMessage } from "../channels/types.js";
-import { config } from "../config.js";
-import { ownerT, type OwnerText } from "../i18n/index.js";
+import { config, CONFIG_PATH } from "../config.js";
+import { withConfigLockSync } from "../config-file.js";
+import { rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
+import { ownerT } from "../i18n/index.js";
 import { log } from "../logger.js";
 import {
   autoBindHandle,
   createPeopleSnapshot,
   findPersonByHandle,
   resolveSenderTimeZone,
-  senderCanonicalName,
   type PeopleSnapshot,
 } from "../people.js";
 import { groupSpending } from "../permissions/group-policy.js";
@@ -15,7 +17,6 @@ import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
-import type { SummonedGroupOrigin } from "../sessions/types.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { voiceReplyNote, type VoiceReplier } from "../voice/reply.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
@@ -26,10 +27,13 @@ import type { DeferredGroupTurns } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import type { GroupBudget } from "./group-budget.js";
 import type { InboundItem } from "./inbound-batcher.js";
-import { formatGroupLineHead, formatGroupTag, stampSource } from "./inbound-markers.js";
+import { stampSource } from "./inbound-markers.js";
+import type { InboundTranscript } from "./inbound-transcript.js";
+import type { OwnerNotices } from "./owner-notices.js";
+import { backupConfigFile } from "./model-switch.js";
 import { SteerDeclinedError } from "./sdk-result.js";
 import { isSilentReply } from "./text-utils.js";
-import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
+import type { ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
 
 /** Per-turn reminder on summoned-group prompts: the inverted reply routing must not go wrong, and notes fire only once. */
@@ -50,30 +54,46 @@ export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boo
   );
 }
 
+/** Activate a group chat by adding it to the channel's allowlist. */
+export async function activateGroupChat(router: Pick<OwnerRouter, "addToAllowlist">, channel: Channel, chatId: string): Promise<void> {
+  try {
+    withConfigLockSync(CONFIG_PATH, () => {
+      const cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
+      const channels = (cfg.channels ?? {}) as Record<string, Record<string, unknown>>;
+      const entry = channels[channel.name] || {};
+      channels[channel.name] = entry;
+      const allowlist = ((entry.allowlist ?? []) as string[]);
+      if (!allowlist.includes(chatId)) {
+        allowlist.push(chatId);
+        entry.allowlist = allowlist;
+        cfg.channels = channels;
+        backupConfigFile();
+        writeJsonAtomicSync(rewriteTargetSync(CONFIG_PATH), cfg, { mode: 0o600 });
+      }
+    });
+    router.addToAllowlist(channel.name, chatId);
+    log.info({ channel: channel.name, chatId }, "Group chat activated via secret");
+    await channel.send({ chatId, text: ownerT("notices")("group.activated") });
+  } catch (err) {
+    log.error({ err }, "Failed to activate group");
+  }
+}
+
 export interface InboundTurnsDeps {
   scope: TurnScope;
   routing: DeliveryRouting;
   turnRunner: Pick<TurnRunner, "runTurn">;
-  router: Pick<OwnerRouter, "isAllowed" | "resolve" | "isOwnerSender">;
-  sessions: Pick<SessionStore, "getEntry" | "addParticipant" | "setChatTitle">;
+  router: Pick<OwnerRouter, "isAllowed" | "resolve" | "addToAllowlist">;
+  sessions: Pick<SessionStore, "addParticipant" | "setChatTitle">;
   deferredTurns: Pick<DeferredGroupTurns, "mustWait" | "ran">;
   groupBudget: GroupBudget;
   sandboxReload: Pick<GroupSandboxReload, "refresh">;
   isRestoring: () => boolean;
-  activateGroup: (channel: Channel, chatId: string) => Promise<void>;
   recordLatestInboundMessage: (key: string, channel: Channel, message: IncomingMessage, text: string) => void;
-  appendInboundUser: (
-    key: string,
-    channel: Pick<Channel, "name">,
-    message: IncomingMessage,
-    content: string,
-    opts: { webRequestId: boolean; inboxId?: string; groupOrigin?: SummonedGroupOrigin },
-  ) => number | undefined;
   deferInbound: (key: string, items: readonly InboundItem[], refused: boolean) => void;
   voiceReplier: () => VoiceReplier | undefined;
-  ownerNoticeTarget: (sessionKey: string, turnKind: OwnerText, groupKey?: string) => OwnerNoticeTarget | undefined;
-  notifyOwner: (text: OwnerText) => Promise<boolean>;
-  groupLabels: (groups: readonly string[]) => string;
+  ownerNotices: Pick<OwnerNotices, "ownerNoticeTarget" | "notifyOwner">;
+  transcript: Pick<InboundTranscript, "appendInboundUser" | "formatGroupText" | "summonedGroupOrigin" | "groupLabels">;
 }
 
 /**
@@ -112,7 +132,7 @@ export class InboundTurns {
     // log file (or the transcript) verbatim.
     if (isGroup && config.groupSecret && message.text.trim() === config.groupSecret) {
       log.info({ channel: channel.name, chat: redactChatIdForLog(message.chatId) }, "Group secret received");
-      await this.deps.activateGroup(channel, message.chatId);
+      await activateGroupChat(this.deps.router, channel, message.chatId);
       return;
     }
 
@@ -144,7 +164,7 @@ export class InboundTurns {
     // One registry read for this message, shared by every consumer below
     // (sender annotation, handle auto-binding, the stamp's sender clock).
     const people = createPeopleSnapshot();
-    const textForAgent = this.formatGroupText(channel, message, key, people);
+    const textForAgent = this.deps.transcript.formatGroupText(channel, message, key, people);
 
     if (isGroup) {
       // Track group metadata under the raw group key even while summoned, so
@@ -154,8 +174,8 @@ export class InboundTurns {
     this.deps.recordLatestInboundMessage(key, channel, message, textForAgent);
 
     if (!userRecorded) {
-      const groupOrigin = this.summonedGroupOrigin(channel, message, key, people);
-      const seq = this.deps.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true, ...(item?.inboxId ? { inboxId: item.inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
+      const groupOrigin = this.deps.transcript.summonedGroupOrigin(channel, message, key, people);
+      const seq = this.deps.transcript.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true, ...(item?.inboxId ? { inboxId: item.inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
       if (item) item.recordedSeq = seq;
     }
 
@@ -216,21 +236,21 @@ export class InboundTurns {
     for (const item of items) {
       const { channel, message, userRecorded } = item;
       if (message.isGroup) this.updateGroupContext(`${channel.name}:${message.chatId}`, message.senderName, message.chatTitle, message.senderId, people);
-      const transcriptText = this.formatGroupText(channel, message, key, people);
+      const transcriptText = this.deps.transcript.formatGroupText(channel, message, key, people);
       this.deps.recordLatestInboundMessage(key, channel, message, transcriptText);
       if (channel.name === "web") {
         try {
           log.error({ sessionKey: key, messageId: message.id }, "Web message reached the batch path; its transcript record has no requestId (canCoalesce should exclude web)");
         } catch { /* ignore */ }
       }
-      const groupOrigin = userRecorded ? undefined : this.summonedGroupOrigin(channel, message, key, people);
-      if (!userRecorded) item.recordedSeq = this.deps.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false, ...(item.inboxId ? { inboxId: item.inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
+      const groupOrigin = userRecorded ? undefined : this.deps.transcript.summonedGroupOrigin(channel, message, key, people);
+      if (!userRecorded) item.recordedSeq = this.deps.transcript.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false, ...(item.inboxId ? { inboxId: item.inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
     }
 
     if (!destination) return;
 
     const numbered = items.map((it, i) => {
-      const text = this.formatGroupText(it.channel, it.message, key, people);
+      const text = this.deps.transcript.formatGroupText(it.channel, it.message, key, people);
       return `${i + 1}. ${text.replace(/\r\n|[\n\r\u2028\u2029]/g, "\n   ")}`;
     }).join("\n");
     const mixed = items.some((it) => it.message.isGroup ?? false) && items.some((it) => !(it.message.isGroup ?? false));
@@ -249,57 +269,6 @@ export class InboundTurns {
       inboxHooks,
       errorLogMessage: "Error handling batched messages",
     });
-  }
-
-  /**
-   * Prompt/transcript text for an inbound message. Group messages carry the
-   * sender's name; summoned group messages additionally carry a [group ...] tag.
-   */
-  formatGroupText(
-    channel: Pick<Channel, "name">,
-    message: IncomingMessage,
-    sessionKey: string,
-    people: PeopleSnapshot,
-  ): string {
-    if (!message.isGroup) return message.text;
-    const canonical = this.canonicalSender(channel, message, people);
-    // The name the group sees first: that is who Tomo addresses.
-    const prefixed = `${formatGroupLineHead(message.senderName, canonical)}${message.text}`;
-    if (!isDmSessionKey(sessionKey)) return prefixed;
-    return `${formatGroupTag(this.groupLabel(channel, message))} ${prefixed}`;
-  }
-
-  /**
-   * What the owner's transcript records beside a summoned group's message, so
-   * the owner's own apps show it as the group's and not as the owner's: the
-   * same title and name formatGroupText put in its text, and whether the
-   * owner said it (by the provider-verified sender id only). Undefined
-   * for anything else.
-   */
-  summonedGroupOrigin(
-    channel: Pick<Channel, "name">,
-    message: IncomingMessage,
-    sessionKey: string,
-    people: PeopleSnapshot,
-  ): SummonedGroupOrigin | undefined {
-    if (!message.isGroup || !isDmSessionKey(sessionKey)) return undefined;
-    const title = this.groupLabel(channel, message);
-    const canonical = this.canonicalSender(channel, message, people);
-    const owner = this.deps.router.isOwnerSender(channel.name, message.senderId);
-    return {
-      ...(title ? { title } : {}),
-      ...(canonical ? { canonical } : {}),
-      ...(owner ? { owner: true } : {}),
-      chat: `${channel.name}:${message.chatId}`,
-    };
-  }
-
-  private canonicalSender(channel: Pick<Channel, "name">, message: IncomingMessage, people: PeopleSnapshot): string | undefined {
-    return senderCanonicalName(people.scoped(false), channel.name, message.senderName, message.senderId);
-  }
-
-  private groupLabel(channel: Pick<Channel, "name">, message: IncomingMessage): string | undefined {
-    return message.chatTitle ?? this.deps.sessions.getEntry(`${channel.name}:${message.chatId}`)?.chatTitle;
   }
 
   private async runInboundTurn(turn: {
@@ -380,7 +349,7 @@ export class InboundTurns {
           inboxHooks?.requeued();
         },
         suppressErrors: isPassiveGroup,
-        ...(isPassiveGroup ? { ownerNotice: this.deps.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), `${last.channel.name}:${last.message.chatId}`) } : {}),
+        ...(isPassiveGroup ? { ownerNotice: this.deps.ownerNotices.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), `${last.channel.name}:${last.message.chatId}`) } : {}),
         errorLogMessage: turn.errorLogMessage,
         steer: turn.steer,
         steerAudience: items.map((it) => (isDm && isGroupItem(it) ? `${it.channel.name}:${it.message.chatId}` : key)),
@@ -474,11 +443,11 @@ export class InboundTurns {
       }
     }
     if (verdict.notify) {
-      const group = this.deps.groupLabels([key]);
+      const group = this.deps.transcript.groupLabels([key]);
       const text = verdict.spentUsd === null
         ? t("group.budgetOwnerUnknown", { group, limit: dailyUsd.toFixed(2) })
         : t("group.budgetOwner", { group, limit: dailyUsd.toFixed(2), spent: verdict.spentUsd.toFixed(2) });
-      void this.deps.notifyOwner(text).catch((err) => log.warn({ err }, "Could not tell the owner a group's daily budget is used up"));
+      void this.deps.ownerNotices.notifyOwner(text).catch((err) => log.warn({ err }, "Could not tell the owner a group's daily budget is used up"));
     }
     return true;
   }

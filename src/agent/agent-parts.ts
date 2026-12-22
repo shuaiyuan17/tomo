@@ -45,7 +45,7 @@ import { createTakeoverService } from "./takeover-wiring.js";
 import { ChatCommandHandler, type ChatCommandDeps } from "./commands.js";
 import { ContextNudger } from "./context-nudger.js";
 import { subagentTranscriptExists } from "./cross-session-guard.js";
-import { DeferredGroupTurns, DeferredTurnStore } from "./deferred-group-turns.js";
+import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWaitNoticesDeps } from "./deferred-group-turns.js";
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
@@ -54,7 +54,9 @@ import { ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { GroupBudget } from "./group-budget.js";
 import { GroupPolicyWeb } from "./group-policy-web.js";
 import { InboundDispatcher, type InboundDispatcherDeps } from "./inbound-dispatcher.js";
-import { InboxReplay } from "./inbound-replay.js";
+import { InboundQueue, InboxCustody, SteeringGate, type InboundQueueDeps, type InboxCustodyDeps, type SteeringGateDeps } from "./inbound-queue.js";
+import { InboxReplay, type InboxReplayDeps } from "./inbound-replay.js";
+import { InboundTranscript, type InboundTranscriptDeps } from "./inbound-transcript.js";
 import { InboundTurns, type InboundTurnsDeps } from "./inbound-turns.js";
 import { InterruptedAgentNotices } from "./interrupted-agent-notices.js";
 import { LiveSessionManager } from "./live-session-manager.js";
@@ -78,7 +80,7 @@ import { createSessionRuntime, type SessionRuntimeDeps } from "./session-runtime
 import { sessionUsage } from "./session-usage.js";
 import { RewindCoordinator, type RewindCoordinatorDeps } from "./settled-rewind.js";
 import { openTaskLines } from "./subsessions/commands.js";
-import { TaskOwnerRouting } from "./subsessions/owner-routing.js";
+import { TaskOwnerRouting, type TaskOwnerRoutingDeps } from "./subsessions/owner-routing.js";
 import { openedPullRequests } from "./subsessions/pull-request-refs.js";
 import type { SubsessionService } from "./subsessions/service.js";
 import { SubsessionWakes } from "./subsessions/wakes.js";
@@ -169,39 +171,11 @@ export class AgentParts {
   /** Group turns waiting until the owner's session can be reloaded without their private context. */
   protected readonly deferredTurns = new DeferredGroupTurns({
     readiness: (key) => this.liveSessionManager.sharedTurnReadiness(key),
-    requeue: (key, turns, done) => this.inboundDispatcher.requeueDeferredTurns(key, turns, done),
-    tellWaiting: (_key, turns, never) => this.ownerNotices.notifyOwner(never
-      ? ownerT("notices")("group.waitingOwnerModel", this.inboundDispatcher.deferredTurnsLabel(turns))
-      : ownerT("notices")("group.waitingOwner", this.inboundDispatcher.deferredTurnsLabel(turns))),
-    giveUp: (key, turns) => this.inboundDispatcher.giveUpDeferredTurns(key, turns),
+    requeue: (key, turns, done) => this.inboundQueue.requeueDeferredTurns(key, turns, done),
+    tellWaiting: (key, turns, never) => this.groupWaitNotices.tellWaiting(key, turns, never),
+    giveUp: (key, turns) => this.groupWaitNotices.giveUpDeferredTurns(key, turns),
     maxWaitMs: () => (config.inboxReplayMaxAgeMinutes || DEFAULT_DEFERRED_MAX_MINUTES) * 60_000,
     store: new DeferredTurnStore(config.dbPath),
-  });
-  /** Mirror notes and the silent turns that wake a session for its tasks' notes. */
-  protected readonly taskRouting = new TaskOwnerRouting({
-    subsessions: () => this.subsessions,
-    router: () => this.router,
-    inbox: () => this.inbox,
-    dispatchInbound: (channel, message, resolution, inboxId) => this.inboundDispatcher.dispatchInbound(channel, message, resolution, inboxId),
-  });
-  protected readonly inboxReplay = new InboxReplay({
-    inbox: () => this.inbox,
-    router: () => this.router,
-    taskRouting: () => this.taskRouting,
-    pendingNotesQueue: () => this.pendingNotesQueue,
-    getChannel: (name) => this.getChannel(name),
-    queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
-    dispatchInbound: (channel, message, resolution, inboxId, recorded) => this.inboundDispatcher.dispatchInbound(channel, message, resolution, inboxId, recorded),
-    keepWaiting: (channel, message, resolution, inboxId, since) => {
-      this.deferredTurns.add(resolution.sessionKey, {
-        kind: "inbound", since, items: [{ channel, message, resolution, inboxId, userRecorded: true, deferredSince: since }],
-        passive: this.deliveryRouting.isPassiveListenGroup(channel.name, message.chatId),
-      }, false);
-    },
-    groupMessagesGivenUp: (key, messages, channelName) =>
-      this.inboundDispatcher.tellDeferredGivenUp(key, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []),
-    recordInboundItems: (pending, marker) => this.inboundDispatcher.recordInboundItems(pending, marker),
-    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
   });
   protected readonly interruptedNotices = new InterruptedAgentNotices({
     runningAgents: () => this.runningAgents,
@@ -249,12 +223,11 @@ export class AgentParts {
     stopping: () => this.stopping,
     sessionsDir: () => config.sessionsDir,
   });
-  /**
-   * Durable record of every accepted inbound message until a turn consumes
-   * it (see DurableInbox). Undefined when `config.inbox` is off or the log
-   * could not be opened: messages are then held in memory only.
-   */
-  protected readonly inbox = openInbox();
+  /** The durable inbox, and the throttle on owner notices about its faults (agent/inbound-queue.ts). */
+  protected readonly inboxCustody = new InboxCustody({
+    inbox: openInbox(),
+    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
+  } satisfies AllDeps<InboxCustodyDeps>);
   /** Subagents/background commands running per session, mirrored to disk (see running-agents-ledger.ts). */
   protected readonly runningAgents = openRunningAgents(this.sessions);
   protected detachRunningAgents: (() => void) | undefined = this.runningAgents?.attach(watchBus);
@@ -316,6 +289,19 @@ export class AgentParts {
     recordTurnOutcome: (sessionKey, ok) => { if (ok) this.lastGoodTurnAt.set(sessionKey, Date.now()); },
   } satisfies AllDeps<TurnRunnerDeps, "blockRetryDelayMs">);
   protected readonly router = this.openRouter();
+  /** How inbound text is framed and written to the transcript (agent/inbound-transcript.ts). */
+  protected readonly inboundTranscript = new InboundTranscript({
+    sessions: this.sessions,
+    router: this.router,
+    inbox: () => this.inboxCustody.inbox,
+  } satisfies AllDeps<InboundTranscriptDeps>);
+  /** What the owner is told about group turns waiting on the owner's session (agent/deferred-group-turns.ts). */
+  protected readonly groupWaitNotices = new GroupWaitNotices({
+    transcript: this.inboundTranscript,
+    inbox: () => this.inboxCustody.inbox,
+    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
+    queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
+  } satisfies AllDeps<GroupWaitNoticesDeps>);
   protected readonly ownerNotices: OwnerNotices = new OwnerNotices({
     sessions: this.sessions,
     router: this.router,
@@ -552,30 +538,6 @@ export class AgentParts {
     workspaceDir: () => config.workspaceDir,
     sdkSessionsDir: () => config.sdkSessionsDir,
   } satisfies AllDeps<RewindCoordinatorDeps>);
-  protected readonly inboundDispatcher: InboundDispatcher = new InboundDispatcher({
-    router: this.router,
-    sessions: this.sessions,
-    pauses: this.pauses,
-    blockedInbound: this.blockedInbound,
-    deferredTurns: this.deferredTurns,
-    turnScope: this.turnScope,
-    deliveryRouting: this.deliveryRouting,
-    liveSessionManager: this.liveSessionManager,
-    mcpOAuthManager: this.mcpOAuthManager,
-    taskRouting: this.taskRouting,
-    inboundTurns: () => this.inboundTurns,
-    backgroundTurns: () => this.backgroundTurns,
-    credentialBroker: () => this.credentialBroker,
-    permissionBroker: () => this.permissionBroker,
-    inbox: () => this.inbox,
-    hasSubsessions: () => this.subsessions !== undefined,
-    isOwnAudienceTurn: (key) => this.turnScope.isOwnAudienceTurn(key),
-    isStopping: () => this.stopping,
-    isRestoring: () => this.commands.isRestoring,
-    enqueueForSession: (key, task) => this.sessionQueue.enqueue(key, task),
-    queuePendingNote: (key, note) => this.pendingNotesQueue.queueNote(key, note),
-    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
-  } satisfies AllDeps<InboundDispatcherDeps>);
   protected readonly inboundTurns: InboundTurns = new InboundTurns({
     scope: this.turnScope,
     routing: this.deliveryRouting,
@@ -586,15 +548,12 @@ export class AgentParts {
     groupBudget: this.groupBudget,
     sandboxReload: this.sandboxReload,
     isRestoring: () => this.commands.isRestoring,
-    activateGroup: (channel, chatId) => this.inboundDispatcher.activateGroup(channel, chatId),
     // `text`: the message's words as its transcript line has them (formatGroupText), for react_to_message's Target.
     recordLatestInboundMessage: (key, channel, message, text) => this.proactive.recordLatestInboundMessage(key, channel, message, text),
-    appendInboundUser: (key, channel, message, content, opts) => this.inboundDispatcher.appendInboundUser(key, channel, message, content, opts),
-    deferInbound: (key, items, refused) => this.inboundDispatcher.deferInbound(key, items, refused),
+    deferInbound: (key, items, refused) => this.inboundQueue.deferInbound(key, items, refused),
     voiceReplier: () => this.voiceReplier,
-    ownerNoticeTarget: (sessionKey, turnKind, groupKey) => this.ownerNotices.ownerNoticeTarget(sessionKey, turnKind, groupKey),
-    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
-    groupLabels: (groups) => this.inboundDispatcher.groupLabels(groups),
+    ownerNotices: this.ownerNotices,
+    transcript: this.inboundTranscript,
   } satisfies AllDeps<InboundTurnsDeps>);
   protected readonly backgroundTurns: BackgroundTurns = new BackgroundTurns({
     scope: this.turnScope,
@@ -661,6 +620,59 @@ export class AgentParts {
   } satisfies AllDeps<SubsessionWiringDeps>);
   /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */
   readonly subsessions: SubsessionService | undefined = this.subsessionWiring.service;
+  /** The owner's messages to sub-sessions on the way in (agent/subsessions/owner-routing.ts). */
+  protected readonly taskRouting = new TaskOwnerRouting({
+    subsessions: () => this.subsessions,
+    router: this.router,
+    inbox: () => this.inboxCustody.inbox,
+  } satisfies AllDeps<TaskOwnerRoutingDeps>);
+  /** Whether inbound may steer into a running turn (agent/inbound-queue.ts). */
+  protected readonly steering = new SteeringGate({
+    liveSessions: this.liveSessionManager,
+    turnScope: this.turnScope,
+    routing: this.deliveryRouting,
+    deferredTurns: this.deferredTurns,
+  } satisfies AllDeps<SteeringGateDeps>);
+  /** Accepted inbound work until its turn starts: batcher, session queue, deferral, shutdown sweep (agent/inbound-queue.ts). */
+  protected readonly inboundQueue: InboundQueue = new InboundQueue({
+    sessionQueue: this.sessionQueue,
+    router: this.router,
+    pauses: this.pauses,
+    custody: this.inboxCustody,
+    transcript: this.inboundTranscript,
+    deferredTurns: this.deferredTurns,
+    turns: this.inboundTurns,
+    backgroundTurns: this.backgroundTurns,
+    taskRouting: this.taskRouting,
+    steering: this.steering,
+    routing: this.deliveryRouting,
+  } satisfies AllDeps<InboundQueueDeps>);
+  /** The front door: admission and the gates, the durable inbox, then the queue (agent/inbound-dispatcher.ts). */
+  protected readonly inboundDispatcher: InboundDispatcher = new InboundDispatcher({
+    router: this.router,
+    pauses: this.pauses,
+    blockedInbound: this.blockedInbound,
+    credentialBroker: this.credentialBroker,
+    permissionBroker: this.permissionBroker,
+    mcpOAuthManager: this.mcpOAuthManager,
+    taskRouting: this.taskRouting,
+    custody: this.inboxCustody,
+    queue: this.inboundQueue,
+    isStopping: () => this.stopping,
+    isRestoring: () => this.commands.isRestoring,
+  } satisfies AllDeps<InboundDispatcherDeps>);
+  /** What the durable inbox still holds from the previous run, settled once at start (agent/inbound-replay.ts). */
+  protected readonly inboxReplay = new InboxReplay({
+    inbox: () => this.inboxCustody.inbox,
+    router: this.router,
+    taskRouting: this.taskRouting,
+    pendingNotesQueue: this.pendingNotesQueue,
+    getChannel: (name) => this.getChannel(name),
+    queue: this.inboundQueue,
+    transcript: this.inboundTranscript,
+    waitNotices: this.groupWaitNotices,
+    notifyOwner: (text) => this.ownerNotices.notifyOwner(text),
+  } satisfies AllDeps<InboxReplayDeps>);
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
   readonly toolPorts: TomoToolPorts = {
     access: this.sessionAccess, turns: this.turnScope, send: this.proactive, sessions: this.sessions, compact: this.liveSessionManager,

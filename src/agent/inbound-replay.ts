@@ -5,28 +5,27 @@ import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
+import type { GroupWaitNotices } from "./deferred-group-turns.js";
 import { INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
+import type { InboundQueue } from "./inbound-queue.js";
+import type { InboundTranscript } from "./inbound-transcript.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
 import { taskMessageId, type TaskOwnerRouting } from "./subsessions/owner-routing.js";
 
-/** What settling the durable inbox at start needs from the agent. All read at call time. */
+/** What settling the durable inbox at start needs from the agent. The inbox is read at call time (a test swaps it). */
 export interface InboxReplayDeps {
   inbox(): DurableInbox | undefined;
-  router(): Pick<OwnerRouter, "ownerSessionKey">;
-  taskRouting(): TaskOwnerRouting;
-  pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith">;
+  router: Pick<OwnerRouter, "ownerSessionKey">;
+  taskRouting: Pick<TaskOwnerRouting, "taskHasOwnerMessage">;
+  pendingNotesQueue: Pick<PendingNotesQueue, "queueNotesWith" | "queueNote">;
   getChannel(name: string): Channel | undefined;
-  /** Queue a note for a session's next turn; false when it could not be kept. */
-  queuePendingNote(sessionKey: string, note: string): boolean;
-  /** Hand a message on to the session it resolves to (InboundDispatcher.dispatchInbound); `recorded` when its user entry is in the transcript already. */
-  dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">): boolean;
-  /** A group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
-  keepWaiting(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string, since: number): void;
-  /** A group's messages to the owner's session that came back too old to run: tell the owner, privately. False when that could be neither told nor put on record. */
-  groupMessagesGivenUp(sessionKey: string, messages: readonly IncomingMessage[], channelName: string): Promise<boolean>;
-  /** Write messages to the transcript with a not-processed marker (InboundDispatcher.recordInboundItems). */
-  recordInboundItems(pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name"> }>>, marker: string): void;
+  /** `dispatchInbound`: live ingress's path, `recorded` when its user entry is in the transcript already. `keepWaiting`: a group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
+  queue: Pick<InboundQueue, "dispatchInbound" | "keepWaiting">;
+  /** Writes messages to the transcript with a not-processed marker. */
+  transcript: Pick<InboundTranscript, "recordInboundItems">;
+  /** A group's messages to the owner's session that came back too old to run: the owner is told, privately. False when that could be neither told nor put on record. */
+  waitNotices: Pick<GroupWaitNotices, "tellDeferredGivenUp">;
   notifyOwner(text: OwnerText): Promise<boolean>;
 }
 
@@ -53,16 +52,20 @@ export class InboxReplay {
 
   // Shorthands for the deps the method below uses.
   private get inbox(): DurableInbox | undefined { return this.deps.inbox(); }
-  private get router(): Pick<OwnerRouter, "ownerSessionKey"> { return this.deps.router(); }
-  private get taskRouting(): TaskOwnerRouting { return this.deps.taskRouting(); }
-  private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith"> { return this.deps.pendingNotesQueue(); }
+  private get router(): Pick<OwnerRouter, "ownerSessionKey"> { return this.deps.router; }
+  private get taskRouting(): Pick<TaskOwnerRouting, "taskHasOwnerMessage"> { return this.deps.taskRouting; }
+  private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith"> { return this.deps.pendingNotesQueue; }
   private getChannel(name: string): Channel | undefined { return this.deps.getChannel(name); }
-  private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.queuePendingNote(sessionKey, note); }
+  private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.pendingNotesQueue.queueNote(sessionKey, note); }
   private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">): boolean {
-    return this.deps.dispatchInbound(channel, message, resolution, inboxId, recorded);
+    return this.deps.queue.dispatchInbound(channel, message, resolution, inboxId, recorded);
   }
-  private recordInboundItems(pending: Parameters<InboxReplayDeps["recordInboundItems"]>[0], marker: string): void {
-    this.deps.recordInboundItems(pending, marker);
+  private recordInboundItems(pending: Parameters<InboundTranscript["recordInboundItems"]>[0], marker: string): void {
+    this.deps.transcript.recordInboundItems(pending, marker);
+  }
+  /** A group's messages to the owner's session that came back too old to run, from one channel. */
+  private groupMessagesGivenUp(sessionKey: string, messages: readonly IncomingMessage[], channelName: string): Promise<boolean> {
+    return this.deps.waitNotices.tellDeferredGivenUp(sessionKey, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []);
   }
 
   /**
@@ -95,7 +98,7 @@ export class InboxReplay {
       }
       const channel = this.getChannel(rec.channel);
       if (channel && rec.waitingSince !== undefined) {
-        this.deps.keepWaiting(channel, restoreMessage(rec.message), rec.resolution, rec.id, rec.waitingSince);
+        this.deps.queue.keepWaiting(channel, restoreMessage(rec.message), rec.resolution, rec.id, rec.waitingSince);
         continue;
       }
       // A message to a sub-session is not answered late in a chat: it waits
@@ -183,7 +186,7 @@ export class InboxReplay {
       }
       stale.set(key, items.filter((item) => !item.message.isGroup));
       for (const [channelName, group] of byChannel) {
-        void this.deps.groupMessagesGivenUp(key, group.map((item) => item.message), channelName).then((settled) => {
+        void this.groupMessagesGivenUp(key, group.map((item) => item.message), channelName).then((settled) => {
           if (settled) this.recordInboundItems(new Map([[key, group]]), INBOX_STALE_NOT_PROCESSED);
           else log.warn({ sessionKey: key, count: group.length }, "Stale group messages could be neither recorded nor told; kept for the next start");
         }).catch((err) => log.error({ err, sessionKey: key }, "Could not give up stale group messages"));

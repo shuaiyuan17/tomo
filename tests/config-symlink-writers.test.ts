@@ -19,7 +19,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 const { CONFIG_PATH, CONFIG_BACKUP_PATH } = await import("../src/config.js");
 const { switchSessionModel } = await import("../src/agent/model-switch.js");
 const { OwnerAdoption } = await import("../src/agent/owner-adoption.js");
-const { InboundDispatcher } = await import("../src/agent/inbound-dispatcher.js");
+const { activateGroupChat } = await import("../src/agent/inbound-turns.js");
 const { loadConfig, saveConfig, CONFIG_PATH: CLI_CONFIG_PATH } = await import("../src/cli/config/shared.js");
 const { writeInitConfig } = await import("../src/cli/init.js");
 const { editMcpServers } = await import("../src/mcp/config-edit.js");
@@ -43,8 +43,6 @@ interface Writer {
   landed(saved: Saved): void;
 }
 
-type Dispatcher = InstanceType<typeof InboundDispatcher>;
-
 const WRITERS: Writer[] = [
   {
     name: "model switch",
@@ -64,9 +62,9 @@ const WRITERS: Writer[] = [
   {
     name: "group activation",
     seed: { model: "claude-sonnet-5-5" },
-    write: () => InboundDispatcher.prototype.activateGroup.call(
-      { deps: { router: { addToAllowlist: () => {} } } } as unknown as Dispatcher,
-      { name: "telegram", send: async () => {} } as unknown as Parameters<Dispatcher["activateGroup"]>[0],
+    write: () => activateGroupChat(
+      { addToAllowlist: () => {} },
+      { name: "telegram", send: async () => {} } as unknown as Parameters<typeof activateGroupChat>[1],
       "-100123",
     ),
     landed: (saved) => expect((saved.channels as Record<string, Saved>).telegram!.allowlist).toEqual(["-100123"]),

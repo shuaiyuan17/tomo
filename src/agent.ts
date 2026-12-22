@@ -354,7 +354,7 @@ export class Agent extends AgentParts {
     // a message accepted while another channel is still starting is already
     // dispatched by live ingress, and replaying it too would run it twice (or
     // misread its fresh turn as interrupted).
-    const recovered = this.inbox?.pending() ?? [];
+    const recovered = this.inboxCustody.inbox?.pending() ?? [];
     // Open (check, migrate, import the old notes file into) the database now,
     // not at the first note: damage is found at start, and the owner hears
     // about it below rather than at some later turn.
@@ -513,7 +513,7 @@ export class Agent extends AgentParts {
         // The batcher cannot grow any more. These messages were sent and will
         // not be answered; the transcript record makes that a visible
         // non-answer, not a silent drop.
-        this.inboundDispatcher.recordUnprocessedInbound();
+        this.inboundQueue.recordUnprocessedInbound();
 
         // A rewind still working would hold its key past shutdown (turns
         // parked behind it) or publish a fork mid-teardown. Abort it (it stops
@@ -542,7 +542,7 @@ export class Agent extends AgentParts {
           CHANNEL_TEARDOWN_TIMEOUT_MS,
           () => Promise.all(this.channels.map((ch) => ch.teardown())),
         );
-        this.inbox?.close();
+        this.inboxCustody.inbox?.close();
         // After teardown, so a DM refused while channels wound down is kept.
         this.ignoredDms?.flushPending();
       }
@@ -551,7 +551,7 @@ export class Agent extends AgentParts {
 
   /** Crash path for `recordUnprocessedInbound`, from `uncaughtException`: a synchronous transcript append, no awaits, no channels. */
   recordUnprocessedInboundOnCrash(): void {
-    this.inboundDispatcher.recordUnprocessedInbound();
+    this.inboundQueue.recordUnprocessedInbound();
   }
 
 }

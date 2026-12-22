@@ -1,8 +1,13 @@
+import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
+import { isGroupSessionKey } from "../sessions/keys.js";
 import type { ReplyTarget } from "../sessions/types.js";
 import { sharedTomoDb } from "../db/index.js";
+import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { UsageSource } from "../usage/ledger.js";
+import type { DurableInbox } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
+import { inboxIdsOf, type InboundTranscript } from "./inbound-transcript.js";
 
 /**
  * Group turns waiting for the owner's session to reload on the shared prompt
@@ -286,6 +291,66 @@ export class DeferredGroupTurns {
       }
     }, (err) => log.error({ err, sessionKey: key }, "Could not give up group turns that waited too long"));
   }
+}
+
+export interface GroupWaitNoticesDeps {
+  transcript: Pick<InboundTranscript, "groupLabels">;
+  /** Read at call time: a test swaps the inbox after construction. */
+  inbox: () => DurableInbox | undefined;
+  notifyOwner: (text: OwnerText) => Promise<boolean>;
+  queuePendingNote: (sessionKey: string, note: string) => boolean;
+}
+
+/** What the owner is told about group turns waiting on a session, and closing their inbox rows when they are given up. Holds no state. */
+export class GroupWaitNotices {
+  constructor(private readonly deps: GroupWaitNoticesDeps) {}
+
+  /** DeferredGroupTurnsDeps.tellWaiting. */
+  tellWaiting(_sessionKey: string, turns: readonly DeferredTurn[], never: boolean): Promise<boolean> {
+    return this.deps.notifyOwner(never
+      ? ownerT("notices")("group.waitingOwnerModel", this.deferredTurnsLabel(turns))
+      : ownerT("notices")("group.waitingOwner", this.deferredTurnsLabel(turns)));
+  }
+
+  /** DeferredGroupTurnsDeps.giveUp. Goes through `this.tellDeferredGivenUp`, which a test spies on. */
+  async giveUpDeferredTurns(key: string, turns: readonly DeferredTurn[]): Promise<boolean> {
+    const settled = await this.tellDeferredGivenUp(
+      key,
+      deferredTurnGroups(turns),
+      turns.length,
+      turns.flatMap((turn) => (turn.kind === "background" ? [turn.turn.what] : [])),
+    );
+    if (settled) this.deps.inbox()?.markDone(turns.flatMap((turn) => (turn.kind === "inbound" ? inboxIdsOf(turn.items) : [])));
+    else log.warn({ sessionKey: key }, "Given-up group turns could be neither recorded nor told; their records stay open for the next start");
+    return settled;
+  }
+
+  async tellDeferredGivenUp(sessionKey: string, groups: readonly string[], count: number, background: readonly string[]): Promise<boolean> {
+    const label = this.deps.transcript.groupLabels(groups);
+    let ownerTold = false;
+    try {
+      ownerTold = await this.deps.notifyOwner(ownerT("notices")("group.gaveUpOwner", { group: label, count }));
+    } catch (err) {
+      log.warn({ err }, "Could not tell the owner about group turns that were given up");
+    }
+    const noted = this.deps.queuePendingNote(sessionKey, markOwnerAudience(formatTomoEvent(
+      "summon-busy",
+      `${count} turn(s) from the group ${neutralizeTomoEventTags(label)} waited too long for this session and were not run${background.length > 0 ? ` (${background.join("; ")})` : ""}. Nothing reached you for them; a message from the group is in the conversation history. The group was told nothing. ${ownerTold
+        ? "The owner has been sent a notice about it."
+        : "The owner could NOT be told (their chat was unreachable): tell them, with send_message if this turn's own reply is not delivered to them."}`,
+    )));
+    return noted || ownerTold;
+  }
+
+  private deferredTurnsLabel(turns: readonly DeferredTurn[]): { group: string; count: number } {
+    return { group: this.deps.transcript.groupLabels(deferredTurnGroups(turns)), count: turns.length };
+  }
+}
+
+function deferredTurnGroups(turns: readonly DeferredTurn[]): string[] {
+  return [...new Set(turns.flatMap((turn) => (turn.kind === "inbound"
+    ? turn.items.map((it) => `${it.channel.name}:${it.message.chatId}`)
+    : turn.turn.audiences.filter((a) => isGroupSessionKey(a)))))];
 }
 
 /** Messages of passive groups that waited next to each other become one turn, as a batch that piled up behind a turn does. */

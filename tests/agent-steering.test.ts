@@ -328,7 +328,7 @@ describe("a mixed-audience batch steered into a silent turn", () => {
     );
     await waitFor(() => expect(getLiveSession(agent, "dm:shuai").isBusy()).toBe(true));
 
-    void agent["inboundDispatcher"].processInboundItems([
+    void agent["inboundQueue"].processInboundItems([
       {
         channel: tg,
         message: makeMsg({ chatId: "12345", text: dmText }),

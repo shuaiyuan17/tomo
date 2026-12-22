@@ -53,7 +53,7 @@ interface Internals {
     liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }>;
   };
   promptVariantFor(key: string): { shared: boolean; required: boolean };
-  inboundDispatcher: { steerNeedsSharedPrompt(key: string, items: unknown[]): boolean };
+  steering: { steerNeedsSharedPrompt(key: string, items: unknown[]): boolean };
 }
 const internals = (agent: AgentInstance) => agent as unknown as Internals;
 
@@ -321,7 +321,7 @@ describe("steering and the prompt variant", () => {
       expect(ran("GROUP-MIDTURN")).toEqual([]);
     });
     // While it waits behind the owner's turn, shutdown can still find it.
-    const queued = [...agent["inboundDispatcher"].queuedInbound.values()];
+    const queued = [...agent["inboundQueue"].queuedInbound.values()];
     expect(queued.some((work) => work.items.some((item) => item.message.text === "GROUP-MIDTURN"))).toBe(true);
 
     release();
@@ -351,7 +351,7 @@ describe("steering and the prompt variant", () => {
     const live = internals(agent).liveSessionManager.liveSessions.get(OWNER)!;
     // The ingress check passes (as when the session is replaced between it
     // and injection): only the manager's own check is left.
-    internals(agent).inboundDispatcher.steerNeedsSharedPrompt = () => false;
+    internals(agent).steering.steerNeedsSharedPrompt = () => false;
 
     await tg.simulateMessage(passive());
     await expectNoChangeFor(() => {
@@ -381,7 +381,7 @@ describe("a coalesced batch whose steer is declined", () => {
     await tg.simulateMessage(ownerMsg("OWNER-LONG"));
     await waitFor(() => expect(internals(agent).liveSessionManager.liveSessions.get(OWNER)?.isBusy()).toBe(true));
     internals(agent).router.summonGroup("imessage", IM_GROUP);
-    internals(agent).inboundDispatcher.steerNeedsSharedPrompt = () => false;
+    internals(agent).steering.steerNeedsSharedPrompt = () => false;
 
     // Two fragments inside the settle window: one batch, one steer.
     await im.simulateMessage(makeMsg({ chatId: IM_GROUP, isGroup: true, senderName: "Alice", text: "BATCH-ONE" }));

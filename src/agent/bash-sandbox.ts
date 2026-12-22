@@ -79,8 +79,9 @@ export interface ResolvedSandboxPolicy {
 /**
  * The sandbox profile for a group turn's shell: default deny. SBPL applies the
  * last matching rule (measured), so every allow comes first and the permanent
- * denies last. Outbound IP is open except to localhost (which on macOS covers
- * the machine's LAN address too) unless the policy allows it; Unix sockets only
+ * denies last. Outbound IPv4 is open except to localhost (which on macOS covers
+ * the machine's LAN and tailnet addresses too) unless the policy allows it,
+ * IPv6 closed; Unix sockets only
  * to the resolver, since daemons here run outside the sandbox. `stat` is open
  * everywhere: `ls`, `realpath` and git need it, and it shows no contents.
  */
@@ -102,7 +103,12 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...policy.readFiles.map((file) => `(allow file-read* (literal ${sandboxLiteral(file)}))`),
     ...policy.writeDirs.map((dir) => `(allow file-read* file-write* ${sub(dir)})`),
     ...(policy.toolTempFiles ? [`(allow file-write-create (regex #"${TOOL_TEMP_FILES}"))`] : []),
-    `(allow network-outbound (remote ip "*:*"))`,
+    // IPv4 only. `localhost` below does not cover the IPv4-mapped IPv6 forms
+    // of this machine's addresses (`::ffff:<LAN address>` on macOS 27, also
+    // `::ffff:127.0.0.1` on macOS 26), and a host can be named only as `*` or
+    // `localhost`, so IPv6 is not opened at all: a dual-stack host is reached
+    // over IPv4, an IPv6-only one not.
+    `(allow network-outbound (remote ip4 "*:*"))`,
     `(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))`,
     ...(policy.localhost
       ? policy.localhost.closedPorts.map((port) => `(deny network-outbound (remote ip "localhost:${port}"))`)

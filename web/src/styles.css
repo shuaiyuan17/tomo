@@ -404,10 +404,14 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
   contain: paint; /* Not overflow: in Safari that moves an inline block's text off the line's baseline. */
-  --veil: var(--pressed, var(--hovered, var(--surface)));
+  /* The row's hover fades in, so its colour here does too, in the same time; a press is there at once. */
+  --ground: var(--hovered, var(--surface));
+  transition: --ground var(--ground-fade, 200ms) var(--default-transition-timing-function);
+  --veil: color-mix(in srgb, var(--foreground) var(--pressed, 0%), var(--ground));
   /* On paper the glint is paler than the text: the veil is clear but for the glint. In the dark it is brighter: the veil dims all but the glint. */
   --shimmer-text: var(--shimmer-base); --shimmer-rest: transparent; --shimmer-peak: color-mix(in srgb, var(--veil) 72%, transparent);
 }
+[data-slot="trace-collapsible-trigger"] { --ground-fade: var(--default-transition-duration); }
 .dark :is(.shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"]) {
   --shimmer-text: var(--shimmer-glint); --shimmer-rest: color-mix(in srgb, var(--veil) 64%, transparent); --shimmer-peak: transparent;
 }
@@ -593,6 +597,7 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
 @property --fade { syntax: "<number>"; inherits: false; initial-value: 1; }
 @property --lift { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --grow { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --ground { syntax: "<color>"; inherits: true; initial-value: transparent; }
 /* A background says which colour lies under the text on it (the shimmer's veil is cut from it), whatever variant sets it. */
 @utility bg-background { --surface: var(--background); --hovered: initial; --pressed: initial; }
 @utility bg-card { --surface: var(--card); --hovered: initial; --pressed: initial; }
@@ -623,7 +628,7 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
 }
 [data-press="row"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) {
   background-image: linear-gradient(color-mix(in srgb, var(--foreground) 4.5%, transparent) 0 0);
-  --pressed: color-mix(in srgb, var(--foreground) 4.5%, var(--hovered, var(--surface)));
+  --pressed: 4.5%;
 }
 
 /* Home in the light theme (home-page.tsx): the room sits in a warm dusk that fades into the paper,

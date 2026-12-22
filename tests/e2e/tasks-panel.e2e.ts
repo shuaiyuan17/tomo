@@ -316,7 +316,7 @@ it("the veil over a shimmering text has the colour it lies on: on the page, a ca
       holder.id = "veil-check";
       holder.className = place === "card" ? "bg-card" : place === "page" ? "bg-background" : document.querySelector(place)!.className;
       holder.style.cssText = "position: fixed; inset: 0 auto auto 0; z-index: 9999; width: 300px; height: 100px; padding: 10px; translate: none; transform: none;";
-      holder.innerHTML = '<button type="button" data-press="row" class="flex w-full p-3 hover:bg-foreground/[0.06]" style="transition: none"><span class="shimmer" style="width: 200px">&nbsp;</span></button>';
+      holder.innerHTML = '<button type="button" data-press="row" class="flex w-full p-3 transition-[background-color,opacity] duration-200 hover:bg-foreground/[0.06]"><span class="shimmer" style="width: 200px">&nbsp;</span></button>';
       document.body.append(holder);
       for (const a of holder.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1_000; }
     }, place);
@@ -324,7 +324,11 @@ it("the veil over a shimmering text has the colour it lies on: on the page, a ca
     const box = (await row.boundingBox())!, clip = { x: box.x + 6, y: box.y + 6, width: box.width - 12, height: box.height - 12 };
     await page.mouse.move(700, 700);
     expect(await spread(await page.screenshot({ clip })), at).toBeLessThanOrEqual(ROUNDING);
+    // Early in the hover's fade, then after it.
     await row.hover();
+    await page.locator("#veil-check").evaluate((el) => { for (const a of el.getAnimations({ subtree: true })) if (a instanceof CSSTransition) { a.pause(); a.currentTime = 20; } });
+    expect(await spread(await page.screenshot({ clip })), `${at}, fading in`).toBeLessThanOrEqual(ROUNDING);
+    await page.locator("#veil-check").evaluate((el) => { for (const a of el.getAnimations({ subtree: true })) if (a instanceof CSSTransition) a.finish(); });
     expect(await spread(await page.screenshot({ clip })), `${at}, hovered`).toBeLessThanOrEqual(ROUNDING);
     await page.mouse.down();
     expect(await spread(await page.screenshot({ clip })), `${at}, pressed`).toBeLessThanOrEqual(ROUNDING);
@@ -332,6 +336,20 @@ it("the veil over a shimmering text has the colour it lies on: on the page, a ca
     await page.locator("#veil-check").evaluate((el) => el.remove());
   }
   await reader.close();
+});
+
+it("the veil's colour fades in the time the row's does: a task's, and a step's in the chat", async () => {
+  const times = await page.evaluate(() => {
+    const box = document.createElement("div");
+    box.innerHTML = '<button class="transition-[background-color,opacity] duration-200"><span class="shimmer">a</span></button><button data-slot="trace-collapsible-trigger" class="transition-colors"><span data-slot="trace-line" data-status="running"><span data-slot="trace-title">b</span></span></button>';
+    document.body.append(box);
+    const time = (el: Element) => { const style = getComputedStyle(el); return `${style.transitionDuration.split(",")[0]} ${style.transitionTimingFunction.split(/,(?! )|(?<=\)),/)[0]}`; };
+    const out = [...box.querySelectorAll("button")].map((row) => [time(row), time(row.querySelector(".shimmer, [data-slot=trace-title]")!)]);
+    box.remove();
+    return out;
+  });
+  for (const [row, veil] of times) expect(veil).toBe(row);
+  expect(times[0]![0]).not.toBe(times[1]![0]);
 });
 
 it("a compaction's notice fits the narrow sidebar (≤800px) instead of starting off the screen's left edge", async () => {

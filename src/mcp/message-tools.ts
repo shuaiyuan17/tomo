@@ -4,7 +4,22 @@ import { isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
 import { noteSendAttempt } from "../agent/send-attempts.js";
 import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
+import type { ChatReach } from "../agent/proactive-send.js";
 import type { CallerScope } from "./caller-scope.js";
+
+/**
+ * The chats this turn may react, edit, unsend or rename in, and list: a group's
+ * turn (its own session, or summoned into the owner's) its own chat only, a
+ * turn whose messages span several chats none. Judged per call, like the
+ * private-memory bar it follows: no bar is the owner's own turn (or a
+ * `groupFullAccess` group's), which reaches every chat.
+ */
+function chatReach({ barFor, groupOf }: CallerScope): ChatReach {
+  const bar = barFor();
+  if (!bar) return "any";
+  const group = groupOf(bar);
+  return (group === undefined ? undefined : parseRawSessionKey(group)) ?? "none";
+}
 
 /** Delegate-to-self is not blocked (ProactiveSendService.delegateToSession). */
 export function buildMessageTools(scope: CallerScope): RuntimeTool[] {
@@ -18,7 +33,7 @@ export function buildMessageTools(scope: CallerScope): RuntimeTool[] {
   ];
 }
 
-function listSessionsTool({ send }: CallerScope): RuntimeTool {
+function listSessionsTool(scope: CallerScope): RuntimeTool {
   return defineTool(
     "list_sessions",
     [
@@ -27,10 +42,12 @@ function listSessionsTool({ send }: CallerScope): RuntimeTool {
       "Use this when you're not sure which group key to send to (group titles can be vague or renamed; participants help disambiguate).",
       "",
       "Returns: { owner: { name, displayName? } | null, identities: [{ name }] (deprecated alias of owner), groups: [{ key, title?, participants? }] }. Pass the owner's `name` (or \"owner\") or a group's `key` to send_message.",
+      "",
+      "On a group's turn, `groups` holds that group alone.",
     ].join("\n"),
     {},
     async () => {
-      const catalog = send.listSessionCatalog();
+      const catalog = scope.send.listSessionCatalog(chatReach(scope));
       return textResult(JSON.stringify(catalog, null, 2));
     },
     {
@@ -105,13 +122,13 @@ function sendMessageTool({ send, key: callerSessionKey }: CallerScope): RuntimeT
   );
 }
 
-function renameGroupChatTool({ send }: CallerScope): RuntimeTool {
+function renameGroupChatTool(scope: CallerScope): RuntimeTool {
   return defineTool(
     "rename_group_chat",
     [
       "Rename a real group chat in Telegram or iMessage.",
       "",
-      "Use only when the user explicitly asks to change the group chat title. This mutates the actual chat title visible to participants.",
+      "Use only when the user explicitly asks to change the group chat title. This mutates the actual chat title visible to participants. On a group's turn, only that group can be renamed.",
       "",
       "Target must be a group session key from `list_sessions` (for example `telegram:-1001234567` or `imessage:iMessage;+;chat...`). Do not pass identity names or DM sessions.",
       "",
@@ -126,7 +143,7 @@ function renameGroupChatTool({ send }: CallerScope): RuntimeTool {
       ),
     },
     async ({ target, title }) => {
-      const result = await send.renameGroupChat(target, title);
+      const result = await scope.send.renameGroupChat(target, title, chatReach(scope));
 
       if (result.ok) {
         return textResult("OK. Group chat title renamed.");
@@ -139,7 +156,8 @@ function renameGroupChatTool({ send }: CallerScope): RuntimeTool {
   );
 }
 
-function reactToMessageTool({ send, turns, key: callerSessionKey, isOwnAudience }: CallerScope): RuntimeTool {
+function reactToMessageTool(scope: CallerScope): RuntimeTool {
+  const { send, turns, key: callerSessionKey, isOwnAudience } = scope;
   /** A message from the group the turn in flight answers (scopedCallerKey: a summoned group's own key). */
   const fromTurnGroup = (message: { channel: string; chatId: string }): boolean => {
     const scoped = turns.scopedCallerKey(callerSessionKey);
@@ -153,7 +171,7 @@ function reactToMessageTool({ send, turns, key: callerSessionKey, isOwnAudience 
       "",
       "Use for lightweight acknowledgements like liking, loving, laughing at, emphasizing, questioning, or removing a reaction from a message.",
       "",
-      "The target is normally the current Session key from the system prompt. For another conversation, pass an identity name or session key. Without `match`, the tool reacts to the latest inbound provider message recorded for that session since Tomo started.",
+      "The target is normally the current Session key from the system prompt. For another conversation, pass an identity name or session key (not on a group's turn: it reacts in its own chat only). Without `match`, the tool reacts to the latest inbound provider message recorded for that session since Tomo started.",
       "",
       "`match` is a case-insensitive substring of the target message's text, searched over the chat's recent messages (newest first, seen since Tomo started). If nothing matches, the tool errors and nothing is sent.",
       "",
@@ -174,7 +192,7 @@ function reactToMessageTool({ send, turns, key: callerSessionKey, isOwnAudience 
       ),
     },
     async ({ target, reaction, match, remove }) => {
-      const result = await send.reactToMessage(target, reaction, remove, match);
+      const result = await send.reactToMessage(target, reaction, remove, match, chatReach(scope));
 
       if (result.ok) {
         // `Target:` only for this transcript's own messages, and on a summoned
@@ -192,7 +210,7 @@ function reactToMessageTool({ send, turns, key: callerSessionKey, isOwnAudience 
   );
 }
 
-function editMessageTool({ send }: CallerScope): RuntimeTool {
+function editMessageTool(scope: CallerScope): RuntimeTool {
   return defineTool(
     "edit_message",
     [
@@ -200,7 +218,7 @@ function editMessageTool({ send }: CallerScope): RuntimeTool {
       "",
       "Use when the user asks to fix or reword something Tomo just sent, or right after catching your own mistake (typo, wrong detail) in a delivered message.",
       "",
-      "The target is normally the current Session key from the system prompt. `match` is a case-insensitive substring of the message's current text, searched over Tomo's own recent messages in the chat (newest first). Without `match`, the most recent message Tomo sent there is edited. Only messages sent since Tomo started are targetable. Long replies ship as multiple provider messages — each is edited separately, so use `match` to pick the right one.",
+      "The target is normally the current Session key from the system prompt; a group's turn can edit only in its own chat. `match` is a case-insensitive substring of the message's current text, searched over Tomo's own recent messages in the chat (newest first). Without `match`, the most recent message Tomo sent there is edited. Only messages sent since Tomo started are targetable. Long replies ship as multiple provider messages — each is edited separately, so use `match` to pick the right one.",
       "",
       "Platform limits: Telegram bots can edit their own messages for ~48 hours; the message shows an \"edited\" label. iMessage edits go through the imsg IMCore bridge (`imsg launch`) and are refused outright on macOS 26, where Apple removed the edit selectors OS-wide; where they do work, Apple allows edits only within 15 minutes of sending (max 5 edits, recipients can view the edit history), and pre-iOS 16 recipients see the edit as a separate \"Edited to: ...\" message. Telegram edits are capped at 4096 characters.",
     ].join("\n"),
@@ -216,7 +234,7 @@ function editMessageTool({ send }: CallerScope): RuntimeTool {
       ),
     },
     async ({ target, new_text, match }) => {
-      const result = await send.editSentMessage(target, new_text, match);
+      const result = await scope.send.editSentMessage(target, new_text, match, chatReach(scope));
 
       if (result.ok) {
         return textResult("OK. Message edited.");
@@ -229,7 +247,7 @@ function editMessageTool({ send }: CallerScope): RuntimeTool {
   );
 }
 
-function unsendMessageTool({ send }: CallerScope): RuntimeTool {
+function unsendMessageTool(scope: CallerScope): RuntimeTool {
   return defineTool(
     "unsend_message",
     [
@@ -237,7 +255,7 @@ function unsendMessageTool({ send }: CallerScope): RuntimeTool {
       "",
       "Use when the user asks to retract something Tomo sent, or right after an accidental or clearly wrong send. For fixing a typo or detail, prefer edit_message — unsending is more disruptive.",
       "",
-      "Targeting works like edit_message: `match` is a case-insensitive substring searched over Tomo's own recent messages in the chat (newest first); without it, the most recent message Tomo sent there is unsent. Only messages sent since Tomo started are targetable, and long replies ship as multiple provider messages that must be unsent one by one.",
+      "Targeting works like edit_message (a group's turn: its own chat only): `match` is a case-insensitive substring searched over Tomo's own recent messages in the chat (newest first); without it, the most recent message Tomo sent there is unsent. Only messages sent since Tomo started are targetable, and long replies ship as multiple provider messages that must be unsent one by one.",
       "",
       "Platform limits: Telegram bots can delete their own messages for ~48 hours; deletion is silent (no placeholder). iMessage unsend goes through the imsg IMCore bridge (`imsg launch`), Apple allows unsend only within 2 minutes of sending, recipients see a \"message was unsent\" notice, and pre-iOS 16 recipients keep the original text.",
     ].join("\n"),
@@ -250,7 +268,7 @@ function unsendMessageTool({ send }: CallerScope): RuntimeTool {
       ),
     },
     async ({ target, match }) => {
-      const result = await send.unsendMessage(target, match);
+      const result = await scope.send.unsendMessage(target, match, chatReach(scope));
 
       if (result.ok) {
         return textResult("OK. Message unsent.");

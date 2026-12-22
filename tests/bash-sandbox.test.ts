@@ -280,6 +280,13 @@ describe("sandboxProfileText", () => {
     expect(profile).not.toContain("(allow network*)");
   });
 
+  it("with localhost on, closes Tomo's own ports after the outbound allow, and nothing else on this machine", () => {
+    const open = sandboxProfileText({ ...resolvedProfile(), localhost: { closedPorts: [9465, 9464, 443] } }).split("\n");
+    const allow = open.indexOf(`(allow network-outbound (remote ip4 "*:*"))`);
+    for (const port of [9465, 9464, 443]) expect(open.indexOf(`(deny network-outbound (remote ip "localhost:${port}"))`), String(port)).toBeGreaterThan(allow);
+    expect(open).not.toContain(`(deny network-outbound (remote ip "localhost:*"))`);
+  });
+
   it("refuses the mach services that reach outside the sandbox, last", () => {
     expect(at(`(deny mach-lookup (global-name "com.apple.SecurityServer"))`)).toBeGreaterThan(at("(allow mach-lookup)"));
   });

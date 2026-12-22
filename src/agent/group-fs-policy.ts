@@ -128,8 +128,8 @@ export interface GroupPathPolicy {
   writeDenyFolder?: { name: string; within: string[] };
   /** A protected entry is a symlink whose target cannot be established: no shell, no file tools. */
   unresolvable?: string;
-  /** The shell may connect to services on this machine. */
-  localhost?: boolean;
+  /** The shell may connect to services on this machine, but for `closedPorts`. */
+  localhost?: { closedPorts: readonly number[] };
   /** The group's own temp directory, which its shell is pointed at (group-temp.ts). Absent: the shared ones. */
   tempDir?: string;
   /** All groups' temp directories by prefix, the turn's own excepted (real paths). */

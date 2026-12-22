@@ -43,7 +43,7 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { attachmentBarredFor, attachmentRefusalReason, privateMemoryGate, SHELL_OFF_DENIAL, webAttachmentRefused } = await import("../src/agent/private-memory-guard.js");
+const { attachmentBarredFor, attachmentRefusalReason, privateMemoryGate, SHELL_OFF_DENIAL, tomoListenerPorts, webAttachmentRefused } = await import("../src/agent/private-memory-guard.js");
 const { OutgoingMediaStore } = await import("../src/web/outgoing-media.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
@@ -540,10 +540,9 @@ describe("shell", () => {
 });
 
 describe("localhost", () => {
-  let server: Server;
   /** A service of the owner's on this machine, outside the sandbox: it hands out the private note. */
   async function serve(): Promise<number> {
-    server = createServer((req, res) => {
+    const server: Server = createServer((req, res) => {
       res.end(req.url === "/note" ? readFileSync(PRIVATE, "utf8") : "none");
     });
     await new Promise<void>((r) => server.listen(0, "::", () => r()));
@@ -570,6 +569,38 @@ describe("localhost", () => {
     expect(sh(entry, `cat '${PRIVATE}' '${join(fx.home, ".ssh", "id")}'`).out).not.toContain("SECRET");
     expect(may(entry, "Read", PRIVATE)).toBe(false);
   }, 20_000);
+
+  it("closes the web and metrics ports, and the external origin's port: its own, else its scheme's", () => {
+    try {
+      Object.assign(live.config, { web: { enabled: true, port: 9465 }, metrics: { enabled: false, port: 9464 } });
+      expect(tomoListenerPorts()).toEqual([9465, 9464]);
+      live.config.web = { enabled: true, port: 9465, externalOrigin: "https://mac.tail1234.ts.net" };
+      expect(tomoListenerPorts()).toEqual([9465, 9464, 443]);
+      live.config.web = { enabled: true, port: 9465, externalOrigin: "https://mac.tail1234.ts.net:8443" };
+      expect(tomoListenerPorts()).toEqual([9465, 9464, 8443]);
+    } finally {
+      delete live.config.web;
+      delete live.config.metrics;
+    }
+  });
+
+  it.skipIf(!runs)("on: Tomo's own web and metrics ports and the external origin's (Tailscale Serve's) stay closed, on every address of this machine; another service still answers", async () => {
+    // `serve` stands in for Serve too: the profile can only name this machine and a port, so the port is what it closes.
+    const [web, metrics, served, other] = [await serve(), await serve(), await serve(), await serve()];
+    Object.assign(live.config, { web: { enabled: true, port: web, externalOrigin: `https://mac.tail1234.ts.net:${served}` }, metrics: { enabled: true, port: metrics } });
+    try {
+      const entry: GroupPolicyEntry = { localhost: true, privateMemory: "not-loaded" };
+      for (const port of [web, metrics, served]) {
+        for (const host of ["127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]", ...own, ...own.map((a) => `[::ffff:${a}]`)]) {
+          expect(await shAsync(entry, `curl -s -m 5 -H 'Tailscale-User-Login: owner@example.com' 'http://${host}:${port}/note'`), `${host}:${port}`).toBe("");
+        }
+      }
+      expect(await shAsync(entry, `curl -s -m 5 'http://127.0.0.1:${other}/note'`)).toBe("SECRET\n");
+    } finally {
+      delete live.config.web;
+      delete live.config.metrics;
+    }
+  }, 60_000);
 });
 
 it.skipIf(!runs)("a folder a start-up file's link passes through is refused; were it allowed, the group could change what runs", () => {

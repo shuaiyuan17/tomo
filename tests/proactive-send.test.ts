@@ -31,6 +31,7 @@ vi.mock("../src/logger.js", () => ({
 }));
 
 const { ProactiveSendService } = await import("../src/agent/proactive-send.js");
+type ChatReach = import("../src/agent/proactive-send.js").ChatReach;
 type Deps = ConstructorParameters<typeof ProactiveSendService>[0];
 
 class FakeChannel implements Channel {
@@ -827,6 +828,95 @@ describe("ProactiveSendService.listSessionCatalog", () => {
       { key: "telegram:-100999" },
     ]);
     mockConfig.identities = [];
+  });
+});
+
+describe("ProactiveSendService: a group's turn acts only in its own chat", () => {
+  const GROUP = { channelName: "telegram", chatId: "-100grp" };
+  const own = (id: string, text: string): RecentChatMessage => ({ id, text, timestamp: 1, fromMe: true });
+  const theirs = (id: string, text: string): RecentChatMessage => ({ id, text, timestamp: 1, fromMe: false });
+  const refusedFor = (r: { ok: boolean; error?: string }) => !r.ok && /only on that chat's own messages/.test(r.error ?? "");
+
+  it("react, edit, unsend and rename elsewhere are refused before the chat is read; its own chat works", async () => {
+    const h = makeHarness();
+    const reads: string[] = [];
+    h.channel.recentMessages = (chatId) => { reads.push(chatId); return [own("m1", "hello there"), theirs("t1", "hello there")]; };
+    h.service.recordLatestInboundMessage("telegram:12345", h.channel, { id: "dm-1", chatId: "12345", senderName: "Owner", text: "private", timestamp: 1 });
+
+    expect(refusedFor(await h.service.reactToMessage("telegram:12345", "like", false, undefined, GROUP))).toBe(true);
+    expect(refusedFor(await h.service.reactToMessage("telegram:12345", "like", false, "hello", GROUP))).toBe(true);
+    expect(refusedFor(await h.service.editSentMessage("telegram:12345", "changed", undefined, GROUP))).toBe(true);
+    expect(refusedFor(await h.service.editSentMessage("telegram:12345", "changed", "hello", GROUP))).toBe(true);
+    expect(refusedFor(await h.service.unsendMessage("telegram:12345", undefined, GROUP))).toBe(true);
+    expect(refusedFor(await h.service.renameGroupChat("telegram:-100other", "Renamed", GROUP))).toBe(true);
+    expect(reads).toEqual([]);
+    expect([h.channel.reacted, h.channel.edited, h.channel.unsent, h.channel.renamed, h.titles]).toEqual([[], [], [], [], []]);
+
+    expect(await h.service.reactToMessage("telegram:-100grp", "like", false, "hello", GROUP)).toEqual({ ok: true });
+    expect(await h.service.editSentMessage("telegram:-100grp", "changed", undefined, GROUP)).toEqual({ ok: true });
+    expect(await h.service.unsendMessage("telegram:-100grp", "hello", GROUP)).toEqual({ ok: true });
+    expect(await h.service.renameGroupChat("telegram:-100grp", "Renamed", GROUP)).toEqual({ ok: true });
+    expect(reads).toEqual(["-100grp", "-100grp", "-100grp"]);
+  });
+
+  it("the owner's session key reaches only the latest message when it is the group's own (a summoned turn)", async () => {
+    const h = makeHarness({ dmReplyTarget: () => ({ channelName: "telegram", chatId: "12345" }) });
+    mockConfig.identities = [{ name: "owner" }];
+    try {
+      h.service.recordLatestInboundMessage("dm:owner", h.channel, { id: "g-1", chatId: "-100grp", senderName: "Bob", text: "hi", timestamp: 1, isGroup: true });
+      expect(await h.service.reactToMessage("dm:owner", "like", false, undefined, GROUP)).toMatchObject({ ok: true });
+      // The owner wrote since: the latest message is no longer the group's.
+      h.service.recordLatestInboundMessage("dm:owner", h.channel, { id: "dm-2", chatId: "12345", senderName: "Owner", text: "private", timestamp: 2 });
+      expect(refusedFor(await h.service.reactToMessage("dm:owner", "like", false, undefined, GROUP))).toBe(true);
+      expect(h.channel.reacted).toEqual([{ chatId: "-100grp", messageId: "g-1", reaction: "like", remove: false }]);
+    } finally {
+      mockConfig.identities = [];
+    }
+  });
+
+  it("tells a group's turn nothing about which session keys exist: an unknown target gets the out-of-reach answer", async () => {
+    const known = new Set(["telegram:-100grp", "telegram:-100other", "telegram:12345"]);
+    const h = makeHarness({ sessionReplyTarget: (key) => (known.has(key) ? replyTargetFromRawSessionKey(key) : undefined) });
+    const answers = async (target: string, reach: ChatReach) => [
+      await h.service.reactToMessage(target, "like", false, undefined, reach),
+      await h.service.editSentMessage(target, "changed", undefined, reach),
+      await h.service.unsendMessage(target, undefined, reach),
+      await h.service.renameGroupChat(target, "Renamed", reach),
+    ];
+    for (const reach of [GROUP, "none"] as const) {
+      const missing = await answers("telegram:-100missing", reach);
+      expect(missing).toEqual(await answers("telegram:-100other", reach));
+      // A DM key, which is no group: the same answer again, not "not a group chat".
+      expect(missing).toEqual(await answers("telegram:12345", reach));
+    }
+    for (const result of await answers("telegram:-100missing", "any")) expect(result).toMatchObject({ ok: false, error: expect.stringContaining("Unknown target") });
+  });
+
+  it("a turn spanning several chats acts in none; the owner's own turn in any", async () => {
+    const h = makeHarness();
+    h.channel.recent = [own("m1", "hello")];
+    const none = await h.service.unsendMessage("telegram:-100grp", undefined, "none");
+    expect(none).toMatchObject({ ok: false, error: expect.stringContaining("more than one chat") });
+    expect(await h.service.renameGroupChat("telegram:-100grp", "X", "none")).toMatchObject({ ok: false });
+    expect(h.channel.unsent).toEqual([]);
+    expect(await h.service.unsendMessage("telegram:-100grp", undefined, "any")).toEqual({ ok: true });
+  });
+
+  it("list_sessions names a group's turn its own group only, a turn spanning several chats none", () => {
+    mockConfig.identities = [{ name: "Alice" }];
+    const entries = [
+      { channelKey: "telegram:-100grp", chatTitle: "Ours" },
+      { channelKey: "telegram:-100other", chatTitle: "Theirs", participants: ["Eve"] },
+    ] as SessionEntry[];
+    const h = makeHarness({ listActiveEntries: () => entries });
+    try {
+      expect(h.service.listSessionCatalog(GROUP).groups).toEqual([{ key: "telegram:-100grp", title: "Ours" }]);
+      expect(h.service.listSessionCatalog("none").groups).toEqual([]);
+      expect(h.service.listSessionCatalog("any").groups).toHaveLength(2);
+      expect(h.service.listSessionCatalog(GROUP).owner).toEqual({ name: "Alice" });
+    } finally {
+      mockConfig.identities = [];
+    }
   });
 });
 

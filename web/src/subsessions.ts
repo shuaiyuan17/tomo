@@ -185,10 +185,17 @@ export function activeSubsessions(tasks: readonly WebSubsession[]): number {
   return tasks.filter((task) => !task.group && (task.status === "active" || (task.status === "waiting" && task.background === true))).length;
 }
 
+/** What a report asked: its number, and the words, as the same report can ask again. */
+export interface AskOf { report: number; ask: string }
+export function askOf(task: Pick<WebSubsession, "ownerAction" | "reportSeq">): AskOf | undefined {
+  return task.ownerAction !== undefined && task.reportSeq !== undefined ? { report: task.reportSeq, ask: task.ownerAction } : undefined;
+}
+export const sameAsk = (a: AskOf | undefined, b: AskOf | undefined): boolean => !!a && !!b && a.report === b.report && a.ask === b.ask;
+
 /** Shown at the end of the chat until the task's conversation has it. */
 export interface PendingSubsessionMessage { requestId: string; text: string; state: "sending" | "failed" | "sent"; error?: string;
-  /** The report whose ask it answers, by its number. */
-  answers?: number | undefined;
+  /** What it answers. */
+  answers?: AskOf | undefined;
   /** sent: the task's revision once it had it; the bubble goes when a read of the conversation is that new. */
   revision?: number }
 

@@ -18,7 +18,7 @@ import { endsWithQuestion, ownerWroteLast, readStory, type TaskStory } from "./t
 import { Ask, History, OWNER_BUBBLE, StoryRow, When } from "./task-story-view.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { answered, canRetrySend, contextIsHigh, shownContext, contextReading, SUBSESSIONS_RETRY_MS, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, subsessionAsk, withListBackground, showableTime, subsessionGroupName, type PendingSubsessionMessage } from "./subsessions.js";
+import { answered, askOf, sameAsk, canRetrySend, contextIsHigh, shownContext, contextReading, SUBSESSIONS_RETRY_MS, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, subsessionAsk, withListBackground, showableTime, subsessionGroupName, type AskOf, type PendingSubsessionMessage } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 // i18n-dynamic: tasks:subsession.error.*
@@ -81,10 +81,11 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   // wins: a newer report, or the same one asking again (the main conversation put it back, newer activity).
   const [marked, setMarked] = useState<{ task: WebSubsession; report: number }>();
   const current = marked && summary.ownerAction !== undefined && summary.reportSeq === marked.report && summary.lastActivityAt <= marked.task.lastActivityAt ? marked.task : summary;
-  /** A Done on its way, by its report's number, or why it failed. */
-  const [marking, setMarking] = useState<{ report: number; error?: keyof typeof DONE_ERRORS }>();
+  /** A Done on its way, or why it failed. */
+  const [marking, setMarking] = useState<{ answers: AskOf | undefined; error?: keyof typeof DONE_ERRORS }>();
   // An answer on its way counts at once; one that fails brings back what was asked.
-  const answer = current.reportSeq !== undefined && ((marking?.report === current.reportSeq && !marking.error) || pending.some((m) => m.state === "sending" && m.answers === current.reportSeq));
+  const asked = askOf(current);
+  const answer = (!marking?.error && sameAsk(marking?.answers, asked)) || pending.some((m) => m.state === "sending" && sameAsk(m.answers, asked));
   const shown = withListBackground(detail, answer ? answered(current) : current);
   const state = subsessionState(shown);
   // Not before the conversation has been read: a message must have somewhere to show.
@@ -93,11 +94,11 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
 
   const deliver = (message: PendingSubsessionMessage) => {
     if (!send) return;
-    const asked = summary.ownerAction !== undefined ? summary.reportSeq : undefined;
+    const answers = askOf(summary);
     setMarking(undefined);
-    setPending((old) => [...old.filter((m) => m.requestId !== message.requestId), { ...message, state: "sending", error: undefined, answers: asked }]);
+    setPending((old) => [...old.filter((m) => m.requestId !== message.requestId), { ...message, state: "sending", error: undefined, answers }]);
     void send(id, message.requestId, message.text).then((task) => {
-      if (asked !== undefined && task.ownerAction === undefined) setMarked({ task, report: asked });
+      if (answers && task.ownerAction === undefined) setMarked({ task, report: answers.report });
       // Kept (as sent) until a read of the conversation has it, so it never blinks out in between.
       setPending((old) => old.map((m) => m.requestId === message.requestId ? { ...m, state: "sent", revision: task.revision } : m));
       setReload((n) => n + 1);
@@ -111,9 +112,9 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
     setRead({ detail, asks, story: readStory(read?.story, detail, asks === undefined ? undefined : { text: asks, ...(shown.reportSeq !== undefined ? { round: shown.reportSeq } : {}) }) });
   const story = read?.story;
   const markDone = done && ((report: number) => {
-    setMarking({ report });
+    setMarking({ answers: asked });
     void done(id, report).then((task) => { setMarking(undefined); setMarked({ task, report }); setReload((n) => n + 1); },
-      (error: unknown) => { setMarking({ report, error: doneErrorKey(error) }); });
+      (error: unknown) => { setMarking({ answers: asked, error: doneErrorKey(error) }); });
   });
   const context = contextReading(shownContext(detail, current));
   // What it waits for, unless that is the question the page ends on; of a failed task, why it failed.
@@ -151,7 +152,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
     </StoryPage>
     {work && <WorkDock {...work} />}
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-[11.5px] text-muted-foreground">{t("subsession.gone")}</p>}
-    {marking?.error && asks !== undefined && marking.report === shown.reportSeq && <p role="status" data-testid="subsession-done-error" className="m-0 mx-2.5 mb-1.5 text-[11.5px] text-muted-foreground">{i18n.t(DONE_ERRORS[marking.error])}</p>}
+    {marking?.error && asks !== undefined && sameAsk(marking.answers, asked) && <p role="status" data-testid="subsession-done-error" className="m-0 mx-2.5 mb-1.5 text-[11.5px] text-muted-foreground">{i18n.t(DONE_ERRORS[marking.error])}</p>}
     {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} group={shown.group ? subsessionGroupName(shown.group) : undefined} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
   </section></ShelfLinksInline>;
 }

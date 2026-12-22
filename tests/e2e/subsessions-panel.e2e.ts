@@ -706,6 +706,54 @@ it("keeps what is read in its place when only sizes change: the rail made narrow
   expect(await view.fromEnd()).toBe(0);
 });
 
+it("writes no scroll position when nothing moved, and none while the page bounces at its end: what changed then is answered once it is back", async () => {
+  const base = { conversation: [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 40))], updates: updates(3) };
+  const view = await openTask(base);
+  const { scroll } = view;
+  await scroll.getByTestId("subsession-history").getByRole("button").first().click();
+  await settledBox(scroll.getByTestId("subsession-history"));
+  const line = scroll.getByText("Answer paragraph 20,");
+  // `past`: how far past its end the page says it is, as Safari does while it bounces.
+  await scroll.evaluate((el) => {
+    const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+    const spy = Object.assign(window, { spy: { writes: 0, past: 0 } }).spy;
+    Object.defineProperty(el, "scrollTop", { configurable: true, get: () => (get!.call(el) as number) + spy.past, set: (value: number) => { spy.writes++; set!.call(el, value); } });
+  });
+  const spy = (set: { writes?: number; past?: number } = {}) => page.evaluate((next) => Object.assign((window as typeof window & { spy: { writes: number; past: number } }).spy, next).writes, set);
+  await toView(line, 200);
+  await spy({ writes: 0 });
+  // Read again, and an answer below what is read.
+  await view.show(base);
+  const more = { ...base, conversation: [...base.conversation, entry(3, "task", paragraphs("Below", 20))] };
+  await view.show(more);
+  expect(await spy()).toBe(0);
+
+  await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await frames();
+  const last = scroll.getByText("Below paragraph 18,");
+  const y = (await settledBox(last)).y;
+  await spy({ writes: 0, past: 4000 });
+  await scroll.evaluate((el) => { el.dispatchEvent(new Event("scroll")); });
+  await view.show({ ...more, updates: updates(5) });
+  await browserExpect(scroll.getByText("Decision 5")).toBeAttached();
+  await scroll.getByText("Decision 5").evaluate((el) => { el.style.display = "block"; el.style.height = "90px"; });
+  await frames();
+  expect(await spy()).toBe(0);
+  await spy({ past: 0 });
+  await scroll.evaluate((el) => { el.dispatchEvent(new Event("scroll")); });
+  await frames();
+  expect(Math.abs((await settledBox(last)).y - y)).toBeLessThanOrEqual(1);
+  expect(await spy()).toBe(1);
+  // Said while it bounces: followed once it is back.
+  await spy({ past: 4000 });
+  await view.show({ ...more, updates: updates(5), conversation: [...more.conversation, entry(4, "task", "The last word.")] });
+  expect(await spy()).toBe(1);
+  await spy({ past: 0 });
+  await scroll.evaluate((el) => { el.dispatchEvent(new Event("scroll")); });
+  await browserExpect(scroll.getByText("The last word.")).toBeInViewport();
+  expect(await view.fromEnd()).toBe(0);
+});
+
 it("measures nothing while it is scrolled, and what is opened by hand opens where it is, at the end too", async () => {
   const view = await openTask({ conversation: [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 40))], doneSteps: Array.from({ length: 12 }, (_, i) => ({ at: i + 1, text: `Did ${i + 1}` })), plan: [{ text: "Write", status: "in_progress" }] });
   const { scroll } = view;
@@ -766,6 +814,32 @@ it("what a report asks greys as soon as it is answered, by Done or by a message,
   await browserExpect(scroll.getByText("Not sent: sub-sessions can't be reached right now.")).toBeAttached();
   await sameHeight();
   expect(calls).toBe(2);
+});
+
+it("the same report asking again is shown at once, while an answer to what it asked before is still on its way", async () => {
+  const asks = { status: "finished", conversation: [entry(1, "owner", "Go on")], report: "All done.", reportRound: 1, reportAfter: 1, reportSeq: 1, ownerAction: "Merge it" };
+  const view = await openTask(asks);
+  const waiting: (() => void)[] = [];
+  const held = async (route: { abort: () => Promise<void> }) => { await new Promise<void>((resolve) => { waiting.push(resolve); }); await route.abort(); };
+  await page.route(subsessionsRoute("/s1/done"), held);
+  await page.unroute(subsessionsRoute("/s1/messages"));
+  await page.route(subsessionsRoute("/s1/messages"), held);
+  const ask = view.scroll.getByTestId("subsession-ask"), done = ask.getByRole("button", { name: "Done", exact: true });
+  await done.click();
+  await browserExpect(done).toHaveCount(0);
+  // Read again with the same ask: still on its way.
+  await view.show(asks);
+  await browserExpect(done).toHaveCount(0);
+  await view.show({ ...asks, ownerAction: "Merge it today" });
+  await browserExpect(ask).toContainText("Merge it today");
+  await browserExpect(done).toBeEnabled();
+  await rail().getByRole("textbox").fill("On it");
+  await rail().getByRole("textbox").press("Enter");
+  await browserExpect(done).toHaveCount(0);
+  await view.show({ ...asks, ownerAction: "Merge it tonight" });
+  await browserExpect(done).toBeEnabled();
+  await browserExpect.poll(() => waiting.length).toBe(2);
+  for (const go of waiting) go();
 });
 
 it("Done by keyboard leaves the focus on the report, back on the button if it fails", async () => {

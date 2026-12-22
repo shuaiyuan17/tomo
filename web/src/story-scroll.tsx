@@ -61,10 +61,25 @@ export interface StoryScrollProps {
   children: ReactNode;
 }
 
+/** Scrolls by `by`, and says by how much it could not. Nothing is written when there is nothing to do: in Safari a write ends the scroll under the reader's finger. */
+function scrollBy(scroller: HTMLElement, by: number): number {
+  if (Math.abs(by) < 1) return by;
+  const before = scroller.scrollTop;
+  scroller.scrollTop = before + by;
+  return by - (scroller.scrollTop - before);
+}
+const lastTop = (scroller: HTMLElement): number => scroller.scrollHeight - scroller.clientHeight;
+/**
+ * Pulled past its top or its end, and on its way back (Safari): it is not to be scrolled. Past its end only
+ * because it has just become shorter is no bounce: it was not before (`place`).
+ */
+const bounces = (scroller: HTMLElement, place: Place | undefined): boolean => scroller.scrollTop < 0
+  || (scroller.scrollTop > lastTop(scroller) + 1 && !!place && place.scrollTop > place.height - place.room + 1);
+
 /** Brings an item of the page to the top of its view. */
 export function showItem(scroller: HTMLElement, key: string): HTMLElement | undefined {
   const item = [...scroller.querySelectorAll<HTMLElement>(`[${ITEM}]`)].find((element) => element.dataset.storyItem === key);
-  if (item) scroller.scrollTop += item.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  if (item) scrollBy(scroller, item.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
   return item;
 }
 
@@ -79,6 +94,8 @@ export function showItem(scroller: HTMLElement, key: string): HTMLElement | unde
 export class StoryScroll extends Component<StoryScrollProps> {
   #place: Place | undefined;
   #owed = 0;
+  /** Changed while it bounced: to be answered once it is back. `prev`: before the first commit since. */
+  #due: { prev: StoryScrollProps | undefined } | undefined;
   #unwatch: (() => void) | undefined;
 
   override componentDidMount(): void {
@@ -88,16 +105,19 @@ export class StoryScroll extends Component<StoryScrollProps> {
     if (typeof ResizeObserver === "undefined") return;
     const sizes = new ResizeObserver(() => {
       if (scroller.clientHeight === 0) return;
-      if (this.#place) this.#hold(scroller, this.#place);
-      this.#look(scroller, this.#place?.pressed);
+      this.#answer(scroller);
     });
     sizes.observe(scroller);
     if (scroller.lastElementChild) sizes.observe(scroller.lastElementChild);
     const scrolled = () => {
-      if (!this.#place || scroller.scrollTop === this.#place.scrollTop) return;
-      this.#place.scrollTop = scroller.scrollTop;
-      this.#place.owed = 0;
-      delete this.#place.pressed;
+      // Brought to its end by having become shorter, told before the change of size is (Safari): its reader has not scrolled.
+      if (this.#place && !this.#due && scroller.scrollHeight < this.#place.height && scroller.scrollTop >= lastTop(scroller) - 1) return;
+      if (this.#place && scroller.scrollTop !== this.#place.scrollTop) {
+        this.#place.scrollTop = scroller.scrollTop;
+        this.#place.owed = 0;
+        delete this.#place.pressed;
+      }
+      if (this.#due) this.#answer(scroller);
     };
     // What is pressed stays under the pointer while it opens or closes, at the end of the page too.
     const pressed = (event: Event) => {
@@ -110,6 +130,14 @@ export class StoryScroll extends Component<StoryScrollProps> {
   }
   override componentWillUnmount(): void { this.#unwatch?.(); }
 
+  /** After a change of size, or after a commit (`prev`: the props before it). */
+  #answer(scroller: HTMLElement, prev = this.#due?.prev): void {
+    if (bounces(scroller, this.#place)) { this.#due = { prev }; return; }
+    this.#due = undefined;
+    if (prev) this.#follow(prev, scroller);
+    else if (this.#place) this.#hold(scroller, this.#place);
+    this.#look(scroller, prev ? undefined : this.#place?.pressed);
+  }
   #look(scroller: HTMLElement, pressed?: Line): void {
     if (scroller.clientHeight === 0) return;
     const { top } = scroller.getBoundingClientRect(), { scrollTop, scrollHeight: height, clientHeight: room } = scroller;
@@ -120,7 +148,7 @@ export class StoryScroll extends Component<StoryScrollProps> {
   /** Puts back what the reader had in view; at the end, as far from it as they were. */
   #hold(scroller: HTMLElement, place: Place): void {
     const fromEnd = place.height - place.scrollTop - place.room;
-    if (place.scrollTop > 0 && fromEnd < NEAR_END && !place.pressed && !place.away) { scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - fromEnd; return; }
+    if (place.scrollTop > 0 && fromEnd < NEAR_END && !place.pressed && !place.away) { scrollBy(scroller, lastTop(scroller) - fromEnd - scroller.scrollTop); return; }
     this.#putBack(scroller, place);
   }
   #putBack(scroller: HTMLElement, place: Place): void {
@@ -128,9 +156,7 @@ export class StoryScroll extends Component<StoryScrollProps> {
       if (!element.isConnected) continue;
       const box = element.getBoundingClientRect();
       if (box.height === 0) continue;
-      const moved = box.top - (offset - place.scrollTop + place.top) + place.owed, before = scroller.scrollTop;
-      scroller.scrollTop = before + moved;
-      const left = moved - (scroller.scrollTop - before);
+      const left = scrollBy(scroller, box.top - (offset - place.scrollTop + place.top) + place.owed);
       this.#owed = Math.abs(left) < 1 ? left : 0;
       return;
     }
@@ -140,22 +166,20 @@ export class StoryScroll extends Component<StoryScrollProps> {
     const scroller = this.props.scroller.current;
     if (!scroller || this.props.drawn.every((value, i) => value === prev.drawn[i])) return false;
     // Scrolled since with its event still to come, or moved as a whole.
-    if (this.#place && scroller.clientHeight > 0) Object.assign(this.#place, { scrollTop: scroller.scrollTop, top: scroller.getBoundingClientRect().top });
+    if (this.#place && !this.#due && scroller.clientHeight > 0) Object.assign(this.#place, { scrollTop: scroller.scrollTop, top: scroller.getBoundingClientRect().top });
     return true;
   }
   override componentDidUpdate(prev: StoryScrollProps, _state: unknown, changed: boolean): void {
     const scroller = this.props.scroller.current;
     if (!changed || !scroller) return;
     // Under one of its own tasks the page is hidden: there is nobody at its end.
-    const hidden = scroller.clientHeight === 0;
-    if (hidden && this.#place) this.#place.away = true;
-    this.#follow(prev, scroller, hidden);
-    this.#look(scroller);
+    if (scroller.clientHeight === 0 && this.#place) this.#place.away = true;
+    this.#answer(scroller, this.#due?.prev ?? prev);
   }
-  #follow(prev: StoryScrollProps, scroller: HTMLElement, hidden: boolean): void {
+  #follow(prev: StoryScrollProps, scroller: HTMLElement): void {
     const { story, sending, opensAtEnd, onReportMissed } = this.props;
-    const place = this.#place;
-    const toEnd = () => { scroller.scrollTop = scroller.scrollHeight; };
+    const place = this.#place, hidden = scroller.clientHeight === 0;
+    const toEnd = () => { scrollBy(scroller, lastTop(scroller) - scroller.scrollTop); };
     if (sending.some((id) => !prev.sending.includes(id))) { toEnd(); return; }
     if (!prev.story) { if (story && opensAtEnd) toEnd(); return; }
     const nearEnd = !hidden && !!place && place.height - place.scrollTop - place.room < NEAR_END;

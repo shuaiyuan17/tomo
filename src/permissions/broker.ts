@@ -11,7 +11,7 @@ import type { BarredGroupAccess } from "./group-policy.js";
 import { scrubKnownSecrets } from "../credentials/redactor.js";
 import { isRecord } from "../is-record.js";
 import { scrubSecretValues } from "../redact.js";
-import { isGroupSessionKey, normalizeImessageHandle } from "../sessions/keys.js";
+import { isGroupSessionKey, normalizeImessageHandle, rawSessionKey } from "../sessions/keys.js";
 import { errorMessage } from "../error-text.js";
 
 /**
@@ -135,7 +135,7 @@ interface Post {
  * is sent to by its handle and answered from its chat GUID. Groups stay exact.
  */
 function chatKey(channelName: string, chatId: string): string {
-  const id = channelName === "imessage" && !isGroupSessionKey(`imessage:${chatId}`) ? normalizeImessageHandle(chatId) : chatId;
+  const id = channelName === "imessage" && !isGroupSessionKey(rawSessionKey("imessage", chatId)) ? normalizeImessageHandle(chatId) : chatId;
   return `${channelName}\0${id}`;
 }
 

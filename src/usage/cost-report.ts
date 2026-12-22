@@ -5,6 +5,7 @@ import type {
 import type { CostRow, LedgerReader } from "./ledger-reader.js";
 import { addDays, daysBetween, localParts } from "./local-time.js";
 import { normalizeModelId } from "../models.js";
+import { taskSessionKey } from "../sessions/keys.js";
 
 /** Longest range one request may ask for, in days. */
 export const MAX_RANGE_DAYS = 400;
@@ -107,7 +108,7 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
   let unattributedRelayCostUsd = 0;
   const taskAcc = (id: string) => {
     let task = tasks.get(id);
-    if (!task) tasks.set(id, task = { id, label: options.describeSession(`task:${id}`).label, costUsd: 0, selfCostUsd: 0, relayCostUsd: 0, turns: 0 });
+    if (!task) tasks.set(id, task = { id, label: options.describeSession(taskSessionKey(id)).label, costUsd: 0, selfCostUsd: 0, relayCostUsd: 0, turns: 0 });
     return task;
   };
   const totals = { costUsd: 0, turns: 0, byCategory: split(), overcountedCostUsd: 0 };

@@ -1,16 +1,19 @@
-name: OpenCode contract (macOS)
+name: macOS (kernel sandbox, OpenCode contract)
 
-# The OpenCode contract test on macOS, where a group's shell runs under
-# sandbox-exec, so the sandbox cases of the group contract test (E5, E11, links
-# refused, the cross-group shell read) actually run; with
-# TOMO_OPENCODE_CONTRACT=required they fail rather than skip if sandbox-exec
-# does not work. It is kept out of ci.yml because a macOS runner is often not
-# assigned in time: the job then sits queued and is cancelled without running a
-# step, which turned every PR and main red. Here it runs only for changes to
-# the OpenCode runtime, the shell sandbox, the guards and gates, the test
-# harness or the toolchain, every night, and on demand. A failing nightly run
-# notifies only whoever last changed the cron line, so check this workflow's
-# runs when touching the sandbox.
+# What only macOS can run. A group's shell runs under sandbox-exec, so here:
+#  - the kernel-sandbox cases of the test suite (every file that asks
+#    `sandboxRunsHere`), which on Ubuntu are skipped; TOMO_SANDBOX_TESTS=required
+#    makes a missing sandbox fail them rather than skip;
+#  - the OpenCode contract test, whose group cases (E5, E11, links refused, the
+#    cross-group shell read) need the sandbox too; TOMO_OPENCODE_CONTRACT=required
+#    likewise.
+# It is kept out of ci.yml because a macOS runner is often not assigned in time:
+# the job then sits queued and is cancelled without running a step, which turned
+# every PR and main red. Here it runs only for changes to the OpenCode runtime,
+# the shell sandbox, the guards and gates, their tests, the test harness or the
+# toolchain, every night, and on demand. A failing nightly run notifies only
+# whoever last changed the cron line, so check this workflow's runs when
+# touching the sandbox.
 
 on:
   push:
@@ -22,6 +25,8 @@ on:
       - "src/agent/private-memory-*.ts"
       - "src/agent/permission-paths.ts"
       - "src/agent/bash-write-targets.ts"
+      - "src/agent/group-temp.ts"
+      - "src/permissions/**"
       - "src/agent/*-guard.ts"
       - "src/agent/subsessions/*-guard.ts"
       - "src/agent/spawn-gate.ts"
@@ -36,6 +41,13 @@ on:
       - "tests/opencode-*contract*.test.ts"
       - "tests/helpers/scripted-model-server.ts"
       - "tests/helpers/fake-opencode-host.ts"
+      - "tests/helpers/sandbox-exec.ts"
+      - "tests/*sandbox*.test.ts"
+      - "tests/group-temp.test.ts"
+      - "tests/group-workspace-loads.test.ts"
+      - "tests/permission-request.test.ts"
+      - "tests/todo-store-guard.test.ts"
+      - "tests/tool-gate.test.ts"
       - "tests/setup/**"
       - "vitest.config.ts"
       - "package.json"
@@ -50,6 +62,8 @@ on:
       - "src/agent/private-memory-*.ts"
       - "src/agent/permission-paths.ts"
       - "src/agent/bash-write-targets.ts"
+      - "src/agent/group-temp.ts"
+      - "src/permissions/**"
       - "src/agent/*-guard.ts"
       - "src/agent/subsessions/*-guard.ts"
       - "src/agent/spawn-gate.ts"
@@ -64,6 +78,13 @@ on:
       - "tests/opencode-*contract*.test.ts"
       - "tests/helpers/scripted-model-server.ts"
       - "tests/helpers/fake-opencode-host.ts"
+      - "tests/helpers/sandbox-exec.ts"
+      - "tests/*sandbox*.test.ts"
+      - "tests/group-temp.test.ts"
+      - "tests/group-workspace-loads.test.ts"
+      - "tests/permission-request.test.ts"
+      - "tests/todo-store-guard.test.ts"
+      - "tests/tool-gate.test.ts"
       - "tests/setup/**"
       - "vitest.config.ts"
       - "package.json"
@@ -110,3 +131,27 @@ jobs:
         run: npx vitest run tests/opencode-contract.test.ts tests/opencode-plugin-contract.test.ts tests/opencode-plugin-setup-contract.test.ts tests/opencode-session-contract.test.ts tests/opencode-login-contract.test.ts tests/opencode-groups-contract.test.ts tests/opencode-context-contract.test.ts
         env:
           TOMO_OPENCODE_CONTRACT: required
+
+  # Every test file that runs commands under the real sandbox-exec, found by
+  # the helper they gate on, so a new one is never left out.
+  sandbox-macos:
+    name: kernel sandbox (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Sandbox tests
+        run: npx vitest run $(grep -l sandboxRunsHere tests/*.test.ts)
+        env:
+          TOMO_SANDBOX_TESTS: required

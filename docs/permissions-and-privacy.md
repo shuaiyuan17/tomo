@@ -47,7 +47,8 @@ A turn "a group is steering" means a group session for its whole life, and your 
 - A link leading to a closed place (say a `memory/` kept elsewhere) cannot be removed or replaced.
 - No new symbolic links (`ln -s`, `symlink()` from any language, renaming a link): a link would let a background command swap a file the file tools just checked for one pointing into `memory/private/`. So tools that create links fail in a group shell (`npm install`'s `node_modules/.bin`, `python -m venv`, checking out a repository containing links).
 - `/tmp` and your temp folder are closed to a group's own chat and its tasks (other conversations' background output and your programs' leftovers are there). Each group has one folder inside your temp folder, for its commands' output and as `$TMPDIR`; `mktemp`, git, npm, Python and Node use it by themselves; a command naming `/tmp` fails with `EPERM` (macOS's own `diff <(…) <(…)` and `ed` still make temp files there and can do no more). macOS clears it like the rest of your temp folder. A temp directory you list in `files.read` or `files.write` is open to the group, except the command output.
-- Outbound network works; localhost and local Unix sockets do not (services here run outside the sandbox).
+- Outbound network works over IPv4; this machine's own addresses (loopback, LAN, tailnet) and local Unix sockets do not (services here run outside the sandbox). IPv6 is closed: macOS's sandbox does not count the IPv4-mapped IPv6 forms of this machine's addresses as local (`::ffff:<LAN address>` on macOS 27, `::ffff:127.0.0.1` too on macOS 26) and can name no other address, so a group's shell reaches a host that has only an IPv6 address not at all, and a dual-stack host over IPv4.
+- The Node Tomo runs on stays readable when it is installed in your home directory (nvm, fnm, volta, asdf): that one version's folder, so a group's `node` and `npm` start. Anything else there, including a version manager's shims on `PATH`, is closed like the rest of your home.
 - Only an allowlist of environment variables (PATH, HOME, locale and the like), never the daemon's credentials. No start-up files (`zsh -f`); git ignores `~/.gitconfig`.
 - The profile is passed inline, never written to a file the shell could edit.
 
@@ -91,7 +92,7 @@ What one group may do, in one place (set it here, or in the web UI under Study �
 | `files.read`, `files.write` | directories to read; to read and write | none beyond the workspace and the group's own temp folder |
 | `files.deny` | directories closed even inside a listed one | none |
 | `shell` | `"off"`, `"sandboxed"`, `"unsandboxed"` | `"sandboxed"` |
-| `localhost` | the group may connect to services on this machine, from the sandboxed shell and with web fetches (it cannot run one itself) | `false` |
+| `localhost` | the group may connect to services on this machine, from the sandboxed shell (over IPv4) and with web fetches (it cannot run one itself) | `false` |
 | `apps` | the shell may open apps, run AppleScript and capture the screen | `false` |
 | `mcpServers` | the MCP servers the group may use, each by its name; see [below](#mcp-servers-in-groups) | none (all, with `shell: "unsandboxed"`) |
 | `privateMemory` | `"blocked"`: no file tool, shell command, prompt or memory tool of the group reaches it. **An MCP server you open in `mcpServers` is not covered**; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |

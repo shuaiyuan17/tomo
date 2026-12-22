@@ -123,8 +123,8 @@ describe("Cost charts", () => {
     expect(html).toMatch(/<button[^>]*data-day="2026-09-08"[^>]*aria-label="Tuesday, September 8: \$400, over-counted"[^>]*border-dashed/);
     expect(html).toMatch(/<button[^>]*data-day="2026-11-14"[^>]*aria-pressed="true"/);
     expect(html).toMatch(/<button[^>]*data-day="2026-11-15"[^>]*aria-pressed="false"/);
-    expect(html).toContain("over-counted (before #389)");
-    expect(renderToStaticMarkup(createElement(Heatmap, { days: days.slice(2), today: "2026-11-15", selected: "2026-11-15", onSelect: () => {} }))).not.toContain("over-counted (before #389)");
+    expect(html).toContain("over-counted (before Sep 23)");
+    expect(renderToStaticMarkup(createElement(Heatmap, { days: days.slice(2), today: "2026-11-15", selected: "2026-11-15", onSelect: () => {} }))).not.toContain("over-counted (before Sep 23)");
   });
 
   it("stacks columns per series and labels each one for a screen reader", () => {

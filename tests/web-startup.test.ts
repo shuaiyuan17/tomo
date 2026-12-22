@@ -1,6 +1,6 @@
 import type { WebMachine } from "../src/web/protocol.js";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { Channel } from "../src/channels/types.js";
 
 // Exercise the actual foreground start command while replacing external
@@ -16,6 +16,8 @@ const fixture = await vi.hoisted(async () => {
     lifecycle: [] as string[],
     /** The part whose stop throws, if any. */
     failingStop: null as string | null,
+    /** Called while the agent is being built, before the full signal handler exists. */
+    duringStartup: null as null | (() => void),
     /** A stand-in class that only records being started and stopped. */
     part(name: string) {
       return class {
@@ -43,13 +45,13 @@ vi.mock("../src/config.js", () => ({
   },
   assertSetUp: () => {}, configFileUnreadable: () => false, assertConfigValid: () => {}, assertAuthConfigured: () => {}, assertChannelsConfigured: assertChannels,
   ignoredEnvOverrideNames: [], ignoredEnvOverridesNotice: () => "",
-  retiredConfigKeys: [], retiredConfigNotice: () => undefined,
+  retiredConfigKeys: [], retiredConfigNotice: () => undefined, unknownConfigKeys: () => [], unknownConfigNotice: () => undefined,
   mcpMissingEnvVars: {}, mcpMissingEnvNotice: () => undefined, mcpConfigFingerprints: {},
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: (...args: unknown[]) => fixture.warnings.push(args.at(-1)), error: (...args: unknown[]) => fixture.errors.push(args.at(-1)), debug: () => {} }, configureLogRotation: () => {} }));
 vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: () => {}, installProcessErrorHandlers: () => {}, raiseFatal: (err: unknown) => { throw err; }, exitProcess: (code: number) => process.exit(code) }));
 vi.mock("../src/agent.js", () => ({ Agent: class {
-  prepareOwner() {}
+  prepareOwner() { fixture.duringStartup?.(); }
   setChannelHealthListener() {}
   async notifyOwner(text: string) { fixture.ownerNotices.push(String(text)); return true; }
   webSubsessions() { return undefined; }
@@ -104,7 +106,7 @@ beforeEach(() => {
   mkdirSync(fixture.root, { recursive: true }); fixture.enabled = true; fixture.constructionFails = false;
   mkdirSync(`${fixture.root}/assets`, { recursive: true });
   writeFileSync(`${fixture.root}/assets/index.html`, "<!doctype html><title>Tomo — Conversation</title>");
-  fixture.registered = []; fixture.messages = []; fixture.warnings = []; fixture.errors = []; fixture.lifecycle = []; fixture.failingStop = null; fixture.ownerNotices = []; assertChannels.mockClear(); watchBus.reset();
+  fixture.registered = []; fixture.messages = []; fixture.warnings = []; fixture.errors = []; fixture.lifecycle = []; fixture.failingStop = null; fixture.duringStartup = null; fixture.ownerNotices = []; assertChannels.mockClear(); watchBus.reset();
 });
 afterEach(async () => {
   for (const channel of fixture.registered) await channel.stop();
@@ -217,6 +219,22 @@ it("on a second SIGTERM while stopping (tomo restart under launchd sends two), s
   } finally { exit.mockRestore(); }
 });
 // A foreground run whose terminal closes: Node's default for SIGHUP is to die with no cleanup.
+it("a signal during startup releases the pid file and records a stop", async () => {
+  const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => { fixture.lifecycle.push(`exit ${code}`); }) as () => never);
+  try {
+    fixture.duringStartup = () => {
+      const added = process.listeners("SIGTERM").filter((listener) => !initialSigterm.includes(listener)) as Array<() => void>;
+      expect(added).toHaveLength(1);
+      added[0]!();
+      expect(existsSync(`${fixture.root}/tomo.pid`)).toBe(false);
+      expect(readStartupReport(startupReportPath(fixture.root))?.state).toBe("stopped");
+    };
+    await startCommand.parseAsync(["--foreground"], { from: "user" });
+    expect(fixture.lifecycle).toContain("exit 0");
+    // Once started, only the full handler is left.
+    expect(process.listeners("SIGTERM").filter((listener) => !initialSigterm.includes(listener))).toHaveLength(1);
+  } finally { exit.mockRestore(); }
+});
 it("on SIGHUP stops as on SIGTERM", async () => {
   const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
   try {

@@ -20,13 +20,13 @@ export const cost = {
   est: { label: "估", title: "由 Claude SDK 按 API 标价估算。如果你用的是订阅，这不是你实际付的钱。" },
   heatmap: {
     nothing: "{{day}}：没有记录", title: "{{day}}：{{cost}}", overcountedTitle: "{{day}}：{{cost}}（多算了，9 月 23 日修复之前）",
-    overcountedLabel: "{{day}}：{{cost}}，多算了", top: "{{cost}}+", overcounted: "多算了（#389 之前）",
+    overcountedLabel: "{{day}}：{{cost}}，多算了", top: "{{cost}}+", overcounted: "多算了（9 月 23 日之前）",
   },
   byHour: "按小时", byHourLabel: "每小时费用", loading: "费用加载中",
   error: { cost_unavailable: "这个安装没有费用数据。", invalid_range: "这一天无法显示。", other: "暂时看不了费用。" },
   empty: { heading: "还没有记录", body: "从现在起每一轮对话都会写进用量账本，结束后估算费用马上就会显示在这里。" },
   calendar: { heading: "十周", since: "自 {{day}} 起", pick: "选一天" },
-  footnote: "金额是 Claude SDK 按 API 标价的估算。订阅是固定月费，所以把它当作工作量来看，而不是账单。9 月 23 日之前恢复的 session 会被多算（#389）；那些天用虚线表示，不参与比较。",
+  footnote: "金额是 Claude SDK 按 API 标价的估算。订阅是固定月费，所以把它当作工作量来看，而不是账单。9 月 23 日之前恢复的 session 会被多算；那些天用虚线表示，不参与比较。",
   quota: { sampled: "采样于 {{when}}", asOf: " · 截至 {{when}}" },
   glance: {
     heading: "概览", apiEquivalent: "按 API 计", thisWeek: "本周", noComparison: "还没有可比的数据", weekBefore: "上周 {{cost}}",
@@ -36,7 +36,7 @@ export const cost = {
   },
   dayPanel: {
     notRecorded: "这一天没有记录：用量账本是之后才开始的。",
-    overcounted: "多算了：9 月 23 日修复（#389）之前，恢复的 session 会按整段历史计费，所以这一天偏高，不参与比较。",
+    overcounted: "多算了：9 月 23 日修复之前，恢复的 session 会按整段历史计费，所以这一天偏高，不参与比较。",
     noTurns: "这一天没有对话。",
     turns_other: "{{count}} 轮对话",
     turnsPeak_other: "{{count}} 轮对话 · {{hour}} 前后最忙",

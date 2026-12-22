@@ -555,7 +555,8 @@ describe("localhost", () => {
   it.skipIf(!runs)("off: no address of this machine answers, so no service can read a file for the group", async () => {
     const port = await serve();
     const ask = (host: string) => `curl -s -m 5 'http://${host}:${port}/note'`;
-    for (const host of ["127.0.0.1", "localhost", "[::1]", "0.0.0.0", "[::ffff:127.0.0.1]", ...own]) {
+    // The IPv4-mapped forms too: `localhost` in the profile does not cover them, so IPv6 is closed outright.
+    for (const host of ["127.0.0.1", "localhost", "[::1]", "0.0.0.0", "[::ffff:127.0.0.1]", ...own, ...own.map((a) => `[::ffff:${a}]`)]) {
       expect(await shAsync(WORK, ask(host)), host).toBe("");
     }
     expect(await shAsync(WORK, `python3 -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:${port}/note').read())"`)).not.toContain("SECRET");

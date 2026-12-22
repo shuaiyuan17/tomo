@@ -124,7 +124,7 @@ describe("SummonStore", () => {
     const owner = resolveOwner({ owner: undefined, identities: [{ name: "alice", channels: { telegram: "111" } }] }).owner;
     const sessions = new SessionStore(join(TEST_DIR, "sessions"), 20, join(TEST_DIR, "sdk-sessions"));
     const resolveGroup = (summons: SummonStore): string =>
-      new OwnerRouter(owner, sessions, {}, summons).resolve("telegram", "-987", true).sessionKey;
+      new OwnerRouter(owner, sessions, {}, summons, undefined, () => true).resolve("telegram", "-987", true).sessionKey;
     expect(resolveGroup(store)).toBe("telegram:-987");
     expect(resolveGroup(new SummonStore(FILE, 0))).toBe("dm:alice");
   });

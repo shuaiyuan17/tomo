@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
-import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isTaskSessionKey, rawSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
 import type { InboxTurnHooks, QueuedInboundWork } from "./agent-turn-types.js";
 import { turnOutcome, type BackgroundTurns } from "./background-turns.js";
@@ -177,7 +177,7 @@ export class InboundQueue {
   async processInboundItems(items: InboundItem[], steer = false): Promise<void> {
     const allowed = items.filter((it) =>
       this.deps.router.isAllowed(it.channel.name, it.message.chatId)
-      && !((it.message.isGroup ?? false) && this.deps.pauses.isPaused(`${it.channel.name}:${it.message.chatId}`)));
+      && !((it.message.isGroup ?? false) && this.deps.pauses.isPaused(rawSessionKey(it.channel.name, it.message.chatId))));
     if (allowed.length < items.length) {
       log.debug({ dropped: items.length - allowed.length }, "Batched items dropped (no longer in allowlist, or group paused)");
     }
@@ -322,7 +322,7 @@ export class InboundQueue {
 
   /** The group secret from a chat not yet allowed: activation runs on the group's own queue, never through the inbox. */
   queueGroupSecret(channel: Channel, message: IncomingMessage): void {
-    this.deps.sessionQueue.enqueue(`${channel.name}:${message.chatId}`, () => this.deps.turns.handleMessage(channel, message))
+    this.deps.sessionQueue.enqueue(rawSessionKey(channel.name, message.chatId), () => this.deps.turns.handleMessage(channel, message))
       .catch((err) => log.error({ err, chatId: message.chatId }, "Unhandled error in message queue"));
   }
 

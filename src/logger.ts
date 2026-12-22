@@ -89,11 +89,15 @@ function issueMessage(args: unknown[]): string {
   return (msg || "(no message)").slice(0, 300);
 }
 
+const DEFAULT_LOG_LEVEL = "debug";
+// pino throws at import on a level it does not know, which would kill every
+// command before it could say why. A blank LOG_LEVEL is unset (config.ts
+// envVar has the same rule; this module cannot import it).
+const requestedLevel = process.env.LOG_LEVEL?.trim() || DEFAULT_LOG_LEVEL;
+const levelKnown = requestedLevel === "silent" || Object.hasOwn(pino.levels.values, requestedLevel);
+
 export const log = pino({
-  // A blank LOG_LEVEL is unset, not a level: pino throws on "" at import,
-  // which kills the daemon before it can say why. (config.ts envVar has the
-  // same rule; this module cannot import it.)
-  level: process.env.LOG_LEVEL?.trim() || "debug",
+  level: levelKnown ? requestedLevel : DEFAULT_LOG_LEVEL,
   // Mutually exclusive with the `destination` stream below: pino refuses
   // both at once.
   ...(transport ? { transport } : {}),
@@ -123,3 +127,7 @@ export const log = pino({
     },
   },
 }, destination);
+
+if (!levelKnown) {
+  log.warn(`LOG_LEVEL ${JSON.stringify(requestedLevel)} is not a log level (${[...Object.keys(pino.levels.values), "silent"].join(", ")}); using ${DEFAULT_LOG_LEVEL}`);
+}

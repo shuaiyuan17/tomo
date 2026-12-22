@@ -20,7 +20,7 @@ import type { PermissionBroker } from "../permissions/broker.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { ShellCall } from "../runtime/session.js";
-import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { SpaceStore } from "../spaces/store.js";
 import { spaceContextFor } from "../spaces/context.js";
 import { PauseStore } from "../sessions/pause-store.js";
@@ -189,7 +189,14 @@ export function buildAgentParts(state: AgentState) {
   const flushIgnoredDms = (): void => { ignoredDms?.flushPending(); };
 
   // People, owner notices, group policy.
-  const router = openRouter({ sessions, turnScope, ownerAdoption, spaces, pendingNotesQueue, getChannel });
+  const router = openRouter({
+    sessions, turnScope, ownerAdoption, spaces, pendingNotesQueue, getChannel,
+    // A group whose policy limits the memory it sees is not summoned (commands.ts /summon), also when that came later.
+    summonAllowed: (groupKey) => {
+      ports.sandboxReload.get().refresh();
+      return seesAllMemory(resolveGroupPolicy(groupKey, config).barred.memory);
+    },
+  });
   const ownerNotices = new OwnerNotices({
     sessions,
     router,
@@ -210,8 +217,7 @@ export function buildAgentParts(state: AgentState) {
       : t("policyNeedsRestart", { groups: notice.groups.map((key) => sessions.getEntry(key)?.chatTitle || key).join(", ") }))
       .catch((err) => log.warn({ err }, "Could not tell the owner about groupPolicies"));
   });
-  // A group whose policy limits the memory it sees is not summoned (commands.ts /summon), also when that came later.
-  router.summonAllowed = (groupKey) => { sandboxReload.refresh(); return seesAllMemory(resolveGroupPolicy(groupKey, config).barred.memory); };
+  ports.sandboxReload.set(sandboxReload);
   // /pause state: raw group keys whose inbound messages are dropped at receipt.
   const pauses = new PauseStore(join(config.tomoHome, "data", "pauses.json"));
   /** Owner notices about a moved-aside pending notes file: sent once the channels are up. */
@@ -526,7 +532,7 @@ export function buildAgentParts(state: AgentState) {
       const parsed = parseRawSessionKey(key);
       if (!parsed) return undefined;
       const identity = router.getSummonedIdentity(parsed.channelName, parsed.chatId);
-      return identity ? `dm:${identity}` : undefined;
+      return identity ? dmSessionKeyForIdentity(identity) : undefined;
     },
     firstChannel: () => state.channels[0],
     getChannel,
@@ -680,7 +686,7 @@ export function buildAgentParts(state: AgentState) {
     sendToOwnerDm: async (owner, text) => {
       const target = router.dmReplyTarget(ownerSessionKey(owner));
       // Only a private DM: a reply target that is a group must not receive it.
-      if (!target || isGroupSessionKey(`${target.channelName}:${target.chatId}`)) return false;
+      if (!target || isGroupSessionKey(rawSessionKey(target.channelName, target.chatId))) return false;
       const dm = getChannel(target.channelName);
       if (!dm) return false;
       await dm.send({ chatId: target.chatId, text });
@@ -819,6 +825,8 @@ function makePorts() {
     liveSessions: new Port<LiveSessionManager>("liveSessions"),
     /** A waiting group turn goes back through the queue that put it there; a refused one goes back to wait. */
     inboundQueue: new Port<InboundQueue>("inboundQueue"),
+    /** Routing asks whether a summon's group policy still allows it; the policy reload tells the owner through notices built on routing. */
+    sandboxReload: new Port<GroupSandboxReload>("sandboxReload"),
   };
 }
 

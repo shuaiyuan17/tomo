@@ -15,7 +15,7 @@ import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
 import { ownerPolicyGroups, startGroupPolicies, type GroupPolicies, type WithheldDirectory } from "./config-group-policies.js";
 import { configuredPrograms, placesFor } from "./permissions/policy-places.js";
 import { groupSandboxSchema, groupShellAllowlistSchema } from "./config-group-sandbox.js";
-import { block, boolLike, describeValue, envVar, issues, nonNegativeInt, positiveInt, positiveNumber, validated } from "./config/validate.js";
+import { block, boolLike, describeValue, envOr, envVar, issues, nonNegativeInt, positiveInt, positiveNumber, validated } from "./config/validate.js";
 import { RETIRED_GATEWAY_ENV, retireGateway, retireKey } from "./config/retired.js";
 import { loadConfigFile } from "./config/file.js";
 import { resolveOwnerConfig, type OwnerSettings } from "./config/owner.js";
@@ -197,11 +197,36 @@ function checkWorkspaceDirRenderable(workspaceDir: string): void {
   }
 }
 
+/** The top-level keys config.json has, and those building `config` read. */
+const fileKeys = { present: [] as string[], read: new Set<string>() };
+
+/**
+ * Top-level keys of config.json nothing reads: a typo or a setting of another
+ * version. Ignored, never a blocker (the file may be shared with a newer Tomo).
+ */
+export function unknownConfigKeys(): string[] {
+  return fileKeys.present.filter((key) => !fileKeys.read.has(key));
+}
+
+/** The warning for `unknownConfigKeys`, or undefined when there are none. */
+export function unknownConfigNotice(): string | undefined {
+  const keys = unknownConfigKeys();
+  return keys.length > 0 ? `Not a Tomo setting, ignored: ${keys.join(", ")} (check the spelling in ${CONFIG_PATH})` : undefined;
+}
+
 // The order of the steps below is the order of `configIssues` and of the
 // ignored environment overrides: keep it.
 function buildConfig(): TomoConfig {
   const issuesBeforeFile = issues.length;
-  const file = loadConfigFile();
+  const loaded = loadConfigFile();
+  fileKeys.present = Object.keys(loaded);
+  // Every key a parser looks at counts as known, so the list cannot drift from the parsers.
+  const file = new Proxy(loaded, {
+    get: (target, key, receiver) => {
+      if (typeof key === "string") fileKeys.read.add(key);
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
   const fileProblems = issues.slice(issuesBeforeFile);
   if (file.maxTurns !== undefined && file.maxTurns !== null) retireKey("maxTurns");
   if (envVar("TOMO_MAX_TURNS") !== undefined) retireKey("TOMO_MAX_TURNS");
@@ -224,7 +249,7 @@ function buildConfig(): TomoConfig {
   const continuityIntervalMinutes = validated(
     "continuityIntervalMinutes (TOMO_CONTINUITY_INTERVAL_MINUTES)",
     positiveNumber,
-    envVar("TOMO_CONTINUITY_INTERVAL_MINUTES") ?? file.continuityIntervalMinutes,
+    envOr("TOMO_CONTINUITY_INTERVAL_MINUTES", file, "continuityIntervalMinutes"),
     DEFAULT_CONTINUITY_INTERVAL_MINUTES,
   );
 
@@ -257,11 +282,11 @@ function buildConfig(): TomoConfig {
     historyLimit: validated("HISTORY_LIMIT", positiveInt, envVar("HISTORY_LIMIT"), 20),
     logsDir: paths.logsDir,
     tomoHome: paths.tomoHome,
-    continuity: validated("continuity (TOMO_CONTINUITY)", boolLike, envVar("TOMO_CONTINUITY") ?? file.continuity, false),
+    continuity: validated("continuity (TOMO_CONTINUITY)", boolLike, envOr("TOMO_CONTINUITY", file, "continuity"), false),
     continuityIntervalMs: Math.round(Math.max(continuityIntervalMinutes, MIN_CONTINUITY_INTERVAL_MINUTES) * 60_000),
     continuityScript: parseContinuityScriptConfig(file.continuityScript),
-    city: validated("city (TOMO_CITY)", z.string().nullable(), envVar("TOMO_CITY") ?? file.city, null),
-    locale: validated("locale (TOMO_LOCALE)", z.enum(LOCALES).nullable(), envVar("TOMO_LOCALE") ?? file.locale, null),
+    city: validated("city (TOMO_CITY)", z.string().nullable(), envOr("TOMO_CITY", file, "city"), null),
+    locale: validated("locale (TOMO_LOCALE)", z.enum(LOCALES).nullable(), envOr("TOMO_LOCALE", file, "locale"), null),
     agentName: validated("agent.name", z.string().trim().min(1, "expected a non-empty name").max(64, "expected at most 64 characters"),
       file.agent && typeof file.agent === "object" ? (file.agent as { name?: unknown }).name : undefined, null),
     ...resolveOwnerConfig(file, channels),
@@ -273,14 +298,14 @@ function buildConfig(): TomoConfig {
     summonExpiryMinutes: validated(
       "summonExpiryMinutes (TOMO_SUMMON_EXPIRY_MINUTES)",
       nonNegativeInt,
-      envVar("TOMO_SUMMON_EXPIRY_MINUTES") ?? file.summonExpiryMinutes,
+      envOr("TOMO_SUMMON_EXPIRY_MINUTES", file, "summonExpiryMinutes"),
       60,
     ),
     saveInboundImages,
     saveInboundFiles: validated(
       "saveInboundFiles (TOMO_SAVE_INBOUND_FILES)",
       boolLike,
-      envVar("TOMO_SAVE_INBOUND_FILES") ?? file.saveInboundFiles,
+      envOr("TOMO_SAVE_INBOUND_FILES", file, "saveInboundFiles"),
       // Defaults to the image setting, not `true`: saveInboundImages=false
       // already says "do not keep inbound attachments".
       saveInboundImages,

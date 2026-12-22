@@ -57,7 +57,7 @@ const {
   shellSingleQuote,
   wrapWithSandbox,
 } = await import("../src/agent/bash-sandbox.js");
-const { SYSTEM_READ_DIRS, defaultTempDirs } = await import("../src/agent/group-fs-policy.js");
+const { SYSTEM_READ_DIRS, defaultTempDirs, nodeInstallDirs } = await import("../src/agent/group-fs-policy.js");
 
 /**
  * The policy most tests here use: deny `privateDir`, plus
@@ -273,9 +273,10 @@ describe("sandboxProfileText", () => {
     expect(profile).not.toContain(`(deny file-read* (subpath "/ws/home"))`);
   });
 
-  it("closes localhost and unix sockets but leaves outbound IP open", () => {
+  it("closes localhost, IPv6 and unix sockets but leaves outbound IPv4 open", () => {
     expect(at(`(deny network-outbound (remote ip "localhost:*"))`))
-      .toBeGreaterThan(at(`(allow network-outbound (remote ip "*:*"))`));
+      .toBeGreaterThan(at(`(allow network-outbound (remote ip4 "*:*"))`));
+    expect(profile).not.toMatch(/\(allow network-outbound \(remote ip6? /);
     expect(profile).not.toContain("(allow network*)");
   });
 
@@ -285,6 +286,37 @@ describe("sandboxProfileText", () => {
 
   it("escapes a quote in the path rather than closing the literal early", () => {
     expect(sandboxProfileText(resolvedProfile({ denyDirs: [`/ws/me"mo\\ry`] }))).toContain(`(subpath "/ws/me\\"mo\\\\ry")`);
+  });
+});
+
+describe("nodeInstallDirs", () => {
+  /** A `node` at `rel` under a made-up home, followed as the kernel would (real path). */
+  function nodeAt(home: string, rel: string): string {
+    const path = join(home, rel);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, "");
+    return path;
+  }
+
+  it("opens the folder of one version a version manager or tool cache installed in the home directory", () => {
+    const home = scratchDir("tomo-node-home-");
+    for (const rel of [
+      ".nvm/versions/node/v24.1.0/bin/node",
+      ".local/share/fnm/node-versions/v24.1.0/installation/bin/node",
+      ".volta/tools/image/node/24.1.0/bin/node",
+      ".asdf/installs/nodejs/24.1.0/bin/node",
+      "hostedtoolcache/node/24.24.0/arm64/bin/node",
+    ]) expect(nodeInstallDirs(nodeAt(home, rel), home), rel).toEqual([join(home, rel, "..", "..")]);
+  });
+
+  it("opens nothing that is not one version's folder: the home directory, a folder without a version, or one the system folders cover", () => {
+    const home = scratchDir("tomo-node-home-");
+    for (const rel of ["bin/node", ".local/bin/node", "tools/node", "v24.1.0/node"]) expect(nodeInstallDirs(nodeAt(home, rel), home), rel).toEqual([]);
+    // The version is the home directory's own name: still the home directory.
+    const versioned = scratchDir("tomo-node-v24.1.0-");
+    expect(nodeInstallDirs(nodeAt(versioned, "bin/node"), versioned)).toEqual([]);
+    expect(nodeInstallDirs("/usr/bin/true", home)).toEqual([]);
+    expect(nodeInstallDirs(join(home, "missing", "v1.2.3", "bin", "node"), home)).toEqual([]);
   });
 });
 
@@ -730,12 +762,13 @@ describe.runIf(sandboxRuns)("under a real sandbox-exec", () => {
     expect(r.out).not.toContain("SECRET");
   });
 
+  // On a fresh CI runner the first git starts cold (5 s was not enough there).
   it("leaves the everyday toolchain working inside the allowlist", () => {
     const { priv } = workspace();
     const r = runSandboxed(`git --version && echo ok > /dev/null && echo fine`, priv);
     expect(r.code).toBe(0);
     expect(r.out).toContain("fine");
-  });
+  }, 60_000);
 
   it("runs a command whose first word starts with a dash", () => {
     // Without `--` the inner shell never runs this at all: `zsh: bad option

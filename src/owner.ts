@@ -5,6 +5,7 @@ import {
   isGroupSessionKey,
   matchesChannelBinding,
   normalizeImessageHandle,
+  rawSessionKey,
 } from "./sessions/keys.js";
 
 /**
@@ -65,7 +66,7 @@ export function ownerBindings(owner: OwnerConfig | undefined, channelName: strin
 /** Group ids never are; iMessage compares through the shared normaliser. */
 export function isOwnerHandle(owner: OwnerConfig | undefined, channelName: string, id: string | undefined): boolean {
   if (!owner || !id) return false;
-  if (isGroupSessionKey(`${channelName}:${id}`)) return false;
+  if (isGroupSessionKey(rawSessionKey(channelName, id))) return false;
   return ownerBindings(owner, channelName).some((bound) => matchesChannelBinding(channelName, id, bound));
 }
 

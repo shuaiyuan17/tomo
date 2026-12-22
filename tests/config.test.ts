@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DEFAULT_MODEL } from "../src/models.js";
@@ -257,6 +257,58 @@ describe("config file validation", () => {
     expect(loaded.retiredConfigNotice()).toBe(
       `${GATEWAY_NOTICE} (ignoring model "chatgpt/gpt-5.5" (using ${DEFAULT_MODEL})); maxTurns is no longer used; turns are not capped (ignoring maxTurns)`,
     );
+  });
+
+  it("names a top-level key nothing reads, as a warning that does not refuse startup", async () => {
+    const loaded = await load({ model: "claude-sonnet-5", streaming: true, groupSecrett: "typo", lcm: { nudgeAtPct: 85 } });
+    expect(loaded.configIssues).toEqual([]);
+    expect(() => loaded.assertConfigValid()).not.toThrow();
+    expect(loaded.unknownConfigKeys()).toEqual(["streaming", "groupSecrett"]);
+    expect(loaded.unknownConfigNotice()).toMatch(/^Not a Tomo setting, ignored: streaming, groupSecrett \(check the spelling in /);
+  });
+
+  // Each setting an environment variable can override, with a valid value for both.
+  const ENV_OVERRIDDEN: Array<[env: string, key: string, envValue: string, fileValue: unknown]> = [
+    ["TOMO_CONTINUITY_INTERVAL_MINUTES", "continuityIntervalMinutes", "30", 45],
+    ["TOMO_CONTINUITY", "continuity", "true", false],
+    ["TOMO_CITY", "city", "Tokyo", "Paris"],
+    ["TOMO_LOCALE", "locale", "en", "zh-Hans"],
+    ["TOMO_SUMMON_EXPIRY_MINUTES", "summonExpiryMinutes", "30", 60],
+    ["TOMO_SAVE_INBOUND_FILES", "saveInboundFiles", "false", true],
+    ["CLAUDE_MODEL", "model", "claude-sonnet-5", "claude-opus-5"],
+    ["TOMO_STEERING", "steering", "false", true],
+    ["TOMO_PROACTIVE_DELIVERY", "proactiveDelivery", "chat", "chat"],
+    ["TOMO_INBOX", "inbox", "false", true],
+    ["TOMO_INBOX_REPLAY_MAX_AGE_MINUTES", "inboxReplayMaxAgeMinutes", "60", 360],
+    ["TOMO_SHOW_THINKING", "showThinking", "true", false],
+    ["TOMO_NOTIFY_OWNER_ON_SUPPRESSED_ERRORS", "notifyOwnerOnSuppressedErrors", "false", true],
+    ["TOMO_LIVE_SESSION_TIMEOUT_MS", "liveSessionTimeoutMs", "60000", 120000],
+    ["TOMO_LIVE_SESSION_IDLE_TIMEOUT_MS", "liveSessionIdleTimeoutMs", "60000", 120000],
+  ];
+
+  it("counts a key as known while an environment variable overrides it; an unknown key still warns", async () => {
+    const file = Object.fromEntries([...ENV_OVERRIDDEN.map(([, key, , value]) => [key, value]), ["bogusKey", 1]]);
+    const env = Object.fromEntries(ENV_OVERRIDDEN.map(([name, , value]) => [name, value]));
+    const loaded = await load(file as never, env);
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.unknownConfigKeys()).toEqual(["bogusKey"]);
+    expect(loaded.config.city).toBe("Tokyo");
+  });
+
+  it("reads a top-level setting an environment variable overrides through envOr, so the file's key is read either way", () => {
+    const dir = join(import.meta.dirname, "..", "src");
+    const sources = ["config.ts", ...readdirSync(join(dir, "config")).filter((f) => f.endsWith(".ts")).map((f) => join("config", f))];
+    const offending = sources.filter((f) => /envVar\("[A-Z0-9_]+"\)\s*\?\?\s*file\./.test(readFileSync(join(dir, f), "utf-8")));
+    expect(offending).toEqual([]);
+  });
+
+  it("counts every key of the documented example config as known", async () => {
+    const doc = readFileSync(join(import.meta.dirname, "..", "docs", "configuration.md"), "utf-8");
+    const example = /## Example `config\.json`\n\n```json\n([\s\S]*?)\n```/.exec(doc)?.[1];
+    expect(example).toBeDefined();
+    const loaded = await load(JSON.parse(example ?? "{}") as never);
+    expect(loaded.unknownConfigKeys()).toEqual([]);
+    expect(loaded.unknownConfigNotice()).toBeUndefined();
   });
 
   it("warns about nothing when no retired key is set", async () => {

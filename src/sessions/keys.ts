@@ -94,6 +94,11 @@ export function dmSessionKeyForIdentity(identityName: string): string {
   return `dm:${identityName.toLowerCase()}`;
 }
 
+/** A chat's own key, "<channel>:<chatId>": a group's session, a summon, a pause. As given, no case folding. */
+export function rawSessionKey(channelName: string, chatId: string): string {
+  return `${channelName}:${chatId}`;
+}
+
 /** Parse a raw "<channel>:<chatId>" session key. Returns undefined for dm:, task: and space: keys. */
 export function parseRawSessionKey(key: string): ParsedSessionKey | undefined {
   if (isDmSessionKey(key) || isTaskSessionKey(key) || isSpaceSessionKey(key)) return undefined;

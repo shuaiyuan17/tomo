@@ -677,13 +677,13 @@ export class McpOAuthManager {
     existing: OAuthTokenRecord | undefined,
     sendAuthorizeUrl: (serverName: string, url: string) => Promise<void>,
   ): Promise<OAuthTokenRecord> {
-    const callback = await startCallbackServer(oauth.redirectUri);
+    const state = base64Url(randomBytes(24));
+    const callback = await startCallbackServer(state, oauth.redirectUri);
     try {
       const discovery = await this.discover(server, oauth, existing);
       const client = await this.resolveClient(discovery, oauth, callback.redirectUri, existing);
       const verifier = base64Url(randomBytes(32));
       const challenge = base64Url(createHash("sha256").update(verifier).digest());
-      const state = base64Url(randomBytes(24));
       const scope = oauth.scopes.length > 0
         ? oauth.scopes.join(" ")
         : (discovery.resource.scopes_supported ?? discovery.auth.scopes_supported ?? []).join(" ");
@@ -1132,7 +1132,7 @@ function parseCallbackTarget(target: string | undefined): URL | null {
 }
 
 /** Exported for tests: nothing outside this module starts one. */
-export async function startCallbackServer(configuredRedirectUri?: string) {
+export async function startCallbackServer(expectedState: string, configuredRedirectUri?: string) {
   const configured = configuredRedirectUri ? URL.parse(configuredRedirectUri) : undefined;
   if (configured === null || configured && configured.hostname !== "127.0.0.1" && configured.hostname !== "localhost") {
     // Only loopback: Tomo captures the callback itself.
@@ -1180,7 +1180,18 @@ export async function startCallbackServer(configuredRedirectUri?: string) {
       res.end("Not found");
       return;
     }
+    // Anything on this machine can reach the port: a code settles the wait
+    // only with this sign-in's state, and nothing with another state does.
+    // An error with no state at all still fails it at once: some providers
+    // leave the state off an error redirect, and the sign-in would otherwise
+    // wait out its whole timeout behind a page that says nothing.
+    const state = url.searchParams.get("state");
     const error = url.searchParams.get("error");
+    if (state === null ? !error : state !== expectedState) {
+      res.writeHead(400);
+      res.end("This is not the sign-in Tomo is waiting for. You can close this tab.");
+      return;
+    }
     if (error) {
       res.writeHead(400);
       res.end("OAuth failed. You can close this tab.");

@@ -308,6 +308,19 @@ describe("`tomo init --force` over an existing config", () => {
     expect(readExistingConfig(join(dir, "fresh", "config.json"))).toBeUndefined();
   });
 
+  it("makes a missing Tomo home owner-only, and leaves an existing one's mode alone", async () => {
+    const { writeInitConfig } = await import("../src/cli/init.js");
+    const fresh = join(dir, "fresh", ".tomo");
+    writeInitConfig(join(fresh, "config.json"), join(fresh, "config.json.bak"), undefined, { model: "fresh" });
+    expect(statSync(fresh).mode & 0o777).toBe(0o700);
+
+    const existing = join(dir, "existing", ".tomo");
+    mkdirSync(existing, { recursive: true, mode: 0o755 });
+    chmodSync(existing, 0o755);
+    writeInitConfig(join(existing, "config.json"), join(existing, "config.json.bak"), undefined, { model: "fresh" });
+    expect(statSync(existing).mode & 0o777).toBe(0o755);
+  });
+
   it("rotates a config that parses, as before", async () => {
     const { writeInitConfig } = await import("../src/cli/init.js");
     const cfg = join(dir, ".tomo", "config.json");

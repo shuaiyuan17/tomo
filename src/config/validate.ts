@@ -74,6 +74,18 @@ export function envVar(name: string): string | undefined {
   return value;
 }
 
+/**
+ * The environment's override of config.json's top-level `key`, else the
+ * file's value. The file's key is read either way: the unknown-key warning
+ * (`unknownConfigKeys`) counts a key as known when it is read, and
+ * `envVar(name) ?? file.key` skips that read whenever the variable is set
+ * (`tests/config.test.ts` refuses that form).
+ */
+export function envOr(name: string, file: Record<string, unknown>, key: string): unknown {
+  const fromFile = file[key];
+  return envVar(name) ?? fromFile;
+}
+
 // Coercing schemas: config.json values arrive typed, env overrides as strings;
 // z.coerce gives Number()-compatible semantics.
 export const positiveInt = z.coerce.number().positive("expected a positive number").transform(Math.floor);

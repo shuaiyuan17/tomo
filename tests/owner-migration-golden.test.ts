@@ -139,7 +139,7 @@ describe("golden: upgrading a single-identity install to `owner`", () => {
 
     expect(mockConfig.owner).toEqual({ name: "Alex", telegram: [TG_ID], imessage: [HANDLE] });
     const router = new OwnerRouter(mockConfig.owner, new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }), mockConfig.channelAllowlists,
-      new SummonStore(join(mockConfig.tomoHome, "data", "summons.json"), 0));
+      new SummonStore(join(mockConfig.tomoHome, "data", "summons.json"), 0), undefined, () => true);
 
     expect(router.ownerSessionKey()).toBe(OWNER_KEY);
     expect(router.resolve("telegram", TG_ID, false).sessionKey).toBe(OWNER_KEY);

@@ -97,6 +97,13 @@ type Agent = InstanceType<(typeof import("../agent.js"))["Agent"]>;
 /** Phase order is load-bearing (root AGENTS.md): pid file before any await, recovery before ingest, schedulers after `agent.start()`. */
 async function startForeground(): Promise<void> {
   claimDaemon();
+  // Node's default for these ends the process with no `exit` event, leaving
+  // the pid file and a "starting" report behind. Replaced by stopOnSignal.
+  const removeStartupSignalExit = exitOnSignalDuringStartup(() => {
+    startupReporter?.stopped();
+    releasePidFile(PID_FILE);
+    process.exit(signalExitCode());
+  });
 
   // After the synchronous claim, before modules that could throw before pino
   // exists; replaced by the real logger further down.
@@ -143,6 +150,7 @@ async function startForeground(): Promise<void> {
   const diskGuard = await startDiskGuard(agent, config);
   const observers = await startObservers(agent, config, cron.jobsForReporting, background.continuity);
 
+  removeStartupSignalExit();
   stopOnSignal(log, agent, () => {
     quota.profiles?.stop();
     observers.activityLog?.stop();
@@ -265,6 +273,8 @@ async function startLogging(
   if (envNotice) log.info({ vars: [...cfg.ignoredEnvOverrideNames] }, envNotice);
   const retiredNotice = cfg.retiredConfigNotice();
   if (retiredNotice) log.warn({ keys: [...cfg.retiredConfigKeys] }, retiredNotice);
+  const unknownNotice = cfg.unknownConfigNotice();
+  if (unknownNotice) log.warn({ keys: cfg.unknownConfigKeys() }, unknownNotice);
   const mcpEnvNotice = cfg.mcpMissingEnvNotice();
   if (mcpEnvNotice) log.warn({ mcpMissingEnv: cfg.mcpMissingEnvVars }, mcpEnvNotice);
   startupReporter?.mcpMissingEnv(cfg.mcpMissingEnvVars);
@@ -729,16 +739,24 @@ async function tellUncleanExit(agent: Agent, log: Log): Promise<void> {
   void agent.notifyOwner(text).catch((err: unknown) => log.warn({ err }, "Could not tell the owner the previous run ended without a clean stop"));
 }
 
+// A clean stop exits 0, which the LaunchAgent does not restart. A restart that
+// could only signal itself (scheduleRestart in src/agent/commands.ts) asks for
+// a non-zero exit so launchd brings it back.
+const signalExitCode = (): number => (process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0);
+
+/** `exit` on SIGINT, SIGTERM or SIGHUP until the returned function removes it. */
+function exitOnSignalDuringStartup(exit: () => void): () => void {
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of signals) process.on(signal, exit);
+  return () => { for (const signal of signals) process.off(signal, exit); };
+}
+
 /**
  * Always exits with a clean stop's code: a throw must not strand the pid file
  * and children, and non-zero would have launchd restart a stopped daemon. A
  * part that fails to stop is logged and does not block the agent's stop.
  */
 function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): void {
-  // A clean stop exits 0, which the LaunchAgent does not restart. A restart
-  // that could only signal itself (scheduleRestart in src/agent/commands.ts)
-  // asks for a non-zero exit so launchd brings it back.
-  const exitCode = (): number => (process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0);
   const onSignal = shutdownOnSignal({
     log,
     stopParts,
@@ -751,7 +769,7 @@ function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): v
         startupReporter?.stopped();
       }
       releasePidFile(PID_FILE);
-      process.exit(exitCode());
+      process.exit(signalExitCode());
     },
   });
   process.on("SIGINT", onSignal);

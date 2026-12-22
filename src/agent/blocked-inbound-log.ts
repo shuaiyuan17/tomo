@@ -1,4 +1,5 @@
 import { log } from "../logger.js";
+import { rawSessionKey } from "../sessions/keys.js";
 
 /** One line per (channel, chat) per hour: enough for the owner to see why a
  *  chat gets no answer, without letting a spammer flood the log. */
@@ -34,7 +35,7 @@ export class BlockedInboundLog {
 
   /** True when this chat has not been logged within the interval (and records it). */
   shouldLog(channelName: string, chatId: string): boolean {
-    const key = `${channelName}:${chatId}`;
+    const key = rawSessionKey(channelName, chatId);
     const at = this.now();
     const prev = this.last.get(key);
     if (prev !== undefined && at - prev < this.intervalMs) return false;

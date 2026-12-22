@@ -22,6 +22,8 @@ jobs:
   # do not sit in front of the tests.
   static:
     runs-on: ubuntu-latest
+    # About three times a usual run: a hang stops here, not at GitHub's six hours.
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +44,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     strategy:
       matrix:
@@ -84,6 +87,7 @@ jobs:
   opencode-contract:
     name: opencode contract (ubuntu-latest)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,6 +125,7 @@ jobs:
   e2e:
     name: e2e (${{ matrix.group }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     strategy:
       fail-fast: false

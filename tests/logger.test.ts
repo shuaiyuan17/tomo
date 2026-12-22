@@ -70,3 +70,28 @@ describe("logger module hygiene", () => {
     vi.resetModules();
   });
 });
+
+describe("LOG_LEVEL", () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
+
+  it.each(["verbose", "INFO", "constructor"])("%s is not a level: the logger still loads, at the default level, and says so once", async (level) => {
+    vi.stubEnv("LOG_LEVEL", level);
+    vi.resetModules();
+    const { watchBus: bus } = await import("../src/watch/bus.js");
+    bus.reset();
+    const { log } = await import("../src/logger.js");
+    expect(log.level).toBe("debug");
+    const issues = bus.recent().filter((e) => e.type === "issue");
+    expect(issues).toEqual([expect.objectContaining({ level: "warn", msg: expect.stringContaining(`LOG_LEVEL ${JSON.stringify(level)} is not a log level`) as unknown })]);
+  });
+
+  it("a known level is used as given, without a warning", async () => {
+    vi.stubEnv("LOG_LEVEL", "warn");
+    vi.resetModules();
+    const { watchBus: bus } = await import("../src/watch/bus.js");
+    bus.reset();
+    const { log } = await import("../src/logger.js");
+    expect(log.level).toBe("warn");
+    expect(bus.recent().filter((e) => e.type === "issue")).toEqual([]);
+  });
+});

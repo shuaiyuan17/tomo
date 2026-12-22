@@ -3,7 +3,7 @@ import { log } from "../logger.js";
 import { createPeopleSnapshot, senderCanonicalName, type PeopleSnapshot } from "../people.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
-import { isDmSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, rawSessionKey } from "../sessions/keys.js";
 import type { SessionMessage, SummonedGroupOrigin } from "../sessions/types.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import type { DurableInbox } from "./durable-inbox.js";
@@ -127,7 +127,7 @@ export class InboundTranscript {
       ...(title ? { title } : {}),
       ...(canonical ? { canonical } : {}),
       ...(owner ? { owner: true } : {}),
-      chat: `${channel.name}:${message.chatId}`,
+      chat: rawSessionKey(channel.name, message.chatId),
     };
   }
 
@@ -136,6 +136,6 @@ export class InboundTranscript {
   }
 
   private groupLabel(channel: Pick<Channel, "name">, message: IncomingMessage): string | undefined {
-    return message.chatTitle ?? this.deps.sessions.getEntry(`${channel.name}:${message.chatId}`)?.chatTitle;
+    return message.chatTitle ?? this.deps.sessions.getEntry(rawSessionKey(channel.name, message.chatId))?.chatTitle;
   }
 }

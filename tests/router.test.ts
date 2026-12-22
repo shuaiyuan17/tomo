@@ -20,7 +20,7 @@ function routerOf(
   summons?: SummonStore,
   webOwnerIdentity?: string,
 ): OwnerRouter {
-  return new OwnerRouter(resolveOwner({ owner: undefined, identities, webOwnerIdentity }).owner, store, allowlists, summons);
+  return new OwnerRouter(resolveOwner({ owner: undefined, identities, webOwnerIdentity }).owner, store, allowlists, summons, undefined, () => true);
 }
 
 describe("OwnerRouter", () => {
@@ -256,6 +256,14 @@ describe("OwnerRouter", () => {
       // via an explicit send_message tool call.
       expect(result.replyTarget).toEqual({ channelName: "telegram", chatId: "111" });
       expect(result.identityName).toBe("alice");
+    });
+
+    it("ends a summon when no policy check was given: none is allowed by default", () => {
+      const owner = resolveOwner({ owner: undefined, identities }).owner;
+      const router = new OwnerRouter(owner, sessions, {});
+      router.summonGroup("telegram", "-987");
+
+      expect(router.resolve("telegram", "-987", true).sessionKey).toBe("telegram:-987");
     });
 
     it("prefers the dm session's persisted reply target over the config-derived one", () => {

@@ -2,6 +2,8 @@
 // Resolved per tool call beside MemoryAccess (mcp/internal-server.ts): a dm:
 // session's turn changes from one call to the next.
 
+import { taskSessionKey } from "../sessions/keys.js";
+
 /** The two memory jobs that run inside a rollup turn of the owner's DM. */
 export type MemoryRunJob = "pass" | "upkeep";
 
@@ -23,7 +25,7 @@ export function groupOrigin(groupKey: string | undefined): string {
 
 /** A sub-session's write (`task:s12`). */
 export function taskOrigin(id: string): string {
-  return `task:${id}`;
+  return taskSessionKey(id);
 }
 
 /** An edit made outside the memory tools: recorded without text, never checked. */

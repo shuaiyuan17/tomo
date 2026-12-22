@@ -1063,6 +1063,8 @@ describe("McpOAuthManager: a sign-in refused before its link is out", () => {
       await manager.buildServersWithAuth(servers, async (_name, url) => {
         const back = new URL(new URL(url).searchParams.get("redirect_uri")!);
         back.searchParams.set("error", "access_denied");
+        // The provider sends the request's state back with an error, too.
+        back.searchParams.set("state", new URL(url).searchParams.get("state")!);
         await fetch(back);
         // Longer than it takes Node to report one.
         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1154,7 +1156,7 @@ describe("OAuth callback listener", () => {
   }
 
   it("answers a request whose Host header cannot be parsed", async () => {
-    const callback = await startCallbackServer();
+    const callback = await startCallbackServer("xyz");
     const port = portOf(callback.redirectUri);
     try {
       // Every one of these makes `new URL(url, `http://${host}`)` throw
@@ -1175,7 +1177,7 @@ describe("OAuth callback listener", () => {
   });
 
   it("answers 400 for a request target it will not parse", async () => {
-    const callback = await startCallbackServer();
+    const callback = await startCallbackServer("st");
     const port = portOf(callback.redirectUri);
     try {
       // Protocol-relative: `new URL("//evil/oauth/callback", base)` moves the
@@ -1191,8 +1193,38 @@ describe("OAuth callback listener", () => {
     }
   });
 
+  it("answers 400 to a callback with another state, or with neither a state nor an error, and keeps waiting for its own", async () => {
+    const callback = await startCallbackServer("st");
+    const port = portOf(callback.redirectUri);
+    try {
+      for (const query of ["code=evil&state=other", "code=evil", "error=access_denied&state=other", "state=other", ""]) {
+        const status = await rawRequest(port, `GET /oauth/callback?${query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+        expect(status, query).toMatch(/^HTTP\/1\.1 400/);
+      }
+      const status = await rawRequest(port, "GET /oauth/callback?code=good&state=st HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+      expect(status).toMatch(/^HTTP\/1\.1 200/);
+      await expect(callback.waitForCallback("st")).resolves.toEqual({ code: "good", state: "st" });
+    } finally {
+      await callback.close();
+    }
+  });
+
+  it("fails at once on a provider's error redirect that carries no state, with the provider's error", async () => {
+    const callback = await startCallbackServer("st");
+    const port = portOf(callback.redirectUri);
+    try {
+      // Settled while the request is still answered: caught from the start.
+      const outcome = callback.waitForCallback("st").then(() => "settled", (err: unknown) => err);
+      const status = await rawRequest(port, "GET /oauth/callback?error=access_denied HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+      expect(status).toMatch(/^HTTP\/1\.1 400/);
+      expect(await outcome).toMatchObject({ name: "McpOAuthError", kind: "access_denied" });
+    } finally {
+      await callback.close();
+    }
+  });
+
   it("still routes a well-formed callback", async () => {
-    const callback = await startCallbackServer();
+    const callback = await startCallbackServer("st");
     const port = portOf(callback.redirectUri);
     try {
       const status = await rawRequest(

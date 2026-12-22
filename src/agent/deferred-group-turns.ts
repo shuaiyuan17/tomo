@@ -1,6 +1,6 @@
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
-import { isGroupSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, rawSessionKey } from "../sessions/keys.js";
 import type { ReplyTarget } from "../sessions/types.js";
 import { sharedTomoDb } from "../db/index.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
@@ -349,7 +349,7 @@ export class GroupWaitNotices {
 
 function deferredTurnGroups(turns: readonly DeferredTurn[]): string[] {
   return [...new Set(turns.flatMap((turn) => (turn.kind === "inbound"
-    ? turn.items.map((it) => `${it.channel.name}:${it.message.chatId}`)
+    ? turn.items.map((it) => rawSessionKey(it.channel.name, it.message.chatId))
     : turn.turn.audiences.filter((a) => isGroupSessionKey(a)))))];
 }
 

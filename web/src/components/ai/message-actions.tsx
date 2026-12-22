@@ -30,7 +30,7 @@ import { channelLabel, dayLabel, differentDay, messageDateTime, messageTime } fr
  */
 export function MessageActions({ className, children, ...props }: ComponentProps<"div">) {
   return <div role="toolbar" aria-orientation="horizontal" data-slot="message-actions"
-    className={cn("flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 group-focus-within/message:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-70",
+    className={cn("flex items-center gap-0.5 fade-0 transition-[--fade] duration-150 group-hover/message:fade-100 group-focus-within/message:fade-100 has-[[data-state=open]]:fade-100 [@media(hover:none)]:fade-70",
       className)} {...props}>{children}</div>;
 }
 

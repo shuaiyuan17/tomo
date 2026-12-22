@@ -18,10 +18,10 @@ export function CodeBlock({ language, code, children }: { language?: string; cod
   return <div data-slot="code-block" className="group/code relative my-4 max-w-full overflow-hidden rounded-xl border bg-card font-sans shadow-(--shadow-card)">
     {language ? <div data-slot="code-block-header" className="flex h-8 items-center justify-between gap-2 border-b border-border/60 bg-foreground/[0.025] pr-1.5 pl-4 text-[11px] leading-none tracking-[0.02em] text-muted-foreground">
       <span data-slot="code-block-title" className="min-w-0 truncate font-mono">{language}</span>
-      <div data-slot="code-block-actions" className="opacity-0 transition-opacity group-hover/code:opacity-100 group-focus-within/code:opacity-100 pointer-coarse:opacity-100">
+      <div data-slot="code-block-actions" className="fade-0 transition-[--fade] group-hover/code:fade-100 group-focus-within/code:fade-100 pointer-coarse:fade-100">
         <CopyButton value={code} fallback={pre} />
       </div>
-    </div> : <div data-slot="code-block-actions" className="absolute top-1.5 right-1.5 z-10 opacity-0 transition-opacity group-hover/code:opacity-100 group-focus-within/code:opacity-100 pointer-coarse:opacity-100">
+    </div> : <div data-slot="code-block-actions" className="absolute top-1.5 right-1.5 z-10 fade-0 transition-[--fade] group-hover/code:fade-100 group-focus-within/code:fade-100 pointer-coarse:fade-100">
       <CopyButton value={code} fallback={pre} />
     </div>}
     <pre ref={pre} className={cn("m-0! rounded-none! bg-transparent!", !language && "pr-10!")}>

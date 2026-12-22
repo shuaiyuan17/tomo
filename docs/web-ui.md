@@ -538,6 +538,7 @@ Code rules for the browser UI (Radix non-modal, `chunk()`, Motion, press, the ch
 - Theme: `switchTheme` (`web/src/theme.ts`) crossfades over `--motion-move` where view transitions exist; `data-theme-switch` on `<html>` turns element transitions off meanwhile (or for the one frame of a flip).
 - First paint carries only Motion's small `m` components and `AnimatePresence`; its features (layout included) load right after in one chunk.
 - Press (`data-press`): Disabled controls, text links and tabs do nothing. The browser tap highlight is off (a passive `touchstart` listener lets iOS Safari apply `:active`); the text cursor and native controls take the primary colour.
+- Hover: what fades, lifts or grows under the pointer uses `fade-*`, `lifts` / `--lift` or `--grow` (`web/src/styles.css`), never a transition of `opacity`, `translate` or `scale` itself: Safari then gives everything painted after it a layer, and text and table lines there shift for as long as it lasts.
 - Focus: an overlay, rail or menu hands focus back to its opener on close, but rings and focus tooltips show only for keyboard focus (`:focus-visible` with no click or tap since the last key; `web/src/input-modality.ts` keeps `data-input` on `<html>`; the `focus-visible` variant and `TooltipTrigger` read it). Text fields keep their ring; hover tooltips are unaffected. Window-covering overlays (the image view) render on `<body>`.
 
 ### Loading and rendering

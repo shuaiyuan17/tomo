@@ -330,3 +330,31 @@ it("with reduced motion everything is where it ends at once, and no copy is made
   await browserExpect(page.locator("#shelf")).toHaveCount(1);
   await browserExpect(row(page, "Alpha")).toHaveCount(1);
 });
+
+it("a row's button fades in under the pointer, and a card lifts, by a number: Safari would shift the text after a fading or moving layer", async () => {
+  notes("Alpha", "Bravo");
+  const page = await open();
+  const listen = () => page.evaluate(() => {
+    const ran: string[] = [];
+    Object.assign(window, { ran });
+    document.addEventListener("transitionrun", (e) => { if (e.target instanceof Element && e.target.closest("[data-shelf-item]")) ran.push(e.propertyName); });
+  });
+  await listen();
+  const ran = () => page.evaluate(() => (window as unknown as { ran: string[] }).ran);
+  const layered = async () => (await ran()).filter((name) => ["opacity", "translate", "scale", "rotate", "transform", "filter"].includes(name));
+  const more = row(page, "Alpha").locator("[data-shelf-more]");
+  await browserExpect(more).toHaveCSS("opacity", "0");
+  await row(page, "Alpha").hover();
+  await browserExpect(more).toHaveCSS("opacity", "1");
+  expect(await ran()).toContain("--fade");
+  expect(await layered()).toEqual([]);
+  await page.evaluate(() => { localStorage.setItem("tomo.shelf.view", "grid"); });
+  await page.reload();
+  await browserExpect(row(page, "Alpha")).toHaveCSS("translate", "0px");
+  await still(page);
+  await listen();
+  await row(page, "Alpha").hover();
+  await browserExpect(row(page, "Alpha")).toHaveCSS("translate", "0px -1px");
+  expect(await ran()).toContain("--lift");
+  expect(await layered()).toEqual([]);
+});

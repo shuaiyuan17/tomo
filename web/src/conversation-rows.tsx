@@ -137,7 +137,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   // A touch screen has no hover: a tap on the message focuses it (tabIndex -1: not a Tab stop), which shows it.
   // It keeps its room (nothing in the row changes size when the page above loads), and a quiet time goes
   // after a shown channel, so no gap opens between the name and the channel.
-  const quiet = "opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100";
+  const quiet = "fade-0 transition-[--fade] group-hover/message:fade-100 group-focus-within/message:fade-100";
   const time = <time key="time" dateTime={new Date(message.timestamp).toISOString()} title={messageDateTime(message.timestamp)} data-quiet={showTime ? undefined : ""}
     className={cn("tabular-nums", !showTime && quiet)}>{messageTime(message.timestamp)}</time>;
   const channel = <span key="channel" data-quiet={showChannel ? undefined : ""} className={cn(!showChannel && quiet)}>{channelLabel(message.channel)}</span>;

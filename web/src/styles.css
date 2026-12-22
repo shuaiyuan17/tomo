@@ -560,6 +560,14 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
   --motion-press: 80ms;
   --press-dim: 0.8; /* reduced motion: a press dims instead */
 }
+/* What a hover fades, lifts or grows. While `opacity`, `translate` or `scale` itself is in transition, Safari gives the
+   element a layer, and then everything painted after it (the rows below, the tables of the preview beside the list): text
+   and lines on half pixels are drawn anew and shift until it is over. A number in transition makes no layers. */
+@property --fade { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --lift { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --grow { syntax: "<number>"; inherits: false; initial-value: 1; }
+@utility fade-* { --fade: calc(--value(integer) / 100); opacity: var(--fade); }
+@utility lifts { translate: 0 var(--lift); }
 @layer base {
   /* The controls answer a press themselves: not iOS's grey box painted over them. */
   html { -webkit-tap-highlight-color: transparent; }
@@ -576,7 +584,7 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
 @media (prefers-reduced-motion: no-preference) {
   [data-press="control"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { scale: var(--press-scale); }
   [data-press="icon"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { scale: var(--press-scale-icon); }
-  [data-press="card"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { scale: var(--press-scale-card); translate: none; }
+  [data-press="card"]:active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { scale: var(--press-scale-card); --lift: 0px; }
 }
 @media (prefers-reduced-motion: reduce) {
   :is([data-press="control"], [data-press="icon"], [data-press="card"]):active:not(:disabled, [aria-disabled="true"], [data-disabled], :has([data-press]:active)) { opacity: var(--press-dim); }

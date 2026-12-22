@@ -312,7 +312,7 @@ function Thumbnail({ src, sticker, sent, onOpen }: { src: string; sticker: boole
   if (failed) return <Placeholder />;
   return <button type="button" onClick={onOpen} aria-label={sticker ? i18n.t("chat:image.openSticker") : i18n.t("chat:image.open")}
     data-loaded={loaded || undefined} data-press="card"
-    className={cn("w-fit max-w-[min(280px,100%)] overflow-hidden rounded-xl border bg-muted/40 p-0 transition-[opacity,scale] hover:opacity-90",
+    className={cn("w-fit max-w-[min(280px,100%)] overflow-hidden rounded-xl border bg-muted/40 p-0 transition-[--fade,scale] hover:fade-90",
       sticker && "max-w-[140px]", preview && "relative", !loaded && !sent && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"))}>
     {preview && !loaded && <img src={preview} alt="" className="absolute inset-0 size-full object-contain" />}
     <img ref={seen} src={src} width={sent?.width} height={sent?.height} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading={sent ? undefined : "lazy"}

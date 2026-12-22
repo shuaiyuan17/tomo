@@ -101,11 +101,11 @@ it("a Shelf row never scales under a press, its tint deepens; a grid card lifts 
   await browserExpect(card).toHaveAttribute("data-press", "card");
   // Hovered, it lifts a pixel; pressed, it settles back down and a hair smaller.
   await card.hover();
-  await browserExpect.poll(() => card.evaluate((node) => getComputedStyle(node).translate)).not.toBe("none");
+  await browserExpect.poll(() => card.evaluate((node) => getComputedStyle(node).translate)).toBe("0px -1px");
   release = await hold(page, card, { x: 40, y: 30 });
   const scale = await pressedScale(card);
   expect(scale).toBeGreaterThan(0.97);
-  await browserExpect.poll(() => card.evaluate((node) => getComputedStyle(node).translate), { timeout: 400 }).toBe("none");
+  await browserExpect.poll(() => card.evaluate((node) => getComputedStyle(node).translate), { timeout: 400 }).toBe("0px");
   await release();
   await browserExpect.poll(() => scaleOf(card)).toBe(1);
   // Its own button, held, presses itself, not the card round it.

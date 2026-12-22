@@ -1,7 +1,7 @@
 import { memo, useContext, useMemo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, m, useIsPresent } from "motion/react";
-import { AlertCircle, ArrowLeft, Check, ChevronRight, Download, Layers, Trash2, ExternalLink, Folder as FolderIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, RefreshCw, Search, SearchX, X, Pin } from "lucide-react";
+import { AlertCircle, ArrowLeft, Check, Download, Trash2, ExternalLink, Folder as FolderIcon, LayoutGrid, Library, List, ListFilter, Maximize2, Minimize2, RefreshCw, Search, SearchX, X, Pin } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
 import type { WebShelf, WebShelfFolder, WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -35,13 +35,13 @@ import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, OPEN_OVERLAY, shel
 import type { ShelfAsk } from "./ask.js";
 import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.js";
 import { usePdfCheck, useShelfRead } from "./reads.js";
-import { ShelfSelectionBar, ShelfSelectionContext, useShelfSelection, useUnfolded } from "./selection.js";
+import { ShelfSelectionBar, ShelfSelectionContext, useShelfSelection } from "./selection.js";
 import { downloadShelfFile, useRestore, useShelfDelete, type ShelfDeleteTarget, type ShelfMutator } from "./bulk.js";
 import { ShelfGlide } from "./glide.js";
 import { closeToList, enterFolder, fromList, leaveFolder, onList, openShelfItem, topListState } from "./history.js";
 import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice } from "./item-actions.js";
 import { shelfIndex, shelfSearch, shelfWords, type ShelfIndexed, type ShelfRange } from "./search.js";
-import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, isShelfBatch, shelfSectionsBatched, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfBatch, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
+import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
 
 registerNamespace("shelf", enShelf, zhShelf);
 
@@ -190,8 +190,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
   // eslint-disable-next-line react-hooks/exhaustive-deps -- not on each pick
   }, [folder, name, !!item, wide]);
   const picked = list && category !== "all" && list.categories.includes(category) ? category : "all";
-  const unfolded = useUnfolded(`${listFolder ?? ""}:${searching}`);
-  const order = useMemo(() => (list?.sections ?? []).flatMap((s) => s.items.flatMap((e) => !isShelfBatch(e) ? [e] : unfolded.open.has(e.batch) ? e.items : [])), [list, unfolded.open]);
+  const order = useMemo(() => (list?.sections ?? []).flatMap((s) => s.items), [list]);
   const selection = useShelfSelection(useMemo(() => order.map(shelfPath), [order]), !inert && !deleting);
   const chosen = useMemo(() => order.filter((item) => selection.selected.has(shelfPath(item))), [order, selection.selected]);
   const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, chosen, notify, canPin, pinned, pin, ask: onAsk, select: selection.start, ...(linkOrigin ? { linkOrigin } : {}) }),
@@ -237,7 +236,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
       className="mb-4 inline-flex h-7 items-center gap-1 rounded-full bg-foreground pr-2 pl-3 text-[12.5px] text-background transition-[scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8">
       {t(`filter.${picked}`)}<X className="size-3.5 opacity-70" strokeWidth={2} aria-hidden="true" /></button>}
     {list && (list.sections.length > 0 || (list.folders ?? (picked === "all" && !listFolder ? folders : [])).length > 0) && <ShelfList key={`${listFolder ?? ""}:${searching}`} sections={list.sections}
-      folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} sort={sort} folder={folder} name={name} select={wide || crowded} enter={waited && !searching} unfolded={unfolded} />}
+      folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} sort={sort} folder={folder} name={name} select={wide || crowded} enter={waited && !searching} />}
     </div>
   </div>;
   // Narrowed by the conversation or Tasks beside it, an open item takes the Shelf's place, never a dialog over it.
@@ -347,7 +346,7 @@ function useStoredChoice<T extends string>(key: string, values: readonly T[], fa
   return [value, set];
 }
 
-interface ShelfSection { key: ShelfWhen | "pinned" | "all" | "results"; items: Array<WebShelfItem | ShelfBatch<WebShelfItem>> }
+interface ShelfSection { key: ShelfWhen | "pinned" | "all" | "results"; items: WebShelfItem[] }
 /**
  * What one list shows: its sections, and the types it can be narrowed to.
  * A search's also says which folders it found (in place of the tags) and
@@ -373,10 +372,9 @@ function shelfSearchList(index: readonly ShelfIndexed<WebShelfItem>[], query: st
 
 /**
  * A folder's files, or the top's. Recent: Pinned first, then, at the top
- * with every type, Today (in folders too), This week, Earlier, a batch of
- * files written in one go (groups.ts shelfBatches) one row there. A type
- * picked at the top looks through every file, folders included, unbatched.
- * Another order than Recent is one list of the same files, unbatched.
+ * with every type, Today (in folders too), This week, Earlier. A type picked
+ * at the top looks through every file, folders included. Another order than
+ * Recent is one list of the same files.
  */
 function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolder[], folder: string | null, category: ShelfCategory | "all", sort: ShelfSort, today: number,
   pins: readonly string[]): ShelfListContent {
@@ -391,7 +389,7 @@ function shelfList(top: readonly WebShelfItem[], folders: readonly WebShelfFolde
   const split = home ? shelfHome(top, folders, today) : shelfSections(shelfSorted(pool, "recent"), today);
   const timed = SHELF_WHENS.map((key) => ({ key, items: split[key].filter((item) => !once.has(item)) }));
   if (sort !== "recent") return { sections: [{ key: "all" as const, items: shelfSorted([...pinned, ...timed.flatMap((s) => s.items)], sort) }].filter((s) => s.items.length > 0), categories };
-  const sections: ShelfSection[] = [{ key: "pinned", items: pinned }, ...home ? shelfSectionsBatched(timed) : timed];
+  const sections: ShelfSection[] = [{ key: "pinned", items: pinned }, ...timed];
   return { sections: sections.filter((s) => s.items.length > 0), categories };
 }
 
@@ -543,20 +541,20 @@ function Missing({ name }: { name: string }) {
  * moves later is glide.tsx's (`data-glide`; an item is a row of its section,
  * so one that is pinned leaves one place and comes in at the other).
  */
-function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, name, select, enter, unfolded }: {
+function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, name, select, enter }: {
   sections: readonly ShelfSection[]; folders: readonly WebShelfFolder[]; marks?: ReadonlyMap<string, ShelfMarks>; listFolder: string | null; view: ShelfView; sort: ShelfSort;
-  folder: string | null; name: string | null; select: boolean; enter: boolean; unfolded: ReturnType<typeof useUnfolded>;
+  folder: string | null; name: string | null; select: boolean; enter: boolean;
 }) {
   const { t } = useTranslation("shelf");
   const grid = view === "grid";
   const arriving = useArrivingOnce(enter);
   let index = 0;
-  const row = (section: string, key: string, child: React.ReactNode, inner = false) => <li key={key} data-glide={`${section}|${key}`} data-glide-card={grid ? "" : undefined}
-    className={cn("flex min-w-0", !grid && offscreenRow, inner && !grid && "pl-5", arriving && "motion-enter")} style={arriving ? { animationDelay: `${Math.min(index++, 12) * 24}ms` } : undefined}>{child}</li>;
-  const itemRow = (section: string, entry: WebShelfItem, inner = false) => {
-    const path = shelfPath(entry);
-    const addressed = entry.name === name && (entry.folder ?? null) === folder;
-    return row(section, path, <ShelfCard item={entry} view={view} inFolder={!!listFolder} mark={marks?.get(path)} autoOpen={!select && addressed} selected={select && addressed} select={select} />, inner);
+  const row = (section: string, item: WebShelfItem) => {
+    const path = shelfPath(item);
+    const addressed = item.name === name && (item.folder ?? null) === folder;
+    return <li key={path} data-glide={`${section}|${path}`} data-glide-card={grid ? "" : undefined}
+      className={cn("flex min-w-0", !grid && offscreenRow, arriving && "motion-enter")} style={arriving ? { animationDelay: `${Math.min(index++, 12) * 24}ms` } : undefined}>
+      <ShelfCard item={item} view={view} inFolder={!!listFolder} mark={marks?.get(path)} autoOpen={!select && addressed} selected={select && addressed} select={select} /></li>;
   };
   return <>
     {folders.length > 0 && <nav aria-label={t("folder.section")} data-shelf-section="folders" className="mb-5">
@@ -569,11 +567,7 @@ function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, n
       aria-label={key === "all" ? (sort === "size" ? t("section.bySize") : t("section.byName")) : key === "results" ? t("search.results", { count: items.length }) : undefined} data-shelf-section={key} className="mb-6 last:mb-0">
       {key !== "all" && key !== "results" && <h2 data-glide={`${key}|`} id={`shelf-${key}`} className="m-0 mb-1.5 px-3 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
       <ul className={cn("m-0 list-none p-0", grid ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2" : "flex flex-col gap-px")}>
-        {items.flatMap((entry) => {
-          if (!isShelfBatch(entry)) return [itemRow(key, entry)];
-          const shown = unfolded.open.has(entry.batch);
-          return [row(key, `//${entry.batch}`, <BatchRow batch={entry} view={view} open={shown} onToggle={() => unfolded.toggle(entry.batch)} />), ...shown ? entry.items.map((item) => itemRow(key, item, true)) : []];
-        })}
+        {items.map((item) => row(key, item))}
       </ul>
     </section>)}
     <div data-glide="end" />
@@ -590,33 +584,6 @@ function useArrivingOnce(enter: boolean): boolean {
   }, [arriving]);
   return arriving;
 }
-
-/** A batch (files of one place written in one go) as one row: where, how many, the newest one's time; it opens in place. */
-function BatchRow({ batch, view, open, onToggle }: { batch: ShelfBatch<WebShelfItem>; view: ShelfView; open: boolean; onToggle: () => void }) {
-  const { t } = useTranslation("shelf");
-  const time = useShelfTime(batch.updatedAt);
-  const grid = view === "grid";
-  const pictures = batch.items.every((item) => item.kind === "image");
-  const Icon = pictures ? SHELF_ICONS.image : Layers;
-  const count = pictures ? t("batch.pictures", { count: batch.items.length }) : t("batch.files", { count: batch.items.length });
-  return <button type="button" data-shelf-batch={batch.folder ?? ""} data-press={grid ? "card" : "row"} aria-expanded={open} onClick={onToggle}
-    className={cn("group/batch flex min-w-0 flex-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/60", grid ? gridCard : cn(listRow, "focus-visible:ring-inset"))}>
-    {grid
-      ? <span className="grid aspect-[4/3] w-full place-items-center" aria-hidden="true">
-        <span className={cn("grid size-11 place-items-center rounded-xl", pictures ? TINTS.image : NEUTRAL)}><Icon className="size-5" strokeWidth={1.75} /></span></span>
-      : <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", pictures ? TINTS.image : NEUTRAL)} aria-hidden="true"><Icon className="size-[18px]" strokeWidth={1.75} /></span>}
-    <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", grid && "px-3 pt-2 pb-2.5")}>
-      <span className="truncate text-[14px] leading-snug font-medium text-foreground">{batch.folder ?? t("label")}</span>
-      <span className="truncate text-[12px] text-muted-foreground">{[count, time].join(" · ")}</span>
-    </span>
-    {!grid && <ChevronRight aria-hidden="true" className="mr-1 size-4 shrink-0 self-center text-muted-foreground transition-transform duration-(--motion-quick) group-aria-expanded/batch:rotate-90" strokeWidth={1.75} />}
-  </button>;
-}
-
-/** A row in the list: no box, a faint fill on hover; chosen, the accent. */
-const listRow = "items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-foreground/[0.04]";
-/** A card in the grid: a faint fill, no outline. */
-const gridCard = "flex-col overflow-hidden rounded-xl bg-foreground/[0.03] transition-[translate,scale,background-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:bg-foreground/[0.055]";
 
 /** Rows off screen are not laid out or painted: a list of hundreds opens and moves as a short one does. The size is a row's own. */
 const offscreenRow = "[contain-intrinsic-size:auto_60px] [content-visibility:auto]";

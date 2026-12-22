@@ -28,7 +28,6 @@ export const shelf = {
   sort: { recent: "Recent", name: "Name", size: "Size" },
   section: { byName: "By name", bySize: "By size" },
   filter: { all: "All", apps: "Apps", docs: "Docs", pdf: "PDF", images: "Images", slides: "Slides", other: "Other", clear: "Show everything, not only {{type}}" },
-  batch: { pictures_other: "{{count}} pictures", files_other: "{{count}} files" },
   select: { action: "Select", count_one: "{{count}} selected", count_other: "{{count}} selected", done: "Done", clear: "Clear selection", bar: "Selected files",
     delete: "Delete selected", pin: "Pin selected", unpin: "Unpin selected", download: "Download selected" },
   week: { pinned: "Pinned", today: "Today", thisWeek: "This week", earlier: "Earlier" },

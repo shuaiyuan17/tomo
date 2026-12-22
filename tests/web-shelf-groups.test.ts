@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ShelfKind } from "../src/shelf/files.js";
-import { dayStart, shelfCategories, shelfCategory, shelfEverything, shelfBatches, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfSectionsBatched, shelfPinned, shelfSections, shelfSorted, weekStart } from "../web/src/shelf/groups.js";
+import { dayStart, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart } from "../web/src/shelf/groups.js";
 
 // The day and week lines are local time; pin a zone that is not UTC (and has a DST change) so a UTC slip shows.
 const zone = process.env.TZ;
@@ -80,6 +80,14 @@ describe("shelf days and weeks", () => {
     expect(home.earlier).toEqual([]);
     expect(shelfEverything(top, folders)).toHaveLength(5);
   });
+
+  it("orders files of the same time by path in every section, whatever order they came in", () => {
+    const now = at("2026-12-10T15:00:00-08:00");
+    for (const day of ["2026-12-10", "2026-12-08", "2026-11-14"]) {
+      const same = ["c.md", "a.md", "b.md"].map((name) => file(name, at(`${day}T09:00:00-08:00`)));
+      for (const top of [same, [...same].reverse()]) expect(Object.values(shelfHome(top, [], now)).flat().map((i) => i.name)).toEqual(["a.md", "b.md", "c.md"]);
+    }
+  });
 });
 
 describe("shelf sorting", () => {
@@ -108,39 +116,5 @@ describe("shelf pins", () => {
     const folders = [{ name: "A" }, { name: "B" }, { name: "C" }, { name: "D" }];
     expect(shelfFoldersPinnedFirst(folders, ["C/", "a.md", "A/"]).map((f) => f.name)).toEqual(["C", "A", "B", "D"]);
     expect(shelfFoldersPinnedFirst(folders, ["A"]).map((f) => f.name)).toEqual(["A", "B", "C", "D"]);
-  });
-});
-
-describe("shelf batches", () => {
-  const M = 60_000;
-  const base = at("2026-11-14T10:00:00-08:00");
-  const paths = (batches: Map<string, { items: Array<{ name: string; folder?: string }> }>) =>
-    [...new Set(batches.values())].map((b) => b.items.map((i) => (i.folder ? `${i.folder}/` : "") + i.name));
-  it("folds three or more files of one place written at most ten minutes apart, one after another", () => {
-    const shots = Array.from({ length: 8 }, (_, i) => file(`shot-${i}.png`, base + i * 1000, { folder: "Pics", kind: "image" }));
-    expect(paths(shelfBatches(shots))).toEqual([shots.map((s) => `Pics/${s.name}`).reverse()]);
-  });
-  it("leaves one and two alone, and files hours apart in the same folder (a note in the morning, two in the afternoon)", () => {
-    const docs = [file("am.md", base, { folder: "Notes" }), file("pm1.md", base + 300 * M, { folder: "Notes" }), file("pm2.md", base + 305 * M, { folder: "Notes" })];
-    expect(shelfBatches(docs).size).toBe(0);
-  });
-  it("chains gaps of exactly ten minutes and breaks at a minute more", () => {
-    const chain = [0, 10, 20].map((m, i) => file(`c${i}.md`, base + m * M));
-    expect(shelfBatches(chain).size).toBe(3);
-    const broken = [0, 10, 21].map((m, i) => file(`b${i}.md`, base + m * M));
-    expect(shelfBatches(broken).size).toBe(0);
-  });
-  it("never joins files of different places, the top being one", () => {
-    const mixed = [file("a.md", base), file("b.md", base + M, { folder: "X" }), file("c.md", base + 2 * M), file("d.md", base + 3 * M, { folder: "Y" })];
-    expect(shelfBatches(mixed).size).toBe(0);
-    const top = [file("a.md", base), file("c.md", base + 2 * M), file("e.md", base + 4 * M), file("b.md", base + M, { folder: "X" })];
-    expect(paths(shelfBatches(top))).toEqual([["e.md", "c.md", "a.md"]]);
-  });
-  it("puts a batch in the section of its newest file, where that file was, once", () => {
-    const old = file("old.md", base - 60 * M);
-    const late = file("late.md", base - 5 * M), early = file("early.md", base - 12 * M), mid = file("mid.md", base - 8 * M);
-    const newest = file("new.md", base + 2 * M);
-    const sections = shelfSectionsBatched([{ key: "today", items: [newest] }, { key: "earlier", items: [late, mid, early, old] }]);
-    expect(sections.map((s) => s.items.map((e) => "batch" in e ? `batch:${e.items.length}` : e.name))).toEqual([["batch:4"], ["old.md"]]);
   });
 });

@@ -50,7 +50,7 @@ function put(name: string, body: string | Buffer, ageS: number) {
   utimesSync(path, at, at);
 }
 const DAY = 86_400;
-/** Notes far enough apart not to be one batch, all in Earlier or This week. */
+/** Notes a while apart, all in Earlier or This week. */
 const notes = (...names: string[]) => { for (const [i, name] of names.entries()) put(`${name.toLowerCase()}.md`, `# ${name}\n`, 8 * DAY + i * 1200); };
 async function open(options: BrowserContextOptions = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, ...options });
@@ -140,24 +140,21 @@ it("rows under a deleted one close over it, and make room again as Undo puts it 
   near(await top(row(page, "Charlie")), charlie);
 });
 
-it("a batch opened and folded again mid-way turns back from where it is", async () => {
-  for (let i = 0; i < 4; i++) put(`Shots/shot ${i}.md`, `# Shot ${i}\n`, 60 + i);
-  notes("Alpha");
+it("a delete undone mid-way turns back from where it is", async () => {
+  notes("Alpha", "Bravo", "Charlie");
   const page = await open();
-  const batch = page.locator("[data-shelf-batch]"), alpha = row(page, "Alpha");
-  const closed = await top(alpha);
+  const charlie = row(page, "Charlie"), there = await top(charlie);
   const held = await hold(page);
-  await batch.click();
-  await browserExpect(row(page, "Shot")).toHaveCount(4);
-  near(await top(alpha), closed);
+  await remove(page, "Bravo");
+  await browserExpect(row(page, "Bravo")).toHaveCount(0);
   await held.to(80);
-  const caught = await top(alpha);
-  expect(caught).toBeGreaterThan(closed + 10);
-  await batch.click();
-  await browserExpect(row(page, "Shot")).toHaveCount(0);
-  near(await top(alpha), caught);
+  const caught = await top(charlie);
+  expect(caught).toBeLessThan(there - 5);
+  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
+  await browserExpect(row(page, "Bravo")).toHaveCount(1);
+  near(await top(charlie), caught);
   await held.release();
-  near(await top(alpha), closed);
+  near(await top(charlie), there);
 });
 
 it("choosing: the checkboxes fade in as the rows make room for them", async () => {
@@ -300,7 +297,6 @@ it("in a list of hundreds only the rows on screen are animated", async () => {
 it("with reduced motion everything is where it ends at once, and no copy is made", async () => {
   notes("Alpha", "Bravo", "Charlie");
   put("Trip/hotel.md", "# Hotel\n", 9 * DAY);
-  for (let i = 0; i < 3; i++) put(`Shots/shot ${i}.md`, `# Shot ${i}\n`, 60 + i);
   put("tool.html", "<title>Tool</title>hi", 9 * DAY);
   const page = await open({ viewport: { width: 1600, height: 900 }, reducedMotion: "reduce" });
   // Anything that ever goes in the layer, or any animation asked for on the Shelf, however short.
@@ -312,11 +308,6 @@ it("with reduced motion everything is where it ends at once, and no copy is made
     new MutationObserver((all) => { for (const m of all) if (m.addedNodes.length) w.seen$.push("copy"); }).observe(document.querySelector("[data-glide-layer]")!, { childList: true });
   });
   const bravo = await top(row(page, "Bravo"));
-  await page.locator("[data-shelf-batch]").click();
-  await browserExpect(row(page, "Shot")).toHaveCount(3);
-  await page.locator("[data-shelf-batch]").click();
-  await browserExpect(row(page, "Shot")).toHaveCount(0);
-  near(await top(row(page, "Bravo")), bravo);
   await remove(page, "Bravo");
   await browserExpect(row(page, "Bravo")).toHaveCount(0);
   near(await top(row(page, "Charlie")), bravo);

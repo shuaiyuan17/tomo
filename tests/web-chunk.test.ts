@@ -32,3 +32,14 @@ it("shares a load under way, and starts afresh after a failure", async () => {
   await expect(both[0]).rejects.toBeInstanceOf(ChunkLoadError);
   await expect(get()).resolves.toBe("module");
 });
+
+it("once(): a single try, with no question to the server; a failure leaves the next load as if it had never been", async () => {
+  const load = failing(1), asked = deps("down");
+  const get = chunk(load, asked);
+  await expect(get.once()).rejects.toBeInstanceOf(TypeError);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(asked.build).not.toHaveBeenCalled();
+  expect(get.loaded()).toBeUndefined();
+  await expect(get()).resolves.toBe("module");
+  expect(get.loaded()).toBe("module");
+});

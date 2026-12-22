@@ -32,17 +32,21 @@ const DOWN_DELAYS_MS = [500, 1_000, 2_000];
 const DOWN_LAST_DELAY_MS = 4_000;
 const sleep = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); });
 
+/** `loaded()`: the module once it has arrived, for lazy-view.ts. `once()`: one try, for a view nobody waits for yet. */
+export type Chunk<T> = (() => Promise<T>) & { loaded: () => T | undefined; once: () => Promise<T> };
+
 /**
  * `load`, tried again: for as long as the server is down, and a few times
  * once it answers (once only when it runs another build: the chunk is kept or
  * it is gone). Calls while one is under way share it; a failure is not kept.
  */
-export function chunk<T>(load: () => Promise<T>, deps: { build: () => Promise<ServerBuild>; sleep: (ms: number) => Promise<void> } = { build: serverBuild, sleep }): () => Promise<T> {
-  let pending: Promise<T> | undefined;
+export function chunk<T>(load: () => Promise<T>, deps: { build: () => Promise<ServerBuild>; sleep: (ms: number) => Promise<void> } = { build: serverBuild, sleep }): Chunk<T> {
+  let pending: Promise<T> | undefined, arrived: T | undefined;
+  const once = async (): Promise<T> => arrived = await load();
   const attempt = async (): Promise<T> => {
     let answered = 0, down = 0;
     for (;;) {
-      try { return await load(); }
+      try { return await once(); }
       catch (error) {
         const build = await deps.build();
         if (build === "down") { await deps.sleep(DOWN_DELAYS_MS[down++] ?? DOWN_LAST_DELAY_MS); continue; }
@@ -52,5 +56,5 @@ export function chunk<T>(load: () => Promise<T>, deps: { build: () => Promise<Se
       }
     }
   };
-  return () => pending ??= attempt().finally(() => { pending = undefined; });
+  return Object.assign(() => pending ??= attempt().finally(() => { pending = undefined; }), { loaded: () => arrived, once });
 }

@@ -161,7 +161,7 @@ export function ShelfItemMenu({ item, open, onOpen, onDownload, className }: { i
   return <DropdownMenu modal={false} open={open} onOpenChange={onOpen}>
     <DropdownMenuTrigger asChild>
       <button type="button" data-press="icon" aria-label={t("actions.more", { title: item.title })} data-shelf-more=""
-        className={cn("absolute grid size-7 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,scale] group-hover:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:opacity-0 pointer-coarse:focus-visible:opacity-100 pointer-coarse:data-[state=open]:opacity-100",
+        className={cn("absolute grid size-7 place-items-center rounded-md text-muted-foreground fade-0 transition-[--fade,scale] group-hover:fade-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:fade-100 data-[state=open]:fade-100 pointer-coarse:pointer-events-none pointer-coarse:fade-0 pointer-coarse:focus-visible:fade-100 pointer-coarse:data-[state=open]:fade-100",
           className)}>
         <Ellipsis className="size-4" strokeWidth={1.75} /></button>
     </DropdownMenuTrigger>

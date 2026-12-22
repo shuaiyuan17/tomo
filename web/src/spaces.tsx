@@ -91,7 +91,7 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" aria-label={t("spaces.actions", { title: space.title })}
-                  className={cn("absolute top-1/2 right-1 z-[2] size-6 -translate-y-1/2 rounded-md text-muted-foreground opacity-0 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 group-hover/space:opacity-100 data-[state=open]:opacity-100 max-phone:hidden [&_svg:not([class*='size-'])]:size-3.5", current && "opacity-100")}>
+                  className={cn("absolute top-1/2 right-1 z-[2] size-6 -translate-y-1/2 rounded-md text-muted-foreground fade-0 transition-[--fade,color,background-color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:fade-100 group-hover/space:fade-100 data-[state=open]:fade-100 max-phone:hidden [&_svg:not([class*='size-'])]:size-3.5", current && "fade-100")}>
                   <Ellipsis strokeWidth={1.75} />
                 </Button>
               </DropdownMenuTrigger>

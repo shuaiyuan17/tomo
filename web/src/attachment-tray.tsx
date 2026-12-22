@@ -45,7 +45,7 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
         className={cn("relative size-16 shrink-0 overflow-hidden rounded-xl border bg-muted/40", failed && "border-destructive/60")}>
         <button type="button" data-press="card" disabled={!pictures.includes(item)} aria-label={i18n.t("chat:attach.open", { name: nameOf(item, index) })}
           onMouseDown={keepFieldFocus} onClick={(e) => { if (document.activeElement === document.body) e.currentTarget.focus(); setViewing(item.key); }}
-          className="block size-full rounded-xl transition-[opacity,scale] enabled:hover:opacity-90 focus-visible:outline-offset-[-3px]">
+          className="block size-full rounded-xl transition-[--fade,scale] enabled:hover:fade-90 focus-visible:outline-offset-[-3px]">
           <img src={item.preview} alt="" draggable={false} onError={() => { if (item.preview) setUndrawn((old) => new Set(old).add(item.preview)); }}
             className={cn("size-full object-cover", item.status !== "done" && "opacity-60")} /></button>
         {item.status === "uploading" && <UploadProgress progress={item.progress} className="inset-x-1.5" />}

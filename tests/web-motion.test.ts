@@ -325,7 +325,7 @@ describe("motion: a press (styles.css, data-press)", () => {
     expect(reduced).toMatch(/\{ opacity: var\(--press-dim\); \}$/);
     expect(Number(token("press-dim"))).toBeGreaterThanOrEqual(0.7);
     // A card that lifts on hover settles back while pressed.
-    expect(motionOk).toMatch(/scale: var\(--press-scale-card\); translate: none;/);
+    expect(motionOk).toMatch(/scale: var\(--press-scale-card\); --lift: 0px;/);
   });
 
   it("the browser's grey tap box is off; the caret and native controls take the palette", () => {

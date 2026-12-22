@@ -198,8 +198,8 @@ function CopyLink({ url, className }: { url: string; className?: string }) {
   return <>
     <button type="button" data-press="icon" data-copy-link="" aria-label={label} title={label}
       onClick={() => { navigator.clipboard.writeText(url).then(() => setCopied(true), () => {}); }}
-      className={cn("absolute top-2 right-2 z-[1] grid size-7 place-items-center rounded-md bg-card/90 text-muted-foreground opacity-0 shadow-[0_0_0_1px_var(--border)] transition-[opacity,color,scale] hover:text-foreground focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100 [@media(hover:none)]:opacity-100",
-        copied && "opacity-100", className)}>
+      className={cn("absolute top-2 right-2 z-[1] grid size-7 place-items-center rounded-md bg-card/90 text-muted-foreground fade-0 shadow-[0_0_0_1px_var(--border)] transition-[--fade,color,scale] hover:text-foreground focus-visible:fade-100 group-hover/card:fade-100 group-focus-within/card:fade-100 [@media(hover:none)]:fade-100",
+        copied && "fade-100", className)}>
       <IconSwap swap={copied ? "copied" : "copy"}>{copied ? <Check className="size-3.5" strokeWidth={2} /> : <Link2 className="size-3.5" strokeWidth={1.75} />}</IconSwap>
     </button>
     <span aria-live="polite" className="sr-only">{copied ? i18n.t("chat:linkCard.copied") : ""}</span>

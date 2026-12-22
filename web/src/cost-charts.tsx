@@ -130,7 +130,7 @@ export const Heatmap = memo(function Heatmap({ days, today, selected, onSelect }
             : !day.recorded ? <span key={weekday} title={dayTitle(day)} data-day={day.date} className="aspect-square w-full rounded-[4px] bg-foreground/[0.035]" />
             : <button key={weekday} type="button" data-day={day.date} onClick={() => onSelect(day.date)} aria-pressed={selected === day.date}
               title={dayTitle(day)} aria-label={day.overcounted ? t("heatmap.overcountedLabel", { day: longDay(day.date), cost: usd(day.costUsd) }) : t("heatmap.title", { day: longDay(day.date), cost: usd(day.costUsd) })}
-              className={cn("relative aspect-square w-full cursor-pointer rounded-[4px] transition-transform outline-offset-2 hover:z-10 hover:scale-110", selected === day.date && "z-10 ring-2 ring-foreground ring-offset-2 ring-offset-card", day.overcounted && OVERCOUNTED)}
+              className={cn("relative aspect-square w-full cursor-pointer rounded-[4px] [scale:var(--grow)] transition-[--grow] outline-offset-2 hover:z-10 hover:[--grow:1.1]", selected === day.date && "z-10 ring-2 ring-foreground ring-offset-2 ring-offset-card", day.overcounted && OVERCOUNTED)}
               style={{ background: day.overcounted ? "transparent" : `var(--seq-${bin(day.costUsd)})` }} />)}
         </div>;
       })}

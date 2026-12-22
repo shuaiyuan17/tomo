@@ -113,7 +113,7 @@ describe("repeated meta stays quiet", () => {
     expect(rows).toMatch(/title=\{messageDateTime\(message\.timestamp\)\}/);
     expect(rows).toMatch(/!showTime && quiet/);
     expect(rows).toMatch(/!showChannel && quiet/);
-    expect(rows).toMatch(/const quiet = "opacity-0 [^"]*group-hover\/message:opacity-100 group-focus-within\/message:opacity-100"/);
+    expect(rows).toMatch(/const quiet = "fade-0 [^"]*group-hover\/message:fade-100 group-focus-within\/message:fade-100"/);
     // A quiet time after a shown channel: no gap between the name and the channel.
     expect(rows).toMatch(/!showTime && showChannel \? \[channel, time\] : \[time, channel\]/);
   });

@@ -720,7 +720,7 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
   const chosen = selection.selected.has(shelfPath(item));
   return <div data-shelf-item={item.name} data-shelf-path={shelfPath(item)} data-kind={item.kind} data-press={grid ? "card" : "row"} data-chosen={chosen || undefined} {...press}
     className={cn("group relative flex min-w-0 flex-1 items-stretch select-none [-webkit-touch-callout:none]",
-      grid ? "overflow-hidden rounded-xl bg-foreground/[0.03] transition-[translate,scale,background-color] duration-(--motion-quick) ease-(--ease-soft) hover:-translate-y-px hover:bg-foreground/[0.055]"
+      grid ? "overflow-hidden rounded-xl bg-foreground/[0.03] lifts transition-[--lift,scale,background-color] duration-(--motion-quick) ease-(--ease-soft) hover:[--lift:-1px] hover:bg-foreground/[0.055]"
         : "rounded-lg transition-colors hover:bg-foreground/[0.04]",
       selected && "bg-accent hover:bg-accent", chosen && "bg-primary/[0.09] hover:bg-primary/[0.12]")}>
     <button type="button" onClick={(e) => { if (!selection.click(shelfPath(item), e)) open(); }} aria-current={selected || undefined}

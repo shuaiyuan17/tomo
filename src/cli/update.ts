@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { getCurrentVersion, fetchLatestVersion } from "../version.js";
+import { getCurrentVersion, fetchLatestVersion, isNewer } from "../version.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -18,8 +18,11 @@ export const updateCommand = new Command("update")
       process.exit(1);
     }
 
-    if (latest === current) {
-      console.log(`Already on the latest version (v${current}).`);
+    // Only ever upward: an older release would refuse the newer build's tomo.db.
+    if (!isNewer(latest, current)) {
+      console.log(latest === current
+        ? `Already on the latest version (v${current}).`
+        : `v${current} is newer than the latest release (v${latest}); nothing to update.`);
       return;
     }
 

@@ -64,6 +64,8 @@ export const mockSdk = {
    *  timed-out race here would otherwise swallow a later message. */
   steerEcho: false,
   steerEchoCount: 1,
+  /** Awaited once the steered message is taken and before it is echoed: calls the model made without having read it. */
+  beforeSteerEcho: undefined as undefined | (() => Promise<void>),
   /** Context usage reported by the mock SDK's getContextUsage() after each turn. */
   contextUsage: { totalTokens: 5000, maxTokens: 200000 },
   /** When true, getContextUsage() rejects — the transient-failure path that
@@ -109,6 +111,7 @@ export function resetMockSdk(): void {
   mockSdk.userContents = [];
   mockSdk.steerEcho = false;
   mockSdk.steerEchoCount = 1;
+  mockSdk.beforeSteerEcho = undefined;
   mockSdk.contextUsage = { totalTokens: 5000, maxTokens: 200000 };
   mockSdk.contextUsageFails = false;
   mockSdk.failNextQuery = null;
@@ -253,7 +256,8 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
             const extraContent = (extra.value as { message?: { content?: Array<{ type: string; text?: string }> } })
               ?.message?.content ?? [];
             mockSdk.userContents.push(extraContent);
-            eventQueue.push({ type: "user", isReplay: true, message: { content: extraContent } });
+            await mockSdk.beforeSteerEcho?.();
+            eventQueue.push({ type: "user", isReplay: true, uuid: (extra.value as { uuid?: string }).uuid, message: { content: extraContent } });
             wakeConsumer(); // The echo is seen as it happens, before the extra message's answer.
             let extraText = "";
             for (const b of extraContent) {

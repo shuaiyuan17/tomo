@@ -24,6 +24,13 @@ export type RuntimeToolResult = {
   isError?: boolean;
 };
 
+/**
+ * The `extra` of a call from a runtime that starts no subagents (OpenCode): the
+ * session's own thread made it. Compared by identity; any other `extra`
+ * without a call id is not known to be the thread's own.
+ */
+export const OWN_THREAD_CALL: object = Object.freeze({ ownThread: true });
+
 /** Hints about a tool's effects, as MCP's `ToolAnnotations` names them. */
 export type RuntimeToolAnnotations = {
   title?: string;

@@ -1,5 +1,6 @@
 import type { SDKMessageOrigin, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { UsageAttribution } from "../usage/ledger.js";
+import type { OnModelHolds } from "./model-holds.js";
 
 /**
  * What a caller hands a Claude live session with a turn: the request, its
@@ -49,6 +50,13 @@ interface TurnInputOptions {
   /** See TurnRequest.onBlockRetract. */
   onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
   origin?: SDKMessageOrigin;
+  /**
+   * The model run that holds this message, start and end (agent/model-holds.ts).
+   * Starts for a turn of its own as it is handed off, for a steered message
+   * when the CLI echoes it (no echo: never); over at that run's result or
+   * failure, not when the reply is delivered.
+   */
+  onModelHolds?: OnModelHolds;
 }
 /** Arguments to LiveSession.send(). */
 export interface SendOptions extends TurnInputOptions {
@@ -102,6 +110,8 @@ export interface MessageRequest extends TurnRequest {
   message: SDKUserMessage;
   /** The SDK took the prompt: the first moment the model can act on it. Not called if the session dies first. */
   onPromptHandedOff?: () => void;
+  /** See TurnInputOptions.onModelHolds. */
+  onModelHolds?: OnModelHolds;
 }
 
 export type UnownedTurnFactory = () => TurnRequest | undefined;

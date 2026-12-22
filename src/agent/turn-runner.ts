@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ReplyContext, TurnRequest } from "./turn-request.js";
+import type { ReplyContext, SendOptions, TurnRequest } from "./turn-request.js";
 import type { HandoffTicket } from "./session-links.js";
 import type { PromptContextTicket } from "./live-session-manager-deps.js";
 import type { Channel, IncomingMessage, StopTyping } from "../channels/types.js";
@@ -50,6 +50,8 @@ export interface RunWithRetryRequest {
   onHandedOff?: () => void;
   /** See MessageRequest.onPromptHandedOff. May fire once per attempt. */
   onPromptHandedOff?: () => void;
+  /** See TurnInputOptions.onModelHolds. May start and end once per attempt. */
+  onModelHolds?: SendOptions["onModelHolds"];
   /** The owner's /rewind stopped this turn (not another interrupt). */
   onRewound?: () => void;
   key: string;
@@ -293,6 +295,8 @@ export interface TurnSpec {
   shutdownInterrupted?: boolean;
   /** The prompt reached the SDK's input queue (see MessageRequest.onPromptHandedOff). */
   onPromptHandedOff?: () => void;
+  /** The model run that holds the prompt, start and end (agent/model-holds.ts). */
+  onModelHolds?: SendOptions["onModelHolds"];
   /** The owner's /rewind stopped this turn (not another interrupt). */
   onRewound?: () => void;
   /** Set once the SDK has taken this turn's prompt (notes included). */
@@ -637,7 +641,7 @@ export class TurnRunner {
           spec.handedOff = true;
           watchBus.publish({ type: "turn.handoff", sessionKey: spec.key, requestId: spec.requestId! });
         } } : {}),
-        onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); },
+        onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); }, onModelHolds: spec.onModelHolds,
         ...(spec.onRewound ? { onRewound: spec.onRewound } : {}),
         flushOnShutdown: sink.flushBlockTranscript,
         onShutdownInterrupted: () => {

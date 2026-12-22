@@ -63,7 +63,7 @@ function groupChannel() {
   };
 }
 
-interface Note { sessionKey: string; groupKey: string; outcome: string; body: string }
+interface Note { sessionKey: string; groupKey: string; outcome: string; body: string; otherGroups?: readonly string[] }
 
 function harness(opts: { timeoutMs?: number; card?: "offline" | "rejected"; owner?: boolean } = {}) {
   const chat = groupChannel();
@@ -87,7 +87,7 @@ function harness(opts: { timeoutMs?: number; card?: "offline" | "rejected"; owne
     findGrant: () => undefined,
     grantForRequest: () => undefined,
     revokeAlways: () => true,
-    notifySession: (sessionKey, groupKey, outcome, body) => notes.push({ sessionKey, groupKey, outcome, body }),
+    notifySession: (sessionKey, groupKey, outcome, body, _onTurnBegin, otherGroups) => notes.push({ sessionKey, groupKey, outcome, body, ...(otherGroups ? { otherGroups } : {}) }),
     liveTurnIds: () => [],
     isTurnLive: () => false,
     groupTitle: () => "Weekend project",
@@ -364,6 +364,20 @@ describe("an action request", () => {
     expect(harness().broker.reconcileAfterRestart()).toBe(0);
   });
 
+  it("a request several groups share counts for each of them, posts no line, and stays all of theirs over a restart", async () => {
+    const before = harness();
+    const OTHER = "telegram:-100888";
+    const ask = (summary: string, groupKey = GROUP) => before.broker.requestAction({ sessionKey: OWNER_DM_KEY, groupKey, ...(groupKey === GROUP ? { otherGroups: [OTHER] } : {}), tool: "task_spawn", summary, run: async () => "x" });
+    for (const summary of ["a", "b", "c"]) expect((await ask(summary)).status).toBe("pending");
+    expect(before.chat.sent).toEqual([]);
+    expect(before.dm.sent).toHaveLength(3);
+    expect(await ask("d", OTHER)).toMatchObject({ status: "denied", reason: expect.stringContaining("already has 3 requests open") });
+    before.broker.shutdown();
+    const after = harness();
+    expect(after.broker.reconcileAfterRestart()).toBe(3);
+    expect(after.notes[0]).toMatchObject({ groupKey: GROUP, otherGroups: [OTHER], outcome: "denied" });
+  });
+
   it("a restart drops it: nothing runs, and the session is told", async () => {
     const before = harness();
     const run = vi.fn(async () => "x");
@@ -526,12 +540,12 @@ describe("a summoned group's sub-session calls", () => {
     } finally { clearSecretValuesForTests(); }
   });
 
-  it("a turn no single group steers (askOwner declines) keeps the refusal", async () => {
+  it("a turn that cannot be put to the owner (askOwner declines) keeps the refusal", async () => {
     const svc = service();
     const tools = buildTaskOwnerTools({ service: () => svc, scope: () => undefined, askOwner: async () => undefined, ownerScope: OWNER_DM_KEY });
     const r = await call(tools, "task_spawn", { title: "x", brief: "b" });
     expect(r.isError).toBe(true);
-    expect(r.content[0].text).toContain("isn't the owner's private turn");
+    expect(r.content[0].text).toContain("a group has a part in this turn");
     expect(svc.list()).toEqual([]);
   });
 });

@@ -426,7 +426,7 @@ describe("sub-session tools", () => {
     const out = await call(tools, "task_spawn", { title: "x", brief: "y" });
     expect(out.isError).toBe(true);
     // A summoned group's turn learns this from the refusal, not the prompt.
-    expect(out.content[0].text).toMatch(/Ask the owner to ask again in private/);
+    expect(out.content[0].text).toMatch(/a group has a part in this turn.*in their private chat once this turn is over.*\/dismiss the group first/);
   });
 
   it("task_ask with a message already waiting: read it at the end of the turn, or right after the call when it joins this turn", async () => {

@@ -8,6 +8,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
 import { sanitizeMcpConnections, type McpConnection } from "../mcp/live-status.js";
+import { ModelHolds, readAhead } from "./model-holds.js";
 import { QueryTooling } from "./query-tooling.js";
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
@@ -143,6 +144,8 @@ export class LiveSession implements RuntimeSession {
   private inputQueue: SDKUserMessage[] = [];
   /** Called as the SDK takes a message off inputQueue (see messageGenerator). */
   private readonly onInputTaken = new WeakMap<SDKUserMessage, () => void>();
+  /** Which messages the model run in flight holds (`onModelHolds`). */
+  private readonly modelHolds = new ModelHolds();
   private inputWaiter: (() => void) | null = null;
   // The request that owns the in-flight turn: its callbacks receive the
   // turn's collected blocks and it resolves with the turn's full response.
@@ -322,9 +325,23 @@ export class LiveSession implements RuntimeSession {
     this.inputWaiter?.();
   }
 
+  /** Push the message of a turn of its own (not a steer). */
+  private pushOwnTurn(req: MessageRequest): void {
+    const { message, onModelHolds } = req;
+    this.pushInput(message, req.replyContext?.requestId, () => {
+      if (onModelHolds && message.uuid) this.modelHolds.handedOff(message.uuid, onModelHolds);
+      req.onPromptHandedOff?.();
+    });
+  }
+
   private async consumeEvents(): Promise<void> {
     try {
-      for await (const event of this.q) {
+      const events = readAhead(this.q, {
+        arrived: (event) => { if (this.alive) this.modelHolds.observe(event); },
+        ended: () => this.modelHolds.endAll(),
+        close: () => this.q.close(),
+      });
+      for await (const event of events) {
         await this.handleEvent(event);
       }
       await this.shipHeldBeforeFailing();
@@ -363,6 +380,7 @@ export class LiveSession implements RuntimeSession {
    * requests, clear turn state, and wake idle waiters. No-op when idle.
    */
   private failTurn(err: Error): void {
+    this.modelHolds.endAll();
     const requests: TurnRequest[] = [];
     if (this.currentRequest) requests.push(this.currentRequest);
     requests.push(...this.mergedRequests, ...this.pendingSteers.map((e) => e.req));
@@ -1114,8 +1132,9 @@ export class LiveSession implements RuntimeSession {
     log.warn({ session: this.sessionKey }, "Login refused before the turn did anything; sending the message once more");
     // A new client uuid: the result of the second run must name this send,
     // not the one that already ended (attributeResult).
+    if (owner.message.uuid) this.modelHolds.forget(owner.message.uuid);
     owner.message = { ...owner.message, uuid: randomUUID() };
-    this.pushInput(owner.message, owner.replyContext?.requestId, owner.onPromptHandedOff);
+    this.pushOwnTurn(owner);
     this.refreshActivityTimeout();
     return true;
   }
@@ -1350,7 +1369,7 @@ export class LiveSession implements RuntimeSession {
           this.turnApiError = null;
           this.turnHadModelFrame = false;
           this.refreshActivityTimeout();
-          this.pushInput(req.message, req.replyContext?.requestId, req.onPromptHandedOff);
+          this.pushOwnTurn(req);
           return;
         }
         // Steered messages can keep the session busy past the turn the
@@ -1362,13 +1381,14 @@ export class LiveSession implements RuntimeSession {
   }
 
   async send(options: SendOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
+    let sent: MessageRequest | undefined;
 
     return new Promise<string>((resolve, reject) => {
-      const req: MessageRequest = {
+      const req: MessageRequest = sent = {
         message: {
           type: "user",
           message: { role: "user", content: content as never },
@@ -1383,12 +1403,13 @@ export class LiveSession implements RuntimeSession {
         ...(onBlockRetract ? { onBlockRetract } : {}),
         ...(silentDelivery ? { silentDelivery } : {}),
         ...(onPromptHandedOff ? { onPromptHandedOff } : {}),
+        ...(onModelHolds ? { onModelHolds } : {}),
         replyContext,
       };
       // Rejects only if the session dies before the claim; once claimed, the
       // turn's own resolve/reject settle this promise.
       this.acquireTurn(req).catch(reject);
-    });
+    }).finally(() => { if (sent?.message.uuid) this.modelHolds.forget(sent.message.uuid); });
   }
 
   /**
@@ -1397,7 +1418,7 @@ export class LiveSession implements RuntimeSession {
    * when merged, else with that turn's response. A plain send() when idle.
    */
   async steer(options: SteerOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, audience, join = {} } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, join = {} } = options;
     const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Re-checked at injection with no await: missing audience evidence fails
@@ -1405,7 +1426,7 @@ export class LiveSession implements RuntimeSession {
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff });
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}) });
 
     // A suppressed turn never delivers its reply text, so the note travels with
     // the message saying where to answer: the asker's chat (a summoned group's
@@ -1417,6 +1438,8 @@ export class LiveSession implements RuntimeSession {
       : text;
 
     const content = buildContentBlocks(injected, images, documents);
+    const uuid = randomUUID();
+    if (onModelHolds) this.modelHolds.steered(uuid, onModelHolds);
 
     return new Promise<string>((resolve, reject) => {
       const req: MessageRequest = {
@@ -1426,6 +1449,7 @@ export class LiveSession implements RuntimeSession {
         // getCommandsByMaxPriority("next")) does not depend on the default.
         message: {
           type: "user",
+          uuid,
           message: { role: "user", content: content as never },
           parent_tool_use_id: null,
           priority: "next",
@@ -1442,7 +1466,7 @@ export class LiveSession implements RuntimeSession {
       this.pendingSteers.push({ req, text: injected });
       this.pushInput(req.message, replyContext?.requestId, onPromptHandedOff);
       onHandedOff?.();
-    });
+    }).finally(() => { this.modelHolds.forget(uuid); });
   }
 
   getSessionId(): string | null {

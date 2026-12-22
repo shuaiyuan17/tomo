@@ -31,7 +31,7 @@ type AnyEvent = Record<string, unknown>;
 
 interface Harness {
   inputs: string[];
-  /** Queue events for the SDK stream. Pulled one at a time, as the consumer asks. */
+  /** Queue events for the SDK stream. */
   enqueue: (events: AnyEvent[]) => void;
 }
 
@@ -40,8 +40,8 @@ const harnessRef = vi.hoisted(() => ({ current: null as Harness | null }));
 /**
  * Scripted mock SDK.
  *
- * The queue is pulled ONE EVENT AT A TIME, only when LiveSession asks for the
- * next one. A `__effect` step therefore runs at a known point in OUR
+ * LiveSession takes events off the stream as they arrive and handles them ONE
+ * AT A TIME. A `__effect` step runs as it is handled, a known point in OUR
  * consumption: after everything queued before it has been fully handled,
  * delivery included.
  *
@@ -49,7 +49,7 @@ const harnessRef = vi.hoisted(() => ({ current: null as Harness | null }));
  * `Query` pre-drains the transport (see the file header). So `__effect` is used
  * here only to mark points in Tomo's own progress through a turn, such as "the
  * turn is about to end". It is NOT used to stand in for the CLI executing a
- * tool; a mock that only runs the tool when Tomo asks for the next event would
+ * tool; a mock that only runs the tool when Tomo handles the next event would
  * prove ordering against the mock rather than against the SDK.
  */
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -85,9 +85,10 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
           if (eventQueue.length === 0) return;
           const event = eventQueue.shift()!;
           if (event.type === "__effect") {
-            // A marker in Tomo's own consumption of the stream (see above),
-            // never yielded: only its position matters.
-            (event.run as () => void)();
+            // A marker in Tomo's own consumption of the stream (see above): an
+            // event of no known kind that runs when handleEvent looks at it.
+            let ran = false;
+            yield { type: "system", get subtype() { if (!ran) { ran = true; (event.run as () => void)(); } return "__effect"; } };
             continue;
           }
           yield event;

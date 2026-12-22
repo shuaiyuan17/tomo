@@ -30,6 +30,10 @@ export const subsessions = {
   tableRecoveredUnknown: "⚠️ 子会话列表读不了或者不见了，已经从备份恢复，可能不是最新的。你确认之前什么都不清理：备份里的子会话 {{restored}} 个。现在读不了 session 列表，没法知道有多少子会话 session 是备份不认识的。什么都没删。用 `tomo db dump subsessions` 看一下，没问题就发 /s trust：恢复清理，不认识的 session 放掉（对话记录还留在磁盘上）。",
   tableLostUnknown: "⚠️ 子会话列表不见了，现在又读不了 session 列表，没法知道还有没有子会话的 session。什么都没删，你确认之前也不会清理。用 `tomo db dump subsessions` 看一下，没问题就发 /s trust：恢复清理，列表不认识的 session 放掉（对话记录还留在磁盘上）。",
   tableLost_other: "⚠️ 子会话列表好像丢了，但还有 {{count}} 个子会话的 session 在。什么都没删，你确认之前也不会清理。用 `tomo db dump subsessions` 看一下，没问题就发 /s trust：恢复清理，这些 session 放掉（对话记录还留在磁盘上）。",
+  startedThenStopped: "[{{id}} · {{title}}] 已停掉：它开始的通知没能完整发给你。还要做的话，在这里说一声。",
+  startedNotStopped: "[{{id}} · {{title}}] 它开始的通知没能完整发给你，也没能停掉它。要停掉：/s {{id}} stop",
+  startedWithGroup: "[{{id}} · {{title}}] 已开始。触发它的那一轮里有群消息；任务归你，结果只发到这里。\n要停掉：/s {{id}} stop{{settings}}\n\n完整 brief：\n{{brief}}",
+  startedSettings: "\n设置：{{settings}}",
   cmd: {
     usage: "/s 列出子会话。/s s3 看一个，/s s3 <话> 跟它说，/s s3 stop、/s s3 start、/s s3 model <名> 控制它，/s s3 done 表示它报告里要你做的事已经做了。直接回复它的消息也能找到它。",
     empty: "没有子会话。",

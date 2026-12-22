@@ -111,13 +111,13 @@ export function createPermissionBroker(parts: BrokerParts & {
       sandboxReload.refresh();
       return revokeGroupGrant(groupKey, path, grantTarget());
     },
-    notifySession: (sessionKey, groupKey, outcome, body, onTurnBegin) => {
+    notifySession: (sessionKey, groupKey, outcome, body, onTurnBegin, otherGroups) => {
       // Registered with the group as its audience, so a summoned group's
       // answer turn stays scoped to that group; its turn id is handed back
       // so an Allow once binds to this one turn (PermissionBroker.withOnceGrants).
       // The body carries what the group's agent asked for and what the allowed call returned.
       backgroundTurns.handleCronMessage(formatTomoEvent("permission", neutralizeTomoEventTags(body), { name: outcome }), sessionKey,
-        { showTyping: false, audiences: [groupKey], ...(onTurnBegin ? { onTurnBegin } : {}) })
+        { showTyping: false, audiences: [groupKey, ...(otherGroups ?? [])], ...(onTurnBegin ? { onTurnBegin } : {}) })
         .catch((err) => log.error({ err, sessionKey }, "Permission result turn failed to queue"));
     },
     liveTurnIds: (sessionKey) => turnScope.turnAudiences.liveTurnIds(sessionKey),

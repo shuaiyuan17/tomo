@@ -775,6 +775,7 @@ export function buildAgentParts(state: AgentState) {
   const toolPorts: TomoToolPorts = {
     access: sessionAccess, turns: turnScope, send: proactive, sessions, compact: liveSessionManager,
     subsessions, permissionBroker, credentialBroker,
+    notifyOwner: (text) => ownerNotices.notifyOwner(text),
     takeover: config.web?.enabled ? browserTakeover : undefined,
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
     ownerFullPromptTurn: (key) => !!config.owner && key === ownerSessionKey(config.owner) && !promptVariantFor(key).shared && liveSessionManager.hasSharedPrompt(key) === false,

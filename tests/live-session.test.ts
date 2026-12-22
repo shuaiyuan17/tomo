@@ -13,6 +13,8 @@ import type { WatchTask } from "../src/watch/protocol.js";
 type AnyEvent = Record<string, unknown>;
 
 interface Harness {
+  /** How many times the query was closed. */
+  closes: number;
   inputs: string[];
   uuids: Array<string | undefined>;
   priorities: Array<string | undefined>;
@@ -60,6 +62,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
     })().catch(() => {});
 
     harnessRef.current = {
+      closes: 0,
       inputs,
       uuids,
       priorities,
@@ -80,7 +83,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
           return;
         }
       },
-      close: () => { done = true; wake?.(); },
+      close: () => { harnessRef.current!.closes++; done = true; wake?.(); },
       [Symbol.asyncDispose]: async () => { await exitState.gate; },
       transport: { process: exitState.child },
       interrupt: async () => {
@@ -121,6 +124,19 @@ function makeSession(settings?: LiveSessionSettings) {
   const harness = harnessRef.current!;
   return { session, harness };
 }
+
+describe("LiveSession event loop", () => {
+  it("an event it cannot handle ends the session, and the query with it", async () => {
+    const { session, harness } = makeSession();
+    const done = session.send({ text: "first" });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent({ type: "system", get subtype() { throw new Error("cannot handle this"); } });
+    await expect(done).rejects.toThrow("cannot handle this");
+    await session.whenEventLoopDone();
+    expect(session.isAlive()).toBe(false);
+    expect(harness.closes).toBe(1);
+  });
+});
 
 describe("LiveSession.interrupt (/rewind)", () => {
   it("rejects the turn with TurnInterruptedError and ships nothing the SDK hands over afterwards", async () => {
@@ -852,6 +868,121 @@ describe("LiveSession steering", () => {
     harness.pushEvent(resultEvent());
     await expect(p1).resolves.toBe("nothing until 3pm");
     await expect(p2).resolves.toBe(STEER_MERGED);
+  });
+
+  describe("onModelHolds", () => {
+    const setup = () => {
+      const { session, harness } = makeSession();
+      const seen: string[] = [];
+      const join = (name: string) => ({ onModelHolds: (holds: boolean) => { seen.push(`${name} ${holds ? "held" : "over"}`); }, join: { onPromptHandedOff: () => { seen.push(`${name} taken`); } } });
+      const echo = (text: string, at: number) => ({ ...userEcho(text), uuid: harness.uuids[at] });
+      return { session, harness, seen, join, echo };
+    };
+
+    it("a steered message is held once its own uuid is echoed, not when it is handed off, and until the run it joined ends", async () => {
+      const { session, harness, seen, join, echo } = setup();
+      // Idle: a turn of its own, held as it is handed off.
+      const turns = [session.steer({ text: "first", ...join("own") })];
+      await waitFor(() => harness.inputs.length === 1);
+      expect(seen).toEqual(["own held", "own taken"]);
+      // Two people write the same words; the text says nothing of whose was read.
+      turns.push(session.steer({ text: "ok", ...join("a") }), session.steer({ text: "ok", ...join("b") }));
+      await waitFor(() => harness.inputs.length === 3);
+      harness.pushEvent(userEcho("ok"));
+      harness.pushEvent(echo("ok", 2));
+      await waitFor(() => seen.includes("b held"));
+      expect(seen.slice(2)).toEqual(["a taken", "b taken", "b held"]);
+      // One that missed the turn runs next, and is held once that turn echoes it.
+      turns.push(session.steer({ text: "late", ...join("late") }));
+      await waitFor(() => harness.inputs.length === 4);
+      harness.pushEvent(assistantEvent("one"));
+      harness.pushEvent(resultEvent());
+      await expect(turns[0]).resolves.toBe("one");
+      expect(seen.slice(5)).toEqual(["late taken", "own over", "b over"]);
+      harness.pushEvent(echo("late", 3));
+      await waitFor(() => seen.includes("late held"));
+      harness.pushEvent(assistantEvent("two"));
+      harness.pushEvent(resultEvent());
+      await Promise.all(turns);
+      expect(seen.at(-1)).toBe("late over");
+      // Never confirmed, and settled: a later echo of it says nothing.
+      harness.pushEvent(echo("ok", 1));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(seen).not.toContain("a held");
+    });
+
+    it("is over as the result arrives, though a block of the reply is still being delivered", async () => {
+      const { session, harness, seen, join } = setup();
+      let deliver!: () => void;
+      const done = session.send({ text: "first", ...join("own"), onBlock: () => new Promise<void>((resolve) => { deliver = resolve; }) });
+      await waitFor(() => harness.inputs.length === 1);
+      harness.pushEvent(assistantEvent("one"));
+      await waitFor(() => deliver !== undefined);
+      expect(seen).toEqual(["own held"]);
+      harness.pushEvent(resultEvent());
+      await waitFor(() => seen.includes("own over"));
+      deliver();
+      await expect(done).resolves.toBe("one");
+      expect(seen).toEqual(["own held", "own over"]);
+    });
+
+    it.each<[string, (h: ReturnType<typeof setup>) => void]>([
+      ["an error result", ({ harness }) => harness.pushEvent({ ...resultEvent(), subtype: "error_during_execution", is_error: true, errors: ["boom"] })],
+      ["a crash", ({ harness }) => harness.fail(new Error("boom"))],
+      ["an interrupt", ({ session }) => session.interrupt(new Error("stopped"))],
+      ["a close", ({ session }) => session.close()],
+    ])("is over after %s", async (_name, end) => {
+      const h = setup();
+      const done = h.session.send({ text: "first", ...h.join("own") }).catch(() => "failed");
+      await waitFor(() => h.harness.inputs.length === 1);
+      end(h);
+      await expect(done).resolves.toBe("failed");
+      expect(h.seen).toEqual(["own held", "own over"]);
+    });
+
+    it("is over after a timeout", async () => {
+      const seen: boolean[] = [];
+      const { session, harness } = makeSession({ timeoutMs: 20 });
+      const done = session.send({ text: "first", onModelHolds: (holds) => { seen.push(holds); } }).catch(() => "failed");
+      await waitFor(() => harness.inputs.length === 1);
+      await expect(done).resolves.toBe("failed");
+      expect(seen).toEqual([true, false]);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ["a task notification's", { num_turns: 0, origin: { kind: "task-notification" } }],
+      ["an empty one", { num_turns: 0, result: "" }],
+    ])("a result that may be another run's ends it all the same, until its own echo: %s", async (_name, over) => {
+      const { session, harness, seen, join, echo } = setup();
+      const done = session.send({ text: "first", ...join("own") });
+      await waitFor(() => harness.inputs.length === 1);
+      harness.pushEvent({ ...resultEvent(), ...over });
+      await waitFor(() => seen.includes("own over"));
+      expect(session.isBusy()).toBe(true);
+      harness.pushEvent(echo("first", 0));
+      await waitFor(() => seen.length === 3);
+      expect(seen).toEqual(["own held", "own over", "own held"]);
+      harness.pushEvent(assistantEvent("one"));
+      harness.pushEvent(resultEvent());
+      await expect(done).resolves.toBe("one");
+      expect(seen.slice(3)).toEqual(["own over"]);
+      // Echoed once: a second says nothing.
+      harness.pushEvent(echo("first", 0));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(seen).toHaveLength(4);
+    });
+
+    it("a message that settled with no echo is not held by a late one", async () => {
+      const { session, harness, seen, join, echo } = setup();
+      const done = session.send({ text: "first", ...join("own") });
+      await waitFor(() => harness.inputs.length === 1);
+      harness.pushEvent(assistantEvent("one"));
+      harness.pushEvent(resultEvent());
+      await done;
+      harness.pushEvent(echo("first", 0));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(seen).toEqual(["own held", "own over"]);
+    });
   });
 
   it("ignores non-replay user events for merge detection", async () => {

@@ -30,6 +30,11 @@ export const subsessions = {
   tableLostUnknown: "⚠️ Tomo's sub-session list is missing, and its session list can't be read right now, so it can't tell whether sub-session conversations still exist. Nothing was deleted, and nothing is cleaned up until you check it (`tomo db dump subsessions`). When it's right, send /s trust: cleanup starts again and any conversations the list doesn't know are let go (their transcripts stay on disk).",
   tableLost_one: "⚠️ Tomo's sub-session list looks lost, but {{count}} sub-session conversation still exists. Nothing was deleted, and nothing is cleaned up until you check it (`tomo db dump subsessions`). When it's right, send /s trust: cleanup starts again and that conversation is let go (its transcript stays on disk).",
   tableLost_other: "⚠️ Tomo's sub-session list looks lost, but {{count}} sub-session conversations still exist. Nothing was deleted, and nothing is cleaned up until you check it (`tomo db dump subsessions`). When it's right, send /s trust: cleanup starts again and those conversations are let go (their transcripts stay on disk).",
+  // task_spawn on a turn a group had a part in, to the owner's private chat (src/mcp/subsession-tools.ts).
+  startedThenStopped: "[{{id}} · {{title}}] Stopped again: the notice that it had started could not be sent to you whole. Ask for it here if you want it.",
+  startedNotStopped: "[{{id}} · {{title}}] The notice that it had started could not be sent to you whole, and it could not be stopped. To stop it: /s {{id}} stop",
+  startedWithGroup: "[{{id}} · {{title}}] Started on a turn that had a group's messages in it. It is your task, and reports only here.\nTo stop it: /s {{id}} stop{{settings}}\n\nIts whole brief:\n{{brief}}",
+  startedSettings: "\nSettings: {{settings}}",
   // /s (src/agent/subsessions/commands.ts)
   cmd: {
     usage: "/s lists your sub-sessions. /s s3 shows one, /s s3 <message> talks to it, and /s s3 stop, /s s3 start or /s s3 model <name> control it, and /s s3 done says you did what its report asked. Replying to one of its messages also reaches it.",

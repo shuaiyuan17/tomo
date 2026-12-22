@@ -84,7 +84,7 @@ export interface InboundTurnsDeps {
   scope: TurnScope;
   routing: DeliveryRouting;
   turnRunner: Pick<TurnRunner, "runTurn">;
-  router: Pick<OwnerRouter, "isAllowed" | "resolve" | "addToAllowlist">;
+  router: Pick<OwnerRouter, "isAllowed" | "isOwnerSender" | "resolve" | "addToAllowlist">;
   sessions: Pick<SessionStore, "addParticipant" | "setChatTitle">;
   deferredTurns: Pick<DeferredGroupTurns, "mustWait" | "ran">;
   groupBudget: GroupBudget;
@@ -351,6 +351,9 @@ export class InboundTurns {
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...this.turnSenders(items, people),
+        // A tapback is not something the owner said.
+        // What the web channel takes in (the browser, the iOS app) is the owner's, with no sender id: each request passes their login, as does the web's answer to a permission request (src/web/api/routes.ts).
+        fromOwner: items.some((it) => it.message.isReaction !== true && (it.channel.name === "web" || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId))),
         onSharedPromptUnavailable: () => {
           // It runs later, and is told of the audience switch then.
           this.deps.scope.forgetAudienceSwitch(key, audiences, audienceBefore);
@@ -377,16 +380,16 @@ export class InboundTurns {
   }
 
   private async runUserTurn(req: UserTurnRequest): Promise<void> {
-    await this.deps.scope.withUserTurn(req, async () => {
+    await this.deps.scope.withUserTurn(req, async (turnId) => {
       // Until the SDK takes the prompt, this turn has not consumed its messages.
       req.inboxHooks?.notConsumed();
-      await this.runUserTurnInner(req);
+      await this.runUserTurnInner(req, turnId);
     });
   }
 
-  private async runUserTurnInner(req: UserTurnRequest): Promise<void> {
+  private async runUserTurnInner(req: UserTurnRequest, turnId: number): Promise<void> {
     const strict = req.strictDelivery;
-    if (!strict) return this.runReplyTurn(req);
+    if (!strict) return this.runReplyTurn(req, turnId);
     // A mention steered into a turn that began as overheard chatter makes that
     // turn addressed; taken back if the steer is declined and runs as its own.
     const running = req.steer ? this.strictTurns.get(req.key) : undefined;
@@ -397,7 +400,7 @@ export class InboundTurns {
     const watch = watchStrictTurn(req.key);
     let unsent: string | undefined;
     try {
-      await this.runReplyTurn(req, (text) => { unsent = text; });
+      await this.runReplyTurn(req, turnId, (text) => { unsent = text; });
     } catch (err) {
       if (raised && err instanceof SteerDeclinedError) running.addressed = false;
       throw err;
@@ -409,7 +412,7 @@ export class InboundTurns {
   }
 
   /** `onUnsent`: strict delivery. The turn's text is not delivered, and what it ended on is handed over. */
-  private async runReplyTurn(req: UserTurnRequest, onUnsent?: (text: string) => void): Promise<void> {
+  private async runReplyTurn(req: UserTurnRequest, turnId: number, onUnsent?: (text: string) => void): Promise<void> {
     await this.deps.turnRunner.runTurn({
       requestId: req.webRequestId,
       key: req.key,
@@ -439,6 +442,8 @@ export class InboundTurns {
         req.inboxHooks?.onPromptHandedOff();
         if (req.audiences?.some((a) => isGroupSessionKey(a))) this.deps.deferredTurns.ran(req.key);
       },
+      // Not while the turn is registered: it is so before the model has its messages, and until its reply is delivered, when the next run may be a group's.
+      ...(req.fromOwner ? { onModelHolds: (holds: boolean) => this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds) } : {}),
       ...(req.inboxHooks ? {
         onRewound: req.inboxHooks.rewound,
         onShutdown: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => { if (kind === "interrupted") req.inboxHooks?.cutShort(selfRestart); },

@@ -285,16 +285,21 @@ describe("stop, interrupt and steer", () => {
 
   it("steer() runs as a turn of its own when idle, and declines while a turn is in flight", async () => {
     const handedOff = vi.fn();
-    const idle = o.session.steer({ text: "first", join: { replyContext: { turnId: "t1", channel: "telegram" }, onPromptHandedOff: handedOff } });
+    const holds = vi.fn();
+    const idle = o.session.steer({ text: "first", join: { replyContext: { turnId: "t1", channel: "telegram" }, onPromptHandedOff: handedOff }, onModelHolds: holds });
     await tick();
     expect(o.prompts().map((prompt) => prompt.text)).toEqual(["first"]);
     expect(handedOff).toHaveBeenCalledTimes(1);
-    await expect(o.session.steer({ text: "second" })).rejects.toBeInstanceOf(SteerDeclinedError);
+    expect(holds.mock.calls).toEqual([[true]]);
+    const declined = vi.fn();
+    await expect(o.session.steer({ text: "second", onModelHolds: declined })).rejects.toBeInstanceOf(SteerDeclinedError);
+    expect(declined).not.toHaveBeenCalled();
     expect(o.prompts()).toHaveLength(1);
     expect(o.session.steeredRequestCount()).toBe(0);
     o.emit("session.execution.started");
     o.emit("session.execution.succeeded");
     await idle;
+    expect(holds.mock.calls).toEqual([[true], [false]]);
     // The owner's browser input goes through the queue, never around it.
     await expect(o.session.steer({ text: "web", join: { replyContext: { turnId: "t2", channel: "web" } } })).rejects.toBeInstanceOf(SteerDeclinedError);
     expect(o.prompts()).toHaveLength(1);

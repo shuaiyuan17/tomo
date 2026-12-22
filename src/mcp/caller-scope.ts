@@ -9,6 +9,7 @@ import type { CredentialBroker } from "../credentials/broker.js";
 import type { PermissionBroker } from "../permissions/broker.js";
 import type { TakeoverService } from "../browser-takeover/service.js";
 import type { SessionStore } from "../sessions/store.js";
+import type { OwnerText } from "../i18n/index.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
 import { ownerSessionKey } from "../owner.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
@@ -20,7 +21,7 @@ export interface TomoToolPorts {
   /** What a session's turn may reach. */
   access: Pick<SessionAccess, "barredGroupAccess" | "fullAccessGroup" | "groupTaskScope" | "isPrivateMemoryBarred" | "mayAskOwner" | "taskToolsDenied">;
   /** Who the turns in flight on a session are for. */
-  turns: Pick<TurnScope, "isOwnAudienceTurn" | "ownToolRefusal" | "scopedCallerKey" | "turnOrigin">;
+  turns: Pick<TurnScope, "hasOwnerMessage" | "isOwnAudienceTurn" | "liveGroups" | "ownToolRefusal" | "scopedCallerKey" | "takeMainThreadCall" | "turnOrigin">;
   /** The owner's own turn on their DM on the full prompt: the one that searches group chats and reads memory check findings. */
   ownerFullPromptTurn: (key: string) => boolean;
   /** The memory job a turn on this session writes for (`TurnScope.memoryOriginFor`, judged with the session's background work). */
@@ -31,6 +32,8 @@ export interface TomoToolPorts {
   compact: Pick<LiveSessionManager, "finishCompact" | "reserveCompact">;
   subsessions: SubsessionService | undefined;
   permissionBroker: PermissionBroker;
+  /** The owner's private chat only, never a group; false when nothing was sent. */
+  notifyOwner: (text: OwnerText) => Promise<boolean>;
   credentialBroker: CredentialBroker | null;
   /** `browser_takeover`; absent where there is no web UI to take over in. */
   takeover?: TakeoverService;
@@ -63,6 +66,8 @@ export interface CallerScope extends TomoToolPorts {
   groupOf: (bar: PrivateMemoryBar) => string | undefined;
   /** Judged by the turn's group, also on the owner's session; undefined when no single group can be asked. */
   askOwner: AskOwner;
+  /** `askOwner` for task_spawn, which can also be asked about for a turn several chats share, when each group in it may ask. */
+  askOwnerToSpawn: AskOwner;
 }
 
 export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
@@ -73,19 +78,21 @@ export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
   const barFor = () => privateMemoryBarFor(isGroupSessionKey(key), isOwnAudience, fullAccessTurn);
   const groupOf = (bar: PrivateMemoryBar) => groupKeyFor(bar, key, () => turns.scopedCallerKey(key));
   /** Undefined for the owner's own turn, or a batch spanning several chats. */
-  const askingGroup = (): string | undefined => {
+  const askingGroup = (): string[] | undefined => {
     const bar = barFor();
-    return bar ? groupOf(bar) : undefined;
+    const groupKey = bar ? groupOf(bar) : undefined;
+    return groupKey ? [groupKey] : undefined;
   };
-  const askOwner: AskOwner = async (request, run) => {
-    const groupKey = askingGroup();
+  const askingAs = (askingGroups: () => string[] | undefined): AskOwner => async (request, run) => {
+    const [groupKey, ...otherGroups] = askingGroups() ?? [];
+    // Judged with the limits of every group in the turn (barredGroupAccess).
     if (!groupKey || !access.mayAskOwner(key, groupKey)) return undefined;
-    const result = await permissionBroker.requestAction({ sessionKey: key, groupKey, ...request, run });
+    const result = await permissionBroker.requestAction({ sessionKey: key, groupKey, ...(otherGroups.length > 0 ? { otherGroups } : {}), ...request, run });
     if (result.status === "denied") return textResult(`${request.tool} was not run: ${result.reason}`, true);
     const pending = result.status === "pending" ? result : undefined;
     return textResult(JSON.stringify({
       status: "pending_owner", id: pending?.id, code: pending?.code,
-      note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request${pending?.note ? ` (${pending.note})` : ""}. This turn belongs to a group, so the group's permissions apply, even if it runs in the owner's private session. The owner sees the whole call privately; the group sees only that something of this kind waits for them (request ${pending?.code}). Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, without repeating what the call contains in the group, and end the turn.`,
+      note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request${pending?.note ? ` (${pending.note})` : ""}. ${otherGroups.length > 0 ? "Several groups have a part in this turn, so their permissions apply, even if it runs in the owner's private session. The owner sees the whole call privately; the groups were told nothing." : `This turn belongs to a group, so the group's permissions apply, even if it runs in the owner's private session. The owner sees the whole call privately; the group sees only that something of this kind waits for them (request ${pending?.code}).`} Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, without repeating what the call contains in the group, and end the turn.`,
     }));
   };
   return {
@@ -99,6 +106,7 @@ export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
     scheduleScope: () => (fullAccessTurn() ? key : turns.scopedCallerKey(key)),
     barFor,
     groupOf,
-    askOwner,
+    askOwner: askingAs(askingGroup),
+    askOwnerToSpawn: askingAs(() => askingGroup() ?? (barFor() ? turns.liveGroups(key) : undefined)),
   };
 }

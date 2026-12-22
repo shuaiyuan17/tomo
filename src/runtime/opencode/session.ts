@@ -222,12 +222,13 @@ export class OpencodeSession implements RuntimeSession {
    * No message joins a running turn: OpenCode gives no link from a reply block
    * to the message it answers. Busy, it is declined and goes back to the queue;
    * the owner's browser input is declined when idle too, as on the Claude path.
+   * So a message here is always a turn of its own, and the next is sent only once it has ended (`onModelHolds`).
    */
   async steer(options: RuntimeSteerOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, join = {} } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, join = {} } = options;
     if (!this.alive) throw new Error(SESSION_CLOSED);
     if (this.isBusy() || join.replyContext?.channel === "web") throw new SteerDeclinedError();
-    return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext: join.replyContext, onPromptHandedOff: join.onPromptHandedOff });
+    return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext: join.replyContext, onPromptHandedOff: join.onPromptHandedOff, onModelHolds });
   }
 
   /** Wait for the session to be idle and claim it, in one step with no await between the check and the claim; waiters keep their order. */
@@ -310,6 +311,7 @@ export class OpencodeSession implements RuntimeSession {
     if (turn.handedOff) return;
     turn.handedOff = true;
     try {
+      turn.options.onModelHolds?.(true);
       turn.options.onPromptHandedOff?.();
     } catch (err) {
       log.warn({ err, session: this.deps.key }, "onPromptHandedOff threw");
@@ -320,6 +322,7 @@ export class OpencodeSession implements RuntimeSession {
   private endTurn(turn: Turn): void {
     if (this.current !== turn) return;
     this.current = null;
+    turn.options.onModelHolds?.(false);
     turn.recovery?.abort();
     this.clearActivityTimeout();
     for (const wake of this.idleWaiters.splice(0)) wake();

@@ -7,6 +7,7 @@ import { SUBSESSION_EVENT_MS, WebChannel, type WebSubsessionAccess } from "../sr
 import { WatchBus } from "../src/watch/bus.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { CHECKPOINT_MAX, CONVERSATION_KEEP, PAST_REPORTS_KEEP, PAST_REPORT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../src/agent/subsessions/types.js";
+import { answersOwner } from "../src/agent/subsessions/record-helpers.js";
 import type { OwnerConfig } from "../src/owner.js";
 import { rpcSchema, type WebEvent, type WebSubsession } from "../src/web/protocol.js";
 import { clipSearchQuery, MAX_BUFFER_BYTES, SEARCH_QUERY_MAX } from "../src/web/protocol.js";
@@ -223,6 +224,10 @@ describe("the rail's view of sub-sessions", () => {
     expect(detail.reportAfter).toBe(5);
     // The first was replaced before Tomo kept them all: where it goes is not said.
     expect(detail.pastReports).toEqual([{ round: 1, text: "first" }, { round: 2, at: NOW - H, after: 3, text: "second" }]);
+    // Five an older Tomo kept: all in the new list, the newest two in the old field.
+    const five = subsessionDetail(record("s1", { ...base, reportSeq: 8, earlierReports: [2, 3, 4, 5, 6, 7].map((seq) => ({ seq, text: `r${seq}` })) }), "dm:owner", NOW, false)!;
+    expect(five.pastReports!.map((p) => p.round)).toEqual([3, 4, 5, 6, 7]);
+    expect(five.earlierReports!.map((e) => e.seq)).toEqual([6, 7]);
     // An older record: placed by its time.
     expect(subsessionDetail(record("s1", base), "dm:owner", NOW, false)!.reportAfter).toBe(4);
     expect(subsessionDetail(record("s1", { ...base, reportAt: NOW - 20 }), "dm:owner", NOW, false)!.reportAfter).toBe(0);
@@ -251,24 +256,31 @@ describe("the rail's view of sub-sessions", () => {
     expect(Buffer.byteLength(JSON.stringify(detail))).toBeLessThan(MAX_BUFFER_BYTES);
   });
 
-  it("says a finished task is answering only while a turn runs on a word of the owner's that came after its report", () => {
+  it("says a finished task is answering only when it is told so", () => {
+    const view = (status: SubsessionRecord["status"], answering: boolean) => subsessionView(record("s1", { status }), "dm:owner", NOW, true, { answering })!;
+    expect(view("finished", true)).toMatchObject({ status: "finished", working: false, answering: true });
+    expect(view("finished", false)).not.toHaveProperty("answering");
+    expect(view("active", true)).not.toHaveProperty("answering");
+  });
+
+  it("a word is being answered from when a turn has it, and only the owner's after the report", () => {
     const input = (seq: number, from: "owner" | "main" = "owner") => ({ seq, text: "and this?", from, ...(from === "owner" ? { checked: true as const } : {}) });
-    const view = (extra: Partial<SubsessionRecord>, working = true) => subsessionView(record("s1", { status: "finished", endedAt: NOW, reportThrough: 3, ...extra }), "dm:owner", NOW, working)!;
-    expect(view({ pendingInput: [input(4)] })).toMatchObject({ status: "finished", working: false, answering: true });
-    // Not yet read, or no longer; the message the report answered, while the turn that made it ends; one held; the main session's note.
-    expect(view({ pendingInput: [input(4)] }, false)).not.toHaveProperty("answering");
-    expect(view({ pendingInput: [] })).not.toHaveProperty("answering");
-    expect(view({ pendingInput: [input(3)] })).not.toHaveProperty("answering");
-    expect(view({ pendingInput: [input(4)], heldThrough: 4 })).not.toHaveProperty("answering");
-    expect(view({ pendingInput: [input(4, "main")] })).not.toHaveProperty("answering");
-    expect(view({ status: "active", pendingInput: [input(4)] })).not.toHaveProperty("answering");
+    const answers = (extra: Partial<SubsessionRecord>, through = 4) => answersOwner(record("s1", { status: "finished", reportThrough: 3, ...extra }), through);
+    expect(answers({ pendingInput: [input(4)] })).toBe(true);
+    // The turn does not have it yet; the message the report answered; one held; the main session's note.
+    expect(answers({ pendingInput: [input(4)] }, 3)).toBe(false);
+    expect(answers({ pendingInput: [] })).toBe(false);
+    expect(answers({ pendingInput: [input(3)] })).toBe(false);
+    expect(answers({ pendingInput: [input(4)], heldThrough: 4 })).toBe(false);
+    expect(answers({ pendingInput: [input(4, "main")] })).toBe(false);
+    expect(answers({ status: "active", pendingInput: [input(4)] })).toBe(false);
   });
 
   it("a group's past reports and answering reach only a client that asked for the groups' tasks", () => {
     const task = record("s2", { parentKey: "telegram:-100", status: "finished", endedAt: NOW, report: "second", reportSeq: 2, reportAt: NOW,
       pastReports: [{ seq: 1, at: NOW - H, text: "first" }], pendingInput: [{ seq: 1, text: "hi", from: "owner", checked: true }] });
     const asked = { scope: "dm:owner", groups: () => ({ sessionId: "g" }) };
-    expect(subsessionDetail(task, asked, NOW, true)).toMatchObject({ group: { sessionId: "g" }, answering: true, pastReports: [{ round: 1 }] });
+    expect(subsessionDetail(task, asked, NOW, true, { answering: true })).toMatchObject({ group: { sessionId: "g" }, answering: true, pastReports: [{ round: 1 }] });
     for (const viewer of ["dm:owner", { scope: "dm:owner" }, "telegram:-200", { scope: "dm:owner", groups: () => undefined }]) {
       expect(subsessionDetail(task, viewer, NOW, true)).toBeUndefined();
       expect(subsessionList([task], viewer, NOW, () => true)).toEqual([]);

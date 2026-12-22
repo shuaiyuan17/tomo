@@ -124,7 +124,7 @@ export interface WebSubsession {
   working: boolean;
   /** Waiting, but its own background work still runs and will wake it: shown as working. */
   background?: true;
-  /** Finished, and a turn is reading what the owner wrote after its report. `status` stays finished until the task reopens itself. */
+  /** Finished, and the running turn has what the owner wrote after its report (not one still waiting for a turn). `status` stays finished until the task reopens itself. */
   answering?: true;
   /** The model id its turns run on (its own, else the configured default), resolved: e.g. claude-sonnet-5-6. */
   model?: string;

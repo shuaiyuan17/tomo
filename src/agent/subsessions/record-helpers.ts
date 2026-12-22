@@ -167,8 +167,8 @@ export function keepPastReport(r: SubsessionRecord, seq: number): void {
     { seq, ...(at !== undefined ? { at } : {}), ...(after !== undefined ? { after } : {}), text: cut ? chars.slice(0, PAST_REPORT_MAX).join("") : r.report, ...(cut ? { cut: true as const } : {}) }].slice(-PAST_REPORTS_KEEP);
 }
 
-/** Finished, and holding a word of the owner's its report does not answer (nor one kept for their next message). */
-export function owesOwnerAnswer(r: SubsessionRecord): boolean {
+/** Finished, with a word of the owner's its report does not answer (nor one kept for their next message) in the turn that carries inputs up to `through`. */
+export function answersOwner(r: Pick<SubsessionRecord, "status" | "reportThrough" | "heldThrough" | "pendingInput">, through: number): boolean {
   const seen = Math.max(r.reportThrough ?? 0, r.heldThrough ?? 0);
-  return r.status === "finished" && r.pendingInput.some((i) => i.seq > seen && isOwnerInput(i));
+  return r.status === "finished" && r.pendingInput.some((i) => i.seq > seen && i.seq <= through && isOwnerInput(i));
 }

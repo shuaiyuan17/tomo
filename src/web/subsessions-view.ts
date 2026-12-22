@@ -1,5 +1,5 @@
 import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PAST_REPORT_MAX, PAST_REPORTS_KEEP, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, standingPlan, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionPastReport, type SubsessionRecord } from "../agent/subsessions/types.js";
-import { owesOwnerAnswer, reportPlace, reportTime } from "../agent/subsessions/record-helpers.js";
+import { reportPlace, reportTime } from "../agent/subsessions/record-helpers.js";
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
@@ -44,7 +44,7 @@ function clip(text: string, limit: number): { text: string; cut: boolean } {
 }
 
 /** `background`: only a waiting(external) task carries it. `model`: resolved. `agent`: an acp task's label. */
-export interface SubsessionLive { background?: boolean; model?: string; agent?: string; pullRequests?: WebPullRequest[] }
+export interface SubsessionLive { background?: boolean; answering?: boolean; model?: string; agent?: string; pullRequests?: WebPullRequest[] }
 
 /** An acp agent's label is the owner's config text: kept short in the rail. */
 const AGENT_LABEL_LIMIT = 40;
@@ -98,7 +98,7 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
     // Only an open task has a turn worth showing as running.
     working: working && OPEN.has(status),
     ...(live.background && status === "waiting" && record.waitingOn === "external" ? { background: true as const } : {}),
-    ...(working && owesOwnerAnswer(record) ? { answering: true as const } : {}),
+    ...(live.answering && status === "finished" ? { answering: true as const } : {}),
     ...(live.model ? { model: live.model } : {}),
     ...(record.backend === "managed" ? {
       backend: "managed" as const,
@@ -219,16 +219,16 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
   const steps = record.doneSteps ?? [];
   const earlier = steps.length - (record.stepsDone ?? steps.length);
   const doneSteps = steps.map((d, i) => ({ ...d, earlier: i < earlier })).filter((d) => isTimestamp(d.at)).map((d) => ({ at: d.at, text: clip(d.text, PLAN_STEP_MAX).text, ...(d.result ? { result: clip(d.result, STEP_RESULT_MAX).text } : {}), ...(d.earlier ? { earlier: true as const } : {}) }));
-  const earlierReports = (Array.isArray(record.earlierReports) ? record.earlierReports : [])
-    .filter((e) => !!e && typeof e.seq === "number" && typeof e.text === "string").slice(-EARLIER_REPORTS_LIMIT)
+  const unread = (Array.isArray(record.earlierReports) ? record.earlierReports : []).filter((e) => !!e && typeof e.seq === "number" && typeof e.text === "string");
+  const earlierReports = unread.slice(-EARLIER_REPORTS_LIMIT)
     .map((e) => { const c = clip(e.text, BRIEF_LIMIT); return { seq: e.seq, text: c.text, ...(c.cut ? { truncated: true as const } : {}) }; });
-  // Unread ones an older Tomo replaced are only among `earlierReports`: every replaced report is in this one list.
-  const kept = record.pastReports ?? [];
-  const unkept = earlierReports.filter((e) => !kept.some((p) => p.seq === e.seq)).map((e) => ({ seq: e.seq, text: e.text, cut: e.truncated }));
-  const pastReports = [...unkept, ...kept].sort((a, b) => a.seq - b.seq).slice(-PAST_REPORTS_KEEP).map((p: SubsessionPastReport) => {
-    const c = clip(p.text, PAST_REPORT_MAX);
-    return { round: p.seq, ...(p.at !== undefined ? { at: p.at } : {}), ...(p.after !== undefined ? { after: p.after } : {}), text: c.text, ...(p.cut || c.cut ? { truncated: true as const } : {}) };
-  });
+  // Unread ones an older Tomo replaced are only in `earlierReports`: every replaced report is in this one list.
+  const kept: SubsessionPastReport[] = record.pastReports ?? [];
+  const pastReports = [...unread.filter((e) => !kept.some((p) => p.seq === e.seq)).map((e): SubsessionPastReport => ({ seq: e.seq, text: e.text })), ...kept]
+    .sort((a, b) => a.seq - b.seq).slice(-PAST_REPORTS_KEEP).map((p) => {
+      const c = clip(p.text, PAST_REPORT_MAX);
+      return { round: p.seq, ...(p.at !== undefined ? { at: p.at } : {}), ...(p.after !== undefined ? { after: p.after } : {}), text: c.text, ...(p.cut || c.cut ? { truncated: true as const } : {}) };
+    });
   const reportAt = report ? reportTime(record) : undefined;
   const reportAfter = report ? reportPlace(record, reportAt) : undefined;
   const compactions = (Array.isArray(record.compactions) ? record.compactions : []).filter((c) => !!c && c.ok === true && isTimestamp(c.at))

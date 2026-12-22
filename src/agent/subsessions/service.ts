@@ -12,7 +12,7 @@ import { ACP_SCOPE_CAUSE, NO_SESSION_CAUSE, parseIdleNoteName, messageNoteNameOf
 import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, leftSteps, type SubsessionRecord } from "./types.js";
 
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
-import { hasNewOwnerInput, hasPendingInput, isOwnerInput, sameQuestion, waitsForOwnerWord } from "./record-helpers.js";
+import { answersOwner, hasNewOwnerInput, hasPendingInput, isOwnerInput, sameQuestion, waitsForOwnerWord } from "./record-helpers.js";
 import { truncate } from "../../truncate.js";
 import { ReportDelivery } from "./report-delivery.js";
 import { IdleReminder } from "./idle-reminder.js";
@@ -279,6 +279,12 @@ export class SubsessionService {
     } catch {
       return false;
     }
+  }
+
+  /** Finished, and the turn in flight has what the owner wrote after its report. Display only. */
+  answering(record: SubsessionRecord): boolean {
+    const turn = this.inflight.get(record.id);
+    return !!turn && !turn.closed && answersOwner(record, turn.through);
   }
 
   /** Enabled, the table readable at start, and recovery finished: every entry point checks this. */

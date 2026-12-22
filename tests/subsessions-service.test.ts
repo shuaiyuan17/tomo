@@ -888,23 +888,28 @@ describe("SubsessionService: a later task_finish keeps an unread report", () => 
     expect(record.reportAfter).toBe(3);
   });
 
-  it("a word of the owner's owes an answer from when it comes after the report until a turn has read it", async () => {
-    const { owesOwnerAnswer } = await import("../src/agent/subsessions/record-helpers.js");
+  it("is answering the owner only while the turn that has their word runs, not the one it came during", async () => {
     const seen: boolean[] = [];
-    const look = (hh: Harness, key: string) => seen.push(owesOwnerAnswer(hh.store.byKey(key)!));
+    const look = (hh: Harness, key: string) => seen.push(hh.service.answering(hh.store.byKey(key)!));
     const h = harness({}, working((turn, hh) => { hh.service.finish(turn.key, "report 1"); }));
     h.service.start();
     const t = spawn(h);
     await flush();
-    // The turn that finishes again carries the message its new report answers.
-    h.onTurn = working((turn, hh) => { hh.service.reopen(turn.key); hh.service.finish(turn.key, "report 2"); look(hh, turn.key); });
+    // The turn that finishes again carries the message its new report answers; one more comes before it ends.
+    let turns = 0;
+    h.onTurn = working((turn, hh) => {
+      turns += 1;
+      if (turns > 1) { look(hh, turn.key); void hh.service.reply(turn.key, "It does."); return; }
+      hh.service.reopen(turn.key);
+      hh.service.finish(turn.key, "report 2");
+      look(hh, turn.key);
+      expect(hh.service.ownerMessage("dm:owner", t.id, "and this?", { messageId: "m2" }).ok).toBe(true);
+      look(hh, turn.key);
+    });
     expect(h.service.ownerMessage("dm:owner", t.id, "once more", { messageId: "m1" }).ok).toBe(true);
     await flush();
-    h.onTurn = working((turn, hh) => { look(hh, turn.key); void hh.service.reply(turn.key, "It does."); });
-    expect(h.service.ownerMessage("dm:owner", t.id, "and this?", { messageId: "m2" }).ok).toBe(true);
-    await flush();
     look(h, t.sessionKey);
-    expect(seen).toEqual([false, true, false]);
+    expect(seen).toEqual([false, false, true, false]);
   });
 
   it("keeps every unread earlier report, however many (no cap drops one)", async () => {

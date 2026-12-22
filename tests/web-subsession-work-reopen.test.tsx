@@ -24,12 +24,17 @@ describe("opening a sub-session again while one of its own tasks is in front", (
   const panel = (openSubRequest: number) => createElement(TasksPanel, { tasks, sessions: [], subsessions: { tasks: [sub], revision: 1, send }, openedSub: "s12", openSubRequest, onOpenSub: () => {} });
   // The sub-session's own view, when it is the one in front (under one of its tasks it stays mounted, hidden).
   const work = () => { const found = host.querySelector('[data-testid="subsession-work"]'); return found && !found.closest(".hidden") ? found : null; };
+  /** Its row, in the line opened first. */
+  const openRow = async () => {
+    await act(async () => host.querySelector<HTMLElement>('[data-testid="subsession-work"] button[aria-expanded="false"]')!.click());
+    return [...host.querySelectorAll<HTMLElement>('[data-testid="subsession-work"] button:not([aria-expanded])')].find((button) => button.textContent?.includes("Read the changelog"));
+  };
   const input = () => host.querySelector<HTMLTextAreaElement>('[data-testid="subsession-input"]');
 
   it("returns to the sub-session's view", async () => {
     await act(async () => root.render(panel(1)));
     expect(work()).not.toBeNull();
-    const row = [...host.querySelectorAll<HTMLElement>('[data-testid="subsession-work"] button')].find((button) => button.textContent?.includes("Read the changelog"));
+    const row = await openRow();
     expect(row).toBeDefined();
     await act(async () => row!.click());
     expect(work()).toBeNull();
@@ -47,7 +52,7 @@ describe("opening a sub-session again while one of its own tasks is in front", (
     await act(async () => root.render(panel(1)));
     const view = () => host.querySelector('[data-testid="subsession-work"]')!.closest<HTMLElement>(".relative.flex.min-h-0.flex-1.flex-col:not(.hidden)");
     expect(view()?.classList.contains("motion-from-left")).toBe(false);
-    const row = [...host.querySelectorAll<HTMLElement>('[data-testid="subsession-work"] button')].find((button) => button.textContent?.includes("Read the changelog"));
+    const row = await openRow();
     await act(async () => row!.click());
     // The task's view (a lazy chunk) comes in; its Back returns to the sub-session.
     let back: HTMLElement | undefined;
@@ -70,7 +75,7 @@ describe("opening a sub-session again while one of its own tasks is in front", (
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(input()!.value).toBe("use plan B");
-    const row = [...host.querySelectorAll<HTMLElement>('[data-testid="subsession-work"] button')].find((button) => button.textContent?.includes("Read the changelog"));
+    const row = await openRow();
     await act(async () => row!.click());
     expect(work()).toBeNull();
     await act(async () => root.render(panel(2)));

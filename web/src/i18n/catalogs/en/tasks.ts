@@ -32,7 +32,7 @@ export const tasks = {
     groupUntitled: "Group conversation", inGroups_one: "Sub-sessions in groups · {{n}}", inGroups_other: "Sub-sessions in groups · {{n}}", inGroup: "In {{group}}", groupSees: "{{group}} will see what you write here.",
     state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
     conversation: "Conversation with {{id}}",
-    you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", earlierReport: "Earlier report #{{seq}}",
+    you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", numberedReport: "Report {{round}}",
     checkpoint: { heading: "Checkpoint" },
     pullRequest: {
       heading: "Pull requests", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
@@ -41,13 +41,18 @@ export const tasks = {
       label: "{{request}}, {{state}}", labelWithCi: "{{request}}, {{state}}, {{ci}}", titled: "{{label}}: {{title}}", changed: "{{request}}, +{{additions}} −{{deletions}}",
       more_one: "{{count}} more pull request", more_other: "{{count}} more pull requests",
     },
-    work: { heading: "Running in the background", running_one: "{{count}} running", running_other: "{{count}} running" },
+    work: { heading: "Running in the background", running_one: "{{count}} running in the background", running_other: "{{count}} running in the background" },
     context: {
       reading: "Context: {{reading}}",
       compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",
     },
-    doing: { heading: "What {{agent}}'s doing", inProgress: "In progress", pending: "Not started", done: "Done", earlier: "Show {{count}} earlier", fewer: "Show fewer" },
-    progress: { label: "What {{agent}}'s doing: ", show: "Show what {{agent}}'s doing", hide: "Hide what {{agent}}'s doing", next: "Next: {{step}}", count: "{{done}} of {{total}} steps done" },
+    plan: { heading: "Plan", inProgress: "In progress", pending: "Not started", done: "Done", left: "Not done", count: "{{done}} of {{total}} steps done", doneSteps_one: "{{count}} step done", doneSteps_other: "{{count}} steps done" },
+    history: {
+      heading: "So far", steps: "Steps", said: "Conversation", separator: ", ", brief: "Brief", decisions_one: "{{count}} decision", decisions_other: "{{count}} decisions",
+      messages_one: "{{count}} message", messages_other: "{{count}} messages", reports_one: "{{count}} report", reports_other: "{{count}} reports", steps_one: "{{count}} step", steps_other: "{{count}} steps",
+      allDone_one: "Its step done", allDone_other: "All {{count}} steps done", someDone: "{{done}} of {{total}} steps done",
+    },
+    looking: "Looking at it", newReport: "New report",
     updates: {
       planChanged: "Plan changed: {{reason}}", withReason: "{{label}}: {{reason}}", heading: "Decisions and updates", more: "Show all ({{count}})", fewer: "Show fewer",
       milestone: { started: "Started", waitingOwner: "Waiting for you", finished: "Finished", reopened: "Reopened", cancelled: "Cancelled", failed: "Failed" },
@@ -57,7 +62,7 @@ export const tasks = {
     sending: "Sending…", sent: "Sent", retry: "Try again",
     ended: "This task has ended. It can't be written to any more.", gone: "This task is no longer available.",
     markDone: {
-      label: "Done", marking: "Marking done…", title: "You did what the report asks",
+      label: "Done", title: "You did what the report asks",
       error: {
         nothing: "Nothing to mark: it no longer asks you anything.", newer: "There's a newer report. Read it first.",
         gone: "The task is gone.", unavailable: "Sub-sessions can't be reached right now.", network: "Not confirmed. Try again.",

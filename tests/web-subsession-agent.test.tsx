@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SubsessionView } from "../web/src/subsession-view.js";
+import { History } from "../web/src/task-story-view.js";
+import { readStory } from "../web/src/task-story.js";
 import { SubsessionCard } from "../web/src/tasks-panel.js";
 import { i18n } from "../web/src/i18n/index.js";
 import { subsessionView } from "../src/web/subsessions-view.js";
@@ -8,6 +9,12 @@ import type { WebSubsession } from "../src/web/protocol.js";
 import { taskRecord } from "./helpers/subsession-record.js";
 
 // An agent CLI task (backend acp) shows its agent's label with a terminal, and that its quota is unknown, in the rail and in its opened view.
+/** "So far" of a task nothing has been said to: it is open. */
+function OpenedHistory({ task }: { task: WebSubsession }) {
+  const detail = { ...task, brief: "Do it.", conversation: [] };
+  return <History id={task.id} task={task} detail={detail} story={readStory(undefined, detail)} />;
+}
+
 describe("agent CLI tasks in the web UI", () => {
   const task = (over: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s4", title: "Port the parser", status: "active", working: true,
     createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 1, writable: true, ...over });
@@ -25,12 +32,12 @@ describe("agent CLI tasks in the web UI", () => {
     expect(renderToStaticMarkup(<SubsessionCard task={task({ model: "claude-opus-5-5" })} onOpen={() => {}} />)).not.toContain("data-agent-cli");
   });
 
-  it("marks it in the opened task's heading too", async () => {
+  it("marks it under the opened task's So far too", async () => {
     await i18n.changeLanguage("zh-Hans");
-    const view = renderToStaticMarkup(<SubsessionView summary={codex} revision={1} onBack={() => {}} />);
+    const view = renderToStaticMarkup(<OpenedHistory task={codex} />);
     expect(view).toContain("data-agent-cli");
     expect(view).toContain("额度未知（计在你的 Codex 订阅里）");
-    expect(renderToStaticMarkup(<SubsessionView summary={task()} revision={1} onBack={() => {}} />)).not.toContain("data-agent-cli");
+    expect(renderToStaticMarkup(<OpenedHistory task={task()} />)).not.toContain("data-agent-cli");
     await i18n.changeLanguage("en");
   });
 

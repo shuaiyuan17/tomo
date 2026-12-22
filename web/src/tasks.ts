@@ -110,11 +110,13 @@ export function buildTaskView(all: WebTask[], sessions: WebSession[], showAmbien
  * The work one sub-session has going by itself (its subagents and background
  * commands, and those that ended in the last minute), as rows in the same
  * tree a conversation's tasks make. Watchers (ambient) are left out.
- * `running`: how many of them still run.
+ * `running`: how many of them still run; `latest`: the newest of those, a subagent before a command (its line says more).
  */
-export function subsessionWork(tasks: readonly WebTask[], subsessionId: string): { rows: TaskRow[]; running: number } {
+export function subsessionWork(tasks: readonly WebTask[], subsessionId: string): { rows: TaskRow[]; running: number; latest?: WebTask } {
   const own = tasks.filter((task) => task.subsessionId === subsessionId && !task.ambient);
-  return { rows: tree(own), running: own.filter((task) => task.state === "running").length };
+  const running = own.filter((task) => task.state === "running");
+  const latest = running.reduce<WebTask | undefined>((newest, task) => !newest || (isShellTask(task.taskType) === isShellTask(newest.taskType) ? task.startedAt > newest.startedAt : isShellTask(newest.taskType)) ? task : newest, undefined);
+  return { rows: tree(own), running: running.length, ...(latest ? { latest } : {}) };
 }
 
 /**

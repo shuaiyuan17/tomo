@@ -4,7 +4,7 @@ import { TasksPanel } from "../web/src/tasks-panel.js";
 import { i18n } from "../web/src/i18n/index.js";
 import type { WebSubsession, WebTask } from "../src/web/protocol.js";
 
-// An opened sub-session lists what it has going by itself: its subagents and background commands.
+// An opened sub-session says what it has going by itself, its subagents and background commands, in one line that opens.
 describe("a sub-session's own background work in its opened view", () => {
   const sub: WebSubsession = { id: "s12", title: "Bump the SDK", status: "waiting", waitingOn: "external", background: true, working: false,
     model: "claude-opus-5-5", createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 1, writable: true };
@@ -17,21 +17,21 @@ describe("a sub-session's own background work in its opened view", () => {
   ];
   const rail = { tasks: [sub], revision: 1 };
 
-  it("lists them under the task's header, each with its kind, model and state", async () => {
+  it("is one line over the composer: how many run, and the newest subagent's title", async () => {
     await i18n.changeLanguage("en");
     const view = renderToStaticMarkup(<TasksPanel tasks={tasks} sessions={[]} subsessions={rail} openedSub="s12" onOpenSub={() => {}} />);
     expect(view).toContain('data-testid="subsession-work"');
-    expect(view).toContain("Running in the background");
-    expect(view).toContain("2 running");
+    expect(view).toContain("2 running in the background");
     expect(view).toContain("Read the changelog for breaking changes");
-    expect(view).toContain("Fable 5.2");
-    expect(view).toContain("npm test");
-    expect(view).toContain("Check the call sites");
+    expect(view).not.toContain("npm test");
     await i18n.changeLanguage("zh-Hans");
-    const zh = renderToStaticMarkup(<TasksPanel tasks={tasks} sessions={[]} subsessions={rail} openedSub="s12" onOpenSub={() => {}} />);
-    expect(zh).toContain("后台在跑");
-    expect(zh).toContain("2 个在跑");
+    expect(renderToStaticMarkup(<TasksPanel tasks={tasks} sessions={[]} subsessions={rail} openedSub="s12" onOpenSub={() => {}} />)).toContain("后台 2 个在跑");
     await i18n.changeLanguage("en");
+  });
+
+  it("is gone once none of them runs", () => {
+    const over = tasks.map((task) => ({ ...task, state: "completed" as const, endedAt: Date.now() }));
+    expect(renderToStaticMarkup(<TasksPanel tasks={over} sessions={[]} subsessions={rail} openedSub="s12" onOpenSub={() => {}} />)).not.toContain("subsession-work");
   });
 
   it("shows no such section for a task with nothing of its own running, nor another sub-session's work", () => {

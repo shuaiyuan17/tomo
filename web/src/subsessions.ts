@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
+import type { WebSubsession, WebSubsessionCompaction, WebSubsessionList, WebSubsessionMilestone, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { api, SUBSESSION_GROUPS } from "./api.js";
 import { i18n } from "./i18n/index.js";
 import { holdReload } from "./safe-reload.js";
@@ -105,6 +105,13 @@ export function withListBackground<D extends Partial<WebSubsession>>(detail: D |
   return { ...rest, ...summary } as Omit<D, "background" | "ownerAction" | "reportSeq"> & WebSubsession;
 }
 
+/** The task with what its report asks taken for answered. */
+export function answered(task: WebSubsession): WebSubsession {
+  const rest = { ...task };
+  delete rest.ownerAction;
+  return rest;
+}
+
 /** Background work starting or ending (or a report window lapsing) changes no task record, so no `subsessions` event says so. */
 export const SUBSESSIONS_BACKGROUND_REFRESH_MS = 15_000;
 /** For an open pull request: a read is how the daemon knows somebody is looking, and it asks the host only then. */
@@ -121,12 +128,6 @@ function whenVisible(fn: () => void): () => void {
   const look = () => { if (document.visibilityState === "hidden") return; document.removeEventListener("visibilitychange", look); fn(); };
   document.addEventListener("visibilitychange", look);
   return () => document.removeEventListener("visibilitychange", look);
-}
-
-/** The newest `keep`: from the end for done steps (oldest first), from the start for updates (newest first). */
-export function folded<T>(items: readonly T[], keep: number, open: boolean, from: "start" | "end"): { shown: readonly T[]; hidden: number } {
-  if (open || items.length <= keep) return { shown: items, hidden: 0 };
-  return { shown: from === "end" ? items.slice(-keep) : items.slice(0, keep), hidden: items.length - keep };
 }
 
 /** A finished task that still needs the owner counts as open. */
@@ -184,8 +185,17 @@ export function activeSubsessions(tasks: readonly WebSubsession[]): number {
   return tasks.filter((task) => !task.group && (task.status === "active" || (task.status === "waiting" && task.background === true))).length;
 }
 
+/** What a report asked: its number, and the words, as the same report can ask again. */
+export interface AskOf { report: number; ask: string }
+export function askOf(task: Pick<WebSubsession, "ownerAction" | "reportSeq">): AskOf | undefined {
+  return task.ownerAction !== undefined && task.reportSeq !== undefined ? { report: task.reportSeq, ask: task.ownerAction } : undefined;
+}
+export const sameAsk = (a: AskOf | undefined, b: AskOf | undefined): boolean => !!a && !!b && a.report === b.report && a.ask === b.ask;
+
 /** Shown at the end of the chat until the task's conversation has it. */
 export interface PendingSubsessionMessage { requestId: string; text: string; state: "sending" | "failed" | "sent"; error?: string;
+  /** What it answers. */
+  answers?: AskOf | undefined;
   /** sent: the task's revision once it had it; the bubble goes when a read of the conversation is that new. */
   revision?: number }
 
@@ -222,64 +232,6 @@ export function usePending(id: string): PendingSubsessionMessage[] {
 /** Not to a task that ended or is gone, nor a message a cloud task can't be given (a secret). A retry reuses the request id, which the task drops if it already has it. */
 export function canRetrySend(error: string | undefined): boolean {
   return error !== "subsession_ended" && error !== "subsession_not_found" && error !== "subsession_secret";
-}
-
-/** A compaction counts as an update. */
-export function hasProgress(detail: Pick<WebSubsessionDetail, "plan" | "doneSteps" | "updates" | "checkpoint" | "compactions">): boolean {
-  return !!detail.plan?.length || !!detail.doneSteps?.length || !!detail.updates?.some((u) => updateText(u)) || !!detail.checkpoint || !!detail.compactions?.length;
-}
-
-/** Once anything is said (a conversation line, the report, a message on its way), the chat leads and progress folds into one line. */
-export function leadsWithChat(rows: readonly SubsessionChatRow[]): boolean {
-  return rows.some((row) => row.kind !== "brief");
-}
-
-/** The report goes above the brief; earlier reports stay in the conversation. */
-export function reportLeads(rows: readonly SubsessionChatRow[]): SubsessionChatRow[] {
-  const report = rows.find((row) => row.kind === "report" && row.seq === undefined);
-  return report ? [report, ...rows.filter((row) => row !== report)] : [...rows];
-}
-
-/** Counts are the server's, for this stretch of work, as in the list; steps left from before the task finished are never named. The current step, else the next, else the latest update (its line before a milestone), else the last done step. */
-export interface ProgressSummary { text: string; look: "running" | "paused" | "pending" | "update" | "done"; count?: { done: number; total: number } }
-export function progressSummary(detail: Pick<WebSubsessionDetail, "progress" | "plan" | "doneSteps" | "updates" | "checkpoint" | "compactions">, running: boolean): ProgressSummary | undefined {
-  const plan = (detail.plan ?? []).filter((step) => step.status !== "left");
-  const count = detail.progress ? { count: detail.progress } : {};
-  const now = plan.find((step) => step.status === "in_progress");
-  if (now) return { text: now.text, look: running ? "running" : "paused", ...count };
-  const [next] = plan;
-  if (next) return { text: i18n.t("tasks:subsession.progress.next", { step: next.text }), look: "pending", ...count };
-  const lines = (detail.updates ?? []).filter((u) => updateText(u));
-  const own = lines.find((u) => u.kind === "update");
-  if (own) return { text: updateText(own), look: "update" };
-  const last = detail.doneSteps?.at(-1);
-  if (last) return { text: last.text, look: "done" };
-  if (lines[0]) return { text: updateText(lines[0]), look: "update" };
-  // Only a checkpoint: the folded line names it, so it can still be opened. Only a compaction: the newest.
-  if (detail.checkpoint) return { text: i18n.t("tasks:subsession.checkpoint.heading"), look: "update" };
-  const compacted = detail.compactions?.at(-1);
-  return compacted ? { text: compactionText(compacted), look: "update" } : undefined;
-}
-
-export type SubsessionChatRow =
-  | { kind: "brief"; key: string; brief: string; quote?: string[]; truncated: boolean }
-  | { kind: "entry"; key: string; from: "owner" | "task"; tag?: "ask" | "notify"; text: string; at: number; files?: number }
-  /** `seq`: an earlier report, replaced by a later one before it was read. */
-  | { kind: "report"; key: string; text: string; truncated: boolean; seq?: number }
-  | { kind: "pending"; key: string; message: PendingSubsessionMessage };
-
-export function subsessionChatRows(detail: WebSubsessionDetail | undefined, pending: readonly PendingSubsessionMessage[]): SubsessionChatRow[] {
-  // Not read yet (or the read failed): what is on its way still shows, with its state and retry.
-  if (!detail) return pending.filter((m) => m.state !== "sent").map((message) => ({ kind: "pending", key: `p${message.requestId}`, message }));
-  const rows: SubsessionChatRow[] = [{ kind: "brief", key: "brief", brief: detail.brief, ...(detail.quote?.length ? { quote: detail.quote } : {}), truncated: !!detail.briefTruncated }];
-  for (const entry of detail.conversation) {
-    const tag = entry.from === "task" && (entry.kind === "ask" || entry.kind === "notify") ? entry.kind : undefined;
-    rows.push({ kind: "entry", key: `e${entry.seq}`, from: entry.from, ...(tag ? { tag } : {}), text: entry.text, at: entry.at, ...(entry.files ? { files: entry.files } : {}) });
-  }
-  for (const earlier of detail.earlierReports ?? []) rows.push({ kind: "report", key: `report${earlier.seq}`, text: earlier.text, truncated: !!earlier.truncated, seq: earlier.seq });
-  if (detail.report) rows.push({ kind: "report", key: "report", text: detail.report, truncated: !!detail.reportTruncated });
-  for (const message of pending) if (!(message.state === "sent" && message.revision !== undefined && detail.revision >= message.revision)) rows.push({ kind: "pending", key: `p${message.requestId}`, message });
-  return rows;
 }
 
 /** A failed read of the list is tried again this long after. */

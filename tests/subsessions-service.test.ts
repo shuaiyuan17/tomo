@@ -870,7 +870,22 @@ describe("SubsessionService: a later task_finish keeps an unread report", () => 
     h.onTurn = working((turn, hh) => { hh.service.reopen(turn.key); hh.service.finish(turn.key, "report 2"); });
     h.service.relay(t.id, "again");
     await flush();
-    expect(h.store.get(t.id)?.pastReports).toEqual([{ seq: 1, at: 1234, text: "report 1" }]);
+    expect(h.store.get(t.id)?.pastReports).toEqual([{ seq: 1, at: 1234, after: 0, text: "report 1" }]);
+  });
+
+  it("keeps each report's place in the conversation, whatever the clock says", async () => {
+    const h = harness({}, working((turn, hh) => { hh.service.reply(turn.key, "started"); hh.service.finish(turn.key, "report 1"); }));
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ report: "report 1", reportAfter: 1 });
+    h.onTurn = working((turn, hh) => { hh.service.reopen(turn.key); hh.service.reply(turn.key, "again"); hh.service.finish(turn.key, "report 2"); });
+    h.service.ownerMessage("dm:owner", t.id, "one more thing");
+    await flush();
+    const record = h.store.get(t.id)!;
+    expect(record.conversation.map((e) => e.text)).toEqual(["started", "one more thing", "again"]);
+    expect(record.pastReports).toMatchObject([{ seq: 1, after: 1 }]);
+    expect(record.reportAfter).toBe(3);
   });
 
   it("a word of the owner's owes an answer from when it comes after the report until a turn has read it", async () => {

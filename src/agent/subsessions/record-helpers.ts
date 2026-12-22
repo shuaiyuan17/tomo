@@ -150,14 +150,21 @@ export function reportTime(r: Pick<SubsessionRecord, "reportAt" | "transitions">
   return isTimestamp(at) ? at : undefined;
 }
 
+/** The seq of the last conversation entry there was when the current report was made (0: none); `at`, its time, places one from an older record. */
+export function reportPlace(r: Pick<SubsessionRecord, "reportAfter" | "conversation">, at: number | undefined): number | undefined {
+  if (r.reportAfter !== undefined || at === undefined) return r.reportAfter;
+  return r.conversation.filter((e) => e.at <= at).at(-1)?.seq ?? 0;
+}
+
 /** In a finish's patch, before the new report is written (its transition is already in the log): the report `seq` it replaces. */
 export function keepPastReport(r: SubsessionRecord, seq: number): void {
   if (r.report === undefined || seq < 1) return;
   const at = reportTime(r, 1);
+  const after = reportPlace(r, at);
   const chars = Array.from(r.report);
   const cut = chars.length > PAST_REPORT_MAX;
   r.pastReports = [...(r.pastReports ?? []).filter((p) => p.seq !== seq),
-    { seq, ...(at !== undefined ? { at } : {}), text: cut ? chars.slice(0, PAST_REPORT_MAX).join("") : r.report, ...(cut ? { cut: true as const } : {}) }].slice(-PAST_REPORTS_KEEP);
+    { seq, ...(at !== undefined ? { at } : {}), ...(after !== undefined ? { after } : {}), text: cut ? chars.slice(0, PAST_REPORT_MAX).join("") : r.report, ...(cut ? { cut: true as const } : {}) }].slice(-PAST_REPORTS_KEEP);
 }
 
 /** Finished, and holding a word of the owner's its report does not answer (nor one kept for their next message). */

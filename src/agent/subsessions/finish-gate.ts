@@ -100,6 +100,7 @@ export class FinishGate {
         r.report = forced ? withUnreadAtFinish(report.trim(), unread) : report.trim();
         r.reportDelivered = false;
         r.reportAt = this.host.now();
+        r.reportAfter = r.conversationSeq;
         r.reportThrough = read;
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.
         if (action) { r.ownerAction = action; r.ownerActionAt = this.host.now(); }

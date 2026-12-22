@@ -1,5 +1,5 @@
-import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PAST_REPORT_MAX, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, standingPlan, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../agent/subsessions/types.js";
-import { owesOwnerAnswer, reportTime } from "../agent/subsessions/record-helpers.js";
+import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PAST_REPORT_MAX, PAST_REPORTS_KEEP, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, standingPlan, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionPastReport, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { owesOwnerAnswer, reportPlace, reportTime } from "../agent/subsessions/record-helpers.js";
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
@@ -215,15 +215,22 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
   const brief = clip(record.brief, BRIEF_LIMIT);
   const report = record.report !== undefined ? clip(record.report, REPORT_LIMIT) : undefined;
   const updates = subsessionUpdates(record);
-  const doneSteps = (record.doneSteps ?? []).filter((d) => isTimestamp(d.at)).map((d) => ({ at: d.at, text: clip(d.text, PLAN_STEP_MAX).text, ...(d.result ? { result: clip(d.result, STEP_RESULT_MAX).text } : {}) }));
+  // The last `stepsDone` of them are this stretch's (progressOf counts the same ones).
+  const steps = record.doneSteps ?? [];
+  const earlier = steps.length - (record.stepsDone ?? steps.length);
+  const doneSteps = steps.map((d, i) => ({ ...d, earlier: i < earlier })).filter((d) => isTimestamp(d.at)).map((d) => ({ at: d.at, text: clip(d.text, PLAN_STEP_MAX).text, ...(d.result ? { result: clip(d.result, STEP_RESULT_MAX).text } : {}), ...(d.earlier ? { earlier: true as const } : {}) }));
   const earlierReports = (Array.isArray(record.earlierReports) ? record.earlierReports : [])
     .filter((e) => !!e && typeof e.seq === "number" && typeof e.text === "string").slice(-EARLIER_REPORTS_LIMIT)
     .map((e) => { const c = clip(e.text, BRIEF_LIMIT); return { seq: e.seq, text: c.text, ...(c.cut ? { truncated: true as const } : {}) }; });
-  const pastReports = (record.pastReports ?? []).map((p) => {
+  // Unread ones an older Tomo replaced are only among `earlierReports`: every replaced report is in this one list.
+  const kept = record.pastReports ?? [];
+  const unkept = earlierReports.filter((e) => !kept.some((p) => p.seq === e.seq)).map((e) => ({ seq: e.seq, text: e.text, cut: e.truncated }));
+  const pastReports = [...unkept, ...kept].sort((a, b) => a.seq - b.seq).slice(-PAST_REPORTS_KEEP).map((p: SubsessionPastReport) => {
     const c = clip(p.text, PAST_REPORT_MAX);
-    return { round: p.seq, ...(p.at !== undefined ? { at: p.at } : {}), text: c.text, ...(p.cut || c.cut ? { truncated: true as const } : {}) };
+    return { round: p.seq, ...(p.at !== undefined ? { at: p.at } : {}), ...(p.after !== undefined ? { after: p.after } : {}), text: c.text, ...(p.cut || c.cut ? { truncated: true as const } : {}) };
   });
   const reportAt = report ? reportTime(record) : undefined;
+  const reportAfter = report ? reportPlace(record, reportAt) : undefined;
   const compactions = (Array.isArray(record.compactions) ? record.compactions : []).filter((c) => !!c && c.ok === true && isTimestamp(c.at))
     .map((c): WebSubsessionCompaction => ({ at: c.at, by: c.by, ...(tokenCount(c.before) ? { before: Math.round(c.before) } : {}), ...(tokenCount(c.after) ? { after: Math.round(c.after) } : {}) }));
   // Not a cancelled or failed task's: it stopped, and says so.
@@ -243,7 +250,7 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
     ...(updates.length > 0 ? { updates } : {}),
     ...(typeof record.checkpoint === "string" && record.checkpoint.trim() ? { checkpoint: clip(record.checkpoint, CHECKPOINT_MAX).text } : {}),
     ...(earlierReports.length > 0 ? { earlierReports } : {}),
-    ...(report ? { report: report.text, ...(report.cut ? { reportTruncated: true } : {}), reportRound: reportNumber(record), ...(reportAt !== undefined ? { reportAt } : {}) } : {}),
+    ...(report ? { report: report.text, ...(report.cut ? { reportTruncated: true } : {}), reportRound: reportNumber(record), ...(reportAt !== undefined ? { reportAt } : {}), ...(reportAfter !== undefined ? { reportAfter } : {}) } : {}),
     ...(pastReports.length > 0 ? { pastReports } : {}),
     ...(compactions.length > 0 ? { compactions } : {}),
   };

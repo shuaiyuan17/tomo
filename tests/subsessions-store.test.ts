@@ -170,11 +170,12 @@ describe("SubsessionStore", () => {
   });
 
   it("parseTable keeps the replaced reports it can read and drops the rest", () => {
-    const pastReports = [null, { seq: 1, text: "a" }, { seq: 2, at: 1e20, text: "b" }, { seq: "3", text: "c" }, { seq: 4 }, { seq: 5, at: 9, text: "e", cut: true }];
-    const task = { id: "s1", sessionKey: "task:s1", parentKey: "dm:o", title: "t", brief: "b", status: "finished", pastReports, reportAt: "x", reportThrough: -1 };
+    const pastReports = [null, { seq: 1, text: "a" }, { seq: 2, at: 1e20, text: "b" }, { seq: "3", text: "c" }, { seq: 4 }, { seq: 5, at: 9, after: 0, text: "e", cut: true }, { seq: 6, after: -1, text: "f" }];
+    const task = { id: "s1", sessionKey: "task:s1", parentKey: "dm:o", title: "t", brief: "b", status: "finished", pastReports, reportAt: "x", reportAfter: 1.5, reportThrough: -1 };
     const [read] = parseTable({ version: 1, nextId: 2, tasks: [task] }).tasks;
-    expect(read.pastReports).toEqual([{ seq: 1, text: "a" }, { seq: 2, text: "b" }, { seq: 5, at: 9, text: "e", cut: true }]);
+    expect(read.pastReports).toEqual([{ seq: 1, text: "a" }, { seq: 2, text: "b" }, { seq: 5, at: 9, after: 0, text: "e", cut: true }, { seq: 6, text: "f" }]);
     expect(read.reportAt).toBeUndefined();
+    expect(read.reportAfter).toBeUndefined();
     expect(read.reportThrough).toBeUndefined();
   });
 

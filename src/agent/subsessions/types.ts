@@ -170,8 +170,8 @@ export function leftSteps(plan: readonly SubsessionPlanStep[]): SubsessionPlanSt
 /** How each step of a plan reads in the texts a model gets. */
 export const PLAN_STATUS_WORDS = { in_progress: "in progress", pending: "not started", left: "left when the task finished" } as const satisfies Record<SubsessionPlanStep["status"], string>;
 
-/** A report a later one replaced. `seq` is its `reportSeq`; `at` is unset when nothing kept says when it was made. */
-export interface SubsessionPastReport { seq: number; at?: number; text: string; cut?: true }
+/** A report a later one replaced. `seq` is its `reportSeq`; `at` is unset when nothing kept says when it was made, `after` (see `reportAfter`) with it. */
+export interface SubsessionPastReport { seq: number; at?: number; after?: number; text: string; cut?: true }
 export const PAST_REPORTS_KEEP = 5;
 /** Characters of a replaced report that are kept. */
 export const PAST_REPORT_MAX = 8_000;
@@ -254,6 +254,8 @@ export interface SubsessionRecord {
   earlierReports?: Array<{ seq: number; text: string; noted?: boolean }>;
   /** When the current report was made. Unset on an older record: its last `finish` transition says. */
   reportAt?: number;
+  /** The conversation's last seq when the current report was made: the report comes after that entry. Unset on an older record. */
+  reportAfter?: number;
   /** Inputs up to this seq had been read when the current report was made: the owner's word past it is about the report. */
   reportThrough?: number;
   /** The reports later ones replaced, read or not, oldest first: the newest PAST_REPORTS_KEEP, each cut to PAST_REPORT_MAX. For display only (`earlierReports` is what is still owed). */

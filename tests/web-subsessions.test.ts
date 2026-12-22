@@ -210,9 +210,32 @@ describe("the rail's view of sub-sessions", () => {
     const older = record("s1", { report: "only", transitions: [null, { at: NOW - 5, from: "active", to: "finished", event: "finish" }] as unknown as SubsessionRecord["transitions"] });
     expect(subsessionDetail(older, "dm:owner", NOW, false)).toMatchObject({ reportRound: 1, reportAt: NOW - 5 });
     const bare = subsessionDetail(record("s1"), "dm:owner", NOW, false)!;
-    for (const key of ["pastReports", "reportRound", "reportAt"]) expect(bare).not.toHaveProperty(key);
+    for (const key of ["pastReports", "reportRound", "reportAt", "reportAfter"]) expect(bare).not.toHaveProperty(key);
     // The list's rows never carry a report.
     expect(subsessionView(older, "dm:owner", NOW, false)).not.toHaveProperty("reportAt");
+  });
+
+  it("says which conversation entry each report comes after, and every replaced report is in one list", () => {
+    const say = (seq: number, at: number) => ({ seq, at, from: "task" as const, kind: "reply" as const, text: `e${seq}` });
+    const base = { conversation: [say(4, NOW - 9), say(5, NOW - 3)], conversationSeq: 5, report: "third", reportSeq: 3, reportAt: NOW - 6 };
+    const detail = subsessionDetail(record("s1", { ...base, reportAfter: 5, earlierReports: [{ seq: 1, text: "first" }, { seq: 2, text: "second" }],
+      pastReports: [{ seq: 2, at: NOW - H, after: 3, text: "second" }] }), "dm:owner", NOW, false)!;
+    expect(detail.reportAfter).toBe(5);
+    // The first was replaced before Tomo kept them all: where it goes is not said.
+    expect(detail.pastReports).toEqual([{ round: 1, text: "first" }, { round: 2, at: NOW - H, after: 3, text: "second" }]);
+    // An older record: placed by its time.
+    expect(subsessionDetail(record("s1", base), "dm:owner", NOW, false)!.reportAfter).toBe(4);
+    expect(subsessionDetail(record("s1", { ...base, reportAt: NOW - 20 }), "dm:owner", NOW, false)!.reportAfter).toBe(0);
+  });
+
+  it("marks the steps done before the task was last reopened, the ones progress does not count", () => {
+    const doneSteps = [{ at: 30, text: "a" }, { at: 10, text: "b" }, { at: 20, text: "c" }];
+    const marks = (over: Partial<SubsessionRecord>) => subsessionDetail(record("s1", { doneSteps, ...over }), "dm:owner", NOW, false)!.doneSteps!.map((d) => d.earlier);
+    expect(marks({ stepsDone: 1 })).toEqual([true, true, undefined]);
+    expect(marks({ stepsDone: 0 })).toEqual([true, true, true]);
+    // More counted than are kept, or never counted: none is known to be earlier.
+    expect(marks({ stepsDone: 40 })).toEqual([undefined, undefined, undefined]);
+    expect(marks({})).toEqual([undefined, undefined, undefined]);
   });
 
   it("a detail at every limit stays under the shared IPC budget", () => {

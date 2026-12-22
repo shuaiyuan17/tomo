@@ -188,7 +188,8 @@ interface WebSubsessionEntry {
 /** A step of a task's plan not done (task_plan). `left`: not done when the task finished; stays so after a reopen until the task sets a new plan. */
 export interface WebSubsessionPlanStep { text: string; status: "pending" | "in_progress" | "left" }
 /** A plan step the task marked done, with its one-line result. */
-export interface WebSubsessionDoneStep { at: number; text: string; result?: string }
+/** `earlier`: done before the task was last reopened, so not counted in `progress`. */
+export interface WebSubsessionDoneStep { at: number; text: string; result?: string; earlier?: true }
 /** A lifecycle milestone shown among a task's updates (drawn from its status changes). */
 export type WebSubsessionMilestone = "started" | "waitingOwner" | "finished" | "reopened" | "cancelled" | "failed";
 /** One entry of "Decisions and updates": a line the task recorded (task_update), or a milestone of its lifecycle. */
@@ -218,14 +219,17 @@ export interface WebSubsessionDetail extends WebSubsession {
   /**
    * The reports later ones replaced, read or not, oldest first (the newest 5 since Tomo keeps
    * them). `round`: 1 for the task's first report, one more each time it was reopened and finished again.
-   * `at`: when it was made, absent when an older record does not say.
+   * `at`: when it was made; `after`: the `seq` of the last conversation entry there was then (0: none), so it
+   * comes right after that entry, or first when that one is no longer sent. Both absent when an older record does
+   * not say: it comes somewhere before the next round's.
    */
-  pastReports?: Array<{ round: number; at?: number; text: string; truncated?: true }>;
+  pastReports?: Array<{ round: number; at?: number; after?: number; text: string; truncated?: true }>;
   report?: string;
   reportTruncated?: boolean;
-  /** The latest report's round and time, with `report`. */
+  /** The latest report's round, time and place in the conversation (as in `pastReports`), with `report`. */
   reportRound?: number;
   reportAt?: number;
+  reportAfter?: number;
   /** The times its conversation was compacted (failed tries left out), oldest first. Absent when none. */
   compactions?: WebSubsessionCompaction[];
 }

@@ -681,11 +681,12 @@ function parseAcp(value: unknown): AcpTaskState | undefined {
 }
 
 /** What is kept of when the reports were made; each part unset when unreadable. */
-function parseReportFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "reportAt" | "reportThrough" | "pastReports"> {
-  const through = r.reportThrough;
+function parseReportFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "reportAt" | "reportAfter" | "reportThrough" | "pastReports"> {
+  const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
   return {
     reportAt: isTimestamp(r.reportAt) ? r.reportAt : undefined,
-    reportThrough: typeof through === "number" && Number.isSafeInteger(through) && through >= 0 ? through : undefined,
+    reportAfter: count(r.reportAfter),
+    reportThrough: count(r.reportThrough),
     pastReports: Array.isArray(r.pastReports) ? parsePastReports(r.pastReports) : undefined,
   };
 }
@@ -697,7 +698,8 @@ function parsePastReports(value: unknown[]): SubsessionPastReport[] {
     if (!e || typeof e !== "object") continue;
     const p = e as Record<string, unknown>;
     if (typeof p.seq !== "number" || !Number.isSafeInteger(p.seq) || p.seq < 1 || typeof p.text !== "string") continue;
-    out.push({ seq: p.seq, ...(isTimestamp(p.at) ? { at: p.at } : {}), text: p.text, ...(p.cut === true ? { cut: true } : {}) });
+    const after = typeof p.after === "number" && Number.isSafeInteger(p.after) && p.after >= 0 ? { after: p.after } : {};
+    out.push({ seq: p.seq, ...(isTimestamp(p.at) ? { at: p.at } : {}), ...after, text: p.text, ...(p.cut === true ? { cut: true } : {}) });
   }
   return out.slice(-PAST_REPORTS_KEEP);
 }

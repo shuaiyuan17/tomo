@@ -13,6 +13,8 @@ import type { WatchTask } from "../src/watch/protocol.js";
 type AnyEvent = Record<string, unknown>;
 
 interface Harness {
+  /** How many times the query was closed. */
+  closes: number;
   inputs: string[];
   uuids: Array<string | undefined>;
   priorities: Array<string | undefined>;
@@ -60,6 +62,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
     })().catch(() => {});
 
     harnessRef.current = {
+      closes: 0,
       inputs,
       uuids,
       priorities,
@@ -80,7 +83,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
           return;
         }
       },
-      close: () => { done = true; wake?.(); },
+      close: () => { harnessRef.current!.closes++; done = true; wake?.(); },
       [Symbol.asyncDispose]: async () => { await exitState.gate; },
       transport: { process: exitState.child },
       interrupt: async () => {
@@ -121,6 +124,19 @@ function makeSession(settings?: LiveSessionSettings) {
   const harness = harnessRef.current!;
   return { session, harness };
 }
+
+describe("LiveSession event loop", () => {
+  it("an event it cannot handle ends the session, and the query with it", async () => {
+    const { session, harness } = makeSession();
+    const done = session.send({ text: "first" });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent({ type: "system", get subtype() { throw new Error("cannot handle this"); } });
+    await expect(done).rejects.toThrow("cannot handle this");
+    await session.whenEventLoopDone();
+    expect(session.isAlive()).toBe(false);
+    expect(harness.closes).toBe(1);
+  });
+});
 
 describe("LiveSession.interrupt (/rewind)", () => {
   it("rejects the turn with TurnInterruptedError and ships nothing the SDK hands over afterwards", async () => {
@@ -933,20 +949,39 @@ describe("LiveSession steering", () => {
       expect(seen).toEqual([true, false]);
     });
 
-    it("another run's result before its own leaves it held, unless the CLI had already echoed it", async () => {
-      const foreign = { ...resultEvent(), num_turns: 0, origin: { kind: "task-notification" } };
+    it.each<[string, Record<string, unknown>]>([
+      ["a task notification's", { num_turns: 0, origin: { kind: "task-notification" } }],
+      ["an empty one", { num_turns: 0, result: "" }],
+    ])("a result that may be another run's ends it all the same, until its own echo: %s", async (_name, over) => {
       const { session, harness, seen, join, echo } = setup();
       const done = session.send({ text: "first", ...join("own") });
       await waitFor(() => harness.inputs.length === 1);
-      harness.pushEvent(foreign);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      expect(seen).toEqual(["own held"]);
-      harness.pushEvent(echo("first", 0));
-      harness.pushEvent(foreign);
+      harness.pushEvent({ ...resultEvent(), ...over });
       await waitFor(() => seen.includes("own over"));
+      expect(session.isBusy()).toBe(true);
+      harness.pushEvent(echo("first", 0));
+      await waitFor(() => seen.length === 3);
+      expect(seen).toEqual(["own held", "own over", "own held"]);
       harness.pushEvent(assistantEvent("one"));
       harness.pushEvent(resultEvent());
       await expect(done).resolves.toBe("one");
+      expect(seen.slice(3)).toEqual(["own over"]);
+      // Echoed once: a second says nothing.
+      harness.pushEvent(echo("first", 0));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(seen).toHaveLength(4);
+    });
+
+    it("a message that settled with no echo is not held by a late one", async () => {
+      const { session, harness, seen, join, echo } = setup();
+      const done = session.send({ text: "first", ...join("own") });
+      await waitFor(() => harness.inputs.length === 1);
+      harness.pushEvent(assistantEvent("one"));
+      harness.pushEvent(resultEvent());
+      await done;
+      harness.pushEvent(echo("first", 0));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(seen).toEqual(["own held", "own over"]);
     });
   });
 

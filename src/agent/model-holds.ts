@@ -9,13 +9,6 @@ interface RunEvent {
   uuid?: string;
   isReplay?: boolean;
   parent_tool_use_id?: string | null;
-  subtype?: string;
-  num_turns?: number;
-  result?: unknown;
-  is_error?: boolean;
-  origin?: { kind?: string };
-  user_message_uuids?: unknown;
-  user_message_uuid?: unknown;
 }
 
 /**
@@ -27,14 +20,14 @@ interface RunEvent {
  * session gets to it: the event loop waits for each block's delivery.
  *
  * Messages are told apart by the client uuid Tomo sent them with, never by
- * text, which two people can both write.
+ * text, which two people can both write. Any result ends every hold, with no
+ * guess at whose it is: one that was another run's costs an unread message its
+ * hold only until its own echo.
  */
 export class ModelHolds {
-  /** Steered messages the CLI has not echoed. */
+  /** Messages the CLI has not echoed. */
   private readonly unread = new Map<string, OnModelHolds>();
-  /** `echoed`: seen inside a run, so the next result ends it whatever that result says of itself. */
-  private readonly held = new Map<string, { tell: OnModelHolds; echoed: boolean }>();
-  private sawAssistant = false;
+  private readonly held = new Map<string, OnModelHolds>();
 
   /**
    * A message steered into a running turn: held once the CLI echoes it, which
@@ -46,60 +39,56 @@ export class ModelHolds {
     this.unread.set(uuid, tell);
   }
 
-  /** A steered message settled: an echo of it now would say nothing. */
-  forget(uuid: string): void {
-    this.unread.delete(uuid);
+  /**
+   * A message that is a turn of its own was handed to the CLI. Held at once:
+   * its echo comes as late as the first answer, and only with steering on
+   * (`--replay-user-messages`).
+   */
+  handedOff(uuid: string, tell: OnModelHolds): void {
+    this.unread.set(uuid, tell);
+    this.hold(uuid, tell);
   }
 
-  /** A message that is a turn of its own was handed to the CLI. */
-  handedOff(uuid: string, tell: OnModelHolds): void {
-    this.hold(uuid, tell, false);
+  /** The message settled, or is sent again under another uuid: nothing said of this one counts any more. */
+  forget(uuid: string): void {
+    this.unread.delete(uuid);
+    this.release(uuid);
   }
 
   observe(event: RunEvent): void {
     if (event.parent_tool_use_id) return;
-    if (event.type === "assistant") this.sawAssistant = true;
+    if (event.type === "result") this.releaseAll();
     else if (event.type === "user" && event.isReplay === true && event.uuid !== undefined) this.echoed(event.uuid);
-    else if (event.type === "result") this.runEnded(event);
   }
 
-  /** The session failed or closed: no run of it holds anything. */
+  /** The session failed or closed: no run of it holds anything, or will. */
   endAll(): void {
-    this.end(() => true);
+    this.unread.clear();
+    this.releaseAll();
   }
 
   private echoed(uuid: string): void {
-    const held = this.held.get(uuid);
-    if (held) { held.echoed = true; return; }
     const tell = this.unread.get(uuid);
     if (!tell) return;
     this.unread.delete(uuid);
-    this.hold(uuid, tell, true);
+    this.hold(uuid, tell);
   }
 
-  /**
-   * Another run's result can come between a message's hand-off and its own run
-   * (LiveSession.attributeResult): it does not end that message's.
-   */
-  private runEnded(result: RunEvent): void {
-    const named = Array.isArray(result.user_message_uuids) ? result.user_message_uuids : [result.user_message_uuid];
-    const empty = result.subtype === "success" && !result.is_error && result.num_turns === 0 && !result.result && !this.sawAssistant;
-    this.sawAssistant = false;
-    const anothers = result.origin?.kind === "task-notification" || empty;
-    this.end((uuid, echoed) => echoed || !anothers || named.includes(uuid));
-  }
-
-  private hold(uuid: string, tell: OnModelHolds, echoed: boolean): void {
-    this.held.set(uuid, { tell, echoed });
+  private hold(uuid: string, tell: OnModelHolds): void {
+    if (this.held.has(uuid)) return;
+    this.held.set(uuid, tell);
     this.say(tell, true);
   }
 
-  private end(over: (uuid: string, echoed: boolean) => boolean): void {
-    for (const [uuid, { tell, echoed }] of this.held) {
-      if (!over(uuid, echoed)) continue;
-      this.held.delete(uuid);
-      this.say(tell, false);
-    }
+  private release(uuid: string): void {
+    const tell = this.held.get(uuid);
+    if (!tell) return;
+    this.held.delete(uuid);
+    this.say(tell, false);
+  }
+
+  private releaseAll(): void {
+    for (const uuid of [...this.held.keys()]) this.release(uuid);
   }
 
   private say(tell: OnModelHolds, holds: boolean): void {
@@ -107,16 +96,39 @@ export class ModelHolds {
   }
 }
 
-/** The events of `source` in order, each shown to `arrived` at once, however long the consumer takes over the ones before it. */
-export async function* readAhead<T>(source: AsyncIterable<T>, arrived: (event: T) => void, ended: () => void): AsyncGenerator<T> {
+export interface ReadAheadHooks<T> {
+  /** Shown each event at once, however long the consumer takes over the ones before it. */
+  arrived: (event: T) => void;
+  /** Nothing more will arrive. */
+  ended: () => void;
+  /** Shut the source down: the consumer left before its end. */
+  close: () => void;
+}
+
+/**
+ * The events of `source`, in order. Reading ahead adds no unbounded queue that
+ * was not there: the SDK's Query (0.3.354) starts `readMessages()` in its
+ * constructor, which moves every message from the CLI into an unbounded array
+ * whether or not anyone iterates.
+ *
+ * A consumer that leaves early (a throw, a `return`) stops the reading and
+ * closes the source, as `for await` over the source itself would. `close` does
+ * it: the source's own `return()` waits behind the `next()` already asked for,
+ * so it is called too and not waited for.
+ */
+export async function* readAhead<T>(source: AsyncIterable<T>, { arrived, ended, close }: ReadAheadHooks<T>): AsyncGenerator<T> {
+  const iterator = source[Symbol.asyncIterator]();
   const buffer: T[] = [];
   let over: { err?: unknown; failed: boolean } | undefined;
+  let left = false;
   let wake: (() => void) | undefined;
   void (async () => {
     try {
-      for await (const event of source) {
-        arrived(event);
-        buffer.push(event);
+      for (;;) {
+        const next = await iterator.next();
+        if (left || next.done) break;
+        arrived(next.value);
+        buffer.push(next.value);
         wake?.();
       }
       over = { failed: false };
@@ -126,10 +138,19 @@ export async function* readAhead<T>(source: AsyncIterable<T>, arrived: (event: T
     ended();
     wake?.();
   })();
-  for (;;) {
-    while (buffer.length > 0) yield buffer.shift()!;
-    if (over?.failed) throw over.err;
-    if (over) return;
-    await new Promise<void>((resolve) => { wake = resolve; });
+  try {
+    for (;;) {
+      while (buffer.length > 0) yield buffer.shift()!;
+      if (over?.failed) throw over.err;
+      if (over) return;
+      await new Promise<void>((resolve) => { wake = resolve; });
+    }
+  } finally {
+    left = true;
+    if (!over) {
+      const quietly = (err: unknown) => log.warn({ err }, "Closing an event stream its reader left failed");
+      try { close(); } catch (err) { quietly(err); }
+      try { Promise.resolve(iterator.return?.()).catch(quietly); } catch (err) { quietly(err); }
+    }
   }
 }

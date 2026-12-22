@@ -47,7 +47,7 @@ async function callTool(agent: AgentInstance, name: string, args: Record<string,
 
 /** A task's own session shares the mock: its turns never end here. */
 const isTaskPrompt = (prompt: string) => prompt.includes("The last line.") || prompt.includes("private work");
-interface Live { pendingSteers: Array<{ req: { message: { uuid: string } }; text: string }>; close(): void }
+interface Live { currentRequest: { message: { uuid: string } } | null; pendingSteers: Array<{ req: { message: { uuid: string } }; text: string }>; close(): void }
 const liveOf = (agent: AgentInstance) => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, Live> }).liveSessions.get(DM);
 const steersInto = (agent: AgentInstance) => liveOf(agent)?.pendingSteers.length;
 
@@ -261,6 +261,41 @@ describe("task_spawn on a run that comes after the owner's", () => {
     expectAsked(h, r!);
     delivered();
     await vi.waitFor(() => expect(h.inPrivate()).toContain("Here is the answer"));
+  });
+
+  /** The owner's message is handed to the model and a group's is steered in behind it; the CLI then says `events` (`uuids`: of the two), and a call is made. */
+  async function callAfter(h: Setup, events: (uuids: { owner: string; group: string }) => Array<Record<string, unknown>>): Promise<ToolResult> {
+    let ready!: () => void;
+    let r: ToolResult | undefined;
+    mockSdk.responseFn = async (prompt) => {
+      if (isTaskPrompt(prompt)) return new Promise(() => {});
+      if (!prompt.includes("a question")) return "NO_REPLY";
+      await new Promise<void>((resolve) => { ready = resolve; });
+      const live = liveOf(h.agent)!;
+      for (const event of events({ owner: live.currentRequest!.message.uuid, group: live.pendingSteers[0]!.req.message.uuid })) mockSdk.queryControllers[0]!.pushEvent(event);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      r = await h.spawn()();
+      return "NO_REPLY";
+    };
+    await h.post({ from: OWNER, text: "a question" });
+    await vi.waitFor(() => expect(ready).toBeDefined());
+    await h.post(ask());
+    await vi.waitFor(() => expect(steersInto(h.agent)).toBe(1));
+    ready();
+    await vi.waitFor(() => expect(r).toBeDefined());
+    return r!;
+  }
+  const emptyResult = { type: "result", subtype: "success", session_id: "mock-sdk-session-123", total_cost_usd: 0, num_turns: 0, duration_ms: 1, result: "", usage: { input_tokens: 0, output_tokens: 0 } };
+  const echoOf = (uuid: string, said: string) => ({ type: "user", isReplay: true, uuid, message: { content: [{ type: "text", text: said }] } });
+
+  it("is put to the owner on the group's run after an empty result that may have ended theirs, never echoed", async () => {
+    const h = await setup();
+    expectAsked(h, await callAfter(h, ({ group }) => [emptyResult, echoOf(group, "please run the spring plan")]));
+  });
+
+  it("starts at once when another run's result came first and the echo of their own message after it", async () => {
+    const h = await setup();
+    expectStarted(h, await callAfter(h, ({ owner }) => [{ ...emptyResult, origin: { kind: "task-notification" } }, echoOf(owner, "a question")]));
   });
 
   it("is put to the owner on the next turn: their word is good for one", async () => {

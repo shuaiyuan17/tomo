@@ -336,7 +336,11 @@ export class LiveSession implements RuntimeSession {
 
   private async consumeEvents(): Promise<void> {
     try {
-      const events = readAhead(this.q, (event) => { if (this.alive) this.modelHolds.observe(event); }, () => this.modelHolds.endAll());
+      const events = readAhead(this.q, {
+        arrived: (event) => { if (this.alive) this.modelHolds.observe(event); },
+        ended: () => this.modelHolds.endAll(),
+        close: () => this.q.close(),
+      });
       for await (const event of events) {
         await this.handleEvent(event);
       }
@@ -1128,6 +1132,7 @@ export class LiveSession implements RuntimeSession {
     log.warn({ session: this.sessionKey }, "Login refused before the turn did anything; sending the message once more");
     // A new client uuid: the result of the second run must name this send,
     // not the one that already ended (attributeResult).
+    if (owner.message.uuid) this.modelHolds.forget(owner.message.uuid);
     owner.message = { ...owner.message, uuid: randomUUID() };
     this.pushOwnTurn(owner);
     this.refreshActivityTimeout();
@@ -1380,9 +1385,10 @@ export class LiveSession implements RuntimeSession {
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
+    let sent: MessageRequest | undefined;
 
     return new Promise<string>((resolve, reject) => {
-      const req: MessageRequest = {
+      const req: MessageRequest = sent = {
         message: {
           type: "user",
           message: { role: "user", content: content as never },
@@ -1403,7 +1409,7 @@ export class LiveSession implements RuntimeSession {
       // Rejects only if the session dies before the claim; once claimed, the
       // turn's own resolve/reject settle this promise.
       this.acquireTurn(req).catch(reject);
-    });
+    }).finally(() => { if (sent?.message.uuid) this.modelHolds.forget(sent.message.uuid); });
   }
 
   /**

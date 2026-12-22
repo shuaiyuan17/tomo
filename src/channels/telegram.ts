@@ -412,6 +412,9 @@ export class TelegramChannel implements Channel {
    * download and transcription) is `detach`ed off its loop, as is work queued
    * behind it in the same chat. Order within a chat is kept, not across chats.
    * Cost: a crash before detached or queued work reaches custody loses that update.
+   * And polling waits while a handler waits on the network: an owner-only
+   * reply the credential or permission broker sends, or the token exchange of
+   * a pasted OAuth callback, each bounded by its own request timeout.
    */
   private ingest(chatId: string, updateId: string, work: () => Promise<void>, options: { detach?: boolean } = {}): Promise<void> {
     if (this.stopping) {

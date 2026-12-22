@@ -859,6 +859,29 @@ describe("ProactiveSendService: a group's turn acts only in its own chat", () =>
     expect(reads).toEqual(["-100grp", "-100grp", "-100grp"]);
   });
 
+  it("reply_to follows the same rule, judged before the chat is read; a plain send still goes anywhere", async () => {
+    const h = makeHarness();
+    const reads: string[] = [];
+    h.channel.recentMessages = (chatId) => { reads.push(chatId); return [theirs("t1", "hello there")]; };
+    const reply = (target: string, replyTo: string, reach?: ChatReach) => h.service.sendToSession(target, "hi", "telegram:-100grp", { replyTo, ...(reach ? { reach } : {}) });
+
+    for (const reach of [GROUP, "none"] as const) {
+      const hit = await reply("telegram:12345", "hello", reach);
+      expect(hit).toMatchObject({ ok: false, error: expect.stringContaining("Nothing was sent") });
+      expect(await reply("telegram:12345", "no such words", reach)).toEqual(hit);
+      expect(await reply("telegram:12345", " ", reach)).toEqual(hit);
+      expect(await reply("telegram:-100other", "hello", reach)).toEqual(hit);
+    }
+    expect(refusedFor(await reply("telegram:12345", "hello", GROUP))).toBe(true);
+    expect([reads, h.channel.sent, h.transcript, h.notes]).toEqual([[], [], [], []]);
+
+    expect(await h.service.sendToSession("telegram:12345", "hi", "telegram:-100grp", { reach: GROUP })).toEqual({ ok: true });
+    expect(await reply("telegram:-100grp", "hello", GROUP)).toEqual({ ok: true });
+    expect(await reply("telegram:12345", "hello")).toEqual({ ok: true });
+    expect(h.channel.sent).toEqual([{ chatId: "12345", text: "hi" }, { chatId: "-100grp", text: "hi", replyTo: "t1" }, { chatId: "12345", text: "hi", replyTo: "t1" }]);
+    expect(reads).toEqual(["-100grp", "12345"]);
+  });
+
   it("the owner's session key reaches only the latest message when it is the group's own (a summoned turn)", async () => {
     const h = makeHarness({ dmReplyTarget: () => ({ channelName: "telegram", chatId: "12345" }) });
     mockConfig.identities = [{ name: "owner" }];

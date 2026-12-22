@@ -474,7 +474,7 @@
             ]
           },
           "reply_to": {
-            "description": "Direct mode only: send as a threaded reply. Case-insensitive substring of the target message's text, matched over the chat's recent messages (newest first, seen since Tomo started). Errors without sending if nothing matches.",
+            "description": "Direct mode only: send as a threaded reply. Case-insensitive substring of the target message's text, matched over the chat's recent messages (newest first, seen since Tomo started). Errors without sending if nothing matches. On a group's turn, only in that group's own chat.",
             "type": "string"
           },
           "effect": {
@@ -2089,7 +2089,7 @@
             ]
           },
           "reply_to": {
-            "description": "Direct mode only: send as a threaded reply. Case-insensitive substring of the target message's text, matched over the chat's recent messages (newest first, seen since Tomo started). Errors without sending if nothing matches.",
+            "description": "Direct mode only: send as a threaded reply. Case-insensitive substring of the target message's text, matched over the chat's recent messages (newest first, seen since Tomo started). Errors without sending if nothing matches. On a group's turn, only in that group's own chat.",
             "type": "string"
           },
           "effect": {

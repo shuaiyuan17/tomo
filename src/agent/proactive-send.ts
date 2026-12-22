@@ -39,8 +39,8 @@ const MAX_INBOUND_RECORDS = 1_000;
 const REACTED_TEXT_LIMIT = 60;
 
 /**
- * The chats a turn's chat action (react, edit, unsend, rename) may touch, and
- * the groups `list_sessions` names to it: any for the owner's own turn, the
+ * The chats a turn's chat action (react, edit, unsend, rename) may touch, the
+ * ones whose messages its direct send may reply to, and the groups `list_sessions` names to it: any for the owner's own turn, the
  * turn's own chat for a group's, none for a turn spanning several chats.
  */
 export type ChatReach = "any" | "none" | { channelName: string; chatId: string };
@@ -141,8 +141,9 @@ export class ProactiveSendService {
    * Direct mode: post a verbatim message to a target session via Channel.send().
    * No Claude query is invoked for the recipient; the message arrives as-is.
    * A pending note is queued so the recipient's next Claude turn has context.
+   * `reach` limits `replyTo` alone: a plain send may go to any chat.
    */
-  async sendToSession(target: string, rawText: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string }): Promise<SendResult> {
+  async sendToSession(target: string, rawText: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string; reach?: ChatReach }): Promise<SendResult> {
     const text = rawText;
     // A text that is NO_REPLY and nothing else is the model choosing silence:
     // nothing is sent, recorded, noted or rung. A mention of it is sent as written.
@@ -155,6 +156,11 @@ export class ProactiveSendService {
       return { ok: false, error: `Unknown target "${target}". Call list_sessions to see the owner and valid groups.` };
     }
     const { sessionKey, replyTarget } = resolved;
+
+    if (options?.replyTo !== undefined) {
+      const outside = outOfReach(options.reach ?? "any", replyTarget.channelName, replyTarget.chatId);
+      if (outside) return { ok: false, error: `${outside.error} Nothing was sent: reply_to works in that chat only. To send there, leave reply_to out.` };
+    }
 
     const chatChannel = this.deps.getChannel(replyTarget.channelName);
     if (!chatChannel) {

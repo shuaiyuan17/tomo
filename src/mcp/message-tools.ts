@@ -8,7 +8,7 @@ import type { ChatReach } from "../agent/proactive-send.js";
 import type { CallerScope } from "./caller-scope.js";
 
 /**
- * The chats this turn may react, edit, unsend or rename in, and list: a group's
+ * The chats this turn may react, edit, unsend, rename or `reply_to` in, and list: a group's
  * turn (its own session, or summoned into the owner's) its own chat only, a
  * turn whose messages span several chats none. Judged per call, like the
  * private-memory bar it follows: no bar is the owner's own turn (or a
@@ -57,7 +57,8 @@ function listSessionsTool(scope: CallerScope): RuntimeTool {
   );
 }
 
-function sendMessageTool({ send, key: callerSessionKey }: CallerScope): RuntimeTool {
+function sendMessageTool(scope: CallerScope): RuntimeTool {
+  const { send, key: callerSessionKey } = scope;
   const identityHint = config.owner
     ? `The owner's DM: target "${config.owner.name}" (or "owner").`
     : `No owner is configured — use a session key form instead.`;
@@ -90,7 +91,7 @@ function sendMessageTool({ send, key: callerSessionKey }: CallerScope): RuntimeT
         "`delegate` (default): recipient's Claude composes the message. `direct`: send verbatim, recipient is not triggered.",
       ),
       reply_to: z.string().optional().describe(
-        "Direct mode only: send as a threaded reply. Case-insensitive substring of the target message's text, matched over the chat's recent messages (newest first, seen since Tomo started). Errors without sending if nothing matches.",
+        "Direct mode only: send as a threaded reply. Case-insensitive substring of the target message's text, matched over the chat's recent messages (newest first, seen since Tomo started). Errors without sending if nothing matches. On a group's turn, only in that group's own chat.",
       ),
       effect: z.string().optional().describe(
         "Direct mode only, iMessage only: deliver the message with an expressive-send effect. Bubble effects: impact, loud, gentle, invisibleink. Full-screen effects: confetti, lasers, fireworks, balloons, sparkles, spotlight, echo, love, celebration. Use sparingly, for moments that genuinely warrant it (a real congratulations, big news) — an effect is loud. Best-effort in every failure mode: the message always sends; the effect is dropped (with a note in the result) if the name is unknown, the channel cannot render effects, or the iMessage bridge is down.",
@@ -106,7 +107,7 @@ function sendMessageTool({ send, key: callerSessionKey }: CallerScope): RuntimeT
       }
       const result = mode === "direct"
         ? await send.sendToSession(target, message, callerSessionKey, reply_to !== undefined || effect !== undefined
-          ? { ...(reply_to !== undefined ? { replyTo: reply_to } : {}), ...(effect !== undefined ? { effect } : {}) }
+          ? { ...(reply_to !== undefined ? { replyTo: reply_to, reach: chatReach(scope) } : {}), ...(effect !== undefined ? { effect } : {}) }
           : undefined)
         : await send.delegateToSession(target, message, callerSessionKey);
 

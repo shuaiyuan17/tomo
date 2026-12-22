@@ -276,6 +276,15 @@ describe("DM message routing", () => {
       expect([edited, unsent, tg.renamed.map((r) => r.chatId)]).toEqual([["-100grp"], ["-100grp"], ["-100grp"]]);
 
       expect(listedGroups(await call(group, "list_sessions", {}))).toEqual([group]);
+
+      const send = (target: string, reply_to?: string) => call(group, "send_message", { target, message: "hi", mode: "direct", reply_to });
+      for (const target of ["owner", "telegram:12345", "telegram:-100other"]) {
+        const hit = await send(target, "hello");
+        expect(hit).toMatch(OUT_OF_REACH);
+        expect(await send(target, "no such words")).toBe(hit);
+        expect(await send(target)).toMatch(/^OK/);
+      }
+      expect(await send(group, "hello")).toMatch(/^OK/);
       await agent.stop();
     });
 
@@ -288,6 +297,10 @@ describe("DM message routing", () => {
       expect(await call("dm:owner", "react_to_message", { target: "telegram:-100other", reaction: "like", remove: false })).toMatch(OUT_OF_REACH);
       expect(listedGroups(await call("dm:owner", "list_sessions", {}))).toEqual(["telegram:-100grp"]);
       expect(await call("dm:owner", "edit_message", { target: "telegram:-100grp", new_text: "rewritten" })).toBe("OK. Message edited.");
+      const reply = (target: string) => call("dm:owner", "send_message", { target, message: "hi", mode: "direct", reply_to: "hello" });
+      expect(await reply("telegram:-100grp")).toMatch(/^OK/);
+      expect(await reply("owner")).toMatch(OUT_OF_REACH);
+      expect(await reply("telegram:-100other")).toMatch(OUT_OF_REACH);
 
       scoped.mockReturnValue(MIXED_AUDIENCE_KEY);
       expect(await call("dm:owner", "edit_message", { target: "telegram:-100grp", new_text: "again" })).toMatch(/more than one chat/);
@@ -296,6 +309,7 @@ describe("DM message routing", () => {
 
       isOwn.mockReturnValue(true);
       scoped.mockReturnValue("dm:owner");
+      for (const target of ["owner", "telegram:-100grp", "telegram:-100other"]) expect(await reply(target)).toMatch(/^OK/);
       expect(await call("dm:owner", "react_to_message", { target: "telegram:-100other", reaction: "like", remove: false })).toMatch(/^OK/);
       expect(await call("dm:owner", "rename_group_chat", { target: "telegram:-100other", title: "Renamed" })).toMatch(/^OK/);
       expect(listedGroups(await call("dm:owner", "list_sessions", {})).sort()).toEqual(["telegram:-100grp", "telegram:-100other"]);

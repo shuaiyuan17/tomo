@@ -43,7 +43,7 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { attachmentBarredFor, attachmentRefusalReason, privateMemoryGate, SHELL_OFF_DENIAL, webAttachmentRefused } = await import("../src/agent/private-memory-guard.js");
+const { attachmentBarredFor, attachmentRefusalReason, privateMemoryGate, SHELL_OFF_DENIAL, tomoListenerPorts, webAttachmentRefused } = await import("../src/agent/private-memory-guard.js");
 const { OutgoingMediaStore } = await import("../src/web/outgoing-media.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
@@ -569,12 +569,27 @@ describe("localhost", () => {
     expect(may(entry, "Read", PRIVATE)).toBe(false);
   }, 20_000);
 
-  it.skipIf(!runs)("on: Tomo's own web and metrics ports stay closed, on every address of this machine; another service still answers", async () => {
-    const [web, metrics, other] = [await serve(), await serve(), await serve()];
-    Object.assign(live.config, { web: { enabled: true, port: web }, metrics: { enabled: true, port: metrics } });
+  it("closes the web and metrics ports, and the external origin's port: its own, else its scheme's", () => {
+    try {
+      Object.assign(live.config, { web: { enabled: true, port: 9465 }, metrics: { enabled: false, port: 9464 } });
+      expect(tomoListenerPorts()).toEqual([9465, 9464]);
+      live.config.web = { enabled: true, port: 9465, externalOrigin: "https://mac.tail1234.ts.net" };
+      expect(tomoListenerPorts()).toEqual([9465, 9464, 443]);
+      live.config.web = { enabled: true, port: 9465, externalOrigin: "https://mac.tail1234.ts.net:8443" };
+      expect(tomoListenerPorts()).toEqual([9465, 9464, 8443]);
+    } finally {
+      delete live.config.web;
+      delete live.config.metrics;
+    }
+  });
+
+  it.skipIf(!runs)("on: Tomo's own web and metrics ports and the external origin's (Tailscale Serve's) stay closed, on every address of this machine; another service still answers", async () => {
+    // `serve` stands in for Serve too: the profile can only name this machine and a port, so the port is what it closes.
+    const [web, metrics, served, other] = [await serve(), await serve(), await serve(), await serve()];
+    Object.assign(live.config, { web: { enabled: true, port: web, externalOrigin: `https://mac.tail1234.ts.net:${served}` }, metrics: { enabled: true, port: metrics } });
     try {
       const entry: GroupPolicyEntry = { localhost: true, privateMemory: "not-loaded" };
-      for (const port of [web, metrics]) {
+      for (const port of [web, metrics, served]) {
         for (const host of ["127.0.0.1", "localhost", "[::1]", ...own]) {
           expect(await shAsync(entry, `curl -s -m 5 -H 'Tailscale-User-Login: owner@example.com' 'http://${host}:${port}/note'`), `${host}:${port}`).toBe("");
         }

@@ -92,7 +92,7 @@ What one group may do, in one place (set it here, or in the web UI under Study â
 | `files.read`, `files.write` | directories to read; to read and write | none beyond the workspace and the group's own temp folder |
 | `files.deny` | directories closed even inside a listed one | none |
 | `shell` | `"off"`, `"sandboxed"`, `"unsandboxed"` | `"sandboxed"` |
-| `localhost` | the group may connect to services on this machine, from the sandboxed shell and with web fetches (it cannot run one itself); its shell still cannot reach Tomo's own web UI and metrics ports | `false` |
+| `localhost` | the group may connect to services on this machine, from the sandboxed shell and with web fetches (it cannot run one itself). Its shell still cannot connect, on any address of this machine, to the ports of Tomo's web UI and metrics, nor, with `web.externalOrigin`, to the port Tailscale Serve answers that origin on (443 unless the origin names one), so it cannot pair as you. Every other service here stays open to it: that is what the setting is for. Web fetches are not held to those ports | `false` |
 | `apps` | the shell may open apps, run AppleScript and capture the screen | `false` |
 | `mcpServers` | the MCP servers the group may use, each by its name; see [below](#mcp-servers-in-groups) | none (all, with `shell: "unsandboxed"`) |
 | `privateMemory` | `"blocked"`: no file tool, shell command, prompt or memory tool of the group reaches it. **An MCP server you open in `mcpServers` is not covered**; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |

@@ -674,11 +674,31 @@ export function groupPolicy(
 /**
  * Closed to a group's shell even with `localhost` on: Tomo's web server (the
  * pairing route trusts a `Tailscale-User-Login` header that anything on this
- * machine can send, and hands out the owner's token) and its metrics. Both are
- * always in the daemon's config, defaults included.
+ * machine can send, and hands out the owner's token), its metrics, and, with
+ * `web.externalOrigin`, the port Tailscale Serve answers that origin on. Serve
+ * listens on this machine's tailnet address and sets that header from the
+ * connecting node, which for the group's shell is this Mac: the owner's.
+ * The profile can only name this machine (`localhost`, which covers its
+ * LAN and tailnet addresses too), not the Serve host name, so the port is
+ * closed on every address of this machine. Web and metrics are always in the
+ * daemon's config, defaults included.
  */
-function tomoListenerPorts(): number[] {
-  return [config.web?.port, config.metrics?.port].filter((port): port is number => typeof port === "number");
+export function tomoListenerPorts(): number[] {
+  const ports: Array<number | undefined> = [config.web?.port, config.metrics?.port];
+  const origin = config.web?.externalOrigin;
+  if (origin) ports.push(originPort(origin));
+  return [...new Set(ports.filter((port): port is number => typeof port === "number"))];
+}
+
+/** The port an origin is served on: its own, else its scheme's. Undefined for one that does not parse (the config refuses it). */
+function originPort(origin: string): number | undefined {
+  try {
+    const url = new URL(origin);
+    if (url.port) return Number(url.port);
+    return url.protocol === "https:" ? 443 : url.protocol === "http:" ? 80 : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

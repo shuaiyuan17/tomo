@@ -10,7 +10,7 @@ import { redactChatIdForLog } from "./blocked-inbound-log.js";
 import { withConfigLockSync } from "../config-file.js";
 import type { SessionStore } from "../sessions/index.js";
 import type { PauseStore } from "../sessions/pause-store.js";
-import { dmSessionKeyForIdentity, isGroupSessionKey } from "../sessions/keys.js";
+import { dmSessionKeyForIdentity, isGroupSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { writeRestartReasonFile } from "../restart-reason.js";
 import { DEFAULT_MODEL, MODEL_ALIASES, sameModel } from "../models.js";
 import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
@@ -129,7 +129,7 @@ export class ChatCommandHandler {
 
     // In a group only the owner's commands count; anyone else's gets no reply
     // at all (it may be meant for another bot there). Fails closed with no owner.
-    if (isGroupSessionKey(`${channel.name}:${chatId}`) && !this.isOwner(channel, senderId)) {
+    if (isGroupSessionKey(rawSessionKey(channel.name, chatId)) && !this.isOwner(channel, senderId)) {
       log.info({ channel: channel.name, chat: redactChatIdForLog(chatId), command }, "Group command ignored (sender is not the owner)");
       return;
     }
@@ -153,7 +153,7 @@ export class ChatCommandHandler {
 
     if (command === "rewind") {
       const identity = this.ownerFor(channel, senderId);
-      if (isGroupSessionKey(`${channel.name}:${chatId}`) || !identity) {
+      if (isGroupSessionKey(rawSessionKey(channel.name, chatId)) || !identity) {
         await this.reply(channel, chatId, t("dmOnly", { command: "rewind" }));
         return;
       }
@@ -310,7 +310,7 @@ export class ChatCommandHandler {
     if (command === "cost") {
       await this.reply(channel, chatId, buildSessionCostReport(key, {
         usageDir: usageDataDir(config.tomoHome),
-        wholeInstall: !isGroupSessionKey(`${channel.name}:${chatId}`) && !!this.ownerFor(channel, senderId),
+        wholeInstall: !isGroupSessionKey(rawSessionKey(channel.name, chatId)) && !!this.ownerFor(channel, senderId),
       }));
       return;
     }
@@ -319,7 +319,7 @@ export class ChatCommandHandler {
       // /usage shows account-wide plan, utilization and caps, so it is gated
       // like /login: the owner's private DM only, refused in a group even to
       // the owner (/model and /restore only check the sender).
-      if (isGroupSessionKey(`${channel.name}:${chatId}`)) {
+      if (isGroupSessionKey(rawSessionKey(channel.name, chatId))) {
         await this.reply(channel, chatId, t("dmOnly", { command: "usage" }));
         return;
       }
@@ -354,7 +354,7 @@ export class ChatCommandHandler {
       lines.push(t("status.channel", { channel: channel.name }));
       const summoned = this.deps.router.getSummonedIdentity(channel.name, chatId);
       if (summoned) lines.push(t("status.summoned", { identity: summoned }));
-      if (this.deps.pauses.isPaused(`${channel.name}:${chatId}`)) {
+      if (this.deps.pauses.isPaused(rawSessionKey(channel.name, chatId))) {
         lines.push(t("status.paused"));
       }
       lines.push(t("status.model", { model }));
@@ -456,7 +456,7 @@ export class ChatCommandHandler {
    * via `replyViaOwnerDm`, never the group). Undefined outside a group.
    */
   private groupScope(channel: Channel, chatId: string, senderId?: string): { key: string; ownerDm?: OwnerConfig } | undefined {
-    const groupKey = `${channel.name}:${chatId}`;
+    const groupKey = rawSessionKey(channel.name, chatId);
     if (!isGroupSessionKey(groupKey)) return undefined;
     const owner = this.ownerFor(channel, senderId);
     const summoned = this.deps.router.getSummonedIdentity(channel.name, chatId);
@@ -489,7 +489,7 @@ export class ChatCommandHandler {
     senderId?: string,
   ): Promise<void> {
     const t = ownerT("commands");
-    const rawKey = `${channel.name}:${chatId}`;
+    const rawKey = rawSessionKey(channel.name, chatId);
     if (!isGroupSessionKey(rawKey)) {
       await this.reply(channel, chatId, t("groupOnly", { command }));
       return;
@@ -510,7 +510,7 @@ export class ChatCommandHandler {
       }
       this.deps.router.dismissGroup(channel.name, chatId);
       this.deps.queuePendingNote(
-        `dm:${summoned}`,
+        dmSessionKeyForIdentity(summoned),
         formatTomoEvent(
           "dismiss",
           `You have been dismissed from the group "${groupLabel}" — its messages no longer reach this session, and the group's own Tomo session has taken back over.`,
@@ -579,7 +579,7 @@ export class ChatCommandHandler {
     senderName: string,
   ): Promise<void> {
     const t = ownerT("commands");
-    const rawKey = `${channel.name}:${chatId}`;
+    const rawKey = rawSessionKey(channel.name, chatId);
     if (!isGroupSessionKey(rawKey)) {
       await this.reply(channel, chatId, t("groupOnly", { command }));
       return;
@@ -623,7 +623,7 @@ export class ChatCommandHandler {
     args?: string,
   ): Promise<void> {
     const t = ownerT("commands");
-    const rawKey = `${channel.name}:${chatId}`;
+    const rawKey = rawSessionKey(channel.name, chatId);
     if (isGroupSessionKey(rawKey)) {
       await this.reply(channel, chatId, t("dmOnly", { command: "login" }));
       return;
@@ -689,7 +689,7 @@ export class ChatCommandHandler {
     args?: string,
   ): Promise<void> {
     const t = ownerT("commands");
-    const rawKey = `${channel.name}:${chatId}`;
+    const rawKey = rawSessionKey(channel.name, chatId);
     if (isGroupSessionKey(rawKey)) {
       await this.reply(channel, chatId, t("dmOnly", { command: "mcp" }));
       return;

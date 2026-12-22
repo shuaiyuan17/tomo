@@ -72,6 +72,31 @@ export const SYSTEM_READ_DIRS: readonly string[] = [
 ];
 
 /**
+ * The folder the Node Tomo runs on is installed in, when no system folder
+ * covers it: a version manager's (nvm, fnm, volta, asdf) or a CI tool cache,
+ * in the home directory. Read-only for a group's shell and file tools, so its
+ * `node` and `npm` start as the owner's do. Only a folder holding that one
+ * version (its path names it, `v24.1.0` or `24.1.0`), never the home
+ * directory or a folder above it; empty otherwise.
+ */
+export function nodeInstallDirs(execPath: string = process.execPath, home: string = homedir()): string[] {
+  let real: string;
+  try {
+    real = realpathSync(execPath);
+  } catch {
+    return [];
+  }
+  if (basename(dirname(real)) !== "bin") return [];
+  const prefix = dirname(dirname(real));
+  if (SYSTEM_READ_DIRS.some((dir) => isInsideExact(prefix, dir))) return [];
+  if (isInsideExact(home, prefix)) return [];
+  return /(^|\/)v?\d+\.\d+\.\d+(\/|$)/.test(prefix) ? [prefix] : [];
+}
+
+/** {@link nodeInstallDirs} of this process, looked up once. */
+let runningNodeDirs: string[] | undefined;
+
+/**
  * Names directly in Tomo's home denied by prefix: each file Tomo writes there
  * with its writers' siblings (`.bak*`, `<name>.<pid>.<uuid>.tmp`, `<name>.lock`),
  * so a sibling made later is covered. A second lock normally; the only lock when
@@ -409,7 +434,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const signIns = input.checked ? signInPaths(home) : { paths: [] };
   const unresolvable = links.unresolvable ?? fromClaude.unresolvable ?? signIns.unresolvable;
   return {
-    readDirs: [...SYSTEM_READ_DIRS, ...extraRead, ...(input.readOnly ? [input.workspaceDir, ...extraWrite] : [])],
+    readDirs: [...SYSTEM_READ_DIRS, ...(runningNodeDirs ??= nodeInstallDirs()), ...extraRead, ...(input.readOnly ? [input.workspaceDir, ...extraWrite] : [])],
     // Nothing from the owner's home: the shell starts with `zsh -f` and git
     // with GIT_CONFIG_GLOBAL=/dev/null.
     readFiles: [],

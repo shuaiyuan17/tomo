@@ -8,7 +8,8 @@ export interface Migration {
 
 /**
  * Tomo's schema, oldest first. Append only: a step that has shipped is never
- * edited, because a database that already ran it will not run it again.
+ * edited, because a database that already ran it will not run it again
+ * (tests/db-migrations-frozen.test.ts holds a digest of each).
  */
 export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
   {

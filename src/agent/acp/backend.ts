@@ -25,6 +25,7 @@ import { AcpClosedError, AcpConnection, AcpRpcError, type AcpAgentInfo, type Acp
 import type { OpenTaskBridge } from "./task-bridge-server.js";
 import { errorMessage } from "../../error-text.js";
 import { takeoverHoldDenial, takeoverReleased } from "../../browser-takeover/hold.js";
+import { taskSessionKey } from "../../sessions/keys.js";
 
 /** How long a stop waits after SIGTERM before SIGKILL. */
 const KILL_GRACE_MS = 3000;
@@ -602,7 +603,7 @@ export class AcpBackend implements TaskBackend {
   }
 
   private keyOf(id: string): string {
-    return this.deps.getRecord(id)?.sessionKey ?? `task:${id}`;
+    return this.deps.getRecord(id)?.sessionKey ?? taskSessionKey(id);
   }
 
   /** Forget a task's agent without waiting (it already ended). */

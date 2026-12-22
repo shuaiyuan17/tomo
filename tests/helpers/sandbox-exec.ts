@@ -53,8 +53,16 @@ export function fsWithSandboxPresence(actual: typeof import("node:fs")): typeof 
   return { ...actual, default: { ...actual, existsSync }, existsSync } as typeof import("node:fs");
 }
 
+/** Set to `required` where the sandbox must run (the macOS CI job): there a
+ *  missing sandbox fails the file instead of skipping its executed cases. */
+const SANDBOX_REQUIRED_ENV = "TOMO_SANDBOX_TESTS";
+
 /** Whether the kernel sandbox really runs here. Reads the real filesystem, never
  *  the pretence, so a test gated on it really executes under `sandbox-exec`. */
 export function sandboxRunsHere(execPath: string, shellPath: string): boolean {
-  return process.platform === "darwin" && realFs.existsSync(execPath) && realFs.existsSync(shellPath);
+  const runs = process.platform === "darwin" && realFs.existsSync(execPath) && realFs.existsSync(shellPath);
+  if (!runs && process.env[SANDBOX_REQUIRED_ENV] === "required") {
+    throw new Error(`${SANDBOX_REQUIRED_ENV}=required, but ${execPath} or ${shellPath} is not here: the sandbox cases would be skipped`);
+  }
+  return runs;
 }

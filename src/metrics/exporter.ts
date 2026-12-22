@@ -10,6 +10,21 @@ const DEFAULT_METRICS_PORT = 9464;
 /** Unauthenticated telemetry: loopback only; scrape remotely through a local collector. */
 const METRICS_HOST = "127.0.0.1";
 
+/**
+ * Names a request may come to the exporter by. Any other Host is a web page
+ * whose name was pointed at 127.0.0.1 (DNS rebinding) reading the metrics.
+ * The rest are the names a container reaches its host by: Docker Desktop
+ * (`host.docker.internal`, which contrib/observability's Prometheus uses,
+ * `gateway.docker.internal`, the older `docker.for.mac.localhost`) and OrbStack.
+ */
+const METRICS_HOST_NAMES = ["127.0.0.1", "localhost", "[::1]", "host.docker.internal", "gateway.docker.internal", "docker.for.mac.localhost", "host.orb.internal"];
+
+function servesHost(host: string | undefined, port: number | null): boolean {
+  if (!host || port === null) return false;
+  const want = host.toLowerCase();
+  return METRICS_HOST_NAMES.some((name) => want === `${name}:${port}`);
+}
+
 export interface MetricsExporterOptions {
   /** Stamped onto the tomo_build_info gauge. */
   version?: string;
@@ -201,6 +216,10 @@ export class MetricsExporter {
     this.unsubscribe = this.bus.subscribe((event) => this.record(event));
 
     const server = createServer((req, res) => {
+      if (!servesHost(req.headers.host, this.port())) {
+        res.writeHead(403, { "content-type": "text/plain" }).end("Forbidden\n");
+        return;
+      }
       // Matched as text: one fixed path needs no URL parsing. Keep this listener from throwing.
       if (req.method !== "GET" || req.url?.split("?", 1)[0] !== "/metrics") {
         res.writeHead(404, { "content-type": "text/plain" }).end("Not found. Try /metrics\n");

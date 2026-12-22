@@ -69,6 +69,14 @@ describe("tomo doctor", () => {
     expect(await failures(healthy({ retiredConfigNotice: notice, configIssues: ["model: bad"] }))).toEqual([expect.objectContaining({ name: "Config", status: "fail", detail: "model: bad" })]);
   });
 
+  it("warns, and does not fail, about a key that is not a setting", async () => {
+    const unknown = "Not a Tomo setting, ignored: streaming (check the spelling in ~/.tomo/config.json)";
+    expect(await failures(healthy({ unknownConfigNotice: unknown }))).toEqual([expect.objectContaining({ name: "Config", status: "warn", detail: unknown })]);
+    const retired = "maxTurns is no longer used; turns are not capped (ignoring maxTurns)";
+    expect(await failures(healthy({ retiredConfigNotice: retired, unknownConfigNotice: unknown })))
+      .toEqual([expect.objectContaining({ name: "Config", status: "warn", detail: `${retired}; ${unknown}` })]);
+  });
+
   it("says why the last start failed, channel by channel", async () => {
     const env = healthy({ daemonPid: null, startupReport: { pid: 7, startedAt: 1, updatedAt: 2, state: "failed", problem: { reason: "None of the channels could start." },
       channels: { imessage: { state: "down", since: 1, problem: { reason: "Full Disk Access is missing.", fix: "Turn it on for node." } } } } });

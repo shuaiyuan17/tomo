@@ -29,10 +29,25 @@ export interface RuntimePathOptions {
   logsDir?: string;
 }
 
+const SDK_PROJECT_NAME_MAX = 200;
+
+/**
+ * The folder name the SDK gives a workspace: every UTF-16 unit outside
+ * [a-zA-Z0-9] becomes "-", and a name over 200 is cut there with a hash of the
+ * whole path. The SDK exports no helper for it;
+ * tests/sdk-project-dir-agreement.test.ts pins this copy to its reader.
+ */
+function sdkProjectName(path: string): string {
+  const name = path.replace(/[^a-zA-Z0-9]/g, "-");
+  if (name.length <= SDK_PROJECT_NAME_MAX) return name;
+  let hash = 0;
+  for (let i = 0; i < path.length; i++) hash = ((hash << 5) - hash + path.charCodeAt(i)) | 0;
+  return `${name.slice(0, SDK_PROJECT_NAME_MAX)}-${Math.abs(hash).toString(36)}`;
+}
+
 /** The SDK's encoded-workspace session dir under ~/.claude/projects, in one place so every feature reads the same JSONL files. */
 export function sdkSessionsDirForWorkspace(workspaceDir: string, homeDir = homedir()): string {
-  const encodedWorkspace = resolve(workspaceDir).replace(/[/.]/g, "-");
-  return join(homeDir, ".claude", "projects", encodedWorkspace);
+  return join(homeDir, ".claude", "projects", sdkProjectName(resolve(workspaceDir)));
 }
 
 /** Blank is not an override: `resolve("")` is the cwd. */

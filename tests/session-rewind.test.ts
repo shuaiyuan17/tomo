@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
 import { prepareSessionRewind } from "../src/agent/session-rewind.js";
 import { HISTORY_KEPT_CHANGING, prepareSettledSessionRewind } from "../src/agent/settled-rewind.js";
 import { SessionStore } from "../src/sessions/store.js";
 import * as fsUtils from "../src/fs-utils.js";
+import { sdkSessionsDirForWorkspace } from "../src/runtime-paths.js";
 
 // Keep the native implementations while allowing failure injection around a fork.
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
@@ -43,7 +44,7 @@ beforeEach(() => {
   mkdirSync(workspace);
   const claudeDir = join(root, "claude");
   vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir);
-  sdkDir = join(claudeDir, "projects", workspace.replace(/[/.]/g, "-"));
+  sdkDir = join(claudeDir, "projects", basename(sdkSessionsDirForWorkspace(workspace)));
   mkdirSync(sdkDir, { recursive: true });
   sid = randomUUID();
   path = join(sdkDir, `${sid}.jsonl`);

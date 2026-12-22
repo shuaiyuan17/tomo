@@ -12,6 +12,15 @@ describe("runtime paths", () => {
     );
   });
 
+  it("shortens a long workspace name with the SDK's hash", () => {
+    // Expected value: the output of the SDK 0.3.354's own function. Its reader also
+    // accepts any folder with the same first 200 characters, so reading a transcript
+    // back (sdk-project-dir-agreement.test.ts) does not check the hash.
+    expect(sdkSessionsDirForWorkspace(`/srv/${"a_".repeat(120)}`, "/Users/tester")).toBe(
+      join("/Users/tester", ".claude", "projects", `-srv-${"a-".repeat(97)}a-83ghm1`),
+    );
+  });
+
   it("keeps all default Tomo paths rooted under the selected home", () => {
     const paths = createRuntimePaths({ homeDir: "/Users/tester", env: {} });
 
@@ -36,7 +45,7 @@ describe("runtime paths", () => {
 
   it("resolves relative workspaces before encoding the SDK project path", () => {
     expect(sdkSessionsDirForWorkspace("custom-workspace", "/Users/tester")).toBe(
-      join("/Users/tester", ".claude", "projects", resolve("custom-workspace").replace(/[/.]/g, "-")),
+      join("/Users/tester", ".claude", "projects", resolve("custom-workspace").replace(/[^a-zA-Z0-9]/g, "-")),
     );
   });
 
@@ -56,7 +65,7 @@ describe("runtime paths", () => {
         "/Users/tester",
         ".claude",
         "projects",
-        resolve("relative-workspace").replace(/[/.]/g, "-"),
+        resolve("relative-workspace").replace(/[^a-zA-Z0-9]/g, "-"),
       ),
     );
   });

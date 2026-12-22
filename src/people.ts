@@ -274,6 +274,26 @@ function strippedName(name: string): string {
  *  likely a different person than a decoration. */
 const MIN_STRIPPED_MATCH_CHARS = 2;
 
+/** The longest name or alias stored, in characters: a name, not a paragraph. */
+const PERSON_NAME_MAX_CHARS = 100;
+/** Control characters (line breaks included), the Unicode line and paragraph separators, and the bidi embeddings, overrides and isolates. */
+const NAME_BREAKING_RE = /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]+/gu;
+
+/**
+ * A name or alias as it is stored: on one line, without characters that
+ * reorder the text around it, trimmed. Names reach every prompt's roster and
+ * may be written from a group's turn, so a newline there would start a line
+ * of the prompt's own. Throws over {@link PERSON_NAME_MAX_CHARS}.
+ */
+function cleanPersonName(text: string): string {
+  const clean = text.replace(NAME_BREAKING_RE, " ").replace(/\s+/g, " ").trim();
+  const chars = Array.from(clean);
+  if (chars.length > PERSON_NAME_MAX_CHARS) {
+    throw new Error(`"${chars.slice(0, 20).join("")}…" is longer than ${PERSON_NAME_MAX_CHARS} characters: a name or alias is a name; put the rest in notes.`);
+  }
+  return clean;
+}
+
 /**
  * Exact first, then with decorations stripped; each stage needs a unique
  * match, and an exact ambiguity does not fall through. upsertPerson stays
@@ -368,10 +388,13 @@ export interface UpsertPersonResult {
 
 /** Throws on ambiguity, so it never edits the wrong friend. */
 export function upsertPerson(
-  input: UpsertPersonInput,
+  given: UpsertPersonInput,
   opts: { includePrivate: boolean; dirs?: PeopleDirs },
 ): UpsertPersonResult {
   const dirs = opts.dirs ?? defaultPeopleDirs();
+  const name = cleanPersonName(given.name);
+  if (!name) throw new Error("The name is empty once control characters are taken out.");
+  const input: UpsertPersonInput = { ...given, name, ...(given.aliases ? { aliases: given.aliases.map(cleanPersonName) } : {}) };
   // Strict: a record that cannot be read would not be matched, and this would
   // create a second record for the same person.
   const people = loadPeople({ includePrivate: opts.includePrivate, dirs, strict: true });

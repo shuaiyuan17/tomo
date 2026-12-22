@@ -10,7 +10,8 @@ import { buildDocumentPath, formatDocumentMarker } from "../src/channels/documen
 import { buildImagePath } from "../src/channels/imageStore.js";
 import { webSessionId } from "../src/web/owner.js";
 import { MAX_UPLOAD_BYTES } from "../src/web/uploads.js";
-import { ONE_PIXEL_PNG } from "./helpers/png.js";
+import { ONE_PIXEL_PNG, solidPng } from "./helpers/png.js";
+import { imageSize } from "../src/web/image-type.js";
 
 let root: string, workspaceDir: string, images: string, data: WebData, store: SessionStore, ownerId: string;
 const owner = { name: "owner", telegram: ["test-owner"], imessage: ["+15550001111"] };
@@ -231,5 +232,34 @@ describe("attachmentFile: an inbound file or document, as a download", () => {
     inbound([], { text: formatDocumentMarker(1, [named]) });
     await data.history(ownerId);
     await expect(data.attachmentFile(ownerId, named)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("a picture's size", () => {
+  const jpeg = (orientation?: number) => {
+    const segment = (marker: number, data: Buffer) => { const head = Buffer.from([0xff, marker, 0, 0]); head.writeUInt16BE(data.length + 2, 2); return Buffer.concat([head, data]); };
+    const exif = Buffer.concat([Buffer.from("Exif\0\0MM\0*", "latin1"), Buffer.from([0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation ?? 1, 0, 0])]);
+    return Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xe0, Buffer.from("JFIF\0")), ...(orientation ? [segment(0xe1, exif)] : []),
+      segment(0xc4, Buffer.alloc(30)), segment(0xc0, Buffer.from([8, 0x01, 0x2c, 0x02, 0x58, 3]))]);
+  };
+  it("is read from its first bytes, a photo's turn applied; damaged, cut short or another kind: unknown", () => {
+    expect(imageSize(solidPng(321, 45))).toEqual({ width: 321, height: 45 });
+    expect(imageSize(Buffer.concat([Buffer.from("GIF89a"), Buffer.from([0x40, 1, 0x20, 0])]))).toEqual({ width: 320, height: 32 });
+    expect(imageSize(jpeg())).toEqual({ width: 600, height: 300 });
+    expect(imageSize(jpeg(3))).toEqual({ width: 600, height: 300 });
+    expect(imageSize(jpeg(6))).toEqual({ width: 300, height: 600 });
+    expect(imageSize(Buffer.concat([Buffer.from("RIFF\0\0\0\0WEBPVP8X", "latin1"), Buffer.alloc(8), Buffer.from([0x1f, 3, 0, 0xc7, 0, 0])]))).toEqual({ width: 800, height: 200 });
+    expect(imageSize(jpeg(6).subarray(0, 40))).toBeUndefined();
+    expect(imageSize(solidPng(9, 9).subarray(0, 18))).toBeUndefined();
+    expect(imageSize(Buffer.from("<svg width='9' height='9'/>"))).toBeUndefined();
+  });
+
+  it("comes with the history for the pictures that history may show, and no other", async () => {
+    const mine = join(images, name("telegram_test-owner")), other = join(images, name("telegram_someone")), gone = join(images, name("telegram_test-owner", "gone-0000"));
+    writeFileSync(mine, solidPng(64, 32)); writeFileSync(other, solidPng(8, 8));
+    inbound([mine, other, gone]);
+    inbound([other]);
+    const { messages } = await data.history(ownerId);
+    expect(messages.map((message) => message.pictureSizes)).toEqual([{ [mine]: [64, 32] }, undefined]);
   });
 });

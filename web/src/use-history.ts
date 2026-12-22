@@ -10,18 +10,23 @@ function sameStringList(a?: readonly string[], b?: readonly string[]): boolean {
   return !!a && !!b && a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
-/** Every field of a message but `toolsUsed` (a list) and `group` (an object). A record, so a field added to the protocol does not compile until it is compared here. */
+/** Every field of a message but `toolsUsed` (a list), `group` and `pictureSizes` (objects). A record, so a field added to the protocol does not compile until it is compared here. */
 const SCALARS = Object.keys({ id: 0, role: 0, content: 0, timestamp: 0, channel: 0, requestId: 0, turnId: 0, mediaRef: 0, senderName: 0, seq: 0,
-  sdkMessageUuid: 0, toolCallCount: 0 } satisfies Record<Exclude<keyof HistoryMessage, "toolsUsed" | "group">, 0>) as Exclude<keyof HistoryMessage, "toolsUsed" | "group">[];
+  sdkMessageUuid: 0, toolCallCount: 0 } satisfies Record<Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes">, 0>) as Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes">[];
 
 function sameGroup(a?: HistoryMessage["group"], b?: HistoryMessage["group"]): boolean {
   if (a === b) return true;
   return !!a && !!b && a.title === b.title && a.sender === b.sender && a.owner === b.owner && a.text === b.text;
 }
 
+/** By which are known: a picture's size never changes. */
+function sameSizes(a?: HistoryMessage["pictureSizes"], b?: HistoryMessage["pictureSizes"]): boolean {
+  return a === b || sameStringList(Object.keys(a ?? {}), Object.keys(b ?? {}));
+}
+
 /** Avoids per-message JSON.stringify on every history poll. */
 function sameMessage(a: HistoryMessage, b: HistoryMessage): boolean {
-  return SCALARS.every((key) => a[key] === b[key]) && sameStringList(a.toolsUsed, b.toolsUsed) && sameGroup(a.group, b.group);
+  return SCALARS.every((key) => a[key] === b[key]) && sameStringList(a.toolsUsed, b.toolsUsed) && sameGroup(a.group, b.group) && sameSizes(a.pictureSizes, b.pictureSizes);
 }
 
 /** So rows that read an unchanged message skip re-rendering. */

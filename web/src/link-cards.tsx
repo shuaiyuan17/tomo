@@ -40,12 +40,12 @@ export function cardLinks(text: string): Array<{ url: string; kind: LinkKind }> 
   return links.length === 1 && kinds.length === 1 ? kinds : [];
 }
 
-export const LinkCards = memo(function LinkCards({ text }: { text: string }) {
+export const LinkCards = memo(function LinkCards({ text, className }: { text: string; className?: string }) {
   const enabled = useContext(LinkCardsEnabled);
   if (!enabled) return null;
   const links = cardLinks(text);
   if (!links.length) return null;
-  return <div data-link-cards="" className="my-2 flex flex-col gap-2">
+  return <div data-link-cards="" className={cn("my-2 flex flex-col gap-2", className)}>
     {links.map((link) => <LinkCard key={link.url} url={link.url} kind={link.kind} sessionId={enabled.sessionId} />)}
   </div>;
 });

@@ -1,4 +1,5 @@
 import { Library } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { i18n } from "../i18n/index.js";
 import { shelfHash } from "./route.js";
 
@@ -42,9 +43,9 @@ function shelfAddress(path: string): string {
 }
 
 /** A message's card for the Shelf file it asked about: its title; opens it on the Shelf. */
-export function ShelfAskCard({ ask }: { ask: ShelfAsk }) {
+export function ShelfAskCard({ ask, className }: { ask: ShelfAsk; className?: string }) {
   return <a href={shelfAddress(ask.path)} data-shelf-ask-card={ask.path} data-press="card" aria-label={i18n.t("chat:shelfAsk.open", { title: ask.title })}
-    className="my-1.5 inline-flex max-w-[min(320px,100%)] min-w-0 items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2 text-foreground no-underline transition-[background-color,scale] hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none">
+    className={cn("my-1.5 inline-flex max-w-[min(320px,100%)] min-w-0 items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2 text-foreground no-underline transition-[background-color,scale] hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none", className)}>
     <Library className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
     <span className="flex min-w-0 flex-1 flex-col leading-tight">
       <span className="truncate font-sans text-[13px]">{ask.title}</span>

@@ -704,10 +704,10 @@ it("own bubbles sit on the right, fit their content (70% cap, 85% on a phone), c
       right: Math.abs(c.right - b.right) < 1 && b.left > c.left + 1 && Math.abs(b.top - c.top) < 1
         && m.top >= b.bottom - 1 && Math.abs(m.right - b.right) < 1
         && ![...el.querySelectorAll("span")].some((s) => s.textContent === "You" && !s.classList.contains("sr-only")),
-      // The tick sits inside the bubble, in its bottom-right corner.
-      inCorner: t.right <= b.right && t.right > b.right - 24 && t.bottom <= b.bottom && t.bottom > b.bottom - 16 };
+      // The tick is in the line under the bubble, so the bubble keeps no room for it.
+      ticked: t.top >= b.bottom && t.left >= m.left && t.right <= m.right };
   });
-  await browserExpect.poll(async () => { const m = await measure(own); return m.bubble < m.column * 0.4 && m.inCorner && m.right; }).toBe(true);
+  await browserExpect.poll(async () => { const m = await measure(own); return m.bubble < m.column * 0.4 && m.ticked && m.right; }).toBe(true);
 
   mockSdk.responseFn = () => "ok";
   const long = "long words ".repeat(120).trim();
@@ -738,10 +738,10 @@ it("an owner bubble on a narrow phone holds its picture, keeps its pill on its o
     await page.reload();
     const picture = page.locator("article.message.user").filter({ hasText: "a wide one" });
     await browserExpect(picture.getByRole("button", { name: "Open image" })).toHaveAttribute("data-loaded", "true");
-    // The picture stays inside its bubble (85% of a 320px screen leaves less than 280px inside it).
+    // The picture stays inside its column (85% of a 320px screen is less than its 280px) and ends where its words do.
     await browserExpect.poll(() => picture.evaluate((el) => {
-      const b = el.querySelector(".own-bubble")!.getBoundingClientRect(); const i = el.querySelector("img")!.getBoundingClientRect();
-      return i.width > 100 && i.left >= b.left - 0.5 && i.right <= b.right + 0.5;
+      const c = el.querySelector('[data-slot="owner-column"]')!.getBoundingClientRect(); const i = el.querySelector("img")!.getBoundingClientRect();
+      return i.width > 100 && i.left >= c.left - 0.5 && Math.abs(i.right - el.querySelector(".own-bubble")!.getBoundingClientRect().right) < 0.5;
     })).toBe(true);
     // A short bubble under a wider meta line: its pill still sits on the bubble's own lower edge.
     const short = page.locator("article.message.user").filter({ has: page.locator(".own-bubble", { hasText: /^ok$/ }) });
@@ -799,9 +799,9 @@ it("a phone's chat never scrolls sideways: a document in an owner bubble, a fail
       await phone.setViewportSize({ width, height: 700 });
       await browserExpect.poll(() => history.evaluate((el) => ({ history: el.scrollWidth - el.clientWidth,
         page: document.documentElement.scrollWidth - document.documentElement.clientWidth })), { timeout: 2_000 }).toEqual({ history: 0, page: 0 });
-      // The document's card fits its bubble; the agent's pill stays in the column, its name cut short.
+      // The document's card fits its column; the agent's pill stays in the column, its name cut short.
       const card = history.locator("article.message.user [data-file-card]");
-      expect(await card.evaluate((el) => { const c = el.getBoundingClientRect(), b = el.closest(".own-bubble")!.getBoundingClientRect(); return c.left >= b.left - 0.5 && c.right <= b.right + 0.5; })).toBe(true);
+      expect(await card.evaluate((el) => { const c = el.getBoundingClientRect(), b = el.closest('[data-slot="owner-column"]')!.getBoundingClientRect(); return c.left >= b.left - 0.5 && c.right <= b.right + 0.5; })).toBe(true);
       expect(await pill.evaluate((el) => { const r = el.getBoundingClientRect(), h = el.closest('[aria-label="Conversation history"]')!.getBoundingClientRect(); return r.right <= h.right + 0.5 && r.left >= h.left - 0.5; })).toBe(true);
       // The failed tool's reason gives way first, cut short (all of it on hover); the line's title, which says what failed, is whole.
       const reason = history.locator('[data-slot="trace-description"]', { hasText: /nothing to mark done/ });

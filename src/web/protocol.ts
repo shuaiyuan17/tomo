@@ -96,8 +96,10 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
  * (absent when unknown), who said it, `owner` when the channel verified the owner did (absent: someone
  * else, or a record too old to say), and its words without the `[group …] <name>: ` head `content` keeps.
  * Absent on everything else, and from an older Tomo.
+ * `pictureSizes`: the natural width and height of the pictures its markers name, by path, so the page can
+ * keep their room before they load. Without those whose size could not be read, and from an older Tomo.
  */
-export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: WebGroupLine }
+export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: WebGroupLine; pictureSizes?: Record<string, [width: number, height: number]> }
 interface WebGroupLine { title?: string; sender: string; owner?: true; text: string }
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; revision?: string }
 type WebTaskState = "running" | "completed" | "failed" | "stopped" | "ended";

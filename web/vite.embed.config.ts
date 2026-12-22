@@ -33,7 +33,8 @@ function onePage(): Plugin {
       delete bundle[name];
     }
     // Inside a <script>, these would end it or start a comment; in JavaScript they only ever stand in strings.
-    script = script.trim().replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
+    // So does a raw NUL, which the HTML parser would replace, and the script would no longer match its hash.
+    script = script.trim().replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--").replaceAll("\0", "\\x00");
     style = style.trim();
     if (!script || !style || /<\/style/i.test(style)) this.error("the page's script or style is missing or cannot be inlined");
     const html = readFileSync(path("./home-page.html"), "utf8")

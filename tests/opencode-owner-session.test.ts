@@ -54,7 +54,7 @@ vi.mock("../src/runtime/opencode/install.js", async (importOriginal) => ({
   },
 }));
 
-import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { FakeOpencodeHost, type PluginHarness } from "./helpers/fake-opencode-host.js";
 import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
@@ -63,7 +63,6 @@ import { opencodeDataDir, opencodeStateDir } from "../src/runtime/opencode/insta
 import { buildSdkEnv } from "../src/agent/sdk-options.js";
 import { describeSessionModel } from "../src/agent/model-switch.js";
 import { parkedLink } from "../src/sessions/store-support.js";
-import type { SessionStore } from "../src/sessions/store.js";
 import { LEDGER_FILE_RE } from "../src/usage/ledger.js";
 import { UNDELIVERED_TEXT_WARN_CHARS } from "../src/agent/background-turns.js";
 import { raw } from "../src/i18n/index.js";
@@ -81,13 +80,7 @@ const IDENTITY = { identities: [{ name: "owner", channels: { telegram: OWNER_CHA
 const ON = { opencode: { enabled: true, models: [GPT] } };
 
 type AgentInstance = InstanceType<typeof Agent>;
-interface Internals {
-  sessions: SessionStore;
-  modelOverrides: Map<string, string>;
-  router: { summonGroup(channel: string, chatId: string): void; getSummonedIdentity(channel: string, chatId: string): string | undefined };
-  opencodeHost: OpencodeHostService;
-}
-const internals = (agent: AgentInstance) => agent as unknown as Internals;
+const internals = (agent: AgentInstance) => agentInternals(agent);
 const host = () => oc.host as FakeOpencodeHost;
 const harness = () => oc.harness as PluginHarness;
 const prompts = () => host().calls.filter(([name]) => name === "sessions.prompt").map(([, input]) => input as { sessionID: string; text: string });
@@ -234,7 +227,7 @@ describe("the owner's conversation on a listed OpenCode model", () => {
 
   it("tells the session manager which transcript records are the turn's own input", async () => {
     const { agent, tg } = setup({ runtimes: ON });
-    const manager = (agent as unknown as { liveSessionManager: { runWithRetry: (req: { transcriptSeqs?: readonly number[] }) => Promise<string> } }).liveSessionManager;
+    const manager = agentInternals(agent).liveSessionManager;
     const run = vi.spyOn(manager, "runWithRetry");
     mockSdk.responseFn = () => "ok";
     await tg.simulateMessage(ownerMsg("first"));
@@ -259,7 +252,7 @@ describe("the owner's conversation on a listed OpenCode model", () => {
     expect(await system()).not.toContain(SHARED_PROMPT_MARK);
     await expect(privateRead()).rejects.toThrow("File not found");
     // A group's turn registers on the key meanwhile (as a steered message does).
-    const audiences = agent["turnScope"].turnAudiences;
+    const audiences = agentInternals(agent).turnScope.turnAudiences;
     const turnId = audiences.begin(OWNER, [GROUP]);
     expect(await system()).toContain(SHARED_PROMPT_MARK);
     await expect(privateRead()).rejects.toThrow("unavailable during a summoned turn");
@@ -336,8 +329,8 @@ describe("a task's own group folder", () => {
   it("the agent names a group-scoped task's parent group, and none for the owner's task or one with no record", async () => {
     const { agent } = setup({ runtimes: ON });
     let parent: string | undefined = GROUP;
-    Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "parentKeyOf" ? () => parent : () => undefined) }) });
-    const { deps } = (agent as unknown as { liveSessionManager: { deps: { subsessionContext(key: string): { groupScope: boolean; groupKey?: string } } } }).liveSessionManager;
+    Object.assign(agentInternals(agent).subsessionWiring, { service: new Proxy({}, { get: (_target, name) => (name === "parentKeyOf" ? () => parent : () => undefined) }) });
+    const { deps } = agentInternals(agent).liveSessionManager as unknown as { deps: { subsessionContext(key: string): { groupScope: boolean; groupKey?: string } } };
     expect(deps.subsessionContext("task:s1")).toMatchObject({ groupScope: true, groupKey: GROUP });
     parent = OWNER;
     expect(deps.subsessionContext("task:s1")).toMatchObject({ groupScope: false });
@@ -353,9 +346,9 @@ describe("everything else stays on Claude", () => {
   it("hands the selector a task's parent and scope: the owner's task on a listed model is chosen for OpenCode, a group's is not", async () => {
     const { agent } = setup({ runtimes: ON });
     let parent: string | undefined = OWNER;
-    Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "modelFor" ? () => GPT : name === "parentKeyOf" ? () => parent : () => undefined) }) });
+    Object.assign(agentInternals(agent).subsessionWiring, { service: new Proxy({}, { get: (_target, name) => (name === "modelFor" ? () => GPT : name === "parentKeyOf" ? () => parent : () => undefined) }) });
     oc.choices.length = 0;
-    const deps = (agent as unknown as { liveSessionManager: { deps: { opencode: { chooseRuntime(key: string): unknown }; getModelOverride(key: string): string | undefined } } }).liveSessionManager.deps;
+    const deps = (agentInternals(agent).liveSessionManager as unknown as { deps: { opencode: { chooseRuntime(key: string): unknown }; getModelOverride(key: string): string | undefined } }).deps;
     expect(deps.getModelOverride("task:s1")).toBe(GPT);
     expect(deps.opencode.chooseRuntime("task:s1")).toEqual({ runtime: "opencode", model: { providerID: "openai", modelID: "gpt-6.1-sol" } });
     parent = GROUP;
@@ -511,7 +504,7 @@ describe("/summon and a conversation on OpenCode", () => {
     await drainQueue(agent);
     expect(prompts()).toHaveLength(1);
     // It waits: told to the owner right away, since nothing but a model switch lets it run.
-    (agent as unknown as { deferredTurns: { poll(): void } }).deferredTurns.poll();
+    agentInternals(agent).deferredTurns.poll();
     await waitFor(() => expect(tg.delivered.find((d) => d.chatId === OWNER_CHAT)?.text).toContain("once you switch to a Claude model"));
     expect(tg.delivered.filter((d) => d.chatId === GROUP_CHAT)).toEqual([]);
     expect(prompts()).toHaveLength(1);
@@ -600,7 +593,7 @@ describe("group chats on OpenCode (runtimes.opencode.groups)", () => {
     // The owner's session and conversation, on its shared prompt; no refusal line to the group.
     expect(summoned.sessionID).toBe(own.sessionID);
     expect(summoned.system).toContain(SHARED_PROMPT_MARK);
-    expect((agent as unknown as { deferredTurns: { has(key: string): boolean } }).deferredTurns.has(OWNER)).toBe(false);
+    expect(agentInternals(agent).deferredTurns.has(OWNER)).toBe(false);
     await agent.stop();
   });
 
@@ -758,7 +751,7 @@ describe("a silent turn on OpenCode that wrote a message as plain text", () => {
   }
 
   async function heartbeat(agent: AgentInstance, n: number, during: (sessionID: string) => Promise<void>): Promise<void> {
-    const done = (agent as unknown as { backgroundTurns: { processContinuity(...args: unknown[]): Promise<unknown> } })
+    const done = agentInternals(agent)
       .backgroundTurns.processContinuity(formatTomoEvent("heartbeat", "Free time."), OWNER, undefined, raw("heartbeat"), "heartbeat");
     await waitFor(() => expect(prompts()).toHaveLength(n));
     const sessionID = prompts()[n - 1]!.sessionID;

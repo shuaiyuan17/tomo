@@ -261,6 +261,12 @@ export class LiveSessionManager {
     };
   }
 
+  /** Does the key's live session have background work a compact reload would cut? */
+  hasBackgroundWork(key: string): boolean {
+    const state = this.backgroundState(key);
+    return state.activeBackgroundTasks > 0 || state.awaitingTaskReport;
+  }
+
   /**
    * The session key whose live session (or registry link) is this SDK
    * session id: what `tomo lcm` is given.

@@ -14,7 +14,7 @@ import {
   privateReplyTargetFromSessionKey,
 } from "../sessions/keys.js";
 import type { ReplyTarget } from "../sessions/types.js";
-import type { OwnerErrorNotifier } from "./owner-error-notice.js";
+import { OwnerErrorNotifier } from "./owner-error-notice.js";
 import type { OwnerNoticeTarget } from "./turn-runner.js";
 
 export interface OwnerNoticesDeps {
@@ -24,7 +24,6 @@ export interface OwnerNoticesDeps {
   isStopping(): boolean;
   /** End time of each session's last successful turn (owned by the Agent). */
   lastGoodTurnAt: Map<string, number>;
-  ownerErrorNotifier: OwnerErrorNotifier;
   /** The doorbell's route for the owner's private chat (agent/doorbell.ts): the chat itself, or the app conversation. */
   routeNotice?(target: { channel: Channel; chatId: string }): { channel: Channel; chatId: string };
   /** Record a routed notice in the owner's conversation (the transcript the app reads). Throws when it could not be written. */
@@ -45,7 +44,11 @@ export class OwnerNotices {
     this.sessions = deps.sessions;
     this.router = deps.router;
     this.lastGoodTurnAt = deps.lastGoodTurnAt;
-    this.ownerErrorNotifier = deps.ownerErrorNotifier;
+    // Rate-limited DMs for errors kept out of a chat, sent through this object.
+    this.ownerErrorNotifier = new OwnerErrorNotifier({
+      send: (text, report) => this.sendOwnerNotice(text, report.deliverTo),
+      enabled: () => config.notifyOwnerOnSuppressedErrors !== false,
+    });
   }
 
   private get stopping(): boolean {

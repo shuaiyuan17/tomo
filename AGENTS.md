@@ -46,7 +46,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 
 - `src/cli.ts`, `src/cli/`: commands; `cli/start.ts` wires the daemon.
 - `src/config.ts`: the config, built at import from `config.json` and the environment; `src/config/`: one module per section.
-- `src/agent.ts`: the `Agent`: takes channels (`addChannel`), starts and stops, notifies the owner, and is what the CLI and cron call. `src/agent/agent-parts.ts`: the collaborators it is built from, in order, and `toolPorts`, the ones Tomo's MCP tools are built from. `src/agent/`: the collaborators: ingress (`inbound-dispatcher.ts`, the front door; `inbound-queue.ts`, accepted work until its turn starts), turn execution, delivery.
+- `src/agent.ts`: the `Agent`: takes channels (`addChannel`), starts and stops, notifies the owner, and is what the CLI and cron call. `src/agent/agent-parts.ts`: `buildAgentParts`, the collaborators it is built from, in build order (`src/agent/AGENTS.md`), and `toolPorts`, the ones Tomo's MCP tools are built from. `src/agent/`: the collaborators: ingress (`inbound-dispatcher.ts`, the front door; `inbound-queue.ts`, accepted work until its turn starts), turn execution, delivery.
 - `src/owner.ts`, `router.ts`, `people.ts`: who is who, admission, session keys, summons.
 - `src/channels/`: Telegram, iMessage (`imsg`), local web. `src/web/`: the supervised HTTP/SSE process. `web/`: the browser UI.
 - `src/sessions/`: registry, transcripts, pending notes, summons. `src/lcm/`: context management. `src/memory/`: the memory tools' store.

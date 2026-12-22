@@ -3,6 +3,7 @@
 Rules that cross files; module headers hold the detail. Sub-sessions: `subsessions/AGENTS.md`. Compaction, nudges, the spawn gate: `src/lcm/AGENTS.md`.
 
 - Agent owns startup and shutdown; `maintenance.ts` owns the background timers and gives shutdown the pending OAuth refresh to drain before sessions close.
+- **The Agent's parts** (`buildAgentParts`, `agent-parts.ts`) are consts in build order in one function, each reaching only those above it. A later part is reached only through a named port, for a true cycle, read once the agent is built. Lint (`no-use-before-define` on that file) enforces the order, inside closures too. Read a part when called: never pass a part's method or destructure one out of it, since tests patch instances and prototypes after construction. The Agent holds `state` (what it changes after build, which parts read when called) and `parts`; parts never see the Agent.
 - `session-usage.ts`: only committed ledger rows advance cost, token totals and resume baselines.
 - Per-turn facts live on the request or its `ReplyContext`, never in a flag on the session.
 
@@ -107,7 +108,7 @@ SHARED leaves out the MEMORY.md lines linking into `private/`, `private/MEMORY.m
 | The owner's own cron job, heartbeat, rollup or other background turn | as the owner's message |
 | A delegate the owner's own private turn asked for | as the owner's message |
 
-- Chosen at DISPATCH (`AgentParts.promptVariantFor`): required = `!isOwnAudienceTurn(key)`, preferred = `hasActiveSummonInto(key)` (which also expires a summon, so full returns with no event). Group and task sessions have one prompt.
+- Chosen at DISPATCH (`promptVariantFor`, `agent-parts.ts`): required = `!isOwnAudienceTurn(key)`, preferred = `hasActiveSummonInto(key)` (which also expires a summon, so full returns with no event). Group and task sessions have one prompt.
 - Switching closes and resumes from disk only when nothing would be cut (`variantSwitchBlocker`), never stopping background work; each reload misses the cache. Not `retireWhenIdle`: the waiting turn would run on the old prompt.
 - Cannot close: a preferred turn runs as is; a required one waits at the queue head up to `PROMPT_VARIANT_SWITCH_WAIT_MS`, then is refused with no model call and WAITS (`deferred-group-turns.ts`), silent in the group, later group turns behind it, until `sharedTurnReadiness` allows: messages as `received` inbox rows, delegates and restart notices as `deferred_turns` rows (gone once the model has the prompt), jobs in the scheduler. The owner is told privately after 30 minutes and on give-up (`inboxReplayMaxAgeMinutes`).
 - `markOwnerPrivate` (owner audience, `prompt="full"`) notes drain only into the owner's own turn already on the full prompt (`turnRunsOnFullPrompt`), else wait. The memory check's urgent note is one: fixed text and count, queued with its findings' marks in one write (`queueMemoryCheckNoteWith`); findings count as covered only by a queued, saved, not-in-flight note (`hasQueuedMemoryCheckNote`); dropped once `memory.verify.act` is off. `pending_notes` can be dumped: never put private text in one.

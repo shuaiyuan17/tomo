@@ -6,7 +6,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { randomUUID } from "node:crypto";
-import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetConfig, waitFor, agentInternals } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
 
@@ -38,7 +38,7 @@ describe("the web's access to sub-sessions", () => {
     const changed = vi.fn();
     agent.onSubsessionsChanged(changed);
     const { webSessionId } = await import("../src/web/owner.js");
-    const sessions = (agent as unknown as { sessions: { ensureEntry: (key: string) => unknown; setChatTitle: (key: string, title: string) => void } }).sessions;
+    const sessions = agentInternals(agent).sessions;
     sessions.ensureEntry("telegram:-100");
     sessions.setChatTitle("telegram:-100", "Book club");
     const mine = agent.subsessions!.spawn("dm:alex", { title: "Mine", brief: "Do mine." });
@@ -106,7 +106,7 @@ describe("the web's access to sub-sessions", () => {
     const record = agent.subsessions!.get("s1")!;
     expect(record).toMatchObject({ status: "waiting", waitingOn: "owner" });
     const note = record.askViaMain!.note!;
-    const notes = (agent as unknown as { pendingNotesQueue: { hasNote: (key: string, p: (n: string) => boolean) => boolean; peekNotes: (key: string) => string[] } }).pendingNotesQueue;
+    const notes = agentInternals(agent).pendingNotesQueue;
     const { messageNoteNameOf } = await import("../src/agent/subsessions/notes.js");
     const isQuestion = (n: string) => messageNoteNameOf(n) === note;
     // The group's session has taken the question into a turn (it may be asking the group now).
@@ -132,12 +132,12 @@ describe("the web's access to sub-sessions", () => {
   it("takes back a group task's question the group has not read yet when the owner answers it from the panel", async () => {
     const agent = await boot();
     // The group's session does not get to read the question first.
-    (agent as unknown as { wakes: { message: (key: string) => void } }).wakes.message = () => {};
+    agentInternals(agent).wakes.message = () => {};
     agent.subsessions!.spawn("telegram:-100", { title: "A group's", brief: "b" });
     await waitFor(() => expect(agent.subsessions!.get("s1")?.status).toBe("active"));
     expect(await agent.subsessions!.ask("task:s1", "Which venue?")).toMatchObject({ ok: true });
     const note = agent.subsessions!.get("s1")!.askViaMain!.note!;
-    const notes = (agent as unknown as { pendingNotesQueue: { peekNotes: (key: string) => string[] } }).pendingNotesQueue;
+    const notes = agentInternals(agent).pendingNotesQueue;
     const { messageNoteNameOf } = await import("../src/agent/subsessions/notes.js");
     const named = (key: string) => notes.peekNotes(key).map((n) => messageNoteNameOf(n));
     expect(named("telegram:-100")).toContain(note);
@@ -156,7 +156,7 @@ describe("the web's access to sub-sessions", () => {
     const moved = (agent.subsessions as unknown as { store: { transition: (id: string, e: string, o: object) => { ok: boolean } } })
       .store.transition("s1", "wait_external", { reason: "waiting for its scheduled check-back", expectFrom: ["active"] });
     expect(moved.ok).toBe(true);
-    const background = vi.spyOn(agent, "hasBackgroundWork").mockImplementation((key) => key === "task:s1");
+    const background = vi.spyOn(agentInternals(agent).liveSessionManager, "hasBackgroundWork").mockImplementation((key) => key === "task:s1");
     const web = agent.webSubsessions()!;
     expect(web.list().tasks[0]).toMatchObject({ id: "s1", status: "waiting", waitingOn: "external", background: true });
     expect(web.get("s1")).toMatchObject({ background: true });
@@ -217,7 +217,7 @@ describe("the web's access to sub-sessions", () => {
     agent.subsessions!.spawn("dm:alex", { title: "Mine", brief: "b" });
     agent.subsessions!.spawn("telegram:-100", { title: "A group's", brief: "b" });
     const url = (n: number) => `https://github.com/acme/app/pull/${n}`;
-    const result = (key: string, command: string, output: string) => (agent as unknown as { handleToolResult: (...args: unknown[]) => void })
+    const result = (key: string, command: string, output: string) => agentInternals(agent)
       .handleToolResult(key, "Bash", output, false, undefined, { command, startedAt: Date.now() });
     result("task:s1", "gh pr create --fill", url(1));
     result("task:s1", "gh pr create --fill", url(1));
@@ -277,7 +277,7 @@ describe("the web's access to sub-sessions", () => {
     expect(web.list(undefined, G).tasks.find((t) => t.id === "s2")).toMatchObject({ ownerAction: "Book the room", reportSeq: 1, group: { sessionId: expect.any(String) } });
     // Not for a client that did not ask for groups' tasks.
     expect(web.done("s2", 1)).toEqual({ ok: false, reason: "unknown" });
-    const notes = (agent as unknown as { pendingNotesQueue: { peekNotes: (key: string) => string[] } }).pendingNotesQueue;
+    const notes = agentInternals(agent).pendingNotesQueue;
     const { messageNoteNameOf } = await import("../src/agent/subsessions/notes.js");
     const doneNotes = (key: string) => notes.peekNotes(key).filter((n) => messageNoteNameOf(n)?.includes(":done-"));
     expect(doneNotes("dm:alex")).toEqual([]);

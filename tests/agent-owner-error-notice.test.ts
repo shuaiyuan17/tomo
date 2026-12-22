@@ -16,6 +16,8 @@ import {
   resetConfig,
   useRealAdmission,
   waitFor,
+  agentInternals,
+  agentState,
 } from "./helpers/agent-harness.js";
 import { OWNER_NOTICE_WINDOW_MS } from "../src/agent/owner-error-notice.js";
 import { TurnInterruptedError } from "../src/agent/sdk-result.js";
@@ -319,7 +321,7 @@ describe("owner notice for errors kept out of a chat", () => {
     it("a summoned group's failure is labelled as the group's and delivered to the owner's DM, with /rewind", async () => {
       const { agent, tg, im } = await setupTwo();
       tg.clearDelivered();
-      agent["router"].summonGroup("imessage", GROUP_CHAT);
+      agentInternals(agent).router.summonGroup("imessage", GROUP_CHAT);
 
       await groupMessageThatFails(agent, im);
 
@@ -350,10 +352,10 @@ describe("owner notice for errors kept out of a chat", () => {
 
   it("sends nothing for a failure that happens while Tomo is stopping", async () => {
     const { agent, tg, im } = await setup();
-    agent["stopping"] = true;
+    agentState(agent).stopping = true;
     await groupMessageThatFails(agent, im);
     await expectNoChangeFor(() => expect(tg.delivered).toEqual([]));
-    agent["stopping"] = false;
+    agentState(agent).stopping = false;
     await agent.stop();
   });
 
@@ -362,7 +364,7 @@ describe("owner notice for errors kept out of a chat", () => {
     await tg.simulateMessage(makeMsg({ chatId: "-100group", text: "@tomo hi", isGroup: true, isMentioned: true, chatTitle: "Team" }));
     await drainQueue(agent);
     tg.clearDelivered();
-    const internals = agent["backgroundTurns"];
+    const internals = agentInternals(agent).backgroundTurns;
 
     await internals.createUnownedTurnRequest("telegram:-100group")!.reject(new TurnInterruptedError());
     await expectNoChangeFor(() => expect(tg.delivered).toEqual([]));

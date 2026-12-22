@@ -180,10 +180,10 @@ async function reachOn(agent: AgentInstance, key: string): Promise<{ files: stri
  */
 async function opencodeGates(agent: AgentInstance, key: string): Promise<ToolGate> {
   let gates: readonly NamedGate[] | undefined;
-  const manager = (agent as unknown as { liveSessionManager: {
+  const manager = agentInternals(agent).liveSessionManager as unknown as {
     deps: { opencode: { runtime(key: string): Promise<unknown> } };
     createOpencodeSession(key: string, generation: number, model: { providerID: string; modelID: string }): Promise<unknown>;
-  } }).liveSessionManager;
+  };
   manager.deps.opencode.runtime = async () => ({
     prepare: async (request: { gates(): readonly NamedGate[] }) => { gates = request.gates(); throw new Error("no host here"); },
   });
@@ -451,7 +451,7 @@ describe.each(COMBINATIONS)("%s", (_name, settings, alone, steered) => {
     vi.spyOn(agent.subsessions!, "modelFor").mockReturnValueOnce(model);
     const choose = vi.spyOn(selector, "chooseRuntime");
     try {
-      const choice = agent["liveSessionManager"]["deps"].opencode!.chooseRuntime(key);
+      const choice = agentInternals(agent).liveSessionManager["deps"].opencode!.chooseRuntime(key);
       expect(choice.runtime).toBe(full ? "opencode" : "claude");
       expect(choose.mock.lastCall?.[0].task).toEqual({ parentKey: GROUP, groupScope: !full, ...(full ? { ownerEquivalent: true } : {}) });
     } finally {

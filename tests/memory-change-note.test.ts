@@ -14,6 +14,8 @@ import {
   mockSdk,
   mockWorkspace,
   resetConfig,
+  agentInternals,
+  agentState,
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
@@ -31,7 +33,7 @@ describe("memory change note on a live session", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const store = (agent as unknown as { sessions: { getPendingNotes(key: string): string[] } }).sessions;
+    const store = agentInternals(agent).sessions;
 
     mockWorkspace.promptContext = { memory: ["- [Travel](travel.md)"], people: [] };
     await tg.simulateMessage(makeMsg({ text: "hello" }));
@@ -90,7 +92,7 @@ describe("memory change note on a live session", () => {
       await tg.simulateMessage(makeMsg({ text: "hello" }));
       await drainQueue(agent);
       const key = mockSdk.promptsBySession.at(-1)!.sessionKey;
-      const a = agent as unknown as Internals;
+      const a = agentInternals(agent) as unknown as Internals;
       return { agent, key, a, deps: a.turnRunner.deps };
     }
 
@@ -138,11 +140,11 @@ describe("memory change note on a live session", () => {
 
     it("a change too large to list keeps the session, and the next turn is told to read the memory again", async () => {
       const { agent, key } = await liveAgent();
-      const live = (agent as unknown as { liveSessionManager: { liveSessions: Map<string, unknown> } }).liveSessionManager.liveSessions;
+      const live = (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, unknown> }).liveSessions;
       const first = live.get(key);
       mockWorkspace.promptContext = { memory: ["# New heading", "- [Travel](travel.md)"], people: [] };
       mockSdk.promptsBySession = [];
-      const tg = (agent as unknown as { channels: MockChannel[] }).channels.find((c) => c.name === "telegram")!;
+      const tg = (agentState(agent).channels as MockChannel[]).find((c) => c.name === "telegram")!;
       await tg.simulateMessage(makeMsg({ text: "next" }));
       await drainQueue(agent);
       expect(live.get(key)).toBe(first);

@@ -276,7 +276,7 @@ describe("a start on a disk that changed", () => {
     for (const path of [join(A, "f.txt"), join(B, "f.txt"), join(mockConfig.workspaceDir, "notes", "n.md"), "/etc/hosts"]) {
       expect(await reads(path), path).toBe(false);
       expect(await judge(GROUP, "Write", { file_path: path, content: "x" }), path).toBe("deny");
-      expect(agent["sessionAccess"].isAttachmentBarred(GROUP, path), path).toBe(true);
+      expect(agentInternals(agent).sessionAccess.isAttachmentBarred(GROUP, path), path).toBe(true);
     }
     for (const tool of ["Grep", "Glob", "LS"]) expect(await judge(GROUP, tool, { path: A, pattern: "x" }), tool).toBe("deny");
     expect(agent.toolPorts.access.mayAskOwner(GROUP, GROUP)).toBe(false);

@@ -20,6 +20,7 @@ import {
   mockSdk,
   peekPendingNotes,
   resetConfig,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
@@ -250,12 +251,12 @@ describe("send_message direct mode", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    agent["router"].summonGroup("telegram", "-987");
+    agentInternals(agent).router.summonGroup("telegram", "-987");
 
     const result = await agent.toolPorts.send.sendToSession("telegram:-987", "hello group", "dm:alice");
 
     expect(result).toEqual({ ok: true });
-    expect(agent["sessions"].get("telegram:-987").messages.at(-1)?.content)
+    expect(agentInternals(agent).sessions.get("telegram:-987").messages.at(-1)?.content)
       .toBe("[via dm:alice (summoned)] hello group");
     const summonNotes = peekPendingNotes(agent, "telegram:-987");
     expect(summonNotes).toHaveLength(1);
@@ -276,16 +277,16 @@ describe("send_message direct mode", () => {
     await firstAgent.stop();
 
     const secondAgent = new Agent();
-    const drained = secondAgent["drainPendingNotes"]("telegram:12345");
+    const drained = agentInternals(secondAgent).drainPendingNotes("telegram:12345");
     expect(drained).toContain(
       'Tomo from another session sent the following message to this conversation earlier: "survive restart"',
     );
     // The turn that carried it ended (until then a crash re-delivers it).
-    secondAgent["pendingNotesQueue"].settle("telegram:12345", drained);
+    agentInternals(secondAgent).pendingNotesQueue.settle("telegram:12345", drained);
     await secondAgent.stop();
 
     const thirdAgent = new Agent();
-    expect(thirdAgent["drainPendingNotes"]("telegram:12345")).toBe("");
+    expect(agentInternals(thirdAgent).drainPendingNotes("telegram:12345")).toBe("");
     await thirdAgent.stop();
   });
 

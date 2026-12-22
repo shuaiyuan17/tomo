@@ -119,6 +119,18 @@ export default tseslint.config(
     files: ["src/runtime/opencode/load.ts"],
     rules: { "no-restricted-syntax": ["error", DYNAMIC_OPENCODE_PACKAGE] },
   },
+  // The agent's parts are consts in build order: a part reaches only those
+  // above it, a later one only through a named port. `variables` also flags a
+  // later const read inside a closure, which the compiler lets through.
+  {
+    files: ["src/agent/agent-parts.ts"],
+    rules: {
+      "@typescript-eslint/no-use-before-define": ["error", { functions: false, classes: true, variables: true, typedefs: false, ignoreTypeReferences: true }],
+      // The composition root is one flat list of constructions whose order the
+      // rule above checks; splitting it would need parameter plumbing between parts.
+      "max-lines-per-function": "off",
+    },
+  },
   // The two classic hook rules only. The plugin's v7 React Compiler rules
   // (refs, set-state-in-effect, purity, ...) are left off: the web UI does not
   // use the Compiler, and those rules mostly flag code it could not optimise.

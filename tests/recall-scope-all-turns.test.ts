@@ -52,6 +52,7 @@ import {
   mockSdk,
   resetConfig,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import {
@@ -98,11 +99,7 @@ function recallTool(agent: AgentType, sessionKey: string): SdkTool {
   return found;
 }
 
-interface Internals {
-  router: { summonGroup(channel: string, chatId: string, identity?: string): void };
-  liveSessionManager: { hasSharedPrompt(key: string): boolean | undefined };
-}
-const internals = (agent: AgentInstance) => agent as unknown as Internals;
+const internals = (agent: AgentInstance) => agentInternals(agent);
 
 const ownerMsg = (text: string) => makeMsg({ chatId: OWNER_CHAT, text });
 const groupMsg = (text: string) => makeMsg({

@@ -6,7 +6,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, SessionStore, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { WebChannel } from "../src/channels/web.js";
 import { watchBus } from "../src/watch/bus.js";
 import { WebData } from "../src/web/data.js";
@@ -138,7 +138,7 @@ describe("web routing through the real Agent", () => {
     mockSdk.responseFn = async (text) => { if (text.includes("FIRST")) { await gate; return "Shared first block"; } return "Shared correction block"; };
     const first = randomUUID(); const second = randomUUID(); const third = randomUUID();
     if (source === "web") await web.receive({ requestId: first, text: "FIRST" }); else await sendProvider("FIRST");
-    const live = () => (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { pendingSteers: unknown[]; isBusy(): boolean }> } }).liveSessionManager.liveSessions.get("dm:owner")!;
+    const live = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: unknown[]; isBusy(): boolean }> }).liveSessions.get("dm:owner")!;
     await waitFor(() => expect(live()?.isBusy()).toBe(true));
     await web.receive({ requestId: second, text: "SECOND correction" });
     await web.receive({ requestId: third, text: "THIRD correction" });
@@ -158,7 +158,7 @@ describe("web routing through the real Agent", () => {
   it("keeps new owner input out of a summoned group's active audience", async () => {
     // This guard is separate from the read-only group API: a summoned group
     // may be running on the very same canonical owner DM key.
-    const audience = vi.spyOn(agent["turnScope"], "isOwnAudienceTurn").mockReturnValue(false);
+    const audience = vi.spyOn(agentInternals(agent).turnScope, "isOwnAudienceTurn").mockReturnValue(false);
     let release!: () => void; mockSdk.responseFn = async () => { await new Promise<void>((resolve) => { release = resolve; }); return "Reply"; };
     await web.receive({ requestId: randomUUID(), text: "first" }); await waitFor(() => expect(release).toBeTypeOf("function"));
     const second = randomUUID(); await web.receive({ requestId: second, text: "private correction" });
@@ -243,7 +243,7 @@ describe("web routing through the real Agent", () => {
     await sendProvider("ROOT");
     await waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(1));
     const requestId = randomUUID(); await web.receive({ requestId, text: "Correction" });
-    const live = () => (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { pendingSteers: unknown[]; close(): void }> } }).liveSessionManager.liveSessions.get("dm:owner")!;
+    const live = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: unknown[]; close(): void }> }).liveSessions.get("dm:owner")!;
     await waitFor(() => expect(live().pendingSteers).toHaveLength(1));
     expect(web.request(requestId)).toMatchObject({ state: "running", handedOff: true });
     // The SDK child goes away (crash, OOM) before anything is echoed.
@@ -267,7 +267,7 @@ describe("web routing through the real Agent", () => {
       return "Answer";
     };
     await sendProvider("FIRST"); await waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(1));
-    const internal = (agent as unknown as { inboundQueue: { processInboundItems(...args: unknown[]): Promise<void> } }).inboundQueue;
+    const internal = agentInternals(agent).inboundQueue;
     const original = internal.processInboundItems.bind(internal);
     const preparation = vi.spyOn(internal, "processInboundItems").mockImplementationOnce(async (...args) => { await preparationGate; return original(...args); });
     const id = randomUUID(); await web.receive({ requestId: id, text: "PRIVATE" });
@@ -345,7 +345,7 @@ describe("web routing through the real Agent", () => {
     await waitFor(() => expect(release).toBeTypeOf("function"));
     const requestId = randomUUID();
     await web.receive({ requestId, text: "queued before restore" });
-    const commands = (agent as unknown as { commands: { isRestoring: boolean } }).commands;
+    const commands = agentInternals(agent).commands;
     const restoring = vi.spyOn(commands, "isRestoring", "get").mockReturnValue(true);
     release(); await drainQueue(agent);
     expect(web.request(requestId).state).toBe("refused");
@@ -377,7 +377,7 @@ it.each(["background", "audience"])("rechecks web steering after async ingress p
     return "Private browser answer";
   };
   await sendProvider("FIRST"); await waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(1));
-  const internal = (agent as unknown as { inboundQueue: { processInboundItems(...args: unknown[]): Promise<void> } }).inboundQueue;
+  const internal = agentInternals(agent).inboundQueue;
   const original = internal.processInboundItems.bind(internal);
   const preparation = vi.spyOn(internal, "processInboundItems").mockImplementationOnce(async (...args) => { await preparationGate; return original(...args); });
   const id = randomUUID(); await web.receive({ requestId: id, text: "PRIVATE" });
@@ -387,10 +387,10 @@ it.each(["background", "audience"])("rechecks web steering after async ingress p
   if (change === "background") {
     background = agent.handleCronMessage("BACKGROUND", "dm:owner");
     releaseFirst(); await waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(2));
-  } else audience = vi.spyOn(agent["turnScope"], "isOwnAudienceTurn").mockReturnValue(false);
+  } else audience = vi.spyOn(agentInternals(agent).turnScope, "isOwnAudienceTurn").mockReturnValue(false);
   releasePreparation();
   await waitFor(() => expect(store().get("dm:owner").messages.some((m) => m.content === "PRIVATE")).toBe(true));
-  const live = (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { pendingSteers: unknown[]; idleWaiters: unknown[] }> } }).liveSessionManager.liveSessions.get("dm:owner")!;
+  const live = (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: unknown[]; idleWaiters: unknown[] }> }).liveSessions.get("dm:owner")!;
   // Declined at injection: handed back to the session FIFO (requeued), not
   // parked in send() around it, and nothing reached the SDK input queue.
   await waitFor(() => expect(statesOf(id).slice(-2)).toEqual(["running", "queued"]));

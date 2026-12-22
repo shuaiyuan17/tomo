@@ -8,7 +8,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockConfig, resetConfig } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockConfig, resetConfig, agentInternals } from "./helpers/agent-harness.js";
 import { describeSessionModel, modelChoices } from "../src/agent/model-switch.js";
 import { WebChannel, type WebModelAccess } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
@@ -40,7 +40,7 @@ describe("model switch from the web (agent side)", () => {
     writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: "claude-haiku-4-5", litellm }) + "\n");
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
     await drainQueue(agent);
-    const internals = agent as unknown as Internals;
+    const internals = agentInternals(agent);
     expect(internals.liveSessionManager.isAlive("dm:owner")).toBe(true);
 
     const before = agent.webModelView("dm:owner");
@@ -50,7 +50,7 @@ describe("model switch from the web (agent side)", () => {
     expect(savedOverrides()?.["dm:owner"]).toBe("claude-sonnet-5-6");
     expect(JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8"))).toMatchObject({ model: "claude-haiku-4-5", litellm });
     expect(internals.liveSessionManager.isAlive("dm:owner")).toBe(false);
-    expect((agent as unknown as { sessions: SessionStore }).sessions.getSdkSessionId("dm:owner")).toBe("mock-sdk-session-123");
+    expect(agentInternals(agent).sessions.getSdkSessionId("dm:owner")).toBe("mock-sdk-session-123");
     expect(agent.webModelView("dm:owner")).toMatchObject({ model: { id: "claude-sonnet-5-6", label: "Sonnet 5.6 (fast)" }, overridden: true });
 
     // The chat command reads the same override.
@@ -77,7 +77,7 @@ describe("model switch from the web (agent side)", () => {
     agent.addChannel(new MockChannel("telegram"));
     writeFileSync(agentEnv.configFilePath, "{}\n");
     const current = mockConfig.model;
-    const dispatches = (agent as unknown as Internals).liveSessionManager.dispatches;
+    const dispatches = (agentInternals(agent) as unknown as Internals).liveSessionManager.dispatches;
     dispatches.set("dm:owner", new Set([{ interrupted: false }]));
     expect(agent.webModelView("dm:owner").busy).toBe(true);
     expect(agent.switchModelFromWeb("dm:owner", "haiku", current)).toMatchObject({ ok: false, reason: "turn_in_flight" });

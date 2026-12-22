@@ -17,6 +17,7 @@ import {
   makeMsg,
   mockSdk,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 import { mockConfig } from "./helpers/agent-mocks.js";
 import { readLedgerStarted } from "../src/usage/ledger.js";
@@ -32,7 +33,7 @@ function models(n: number) {
 
 /** The Agent privates these tests reach: the ledger's write chain, the live session map, the registry. */
 function internals(agent: Agent) {
-  return { usageLedger: agent["usageLedger"], liveSessionManager: agent["liveSessionManager"], sessions: agent["sessions"] };
+  return { usageLedger: agentInternals(agent).usageLedger, liveSessionManager: agentInternals(agent).liveSessionManager, sessions: agentInternals(agent).sessions };
 }
 
 function ledgerRows(): Array<Record<string, unknown>> {

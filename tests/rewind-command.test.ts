@@ -18,7 +18,7 @@ vi.mock("../src/agent/shutdown-step.js", async (importOriginal) => {
 const prepare = vi.hoisted(() => vi.fn());
 const discard = vi.hoisted(() => vi.fn());
 vi.mock("../src/agent/session-rewind.js", async (importOriginal) => ({ ...await importOriginal<typeof import("../src/agent/session-rewind.js")>(), prepareSessionRewind: prepare }));
-import { Agent, MockChannel, SessionStore, expectNoChangeFor, installAgentTestHooks, resetConfig, mockSdk, drainQueue, makeMsg } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, resetConfig, mockSdk, drainQueue, makeMsg, agentInternals, agentState } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
 beforeEach(() => {
@@ -31,7 +31,7 @@ function setup() {
   const agent = new Agent();
   const channel = new MockChannel("telegram");
   agent.addChannel(channel);
-  const store = (agent as unknown as { sessions: InstanceType<typeof SessionStore> }).sessions;
+  const store = agentInternals(agent).sessions;
   store.setSdkSessionId("dm:example", "source-example");
   return { agent, channel, store };
 }
@@ -114,7 +114,7 @@ describe("/rewind", () => {
     const { agent, channel, store } = setup();
     try {
       prepare.mockImplementationOnce(async () => {
-        if (failure === "shutdown") (agent as unknown as { stopping: boolean }).stopping = true;
+        if (failure === "shutdown") agentState(agent).stopping = true;
         return {
           sessionId: "fork-example", discard,
           assertUnchanged: () => { if (failure === "snapshot") throw new Error("History changed"); },
@@ -128,7 +128,7 @@ describe("/rewind", () => {
       expect(channel.sent.at(-1)?.text).toContain("Could not rewind");
       if (failure !== "registry") expect(publish).not.toHaveBeenCalled();
     } finally {
-      (agent as unknown as { stopping: boolean }).stopping = false;
+      agentState(agent).stopping = false;
       await agent.stop();
     }
   });
@@ -146,8 +146,7 @@ describe("/rewind", () => {
       await vi.waitFor(() => expect(mockSdk.promptsBySession).toHaveLength(1));
       // Sent while the turn is stuck: steered into it, so it goes with it.
       await channel.simulateMessage(makeMsg({ chatId: "owner-example", senderId: "owner-example", text: "Still there?" }));
-      const live = () => (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { steeredRequestCount(): number }> } })
-        .liveSessionManager.liveSessions.get("dm:example");
+      const live = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { steeredRequestCount(): number }> }).liveSessions.get("dm:example");
       await vi.waitFor(() => expect(live()?.steeredRequestCount()).toBe(1));
       // A cron queued behind the stuck turn: runs after the rewind, on the fork.
       const cron = agent.handleCronMessage("Scheduled check", "dm:example");
@@ -203,11 +202,11 @@ describe("/rewind", () => {
   it("stops a first turn that is still building its session (not yet busy), so it never runs", async () => {
     const { agent, channel, store } = setup();
     store.clearSdkSessionId("dm:example");
-    const manager = (agent as unknown as { liveSessionManager: {
+    const manager = agentInternals(agent).liveSessionManager as unknown as {
       deps: { buildExternalMcpServers: (key: string) => Promise<Record<string, unknown>> };
       liveSessionCreates: Map<string, unknown>;
       isBusy(key: string): boolean;
-    } }).liveSessionManager;
+    };
     let finishBuild!: () => void;
     const slowSetup = new Promise<void>((resolve) => { finishBuild = resolve; });
     const build = manager.deps.buildExternalMcpServers;
@@ -235,12 +234,12 @@ describe("/rewind", () => {
 
   it("a session build that outlives the rewind's wait budget is discarded; the next request resumes the fork", async () => {
     const { agent, channel, store } = setup();
-    const manager = (agent as unknown as { liveSessionManager: {
+    const manager = agentInternals(agent).liveSessionManager as unknown as {
       deps: { buildExternalMcpServers: (key: string) => Promise<Record<string, unknown>> };
       liveSessionCreates: Map<string, unknown>;
       liveSessions: Map<string, { isAlive(): boolean }>;
       suspendForRewind(key: string, timeoutMs?: number): Promise<unknown>;
-    } }).liveSessionManager;
+    };
     const suspend = manager.suspendForRewind.bind(manager);
     manager.suspendForRewind = (key) => suspend(key, 30); // a budget the build outlives
     let finishBuild!: () => void;
@@ -279,7 +278,7 @@ describe("/rewind", () => {
       return { sessionId: "fork-example", count, preview: "Request to edit", assertUnchanged: () => {}, discard };
     });
     const publish = vi.spyOn(store, "replaceSdkSessionId");
-    const holds = () => (agent as unknown as { liveSessionManager: { sessionHolds: Map<string, unknown> } }).liveSessionManager.sessionHolds;
+    const holds = () => (agentInternals(agent).liveSessionManager as unknown as { sessionHolds: Map<string, unknown> }).sessionHolds;
     const pending = command(channel);
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     expect(holds().size).toBe(1);
@@ -299,7 +298,7 @@ describe("/rewind", () => {
   it("shutdown does not hang on a prepare that never returns, and still releases the hold", async () => {
     const { agent, channel, store } = setup();
     prepare.mockImplementationOnce(() => new Promise(() => {}));
-    const holds = () => (agent as unknown as { liveSessionManager: { sessionHolds: Map<string, unknown> } }).liveSessionManager.sessionHolds;
+    const holds = () => (agentInternals(agent).liveSessionManager as unknown as { sessionHolds: Map<string, unknown> }).sessionHolds;
     // The rewind step's 3 s deadline as 50 ms: what matters is that it is bounded, not its length.
     shutdownSteps.deadline = (label, ms) => (label === "rewind" ? 50 : ms);
     onTestFinished(() => { shutdownSteps.deadline = (_label, ms) => ms; });

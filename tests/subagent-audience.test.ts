@@ -14,7 +14,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, agentInternals } from "./helpers/agent-harness.js";
 import { agentEnv } from "./helpers/agent-mocks.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
@@ -299,7 +299,7 @@ describe("through the Agent, on every guard", () => {
   });
 
   let telegram: MockChannel;
-  const registry = (agent: AgentInstance) => agent["turnScope"].turnAudiences;
+  const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
   const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as SessionOptions;
   let calls = 0;
 
@@ -345,7 +345,7 @@ describe("through the Agent, on every guard", () => {
   }
   /** An event of the CLI's stream, as the key's live session gets it. */
   async function stream(agent: AgentInstance, key: string, event: unknown): Promise<void> {
-    const { liveSessions } = (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { handleEvent(event: unknown): Promise<void> }> } }).liveSessionManager;
+    const { liveSessions } = agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { handleEvent(event: unknown): Promise<void> }> };
     await liveSessions.get(key)!.handleEvent(event);
   }
   async function reach(key: string, agentId?: string) {
@@ -456,7 +456,7 @@ describe("through the Agent, on every guard", () => {
 
   it("the live session hands on which call an agent came of, and which calls are answered", async () => {
     const agent = await boot();
-    const scope = agent["turnScope"].subagentAudiences;
+    const scope = agentInternals(agent).turnScope.subagentAudiences;
     const matched = vi.spyOn(scope, "matched");
     const answered = vi.spyOn(scope, "answered");
     await stream(agent, DM, { type: "system", subtype: "task_started", task_type: "local_agent", task_id: "a1", tool_use_id: "toolu_x" });
@@ -482,7 +482,7 @@ describe("through the Agent, on every guard", () => {
       rmSync(join(mockConfig.tomoHome, "data", "subagent-audiences.json"), { force: true });
       const fresh = new Agent();
       started.add(fresh);
-      expect(fresh["turnScope"].subagentAudiences.audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
+      expect(agentInternals(fresh).turnScope.subagentAudiences.audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
     } finally { rmSync(summons); }
   });
 
@@ -495,7 +495,7 @@ describe("through the Agent, on every guard", () => {
       rmSync(join(mockConfig.tomoHome, "data", "subagent-audiences.json"), { force: true });
       const fresh = new Agent();
       started.add(fresh);
-      expect(fresh["turnScope"].subagentAudiences.audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
+      expect(agentInternals(fresh).turnScope.subagentAudiences.audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
     } finally { rmSync(summons); }
   });
 

@@ -6,7 +6,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, SessionStore, drainQueue, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace, useRealAdmission, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, drainQueue, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace, useRealAdmission, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { ContinuityRunner } from "../src/continuity.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { isStorableSessionKey } from "../src/cron/scope.js";
@@ -122,7 +122,7 @@ describe("a space", () => {
     await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === SPACE)).toBe(true));
     web.saveSpaceInstructions(spaceId, "Changed mid-turn.", instructionsRevision(""));
     // Not closed under the running turn: it would be run again.
-    const live = () => (agent as unknown as { liveSessionManager: { hasLiveSession(k: string): boolean } }).liveSessionManager.hasLiveSession(SPACE);
+    const live = () => agentInternals(agent).liveSessionManager.hasLiveSession(SPACE);
     expect(live()).toBe(true);
     release();
     await running;
@@ -205,7 +205,7 @@ describe("a space", () => {
     const running = web.receive({ requestId, text: "slow", targetId: spaceId }).then(() => drainQueue(agent));
     await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === SPACE)).toBe(true));
     web.deleteSpace(spaceId);
-    const live = () => (agent as unknown as { liveSessionManager: { hasLiveSession(k: string): boolean } }).liveSessionManager.hasLiveSession(SPACE);
+    const live = () => agentInternals(agent).liveSessionManager.hasLiveSession(SPACE);
     expect(live()).toBe(true);
     release();
     await running;
@@ -226,7 +226,7 @@ describe("a space", () => {
 
   it("is not admitted by the router while the space does not exist", async () => {
     useRealAdmission();
-    const router = (agent as unknown as { router: { isAllowed(c: string, id: string): boolean } }).router;
+    const router = agentInternals(agent).router;
     expect(router.isAllowed("web", SPACE)).toBe(false);
     web.createSpace("Rewrite");
     expect(router.isAllowed("web", SPACE)).toBe(true);
@@ -310,7 +310,7 @@ describe("a space that already has a conversation", () => {
   it("is not told what is queued for the owner's DM: notes, a heartbeat, a housekeeping nudge, a sub-session's report", async () => {
     mockSdk.responseFn = (text) => (text.includes('type="subsession-start"') ? "NO_REPLY" : ["ok"]);
     await agent.start();
-    (agent as unknown as { pendingNotesQueue: { queueNote(k: string, n: string): boolean } }).pendingNotesQueue
+    agentInternals(agent).pendingNotesQueue
       .queueNote(OWNER, formatTomoEvent("errors", "DM-NOTE-MARK", { name: "delivery" }));
     await (new ContinuityRunner(agent, null) as unknown as { fire(): Promise<void> }).fire();
     await agent.handleCronMessage(formatTomoEvent("context-nudge", "NUDGE-MARK: run lcm_prune"), OWNER, { showTyping: false, suppressDelivery: true });

@@ -21,6 +21,7 @@ import {
   mockSdk,
   resetConfig,
   useRealAdmission,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
@@ -32,7 +33,7 @@ const OWNER_HANDLE = "+15555550123";
 const STRANGER_GUID = "any;-;+15559999999";
 
 function sessionsOf(agent: Agent): { getEntry(key: string): unknown; listSdkSessionIds(): [string, string][] } {
-  return agent["sessions"];
+  return agentInternals(agent).sessions;
 }
 
 describe("DM admission (fails closed)", () => {
@@ -240,7 +241,7 @@ describe("owner-only private delivery", () => {
     store.setSdkSessionId("dm:sam", "sdk-former-identity");
     store.setReplyTarget("dm:sam", { channelName: "telegram", chatId: "222" });
     const agent = new Agent();
-    const resolve = (key: string) => agent["deliveryRouting"].resolvePrivateReplyTarget(key);
+    const resolve = (key: string) => agentInternals(agent).deliveryRouting.resolvePrivateReplyTarget(key);
     const owner = { channelName: "telegram", chatId: "12345" };
     expect(resolve("telegram:99999")).toEqual(owner);
     expect(resolve("dm:sam")).toEqual(owner);

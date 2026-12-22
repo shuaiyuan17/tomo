@@ -15,6 +15,7 @@ import {
   mockSdk,
   resetConfig,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { log } from "../src/logger.js";
@@ -55,7 +56,7 @@ interface Internals {
   promptVariantFor(key: string): { shared: boolean; required: boolean };
   steering: { steerNeedsSharedPrompt(key: string, items: unknown[]): boolean };
 }
-const internals = (agent: AgentInstance) => agent as unknown as Internals;
+const internals = (agent: AgentInstance) => agentInternals(agent) as unknown as Internals;
 
 function setup(overrides: Parameters<typeof resetConfig>[0] = {}): { agent: AgentInstance; tg: MockChannel } {
   resetConfig({
@@ -181,7 +182,7 @@ describe("the prompt variant each kind of turn runs on", () => {
     await tg.simulateMessage(groupMsg("@tomo group hello"));
     await drainQueue(agent);
     internals(agent).router.summonGroup("telegram", GROUP_CHAT);
-    await agent["backgroundTurns"].handleRestartForSession("System: GROUP-RESTART-NOTICE", GROUP);
+    await agentInternals(agent).backgroundTurns.handleRestartForSession("System: GROUP-RESTART-NOTICE", GROUP);
     await drainQueue(agent);
     expect(ran("GROUP-RESTART-NOTICE")).toEqual([{ session: OWNER, variant: "shared" }]);
     await agent.stop();
@@ -321,7 +322,7 @@ describe("steering and the prompt variant", () => {
       expect(ran("GROUP-MIDTURN")).toEqual([]);
     });
     // While it waits behind the owner's turn, shutdown can still find it.
-    const queued = [...agent["inboundQueue"].queuedInbound.values()];
+    const queued = [...agentInternals(agent).inboundQueue.queuedInbound.values()];
     expect(queued.some((work) => work.items.some((item) => item.message.text === "GROUP-MIDTURN"))).toBe(true);
 
     release();

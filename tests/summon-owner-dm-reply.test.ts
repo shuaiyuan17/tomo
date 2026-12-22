@@ -14,6 +14,7 @@ import {
   mockSdk,
   resetConfig,
   waitFor,
+  agentInternals,
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
@@ -36,7 +37,7 @@ interface Internals {
   router: { summonGroup(channel: string, chatId: string): void };
   liveSessionManager: { liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }> };
 }
-const internals = (agent: AgentInstance) => agent as unknown as Internals;
+const internals = (agent: AgentInstance) => agentInternals(agent) as unknown as Internals;
 
 let seq = 0;
 const ownerMsg = (text: string) => makeMsg({ id: `o${++seq}`, chatId: OWNER_CHAT, text });

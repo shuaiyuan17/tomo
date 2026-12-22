@@ -781,6 +781,16 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
   </div>;
 });
 
+/** `inert` leaves a focused frame its keys (Chromium): one on its way out lets go of them itself. */
+function useReleaseFrame(present: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (!present && focused instanceof HTMLIFrameElement && box.current?.contains(focused)) focused.blur();
+  }, [present]);
+  return box;
+}
+
 /**
  * A page or small app, full size, in an iframe sandboxed twice: this
  * attribute and the response's CSP (src/web/api/shelf.ts shelfPageCsp). It runs
@@ -800,7 +810,8 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
   };
   // Closing, it goes over the list, which is back already and is the Shelf.
   const present = useIsPresent();
-  return <m.main {...popMotion(0.95)} id={present ? "shelf" : undefined} tabIndex={-1} inert={inert || !present} aria-hidden={present ? undefined : true} data-testid={present ? "shelf-page" : undefined}
+  const box = useReleaseFrame(present);
+  return <m.main ref={box} {...popMotion(0.95)} id={present ? "shelf" : undefined} tabIndex={-1} inert={inert || !present} aria-hidden={present ? undefined : true} data-testid={present ? "shelf-page" : undefined}
     className={cn("flex min-h-0 min-w-0 flex-col gap-2 px-4 pt-2 pb-4 outline-none max-phone:px-2 max-phone:pb-2", present ? "w-full flex-1" : "absolute inset-0 bg-background")}>
     <div className="flex min-w-0 items-center gap-1.5">
       <Tip label={t("back")} side="bottom">
@@ -829,7 +840,8 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
  */
 function PaneSlot({ beside, children }: { beside: boolean; children: React.ReactNode }) {
   const present = useIsPresent();
-  return <div data-glide-pane={present ? "" : undefined} aria-hidden={present ? undefined : true} inert={!present}
+  const box = useReleaseFrame(present);
+  return <div ref={box} data-glide-pane={present ? "" : undefined} aria-hidden={present ? undefined : true} inert={!present}
     className={cn("flex min-h-0", present ? "min-w-0 flex-1" : cn("absolute inset-y-0 right-0", beside ? "left-[min(440px,40%)]" : "left-0"))}>
     <m.div variants={PANE} initial={entrance("from")} animate="in" exit="out" className={cn("flex min-h-0 min-w-0 flex-1", !present && "bg-background")}>{children}</m.div></div>;
 }
@@ -851,7 +863,7 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
   // Escape leaves. Inside the sandboxed frame its keys are its own: Tab out of it lands outside the pane and
   // is brought back by focusin; the Exit button is always there.
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded || !present) return;
     // The picture viewer opened from the pane is its own modal, over this one.
     const viewing = () => !!document.querySelector("[data-lightbox]");
     const onKey = (e: KeyboardEvent) => {
@@ -865,7 +877,7 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
     window.addEventListener("keydown", onKey);
     document.addEventListener("focusin", onFocus);
     return () => { window.removeEventListener("keydown", onKey); document.removeEventListener("focusin", onFocus); };
-  }, [expanded]);
+  }, [expanded, present]);
   const path = item ? shelfPath(item) : null;
   const close = useCallback(() => {
     if (path === null) return;
@@ -954,7 +966,7 @@ function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HT
     </div>;
   }
   return <section ref={ref} data-testid={named("shelf-pane")} data-expanded={expanded || undefined} aria-label={item.title}
-    role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined}
+    role={expanded && present ? "dialog" : undefined} aria-modal={(expanded && present) || undefined}
     className={cn("flex min-h-0 min-w-0 flex-col gap-2", expanded ? "fixed inset-0 z-50 bg-background p-4" : "flex-1 px-6 pt-3 pb-4")}>
     <div className="flex min-w-0 items-center gap-2">
       <div className="flex min-w-0 flex-1 flex-col leading-tight">

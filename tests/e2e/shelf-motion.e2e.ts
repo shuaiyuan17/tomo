@@ -210,6 +210,79 @@ it("the preview comes in beside the list and gives its place to the next; Tasks 
   expect((await row(page, "Alpha").boundingBox())!.x).toBe(wide);
 });
 
+it("a video closed, or given up for another, stops as it starts to go", async () => {
+  const clip = readFileSync(resolve(import.meta.dirname, "../fixtures/shelf-clip.webm"));
+  put("one.webm", clip, 9 * DAY);
+  put("two.webm", clip, 10 * DAY);
+  const page = await open({ viewport: { width: 1600, height: 900 } });
+  const pane = page.getByTestId("shelf-pane");
+  const going = (name: string) => page.locator(`[inert] section[aria-label="${name}"] video`);
+  const play = () => pane.getByTestId("shelf-video").evaluate((v: HTMLVideoElement) => { v.muted = true; v.loop = true; return v.play(); });
+  const paused = (video: Locator) => video.evaluate((v: HTMLVideoElement) => v.paused);
+  await page.getByRole("button", { name: "Open one.webm" }).click();
+  await play();
+  let held = await hold(page);
+  await page.getByRole("button", { name: "Open two.webm" }).click();
+  await browserExpect(going("one.webm")).toHaveCount(1);
+  expect(await paused(going("one.webm"))).toBe(true);
+  await play();
+  expect(await paused(pane.getByTestId("shelf-video"))).toBe(false);
+  await held.release();
+  held = await hold(page);
+  await pane.getByRole("button", { name: "Close preview" }).click();
+  await browserExpect(going("two.webm")).toHaveCount(1);
+  expect(await paused(going("two.webm"))).toBe(true);
+  await held.release();
+});
+
+it("a preview left in full screen has no say over keys and focus as it goes", async () => {
+  notes("Alpha", "Bravo", "Charlie");
+  put("photo.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"), 9 * DAY);
+  put("tool.html", "<title>Tool</title><input id=field><script>keys = 0; addEventListener('keydown', () => { keys++; })</script>", 9 * DAY);
+  const page = await open({ viewport: { width: 1600, height: 900 } });
+  const pane = page.getByTestId("shelf-pane");
+  const going = (name: string) => page.locator(`[inert] section[aria-label="${name}"]`);
+  const openRow = (name: string) => page.getByRole("button", { name: `Open ${name}` });
+  await openRow("Alpha").click();
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  let held = await hold(page);
+  await page.goBack();
+  await browserExpect(going("Alpha")).toHaveCount(1);
+  await browserExpect(page.locator('[role="dialog"], [aria-modal="true"]')).toHaveCount(0);
+  await openRow("Bravo").focus();
+  await page.keyboard.press("Tab");
+  await browserExpect(openRow("Bravo")).not.toBeFocused();
+  // The next preview's Escape is its own, with the last one still to be seen.
+  await openRow("Charlie").focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(pane).toHaveAttribute("aria-label", "Charlie");
+  await browserExpect(going("Alpha")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).toHaveCount(0);
+  await held.release();
+  // The picture viewer opened from the preview goes with it.
+  await openRow("photo.png").click();
+  await pane.locator("[data-shelf-picture]").click();
+  await browserExpect(page.locator('[data-lightbox][data-state="open"]')).toHaveCount(1);
+  held = await hold(page);
+  await page.goBack();
+  await browserExpect(going("photo.png")).toHaveCount(1);
+  await browserExpect(page.locator('[data-lightbox][data-state="open"]')).toHaveCount(0);
+  await held.release();
+  // What is typed no longer goes to a page's own frame.
+  await openRow("Tool").click();
+  await pane.getByTestId("shelf-frame").contentFrame().locator("#field").click();
+  const frame = page.frames().find((f) => f !== page.mainFrame())!;
+  await page.keyboard.press("a");
+  expect(await frame.evaluate("keys")).toBe(1);
+  held = await hold(page);
+  await page.goBack();
+  await browserExpect(going("Tool")).toHaveCount(1);
+  await page.keyboard.press("b");
+  expect(await frame.evaluate("keys")).toBe(1);
+  await held.release();
+});
+
 it("in a list of hundreds only the rows on screen are animated", async () => {
   put("aaa/one.md", "# One\n", 60);
   for (let i = 0; i < 400; i++) put(`item ${String(i).padStart(3, "0")}.md`, `# Item ${String(i).padStart(3, "0")}\n`, 8 * DAY + i * 1200);

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { query, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 // LiveSession reads parts of the real SDK's Query that its types do not
 // promise, each behind a feature check that degrades quietly when they are
@@ -26,7 +26,8 @@ function startQuery(): Query {
   const cli = join(dir, "cli.mjs");
   // Reads stdin and never answers; exits when the SDK closes its stdin.
   writeFileSync(cli, "process.stdin.resume(); process.stdin.on('end', () => process.exit(0));\n");
-  const prompt = (async function* () { await new Promise<never>(() => {}); })();
+  // A prompt stream that never yields: the session stays open, waiting.
+  const prompt: AsyncIterable<SDKUserMessage> = { [Symbol.asyncIterator]: () => ({ next: () => new Promise<never>(() => {}) }) };
   const q = query({ prompt, options: { pathToClaudeCodeExecutable: cli, executable: "node", settingSources: [], cwd: dir } });
   queries.push(q);
   return q;

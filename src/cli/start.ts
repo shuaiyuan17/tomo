@@ -99,7 +99,7 @@ async function startForeground(): Promise<void> {
   claimDaemon();
   // Node's default for these ends the process with no `exit` event, leaving
   // the pid file and a "starting" report behind. Replaced by stopOnSignal.
-  const removeStartupSignalExit = exitOnSignalDuringStartup(process, () => {
+  const removeStartupSignalExit = exitOnSignalDuringStartup(() => {
     startupReporter?.stopped();
     releasePidFile(PID_FILE);
     process.exit(signalExitCode());
@@ -739,28 +739,23 @@ async function tellUncleanExit(agent: Agent, log: Log): Promise<void> {
   void agent.notifyOwner(text).catch((err: unknown) => log.warn({ err }, "Could not tell the owner the previous run ended without a clean stop"));
 }
 
+// A clean stop exits 0, which the LaunchAgent does not restart. A restart that
+// could only signal itself (scheduleRestart in src/agent/commands.ts) asks for
+// a non-zero exit so launchd brings it back.
+const signalExitCode = (): number => (process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0);
+
+/** `exit` on SIGINT, SIGTERM or SIGHUP until the returned function removes it. */
+function exitOnSignalDuringStartup(exit: () => void): () => void {
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of signals) process.on(signal, exit);
+  return () => { for (const signal of signals) process.off(signal, exit); };
+}
+
 /**
  * Always exits with a clean stop's code: a throw must not strand the pid file
  * and children, and non-zero would have launchd restart a stopped daemon. A
  * part that fails to stop is logged and does not block the agent's stop.
  */
-/**
- * A clean stop exits 0, which the LaunchAgent does not restart. A restart
- * that could only signal itself (scheduleRestart in src/agent/commands.ts)
- * asks for a non-zero exit so launchd brings it back.
- */
-function signalExitCode(): number {
-  return process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0;
-}
-
-const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-
-/** `exit` on a stop signal until the returned function removes it. */
-function exitOnSignalDuringStartup(proc: Pick<NodeJS.Process, "on" | "off">, exit: () => void): () => void {
-  for (const signal of STOP_SIGNALS) proc.on(signal, exit);
-  return () => { for (const signal of STOP_SIGNALS) proc.off(signal, exit); };
-}
-
 function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): void {
   const onSignal = shutdownOnSignal({
     log,

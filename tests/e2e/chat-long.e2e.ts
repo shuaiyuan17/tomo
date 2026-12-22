@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, beforeEach, afterEach, expect, it, vi } from "vitest";
 import { chromium, webkit, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -107,6 +107,42 @@ it("at the end: the old rows go, what is on screen never moves down nor away fro
   await browserExpect.poll(() => lines(page)).toEqual(run(from - 100, last));
   await page.waitForTimeout(400);
   expect(await lines(page)).toEqual(run(from - 100, last));
+});
+
+it("a day of tool calls, messages close on each other: the calls of what stays are all still there, and the list still follows its end", async () => {
+  // More calls than one read of them brings (session-tools.ts), so reading them anew would lose some.
+  store.setSdkSessionId("dm:owner", "sdk-long");
+  mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
+  const withCalls = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      const at = new Date(start + (last + 1) * 1_000 - 500).toISOString(), id = (k: number) => `c${last + 1}-${k}`;
+      const line = (type: string, content: unknown) => `${JSON.stringify({ type, timestamp: at, message: { role: type, content } })}\n`;
+      appendFileSync(resolve(mockConfig.sdkSessionsDir, "sdk-long.jsonl"), [0, 1, 2, 3, 4].map((k) => line("assistant", [{ type: "tool_use", id: id(k), name: "Read", input: { file_path: `/repo/${id(k)}.txt` } }]) + line("user", [{ type: "tool_result", tool_use_id: id(k), content: "x" }])).join(""));
+      append(1);
+    }
+  };
+  const page = await open(true);
+  const without = () => history(page).evaluate((el) => [...el.querySelectorAll("[data-message-id]")].slice(-99).filter((row) => !row.querySelector("[data-slot=turn-block]")).length);
+  for (let i = 0; i < 10; i++) { withCalls(10); publish(); await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last); }
+  await browserExpect.poll(without).toBe(0);
+  // One by one from here, over the next cut.
+  await history(page).evaluate((el) => {
+    const w = window as typeof window & { bare$: number }; w.bare$ = 0;
+    const look = () => { w.bare$ = Math.max(w.bare$, [...el.querySelectorAll("[data-message-id]")].slice(-99, -20).filter((row) => !row.querySelector("[data-slot=turn-block]")).length); requestAnimationFrame(look); };
+    look();
+  });
+  let most = 0, cut = false;
+  for (let i = 0; i < 110 && !cut; i++) {
+    withCalls(1); publish();
+    await page.waitForTimeout(120);
+    const now = (await lines(page)).length;
+    cut = now < most - 50; most = Math.max(most, now);
+  }
+  expect(cut).toBe(true);
+  for (let i = 0; i < 8; i++) { withCalls(1); publish(); await page.waitForTimeout(120); }
+  await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
+  await browserExpect.poll(() => toEnd(page)).toBeLessThan(2);
+  expect(await page.evaluate(() => (window as typeof window & { bare$: number }).bare$)).toBe(0);
 });
 
 it("a reader anywhere above the end keeps every row and their place; once back at the end, the next message lets the old ones go", async () => {

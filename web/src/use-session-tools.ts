@@ -13,12 +13,13 @@ export type ToolEvents = (listener: (sessionId: string) => void) => () => void;
 
 /**
  * The inline tool calls of one conversation: a scan back to `since` whenever
- * the conversation or the oldest loaded message changes, then tail reads
+ * the conversation changes or an older message is loaded, then tail reads
  * (`after`) on every tool event and `revision` change, and on a timer while a
  * turn runs. A reset (the transcript was replaced) rescans; so does a tail read
  * with nothing to continue from (the scan failed, or the conversation had no
  * transcript yet, as right after /new). The state changes only when a read
- * finds something new.
+ * finds something new. A later `since` (use-history.ts, `letGo`) reads
+ * nothing: a scan has a cap, so it could take away calls already shown.
  */
 export function useSessionTools(sessionId: string, since: number | null, revision: number, active: boolean, onToolEvent: ToolEvents): ToolsState {
   const [state, setState] = useState<ToolsState>(NO_TOOLS);
@@ -27,17 +28,23 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
   const [rescan, setRescan] = useState(0);
   /** The scan still being read, if any: a rescan would only start it over. */
   const scanning = useRef<AbortController | null>(null);
+  /** How far back the last scan read, and the `rescan` it answered. */
+  const covered = useRef({ since: Infinity, rescan: 0 });
   const set = (next: ToolsState) => { ref.current = next; setState(next); };
 
+  useEffect(() => () => { scanning.current?.abort(); scanning.current = null; covered.current = { since: Infinity, rescan: 0 }; }, [sessionId]);
   useEffect(() => {
     if (!sessionId || since === null) return;
     if (scope.current !== sessionId) { scope.current = sessionId; set(NO_TOOLS); }
+    if (since >= covered.current.since && rescan === covered.current.rescan) return;
+    const before = covered.current.since;
+    covered.current = { since, rescan };
+    scanning.current?.abort();
     const controller = scanning.current = new AbortController();
     const done = () => { if (scanning.current === controller) scanning.current = null; };
     void api<SessionTools>(`/sessions/${sessionId}/tools?from=${Math.max(0, Math.floor(since))}`, { signal: controller.signal })
-      .then((page) => { if (!controller.signal.aborted) set(mergeTools(ref.current, page, "full")); }, () => {})
+      .then((page) => { if (!controller.signal.aborted) set(mergeTools(ref.current, page, "full")); }, () => { if (!controller.signal.aborted) covered.current = { since: before, rescan }; })
       .finally(done);
-    return () => { controller.abort(); done(); };
   }, [sessionId, since, rescan]);
 
   useEffect(() => {

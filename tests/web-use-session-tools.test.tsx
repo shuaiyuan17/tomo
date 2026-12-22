@@ -18,8 +18,8 @@ let root: Root;
 let state: ReturnType<typeof useSessionTools>;
 let toolEvent: (id: string) => void;
 const onToolEvent = (listener: (id: string) => void) => { toolEvent = listener; return () => {}; };
-function Probe({ active }: { active: boolean }) { state = useSessionTools("s1", 0, 0, active, onToolEvent); return null; }
-const render = (active = false) => act(() => root.render(createElement(Probe, { active })));
+function Probe({ active, since }: { active: boolean; since: number }) { state = useSessionTools("s1", since, 0, active, onToolEvent); return null; }
+const render = (active = false, since = 0) => act(() => root.render(createElement(Probe, { active, since })));
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 beforeEach(() => { vi.useFakeTimers(); calls.length = 0; root = createRoot(document.createElement("div")); });
 afterEach(() => { act(() => root.unmount()); vi.useRealTimers(); });
@@ -66,4 +66,19 @@ it("resumes active polling after a 409, without restarting a slow replacement sc
   await act(async () => calls[2].resolve(page("t2")));
   await pass(TOOLS_POLL_MS);
   expect(calls[3].path).toContain("after=10&transcript=t2");
+});
+
+it("a history that begins later reads nothing and keeps every call, also from a scan still on its way; one that begins earlier scans", async () => {
+  const scans = () => calls.filter((c) => c.path.includes("from=")).map((c) => c.path.split("?")[1]);
+  render(false, 500);
+  render(false, 900);
+  await act(async () => calls[0].resolve(page("t1")));
+  expect(state.transcript).toBe("t1");
+  const kept = state;
+  render(false, 1_200);
+  render(false, 500);
+  expect(scans()).toEqual(["from=500"]);
+  expect(state).toBe(kept);
+  render(false, 100);
+  expect(scans()).toEqual(["from=500", "from=100"]);
 });

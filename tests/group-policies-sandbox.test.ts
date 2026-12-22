@@ -540,10 +540,9 @@ describe("shell", () => {
 });
 
 describe("localhost", () => {
-  let server: Server;
   /** A service of the owner's on this machine, outside the sandbox: it hands out the private note. */
   async function serve(): Promise<number> {
-    server = createServer((req, res) => {
+    const server: Server = createServer((req, res) => {
       res.end(req.url === "/note" ? readFileSync(PRIVATE, "utf8") : "none");
     });
     await new Promise<void>((r) => server.listen(0, "::", () => r()));
@@ -569,6 +568,23 @@ describe("localhost", () => {
     expect(sh(entry, `cat '${PRIVATE}' '${join(fx.home, ".ssh", "id")}'`).out).not.toContain("SECRET");
     expect(may(entry, "Read", PRIVATE)).toBe(false);
   }, 20_000);
+
+  it.skipIf(!runs)("on: Tomo's own web and metrics ports stay closed, on every address of this machine; another service still answers", async () => {
+    const [web, metrics, other] = [await serve(), await serve(), await serve()];
+    Object.assign(live.config, { web: { enabled: true, port: web }, metrics: { enabled: true, port: metrics } });
+    try {
+      const entry: GroupPolicyEntry = { localhost: true, privateMemory: "not-loaded" };
+      for (const port of [web, metrics]) {
+        for (const host of ["127.0.0.1", "localhost", "[::1]", ...own]) {
+          expect(await shAsync(entry, `curl -s -m 5 -H 'Tailscale-User-Login: owner@example.com' 'http://${host}:${port}/note'`), `${host}:${port}`).toBe("");
+        }
+      }
+      expect(await shAsync(entry, `curl -s -m 5 'http://127.0.0.1:${other}/note'`)).toBe("SECRET\n");
+    } finally {
+      delete live.config.web;
+      delete live.config.metrics;
+    }
+  }, 60_000);
 });
 
 it.skipIf(!runs)("a folder a start-up file's link passes through is refused; were it allowed, the group could change what runs", () => {

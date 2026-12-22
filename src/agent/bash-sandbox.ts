@@ -58,8 +58,8 @@ export interface ResolvedSandboxPolicy {
   /** Read + write denies of every path starting with one of these. */
   denyPrefixes: readonly string[];
   writeDenyDirs: readonly string[];
-  /** Connections to this machine's own services are let through. Absent: refused. */
-  localhost?: boolean;
+  /** Connections to this machine's own services are let through, but for `closedPorts` (Tomo's own listeners). Absent: all refused. */
+  localhost?: { closedPorts: readonly number[] };
   /** `/tmp` is closed, but for making the files some system tools insist on making there (group-temp.ts). */
   toolTempFiles?: boolean;
   /** Every path beginning with `prefix`, read + write, except the subpath `own`: the other groups' temp directories. As the kernel sees them. */
@@ -104,7 +104,9 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...(policy.toolTempFiles ? [`(allow file-write-create (regex #"${TOOL_TEMP_FILES}"))`] : []),
     `(allow network-outbound (remote ip "*:*"))`,
     `(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))`,
-    ...(policy.localhost === true ? [] : [`(deny network-outbound (remote ip "localhost:*"))`]),
+    ...(policy.localhost
+      ? policy.localhost.closedPorts.map((port) => `(deny network-outbound (remote ip "localhost:${port}"))`)
+      : [`(deny network-outbound (remote ip "localhost:*"))`]),
     // Permanent denies: last, so nothing above can re-allow them.
     ...policy.denyDirs.flatMap((dir) => [
       `(deny file-read* ${sub(dir)})`,
@@ -518,7 +520,7 @@ export function sandboxedBashCommand(
       denyDirs,
       denyPrefixes,
       writeDenyDirs,
-      ...(policy.localhost === true ? { localhost: true } : {}),
+      ...(policy.localhost ? { localhost: policy.localhost } : {}),
       ...(policy.tempDir ? { toolTempFiles: true } : {}),
       denyLinks,
       writeDenyNames,

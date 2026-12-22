@@ -668,7 +668,17 @@ export function groupPolicy(
       ...(shell.ownGroupKey !== undefined ? { ownGroupMemoryDir: join(MEMORY_DIR, groupMemoryDir(shell.ownGroupKey)) } : {}),
     } : {}),
   });
-  return shell?.localhost ? { ...policy, localhost: true } : policy;
+  return shell?.localhost ? { ...policy, localhost: { closedPorts: tomoListenerPorts() } } : policy;
+}
+
+/**
+ * Closed to a group's shell even with `localhost` on: Tomo's web server (the
+ * pairing route trusts a `Tailscale-User-Login` header that anything on this
+ * machine can send, and hands out the owner's token) and its metrics. Both are
+ * always in the daemon's config, defaults included.
+ */
+function tomoListenerPorts(): number[] {
+  return [config.web?.port, config.metrics?.port].filter((port): port is number => typeof port === "number");
 }
 
 /**

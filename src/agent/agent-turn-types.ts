@@ -48,6 +48,11 @@ export interface UserTurnRequest {
   ownerNotice?: OwnerNoticeTarget;
   /** This turn's inbound audiences, in order ("dm" or a summoned group's key); session-scoped tools resolve against these. */
   audiences?: string[];
+  /**
+   * The group has strict delivery (agent/strict-delivery.ts): the turn's text is
+   * not delivered. `addressed`: one of its messages spoke to Tomo.
+   */
+  strictDelivery?: { addressed: boolean };
   /** The chat each of this turn's messages came in on, in order. Credential
    *  requests are asked there (`TurnAudienceRegistry.turnOrigin`). */
   origins?: TurnOrigin[];
@@ -64,6 +69,12 @@ export interface CronTurnOptions {
   /** Never deliver this turn's model output to the chat. The turn still runs
    *  so housekeeping tools can complete. */
   suppressDelivery?: boolean;
+  /**
+   * With `suppressDelivery`: told the text the turn ended on (not silence, not
+   * an error) when no direct send of its session reached `chat`'s session
+   * while it ran. Lives only in this process: a turn stored for later loses it.
+   */
+  unsentText?: { chat: string; report(text: string): void };
   /** Deliver to this exact channel/chat instead of the session's reply target:
    *  a delegate to a raw channel:chatId target canonicalized to a dm key. */
   deliveryTarget?: ReplyTarget;

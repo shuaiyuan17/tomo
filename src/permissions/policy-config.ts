@@ -75,6 +75,8 @@ export interface GroupPolicyEntry {
   budget?: { dailyUsd?: number };
   /** The model the group runs on when no `/model` has been set in it: a Claude alias or id. */
   model?: string;
+  /** Delivery, not access: the group's own session speaks in its chat only through `send_message`; its reply text is never posted (permissions/group-policy.ts). */
+  strictDelivery?: boolean;
   /** "Always allow" records by grant id. Provenance only; the paths in `files` are what counts. */
   grants?: Record<string, { path: string; access: "read" | "write"; requestId?: string; at?: string }>;
   /** Never in the file (its schema refuses it): set at a start when a deny could not be held (config-group-policies.ts). No shell, no file tools. */
@@ -143,7 +145,7 @@ function memoryFolderProblem(folder: string): PolicyProblem | null {
 
 export type PolicySettingName =
   | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers" | "subsessions"
-  | "tomoTools" | "fileWrite" | "memory" | "budget" | "model";
+  | "tomoTools" | "fileWrite" | "memory" | "budget" | "model" | "strictDelivery";
 
 /** An alias or id, never `provider/model`; the same pattern as models.ts (tests/group-budget.test.ts). */
 export const POLICY_MODEL_RE = /^[a-z0-9][a-z0-9._:-]*(?:\[[a-z0-9_-]+\])?$/i;
@@ -332,6 +334,12 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   }
   if (entry.model !== undefined && !POLICY_MODEL_RE.test(entry.model.trim())) {
     out.push({ code: "model_unknown", settings: ["model"], message: `model: ${JSON.stringify(entry.model)} is not a Claude model or alias (like "sonnet" or "claude-sonnet-4-6"); fix the name or remove model` });
+  }
+
+  // Delivery is no limit on access either, but it leans on one tool: without it the group would hear nothing at all.
+  if (entry.strictDelivery === true && s.tomoToolsDeny.includes("send_message")) {
+    conflict("strict_delivery_no_send", "strictDelivery", "tomoTools",
+      `strictDelivery and send_message turned off${entry.tomoTools?.deny === undefined && entry.preset ? ` (by preset "${entry.preset}")` : ""}: with strict delivery the group hears only what send_message sends, so nothing would reach it. Remove strictDelivery, or leave send_message on (tomoTools.deny without it)`);
   }
 
   if (entry.preset === "owner") {

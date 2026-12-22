@@ -10,8 +10,8 @@ export const MORE: readonly Row[] = ["commands", "localhost", "memory", "blocked
 /** `basic`: what the group had there before. The sub-session switch goes along, but into "me", which has them. */
 export function withLevel(entry: GroupPolicyEntry, level: PolicyLevel, basic: GroupPolicyEntry): GroupPolicyEntry {
   if (level === policyLevel(entry) && level !== "basic") return entry;
-  // Spending is not access: the budget and the model stay at any level.
-  const spending = (next: GroupPolicyEntry) => withModel(withBudget(next, entry.budget?.dailyUsd ?? null), entry.model ?? null);
+  // Spending is not access, nor is how replies are delivered: the budget, the model and strict delivery stay at any level.
+  const spending = (next: GroupPolicyEntry) => withModel(withBudget(entry.strictDelivery === true ? { ...next, strictDelivery: true } : next, entry.budget?.dailyUsd ?? null), entry.model ?? null);
   if (level === "me") return spending({ preset: "owner" });
   const next: GroupPolicyEntry = level === "mac" ? { preset: "unsandboxed" } : { ...basic };
   return spending(withSubsessions(next, entry.subsessions === true));

@@ -5,7 +5,7 @@ import { shortErrorMessage } from "../error-text.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { isOwnerHandle } from "../owner.js";
-import { groupSpending } from "../permissions/group-policy.js";
+import { groupSpending, groupStrictDelivery } from "../permissions/group-policy.js";
 import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
@@ -238,6 +238,11 @@ export class BackgroundTurns {
     return {
       onBlock: async (block, outgoing = block) => {
         if (isAgentErrorResponse(block) || isSilentReply(block)) return;
+        // Read per block: the setting can change while the session lives.
+        if (groupStrictDelivery(key, config)) {
+          log.info({ key }, "Background task output kept out of the chat (strict delivery: the group hears send_message only)");
+          return;
+        }
         const slot = transcript.reserve(block);
         try {
           const receipt = await sender.deliver(outgoing);
@@ -469,8 +474,13 @@ export class BackgroundTurns {
 
     log.info({ channel: deliveryChannel.name, sender: "cron" }, message);
 
-    const prompt = options.suppressDelivery === true ? withUndeliveredReplyNote(message) : message;
+    // A strict-delivery group's own session speaks through send_message alone,
+    // in a scheduled job, a delegate or a restated reply as in a message's turn.
+    const suppressDelivery = options.suppressDelivery === true || groupStrictDelivery(key, config);
+    const prompt = suppressDelivery ? withUndeliveredReplyNote(message) : message;
     const suppressErrorDelivery = isGroupSessionKey(key) || options.suppressDelivery === true;
+    const sends = suppressDelivery && options.unsentText ? watchSendAttempts(key) : undefined;
+    let unsent: string | undefined;
 
     const turnId = options.audiences ? this.deps.scope.turnAudiences.begin(key, options.audiences) : undefined;
     if (turnId !== undefined) options.onTurnBegin?.(turnId);
@@ -503,8 +513,9 @@ export class BackgroundTurns {
           kind: "send",
           channel: deliveryChannel,
           chatId: deliveryChatId,
-          suppressDelivery: options.suppressDelivery,
+          suppressDelivery,
           suppressedLog: "Cron output suppressed from chat delivery",
+          ...(sends ? { onSuppressedResponse: (text: string) => { unsent = text; } } : {}),
         },
         silentMatcher: isSilentReply,
         ...(groupHooks ?? {}),
@@ -532,6 +543,11 @@ export class BackgroundTurns {
       if (turnId !== undefined) this.deps.scope.turnAudiences.end(key, turnId);
       if (memoryRunId !== undefined) this.deps.scope.turnAudiences.endMemoryRun(key, memoryRunId);
       endRouted?.();
+      if (sends && options.unsentText) {
+        const reached = sends.deliveredTo(options.unsentText.chat);
+        sends.stop();
+        if (unsent !== undefined && !reached) options.unsentText.report(unsent);
+      }
     }
   }
 

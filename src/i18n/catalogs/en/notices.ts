@@ -163,6 +163,7 @@ export const notices = {
     gaveUpOwner: "{{group}}: {{count}} requests from the group were given up after waiting too long (this conversation could not be reloaded without your private context, or Tomo was down). None of them ran, and nothing was posted in the group; messages from the group are in the transcript.",
     budgetReply: "This chat has used up today's allowance. I'll be back tomorrow.",
     budgetOwner: "{{group}} has used up its daily budget (${{spent}} of ${{limit}}, estimated at list price). It got one short reply and no answers until tomorrow. To change it: Study → Groups, or budget.dailyUsd in its policy.",
+    strictUnsent: "{{group}}: Tomo wrote a reply here and did not send it. Strict delivery is on for this group (strictDelivery in its policy), so reply text is never posted, and it did not call send_message even after one reminder. Nothing was posted in the group; what it first wrote is in the group's transcript, marked [not delivered].",
     budgetOwnerUnknown: "{{group}} has a daily budget of ${{limit}}, but Tomo could not read today's spend, so it counts as used up: the group got one short reply and no answers until tomorrow. Check the usage ledger under ~/.tomo/data/usage.",
   },
 } as const;

@@ -762,12 +762,13 @@ describe.runIf(sandboxRuns)("under a real sandbox-exec", () => {
     expect(r.out).not.toContain("SECRET");
   });
 
+  // On a fresh CI runner the first git starts cold (5 s was not enough there).
   it("leaves the everyday toolchain working inside the allowlist", () => {
     const { priv } = workspace();
     const r = runSandboxed(`git --version && echo ok > /dev/null && echo fine`, priv);
     expect(r.code).toBe(0);
     expect(r.out).toContain("fine");
-  });
+  }, 60_000);
 
   it("runs a command whose first word starts with a dash", () => {
     // Without `--` the inner shell never runs this at all: `zsh: bad option

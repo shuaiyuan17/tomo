@@ -14,6 +14,7 @@ import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { settledBox } from "../helpers/e2e-box.js";
+import { useNoonZone } from "../helpers/noon-zone.js";
 import { dayStart, weekStart } from "../../web/src/shelf/groups.js";
 
 /**
@@ -23,6 +24,8 @@ import { dayStart, weekStart } from "../../web/src/shelf/groups.js";
  * iframe, whose sandbox attribute is the second layer.
  */
 installAgentTestHooks();
+// Files here are dated minutes and hours back, and the list goes by the day.
+useNoonZone();
 let agent: Agent;
 let browser: Browser;
 let page: Page;
@@ -338,15 +341,12 @@ it("filters by kind and puts this week's things apart from earlier ones", async 
 });
 
 it("folds a batch (three or more files of one place written within ten minutes of each other) into one row that opens in place; search and a type list every file", async () => {
-  const sinceMidnight = (Date.now() - dayStart(Date.now())) / 1000;
-  // Ages in seconds, all today, the newest first; an hour of room is enough for these (a minute after midnight the test would still hold: a batch goes where its newest file is).
-  const today = (s: number) => Math.min(s, sinceMidnight * 0.9);
-  for (let i = 0; i < 8; i++) put(`Pics/shot-${i}.png`, "png", today(60 + i));
-  put("Notes/am.md", "# Morning note\n", today(4 * 3600));
-  put("Notes/pm1.md", "# Afternoon one\n", today(300));
-  put("Notes/pm2.md", "# Afternoon two\n", today(120));
-  for (const [i, place] of ["X", "Y", "Z"].entries()) put(`${place}/one.md`, `# One in ${place}\n`, today(30 + i));
-  for (const [i, age] of [400, 1000, 1600].entries()) put(`r${i}.md`, `# Root ${i}\n`, today(age));
+  for (let i = 0; i < 8; i++) put(`Pics/shot-${i}.png`, "png", 60 + i);
+  put("Notes/am.md", "# Morning note\n", 4 * 3600);
+  put("Notes/pm1.md", "# Afternoon one\n", 300);
+  put("Notes/pm2.md", "# Afternoon two\n", 120);
+  for (const [i, place] of ["X", "Y", "Z"].entries()) put(`${place}/one.md`, `# One in ${place}\n`, 30 + i);
+  for (const [i, age] of [400, 1000, 1600].entries()) put(`r${i}.md`, `# Root ${i}\n`, age);
   writeFileSync(join(shelf, ".pins.json"), JSON.stringify({ v: 1, pins: ["Pics/shot-7.png"] }));
   await goShelf();
   const todaySection = page.locator('[data-shelf-section="today"]');

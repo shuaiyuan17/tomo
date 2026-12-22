@@ -32,10 +32,9 @@ export interface InboundDispatcherDeps {
   credentialBroker: Pick<CredentialBroker, "handleInbound"> | null;
   permissionBroker: Pick<PermissionBroker, "handleInbound">;
   mcpOAuthManager: Pick<McpOAuthManager, "completeAuthorizationFromChat">;
-  taskRouting: Pick<TaskOwnerRouting, "routeOwnerToTask">;
+  taskRouting: Pick<TaskOwnerRouting, "enabled" | "routeOwnerToTask">;
   custody: InboxCustody;
   queue: Pick<InboundQueue, "dispatchInbound" | "queueGroupSecret">;
-  hasSubsessions: () => boolean;
   isStopping: () => boolean;
   isRestoring: () => boolean;
 }
@@ -50,8 +49,8 @@ export class InboundDispatcher {
   constructor(private readonly deps: InboundDispatcherDeps) {}
 
   /**
-   * Route an inbound message into the InboundBatcher or per-session queue.
-   * Resolves to whether the agent took custody of the message.
+   * Admit an inbound message, write it to the durable inbox, and hand it to
+   * the queue. Resolves to whether the agent took custody of the message.
    */
   async enqueueMessage(channel: Channel, message: IncomingMessage): Promise<boolean> {
     if (channel.name === "web" && (this.deps.isStopping() || this.deps.isRestoring() || message.isGroup || (message.chatId !== "owner" && !isSpaceSessionKey(message.chatId)))) return false;
@@ -89,7 +88,7 @@ export class InboundDispatcher {
     }
 
     let taskKey: string | undefined;
-    if (this.deps.hasSubsessions() && !isGroup && channel.name !== "web" && this.deps.router.isOwnerSender(channel.name, message.senderId)) {
+    if (this.deps.taskRouting.enabled() && !isGroup && channel.name !== "web" && this.deps.router.isOwnerSender(channel.name, message.senderId)) {
       const routed = await this.deps.taskRouting.routeOwnerToTask(channel, message);
       if (routed === "consumed") return true;
       if (routed) ({ message, taskKey } = routed);

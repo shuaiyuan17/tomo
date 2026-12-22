@@ -150,7 +150,10 @@ export class InboundQueue {
     inboxId: string | undefined,
     recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">,
   ): boolean {
-    if (isTaskSessionKey(resolution.sessionKey)) return this.deps.taskRouting.deliverToTask(channel, message, resolution, inboxId);
+    if (isTaskSessionKey(resolution.sessionKey)) {
+      const delivered = this.deps.taskRouting.deliverToTask(channel, message, resolution, inboxId);
+      return delivered === true || this.dispatchInbound(channel, delivered.redirect.message, delivered.redirect.resolution, inboxId);
+    }
     const isGroup = message.isGroup ?? false;
     const sessionKey = resolution.sessionKey;
     const isPassiveGroup = isGroup && this.deps.routing.isPassiveListenGroup(channel.name, message.chatId);

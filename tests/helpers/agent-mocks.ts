@@ -461,7 +461,7 @@ export const mockConfig = {
 };
 
 /** Per-test paths under the tmp dir (set by resetConfig in agent-harness.ts).
- *  activateGroup and the /login flow read/write these files directly. */
+ *  activateGroupChat and the /login flow read/write these files directly. */
 export const agentEnv = {
   tmpDir: "",
   configFilePath: "",

@@ -14,13 +14,11 @@ export function taskMessageId(channelName: string, message: Pick<IncomingMessage
   return `${channelName}:${message.id}${message.inboxKey ? `:${message.inboxKey}` : ""}`;
 }
 
-/** What the owner's messages to sub-sessions need from the agent. All read at call time. */
+/** What the owner's messages to sub-sessions need from the agent. The functions are read at call time. */
 export interface TaskOwnerRoutingDeps {
   subsessions(): SubsessionService | undefined;
-  router(): Pick<OwnerRouter, "ownerSessionKey" | "resolve">;
+  router: Pick<OwnerRouter, "ownerSessionKey" | "resolve">;
   inbox(): DurableInbox | undefined;
-  /** Hand a message on to the session it resolves to (InboundDispatcher.dispatchInbound). */
-  dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean;
 }
 
 /** The owner's messages to sub-sessions on the way in: addressing (`/s <id>`), `/s` commands, delivery with the inbox record. Stateless. */
@@ -28,10 +26,12 @@ export class TaskOwnerRouting {
   constructor(private readonly deps: TaskOwnerRoutingDeps) {}
 
   private get subsessions(): SubsessionService | undefined { return this.deps.subsessions(); }
-  private get router(): Pick<OwnerRouter, "ownerSessionKey" | "resolve"> { return this.deps.router(); }
+  private get router(): Pick<OwnerRouter, "ownerSessionKey" | "resolve"> { return this.deps.router; }
   private get inbox(): DurableInbox | undefined { return this.deps.inbox(); }
-  private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean {
-    return this.deps.dispatchInbound(channel, message, resolution, inboxId);
+
+  /** Are sub-sessions on? Synchronous, so the front door adds no await before the inbox write. */
+  enabled(): boolean {
+    return this.deps.subsessions() !== undefined;
   }
 
   /** Is this owner DM for a sub-session? `"consumed"`: a `/s` command answered here; else the task key and the message without `/s <id>`. */
@@ -88,8 +88,12 @@ export class TaskOwnerRouting {
     await channel.send({ chatId, text }).catch((err) => log.warn({ err }, "Could not answer a /s command"));
   }
 
-  /** Hand the owner's message to its task (inbox record done); a gone or ended task or unreadable table sends it to the owner's session with a line saying so. */
-  deliverToTask(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean {
+  /**
+   * Hand the owner's message to its task (inbox record done). A gone or ended
+   * task or unreadable table: `redirect`, the message with a line saying so
+   * and the owner's session it goes to instead, under the same inbox record.
+   */
+  deliverToTask(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): true | { redirect: { message: IncomingMessage; resolution: SessionResolution } } {
     const id = taskIdFromSessionKey(resolution.sessionKey);
     const inbox = this.inbox;
     const scope = this.router.ownerSessionKey();
@@ -133,6 +137,6 @@ export class TaskOwnerRouting {
     log.info({ task: where, reason: result.reason }, "Message for a sub-session goes to the owner's session instead");
     const owner = this.router.resolve(channel.name, message.chatId, false);
     const note = `[The owner sent this to sub-session ${where}, which ${why}; it reached you instead.]`;
-    return this.dispatchInbound(channel, { ...message, text: `${note}\n${message.text}` }, owner, inboxId);
+    return { redirect: { message: { ...message, text: `${note}\n${message.text}` }, resolution: owner } };
   }
 }

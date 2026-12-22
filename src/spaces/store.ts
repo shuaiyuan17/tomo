@@ -18,7 +18,7 @@ import { isSpaceIcon, MAX_SPACE_INSTRUCTIONS_BYTES, MAX_SPACE_TITLE_CHARS, MAX_S
 export interface Space {
   id: string;
   title: string;
-  /** One emoji (isSpaceIcon); absent: the default icon. */
+  /** As stored: set only to what `isSpaceIcon` takes, but one a later version wrote is kept too (shown as the default). Absent: the default icon. */
   icon?: string;
   createdAt: number;
   /** Deleted: gone from every list and refused everywhere; nothing of it moved or erased. */
@@ -66,14 +66,13 @@ function checkSpaceIcon(icon: unknown): string | null {
   throw new SpaceError("space_icon_invalid");
 }
 
-/** `pinned`, from before every space was in the sidebar, is ignored and not written back. */
+/** An icon this version does not know never makes the list unreadable. `pinned`, from before every space was in the sidebar, is ignored and not written back. */
 function parseSpace(value: unknown): Space | undefined {
   if (!isRecord(value)) return undefined;
   const { id, title, icon, createdAt, archivedAt } = value;
   if (typeof id !== "string" || !isWellFormedSpaceId(id) || typeof title !== "string" || typeof createdAt !== "number") return undefined;
-  if (icon !== undefined && !isSpaceIcon(icon)) return undefined;
   if (archivedAt !== undefined && typeof archivedAt !== "number") return undefined;
-  return { id, title, ...(icon !== undefined ? { icon } : {}), createdAt, ...(archivedAt !== undefined ? { archivedAt } : {}) };
+  return { id, title, ...(typeof icon === "string" ? { icon } : {}), createdAt, ...(archivedAt !== undefined ? { archivedAt } : {}) };
 }
 
 const live = (space: Space): boolean => space.archivedAt === undefined;

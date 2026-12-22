@@ -8,7 +8,7 @@ export const stopSchema = z.object({ sessionId: browserSessionId.optional() });
 const spaceTitleSchema = z.string().min(1).max(200);
 /** The store's own byte limit is checked by the daemon; this only bounds the request. */
 const spaceInstructionsSchema = z.string().max(64 * 1024);
-/** One emoji (isSpaceIcon); null on an update puts the default icon back. */
+/** A line icon's name or one emoji (isSpaceIcon); null on an update puts the default icon back. */
 const spaceIconSchema = z.string().refine(isSpaceIcon);
 export const spaceCreateSchema = z.object({ title: spaceTitleSchema, icon: spaceIconSchema.optional() }).strict();
 export const spaceUpdateSchema = z.object({ title: spaceTitleSchema.optional(), icon: spaceIconSchema.nullable().optional() }).strict()

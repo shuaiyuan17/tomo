@@ -10,7 +10,7 @@ import * as features from "../web/src/motion-features.js";
 /** The sidebar as rendered on the first paint (before Motion's features have loaded). */
 function sidebar(view: "conversation" | "study", theme: "system" | "light" | "dark", phone = false): string {
   return renderToStaticMarkup(createElement(Sidebar, {
-    sidebarRef: null, view, onNavigate: () => {}, drawer: false, phone, inert: false, sessions: [], ownerId: null,
+    sidebarRef: null, view, onNavigate: () => {}, onOpenSpace: () => {}, drawer: false, phone, inert: false, sessions: [], ownerId: null,
     onSelect: () => {}, closeDrawer: () => {}, theme, onTheme: () => {},
     store: createWebStore(),
   }));

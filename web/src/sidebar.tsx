@@ -31,13 +31,14 @@ const NAVIGATION = [["conversation", "nav.conversation", MessageCircle], ["home"
  * conversation, its context window, plan usage and the theme. At phone width
  * it is a drawer (a modal layer) behind the top bar's menu button.
  */
-export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerShown, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, closeDrawer, theme, onTheme, store }: {
+export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerShown, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, onOpenSpace, closeDrawer, theme, onTheme, store }: {
   sidebarRef: Ref<HTMLElement>; view: View; onNavigate: (view: View) => void;
   /** Open as the phone drawer. */ drawer: boolean;
   /** The drawer is in its open position: one frame after `drawer`, so it slides in rather than appearing (useMountedFor). */ drawerShown?: boolean;
   /** True while the phone drawer is open or animating closed (prevents fly-out when resizing past 600px). */ drawerMounted?: boolean;
   phone: boolean; inert: boolean;
   sessions: WebSession[]; ownerId: string | null; session?: WebSession; onSelect: (id: string) => void;
+  /** Show this space's conversation. */ onOpenSpace: (id: string) => void;
   /** Closes the drawer; `refocus` hands focus back to the menu button. */ closeDrawer: (refocus: boolean) => void;
   theme: Theme; onTheme: (theme: Theme) => void;
   store: WebStore;
@@ -46,14 +47,17 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
   const intro = useIntro(sessions.length > 0, 160);
   // The highlight of the current place and of the theme: each one shared element, gliding to the new choice.
   const navPill = useId(), themePill = useId();
+  // One current place: a space's conversation is the space's row, not "Conversation".
+  const currentSpace = view === "conversation" && session?.kind === "space" ? session.id : undefined;
+  const currentPlace = currentSpace === undefined ? view : undefined;
   return <aside ref={sidebarRef} id="sidebar" data-intro="shell" data-state={(drawerShown ?? drawer) ? "open" : "closed"} {...(drawer ? { role: "dialog", "aria-modal": true } : {})}
     className={`flex w-[272px] shrink-0 flex-col gap-1 overflow-y-auto bg-(--sidebar-surface) px-4 pt-4 pb-4 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] max-overlay:w-[232px] max-overlay:px-3.5 max-[800px]:w-[204px] max-[800px]:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none${drawerMounted ? " max-phone:transition-[translate,box-shadow] max-phone:duration-[220ms]" : ""}`}
     aria-label={t("sidebar.label")} inert={inert || (phone && !drawer)} aria-hidden={phone && !drawer ? true : undefined}>
     <nav aria-label={t("sidebar.workspace")} data-intro="title" className="isolate mb-6 flex flex-col gap-0.5">
       {NAVIGATION.map(([target, label, Icon]) =>
-        <Button key={label} variant="ghost" data-press="row" aria-current={view === target ? "page" : undefined} onClick={() => { onNavigate(target); if (drawer) closeDrawer(false); }}
+        <Button key={label} variant="ghost" data-press="row" aria-current={currentPlace === target ? "page" : undefined} onClick={() => { onNavigate(target); if (drawer) closeDrawer(false); }}
           className="relative h-8 justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px]">
-          {view === target && <SelectionPill layoutId={navPill} selected={target} radius={12} className="bg-foreground/[0.08]" />}
+          {currentPlace === target && <SelectionPill layoutId={navPill} selected={target} radius={12} className="bg-foreground/[0.08]" />}
           <Icon strokeWidth={1.75} className={selectionContent} /><span className={selectionContent}>{t(label)}</span></Button>)}
     </nav>
     {/* What was loaded (the conversations, the context window, plan usage): the entrance's last layer. */}
@@ -65,7 +69,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
       </div>
       <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
       {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
-      <SpacesSection store={store} sessions={sessions} session={session} onOpen={(id) => { onSelect(id); onNavigate("conversation"); if (drawer) closeDrawer(false); }} />
+      <SpacesSection store={store} sessions={sessions} current={currentSpace} pill={navPill} onOpen={(id) => { onOpenSpace(id); if (drawer) closeDrawer(false); }} />
       <ConnectedContextWindow session={session} store={store} />
       <ConnectedPlanUsage store={store} />
       {/* Theme: pinned to the bottom of the sidebar (and of the phone drawer). */}

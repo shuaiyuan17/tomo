@@ -68,7 +68,7 @@ export type MessageInput = z.infer<typeof messageInputSchema>;
 export interface WebSession {
   id: string;
   title: string;
-  /** `icon`: a space's emoji, if the owner chose one. */
+  /** `icon`: a space's line icon by name, or one emoji (`isSpaceIcon`), if the owner chose one. A client shows its default for one it does not know. */
   kind: "dm" | "group" | "space"; icon?: string;
   writable: boolean;
   /** Links in it get cards (GET …/link-preview). Absent: they stay links. */

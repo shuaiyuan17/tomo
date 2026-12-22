@@ -10,6 +10,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       matrix:
         node-version: [24, 26]
@@ -22,13 +23,22 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci
+      # What ci.yml's static job checks, once.
       - run: npm run lint
+        if: matrix.node-version == 24
+      - run: npm run deps:check
+        if: matrix.node-version == 24
+      - run: npm run deadcode
+        if: matrix.node-version == 24
+      - run: npm run typecheck:tests
+        if: matrix.node-version == 24
       - run: npm run build
       - run: npm test
 
   publish:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # The token npm's trusted publishing accepts: this job only, so nothing the
     # test job installs or runs can ask for it.
     permissions:
@@ -42,6 +52,17 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+      # A release tagged for one version must not publish another. The tag
+      # comes through the environment, never into the script's text.
+      - name: The release tag is v<package.json version>
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          want="v$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "$want" ]; then
+            echo "::error::Release tag $TAG does not match package.json ($want)"
+            exit 1
+          fi
       # No dependency's install script runs in the job that can publish. The
       # build needs none: esbuild's (the only one on Linux) is an optimisation.
       - run: npm ci --ignore-scripts

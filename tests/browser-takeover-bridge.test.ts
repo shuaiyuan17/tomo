@@ -116,6 +116,44 @@ describe("the takeover bridge", () => {
     expect(log.filter((e) => e.label === "p2" && e.method?.startsWith("Page.")).at(-1)?.method).toBe("Page.stopScreencast");
   });
 
+  it("turns each input into the same CDP call as before, every number clamped, odd values dropped", async () => {
+    const { bridge, out } = await started();
+    const inputs: unknown[] = [
+      null, "text", { t: 3 },
+      { t: "mouse", type: "move", x: 5.5, y: "far", button: "back", buttons: 99, clickCount: -2, modifiers: 3, v: 0 },
+      { t: "mouse", type: "down", x: 1, y: 2, button: "right", buttons: 2, clickCount: 9, modifiers: 1, v: 0 },
+      { t: "mouse", type: "up", x: 1, y: 2, button: "right", buttons: 0, clickCount: 1, v: 0 },
+      { t: "mouse", type: "down", x: 1, y: 2, button: "none", v: 0 },
+      { t: "wheel", x: 1, y: 2, dx: -20_000, dy: Infinity, v: 0 },
+      { t: "key", type: "down", key: "Enter", code: "Enter", keyCode: 300, modifiers: 2, location: 7, commands: ["selectAll", "rm -rf", "paste"], v: 0 },
+      { t: "key", type: "down", key: "x".repeat(40), code: "KeyX", keyCode: 88, text: "xyzxyzxyzxyz", commands: [], v: 0 },
+      { t: "key", type: "up", key: "x", code: "KeyX", keyCode: 88, text: "x", commands: ["copy"], v: 0 },
+      { t: "key", type: "down", key: "a", code: "KeyA", keyCode: 65, commands: "copy", v: 0 },
+      { t: "text", text: "", v: 0 },
+      { t: "text", text: 42, v: 0 },
+      { t: "compose", text: "nihao", start: -1, end: 99, v: 0 },
+      { t: "compose", text: 5, start: 1, end: 1, v: 0 },
+      // Meant for a later page: dropped (a move only dropped; a press also held).
+      { t: "wheel", x: 1, y: 1, dx: 0, dy: 1, v: 5 },
+    ];
+    for (const input of inputs) bridge.send(input as never);
+    await out.settle();
+    const calls = egoLog().filter((e) => e.method?.startsWith("Input.")).map((e) => [e.method, e.params]);
+    expect(calls).toMatchSnapshot();
+    expect(out.seen.some((m) => m.t === "hold")).toBe(false);
+    bridge.send({ t: "dialog", accept: true, text: "y".repeat(20), v: 0 });
+    await out.next((m) => m.t === "dialog-closed");
+    bridge.send({ t: "dialog", accept: "yes", v: 0 } as never);
+    await out.settle();
+    expect(egoLog().filter((e) => e.method === "Page.handleJavaScriptDialog").map((e) => e.params)).toEqual([{ accept: true, promptText: "y".repeat(20) }, { accept: false }]);
+    bridge.send({ t: "text", text: "late", v: 4 });
+    expect(await out.next((m) => m.t === "hold")).toMatchObject({ reason: "stale", v: 0 });
+    bridge.send({ t: "text", text: "while held", v: 0 });
+    await out.settle();
+    expect(typed()).not.toContain("while held");
+    expect(typed()).not.toContain("late");
+  });
+
   it("refuses a space that is not under the agent's control", async () => {
     await expect(launch(P1, "agentDelegatedToUser")).rejects.toMatchObject({ status: 503, code: "browser_unavailable" });
     expect(egoLog()).toEqual([{ error: "that space is not under the agent's control" }]);

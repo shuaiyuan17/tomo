@@ -1,0 +1,131 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the takeover bridge > turns each input into the same CDP call as before, every number clamped, odd values dropped 1`] = `
+[
+  [
+    "Input.dispatchMouseEvent",
+    {
+      "button": "none",
+      "buttons": 31,
+      "clickCount": 0,
+      "modifiers": 3,
+      "type": "mouseMoved",
+      "x": 5.5,
+      "y": 0,
+    },
+  ],
+  [
+    "Input.dispatchMouseEvent",
+    {
+      "button": "right",
+      "buttons": 2,
+      "clickCount": 3,
+      "modifiers": 1,
+      "type": "mousePressed",
+      "x": 1,
+      "y": 2,
+    },
+  ],
+  [
+    "Input.dispatchMouseEvent",
+    {
+      "button": "right",
+      "buttons": 0,
+      "clickCount": 1,
+      "modifiers": 0,
+      "type": "mouseReleased",
+      "x": 1,
+      "y": 2,
+    },
+  ],
+  [
+    "Input.dispatchMouseEvent",
+    {
+      "button": "none",
+      "buttons": 0,
+      "clickCount": 0,
+      "modifiers": 0,
+      "type": "mousePressed",
+      "x": 1,
+      "y": 2,
+    },
+  ],
+  [
+    "Input.dispatchMouseEvent",
+    {
+      "deltaX": -10000,
+      "deltaY": 0,
+      "modifiers": 0,
+      "type": "mouseWheel",
+      "x": 1,
+      "y": 2,
+    },
+  ],
+  [
+    "Input.dispatchKeyEvent",
+    {
+      "code": "Enter",
+      "commands": [
+        "selectAll",
+        "paste",
+      ],
+      "key": "Enter",
+      "location": 3,
+      "modifiers": 2,
+      "type": "rawKeyDown",
+      "windowsVirtualKeyCode": 255,
+    },
+  ],
+  [
+    "Input.dispatchKeyEvent",
+    {
+      "code": "KeyX",
+      "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "location": 0,
+      "modifiers": 0,
+      "text": "xyzxyzxy",
+      "type": "keyDown",
+      "unmodifiedText": "xyzxyzxy",
+      "windowsVirtualKeyCode": 88,
+    },
+  ],
+  [
+    "Input.dispatchKeyEvent",
+    {
+      "code": "KeyX",
+      "key": "x",
+      "location": 0,
+      "modifiers": 0,
+      "type": "keyUp",
+      "windowsVirtualKeyCode": 88,
+    },
+  ],
+  [
+    "Input.dispatchKeyEvent",
+    {
+      "code": "KeyA",
+      "key": "a",
+      "location": 0,
+      "modifiers": 0,
+      "type": "rawKeyDown",
+      "windowsVirtualKeyCode": 65,
+    },
+  ],
+  [
+    "Input.imeSetComposition",
+    {
+      "selectionEnd": 5,
+      "selectionStart": 0,
+      "text": "nihao",
+    },
+  ],
+  [
+    "Input.imeSetComposition",
+    {
+      "selectionEnd": 0,
+      "selectionStart": 0,
+      "text": "",
+    },
+  ],
+]
+`;

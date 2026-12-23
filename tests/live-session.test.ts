@@ -357,6 +357,24 @@ describe("LiveSession background-task tracking", () => {
     );
   });
 
+  it.each([["dm:owner", "Look in on the cat"], ["telegram:-100123", undefined]])("a call in %s starts with title %s, and its end names the same call", async (key, title) => {
+    const { watchBus } = await import("../src/watch/bus.js");
+    const seen: unknown[] = [];
+    const unsubscribe = watchBus.subscribe((e) => { if ((e.type === "tool.start" || e.type === "tool.end") && e.sessionKey === key) seen.push([e.type, e.toolUseId, "title" in e ? e.title : undefined]); });
+    const session = new LiveSession({} as never, key);
+    const harness = harnessRef.current!;
+    const turn = session.send({ text: "hello" });
+    await flushMicrotasks();
+    harness.pushEvent({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls", description: "Look in on the cat" } }] } });
+    harness.pushEvent(toolResultEvent("t1"));
+    harness.pushEvent(assistantEvent("done"));
+    harness.pushEvent(resultEvent());
+    await turn;
+    expect(seen).toEqual([["tool.start", "t1", title], ["tool.end", "t1", undefined]]);
+    unsubscribe();
+    session.close();
+  });
+
   it("publishes full task records to the watch bus, REPLACE per change, and an empty set on close", async () => {
     const { watchBus } = await import("../src/watch/bus.js");
     const seen: Array<{ tasks: WatchTask[]; ended?: unknown }> = [];

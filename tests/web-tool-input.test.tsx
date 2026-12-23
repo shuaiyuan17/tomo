@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ToolRow } from "../web/src/subagent.js";
-import { shortenHome, toolInputView, toolTitleView } from "../web/src/tool-input.js";
+import { shortenHome } from "../src/web/tool-line.js";
+import { toolInputView, toolTitleView } from "../web/src/tool-input.js";
 import { ToolCall } from "../web/src/tool-calls.js";
 import { ToolSection } from "../web/src/components/ai/tool.js";
 

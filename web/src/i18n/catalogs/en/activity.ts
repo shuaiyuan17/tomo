@@ -1,3 +1,5 @@
+import { activity as shared } from "../../../../../src/i18n/catalogs/en/activity.js";
+
 /** Tomo's own tools (tomo-internal) in the chat: one-line sentences, fold summaries and (later) activity cards. */
 export const activity = {
   card: {
@@ -47,32 +49,7 @@ export const activity = {
     memoryKept: "Kept 30 days in Tomo's own data", memoryOpen: "Open {{path}} in the Study",
     via: { telegram: "Telegram", imessage: "iMessage", web: "Web" },
   },
-  line: {
-    memoryCreate: "Created {{path}}", memoryWrite: "Rewrote {{path}}", memoryEdit: "Edited {{path}}", memoryAppend: "Added to {{path}}",
-    memoryMove: "Moved {{from}} to {{to}}", memoryDelete: "Deleted {{path}}", memoryRead: "Read {{path}}",
-    memoryList: "Listed memory files", memoryListIn: "Listed memory files in {{prefix}}", memorySearch: "Searched memory for “{{query}}”",
-    taskSpawn: "Started a task · {{title}}", taskSpawnId: "Started {{id}} · {{title}}",
-    taskMessage: "Passed a note to {{id}}", taskMessageHeld: "Held a note for {{id}}",
-    taskCancel: "Cancelled {{id}}", taskDone: "Marked {{id}} as handled", taskNeedsOwner: "Put {{id}} back under Needs you",
-    taskStatusOne: "Checked on {{id}}", taskStatusAll: "Checked the tasks",
-    sendYou: "Sent you a message", sendTo: "Sent a message to {{name}}", delegateYou: "Asked your conversation to write to you", delegateTo: "Asked {{name}} to write a message",
-    react: "Reacted {{emoji}}", unreact: "Took back a reaction", edit: "Edited a message", unsend: "Unsent a message", rename: "Renamed a group to “{{title}}”",
-    listSessions: "Listed conversations",
-    todoAdd: "Added a to-do · {{title}}", todoAddId: "Added {{id}} · {{title}}",
-    todoDone: "Closed {{id}}", todoDrop: "Dropped {{id}}", todoSnooze: "Snoozed {{id}}", todoHandoff: "Handed {{id}} to you",
-    todoList: "Listed to-dos",
-    scheduleCreate: "Scheduled “{{name}}”", scheduleRemove: "Removed scheduled task {{id}}", schedulePause: "Paused scheduled task {{id}}",
-    scheduleResume: "Resumed scheduled task {{id}}", scheduleList: "Listed scheduled tasks",
-    permissionRead: "Asked you for read access · {{path}}", permissionWrite: "Asked you for write access · {{path}}",
-    credential: "Asked you for a credential · {{name}}",
-    petStatus: "Checked on the pet", petFeed: "Fed the pet", petTreat: "Gave the pet a treat", petPlay: "Played with the pet",
-    petSleep: "Put the pet to bed", petWake: "Woke the pet", petHatch: "Hatched {{name}}",
-    homeCheck: "Checked the home",
-    recall: "Searched past conversations for “{{query}}”", recallMore: "Searched past conversations for “{{query}}” and {{count}} more", recallBrowse: "Browsed past conversations",
-    rollupDaily: "Rolled up a day", rollupWeekly: "Rolled up a week", rollupMonthly: "Rolled up a month", rollupYearly: "Rolled up a year",
-    rollupPeriod: "{{what}} · {{period}}",
-    personCreated: "Added {{name}} to people", personUpdated: "Updated {{name}}’s record", listPeople: "Listed people",
-  },
+  line: shared.line,
   detail: {
     lines_one: "{{count}} line", lines_other: "{{count}} lines", files_one: "{{count}} file", files_other: "{{count}} files",
     matches_one: "{{count}} match", matches_other: "{{count}} matches",

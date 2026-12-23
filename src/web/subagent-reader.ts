@@ -5,7 +5,7 @@ import { scrubSecretValues } from "../redact.js";
 import { isMemoryCheckListText, isMemoryCheckTool, memoryCheckInputShown, toolTitle, toolTitleIsProse } from "../agent/tool-summary.js";
 import { redactText } from "./redact-command.js";
 import { toolActivity } from "./activity.js";
-import type { SubagentBrief, SubagentItem, SubagentPage, TodoEntry, WebSource } from "./protocol.js";
+import type { SubagentBrief, SubagentItem, SubagentPage, TodoEntry, ToolActivity, WebSource } from "./protocol.js";
 import { fetchedPage, mayBeAssistant, metaModels, parseEntry, reportUnreadable, searchResultLinks, subagentMetaFile, subagentTranscriptFile,
   todoList, taskNotice, BACKGROUND_TASK_TOOL, SUBAGENT_MESSAGE_TOOL, type Block, type Entry, type Problem, type ResultPart, type TaskNotice, type WebLink } from "./sdk-transcript.js";
 
@@ -126,6 +126,19 @@ function userText(content: string | Block[]): string {
     .filter((t) => !t.trimStart().startsWith("<system-reminder>")).join("\n\n");
 }
 
+/** What a call's line is made of, redacted: its input as shown, its summary, and one of Tomo's own tools read (`activity`). */
+export function callTitle(name: string, raw: Record<string, unknown>, redact?: ToolRedaction): {
+  input: Record<string, unknown>; summary: string; prose?: true; activity?: ToolActivity;
+} {
+  // The memory check's tools quote private findings: whoever reads, the outcome only.
+  const input = isMemoryCheckTool(name) ? memoryCheckInputShown(raw) : redact ? redact.input(raw, name) : raw;
+  // Read from the raw input (before any clip), field by field; never for a call that reached memory/private.
+  const activity = !redact?.activities || redact.reachesPrivate?.(name, raw) ? undefined : toolActivity(name, raw);
+  return { input, summary: clip(toolTitle(name, input), 200).text,
+    ...(toolTitleIsProse(name, input) ? { prose: true as const } : {}),
+    ...(activity ? { activity: redactActivity(activity, redact) } : {}) };
+}
+
 function itemsFromBlocks(entry: Extract<Entry, { kind: "message" }>, content: Block[], offset: number, redact?: ToolRedaction): SubagentItem[] {
   const ts = entry.ts;
   const items: SubagentItem[] = [];
@@ -150,18 +163,14 @@ function itemsFromBlocks(entry: Extract<Entry, { kind: "message" }>, content: Bl
           ...(todos.length > MAX_TODOS ? { more: todos.length - MAX_TODOS } : {}), ...(ts ? { ts } : {}) });
         return;
       }
-      // The memory check's tools quote private findings: whoever reads, the outcome only.
-      const input = isMemoryCheckTool(b.name) ? memoryCheckInputShown(raw) : redact ? redact.input(raw, b.name) : raw;
+      const { input, activity, ...title } = callTitle(b.name, raw, redact);
       const inputText = clip(JSON.stringify(input, null, 2), IO_LIMIT);
       const reaches = redact?.reachesPrivate?.(b.name, raw) === true;
       const page = reaches ? undefined : sources([fetchedPage(b.name, raw)], redact);
-      // Read from the raw input (before the clip), field by field; never for a call that reached memory/private.
-      const activity = reaches || !redact?.activities ? undefined : toolActivity(b.name, raw);
       items.push({ kind: "tool", id, toolUseId: b.id ?? id, name: b.name.slice(0, 128),
-        summary: clip(toolTitle(b.name, input), 200).text, input: inputText.text, inputTruncated: inputText.truncated,
-        ...(toolTitleIsProse(b.name, input) ? { prose: true as const } : {}),
+        ...title, input: inputText.text, inputTruncated: inputText.truncated,
         ...(ts ? { ts } : {}), ...(page ? { sources: page } : {}), ...(reaches ? { privateOutput: true } : {}),
-        ...(activity ? { activity: redactActivity(activity, redact) } : {}) });
+        ...(activity ? { activity } : {}) });
     } else if (entry.role === "user" && b.type === "tool_result") {
       const result = resultText(b.parts);
       // memory_check_list's findings are withheld here too, even unpaired (a subagent's page).

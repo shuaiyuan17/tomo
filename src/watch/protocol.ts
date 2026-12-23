@@ -77,8 +77,9 @@ export type WatchEvent =
      *  consumer must not present the ratio as the session's actual pressure. */
     contextEstimated?: boolean;
   }
-  | { type: "tool.start"; ts: number; sessionKey?: string; tool: string; agent?: string; detail?: string }
-  | { type: "tool.end"; ts: number; sessionKey?: string; tool: string; ok: boolean; durationMs?: number; agent?: string }
+  /** `toolUseId` pairs a call with its end. `title`: its line as the owner's own web chat words it (`ownerToolTitle`), never for another audience. */
+  | { type: "tool.start"; ts: number; sessionKey?: string; tool: string; toolUseId?: string; agent?: string; detail?: string; title?: string }
+  | { type: "tool.end"; ts: number; sessionKey?: string; tool: string; toolUseId?: string; ok: boolean; durationMs?: number; agent?: string }
   | { type: "cron.fired"; ts: number; jobId: string; name: string }
   | { type: "cron.done"; ts: number; jobId: string; name: string; ok: boolean }
   | { type: "heartbeat"; ts: number }

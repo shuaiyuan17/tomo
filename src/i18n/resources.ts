@@ -22,6 +22,8 @@ import { usage as enUsage } from "./catalogs/en/usage.js";
 import { usage as zhUsage } from "./catalogs/zh-Hans/usage.js";
 import { subsessions as enSubsessions } from "./catalogs/en/subsessions.js";
 import { subsessions as zhSubsessions } from "./catalogs/zh-Hans/subsessions.js";
+import { activity as enActivity } from "./catalogs/en/activity.js";
+import { activity as zhActivity } from "./catalogs/zh-Hans/activity.js";
 
 /** One entry per locale and namespace; each non-English locale satisfies `Translation<typeof en>`. */
 const en = {
@@ -36,6 +38,7 @@ const en = {
   todo: enTodo,
   usage: enUsage,
   subsessions: enSubsessions,
+  activity: enActivity,
 } as const;
 
 export const resources = {
@@ -52,6 +55,7 @@ export const resources = {
     todo: zhTodo,
     usage: zhUsage,
     subsessions: zhSubsessions,
+    activity: zhActivity,
   },
 } satisfies { en: typeof en } & Record<Exclude<Locale, "en">, Translation<typeof en>>;
 

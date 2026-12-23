@@ -10,13 +10,25 @@ export const MASK = "•••";
  * `<private>`.
  */
 export function redactCommand(command: string): string {
-  let out = redactText(command);
-  out = out.replace(/(--?[A-Za-z0-9-]*(?:token|password|passwd|secret|api-?key|key|auth)[A-Za-z0-9-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s'"]+)/gi,
-    (_m, flag: string, sep: string) => `${flag}${sep}${MASK}`);
+  return maskAssignments(maskFlags(redactText(command), SECRET_FLAG));
+}
+
+/** Words about a command (a Bash call's `description`), which can quote its flags. A flag begins a word here: "re-auth flow" is none. */
+export function redactDescription(text: string): string {
+  return maskAssignments(maskFlags(redactText(text), SECRET_FLAG_WORD));
+}
+
+const FLAG = String.raw`(--?[A-Za-z0-9-]*(?:token|password|passwd|secret|api-?key|key|auth)[A-Za-z0-9-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s'"]+)`;
+const SECRET_FLAG = new RegExp(FLAG, "gi");
+const SECRET_FLAG_WORD = new RegExp(`(?<![A-Za-z0-9-])${FLAG}`, "gi");
+function maskFlags(text: string, flags: RegExp): string {
+  return text.replace(flags, (_m, flag: string, sep: string) => `${flag}${sep}${MASK}`);
+}
+
+function maskAssignments(text: string): string {
   // VAR=value at a command position (line start, after ; && || | ( or `export`).
-  out = out.replace(/(^|[;&|(]\s*|\bexport\s+|\s)([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|)]*)/g,
+  return text.replace(/(^|[;&|(]\s*|\bexport\s+|\s)([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|)]*)/g,
     (_m, lead: string, name: string) => `${lead}${name}=${MASK}`);
-  return out;
 }
 
 /** The rules that hold for any text; shell-only rules are left out so output keeps its shape. */
@@ -36,14 +48,14 @@ const SECRET_KEY = /password|passwd|secret|token|api[_-]?key|apikey|access[_-]?k
 
 /**
  * A secret-ish field name masks its value whole; `command` strings go through
- * redactCommand, others redactText, at any depth. Keys and shape kept; past
- * MAX_DEPTH a value is masked.
+ * redactCommand, `description` through redactDescription, others redactText,
+ * at any depth. Keys and shape kept; past MAX_DEPTH a value is masked.
  */
 export function redactToolInput(input: Record<string, unknown>): Record<string, unknown> {
   const MAX_DEPTH = 8;
   const walk = (value: unknown, key: string, depth: number): unknown => {
     if (key && SECRET_KEY.test(key) && value !== null && value !== undefined && value !== "") return MASK;
-    if (typeof value === "string") return key === "command" ? redactCommand(value) : redactText(value);
+    if (typeof value === "string") return key === "command" ? redactCommand(value) : key === "description" ? redactDescription(value) : redactText(value);
     if (!value || typeof value !== "object") return value;
     if (depth > MAX_DEPTH) return MASK;
     if (Array.isArray(value)) return value.map((item) => walk(item, key, depth + 1));

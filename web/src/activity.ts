@@ -1,6 +1,7 @@
 import { BanIcon, BookOpenIcon, CalendarClockIcon, CircleCheckIcon, CornerDownRightIcon, HistoryIcon, HouseIcon, KeyRoundIcon, LayersIcon, ListChecksIcon,
   ListIcon, NotebookPenIcon, PawPrintIcon, SearchIcon, SendIcon, ShieldQuestionIcon, SmilePlusIcon, UserRoundIcon, type LucideIcon } from "lucide-react";
-import type { ToolActivity } from "../../src/web/protocol.js";
+import type { ToolActivity, ToolOutcome } from "../../src/web/protocol.js";
+import { activityTitle } from "../../src/web/tool-line.js";
 import type { ToolRow } from "./subagent.js";
 import { i18n } from "./i18n/index.js";
 
@@ -74,7 +75,7 @@ export function activityKind(row: Pick<ToolRow, "activity" | "result">): Activit
 // i18n-dynamic: activity:line.*
 // i18n-dynamic: activity:detail.*
 // i18n-dynamic: activity:kind.*
-/** Every key is written out whole below (tests/i18n-catalogs.test.ts finds them). */
+/** Every key is written out whole, here or in src/web/tool-line.ts (tests/i18n-catalogs.test.ts finds them). */
 type Key = `activity:${"line" | "detail" | "kind"}.${string}`;
 const translate = (key: Key, values?: Record<string, unknown>): string => (i18n.t as unknown as (key: string, values?: Record<string, unknown>) => string)(key, values);
 
@@ -100,10 +101,6 @@ export function activityKindText(kind: ActivityKind, count: number): string {
   }
 }
 
-const REACTIONS: Record<string, string> = { love: "❤️", like: "👍", dislike: "👎", laugh: "😂", emphasize: "‼️", question: "❓" };
-/** The owner's own conversation is "you"; another one is named by its key. */
-const isOwnerTarget = (target: string) => /^dm:/.test(target);
-
 /**
  * A call's sentence and what came of it. `detail` is shown muted after the
  * title; `held`: it returned normally but nothing happened.
@@ -111,67 +108,30 @@ const isOwnerTarget = (target: string) => /^dm:/.test(target);
 export function activityLine(row: Pick<ToolRow, "activity" | "result">): { title: string; detail?: string; held?: boolean } | undefined {
   const activity = knownActivity(row);
   if (!activity) return undefined;
-  const t = (key: Key, values: Record<string, unknown> = {}) => translate(key, values);
   const outcome = row.result && !row.result.isError ? row.result.outcome : undefined;
-  const held = !!outcome?.noop;
-  const count = (key: Key) => outcome?.count !== undefined ? t(key, { count: outcome.count }) : undefined;
+  const title = activityTitle(activity, outcome, translate);
   // Nothing happened: the tool's own sentence says why (English, as a failure's reason is).
-  const say = (title: string, detail?: string) => ({ title, ...(held ? { detail: outcome!.noop, held } : detail ? { detail } : {}) });
+  if (outcome?.noop) return { title, detail: outcome.noop, held: true };
+  const detail = activityDetail(activity, outcome);
+  return { title, ...(detail ? { detail } : {}) };
+}
+
+function activityDetail(activity: ToolActivity, outcome: ToolOutcome | undefined): string | undefined {
+  const t = translate;
+  const count = (key: Key) => outcome?.count !== undefined ? t(key, { count: outcome.count }) : undefined;
   switch (activity.kind) {
-    case "task_spawn": return say(outcome?.id ? t("activity:line.taskSpawnId", { id: outcome.id, title: activity.title }) : t("activity:line.taskSpawn", { title: activity.title }));
-    case "task_message": return say(outcome?.delivery === "held" ? t("activity:line.taskMessageHeld", { id: activity.id }) : t("activity:line.taskMessage", { id: activity.id }));
-    case "task_cancel": return say(t("activity:line.taskCancel", { id: activity.id }));
-    case "task_done": return say(t("activity:line.taskDone", { id: activity.id }));
-    case "task_needs_owner": return say(t("activity:line.taskNeedsOwner", { id: activity.id }));
-    case "task_status": return activity.id ? say(t("activity:line.taskStatusOne", { id: activity.id }), outcome?.status)
-      : say(t("activity:line.taskStatusAll"), count("activity:detail.tasks"));
-    case "send_message": {
-      const you = isOwnerTarget(activity.target);
-      const name = { name: activity.target };
-      return say(activity.mode === "delegate" ? (you ? t("activity:line.delegateYou") : t("activity:line.delegateTo", name))
-        : you ? t("activity:line.sendYou") : t("activity:line.sendTo", name));
-    }
-    case "react_to_message": return say(activity.remove ? t("activity:line.unreact") : t("activity:line.react", { emoji: REACTIONS[activity.reaction] ?? activity.reaction }));
-    case "edit_message": return say(t("activity:line.edit"));
-    case "unsend_message": return say(t("activity:line.unsend"));
-    case "rename_group_chat": return say(t("activity:line.rename", { title: activity.title }));
-    case "list_sessions": return say(t("activity:line.listSessions"));
-    case "todo_add": return say(outcome?.id ? t("activity:line.todoAddId", { id: outcome.id, title: activity.title }) : t("activity:line.todoAdd", { title: activity.title }));
-    case "todo_resolve": {
-      const id = { id: activity.id };
-      return say(activity.action === "done" ? t("activity:line.todoDone", id) : activity.action === "drop" ? t("activity:line.todoDrop", id)
-        : activity.action === "snooze" ? t("activity:line.todoSnooze", id) : t("activity:line.todoHandoff", id));
-    }
-    case "todo_list": return say(t("activity:line.todoList"), count("activity:detail.todos"));
-    case "schedule_create": return say(t("activity:line.scheduleCreate", { name: activity.name }), activity.schedule);
-    case "schedule_remove": return say(t("activity:line.scheduleRemove", { id: activity.id }));
-    case "schedule_enable": return say(t(activity.enabled ? "activity:line.scheduleResume" : "activity:line.schedulePause", { id: activity.id }));
-    case "schedule_list": return say(t("activity:line.scheduleList"), count("activity:detail.jobs"));
-    case "request_permission": return say(t(activity.access === "write" ? "activity:line.permissionWrite" : "activity:line.permissionRead", { path: activity.path }));
-    case "request_credential": return say(t("activity:line.credential", { name: activity.name }));
-    case "pet_status": return say(t("activity:line.petStatus"), outcome?.status);
-    case "pet_feed": return say(t(activity.treat ? "activity:line.petTreat" : "activity:line.petFeed"), outcome?.status);
-    case "pet_play": return say(t("activity:line.petPlay"), outcome?.status);
-    case "pet_sleep": return say(t(activity.action === "wake" ? "activity:line.petWake" : "activity:line.petSleep"), outcome?.status);
-    case "pet_hatch": return say(t("activity:line.petHatch", { name: activity.name }));
-    case "home_check": return say(t("activity:line.homeCheck"),
-      outcome?.count === 0 ? t("activity:detail.noProblems") : count("activity:detail.problems"));
-    case "recall_conversation": return say(!activity.query ? t("activity:line.recallBrowse")
-      : activity.more ? t("activity:line.recallMore", { query: activity.query, count: activity.more }) : t("activity:line.recall", { query: activity.query }),
-    count("activity:detail.messages"));
-    case "lcm_rollup": {
-      const what = t({ daily: "activity:line.rollupDaily", weekly: "activity:line.rollupWeekly", monthly: "activity:line.rollupMonthly", yearly: "activity:line.rollupYearly" }[activity.level] as Key);
-      return say(activity.period ? t("activity:line.rollupPeriod", { what, period: activity.period }) : what, held ? undefined : count("activity:detail.events"));
-    }
-    case "upsert_person": return say(t(outcome?.status === "created" ? "activity:line.personCreated" : "activity:line.personUpdated", { name: activity.name }));
-    case "list_people": return say(t("activity:line.listPeople"), count("activity:detail.people"));
-    case "memory_write": return say(t(activity.created ? "activity:line.memoryCreate" : "activity:line.memoryWrite", { path: activity.path }));
-    case "memory_str_replace": return say(t("activity:line.memoryEdit", { path: activity.path }));
-    case "memory_append": return say(t("activity:line.memoryAppend", { path: activity.path }));
-    case "memory_move": return say(t("activity:line.memoryMove", { from: activity.from, to: activity.to }));
-    case "memory_delete": return say(t("activity:line.memoryDelete", { path: activity.path }));
-    case "memory_read": return say(t("activity:line.memoryRead", { path: activity.path }), count("activity:detail.lines"));
-    case "memory_list": return say(activity.prefix ? t("activity:line.memoryListIn", { prefix: activity.prefix }) : t("activity:line.memoryList"), count("activity:detail.files"));
-    case "memory_search": return say(t("activity:line.memorySearch", { query: activity.query }), count("activity:detail.matches"));
+    case "task_status": return activity.id ? outcome?.status : count("activity:detail.tasks");
+    case "todo_list": return count("activity:detail.todos");
+    case "schedule_create": return activity.schedule;
+    case "schedule_list": return count("activity:detail.jobs");
+    case "pet_status": case "pet_feed": case "pet_play": case "pet_sleep": return outcome?.status;
+    case "home_check": return outcome?.count === 0 ? t("activity:detail.noProblems") : count("activity:detail.problems");
+    case "recall_conversation": return count("activity:detail.messages");
+    case "lcm_rollup": return count("activity:detail.events");
+    case "list_people": return count("activity:detail.people");
+    case "memory_read": return count("activity:detail.lines");
+    case "memory_list": return count("activity:detail.files");
+    case "memory_search": return count("activity:detail.matches");
+    default: return undefined;
   }
 }

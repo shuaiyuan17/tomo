@@ -88,9 +88,9 @@ export class ActivityLog {
       const { marker, ...rest } = event;
       return { ...rest, markerChars: marker.length };
     }
-    if (event.type === "tool.start" && event.detail !== undefined && !this.includeMessageText) {
-      const { detail, ...rest } = event;
-      return { ...rest, detailChars: detail.length };
+    if (event.type === "tool.start" && (event.detail !== undefined || event.title !== undefined) && !this.includeMessageText) {
+      const { detail, title, ...rest } = event;
+      return { ...rest, ...(detail !== undefined ? { detailChars: detail.length } : {}), ...(title !== undefined ? { titleChars: title.length } : {}) };
     }
     if (event.type === "tasks" && !this.includeMessageText) {
       // Task descriptions and progress summaries are model-written text about

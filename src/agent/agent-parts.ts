@@ -84,6 +84,7 @@ import type { SubsessionService } from "./subsessions/service.js";
 import { SubsessionWakes } from "./subsessions/wakes.js";
 import { SubsessionWiring, type SubsessionWiringDeps } from "./subsessions/wiring.js";
 import type { ReplyContext } from "./turn-request.js";
+import { turnRan } from "./turn-outcome.js";
 import { TurnRunner, type TurnRunnerDeps } from "./turn-runner.js";
 import { TurnScope, type TurnScopeDeps } from "./turn-scope.js";
 import { openInbox, openRouter, openRunningAgents, openSessionStore, quarantineNotice } from "./store-wiring.js";
@@ -518,7 +519,7 @@ export function buildAgentParts(state: AgentState) {
       const channel = target && getChannel(target.channelName);
       doorbell.pushReply(text, channel && { channel, chatId: target.chatId });
     },
-    recordTurnOutcome: (sessionKey, ok) => { if (ok) lastGoodTurnAt.set(sessionKey, Date.now()); },
+    recordTurnOutcome: (sessionKey, outcome) => { if (turnRan(outcome)) lastGoodTurnAt.set(sessionKey, Date.now()); },
   } satisfies AllDeps<TurnRunnerDeps, "blockRetryDelayMs">);
   ports.turnRunner.set(turnRunner);
   /** `/rewind`, off the session queue (agent/settled-rewind.ts). */

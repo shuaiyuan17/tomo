@@ -24,6 +24,7 @@
  * subject, the real TurnRunner and DeliveryPipeline, into a fake channel)
  * because the property is an interaction between all four.
  */
+import { turnRan } from "../src/agent/turn-outcome.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTyping } from "../src/channels/types.js";
 import type { TurnRunnerDeps, TurnSpec } from "../src/agent/turn-runner.js";
@@ -214,7 +215,7 @@ function rig(buildExternalMcpServers?: Deps["buildExternalMcpServers"]): Rig {
     },
   };
 
-  const r: Rig = { order, channel, transcript, manager, start: () => runner.runTurn(spec) };
+  const r: Rig = { order, channel, transcript, manager, start: () => runner.runTurn(spec).then(turnRan) };
   rigs.push(r);
   return r;
 }

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { turnRan } from "../src/agent/turn-outcome.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -80,7 +81,7 @@ describe("a reply delivered on another channel is filed for the web view", () =>
   it("the shipped picture is mirrored under the turn's id, and the transcript record names it (mediaRef, not turnId)", async () => {
     const channel = new FakeChannel("imessage");
     const h = runner(channel);
-    expect(await h.runner.runTurn(spec(channel))).toBe(true);
+    expect(turnRan(await h.runner.runTurn(spec(channel)))).toBe(true);
     expect(channel.sent.some((m) => m.photo === picture)).toBe(true);
     expect(h.mirrored).toHaveLength(1);
     expect(h.mirrored[0]).toMatchObject({ sessionKey: "dm:owner", path: picture });
@@ -96,7 +97,7 @@ describe("a reply delivered on another channel is filed for the web view", () =>
       const audio = join(root, "tmp", `voice reply ${name}.m4a`);
       const h = runner(channel, { voiceReply: async () => audio });
       const delivery = { kind: "reply" as const, channel, chatId: "c1", voiceReply: { group: false, spoken: true } };
-      expect(await h.runner.runTurn(spec(channel, { delivery, ...(name === "web" ? { requestId: "req-1" } : {}) }))).toBe(true);
+      expect(turnRan(await h.runner.runTurn(spec(channel, { delivery, ...(name === "web" ? { requestId: "req-1" } : {}) })))).toBe(true);
       const record = h.transcript.find((r) => r.content === `MEDIA:"${audio}"`);
       expect(record, name).toBeDefined();
       if (name === "web") {

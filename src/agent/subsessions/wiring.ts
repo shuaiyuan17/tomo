@@ -31,6 +31,7 @@ import type { SessionContext } from "../sdk-options.js";
 import type { createSessionRuntime } from "../session-runtime.js";
 import { getSubscriptionProfileMonitor } from "../subscription-profiles.js";
 import { isSilentReply } from "../text-utils.js";
+import { turnRan, type TurnOutcome } from "../turn-outcome.js";
 import type { TurnRunner } from "../turn-runner.js";
 import { createTaskCronLink } from "./cron-link.js";
 import type { TurnFailure } from "./failure.js";
@@ -333,8 +334,6 @@ export class SubsessionWiring {
 
   private runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome> {
     return this.deps.enqueueForSession(key, async () => {
-      let stopped = false;
-      let shutdown = false;
       let response: string | undefined;
       const failure: TurnFailure = {};
       const unsubscribe = watchBus.subscribe((event) => {
@@ -342,9 +341,9 @@ export class SubsessionWiring {
         if (event.signal.kind === "refusal" && event.signal.category) failure.refusal = event.signal.category;
         else if (event.signal.kind === "error" && event.signal.error !== "unknown") failure.errorKind = event.signal.error;
       });
-      let ok: boolean;
+      let outcome: TurnOutcome;
       try {
-        ok = await this.deps.turnRunner.runTurn({
+        outcome = await this.deps.turnRunner.runTurn({
           key,
           source: "continuity",
           usage: { source: "task", ...(taskIdFromSessionKey(key) ? { taskId: taskIdFromSessionKey(key) } : {}) },
@@ -367,12 +366,14 @@ export class SubsessionWiring {
             thrownLogMessage: "Sub-session turn failed",
             onSuppressedError: (detail) => { failure.detail = detail; },
           },
-          onShutdown: () => { shutdown = true; },
-          onStopped: () => { stopped = true; },
         });
       } finally {
         unsubscribe();
       }
+      const ok = turnRan(outcome);
+      const { stopped } = outcome;
+      // Refused before the model had it, or cut short after: either way the restart takes it from here.
+      const shutdown = outcome.end === "refused-shutdown" || outcome.cutShort;
       const failed = !ok && !stopped && !shutdown;
       return {
         ok: ok && !stopped && !shutdown,

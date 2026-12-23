@@ -1,0 +1,1206 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tomo config → Channels, as before > Telegram: a blank token with none set, a token, a blank one kept, a cancelled menu, a group added 1`] = `
+[
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "not configured",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Telegram",
+      "options": [
+        {
+          "hint": "not set",
+          "label": "Bot token",
+          "value": "token",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "password",
+    {
+      "message": "Telegram bot token",
+    },
+  ],
+  [
+    "warn",
+    "No token entered; leaving Telegram unconfigured.",
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "not configured",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Telegram",
+      "options": [
+        {
+          "hint": "not set",
+          "label": "Bot token",
+          "value": "token",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "password",
+    {
+      "message": "Telegram bot token",
+    },
+  ],
+  [
+    "save",
+    {
+      "channels": {
+        "telegram": {
+          "token": "123:abc",
+        },
+      },
+    },
+  ],
+  [
+    "success",
+    "Telegram token saved",
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 0 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Telegram",
+      "options": [
+        {
+          "hint": "(set)",
+          "label": "Bot token",
+          "value": "token",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "password",
+    {
+      "message": "Telegram bot token (set — leave blank to keep existing)",
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 0 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Telegram",
+      "options": [
+        {
+          "hint": "(set)",
+          "label": "Bot token",
+          "value": "token",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "password",
+    {
+      "message": "Telegram bot token (set — leave blank to keep existing)",
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 0 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Telegram",
+      "options": [
+        {
+          "hint": "(set)",
+          "label": "Bot token",
+          "value": "token",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 0 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Telegram",
+      "options": [
+        {
+          "hint": "(set)",
+          "label": "Bot token",
+          "value": "token",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 0 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Telegram",
+      "options": [
+        {
+          "hint": "(set)",
+          "label": "Bot token",
+          "value": "token",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "info",
+    "No group is activated on this channel. Send the group secret in a group (\`tomo config\` → Group chats), or add its ID here.",
+  ],
+  [
+    "select",
+    {
+      "message": "Activated groups on telegram",
+      "options": [
+        {
+          "label": "Add group",
+          "value": "add",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "info",
+    "A Telegram group ID is negative, e.g. -1001234567890.",
+  ],
+  [
+    "text",
+    {
+      "message": "Group ID",
+      "placeholder": "-1001234567890",
+    },
+  ],
+  [
+    "save",
+    {
+      "channels": {
+        "telegram": {
+          "allowlist": [
+            "-1001",
+          ],
+          "token": "123:abc",
+        },
+      },
+    },
+  ],
+  [
+    "success",
+    "Added -1001",
+  ],
+  [
+    "select",
+    {
+      "message": "Activated groups on telegram",
+      "options": [
+        {
+          "hint": "select to remove",
+          "label": "-1001",
+          "value": "remove:0",
+        },
+        {
+          "label": "Add group",
+          "value": "add",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+]
+`;
+
+exports[`tomo config → Channels, as before > iMessage: enabled (and once not), the owner asked for, the imsg path set and cleared, then disabled > enable refused 1`] = `
+[
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "not configured",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "imsg CLI — needs Full Disk Access",
+          "label": "Enable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "imsg (PATH)",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "enableImessageWithOwner",
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "not configured",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+]
+`;
+
+exports[`tomo config → Channels, as before > iMessage: enabled (and once not), the owner asked for, the imsg path set and cleared, then disabled > menu 1`] = `
+[
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "imsg CLI — needs Full Disk Access",
+          "label": "Enable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "imsg (PATH)",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "enableImessageWithOwner",
+  ],
+  [
+    "save",
+    {
+      "channels": {
+        "imessage": {
+          "provider": "imsg",
+        },
+        "telegram": {
+          "allowlist": [
+            "-1",
+            "42",
+          ],
+          "token": "t",
+        },
+      },
+    },
+  ],
+  [
+    "info",
+    "imsg CLI — Tomo needs Full Disk Access.",
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "imsg | 0 group(s)",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "provider: imsg",
+          "label": "Disable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "none — every iMessage DM is ignored",
+          "label": "Set your iMessage handle",
+          "value": "owner",
+        },
+        {
+          "hint": "imsg (PATH)",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "enableImessageWithOwner",
+  ],
+  [
+    "save",
+    {
+      "channels": {
+        "imessage": {
+          "provider": "imsg",
+        },
+        "telegram": {
+          "allowlist": [
+            "-1",
+            "42",
+          ],
+          "token": "t",
+        },
+      },
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "imsg | 0 group(s)",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "provider: imsg",
+          "label": "Disable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "none — every iMessage DM is ignored",
+          "label": "Set your iMessage handle",
+          "value": "owner",
+        },
+        {
+          "hint": "imsg (PATH)",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "text",
+    {
+      "initialValue": "",
+      "message": "imsg binary path (empty = resolve "imsg" from PATH)",
+      "placeholder": "/opt/homebrew/bin/imsg",
+    },
+  ],
+  [
+    "save",
+    {
+      "channels": {
+        "imessage": {
+          "cliPath": "/opt/imsg",
+          "provider": "imsg",
+        },
+        "telegram": {
+          "allowlist": [
+            "-1",
+            "42",
+          ],
+          "token": "t",
+        },
+      },
+    },
+  ],
+  [
+    "success",
+    "imsg CLI settings saved",
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "imsg | 0 group(s)",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "provider: imsg",
+          "label": "Disable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "none — every iMessage DM is ignored",
+          "label": "Set your iMessage handle",
+          "value": "owner",
+        },
+        {
+          "hint": "/opt/imsg",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "text",
+    {
+      "initialValue": "/opt/imsg",
+      "message": "imsg binary path (empty = resolve "imsg" from PATH)",
+      "placeholder": "/opt/homebrew/bin/imsg",
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "imsg | 0 group(s)",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "provider: imsg",
+          "label": "Disable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "none — every iMessage DM is ignored",
+          "label": "Set your iMessage handle",
+          "value": "owner",
+        },
+        {
+          "hint": "/opt/imsg",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "text",
+    {
+      "initialValue": "/opt/imsg",
+      "message": "imsg binary path (empty = resolve "imsg" from PATH)",
+      "placeholder": "/opt/homebrew/bin/imsg",
+    },
+  ],
+  [
+    "save",
+    {
+      "channels": {
+        "imessage": {
+          "provider": "imsg",
+        },
+        "telegram": {
+          "allowlist": [
+            "-1",
+            "42",
+          ],
+          "token": "t",
+        },
+      },
+    },
+  ],
+  [
+    "success",
+    "imsg CLI settings saved",
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "imsg | 0 group(s)",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "provider: imsg",
+          "label": "Disable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "none — every iMessage DM is ignored",
+          "label": "Set your iMessage handle",
+          "value": "owner",
+        },
+        {
+          "hint": "imsg (PATH)",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "imsg | 0 group(s)",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "provider: imsg",
+          "label": "Disable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "none — every iMessage DM is ignored",
+          "label": "Set your iMessage handle",
+          "value": "owner",
+        },
+        {
+          "hint": "imsg (PATH)",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "info",
+    "No group is activated on this channel. Send the group secret in a group (\`tomo config\` → Group chats), or add its ID here.",
+  ],
+  [
+    "select",
+    {
+      "message": "Activated groups on imessage",
+      "options": [
+        {
+          "label": "Add group",
+          "value": "add",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "imsg | 0 group(s)",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "provider: imsg",
+          "label": "Disable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "none — every iMessage DM is ignored",
+          "label": "Set your iMessage handle",
+          "value": "owner",
+        },
+        {
+          "hint": "imsg (PATH)",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "save",
+    {
+      "channels": {
+        "imessage": {},
+        "telegram": {
+          "allowlist": [
+            "-1",
+            "42",
+          ],
+          "token": "t",
+        },
+      },
+    },
+  ],
+  [
+    "success",
+    "iMessage disabled",
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "configured | 1 group(s)",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "not configured",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+]
+`;
+
+exports[`tomo config → Channels, as before > iMessage: no owner choice once the owner has a handle 1`] = `
+[
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "not configured",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "imsg | 1 group(s)",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "iMessage",
+      "options": [
+        {
+          "hint": "provider: imsg",
+          "label": "Disable iMessage",
+          "value": "toggle",
+        },
+        {
+          "hint": "/x/imsg",
+          "label": "imsg CLI settings",
+          "value": "imsg",
+        },
+        {
+          "hint": "activated group chats",
+          "label": "Groups",
+          "value": "allowlist",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "select",
+    {
+      "message": "Channels",
+      "options": [
+        {
+          "hint": "not configured",
+          "label": "Telegram",
+          "value": "telegram",
+        },
+        {
+          "hint": "imsg | 1 group(s)",
+          "label": "iMessage",
+          "value": "imessage",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+]
+`;

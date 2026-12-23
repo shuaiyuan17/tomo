@@ -30,6 +30,41 @@ function healthy(o: Partial<DoctorEnv> = {}): DoctorEnv {
 const failures = async (env: DoctorEnv) => (await runDoctorChecks(env)).filter((r) => r.status === "warn" || r.status === "fail");
 
 describe("tomo doctor", () => {
+  // Every line, in order, for the setups each check branches on: what the checks say must not move when they are rearranged.
+  it.each<[string, Partial<DoctorEnv>]>([
+    ["a healthy setup", {}],
+    ["an API key, with Claude Code missing", { authMethod: "api-key", claudeAuth: async () => ({ kind: "missing", detail: "ENOENT" }) }],
+    ["an API key", { authMethod: "api-key", claudeAuth: async () => ({ kind: "logged-out" }) }],
+    ["a login, with Claude Code missing", { claudeAuth: async () => ({ kind: "missing", detail: "ENOENT" }) }],
+    ["a login that cannot be told", { claudeAuth: async () => ({ kind: "unknown", detail: "keychain locked" }) }],
+    ["Telegram out of reach", { telegramGetMe: async () => ({ kind: "unreachable", detail: "ETIMEDOUT" }) }],
+    ["iMessage off this Mac", { platform: "linux", darwinMajor: null }],
+    ["no Messages history", { chatDbReadError: () => "missing" }],
+    ["no Telegram address for the owner", { owner: { name: "sam", imessage: ["sam@example.com"] } }],
+    ["no channel at all", { telegramToken: undefined, imessageEnabled: false, webEnabled: false, owner: { name: "sam" } }],
+    ["autostart off", { autostart: { supported: true, enabled: false, drift: null, reinstallCommand: "tomo autostart reinstall" } }],
+    ["autostart out of date", { autostart: { supported: true, enabled: true, drift: ["node moved", "path"], reinstallCommand: "tomo autostart reinstall" } }],
+    ["no autostart here", { autostart: { supported: false, enabled: false, drift: null, reinstallCommand: "tomo autostart reinstall" } }],
+    ["Tailscale Serve to Tomo without the origin", { web: { port: 3005, externalOrigin: null },
+      tailscaleServe: async () => ({ kind: "ok", host: "mac.tail.ts.net", route: { proxy: "http://127.0.0.1:3005", foregroundOnly: false, funnel: false } }) }],
+    ["Tailscale Serve, web off", { webEnabled: false, web: { port: 3005, externalOrigin: null },
+      tailscaleServe: async () => ({ kind: "ok", host: "mac.tail.ts.net", route: { proxy: "http://127.0.0.1:3005", foregroundOnly: false, funnel: false } }) }],
+    ["Tailscale unavailable", { web: { port: 3005, externalOrigin: null }, tailscaleServe: async () => ({ kind: "unavailable" }) }],
+    ["a running Tomo with channels down and the web UI failed", {
+      telegramGetMe: async () => ({ kind: "rejected" }), webState: { state: "failed", lastError: null },
+      startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running", previousExit: { state: "vanished", pid: 7, at: 1 }, channels: {
+        web: { state: "down", since: 1, problem: { reason: "port in use" } },
+        telegram: { state: "down", since: 1, problem: { reason: "Telegram doesn't accept the bot token.", fix: "Copy it again." } },
+        imessage: { state: "down", since: 1, problem: { reason: "Full Disk Access is missing." } },
+        signal: { state: "starting" } } } }],
+    ["a running Tomo whose report is another's", { startupReport: { pid: 41, startedAt: 1, updatedAt: 2, state: "running", channels: { telegram: { state: "down", since: 1, problem: { reason: "x" } } } } }],
+    ["a crashed Tomo with a channel down", { daemonPid: null, startupReport: { pid: 7, startedAt: 1, updatedAt: 2, state: "crashed",
+      channels: { telegram: { state: "down", since: 1, problem: { reason: "Telegram could not be reached." } }, imessage: { state: "up", since: 1 } } } }],
+    ["a Tomo that stopped cleanly", { daemonPid: null, startupReport: { pid: 7, startedAt: 1, updatedAt: 2, state: "stopped", channels: {} } }],
+  ])("reports every line as before for %s", async (_label, override) => {
+    expect(await runDoctorChecks(healthy(override))).toMatchSnapshot();
+  });
+
   it("passes a healthy setup", async () => {
     expect(await failures(healthy())).toEqual([]);
     expect(renderDoctor(await runDoctorChecks(healthy())).at(-1)).toBe("Everything looks right.");

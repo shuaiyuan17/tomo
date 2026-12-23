@@ -1135,7 +1135,8 @@ export function clipSearchQuery(query: string): string {
   return out;
 }
 
-export const presenceSchema = z.object({ active: z.boolean() }).strict();
+/** `page`: random, one per open page, so two tabs of a browser do not speak for each other. */
+export const presenceSchema = z.object({ page: z.uuid(), active: z.boolean() }).strict();
 const browserSessionId = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 /** This is a closed RPC protocol, never a generic method/file/command proxy. */
 export const rpcSchema = z.discriminatedUnion("method", [
@@ -1205,8 +1206,8 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** A phone's notifications on (or renewed), and off (src/push/). */
   z.object({ method: z.literal("push-register"), epoch: z.uuid(), device: pushDeviceSchema }).strict(),
   z.object({ method: z.literal("push-unregister"), epoch: z.uuid(), token: pushDeviceSchema.shape.token }).strict(),
-  /** Is the page of this login (a digest of its cookie) in use right now? */
-  z.object({ method: z.literal("presence"), epoch: z.uuid(), login: z.string().regex(/^[0-9a-f]{64}$/), active: z.boolean() }).strict(),
+  /** Is this page in use right now? */
+  z.object({ method: z.literal("presence"), epoch: z.uuid(), ...presenceSchema.shape }).strict(),
   /** Revoke a group's Always allow, for the permission broker. */
   z.object({ method: z.literal("permission-revoke"), epoch: z.uuid(), grantId: permissionRevokeSchema.shape.grantId }).strict(),
   /** The owner pressed Take over on the card: which space and tab the web process's bridge binds. */

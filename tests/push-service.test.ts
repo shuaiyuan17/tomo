@@ -10,7 +10,7 @@ import { MemoryBackend } from "../src/credentials/store.js";
 import { log } from "../src/logger.js";
 import { PushDevices } from "../src/push/devices.js";
 import { PRESENCE_TTL_MS, WebPresence } from "../src/push/presence.js";
-import { PushService } from "../src/push/service.js";
+import { PUSH_TIMEOUT_MS, PushService } from "../src/push/service.js";
 import { fakePhone, startFakeRelay } from "./helpers/push-relay.js";
 
 let dir: string;
@@ -103,6 +103,45 @@ describe("PushService", () => {
     await expect(sent).resolves.toBe(false);
   });
 
+  it("does not wait longer for a keychain that does not answer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const late = new AbortController();
+      setTimeout(() => late.abort(), ms);
+      return late.signal;
+    });
+    try {
+      const stuck = new PushService({ relay: relay.address, keys: { get: () => new Promise(() => {}) }, devicesPath: devicesPath() });
+      stuck.register(fakePhone());
+      const slow = stuck.push({ kind: "message", body: "hi" }, never);
+      await vi.advanceTimersByTimeAsync(PUSH_TIMEOUT_MS);
+      await expect(slow).resolves.toBe(false);
+
+      const giveUp = new AbortController();
+      const stopped = stuck.push({ kind: "message", body: "hi" }, giveUp.signal);
+      giveUp.abort();
+      await expect(stopped).resolves.toBe(false);
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("logs a relay's error only when it is a word, never the key sent back", async () => {
+    const lines: unknown[] = [];
+    vi.spyOn(log, "warn").mockImplementation((...args: unknown[]) => { lines.push(args[0]); });
+    const push = await service();
+    const answers = [{ error: "apns", reason: "TooManyRequests" }, { error: relay.key, reason: `Bearer ${relay.key}` }, { error: { a: 1 } }];
+    for (const answer of answers) {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(answer, { status: 502 }));
+      await push.push({ kind: "message", body: "hi" }, never);
+    }
+    const other = "(not a word)";
+    expect(lines).toEqual([
+      expect.objectContaining({ error: "apns", reason: "TooManyRequests" }), expect.objectContaining({ error: other, reason: other }), expect.objectContaining({ error: other, reason: undefined })]);
+    expect(JSON.stringify(lines)).not.toContain(relay.key);
+  });
+
   it("logs neither text, key nor a whole token", async () => {
     const lines: unknown[] = [];
     for (const level of ["info", "warn", "error"] as const) vi.spyOn(log, level).mockImplementation((...args: unknown[]) => { lines.push(args); });
@@ -133,7 +172,7 @@ describe("PushService", () => {
 });
 
 describe("web presence", () => {
-  it("holds for 45 seconds after a page's last report, and ends at once when that login says so", () => {
+  it("holds for 45 seconds after a page's last report, and ends at once when that page says so", () => {
     let now = 1_000;
     const presence = new WebPresence(() => now);
     expect(presence.active()).toBe(false);

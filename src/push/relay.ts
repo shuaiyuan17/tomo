@@ -3,14 +3,12 @@ import { log } from "../logger.js";
 import type { PushDevice } from "./device.js";
 import { seal, type PushNote } from "./seal.js";
 
-/** Under this a push that does not come back counts as failed, and the chat is used instead. */
-const PUSH_TIMEOUT_MS = 5_000;
 const CHECK_TIMEOUT_MS = 10_000;
 
 export type PushOutcome = "sent" | "gone" | "failed";
 
 /** One push through the relay to one device. Never throws, never retries; logs neither text, key nor a whole token. */
-export async function pushToDevice(relay: { address: string; key: string }, device: PushDevice, note: PushNote, giveUp: AbortSignal): Promise<PushOutcome> {
+export async function pushToDevice(relay: { address: string; key: string }, device: PushDevice, note: PushNote, signal: AbortSignal): Promise<PushOutcome> {
   const about = { kind: note.kind, device: device.token.slice(0, 8) };
   try {
     // With nothing to say (a reply that is only a picture) the phone shows its own fixed line.
@@ -20,7 +18,7 @@ export async function pushToDevice(relay: { address: string; key: string }, devi
       headers: { authorization: `Bearer ${relay.key}`, "content-type": "application/json" },
       body: JSON.stringify({ token: device.token, env: device.env, kind: note.kind, ...sealed }),
       redirect: "error",
-      signal: AbortSignal.any([giveUp, AbortSignal.timeout(PUSH_TIMEOUT_MS)]),
+      signal,
     });
     if (response.ok) {
       void response.body?.cancel().catch(() => {});
@@ -31,7 +29,8 @@ export async function pushToDevice(relay: { address: string; key: string }, devi
       log.info(about, "Push: the device is gone");
       return "gone";
     }
-    const word = (value: unknown) => (typeof value === "string" ? value.slice(0, 64) : undefined);
+    // A word at most (`apns`, `TooManyRequests`): a relay could echo the key back.
+    const word = (value: unknown) => (value === undefined ? undefined : typeof value === "string" && /^(?!tpk_)[A-Za-z0-9_]{1,40}$/.test(value) ? value : "(not a word)");
     log.warn({ ...about, status: response.status, error: word(answer?.error), reason: word(answer?.reason) }, "Push refused by the relay");
     return "failed";
   } catch (err) {

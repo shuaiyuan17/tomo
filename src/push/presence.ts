@@ -2,7 +2,7 @@
 export const PRESENCE_TTL_MS = 45_000;
 
 /**
- * Is the owner at the web UI right now? Each login's page reports itself
+ * Is the owner at the web UI right now? Each open page reports itself
  * (`web/src/presence.ts`). In memory: after a restart nobody is, so a
  * notification is sent rather than missed.
  */
@@ -11,10 +11,10 @@ export class WebPresence {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  report(login: string, active: boolean): void {
+  report(page: string, active: boolean): void {
     for (const [key, at] of this.activeAt) if (!this.fresh(at)) this.activeAt.delete(key);
-    if (active) this.activeAt.set(login, this.now());
-    else this.activeAt.delete(login);
+    if (active) this.activeAt.set(page, this.now());
+    else this.activeAt.delete(page);
   }
 
   active(): boolean {

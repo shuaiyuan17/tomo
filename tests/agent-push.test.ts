@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const relayKey = vi.hoisted(() => ({ value: null as string | null }));
@@ -321,6 +321,32 @@ describe("a push", () => {
     await settle(agent);
     expect(relay.pushes).toEqual([]);
     expect(texts(tg)).toEqual(["one", "two", "three"]);
+    await agent.stop();
+  });
+
+  it("waits for its own record, not for another message's: one that then fails is in the chat only", async () => {
+    const { agent, tg } = await setup({ source: "ios" });
+    const picture = join(agentEnv.tmpDir, "chart.png");
+    writeFileSync(picture, "png");
+    // The first message's picture is still on its way to the chat while the others come and go.
+    let arrived!: () => void;
+    const original = tg.send.bind(tg);
+    const send = vi.spyOn(tg, "send").mockImplementationOnce(async (message) => { await new Promise<void>((resolve) => { arrived = resolve; }); return original(message); });
+    const first = agent.toolPorts.send.sendToSession("owner", `one\nMEDIA:"${picture}"`);
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    await agent.toolPorts.send.sendToSession("owner", "two");
+    await agent.notifyOwner("three" as never);
+    mockSdk.responseFn = () => "four";
+    await agent.handleCronMessage("job", OWNER_KEY);
+    await waitFor(() => expect(pushed()).toEqual(["two", "three", "four"]));
+
+    const append = vi.spyOn(agentInternals(agent).sessions, "append").mockImplementation(() => { throw new Error("disk full"); });
+    arrived();
+    await first;
+    append.mockRestore();
+    await settle(agent);
+    expect(pushed()).toEqual(["two", "three", "four"]);
+    expect(texts(tg).filter(Boolean)).toEqual(["one"]);
     await agent.stop();
   });
 

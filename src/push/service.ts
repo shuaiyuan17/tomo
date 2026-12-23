@@ -9,6 +9,8 @@ import { withoutMarkdown, type PushNote } from "./seal.js";
 
 /** A keychain that did not answer is asked again after this. */
 const KEY_RETRY_MS = 60_000;
+/** A push not done by then, the keychain included, counts as failed, and the chat is used instead. */
+export const PUSH_TIMEOUT_MS = 5_000;
 
 /**
  * Notifications to Tomo for iOS, through the relay `push.relay` names. Without
@@ -55,12 +57,13 @@ export class PushService {
   async push(message: PushNote, giveUp: AbortSignal): Promise<boolean> {
     const address = this.deps.relay;
     if (!address) return false;
-    if (this.loading) await this.loading;
+    const deadline = AbortSignal.any([giveUp, AbortSignal.timeout(PUSH_TIMEOUT_MS)]);
+    if (this.loading) await Promise.race([this.loading, aborted(deadline)]);
     const key = this.key;
     if (!key) return false;
     const note = { ...message, body: withoutMarkdown(message.body) };
     const outcomes = await Promise.all(this.devices.list().map(async (device) => {
-      const outcome = await pushToDevice({ address, key }, device, note, giveUp);
+      const outcome = await pushToDevice({ address, key }, device, note, deadline);
       if (outcome === "gone") {
         try { this.devices.remove(device.token, device.kid); } catch (err) { log.warn({ err }, "Push: a device that is gone could not be removed"); }
       }
@@ -82,4 +85,11 @@ export class PushService {
       log.warn("Push is off for now: the keychain did not give the relay's key");
     }).finally(() => { this.loading = undefined; });
   }
+}
+
+function aborted(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", () => resolve(), { once: true });
+  });
 }

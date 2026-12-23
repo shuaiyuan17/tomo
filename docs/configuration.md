@@ -417,7 +417,7 @@ With at least one phone registered:
 | Tomo for iOS | In the app, and a push | In your conversation, and a push |
 | The web UI | In the web UI, no push | In your conversation, and a push; no push while the web UI is in use |
 
-- **One or the other.** A push the relay did not take for any phone (it is down, refuses, or takes over 5 s) falls back to the chat, once: the full text with `"chat"`, the fixed line with `"app"`, nothing with `"app-only"`. A reply's fallback is the line, since the reply is already in the app.
+- **One or the other.** A push the relay did not take for any phone (it is down, refuses, or takes over 5 s) falls back to the chat: the full text with `"chat"`, the fixed line with `"app"`, nothing with `"app-only"`. A reply's fallback is the line, since the reply is already in the app. A relay that took the push but answered too late cannot be told from one that did not: then both ring, rather than neither.
 - **In use** means a browser tab that is visible, has the focus, and saw the pointer, a key or a scroll in the last two minutes. The app never counts.
 - Messages to and from groups are never pushed. Pictures and files go to the chat as before.
 - **What leaves your Mac.** The text is shortened, encrypted for the phone with a key only the phone and this Tomo hold, and decrypted on the phone. The relay and Apple see the phone's push token, the time, the size, and whether it is a message or a task waiting for you.
@@ -711,7 +711,7 @@ What compaction moves out is appended to `data/sessions/_archive_<sdkSessionId>.
     subsessions.json          # Left by an older version (the sub-session tasks are in tomo.db); ignored
     permissions/              # Group permission request log
     pet.json                  # Virtual pet state
-    push-devices.json         # Phones that get notifications: push token and encryption key (0600)
+    push-devices.json         # Phones that get notifications: push token and encryption key (0600). Not in backups: the app registers again
     summons.json              # Active group summons
     startup.json              # How the last start went: each channel up or down and why (read by `tomo start` / `tomo status`)
     usage/YYYY-MM.ndjson      # Usage ledger: estimated cost and tokens per turn, per model

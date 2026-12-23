@@ -101,7 +101,9 @@ export interface ProactiveSendDeps {
   mirrorMedia?(sessionKey: string, ref: string, path: string): void;
   setChatTitle(sessionKey: string, title: string): void;
   /** Take back the doorbell's waiting ping for this chat (Doorbell.cancel). */
-  cancelPing?(channel: Channel, chatId: string): void;
+  cancelPing?(channel: Channel, chatId: string, outlet: Channel): void;
+  /** The text handed to `outlet` is in the app conversation now. */
+  routedRecorded?(outlet: Channel): void;
   /** Is this text the doorbell's fixed ping line (Doorbell.isPing)? */
   isPing?(text: string): boolean;
   /**
@@ -396,6 +398,7 @@ export class ProactiveSendService {
         routedNote !== undefined ? channel.name : replyTarget.channelName,
         ...(mirrored ? [{ mediaRef }] : []),
       );
+      if (routedNote !== undefined) this.deps.routedRecorded?.(channel);
     } catch (err) {
       // The channel send already succeeded. Reporting a tool failure here
       // invites the caller to retry and duplicate the user-visible message.
@@ -405,7 +408,7 @@ export class ProactiveSendService {
       // pictures and files are already there).
       const fallbackText = mediaPaths.length > 0 || stickerIds.length > 0 ? cleanText : text;
       if (routedNote !== undefined && fallbackText.trim()) {
-        this.deps.cancelPing?.(chatChannel, replyTarget.chatId);
+        this.deps.cancelPing?.(chatChannel, replyTarget.chatId, channel);
         await chatChannel.send({ chatId: replyTarget.chatId, text: guard(fallbackText) }).catch(logDirectSendFailure);
         routedNote = `Note: the owner's app conversation could not be written, so the text went to their ${replyTarget.channelName} chat in full.`;
       }

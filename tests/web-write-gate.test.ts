@@ -60,7 +60,7 @@ const ROUTES: Record<string, Route> = {
   "move a group's permissions": { method: "POST", path: `/group-policies/${GROUP}/move`, body: { rev: REV, move: REV, confirm }, checks: FULL },
   "register a phone for notifications": { method: "PUT", path: "/push/device", body: { token: "ab".repeat(32), env: "production", kid: "0011223344556677", key: `${"A".repeat(43)}=` }, checks: FULL },
   "forget a phone": { method: "DELETE", path: "/push/device", body: { token: "ab".repeat(32) }, checks: FULL },
-  "say the page is in use": { method: "POST", path: "/presence", body: { active: true }, checks: FULL },
+  "say the page is in use": { method: "POST", path: "/presence", body: { page: "00000000-0000-4000-8000-000000000001", active: true }, checks: FULL },
   "restart": { method: "POST", path: "/restart", body: { confirm }, checks: FULL },
   "delete a shelf file": { method: "DELETE", path: "/shelf/file", body: { name: "a.md", updatedAt: 1, confirm }, checks: FULL },
   "delete an empty shelf folder": { method: "DELETE", path: "/shelf/folder", body: { name: "Trip", confirm }, checks: FULL },

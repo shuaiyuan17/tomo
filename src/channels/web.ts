@@ -664,8 +664,8 @@ export class WebChannel implements Channel {
     return { ok: true };
   }
 
-  reportPresence(login: string, active: boolean): { ok: true } {
-    this.push?.presence.report(login, active);
+  reportPresence(page: string, active: boolean): { ok: true } {
+    this.push?.presence.report(page, active);
     return { ok: true };
   }
 

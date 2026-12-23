@@ -63,9 +63,11 @@ export function dismissRequest(requestId: string, bootstrap: WebBootstrap, refre
   return mutate<WebRequest>(`/messages/${requestId}/dismiss`, "POST", {}, bootstrap, refresh);
 }
 
+const page = crypto.randomUUID();
+
 /** Somebody is at this page, or no longer (presence.ts). Sent also as the page goes away. */
 export function reportPresence(active: boolean, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<void> {
-  return mutate<void>("/presence", "POST", { active }, bootstrap, refresh, true);
+  return mutate<void>("/presence", "POST", { page, active }, bootstrap, refresh, true);
 }
 
 /** A picture of Tomo's home, answering a `home-look` (only ever then). */

@@ -48,7 +48,7 @@ import { subagentTranscriptExists } from "./cross-session-guard.js";
 import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWaitNoticesDeps } from "./deferred-group-turns.js";
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
-import { Doorbell, DOORBELL_CHANNEL_NAME } from "./doorbell.js";
+import { Doorbell } from "./doorbell.js";
 import { ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { GroupBudget } from "./group-budget.js";
 import { GroupPolicyWeb } from "./group-policy-web.js";
@@ -222,13 +222,13 @@ export function buildAgentParts(state: AgentState) {
     getChannel,
     isStopping: () => state.stopping,
     lastGoodTurnAt,
-    routeNotice: (target) => doorbell.route(target),
+    routeNotice: (target) => doorbell.route(target, true),
     recordNotice: (text, channelName) => {
       const key = router.ownerSessionKey();
       if (!key) throw new Error("no owner session to record the notice in");
       sessions.append(key, { role: "assistant", content: `[proactive] ${text}`, channel: channelName, timestamp: Date.now() });
     },
-    noticeHandedOver: () => doorbell.recorded(),
+    noticeHandedOver: (outlet) => doorbell.recorded(outlet),
   });
   const sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
     const t = ownerT("permissions");
@@ -634,13 +634,13 @@ export function buildAgentParts(state: AgentState) {
     sessionReplyTarget: (sessionKey) => router.sessionReplyTarget(sessionKey),
     appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {
       sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });
-      if (channelName === DOORBELL_CHANNEL_NAME) doorbell.recorded();
     },
     mirrorMedia: (sessionKey, ref, path) => mirrorMediaToWeb(getChannel("web"), sessionKey, ref, path),
-    cancelPing: (channel, chatId) => doorbell.cancel(channel, chatId),
+    routedRecorded: (outlet) => doorbell.recorded(outlet),
+    cancelPing: (channel, chatId, outlet) => doorbell.cancel(channel, chatId, outlet),
     isPing: (text) => doorbell.isPing(text),
     routeOwnerSend: (sessionKey, callerKey, target, named) =>
-      !named && deliveryRouting.isProactiveToOwner(callerKey) ? deliveryRouting.routeProactive(sessionKey, target) : target,
+      !named && deliveryRouting.isProactiveToOwner(callerKey) ? deliveryRouting.routeProactive(sessionKey, target, true) : target,
     setChatTitle: (sessionKey, title) => sessions.setChatTitle(sessionKey, title),
     listActiveEntries: () => sessions.listActiveEntries(),
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),

@@ -46,6 +46,8 @@ const device = async (page: WebProcess, method: "PUT" | "DELETE", body: object) 
   return { status: response.status, body: await response.json() as unknown };
 };
 
+const PAGE = "00000000-0000-4000-8000-000000000001";
+
 it("a phone registers with Tomo, is written to from the app, and shows what Tomo sent it through the relay", async () => {
   const { relay, agent, tg, page, boot } = await start(true);
   expect(boot.push).toEqual({ available: true });
@@ -70,11 +72,13 @@ it("a phone registers with Tomo, is written to from the app, and shows what Tomo
   // From the web UI, with somebody at it: in the conversation only.
   expect((await say("hello from the page", {})).status).toBe(202);
   await waitFor(() => expect(agent.push.presence.active()).toBe(false));
-  const present = await page.post("/api/v1/presence", { active: true });
+  const present = await page.post("/api/v1/presence", { page: PAGE, active: true });
   expect(present).toEqual({ status: 204, body: "" });
   await waitFor(() => expect(JSON.stringify(readTranscripts())).toContain("hello from the page"), 10_000);
+  // The same browser's other tab, left behind, does not speak for this one.
+  expect((await page.post("/api/v1/presence", { page: crypto.randomUUID(), active: false })).status).toBe(204);
   await agent.toolPorts.send.sendToSession("owner", "Seen on the page");
-  expect((await page.post("/api/v1/presence", { active: false })).status).toBe(204);
+  expect((await page.post("/api/v1/presence", { page: PAGE, active: false })).status).toBe(204);
   await agent.toolPorts.send.sendToSession("owner", "And away again");
   await waitFor(() => expect(relay.pushes).toHaveLength(3));
   expect(relay.pushes[2]!.note!.body).toBe("And away again");
@@ -95,7 +99,7 @@ it("without a relay the app is told so, and cannot register", async () => {
   expect(boot).not.toHaveProperty("push");
   await expect(device(page, "PUT", fakePhone())).resolves.toEqual({ status: 409, body: { error: "push_unavailable" } });
   await expect(device(page, "DELETE", { token: fakePhone().token })).resolves.toEqual({ status: 409, body: { error: "push_unavailable" } });
-  expect((await page.post("/api/v1/presence", { active: true })).status).toBe(204);
+  expect((await page.post("/api/v1/presence", { page: PAGE, active: true })).status).toBe(204);
   await agent.toolPorts.send.sendToSession("owner", "To the chat");
   expect(tg.sent.map((m) => m.text)).toEqual(["To the chat"]);
 }, 60_000);

@@ -86,14 +86,16 @@ export class Doorbell {
    * Where a proactive message to the owner goes: `target` itself unless the
    * mode routes and the app is served; else an outlet whose text the caller
    * records and whose attachments go to `target`. Only the owner's private chat.
+   * `alone`: a send_message or a notice, which can overlap a turn or each
+   * other, so it names its outlet in `recorded` and `cancel`.
    */
-  route(target: DeliveryTarget): DeliveryTarget {
+  route(target: DeliveryTarget, alone = false): DeliveryTarget {
     if (!this.routes() || target.channel.name === "web" || target.channel instanceof DoorbellOutlet) return target;
     if (!this.deps.appReady()) {
       log.info({ channel: target.channel.name }, "Doorbell: the web UI is not serving; proactive message goes to the chat in full");
       return target;
     }
-    return { channel: new DoorbellOutlet(target.channel, this, this.deps.push?.ready() === true), chatId: target.chatId };
+    return { channel: new DoorbellOutlet(target.channel, this, this.deps.push?.ready() === true, alone), chatId: target.chatId };
   }
 
   /** Would a proactive message go to the app now, were it served? */
@@ -125,9 +127,20 @@ export class Doorbell {
     else this.held.push({ outlet, chatId, texts: [text], waiting: this.deps.push?.waitingTask() });
   }
 
-  /** What was handed to the app is in the conversation now: push it. */
-  recorded(): void {
-    for (const held of this.held.splice(0)) {
+  /** What `outlet` (without it, the owner's turn) handed to the app is in the conversation now: push it. */
+  recorded(outlet?: Channel): void {
+    this.release(this.takeHeld(outlet));
+  }
+
+  private takeHeld(outlet: Channel | undefined): HeldPush[] {
+    const mine = (held: HeldPush) => (outlet ? held.outlet === outlet : !held.outlet.alone);
+    const taken = this.held.filter(mine);
+    this.held = this.held.filter((held) => !mine(held));
+    return taken;
+  }
+
+  private release(pushes: HeldPush[]): void {
+    for (const held of pushes) {
       this.push({ text: held.texts.join("\n\n"), ...(held.waiting ? { waiting: held.waiting } : {}) }, this.fallback(held));
     }
   }
@@ -173,7 +186,7 @@ export class Doorbell {
 
   /** Ring now what is waiting to ring (shutdown): a message already in the conversation keeps its ping. */
   async flush(): Promise<void> {
-    this.recorded();
+    this.release(this.held.splice(0));
     const timer = setTimeout(() => this.shutdown.abort(), PUSH_SHUTDOWN_MS);
     await this.pushes;
     clearTimeout(timer);
@@ -183,8 +196,8 @@ export class Doorbell {
   }
 
   /** Take back the waiting ring or push: the message went to the chat in full after all. */
-  cancel(channel: Channel, chatId: string): void {
-    this.held.shift();
+  cancel(channel: Channel, chatId: string, outlet?: Channel): void {
+    this.takeHeld(outlet);
     const state = this.rings.get(rawSessionKey(channel.name, chatId));
     if (!state?.pending) return;
     (this.deps.clearTimer ?? defaultClearTimer)(state.pending.timer);
@@ -238,7 +251,7 @@ function defaultClearTimer(handle: unknown): void {
 class DoorbellOutlet implements Channel {
   readonly name = DOORBELL_CHANNEL_NAME;
 
-  constructor(readonly chat: Channel, private readonly bell: Doorbell, readonly pushes: boolean) {}
+  constructor(readonly chat: Channel, private readonly bell: Doorbell, readonly pushes: boolean, readonly alone: boolean) {}
 
   async send(message: OutgoingMessage): Promise<void> {
       // Ring first: a caption is the app's whatever becomes of its picture.

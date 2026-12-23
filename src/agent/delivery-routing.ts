@@ -54,12 +54,12 @@ export class DeliveryRouting {
     };
   }
 
-  /** A proactive message's target on the owner's session: the app conversation per `proactiveDelivery` while the web UI serves, else unchanged. */
-  routeProactive(sessionKey: string, target: DeliveryTarget): DeliveryTarget {
+  /** A proactive message's target on the owner's session: the app conversation per `proactiveDelivery` while the web UI serves, else unchanged. `alone`: see Doorbell.route. */
+  routeProactive(sessionKey: string, target: DeliveryTarget, alone = false): DeliveryTarget {
     const owner = config.owner;
     if (!owner || sessionKey !== this.deps.router.ownerSessionKey()) return target;
     if (!isOwnerHandle(owner, target.channel.name, target.chatId)) return target;
-    return this.deps.doorbell.route(target);
+    return this.deps.doorbell.route(target, alone);
   }
 
   /**

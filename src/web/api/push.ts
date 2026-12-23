@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { pushDeviceSchema, pushDeviceTokenSchema } from "../../push/device.js";
 import { presenceSchema, WebError } from "../protocol.js";
 import { body, json, type RequestContext } from "./route.js";
@@ -16,12 +15,10 @@ export async function unregisterDevice({ req, res, rpc }: RequestContext, epoch:
   json(res, 200, await rpc({ method: "push-unregister", epoch, token: parsed.data.token }));
 }
 
-/** This login's page is in use, or no longer (web/src/presence.ts). */
-export async function presence({ req, res, session, rpc }: RequestContext, epoch: string): Promise<void> {
+/** A page is in use, or no longer (web/src/presence.ts). */
+export async function presence({ req, res, rpc }: RequestContext, epoch: string): Promise<void> {
   const parsed = presenceSchema.safeParse(await body(req));
   if (!parsed.success) throw new WebError(400, "invalid_presence");
-  // The daemon tells logins apart without being given the cookie.
-  const login = createHash("sha256").update(session).digest("hex");
-  await rpc({ method: "presence", epoch, login, active: parsed.data.active });
+  await rpc({ method: "presence", epoch, ...parsed.data });
   res.writeHead(204).end();
 }

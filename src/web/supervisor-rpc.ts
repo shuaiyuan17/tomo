@@ -119,7 +119,7 @@ export async function answerRpc(channel: WebChannel, options: WebSupervisorOptio
   if (input.method === "push-register" || input.method === "push-unregister" || input.method === "presence") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
     if (!channel.ownerId) throw new WebError(409, "owner_setup_required");
-    if (input.method === "presence") return channel.reportPresence(input.login, input.active);
+    if (input.method === "presence") return channel.reportPresence(input.page, input.active);
     return input.method === "push-register" ? channel.registerPushDevice(input.device) : channel.unregisterPushDevice(input.token);
   }
   if (input.method === "home") return channel.home();

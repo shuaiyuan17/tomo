@@ -5,7 +5,7 @@ import { PartialDeliveryError } from "./delivery-pipeline.js";
 
 /** What the next turn is told about a turn whose message or attachments did not make it (turn-runner.ts). */
 
-export function excerptOf(text: string, max = 160): string {
+function excerptOf(text: string, max = 160): string {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > max ? `"${line.slice(0, max)}…"` : `"${line}"`;
 }

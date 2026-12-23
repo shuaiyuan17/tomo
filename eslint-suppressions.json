@@ -509,7 +509,7 @@
   },
   "web/src/study-memory.tsx": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "web/src/study-model.tsx": {

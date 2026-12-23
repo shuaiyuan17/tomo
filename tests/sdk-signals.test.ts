@@ -70,3 +70,24 @@ describe("cleanSuggestion: the CLI's \"nothing\" it lets through", () => {
     expect(cleanSuggestion(text)).toBe(text);
   });
 });
+
+describe("sdkSignalOf: every field read or left out", () => {
+  it.each<[string, unknown, unknown]>([
+    ["a retry with its HTTP status, max defaulting to the attempt", { type: "system", subtype: "api_retry", attempt: 2, error_status: 529, error: "overloaded" },
+      { kind: "retry", attempt: 2, maxRetries: 2, delayMs: 0, error: "overloaded", status: 529 }],
+    ["a refusal that names no model", { type: "system", subtype: "model_refusal_fallback", fallback_model: "b" }, undefined],
+    ["another system subtype", { type: "system", subtype: "init" }, undefined],
+    ["a rate limit with nothing but its status", { type: "rate_limit_event", rate_limit_info: { status: "allowed" } }, { kind: "rate_limit", status: "allowed" }],
+    ["a rate limit with every field", { type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: 1_700_000_000, utilization: 0.97, isUsingOverage: true } },
+      { kind: "rate_limit", status: "rejected", limit: "five_hour", resetsAt: 1_700_000_000_000, utilization: 97, rawUtilization: 0.97, overage: true }],
+    ["a rate limit with a negative utilisation", { type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", utilization: -1 } }, { kind: "rate_limit", status: "allowed_warning" }],
+    ["a tool still running", { type: "tool_progress", tool_use_id: " toolu_1 ", tool_name: "Bash", elapsed_time_seconds: 12.6 },
+      { kind: "tool_progress", toolUseId: "toolu_1", tool: "Bash", elapsedSeconds: 13 }],
+    ["a tool progress with a negative time", { type: "tool_progress", tool_use_id: "t", tool_name: "Bash", elapsed_time_seconds: -3 },
+      { kind: "tool_progress", toolUseId: "t", tool: "Bash", elapsedSeconds: 0 }],
+    ["a suggestion", { type: "prompt_suggestion", suggestion: "[web · Wed 09/02 20:50 PDT] run the tests" }, { kind: "suggestion", text: "run the tests" }],
+    ["an assistant message with no error", { type: "assistant", error: 3 }, undefined],
+  ])("%s", (_name, event, expected) => {
+    expect(sdkSignalOf(event)).toEqual(expected);
+  });
+});

@@ -378,11 +378,21 @@ export function findRoute(grid: NavGrid, from: Vec3, to: Vec3, options: { maxHop
   const ends = landings(grid, to, { regions, maxHop });
   if (!ends.length) return { ok: false, reason: "unreachable", nearest: nearestFloor(grid, to, regions)?.hop ?? Infinity };
 
-  const { cols, rows, cell } = grid;
   const endHop = new Map<number, Landing>();
   for (const e of ends) if (!endHop.has(e.cell) || e.hop < endHop.get(e.cell)!.hop) endHop.set(e.cell, e);
-  const goals = [...endHop.values()];
-  const h = (k: number): number => {
+  const { cells, start, end } = cheapestPath(grid, starts, endHop);
+  const raw: FloorPoint[] = [start.point, ...cells.map((k) => cellCentre(grid, k)), end.point];
+  const points = straighten(grid, raw.filter((p, i) => { const prev = raw[i - 1]; return !prev || p[0] !== prev[0] || p[1] !== prev[1]; }));
+  let length = 0;
+  let prev: FloorPoint | undefined;
+  for (const p of points) { if (prev) length += Math.hypot(p[0] - prev[0], p[1] - prev[1]); prev = p; }
+  return { ok: true, route: { points, length, hopOff: start.hop, hopOn: end.hop } };
+}
+
+/** The cheapest remaining cost from a cell to any goal (octile distance plus the goal's hop), never an overestimate. */
+function goalDistance(grid: NavGrid, goals: readonly Landing[]): (k: number) => number {
+  const { cols, cell } = grid;
+  return (k) => {
     const r = Math.floor(k / cols), c = k % cols;
     let best = Infinity;
     for (const g of goals) {
@@ -391,14 +401,46 @@ export function findRoute(grid: NavGrid, from: Vec3, to: Vec3, options: { maxHop
     }
     return best;
   };
-  const cost = new Float64Array(cols * rows).fill(Infinity);
-  const came = new Int32Array(cols * rows).fill(-1);
+}
+
+/**
+ * Calls `visit` with each free cell one step from `k` and the step's length; a
+ * diagonal only when both cells beside it are free. A callback, not a list:
+ * the search calls this for every cell it expands.
+ */
+function forEachStep(grid: NavGrid, k: number, visit: (j: number, step: number) => void): void {
+  const { cols, cell } = grid;
+  const r = Math.floor(k / cols), c = k % cols;
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if ((!dr && !dc) || !isFree(grid, c + dc, r + dr)) continue;
+      if (dr && dc && (!isFree(grid, c + dc, r) || !isFree(grid, c, r + dr))) continue;
+      visit((r + dr) * cols + c + dc, (dr && dc ? Math.SQRT2 : 1) * cell);
+    }
+  }
+}
+
+/**
+ * A* over the grid from every start landing (its hop counted as cost) to the
+ * goal cells, ending on the goal whose path plus hop is cheapest. Every goal
+ * is in a region a start is in, so one is always found.
+ */
+function cheapestPath(grid: NavGrid, starts: readonly Landing[], endHop: ReadonlyMap<number, Landing>): { cells: number[]; start: Landing; end: Landing } {
+  const h = goalDistance(grid, [...endHop.values()]);
+  const cost = new Float64Array(grid.cols * grid.rows).fill(Infinity);
+  const came = new Int32Array(grid.cols * grid.rows).fill(-1);
   const startOf = new Map<number, Landing>();
   const open = new Heap();
   for (const s of starts) {
     const g = s.hop * NAV_HOP_COST;
     if (g < (cost[s.cell] ?? Infinity)) { cost[s.cell] = g; startOf.set(s.cell, s); open.push(g + h(s.cell), s.cell); }
   }
+  // The cell being expanded and its cost, read by `relax`: one closure for the whole search.
+  let from = -1, fromCost = 0;
+  const relax = (j: number, step: number): void => {
+    const next = fromCost + step;
+    if (next < (cost[j] ?? Infinity) - 1e-12) { cost[j] = next; came[j] = from; startOf.delete(j); open.push(next + h(j), j); }
+  };
   let bestTotal = Infinity, bestEnd = -1;
   while (open.size && open.peek() < bestTotal) {
     const popped = open.pop();
@@ -408,28 +450,12 @@ export function findRoute(grid: NavGrid, from: Vec3, to: Vec3, options: { maxHop
     if (g === undefined || f > g + h(k) + 1e-9) continue; // stale
     const goal = endHop.get(k);
     if (goal && g + goal.hop * NAV_HOP_COST < bestTotal) { bestTotal = g + goal.hop * NAV_HOP_COST; bestEnd = k; }
-    const r = Math.floor(k / cols), c = k % cols;
-    for (let dr = -1; dr <= 1; dr++) {
-      for (let dc = -1; dc <= 1; dc++) {
-        if ((!dr && !dc) || !isFree(grid, c + dc, r + dr)) continue;
-        if (dr && dc && (!isFree(grid, c + dc, r) || !isFree(grid, c, r + dr))) continue;
-        const j = (r + dr) * cols + c + dc;
-        const next = g + (dr && dc ? Math.SQRT2 : 1) * cell;
-        if (next < (cost[j] ?? Infinity) - 1e-12) { cost[j] = next; came[j] = k; startOf.delete(j); open.push(next + h(j), j); }
-      }
-    }
+    from = k; fromCost = g;
+    forEachStep(grid, k, relax);
   }
-  // Every goal is in a region a start is in, so one is always found.
   const cells: number[] = [];
   let first = bestEnd;
   for (let k = bestEnd; k >= 0; k = came[k] ?? -1) { cells.push(k); first = k; }
   cells.reverse();
-  const start = startOf.get(first)!;
-  const end = endHop.get(bestEnd)!;
-  const raw: FloorPoint[] = [start.point, ...cells.map((k) => cellCentre(grid, k)), end.point];
-  const points = straighten(grid, raw.filter((p, i) => { const prev = raw[i - 1]; return !prev || p[0] !== prev[0] || p[1] !== prev[1]; }));
-  let length = 0;
-  let prev: FloorPoint | undefined;
-  for (const p of points) { if (prev) length += Math.hypot(p[0] - prev[0], p[1] - prev[1]); prev = p; }
-  return { ok: true, route: { points, length, hopOff: start.hop, hopOn: end.hop } };
+  return { cells, start: startOf.get(first)!, end: endHop.get(bestEnd)! };
 }

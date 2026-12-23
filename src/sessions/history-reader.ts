@@ -56,94 +56,131 @@ const compare = (a: { time: number; order: number }, b: { time: number; order: n
 export async function readHistoryPage(
   dirs: { sessionsDir: string; sdkSessionsDir: string }, key: string, cursor?: string,
 ): Promise<{ messages: HistoryRecord[]; nextCursor: string | null; revision: string }> {
-  let before: z.infer<typeof cursorSchema> | undefined;
-  if (cursor) {
-    try {
-      if (cursor.length > 512 || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw new Error();
-      before = cursorSchema.parse(JSON.parse(Buffer.from(cursor, "base64url").toString()));
-    } catch { throw new HistoryReadError("invalid_cursor"); }
-  }
-  const summonsInto = isDmSessionKey(key);
+  const before = cursor ? parseCursor(cursor) : undefined;
   const files = SessionStore.readHistoryFiles(dirs.sessionsDir, dirs.sdkSessionsDir, key).reverse();
   if (files.length > 1024) throw new HistoryReadError("history_too_large");
   const revision = createHash("sha256").update(files.map((file) => basename(file)).join("\n")).digest("base64url");
   if (before && (before.revision !== revision || before.v !== CURSOR_VERSION)) throw new HistoryReadError("history_changed");
-    // `order` is the file's place in the read set and the line in it, so it
-    // does not depend on which files were skipped. Newest mtime first, so older
-    // archives are skipped once the page is provably full.
+  // `order` is the file's place in the read set and the line in it, so it
+  // does not depend on which files were skipped. Newest mtime first, so older
+  // archives are skipped once the page is provably full.
   const visit = files.map((file, index) => ({ file, index, mtime: lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity }))
     .sort((a, b) => b.mtime - a.mtime || a.index - b.index);
-  let scanned = 0;
-  const tail: CandidateRecord[] = [];
-  for (const { file, index } of visit) {
-    const fileName = basename(file);
+  const scan = new HistoryScan(before, isDmSessionKey(key));
+  for (const { file, index } of visit) await scan.read(file, index);
+  return scan.page(revision);
+}
+
+type Cursor = z.infer<typeof cursorSchema>;
+
+function parseCursor(cursor: string): Cursor {
+  try {
+    if (cursor.length > 512 || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw new Error();
+    return cursorSchema.parse(JSON.parse(Buffer.from(cursor, "base64url").toString()));
+  } catch { throw new HistoryReadError("invalid_cursor"); }
+}
+
+/** A transcript line that is a message a page can show, or undefined. */
+function historyMessage(line: string): SessionMessage | undefined {
+  let value: unknown;
+  try { value = JSON.parse(line); } catch { return undefined; }
+  if (!value || typeof value !== "object") return undefined;
+  const m = value as SessionMessage;
+  if ((m.role !== "user" && m.role !== "assistant" && m.role !== "tool_summary") || typeof m.content !== "string"
+    || !Number.isFinite(m.timestamp) || typeof m.channel !== "string") return undefined;
+  return m;
+}
+
+/** The fields of `m` a record carries, and where it was read. */
+function candidateRecord(m: SessionMessage, at: { fileName: string; ordinal: number; line: string; order: number }, summonsInto: boolean): CandidateRecord {
+  const candidate: CandidateRecord = { ...at, role: m.role, content: m.content,
+    timestamp: m.timestamp, channel: m.channel, ...(m.requestId ? { requestId: m.requestId } : {}),
+    ...(m.turnId ? { turnId: m.turnId } : {}),
+    ...(typeof m.mediaRef === "string" && m.mediaRef.length <= 64 ? { mediaRef: m.mediaRef } : {}) };
+  const said = m.role === "assistant" ? readSaid(m.content, m.timestamp, m.said) : undefined;
+  if (said) candidate.said = said;
+  const read = summonsInto ? summonedGroupLine(m) : undefined;
+  if (read) {
+    candidate.group = read.line;
+    if (read.chat !== undefined) candidate.groupChat = read.chat;
+  }
+  return candidate;
+}
+
+/** The newest 101 records before the cursor across the files read, newest first: the page plus one. */
+class HistoryScan {
+  private readonly tail: CandidateRecord[] = [];
+  private scanned = 0;
+
+  constructor(private readonly before: Cursor | undefined, private readonly summonsInto: boolean) {}
+
+  async read(file: string, index: number): Promise<void> {
     const fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((err: NodeJS.ErrnoException) => {
       if (err.code === "ENOENT") return null;
       throw err;
     });
-    if (!fd) continue;
+    if (!fd) return;
     try {
       const stat = await fd.stat();
       if (!stat.isFile()) throw new Error("Invalid history file");
       // The page plus one are held, and by mtime this file is older than all of them.
-      const oldestHeld = tail[100];
-      if (oldestHeld !== undefined && stat.mtimeMs + MTIME_MARGIN_MS < oldestHeld.timestamp) continue;
-      scanned += stat.size;
-      if (scanned > MAX_SCAN_BYTES) throw new HistoryReadError("history_too_large");
+      const oldestHeld = this.tail[100];
+      if (oldestHeld !== undefined && stat.mtimeMs + MTIME_MARGIN_MS < oldestHeld.timestamp) return;
+      this.scanned += stat.size;
+      if (this.scanned > MAX_SCAN_BYTES) throw new HistoryReadError("history_too_large");
       // Read only up to the size snapshot, so an active writer cannot make the
       // read run forever. An incomplete last line fails to parse and is skipped.
-      if (!stat.size) continue;
+      if (!stat.size) return;
       const stream = fd.createReadStream({ autoClose: false, start: 0, end: stat.size - 1, encoding: "utf8" });
       const lines = createInterface({ input: stream, crlfDelay: Infinity });
+      const fileName = basename(file);
       let ordinal = 0;
       try {
         for await (const line of lines) {
           ordinal++;
-          const order = index * FILE_ORDER_STRIDE + ordinal;
-          let value: unknown;
-          try { value = JSON.parse(line); } catch { continue; }
-          if (!value || typeof value !== "object") continue;
-          const m = value as SessionMessage;
-          if ((m.role !== "user" && m.role !== "assistant" && m.role !== "tool_summary") || typeof m.content !== "string"
-            || !Number.isFinite(m.timestamp) || typeof m.channel !== "string") continue;
-          if (before && (m.timestamp > before.time || (m.timestamp === before.time && order >= before.order))) continue;
-          // Prune records older than the 101st candidate before binary search or hashing.
-          const cutoff = tail[100];
-          if (cutoff !== undefined
-            && (m.timestamp < cutoff.timestamp || (m.timestamp === cutoff.timestamp && order <= cutoff.order))) continue;
-          const candidate: CandidateRecord = { fileName, ordinal, line, order, role: m.role, content: m.content,
-            timestamp: m.timestamp, channel: m.channel, ...(m.requestId ? { requestId: m.requestId } : {}),
-            ...(m.turnId ? { turnId: m.turnId } : {}),
-            ...(typeof m.mediaRef === "string" && m.mediaRef.length <= 64 ? { mediaRef: m.mediaRef } : {}) };
-          const said = m.role === "assistant" ? readSaid(m.content, m.timestamp, m.said) : undefined;
-          if (said) candidate.said = said;
-          const read = summonsInto ? summonedGroupLine(m) : undefined;
-          if (read) {
-            candidate.group = read.line;
-            if (read.chat !== undefined) candidate.groupChat = read.chat;
-          }
-          const candidatePos = position(candidate);
-          let low = 0; let high = tail.length;
-          while (low < high) {
-            const middle = (low + high) >>> 1;
-            const pivot = tail[middle];
-            if (pivot !== undefined && compare(position(pivot), candidatePos) > 0) low = middle + 1;
-            else high = middle;
-          }
-          tail.splice(low, 0, candidate);
-          if (tail.length > 101) tail.pop();
+          this.add(line, { fileName, ordinal, line, order: index * FILE_ORDER_STRIDE + ordinal });
         }
       } finally { lines.close(); stream.destroy(); }
     } finally { await fd.close(); }
   }
-  const selected = tail.slice(0, 100).reverse();
-  const [oldest] = selected;
-  // Hash only the selected page, not every scanned line.
-  const messages: HistoryRecord[] = selected.map(({ fileName, ordinal, line, order: _order, ...message }) => {
-    const id = createHash("sha256").update(`${fileName}:${ordinal}:${line}`).digest("base64url");
-    return { id, ...message };
-  });
-  if (Buffer.byteLength(JSON.stringify(messages)) > 2 * 1024 * 1024) throw new HistoryReadError("history_too_large");
-  return { messages, revision, nextCursor: tail.length > 100 && oldest !== undefined
-    ? Buffer.from(JSON.stringify({ v: CURSOR_VERSION, ...position(oldest), revision })).toString("base64url") : null };
+
+  private add(line: string, at: { fileName: string; ordinal: number; line: string; order: number }): void {
+    const m = historyMessage(line);
+    if (!m) return;
+    const { before } = this;
+    if (before && (m.timestamp > before.time || (m.timestamp === before.time && at.order >= before.order))) return;
+    // Prune records older than the 101st candidate before binary search or hashing.
+    const cutoff = this.tail[100];
+    if (cutoff !== undefined
+      && (m.timestamp < cutoff.timestamp || (m.timestamp === cutoff.timestamp && at.order <= cutoff.order))) return;
+    this.insert(candidateRecord(m, at, this.summonsInto));
+  }
+
+  private insert(candidate: CandidateRecord): void {
+    const { tail } = this;
+    const candidatePos = position(candidate);
+    let low = 0; let high = tail.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      const pivot = tail[middle];
+      if (pivot !== undefined && compare(position(pivot), candidatePos) > 0) low = middle + 1;
+      else high = middle;
+    }
+    tail.splice(low, 0, candidate);
+    if (tail.length > 101) tail.pop();
+  }
+
+  page(revision: string): { messages: HistoryRecord[]; nextCursor: string | null; revision: string } {
+    const { tail } = this;
+    const selected = tail.slice(0, 100).reverse();
+    const [oldest] = selected;
+    // Hash only the selected page, not every scanned line.
+    const messages: HistoryRecord[] = selected.map(({ fileName, ordinal, line, order: _order, ...message }) => {
+      const id = createHash("sha256").update(`${fileName}:${ordinal}:${line}`).digest("base64url");
+      return { id, ...message };
+    });
+    if (Buffer.byteLength(JSON.stringify(messages)) > 2 * 1024 * 1024) throw new HistoryReadError("history_too_large");
+    return { messages, revision, nextCursor: tail.length > 100 && oldest !== undefined
+      ? Buffer.from(JSON.stringify({ v: CURSOR_VERSION, ...position(oldest), revision })).toString("base64url") : null };
+  }
 }

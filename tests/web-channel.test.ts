@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MODEL_RETRY_DELAYS_MS, OWNER_KEY_CHECK_MS } from "../src/channels/web.js";
+import { MODEL_RETRY_DELAYS_MS, OWNER_KEY_CHECK_MS, type WebSpaceAccess } from "../src/channels/web.js";
+import { WebRequestJournal } from "../src/web/request-journal.js";
+import { spaceSessionKey } from "../src/sessions/keys.js";
+import type { Space } from "../src/spaces/store.js";
 import { WebEvents } from "../src/web/events.js";
 import { ownerSessionKeyReader, selectOwnerSessionKey } from "../src/web/data.js";
 import { SessionStore } from "../src/sessions/store.js";
@@ -576,5 +579,149 @@ describe("cron change events", () => {
     bus.publish({ type: "cron.fired", jobId: "j", name: "Secret job name" });
     bus.publish({ type: "cron.done", jobId: "j", name: "Secret job name", ok: true });
     expect(events).toEqual([{ type: "cron" }, { type: "cron" }]);
+  });
+});
+
+describe("WebChannel: what each watch event does", () => {
+  it("keeps the last 50 compactions per session, for 256 sessions, and asks the page to reload", () => {
+    const { channel, bus, events } = setup();
+    const ownerId = webSessionId("dm:owner");
+    for (let i = 0; i < 52; i++) bus.publish({ type: "compact", ts: i, sessionKey: "dm:owner", ...(i % 2 ? { preTokens: 1000 + i } : {}), ...(i % 3 ? {} : { postTokens: i }) });
+    const kept = channel.contextEvents(ownerId);
+    expect(kept).toHaveLength(50);
+    expect(kept.slice(0, 3)).toEqual([{ timestamp: 2 }, { timestamp: 3, preTokens: 1003, postTokens: 3 }, { timestamp: 4 }]);
+    expect(events.filter((e) => e.type === "invalidate" && e.sessionId === ownerId)).toHaveLength(52);
+    for (let i = 0; i < 256; i++) bus.publish({ type: "compact", ts: i, sessionKey: `telegram:-${i + 1}` });
+    expect(channel.contextEvents(ownerId)).toEqual([]);
+    expect(channel.contextEvents(webSessionId("telegram:-1"))).toHaveLength(1);
+    // A compaction with no session, and one of a sub-session, change nothing.
+    bus.publish({ type: "compact", ts: 1 });
+    bus.publish({ type: "compact", ts: 1, sessionKey: "task:s1" });
+    expect(channel.contextEvents(webSessionId("task:s1"))).toEqual([]);
+  });
+
+  it("marks a request handed off and requeued only while it is unsettled; an unknown one changes nothing", async () => {
+    const { channel, bus } = setup();
+    const requestId = randomUUID();
+    await channel.receive({ requestId, text: "hi" });
+    bus.publish({ type: "turn.handoff", ts: 1, sessionKey: "dm:owner", requestId });
+    expect(channel.request(requestId)).toMatchObject({ state: "running", handedOff: true });
+    bus.publish({ type: "turn.requeue", ts: 1, sessionKey: "dm:owner", requestId });
+    expect(channel.request(requestId).state).toBe("queued");
+    bus.publish({ type: "turn.join", ts: 1, sessionKey: "dm:owner", requestId: randomUUID(), turnId: "t" });
+    bus.publish({ type: "turn.end", ts: 1, sessionKey: "dm:owner", source: "user", ok: false, durationMs: 1 });
+    expect(channel.request(requestId).state).toBe("queued");
+    bus.publish({ type: "turn.end", ts: 1, sessionKey: "dm:owner", requestId, source: "user", ok: false, durationMs: 1 });
+    expect(channel.request(requestId).state).toBe("failed");
+    bus.publish({ type: "turn.handoff", ts: 1, sessionKey: "dm:owner", requestId });
+    bus.publish({ type: "turn.requeue", ts: 1, sessionKey: "dm:owner", requestId });
+    expect(channel.request(requestId)).toMatchObject({ state: "failed" });
+    expect(channel.request(requestId).handedOff).toBe(true);
+  });
+
+  it("ignores events of no session or of no session the page shows", () => {
+    const { bus, events } = setup();
+    bus.publish({ type: "heartbeat", ts: 1 });
+    bus.publish({ type: "transcript", ts: 1, sessionKey: "", role: "user", channel: "web", text: "x" });
+    bus.publish({ type: "recall", ts: 1, sessionKey: "dm:owner", matched: 1, stopped: false });
+    bus.publish({ type: "turn.stats", ts: 1, sessionKey: "dm:owner", costUsd: 0 } as never);
+    expect(events).toEqual([{ type: "invalidate", sessionId: webSessionId("dm:owner") }]);
+  });
+});
+
+describe("WebChannel: refusals at receive", () => {
+  it("refuses a malformed message, and a hand-off that throws", async () => {
+    const { channel, handler } = setup();
+    await expect(channel.receive({ requestId: "not-a-uuid", text: "x" } as never)).rejects.toMatchObject({ status: 400, code: "invalid_message" });
+    handler.mockRejectedValueOnce(new Error("agent down"));
+    const requestId = randomUUID();
+    await expect(channel.receive({ requestId, text: "x" })).rejects.toMatchObject({ status: 503, code: "handoff_failed" });
+    expect(channel.request(requestId).state).toBe("unknown");
+    handler.mockResolvedValueOnce(false);
+    const refused = randomUUID();
+    await expect(channel.receive({ requestId: refused, text: "x" })).rejects.toMatchObject({ status: 503, code: "ingress_refused" });
+    expect(channel.request(refused).state).toBe("refused");
+  });
+});
+
+describe("WebChannel: receive's refusals, each ahead of the next", () => {
+  const message = (extra: Record<string, unknown> = {}) => ({ requestId: randomUUID(), text: "x", ...extra });
+  const space: Space = { id: "c1", title: "Drafts", createdAt: 1 };
+  const spaces = { list: () => [space] } as unknown as WebSpaceAccess;
+  const spaceTarget = webSessionId(spaceSessionKey(space.id));
+  /** A journal path that is a folder: it cannot be read, so the channel refuses custody. */
+  function unreadableJournal(): WebRequestJournal {
+    const root = mkdtempSync(join(tmpdir(), "tomo-web-refusals-")); registries.push(root);
+    const dir = join(root, "journal"); mkdirSync(dir);
+    return new WebRequestJournal(dir);
+  }
+
+  it("invalid_message, ahead of ingress_closed", async () => {
+    const { channel } = setup();
+    await channel.stop();
+    await expect(channel.receive({ requestId: "not-a-uuid", text: "x" } as never)).rejects.toMatchObject({ status: 400, code: "invalid_message" });
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 503, code: "ingress_closed" });
+  });
+
+  it("ingress_closed, ahead of owner_setup_required", async () => {
+    const { channel } = setup(null);
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 409, code: "owner_setup_required" });
+    await channel.stop();
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 503, code: "ingress_closed" });
+  });
+
+  it("owner_setup_required, ahead of a target that is not a space", async () => {
+    const { channel } = setup(null);
+    await expect(channel.receive(message({ targetId: webSessionId("telegram:-100") }))).rejects.toMatchObject({ status: 409, code: "owner_setup_required" });
+  });
+
+  it("owner_dm_only for a target that is not a space, ahead of space_attachments", async () => {
+    const { channel } = webChannel({ spaces });
+    await expect(channel.receive(message({ targetId: webSessionId("telegram:-100"), refiled: ["a.png"] }))).rejects.toMatchObject({ status: 403, code: "owner_dm_only" });
+  });
+
+  it("space_attachments, ahead of journal_unavailable", async () => {
+    const { channel, handler } = webChannel({ spaces, journal: unreadableJournal() });
+    await expect(channel.receive(message({ targetId: spaceTarget, refiled: ["a.png"] }))).rejects.toMatchObject({ status: 400, code: "space_attachments" });
+    await expect(channel.receive(message({ targetId: spaceTarget }))).rejects.toMatchObject({ status: 503, code: "journal_unavailable" });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("interrupted_backlog once 64 interrupted messages await the owner; a resend of one is answered from its receipt first", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tomo-web-refusals-")); registries.push(root);
+    const path = join(root, "requests.jsonl");
+    const ids: string[] = [];
+    // Two runs that each stop with 32 messages taken and none settled: 64 interrupted at the next start.
+    for (let run = 0; run < 2; run++) {
+      const { channel } = webChannel({ journal: new WebRequestJournal(path) });
+      for (let i = 0; i < 32; i++) { const requestId = randomUUID(); ids.push(requestId); await channel.receive({ requestId, text: `m${run}-${i}` }); }
+    }
+    const { channel, handler } = webChannel({ journal: new WebRequestJournal(path) });
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 503, code: "interrupted_backlog" });
+    await expect(channel.receive({ requestId: ids[0]!, text: "m0-0" })).resolves.toMatchObject({ requestId: ids[0], state: "interrupted" });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("request_limit when the message would overfill the snapshot's mailbox", async () => {
+    const { channel } = setup();
+    const active = randomUUID();
+    await channel.receive({ requestId: active, text: "running" });
+    const mailbox = MAX_BUFFER_BYTES - 64 * 1024 - MAX_SNAPSHOT_TASK_BYTES;
+    // Blocks of up to 200 KB (one event's limit is 256 KB) until 10 KB of the mailbox is left.
+    for (let left = mailbox - 10_000; left > 0; left -= 200_000) await channel.send({ chatId: active, text: "z".repeat(Math.min(200_000, left) - 300) });
+    await expect(channel.receive(message({ text: "y".repeat(16_000) }))).rejects.toMatchObject({ status: 429, code: "request_limit" });
+    await expect(channel.receive(message())).resolves.toMatchObject({ state: "queued" });
+  });
+
+  it("request_limit at 32 messages not yet settled; one settling makes room", async () => {
+    const { channel, bus } = setup();
+    const ids: string[] = [];
+    for (let i = 0; i < 32; i++) { const requestId = randomUUID(); ids.push(requestId); await channel.receive({ requestId, text: `m${i}` }); }
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 429, code: "request_limit" });
+    // A resend of one it holds is answered from its receipt, ahead of the limit.
+    await expect(channel.receive({ requestId: ids[0]!, text: "m0" })).resolves.toMatchObject({ requestId: ids[0], state: "queued" });
+    await expect(channel.receive({ requestId: ids[0]!, text: "other" })).rejects.toMatchObject({ status: 409, code: "request_id_conflict" });
+    bus.publish({ type: "turn.end", sessionKey: "dm:owner", requestId: ids[0]!, source: "user", ok: true, durationMs: 1 });
+    await expect(channel.receive(message())).resolves.toMatchObject({ state: "queued" });
   });
 });

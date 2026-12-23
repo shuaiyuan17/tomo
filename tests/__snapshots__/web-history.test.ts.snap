@@ -1,0 +1,43 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`store-owned web history reads > skips lines that are not messages, keeps only the fields a record may carry, and refuses a malformed cursor or page 1`] = `
+[
+  {
+    "channel": "web",
+    "content": "kept",
+    "mediaRef": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+    "requestId": "r1",
+    "role": "user",
+    "timestamp": 1788220800000,
+    "turnId": "t1",
+  },
+  {
+    "channel": "web",
+    "content": "tool",
+    "role": "tool_summary",
+    "timestamp": 1788220800001,
+  },
+  {
+    "channel": "web",
+    "content": "said",
+    "role": "assistant",
+    "said": [
+      {
+        "at": 1788220800001,
+        "start": 0,
+      },
+      {
+        "at": 1788220800002,
+        "start": 2,
+      },
+    ],
+    "timestamp": 1788220800002,
+  },
+  {
+    "channel": "web",
+    "content": "plain",
+    "role": "assistant",
+    "timestamp": 1788220800003,
+  },
+]
+`;

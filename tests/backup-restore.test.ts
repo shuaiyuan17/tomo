@@ -617,6 +617,90 @@ describe("restoreLegsStaged — what it refuses to guess", () => {
   });
 });
 
+describe("restoreLegsStaged — leftovers and the paths a swap can fail on", () => {
+  it("pools legs whose volume cannot be named, against the first one's free space", () => {
+    const { legs } = unitFixture();
+    const asked: string[] = [];
+    expect(() => restoreLegsStaged(legs, { volumeOf: () => null, freeSpace: (at) => { asked.push(at); return 1; } }))
+      .toThrow(/not enough free space[\s\S]*volume holding .*live\. /);
+    expect(asked).toEqual([join(paths.unit, "live")]);
+  });
+
+  it("clears a staging or pre-restore directory a killed run left under this run's stamp", () => {
+    const { legs, live } = unitFixture();
+    const stamp = "20260101-000000-9";
+    mkdirSync(`${live[0]}.restoring-${stamp}`, { recursive: true });
+    writeFileSync(join(`${live[0]}.restoring-${stamp}`, "stale.txt"), "old");
+    mkdirSync(`${live[1]}.pre-restore-${stamp}`, { recursive: true });
+    restoreLegsStaged(legs, { stamp, freeSpace: () => null });
+    expect(readdirSync(live[0])).toEqual(["file.txt"]);
+    expect(readFileSync(join(live[1], "file.txt"), "utf-8")).toBe("restored beta");
+    expect(leftovers(join(paths.unit, "live"))).toEqual([]);
+  });
+
+  it("passes on a StagedRestoreError a leg's prepare step throws, as it is", () => {
+    const { legs, live } = unitFixture();
+    const own = new StagedRestoreError("prepare refused", { rollbackClean: false, recovery: [{ label: "x", dest: "y", occupiedBy: "nothing", preRestore: "w" }] });
+    let thrown: unknown;
+    try {
+      restoreLegsStaged([legs[0], { ...legs[1], prepare: () => { throw own; } }], { freeSpace: () => null });
+    } catch (err) { thrown = err; }
+    expect(thrown).toBe(own);
+    expect(readFileSync(join(live[0], "file.txt"), "utf-8")).toBe("live alpha");
+    expect(leftovers(join(paths.unit, "live"))).toEqual([]);
+  });
+
+  it("says a live path that could not be read during a failed swap is unreadable, and leaves the original parked", () => {
+    const { legs, live } = unitFixture();
+    const warnings: string[] = [];
+    let thrown: unknown;
+    try {
+      restoreLegsStaged(legs, {
+        freeSpace: () => null,
+        onWarning: (message) => warnings.push(message),
+        rename: (from, to) => {
+          if (to.endsWith("beta") && from.includes(".restoring-")) {
+            paths.failLstatWhenPathEndsWith = join("live", "beta");
+            throw new Error("swap failed");
+          }
+          renameSync(from, to);
+        },
+      });
+    } catch (err) { thrown = err; }
+    paths.failLstatWhenPathEndsWith = null;
+    const e = thrown as InstanceType<typeof StagedRestoreError>;
+    expect(e.message).toBe("swap failed");
+    expect(e.rollbackClean).toBe(false);
+    expect(e.recovery.map((r) => [r.label, r.occupiedBy])).toEqual([["beta/", "something that could not be read"]]);
+    expect(warnings).toContain(`${live[1]} is unreadable; leaving ${e.recovery[0].preRestore} where it is`);
+    expect(readFileSync(join(e.recovery[0].preRestore, "only-live.txt"), "utf-8")).toBe("irreplaceable");
+    expect(readFileSync(join(live[0], "file.txt"), "utf-8")).toBe("live alpha");
+  });
+
+  it("reports a parked original it could not move back after a failed swap", () => {
+    const { legs, live } = unitFixture();
+    const warnings: string[] = [];
+    let thrown: unknown;
+    try {
+      restoreLegsStaged([legs[1]], {
+        freeSpace: () => null,
+        onWarning: (message) => warnings.push(message),
+        rename: (from, to) => {
+          if (from.includes(".restoring-")) throw new Error("swap failed");
+          if (from.includes(".pre-restore-")) throw new Error("EROFS");
+          renameSync(from, to);
+        },
+      });
+    } catch (err) { thrown = err; }
+    const e = thrown as InstanceType<typeof StagedRestoreError>;
+    expect(e.rollbackClean).toBe(false);
+    expect(e.recovery).toHaveLength(1);
+    expect(e.recovery[0]).toMatchObject({ label: "beta/", dest: live[1] });
+    expect(warnings[0]).toBe(`Could not restore beta/ from ${e.recovery[0].preRestore}: EROFS`);
+    expect(leftovers(join(paths.unit, "live")).filter((n) => n.includes(".restoring-"))).toEqual([]);
+  });
+});
+
 describe("acquireRestoreLock", () => {
   it("refuses while another restore holds the lock", () => {
     const dir = join(paths.unit, "tomo");

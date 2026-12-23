@@ -774,3 +774,33 @@ it("expires CSRF capabilities and does not accept a token from another browser",
   now = 12 * 60 * 60_000 + 1;
   expect(() => tokens.verify(verified, "test-session")).toThrow();
 });
+
+describe("the front door's own refusals", () => {
+  it("refuses a write to a page (not the API) with 405", async () => {
+    const posted = await call("/", { method: "POST", headers: { origin: web.base }, body: "" });
+    expect([posted.status, posted.text]).toEqual([405, '{"error":"method_not_allowed"}']);
+  });
+
+  it("refuses a ninth API request while eight are in flight, and takes one again once they finish", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let arrived = 0;
+    const busy = await startWebService({ accessToken, assetsDir: join(root, "assets"), uploadsDir: join(root, "busy-uploads"),
+      data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner: { name: "owner", telegram: ["test-owner"], imessage: [] }, cronDbPath: join(root, "jobs.json") }),
+      rpc: async (input) => {
+        if (input.method === "epoch") return channel.events.epoch;
+        if (input.method !== "voice") return { snapshot: channel.snapshot(), replay: null };
+        arrived++; await held;
+        return { language: "auto" };
+      } });
+    try {
+      const first = Array.from({ length: 8 }, () => busy.call("/api/v1/voice"));
+      await vi.waitFor(() => expect(arrived).toBe(8));
+      const ninth = await busy.call("/api/v1/voice");
+      expect([ninth.status, ninth.text]).toEqual([429, '{"error":"request_limit"}']);
+      release();
+      expect((await Promise.all(first)).map((r) => r.status)).toEqual(Array(8).fill(200));
+      expect((await busy.call("/api/v1/voice")).status).toBe(200);
+    } finally { release(); await busy.close(); }
+  });
+});

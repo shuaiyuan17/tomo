@@ -323,14 +323,43 @@ function mcpServerProblem(name: string): PolicyProblem | null {
 
 /** Empty: usable. Shape is the caller's to check first (config-group-policies.ts). */
 export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlaces = PLACES_AS_TYPED): PolicyProblem[] {
-  const out: PolicyProblem[] = [];
-  const s = policySettings(entry);
-  /** `name` as it stands, and that the preset said so when the entry does not. */
-  const value = (name: "shell" | "localhost" | "apps" | "privateMemory"): string =>
-    `${name} ${JSON.stringify(s[name])}${entry[name] === undefined ? (entry.preset ? ` (from preset "${entry.preset}")` : " (the default)") : ""}`;
-  const conflict = (code: string, a: PolicySettingName, b: PolicySettingName, message: string) => out.push({ code, settings: [a, b], message });
+  const view = new PolicyView(entry);
+  const out = [...limitlessProblems(entry), ...deliveryProblems(view)];
+  if (entry.preset === "owner") return [...out, ...ownerAloneProblems(entry)];
+  out.push(...privateMemoryConflicts(view), ...shellConflicts(view), ...memoryConflicts(view));
+  for (const name of entry.tomoTools?.deny ?? []) {
+    if (!(TOMO_TOOL_NAMES as readonly string[]).includes(name)) {
+      out.push({ code: "tomo_tool_name", settings: ["tomoTools"], message: `tomoTools.deny: ${JSON.stringify(name)} is not one of Tomo's own tools; remove it or fix the name` });
+    }
+  }
+  if (entry.preset === "work" && view.s.files.write.length === 0) {
+    out.push(conflict("work_needs_directory", "preset", "files.write", `preset "work" opens no directory by itself: list the project directories in files.write`));
+  }
+  for (const name of entry.mcpServers ?? []) {
+    const problem = mcpServerProblem(name);
+    if (problem) out.push(problem);
+  }
+  out.push(...pathProblems(view.s, places));
+  return out;
+}
 
-  // Spending and the model are no limit on access: an owner's equal takes them too.
+/** Two settings that do not go together. */
+const conflict = (code: string, a: PolicySettingName, b: PolicySettingName, message: string): PolicyProblem => ({ code, settings: [a, b], message });
+
+/** An entry with what its preset fills in. */
+class PolicyView {
+  readonly s: PolicySettings;
+  constructor(readonly entry: GroupPolicyEntry) { this.s = policySettings(entry); }
+  /** `name` as it stands, and that the preset said so when the entry does not. */
+  value(name: "shell" | "localhost" | "apps" | "privateMemory"): string {
+    const { entry } = this;
+    return `${name} ${JSON.stringify(this.s[name])}${entry[name] === undefined ? (entry.preset ? ` (from preset "${entry.preset}")` : " (the default)") : ""}`;
+  }
+}
+
+/** Spending and the model are no limit on access: an owner's equal takes them too. */
+function limitlessProblems(entry: GroupPolicyEntry): PolicyProblem[] {
+  const out: PolicyProblem[] = [];
   const daily = entry.budget?.dailyUsd;
   if (daily !== undefined && !(Number.isFinite(daily) && daily > 0 && daily <= MAX_DAILY_USD)) {
     out.push({ code: "budget_amount", settings: ["budget"], message: `budget.dailyUsd: ${JSON.stringify(daily)} is not an amount from more than 0 to ${MAX_DAILY_USD} US dollars` });
@@ -338,88 +367,106 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   if (entry.model !== undefined && !POLICY_MODEL_RE.test(entry.model.trim())) {
     out.push({ code: "model_unknown", settings: ["model"], message: `model: ${JSON.stringify(entry.model)} is not a Claude model or alias (like "sonnet" or "claude-sonnet-4-6"); fix the name or remove model` });
   }
+  return out;
+}
 
-  // Delivery is no limit on access either, but it leans on one tool: without it the group would hear nothing at all.
-  if (entry.strictDelivery === true && s.tomoToolsDeny.includes("send_message")) {
-    conflict("strict_delivery_no_send", "strictDelivery", "tomoTools",
-      `strictDelivery and send_message turned off${entry.tomoTools?.deny === undefined && entry.preset ? ` (by preset "${entry.preset}")` : ""}: with strict delivery the group hears only what send_message sends, so nothing would reach it. Remove strictDelivery, or leave send_message on (tomoTools.deny without it)`);
-  }
+/** Delivery is no limit on access either, but it leans on one tool: without it the group would hear nothing at all. */
+function deliveryProblems({ entry, s }: PolicyView): PolicyProblem[] {
+  if (entry.strictDelivery !== true || !s.tomoToolsDeny.includes("send_message")) return [];
+  return [conflict("strict_delivery_no_send", "strictDelivery", "tomoTools",
+    `strictDelivery and send_message turned off${entry.tomoTools?.deny === undefined && entry.preset ? ` (by preset "${entry.preset}")` : ""}: with strict delivery the group hears only what send_message sends, so nothing would reach it. Remove strictDelivery, or leave send_message on (tomoTools.deny without it)`)];
+}
 
-  if (entry.preset === "owner") {
-    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions", "tomoTools", "fileWrite", "memory"] as const).find((name) => entry[name] !== undefined);
-    if (set) {
-      const name: PolicySettingName = set === "files" ? "files.read" : set;
-      return [...out, { code: "owner_alone", settings: ["preset", name],
-        message: `preset "owner" and ${set}: the owner's equal has no limits to set. Remove ${set}, or choose another preset` }];
-    }
-    return out;
-  }
+/** The owner's equal has no limits: a limit set beside preset "owner" (the first one) is a mistake. */
+function ownerAloneProblems(entry: GroupPolicyEntry): PolicyProblem[] {
+  const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions", "tomoTools", "fileWrite", "memory"] as const).find((name) => entry[name] !== undefined);
+  if (!set) return [];
+  const name: PolicySettingName = set === "files" ? "files.read" : set;
+  return [{ code: "owner_alone", settings: ["preset", name],
+    message: `preset "owner" and ${set}: the owner's equal has no limits to set. Remove ${set}, or choose another preset` }];
+}
+
+/** Private memory against what could read it for the group: "open" only with the owner preset; "blocked" beside a way out of the sandbox. */
+function privateMemoryConflicts(view: PolicyView): PolicyProblem[] {
+  const { s } = view;
+  const out: PolicyProblem[] = [];
   if (s.privateMemory === "open") {
-    conflict("open_needs_owner", "privateMemory", "preset", `privateMemory "open" comes only with preset "owner". Use that preset alone, or set privateMemory to "blocked" or "not-loaded"`);
+    out.push(conflict("open_needs_owner", "privateMemory", "preset", `privateMemory "open" comes only with preset "owner". Use that preset alone, or set privateMemory to "blocked" or "not-loaded"`));
   }
+  if (s.privateMemory !== "blocked") return out;
+  const round = (code: string, name: "shell" | "localhost" | "apps", why: string, off: string) =>
+    out.push(conflict(code, "privateMemory", name, `${view.value("privateMemory")} conflicts with ${view.value(name)}: ${why}. Set ${off}, or privateMemory to "not-loaded"`));
+  if (s.shell === "unsandboxed") round("blocked_unsandboxed", "shell", "that shell can read private memory", 'shell to "sandboxed"');
+  if (s.apps) round("blocked_apps", "apps", "an app runs outside the sandbox and can read it for the group", "apps to false");
+  if (s.localhost) round("blocked_localhost", "localhost", "a service on this machine runs outside the sandbox and can read it for the group", "localhost to false");
+  return out;
+}
 
+/** What the shell, apps, localhost and fileWrite each say, against one another and the file lists. */
+function shellConflicts(view: PolicyView): PolicyProblem[] {
+  const { s } = view;
   const unsandboxed = s.shell === "unsandboxed";
-  if (s.privateMemory === "blocked") {
-    const round = (code: string, name: "shell" | "localhost" | "apps", why: string, off: string) =>
-      conflict(code, "privateMemory", name, `${value("privateMemory")} conflicts with ${value(name)}: ${why}. Set ${off}, or privateMemory to "not-loaded"`);
-    if (unsandboxed) round("blocked_unsandboxed", "shell", "that shell can read private memory", 'shell to "sandboxed"');
-    if (s.apps) round("blocked_apps", "apps", "an app runs outside the sandbox and can read it for the group", "apps to false");
-    if (s.localhost) round("blocked_localhost", "localhost", "a service on this machine runs outside the sandbox and can read it for the group", "localhost to false");
-  }
-  if (unsandboxed) {
-    const held = (code: string, name: "localhost" | "apps") =>
-      conflict(code, name, "shell", `${value(name)} conflicts with ${value("shell")}: nothing holds that shell back. Set shell to "sandboxed", or ${name} to true`);
-    if (!s.apps) held("unsandboxed_apps_off", "apps");
-    if (!s.localhost) held("unsandboxed_localhost_off", "localhost");
-    for (const list of ["deny", "read", "write"] as const) {
-      if (s.files[list].length === 0) continue;
-      conflict(`unsandboxed_${list}`, `files.${list}`, "shell", list === "deny"
-        ? `files.deny conflicts with ${value("shell")}: nothing keeps that shell out of a denied directory. Set shell to "sandboxed" or "off", or remove files.deny`
-        : `files.${list} conflicts with ${value("shell")}: that group already reaches every directory, so the list limits nothing. Set shell to "sandboxed" or "off", or remove files.${list}`);
-    }
-    if (entry.mcpServers !== undefined) {
-      conflict("unsandboxed_mcp", "mcpServers", "shell", `mcpServers conflicts with ${value("shell")}: that group already has every server, so the list limits nothing. Set shell to "sandboxed" or "off", or remove mcpServers`);
-    }
-  } else if (s.apps) {
-    conflict("apps_need_unsandboxed", "apps", "shell", s.shell === "off"
-      ? `${value("apps")} conflicts with ${value("shell")}: without a shell nothing opens them. Set apps to false`
-      : `${value("apps")} conflicts with ${value("shell")}: a program started by opening it runs outside the sandbox, so the shell would not be held by it. Set apps to false, or shell to "unsandboxed"`);
-  }
+  const out = unsandboxed ? unsandboxedConflicts(view) : s.apps ? [appsNeedUnsandboxed(view)] : [];
   if (s.shell === "off" && s.localhost) {
-    conflict("localhost_needs_shell", "localhost", "shell", `${value("localhost")} conflicts with ${value("shell")}: only the shell connects to services. Set localhost to false, or shell to "sandboxed"`);
+    out.push(conflict("localhost_needs_shell", "localhost", "shell", `${view.value("localhost")} conflicts with ${view.value("shell")}: only the shell connects to services. Set localhost to false, or shell to "sandboxed"`));
   }
   if (s.shell === "sandboxed" && s.localhost && s.files.deny.length > 0) {
-    conflict("localhost_deny", "files.deny", "localhost", `files.deny conflicts with ${value("localhost")}: a service on this machine runs outside the sandbox and can read a denied directory for the group. Set localhost to false, or remove files.deny`);
+    out.push(conflict("localhost_deny", "files.deny", "localhost", `files.deny conflicts with ${view.value("localhost")}: a service on this machine runs outside the sandbox and can read a denied directory for the group. Set localhost to false, or remove files.deny`));
   }
   if (!s.fileWrite && s.files.write.length > 0) {
-    conflict("filewrite_write", "files.write", "fileWrite", `files.write conflicts with fileWrite false: a directory to write in, and no way to write. Remove files.write, or set fileWrite to true`);
+    out.push(conflict("filewrite_write", "files.write", "fileWrite", `files.write conflicts with fileWrite false: a directory to write in, and no way to write. Remove files.write, or set fileWrite to true`));
   }
   if (!s.fileWrite && unsandboxed) {
-    conflict("filewrite_unsandboxed", "fileWrite", "shell", `fileWrite false conflicts with ${value("shell")}: that shell writes any file. Set shell to "sandboxed" or "off", or fileWrite to true`);
+    out.push(conflict("filewrite_unsandboxed", "fileWrite", "shell", `fileWrite false conflicts with ${view.value("shell")}: that shell writes any file. Set shell to "sandboxed" or "off", or fileWrite to true`));
   }
-  if (s.memory.visible !== "all" || !s.memory.core) {
-    const limited = s.memory.visible !== "all" ? "memory.visible" : "memory.core false";
-    if (unsandboxed) conflict("memory_unsandboxed", "memory", "shell", `${limited} conflicts with ${value("shell")}: that shell reads all of memory. Set shell to "sandboxed" or "off", or remove memory`);
-    if (s.localhost) conflict("memory_localhost", "memory", "localhost", `${limited} conflicts with ${value("localhost")}: a service on this machine runs outside the sandbox and can read memory for the group. Set localhost to false, or remove memory`);
-    for (const folder of entry.memory?.visible ?? []) {
-      const problem = memoryFolderProblem(folder);
-      if (problem) out.push(problem);
-    }
-  }
-  for (const name of entry.tomoTools?.deny ?? []) {
-    if (!(TOMO_TOOL_NAMES as readonly string[]).includes(name)) {
-      out.push({ code: "tomo_tool_name", settings: ["tomoTools"], message: `tomoTools.deny: ${JSON.stringify(name)} is not one of Tomo's own tools; remove it or fix the name` });
-    }
-  }
-  if (entry.preset === "work" && s.files.write.length === 0) {
-    conflict("work_needs_directory", "preset", "files.write", `preset "work" opens no directory by itself: list the project directories in files.write`);
-  }
+  return out;
+}
 
-  for (const name of entry.mcpServers ?? []) {
-    const problem = mcpServerProblem(name);
+/** An unsandboxed shell is held back by nothing: apps and localhost off, file lists and server lists, limit nothing. */
+function unsandboxedConflicts(view: PolicyView): PolicyProblem[] {
+  const { s } = view;
+  const out: PolicyProblem[] = [];
+  const held = (code: string, name: "localhost" | "apps") =>
+    out.push(conflict(code, name, "shell", `${view.value(name)} conflicts with ${view.value("shell")}: nothing holds that shell back. Set shell to "sandboxed", or ${name} to true`));
+  if (!s.apps) held("unsandboxed_apps_off", "apps");
+  if (!s.localhost) held("unsandboxed_localhost_off", "localhost");
+  for (const list of ["deny", "read", "write"] as const) {
+    if (s.files[list].length === 0) continue;
+    out.push(conflict(`unsandboxed_${list}`, `files.${list}`, "shell", list === "deny"
+      ? `files.deny conflicts with ${view.value("shell")}: nothing keeps that shell out of a denied directory. Set shell to "sandboxed" or "off", or remove files.deny`
+      : `files.${list} conflicts with ${view.value("shell")}: that group already reaches every directory, so the list limits nothing. Set shell to "sandboxed" or "off", or remove files.${list}`));
+  }
+  if (view.entry.mcpServers !== undefined) {
+    out.push(conflict("unsandboxed_mcp", "mcpServers", "shell", `mcpServers conflicts with ${view.value("shell")}: that group already has every server, so the list limits nothing. Set shell to "sandboxed" or "off", or remove mcpServers`));
+  }
+  return out;
+}
+
+/** Apps on with a shell that is not unsandboxed. */
+function appsNeedUnsandboxed(view: PolicyView): PolicyProblem {
+  return conflict("apps_need_unsandboxed", "apps", "shell", view.s.shell === "off"
+    ? `${view.value("apps")} conflicts with ${view.value("shell")}: without a shell nothing opens them. Set apps to false`
+    : `${view.value("apps")} conflicts with ${view.value("shell")}: a program started by opening it runs outside the sandbox, so the shell would not be held by it. Set apps to false, or shell to "unsandboxed"`);
+}
+
+/** A memory limit, which a shell or service outside the sandbox would get round, and its folders. */
+function memoryConflicts(view: PolicyView): PolicyProblem[] {
+  const { s } = view;
+  if (s.memory.visible === "all" && s.memory.core) return [];
+  const out: PolicyProblem[] = [];
+  const limited = s.memory.visible !== "all" ? "memory.visible" : "memory.core false";
+  if (s.shell === "unsandboxed") out.push(conflict("memory_unsandboxed", "memory", "shell", `${limited} conflicts with ${view.value("shell")}: that shell reads all of memory. Set shell to "sandboxed" or "off", or remove memory`));
+  if (s.localhost) out.push(conflict("memory_localhost", "memory", "localhost", `${limited} conflicts with ${view.value("localhost")}: a service on this machine runs outside the sandbox and can read memory for the group. Set localhost to false, or remove memory`));
+  for (const folder of view.entry.memory?.visible ?? []) {
+    const problem = memoryFolderProblem(folder);
     if (problem) out.push(problem);
   }
+  return out;
+}
 
+/** Each listed directory, judged where it is now; one that only the disk makes a problem (`asWritten` passes it) says so. */
+function pathProblems(s: PolicySettings, places: PolicyPlaces): PolicyProblem[] {
+  const out: PolicyProblem[] = [];
   const { asWritten } = places;
   const check = (judge: (at: PolicyPlaces) => PolicyProblem | null): void => {
     const problem = judge(places);

@@ -368,3 +368,21 @@ describe("home navigation: the starter room", () => {
     expect(route.length + route.hopOff + route.hopOn).toBeGreaterThan(straight);
   });
 });
+
+describe("home navigation: exact routes", () => {
+  const maze = room([block(-1, 1, -0.5, 0.5), block(-3, -1.5, 1, 1.2), block(0.5, 3, -2, -1.8), block(1.5, 1.9, 1.0, 1.4, 0.45)]);
+  const grid = buildNavGrid(maze);
+  const starter = buildNavGrid(STARTER_SCENE);
+  it.each([
+    ["across the block", grid, [-2, 0, 0], [2, 0, 0.2]],
+    ["corner to corner", grid, [-2.5, 0, -2.5], [2.5, 0, 2.5]],
+    ["onto the perch", grid, [-2, 0, 2], [1.7, 0.45, 1.2]],
+    ["off the perch", grid, [1.7, 0.45, 1.2], [-2.5, 0, 0]],
+    ["a straight line", grid, [-2, 0, -1], [2, 0, -1]],
+    ["the same spot", grid, [2, 0, 2], [2, 0, 2]],
+    ["the starter room", starter, [0, 0, 0], [2.5, 0, -2]],
+    ["the starter room, across", starter, [-2.5, 0, -2], [2, 0, 2.5]],
+  ] as Array<[string, NavGrid, Vec3, Vec3]>)("%s", (_name, g, from, to) => {
+    expect(findRoute(g, from, to)).toMatchSnapshot();
+  });
+});

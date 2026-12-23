@@ -1,0 +1,233 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renderStatusReport: whole reports > channel states 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Channels:
+  telegram   started
+  imessage   starting
+  other      DOWN — gone
+  fixme      DOWN — gone
+             Fix: do this
+  unused     not configured
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;
+
+exports[`renderStatusReport: whole reports > config issues, one 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Config: 1 issue (daemon will refuse to start)
+  ✗ a is wrong
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;
+
+exports[`renderStatusReport: whole reports > config issues, two 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Config: 2 issues (daemon will refuse to start)
+  ✗ a is wrong
+  ✗ b is wrong
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;
+
+exports[`renderStatusReport: whole reports > cron with no upcoming runs 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (1 — 0 enabled):
+  no upcoming runs"
+`;
+
+exports[`renderStatusReport: whole reports > disk critical 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Disk: CRITICAL — 1.0 GB free (below 2 GB); backups and archive maintenance are deferred
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;
+
+exports[`renderStatusReport: whole reports > disk low 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Disk: LOW — 5.0 GB free (below 10 GB); backups and archive maintenance are deferred
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;
+
+exports[`renderStatusReport: whole reports > disk ok 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Disk: 50.0 GB free
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;
+
+exports[`renderStatusReport: whole reports > many sessions, many upcoming, none failing 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Sessions (7 active):
+  dm:p0   ctx   0% · 0 queries · $0.0000
+  dm:p1   ctx   1% · 1 queries · $0.3333
+  dm:p2   ctx   2% · 2 queries · $0.6667
+  dm:p3   ctx   3% · 3 queries · $1.0000
+  dm:p4   ctx   4% · 4 queries · $1.3333
+  …and 2 more
+
+Scheduled tasks (5 — 5 enabled):
+  job0   in 1m
+  job1   in 2m
+  job2   in 3m"
+`;
+
+exports[`renderStatusReport: whole reports > no sessions, no cron 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Sessions: none
+
+Scheduled tasks: none"
+`;
+
+exports[`renderStatusReport: whole reports > running, as is 1`] = `
+"Tomo v1.2.3 — running (PID 4321, up 2h 30m)
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;
+
+exports[`renderStatusReport: whole reports > running, no uptime, autostart, restarted after a crash 1`] = `
+"Tomo v1.2.3 — running (PID 9) [autostart]
+Restarted after the last run crashed 1m ago: boom
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;
+
+exports[`renderStatusReport: whole reports > stopped, autostart, failed start with a fix and channels down 1`] = `
+"Tomo v1.2.3 — not running — autostart is enabled, it will start at next login
+Last start failed just now: bad token
+  Fix: set a new one
+  ✗ telegram — 401
+      Fix: check the token
+Autostart won't retry this on its own: fix it, then run \`tomo restart\`.
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;
+
+exports[`renderStatusReport: whole reports > stopped, vanished, no fix 1`] = `
+"Tomo v1.2.3 — not running
+Last run ended without a clean stop (killed, or the Mac lost power)
+
+Channels:
+  telegram   configured
+  imessage   not configured
+
+Sessions (2 active):
+  dm:alice           ctx  34% · 120 queries · $1.2345
+  telegram:-100123   ctx  12% · 8 queries · $0.0210
+
+Scheduled tasks (3 — 2 enabled, 1 failing):
+  water reminder     in 45m
+  morning briefing   in 16h"
+`;

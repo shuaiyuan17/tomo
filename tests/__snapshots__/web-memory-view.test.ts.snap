@@ -1,0 +1,114 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the overview > sorts a memory with one of everything, twice over, into its sections 1`] = `
+{
+  "folders": [
+    {
+      "dated": true,
+      "files": 2,
+      "modifiedAt": 1793491200015,
+      "path": "notes",
+    },
+    {
+      "dated": false,
+      "description": "what I am building",
+      "files": 2,
+      "modifiedAt": 1793491200012,
+      "path": "projects",
+    },
+  ],
+  "groups": [
+    {
+      "dir": "telegram_-200",
+      "files": 1,
+      "modifiedAt": 1793491200007,
+    },
+    {
+      "channel": undefined,
+      "dir": "telegram_-100",
+      "files": 2,
+      "modifiedAt": 1793491200006,
+      "sessionId": undefined,
+      "title": "Family",
+    },
+  ],
+  "journals": [
+    {
+      "files": 2,
+      "latest": "journal/2026-01-03.md",
+      "path": "journal",
+      "recent": [
+        "journal/2026-01-03.md",
+        "journal/2026-01-01.md",
+      ],
+    },
+    {
+      "files": 1,
+      "latest": "work/journal/2026-01-02.md",
+      "path": "work/journal",
+      "recent": [
+        "work/journal/2026-01-02.md",
+      ],
+    },
+  ],
+  "missing": false,
+  "other": {
+    "archived": 1,
+    "files": 2,
+    "folders": [
+      "incoming-files",
+      "people",
+    ],
+  },
+  "people": [
+    {
+      "aliases": [],
+      "channels": [],
+      "modifiedAt": 1793491200004,
+      "name": "Amy",
+      "path": "people/amy.md",
+    },
+    {
+      "aliases": [],
+      "channels": [],
+      "modifiedAt": 1793491200003,
+      "name": "Zed",
+      "path": "people/zed.md",
+    },
+  ],
+  "topics": [
+    {
+      "descriptionProblem": "missing",
+      "modifiedAt": 1793491200009,
+      "path": "tea.md",
+    },
+    {
+      "description": "coffee",
+      "modifiedAt": 1793491200008,
+      "path": "coffee.md",
+    },
+  ],
+  "truncated": false,
+  "you": {
+    "core": {
+      "bytes": 19,
+      "hiddenLines": 0,
+      "lines": 2,
+      "modifiedAt": 1793491200000,
+      "path": "MEMORY.md",
+      "preview": [
+        "Likes tea.",
+      ],
+      "softBytes": 16384,
+      "softLines": 200,
+    },
+    "person": {
+      "aliases": [],
+      "channels": [],
+      "modifiedAt": 1793491200002,
+      "name": "Alex Chen",
+      "path": "people/alex.md",
+    },
+  },
+}
+`;

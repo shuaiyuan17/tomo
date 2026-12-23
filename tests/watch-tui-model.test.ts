@@ -230,3 +230,35 @@ describe("watch TUI model", () => {
     expect(s.feed[0]).toMatchObject({ kind: "notice", text: "send failed" });
   });
 });
+
+describe("applyEvent: every event", () => {
+  it("folds a mixed stream into the same feed and vitals, live and as backfill", () => {
+    const events = [
+      { type: "transcript", ts: 1, sessionKey: "telegram:-100", role: "user", channel: "telegram", sender: "Sam", text: "hi all" },
+      { type: "transcript", ts: 2, sessionKey: "dm:owner", role: "user", channel: "web", text: "hello" },
+      { type: "transcript", ts: 3, sessionKey: "dm:owner", role: "assistant", channel: "web", text: "NO_REPLY" },
+      { type: "transcript", ts: 4, sessionKey: "dm:owner", role: "assistant", channel: "web", text: "Sure.\nNO_REPLY" },
+      { type: "turn.start", ts: 5, sessionKey: "dm:owner", source: "user" },
+      { type: "tool.start", ts: 6, sessionKey: "dm:owner", tool: "Bash", agent: "helper", detail: "ls" },
+      { type: "tool.start", ts: 7, tool: "Read" },
+      { type: "tool.end", ts: 8, sessionKey: "dm:owner", tool: "Bash", ok: false, durationMs: 61_500 },
+      { type: "tool.end", ts: 9, tool: "Read", ok: true },
+      { type: "turn.stats", ts: 10, sessionKey: "dm:owner", costUsd: 0.01, contextUsed: 50, contextMax: 0 },
+      { type: "turn.end", ts: 11, sessionKey: "dm:owner", source: "user", ok: true, durationMs: 999 },
+      { type: "turn.end", ts: 12, sessionKey: "telegram:-100", source: "user", ok: false, durationMs: 1500 },
+      { type: "turn.stats", ts: 13, sessionKey: "telegram:-100", costUsd: 0.02, contextUsed: 10, contextMax: 100 },
+      { type: "turn.stats", ts: 14, sessionKey: "imessage:x", costUsd: 0.03, contextUsed: 1, contextMax: 2 },
+      { type: "cron.fired", ts: 15, jobId: "j1", name: "daily" },
+      { type: "cron.done", ts: 16, jobId: "j1", ok: false },
+      { type: "cron.done", ts: 17, jobId: "j2", ok: true },
+      { type: "heartbeat", ts: 18 },
+      { type: "compact", ts: 19, sessionKey: "telegram:-5", preTokens: 900, postTokens: 100 },
+      { type: "compact", ts: 20, preTokens: 900 },
+      { type: "issue", ts: 21, level: "error", msg: "broke" },
+      { type: "issue", ts: 22, level: "warn", msg: "odd" },
+      { type: "recall", ts: 23, sessionKey: "dm:owner", matched: 1, stopped: false },
+    ] as unknown as WatchEvent[];
+    expect(fold(events)).toMatchSnapshot("live");
+    expect(fold(events, true)).toMatchSnapshot("backfill");
+  });
+});

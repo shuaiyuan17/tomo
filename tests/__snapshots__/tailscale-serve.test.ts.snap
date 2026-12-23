@@ -1,0 +1,179 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tomo web --tailscale: every way it ends > already live 1`] = `
+{
+  "code": 0,
+  "out": [
+    "Tailscale Serve already sends https://test-node.test-tailnet.ts.net to Tomo (http://127.0.0.1:9465).",
+    "",
+    "Address for Tomo for iOS: https://test-node.test-tailnet.ts.net",
+    "Pairing: on your iPhone, sign in to Tailscale as sam@example.com; Tomo for iOS then finds this Mac and pairs by itself.",
+    "To pair by hand, paste this access link (it's your private key to Tomo; don't share it): https://test-node.test-tailnet.ts.net/?t=tomo_web_x",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > daemon stopped, pairing off, origin replaced 1`] = `
+{
+  "code": 0,
+  "out": [
+    "Tailscale Serve: https://test-node.test-tailnet.ts.net → Tomo (http://127.0.0.1:9465)",
+    "web.externalOrigin: https://old.example → https://test-node.test-tailnet.ts.net",
+    "Tomo isn't running: \`tomo start\` starts it with this address.",
+    "",
+    "Address for Tomo for iOS: https://test-node.test-tailnet.ts.net",
+    "Pairing by Tailscale login is off (web.tailnetPairing is false): enter the address and the access link by hand.",
+    "To pair by hand: once Tomo runs with this address, \`tomo web\` prints its access link.",
+  ],
+  "saved": [
+    "https://test-node.test-tailnet.ts.net",
+  ],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > foreground serve 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR A \`tailscale serve\` running in a terminal sends https://test-node.test-tailnet.ts.net to Tomo, but only until it stops. Stop it (Ctrl-C in its terminal), then run this again to set it up for good.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > funnel on 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR Tailscale Funnel is on for https://test-node.test-tailnet.ts.net: that puts it on the public internet, which Tomo doesn't support. Turn it off (\`tailscale funnel --https=443 off\`), then run this again.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > no MagicDNS name 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR This Mac has no Tailscale name ending in .ts.net. Turn on MagicDNS in the Tailscale admin console (DNS page), then run this again.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > no answer from the CLI 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR Tailscale is installed but its command line didn't answer. Open the Tailscale app (or run \`tailscale status\` to see why), then run this again.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > not installed 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR Tailscale isn't installed on this Mac. Install it (https://tailscale.com/download/mac, or \`brew install --cask tailscale\`), sign in, then run \`tomo web --tailscale\` again.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > not signed in 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR Tailscale is installed but not signed in. Open the Tailscale app and sign in (or run \`tailscale up\`), then run this again.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > restart declined, tagged node 1`] = `
+{
+  "code": 0,
+  "out": [
+    "Tailscale Serve: https://test-node.test-tailnet.ts.net → Tomo (http://127.0.0.1:9465)",
+    "web.externalOrigin set to https://test-node.test-tailnet.ts.net",
+    "Run \`tomo restart\` so Tomo accepts the new address.",
+    "",
+    "Address for Tomo for iOS: https://test-node.test-tailnet.ts.net",
+    "Pairing: on your iPhone, sign in to Tailscale as sam@example.com; Tomo for iOS then finds this Mac and pairs by itself.",
+    "To pair by hand: once Tomo runs with this address, \`tomo web\` prints its access link.",
+  ],
+  "saved": [
+    "https://test-node.test-tailnet.ts.net",
+  ],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > restart fails, owner set 1`] = `
+{
+  "code": 0,
+  "out": [
+    "Tailscale Serve: https://test-node.test-tailnet.ts.net → Tomo (http://127.0.0.1:9465)",
+    "web.externalOrigin set to https://test-node.test-tailnet.ts.net",
+    "Run \`tomo restart\` so Tomo accepts the new address.",
+    "",
+    "Address for Tomo for iOS: https://test-node.test-tailnet.ts.net",
+    "Pairing: on your iPhone, sign in to Tailscale as boss@example.com; Tomo for iOS then finds this Mac and pairs by itself.",
+    "To pair by hand: once Tomo runs with this address, \`tomo web\` prints its access link.",
+  ],
+  "saved": [
+    "https://test-node.test-tailnet.ts.net",
+  ],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > serve elsewhere 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR Tailscale Serve already sends https://test-node.test-tailnet.ts.net to http://127.0.0.1:3000, not to Tomo (http://127.0.0.1:9465). Tomo won't replace it. If you don't need that any more, remove it with \`tailscale serve --https=443 off\`, then run this again.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > serve exits non-zero 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR Tailscale Serve wasn't set up (tailscale exited with 2). If it printed a link to turn on HTTPS for your tailnet, open it, then run this again.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > serve status unreadable 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR Couldn't read Tailscale Serve's settings (\`tailscale serve status\`). Check that Tailscale is up to date, then run this again.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > stopped 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR Tailscale isn't connected (it says "Stopped"). Turn it on in the Tailscale app (or run \`tailscale up\`), then run this again.",
+  ],
+  "saved": [],
+}
+`;
+
+exports[`tomo web --tailscale: every way it ends > web off 1`] = `
+{
+  "code": 1,
+  "out": [
+    "ERR The web UI is off, so there is nothing to share. Set web.enabled to true in ~/.tomo/config.json, run \`tomo restart\`, then run this again.",
+  ],
+  "saved": [],
+}
+`;

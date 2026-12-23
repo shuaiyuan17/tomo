@@ -1,0 +1,109 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`WebRequestJournal.load: what each record restores > reads each field of a received record, and applies later records to it 1`] = `
+{
+  "entries": [
+    {
+      "chat": "invalid",
+      "digest": "d1",
+      "requestId": "00000000-0000-4000-8000-000000000001",
+      "shelf": {
+        "path": "notes/a.md",
+      },
+      "state": "interrupted",
+      "text": "hi",
+      "timestamp": 0,
+    },
+    {
+      "chat": "space:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "digest": "d2",
+      "images": [
+        "0.png",
+        "1.png",
+        "2.png",
+        "3.png",
+        "4.png",
+        "5.png",
+      ],
+      "requestId": "00000000-0000-4000-8000-000000000002",
+      "shelf": {
+        "kind": "doc",
+        "path": "b.md",
+        "title": "B",
+      },
+      "state": "interrupted",
+      "timestamp": 5,
+    },
+    {
+      "digest": "d3",
+      "requestId": "00000000-0000-4000-8000-000000000003",
+      "state": "completed",
+      "timestamp": 6,
+    },
+    {
+      "digest": "d4",
+      "requestId": "00000000-0000-4000-8000-000000000004",
+      "state": "interrupted",
+      "timestamp": 7,
+    },
+  ],
+  "interrupted": [
+    {
+      "chat": "invalid",
+      "digest": "d1",
+      "requestId": "00000000-0000-4000-8000-000000000001",
+      "shelf": {
+        "path": "notes/a.md",
+      },
+      "state": "interrupted",
+      "text": "hi",
+      "timestamp": 0,
+    },
+    {
+      "chat": "space:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "digest": "d2",
+      "images": [
+        "0.png",
+        "1.png",
+        "2.png",
+        "3.png",
+        "4.png",
+        "5.png",
+      ],
+      "requestId": "00000000-0000-4000-8000-000000000002",
+      "shelf": {
+        "kind": "doc",
+        "path": "b.md",
+        "title": "B",
+      },
+      "state": "interrupted",
+      "timestamp": 5,
+    },
+    {
+      "digest": "d4",
+      "requestId": "00000000-0000-4000-8000-000000000004",
+      "state": "interrupted",
+      "timestamp": 7,
+    },
+  ],
+  "unnotified": [
+    {
+      "chat": "invalid",
+      "digest": "d1",
+      "requestId": "00000000-0000-4000-8000-000000000001",
+      "shelf": {
+        "path": "notes/a.md",
+      },
+      "state": "interrupted",
+      "text": "hi",
+      "timestamp": 0,
+    },
+    {
+      "digest": "d4",
+      "requestId": "00000000-0000-4000-8000-000000000004",
+      "state": "interrupted",
+      "timestamp": 7,
+    },
+  ],
+}
+`;

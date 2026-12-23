@@ -1,5 +1,5 @@
 import { isUnknownArray } from "../is-record.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { link } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -22,9 +22,8 @@ import { selectOwnerSessionKey } from "../web/data.js";
 import { OUTGOING_FILE_TYPE, OutgoingMediaError, type OutgoingMediaStore } from "../web/outgoing-media.js";
 import { claimUploads, recoverClaims } from "../web/uploads.js";
 import { buildImageAttachment } from "./attachments.js";
-import { formatImageMarker } from "./imageStore.js";
-import { isAudioAttachment, voiceTranscriptMarkers, WEB_VOICE_MESSAGE_BUDGET_MS, type VoiceTranscriber } from "../voice/inbound.js";
-import { FALLBACK_MIME, formatFileMarker, sanitizeAttachmentFilename, type SavedFileNotice } from "./fileStore.js";
+import { voiceTranscriptMarkers, WEB_VOICE_MESSAGE_BUDGET_MS, type VoiceTranscriber } from "../voice/inbound.js";
+import { FALLBACK_MIME, sanitizeAttachmentFilename, type SavedFileNotice } from "./fileStore.js";
 import { cloneFile, storeLocalFile, type CloneFile } from "./inbound-storage.js";
 import type { ImageAttachment } from "./types.js";
 import type { JournalEntry, Resolution, WebRequestJournal } from "../web/request-journal.js";
@@ -36,9 +35,10 @@ import type { WebTakeover, WebTakeoverEnding, WebTakeoverTarget } from "../web/t
 import { modelLabel } from "../models.js";
 import type { PushDevice } from "../push/device.js";
 import type { PushService } from "../push/service.js";
-import { formatReactionMarker, formatReplyContextMarker } from "./text-utils.js";
-import { formatShelfMarker, shelfRefAt } from "../shelf/ask.js";
-import { formatTodoMarker, todoRef } from "./todo-ask.js";
+import { shelfRefAt } from "../shelf/ask.js";
+import type { ShelfRef } from "../shelf/files.js";
+import { todoRef } from "./todo-ask.js";
+import { audioFiles, filedFiles, hasAttachments, requestDigest, webIncomingMessage, type FiledImages } from "./web-message.js";
 import { canSeeTodo } from "../todos/format.js";
 import { TodoStore, TodoStoreError, type TodoItem } from "../todos/store.js";
 import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_REQUEST_QUOTE_LIMIT, WebError, type WebReaction, type WebReply, type MessageInput, type TaskOutput, type WebCompaction, type WebCompactResult, type WebCompactState, type WebEvent, type WebRateLimit, type TaskAction, type WebStopResult, type WebTaskActionResult, type WebTurnStatus, type WebUsage, type WebRequest, type WebTaskAccess, type WebFiledFile, type WebSentFile } from "../web/protocol.js";
@@ -172,6 +172,30 @@ const keptReply = (reply: WebReply): WebReply => {
   return { ...reply, text: points.length > WEB_REQUEST_QUOTE_LIMIT ? `${points.slice(0, WEB_REQUEST_QUOTE_LIMIT).join("")}…` : reply.text };
 };
 
+/** The Shelf file and todo a request asks about, as its receipt and journal record keep them. */
+const askedAbout = (shelf: { ref: ShelfRef } | undefined, todo: TodoItem | undefined) =>
+  ({ ...(shelf ? { shelf: shelf.ref } : {}), ...(todo ? { todo: todoRef(todo) } : {}) });
+
+/** Uploads a message filed, staged until its receipt is durable: `undo` removes them, `finalize` lets the staged copies go. */
+interface FiledUploads extends FiledImages { notices: SavedFileNotice[]; undo: () => void; finalize: () => void }
+/** What `WebChannel.receive` settled about a message before filing anything: where it goes, its digest, the reply kept, its text's held bytes. */
+interface TakenRequest {
+  space: string | undefined;
+  ownerId: string;
+  digest: string;
+  reply: WebReply | undefined;
+  textBytes: number;
+}
+/** What `WebChannel.receive` checked and filed for one message while its id was held. */
+interface StagedAttachments {
+  shelf: Awaited<ReturnType<typeof shelfRefAt>>;
+  todo: TodoItem | undefined;
+  refiled: WebFiledFile[];
+  uploads: FiledUploads | undefined;
+  voice: boolean;
+  voiceMarker: string;
+}
+
 /** Exactly the card's fields, copied: nothing else a caller attached reaches the browser. */
 function permissionView(r: WebPermissionRequest): WebPermissionRequest {
   return { id: r.id, code: r.code, group: r.group, path: r.path, access: r.access, reason: r.reason,
@@ -183,11 +207,6 @@ function permissionView(r: WebPermissionRequest): WebPermissionRequest {
 function takeoverView(t: WebTakeover): WebTakeover {
   return { id: t.id, site: t.site, space: t.space, reason: t.reason, state: t.state, expiresAt: t.expiresAt,
     requester: t.requester.kind === "task" ? { kind: "task", taskId: t.requester.taskId, ...(t.requester.title ? { title: t.requester.title } : {}) } : { kind: "owner" } };
-}
-
-/** Only the server writes the `[Sent an image, …]` marker: a typed leading "[" gets a zero-width space the reader does not skip. */
-export function neutralizeMarker(text: string): string {
-  return text.startsWith("[") ? `\u200b${text}` : text;
 }
 
 export interface WebChannelOptions {
@@ -429,27 +448,102 @@ export class WebChannel implements Channel {
     const parsed = messageInputSchema.safeParse(raw);
     if (!parsed.success) throw new WebError(400, "invalid_message");
     const input = parsed.data;
-    if (this.closed || this.tornDown || !this.handler) throw new WebError(503, "ingress_closed");
-    if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
-    const space = input.targetId !== undefined && input.targetId !== this.ownerId ? this.writableSpace(input.targetId) : undefined;
-    // A space has no tools to read a file with, so it takes none.
-    if (space && (input.images?.length || input.files?.length || input.refiled?.length || input.shelf || input.todo)) throw new WebError(400, "space_attachments");
-    if (this.journalUnavailable) throw new WebError(503, "journal_unavailable");
-    const attached = [...(input.images ?? []), ...(input.files ?? []).map((file) => `${file.id}:${file.type}:${file.name}`), ...(input.refiled ?? []).map((path) => `refiled:${path}`)];
-    // What it replies to is part of the message (absent: the digest older receipts were recorded with).
-    const replied = (input.reply ? `\0reply:${input.reply.reaction ?? ""}:${input.reply.text}` : "") + (input.shelf ? `\0shelf:${input.shelf.path}` : "") + (input.todo ? `\0todo:${input.todo.id}` : "");
-    // Where it goes is part of it too, so a request id reused in another space conflicts (the DM's digest is as before).
-    const where = space ? `\0to:${space}` : "";
-    const digest = createHash("sha256").update((attached.length ? `${input.text}\0${attached.join(",")}` : input.text) + replied + where).digest("hex");
+    const { space, ownerId } = this.admittedTarget(input);
+    const digest = requestDigest(input, space);
     const previous = this.receipts.get(input.requestId);
     if (previous) {
       if (previous.digest !== digest) throw new WebError(409, "request_id_conflict");
       return { ...previous.request };
     }
-    const backlog = this.interruptedBacklog();
-    if (backlog.count >= MAX_INTERRUPTED_BACKLOG || backlog.bytes > SNAPSHOT_MAILBOX_BYTES / 2) throw new WebError(503, "interrupted_backlog");
     const reply = input.reply ? keptReply(input.reply) : undefined;
     const textBytes = heldBytes({ text: input.text, reply });
+    this.makeRoom(textBytes);
+    // Taken before any await, so a double click or racing retry is refused instead of filing uploads twice.
+    if (this.inFlight.has(input.requestId)) throw new WebError(409, "request_in_flight");
+    this.inFlight.add(input.requestId);
+    this.reservedTextBytes += textBytes;
+    // An expired or unknown upload refuses the message before anything is
+    // accepted; until the receipt is durable they stay claimable. Each step
+    // awaits only when it has something to do: a message with nothing to file
+    // is taken without yielding, so a resend racing it finds its receipt.
+    let staged: StagedAttachments;
+    try {
+      const shelf = input.shelf ? await this.askedShelf(input.shelf.path) : undefined;
+      const todo = input.todo ? this.openTodo(input.todo.id) : undefined;
+      // Checked first: nothing is claimed or filed for a message that names a file it may not.
+      const refiled = this.refiledFiles(input.refiled ?? []);
+      const uploads = input.images?.length || input.files?.length ? await this.fileUploads(input.images ?? [], input.files ?? [], input.requestId) : undefined;
+      // An audio file (a recording from the iOS app, say) is transcribed on
+      // this Mac while the id is still held, so a resend cannot race it.
+      const audio = audioFiles(refiled, uploads?.notices ?? []);
+      const voiceMarker = audio.length ? await voiceTranscriptMarkers(audio, this.transcribeVoice, { budgetMs: WEB_VOICE_MESSAGE_BUDGET_MS, signal: this.voiceAbort.signal }) : "";
+      staged = { shelf, todo, refiled, uploads, voice: audio.length > 0, voiceMarker };
+    } finally { this.inFlight.delete(input.requestId); this.reservedTextBytes -= textBytes; }
+    const { request, message } = this.accept(input, { space, ownerId, digest, reply, textBytes }, staged);
+    return this.handOff(request, message);
+  }
+
+  /**
+   * The request's receipt, recorded before custody, and the message the agent
+   * gets. Synchronous, so no other receive interleaves between the receipt
+   * and its record.
+   */
+  private accept(input: MessageInput, taken: TakenRequest, staged: StagedAttachments): { request: WebRequest; message: IncomingMessage } {
+    const { space, digest, reply } = taken;
+    const { uploads, shelf, todo } = staged;
+    const images = uploads?.list.length ? uploads : undefined;
+    const filed = images?.list.flatMap((image) => image.savedPath ? [image.savedPath] : []) ?? [];
+    const files = filedFiles(staged.refiled, uploads?.notices ?? []);
+    const request: WebRequest = { requestId: input.requestId, state: "queued", sessionId: space ? webSessionId(space) : taken.ownerId, text: input.text, timestamp: this.now(), responseTurnId: input.requestId,
+      ...(filed.length ? { images: filed } : {}), ...(files.length ? { files } : {}), ...(reply ? { reply } : {}), ...askedAbout(shelf, todo) };
+    this.receipts.set(input.requestId, { digest, request, settled: false, ...(space ? { chat: space } : {}) });
+    this.pendingTextBytes += taken.textBytes;
+    // Durable before custody: a crash after the 202 must leave a record. Only
+    // then do the staged copies go, so a failure lets the page retry the ids.
+    try { this.journal?.recordReceived(input.requestId, digest, input.text, request.timestamp!, filed, files, reply, askedAbout(shelf, todo), space); } catch (err) {
+      log.warn({ err, requestId: input.requestId }, "Web request could not be recorded; refused");
+      uploads?.undo();
+      this.clearRequestText(this.receipts.get(input.requestId)!);
+      this.receipts.delete(input.requestId);
+      throw new WebError(503, "persist_failed");
+    }
+    uploads?.finalize();
+    return { request, message: webIncomingMessage(input, { space, shelf, todo, images, filed, files, voice: staged.voice, voiceMarker: staged.voiceMarker }) };
+  }
+
+  /** Custody to the agent. Refused or failed, the receipt settles (refused, else unknown) and its text is let go. */
+  private async handOff(request: WebRequest, message: IncomingMessage): Promise<WebRequest> {
+    const { requestId } = request;
+    const handoff = Promise.resolve().then(() => this.handler!(message));
+    this.handoffs.add(handoff);
+    try {
+      const accepted = await handoff;
+      if (!accepted) { this.state(requestId, "refused"); throw new WebError(503, "ingress_refused"); }
+      this.events.publish({ type: "request", request: { ...request } });
+      return { ...request };
+    } catch (err) {
+      if (!(err instanceof WebError)) log.warn({ err, requestId }, "Web request handoff failed");
+      if (request.state !== "refused") this.state(requestId, "unknown");
+      this.receipts.get(requestId)!.settled = true;
+      this.clearRequestText(this.receipts.get(requestId)!);
+      throw err instanceof WebError ? err : new WebError(503, "handoff_failed");
+    } finally { this.handoffs.delete(handoff); }
+  }
+
+  /** Whether a message can be taken now, and where it goes: the space it is written in (absent: the owner's DM). */
+  private admittedTarget(input: MessageInput): { space: string | undefined; ownerId: string } {
+    if (this.closed || this.tornDown || !this.handler) throw new WebError(503, "ingress_closed");
+    if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
+    const space = input.targetId !== undefined && input.targetId !== this.ownerId ? this.writableSpace(input.targetId) : undefined;
+    if (space && hasAttachments(input)) throw new WebError(400, "space_attachments");
+    if (this.journalUnavailable) throw new WebError(503, "journal_unavailable");
+    return { space, ownerId: this.ownerId };
+  }
+
+  /** Refuses a new request the snapshot has no room for; at the receipt cap, the oldest settled one the owner is not owed goes. */
+  private makeRoom(textBytes: number): void {
+    const backlog = this.interruptedBacklog();
+    if (backlog.count >= MAX_INTERRUPTED_BACKLOG || backlog.bytes > SNAPSHOT_MAILBOX_BYTES / 2) throw new WebError(503, "interrupted_backlog");
     if (this.pendingTextBytes + this.reservedTextBytes + this.blockBytes + textBytes > SNAPSHOT_MAILBOX_BYTES) throw new WebError(429, "request_limit");
     // Messages still filing or transcribing count too: they hold no receipt yet.
     if ([...this.receipts.values()].filter((r) => !r.settled).length + this.inFlight.size >= 32) {
@@ -460,80 +554,13 @@ export class WebChannel implements Channel {
       if (!oldest) throw new WebError(429, "request_limit");
       this.receipts.delete(oldest[0]);
     }
-    // Taken before any await, so a double click or racing retry is refused instead of filing uploads twice.
-    if (this.inFlight.has(input.requestId)) throw new WebError(409, "request_in_flight");
-    this.inFlight.add(input.requestId);
-    this.reservedTextBytes += textBytes;
-    // An expired or unknown upload refuses the message before anything is
-    // accepted; until the receipt is durable they stay claimable.
-    let uploads: Awaited<ReturnType<WebChannel["fileUploads"]>> | undefined;
-    let refiled: WebFiledFile[];
-    let voice: boolean;
-    let voiceMarker: string;
-    let shelf: Awaited<ReturnType<typeof shelfRefAt>>;
-    let todo: TodoItem | undefined;
-    try {
-      // A Shelf file asked about must be there (and only there: the file routes' checks).
-      shelf = input.shelf ? await shelfRefAt(this.shelfWorkspace, input.shelf.path) : undefined;
-      if (input.shelf && !shelf) throw new WebError(409, "shelf_file_missing");
-      todo = input.todo ? this.openTodo(input.todo.id) : undefined;
-      // Checked first: nothing is claimed or filed for a message that names a file it may not.
-      refiled = this.refiledFiles(input.refiled ?? []);
-      uploads = input.images?.length || input.files?.length ? await this.fileUploads(input.images ?? [], input.files ?? [], input.requestId) : undefined;
-      // An audio file (a recording from the iOS app, say) is transcribed on
-      // this Mac while the id is still held, so a resend cannot race it.
-      const audio = [...refiled.map((file) => ({ savedPath: file.path, mimeType: file.type, filename: file.name })), ...(uploads?.notices ?? [])]
-        .filter((file) => isAudioAttachment(file.mimeType, file.filename));
-      voice = audio.length > 0;
-      voiceMarker = voice ? await voiceTranscriptMarkers(audio, this.transcribeVoice, { budgetMs: WEB_VOICE_MESSAGE_BUDGET_MS, signal: this.voiceAbort.signal }) : "";
-    } finally { this.inFlight.delete(input.requestId); this.reservedTextBytes -= textBytes; }
-    // From here to receipts.set there is no await, so no other receive can interleave.
-    const images = uploads?.list.length ? uploads : undefined;
-    const filed = images?.list.flatMap((image) => image.savedPath ? [image.savedPath] : []) ?? [];
-    const filedFiles: WebFiledFile[] = [...refiled, ...(uploads?.notices ?? []).flatMap((notice) => notice.savedPath
-      ? [{ path: notice.savedPath, name: notice.filename, type: notice.mimeType, size: notice.byteSize ?? 0, ...(notice.mimeUnknown ? { typeUnknown: true } : {}) }] : [])];
-    const request: WebRequest = { requestId: input.requestId, state: "queued", sessionId: space ? webSessionId(space) : this.ownerId, text: input.text, timestamp: this.now(), responseTurnId: input.requestId,
-      ...(filed.length ? { images: filed } : {}), ...(filedFiles.length ? { files: filedFiles } : {}), ...(reply ? { reply } : {}),
-      ...(shelf ? { shelf: shelf.ref } : {}), ...(todo ? { todo: todoRef(todo) } : {}) };
-    this.receipts.set(input.requestId, { digest, request, settled: false, ...(space ? { chat: space } : {}) });
-    this.pendingTextBytes += textBytes;
-    // Durable before custody: a crash after the 202 must leave a record. Only
-    // then do the staged copies go, so a failure lets the page retry the ids.
-    try { this.journal?.recordReceived(input.requestId, digest, input.text, request.timestamp!, filed, filedFiles, reply, { ...(shelf ? { shelf: shelf.ref } : {}), ...(todo ? { todo: todoRef(todo) } : {}) }, space); } catch (err) {
-      log.warn({ err, requestId: input.requestId }, "Web request could not be recorded; refused");
-      uploads?.undo();
-      this.clearRequestText(this.receipts.get(input.requestId)!);
-      this.receipts.delete(input.requestId);
-      throw new WebError(503, "persist_failed");
-    }
-    uploads?.finalize();
-    // Images first, then files: the order the iMessage channel writes its markers in.
-    // A resend's files are announced exactly as the first time (the same path, name, type and size).
-    const notices: SavedFileNotice[] = filedFiles.map((file) => ({ filename: file.name, mimeType: file.type, byteSize: file.size, mimeUnknown: file.typeUnknown, savedPath: file.path, status: "saved" }));
-    // A reply's quote leads, as on iMessage; a reaction is the whole message.
-    // The quote is the full original the page sent.
-    const marker = input.reply?.reaction ? formatReactionMarker(input.reply.reaction, input.reply.text)
-      : [input.reply ? formatReplyContextMarker(input.reply.text) : "", shelf ? formatShelfMarker(shelf.ref, shelf.absolute) : "", todo ? formatTodoMarker(todo) : "", images ? formatImageMarker(images.list.length, filed, images.unconverted) : "", formatFileMarker(notices), voiceMarker].filter(Boolean).join(" ");
-    const message: IncomingMessage = { id: input.requestId, chatId: space ?? WEB_CHAT_ID, senderName: "Owner",
-      text: marker ? (input.text ? `${marker} ${neutralizeMarker(input.text)}` : marker) : neutralizeMarker(input.text), timestamp: Date.now(), isGroup: false,
-      ...(input.reply?.reaction ? { isReaction: true } : {}),
-      ...(voice && !input.reply?.reaction ? { voice: true } : {}),
-      ...(input.client ? { client: input.client } : {}),
-      ...(images ? { images: images.list } : {}) };
-    const handoff = Promise.resolve().then(() => this.handler!(message));
-    this.handoffs.add(handoff);
-    try {
-      const accepted = await handoff;
-      if (!accepted) { this.state(input.requestId, "refused"); throw new WebError(503, "ingress_refused"); }
-      this.events.publish({ type: "request", request: { ...request } });
-      return { ...request };
-    } catch (err) {
-      if (!(err instanceof WebError)) log.warn({ err, requestId: input.requestId }, "Web request handoff failed");
-      if (request.state !== "refused") this.state(input.requestId, "unknown");
-      this.receipts.get(input.requestId)!.settled = true;
-      this.clearRequestText(this.receipts.get(input.requestId)!);
-      throw err instanceof WebError ? err : new WebError(503, "handoff_failed");
-    } finally { this.handoffs.delete(handoff); }
+  }
+
+  /** A Shelf file a message asks about: it must be there (and only there: the file routes' checks). */
+  private async askedShelf(path: string): Promise<NonNullable<Awaited<ReturnType<typeof shelfRefAt>>>> {
+    const shelf = await shelfRefAt(this.shelfWorkspace, path);
+    if (!shelf) throw new WebError(409, "shelf_file_missing");
+    return shelf;
   }
 
   /** The open todo a message asks about, as the owner's conversation sees it; closed or unknown: 409. */
@@ -557,7 +584,7 @@ export class WebChannel implements Channel {
    * receive() has a durable receipt; `undo` removes what this filed.
    */
   private async fileUploads(imageIds: readonly string[], fileRefs: ReadonlyArray<{ id: string; name: string; type: string }>, requestId: string):
-    Promise<{ list: ImageAttachment[]; notices: SavedFileNotice[]; unconverted: number; undo: () => void; finalize: () => void }> {
+    Promise<FiledUploads> {
     if (!this.uploads) throw new WebError(400, "uploads_unavailable");
     // With nothing kept there is no durable copy to record with the receipt:
     // refused, and the page does not offer attaching.
@@ -1417,67 +1444,94 @@ export class WebChannel implements Channel {
       return;
     }
     const sessionId = this.sessionId(event.sessionKey);
-    if (!sessionId) return;
-    if (event.type === "turn.join") {
-      const receipt = this.receipts.get(event.requestId);
-      if (receipt) {
-        receipt.request.responseTurnId = event.turnId; receipt.request.joined = true;
-        if (event.echoed) receipt.taken = true;
-        this.state(event.requestId, "running");
+    if (sessionId) this.observeSession(sessionId, event.sessionKey, event);
+  }
+
+  /** An event of a session the page shows (the owner's DM, a group, a space). */
+  private observeSession(sessionId: string, sessionKey: string, event: WatchEvent): void {
+    switch (event.type) {
+      case "turn.join": this.joinTurn(event); break;
+      case "turn.handoff": {
+        const receipt = this.receipts.get(event.requestId);
+        if (receipt && !receipt.settled) { receipt.request.handedOff = true; this.state(event.requestId, "running"); }
+        break;
       }
-    } else if (event.type === "turn.handoff") {
-      const receipt = this.receipts.get(event.requestId);
-      if (receipt && !receipt.settled) { receipt.request.handedOff = true; this.state(event.requestId, "running"); }
-    } else if (event.type === "turn.requeue") {
-      const receipt = this.receipts.get(event.requestId);
-      if (receipt && !receipt.settled) this.state(event.requestId, "queued");
-    } else if (event.type === "read") {
+      case "turn.requeue": {
+        const receipt = this.receipts.get(event.requestId);
+        if (receipt && !receipt.settled) this.state(event.requestId, "queued");
+        break;
+      }
       // A read receipt changes no state and is not journaled. Owner only:
       // web requests only ever run there.
-      if (sessionId !== this.ownerId) return;
-      for (const requestId of event.requestIds) {
-        const receipt = this.receipts.get(requestId);
-        if (!receipt || receipt.request.read) continue;
-        receipt.request.read = true;
-        this.events.publish({ type: "request", request: { ...receipt.request } });
-      }
-    } else if (event.type === "turn.start") {
-      // A new turn makes the last one's suggestion stale.
-      this.publishQuietly({ type: "turn", sessionId, status: null });
-      this.setSuggestion(sessionId, null);
-      if (event.requestId && this.receipts.has(event.requestId)) this.state(event.requestId, "running");
-    } else if (event.type === "turn.end" && event.requestId) {
-      // Cut short after the SDK had it: "may have run", not "failed", which
-      // invites a double run. Unless the model provably took it in (echoed or
-      // read; an assumed join is no proof): then it was received.
-      const receipt = this.receipts.get(event.requestId);
-      const taken = receipt?.taken === true || receipt?.request.read === true;
-      if (event.uncertain && !(event.ok && taken)) this.state(event.requestId, "unknown");
-      else if (this.request(event.requestId).state !== "failed") this.state(event.requestId, event.ok ? "completed" : "failed");
-      if (receipt) { receipt.settled = true; this.clearRequestText(receipt); }
-      this.blocks = this.blocks.filter((block) => block.requestId !== event.requestId);
-      this.blockBytes = this.blocks.reduce((sum, block) => sum + Buffer.byteLength(JSON.stringify(block)), 0);
-      this.events.publish({ type: "invalidate", sessionId });
-    } else if (event.type === "compact") {
-      const list = this.compactions.get(sessionId) ?? [];
-      list.push({ timestamp: event.ts, ...(event.preTokens !== undefined ? { preTokens: event.preTokens } : {}),
-        ...(event.postTokens !== undefined ? { postTokens: event.postTokens } : {}) });
-      if (list.length > 50) list.shift();
-      if (!this.compactions.has(sessionId) && this.compactions.size >= 256) this.compactions.delete(this.compactions.keys().next().value!);
-      this.compactions.set(sessionId, list);
-      this.events.publish({ type: "invalidate", sessionId });
-    } else if (event.type === "transcript" || event.type === "turn.stats") {
-      this.events.publish({ type: "invalidate", sessionId });
-    } else if (event.type === "tasks") {
-      this.observeTasks(event.sessionKey, event);
-    } else if (event.type === "tool.start" || event.type === "tool.end") {
-      // A subagent's calls are its own task's: they would stand in for the call that started it.
-      if (event.agent) return;
-      this.events.publish({ type: "tool", sessionId, tool: event.tool.slice(0, 128),
-        ...(event.toolUseId ? { toolUseId: event.toolUseId.slice(0, 128) } : {}),
-        state: event.type === "tool.start" ? "started" : event.ok ? "completed" : "failed",
-        ...(event.type === "tool.start" && event.title && sessionId === this.ownerId ? { title: event.title } : {}) });
+      case "read": if (sessionId === this.ownerId) this.markRead(event.requestIds); break;
+      case "turn.start":
+        // A new turn makes the last one's suggestion stale.
+        this.publishQuietly({ type: "turn", sessionId, status: null });
+        this.setSuggestion(sessionId, null);
+        if (event.requestId && this.receipts.has(event.requestId)) this.state(event.requestId, "running");
+        break;
+      case "turn.end": if (event.requestId) this.endTurn(sessionId, event.requestId, event); break;
+      case "compact": this.recordCompaction(sessionId, event); break;
+      case "transcript":
+      case "turn.stats": this.events.publish({ type: "invalidate", sessionId }); break;
+      case "tasks": this.observeTasks(sessionKey, event); break;
+      case "tool.start":
+      case "tool.end":
+        // A subagent's calls are its own task's: they would stand in for the call that started it.
+        if (!event.agent) this.publishTool(sessionId, event);
+        break;
+      default: break;
     }
+  }
+
+  private joinTurn(event: Extract<WatchEvent, { type: "turn.join" }>): void {
+    const receipt = this.receipts.get(event.requestId);
+    if (!receipt) return;
+    receipt.request.responseTurnId = event.turnId; receipt.request.joined = true;
+    if (event.echoed) receipt.taken = true;
+    this.state(event.requestId, "running");
+  }
+
+  private markRead(requestIds: readonly string[]): void {
+    for (const requestId of requestIds) {
+      const receipt = this.receipts.get(requestId);
+      if (!receipt || receipt.request.read) continue;
+      receipt.request.read = true;
+      this.events.publish({ type: "request", request: { ...receipt.request } });
+    }
+  }
+
+  private endTurn(sessionId: string, requestId: string, event: Extract<WatchEvent, { type: "turn.end" }>): void {
+    // Cut short after the SDK had it: "may have run", not "failed", which
+    // invites a double run. Unless the model provably took it in (echoed or
+    // read; an assumed join is no proof): then it was received.
+    const receipt = this.receipts.get(requestId);
+    const taken = receipt?.taken === true || receipt?.request.read === true;
+    if (event.uncertain && !(event.ok && taken)) this.state(requestId, "unknown");
+    else if (this.request(requestId).state !== "failed") this.state(requestId, event.ok ? "completed" : "failed");
+    if (receipt) { receipt.settled = true; this.clearRequestText(receipt); }
+    this.blocks = this.blocks.filter((block) => block.requestId !== requestId);
+    this.blockBytes = this.blocks.reduce((sum, block) => sum + Buffer.byteLength(JSON.stringify(block)), 0);
+    this.events.publish({ type: "invalidate", sessionId });
+  }
+
+  /** The last 50 per session, for the last 256 sessions. */
+  private recordCompaction(sessionId: string, event: Extract<WatchEvent, { type: "compact" }>): void {
+    const list = this.compactions.get(sessionId) ?? [];
+    list.push({ timestamp: event.ts, ...(event.preTokens !== undefined ? { preTokens: event.preTokens } : {}),
+      ...(event.postTokens !== undefined ? { postTokens: event.postTokens } : {}) });
+    if (list.length > 50) list.shift();
+    if (!this.compactions.has(sessionId) && this.compactions.size >= 256) this.compactions.delete(this.compactions.keys().next().value!);
+    this.compactions.set(sessionId, list);
+    this.events.publish({ type: "invalidate", sessionId });
+  }
+
+  /** A tool call's start or end; its title only for the owner's own conversation. */
+  private publishTool(sessionId: string, event: Extract<WatchEvent, { type: "tool.start" | "tool.end" }>): void {
+    this.events.publish({ type: "tool", sessionId, tool: event.tool.slice(0, 128),
+      ...(event.toolUseId ? { toolUseId: event.toolUseId.slice(0, 128) } : {}),
+      state: event.type === "tool.start" ? "started" : event.ok ? "completed" : "failed",
+      ...(event.type === "tool.start" && event.title && sessionId === this.ownerId ? { title: event.title } : {}) });
   }
 }
 

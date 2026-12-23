@@ -1,0 +1,1531 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for deepSpace 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""./travel.md"": {
+    "read": "private/spaces/a/b/c/d/e/f/travel.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/a/b/c/d/e/f/travel.md doesn't exist. memory_list shows what does.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""MEMORY.md"": {
+    "read": "private/spaces/a/b/c/d/e/f/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/a/b/c/d/e/f/MEMORY.md doesn't exist. memory_list shows what does.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/b/c.md"": {
+    "read": "a/b/c.md is too deep: at most 1 levels.",
+    "write": "a/b/c.md is too deep: at most 1 levels.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "groups/telegram_-100/notes.md is too deep: at most 1 levels.",
+    "write": "groups/telegram_-100/notes.md is too deep: at most 1 levels.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "groups/telegram_-200/notes.md is too deep: at most 1 levels.",
+    "write": "groups/telegram_-200/notes.md is too deep: at most 1 levels.",
+  },
+  ""linked/x.md"": {
+    "read": "linked/x.md is too deep: at most 1 levels.",
+    "write": "linked/x.md is too deep: at most 1 levels.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+  },
+  ""new/deeper/x.md"": {
+    "read": "new/deeper/x.md is too deep: at most 1 levels.",
+    "write": "new/deeper/x.md is too deep: at most 1 levels.",
+  },
+  ""notes.txt"": {
+    "read": "private/spaces/a/b/c/d/e/f/notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "private/spaces/a/b/c/d/e/f/notes.txt: memory files are Markdown, so the path ends in .md.",
+  },
+  ""people.md"": {
+    "read": "private/spaces/a/b/c/d/e/f/people.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/a/b/c/d/e/f/people.md doesn't exist. memory_list shows what does.",
+  },
+  ""people/alex.md"": {
+    "read": "people/alex.md is too deep: at most 1 levels.",
+    "write": "people/alex.md is too deep: at most 1 levels.",
+  },
+  ""plain-file/x.md"": {
+    "read": "plain-file/x.md is too deep: at most 1 levels.",
+    "write": "plain-file/x.md is too deep: at most 1 levels.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "private/MEMORY.md is too deep: at most 1 levels.",
+    "write": "private/MEMORY.md is too deep: at most 1 levels.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "private/spaces/s1/notes.md is too deep: at most 1 levels.",
+    "write": "private/spaces/s1/notes.md is too deep: at most 1 levels.",
+  },
+  ""private/x.md"": {
+    "read": "private/x.md is too deep: at most 1 levels.",
+    "write": "private/x.md is too deep: at most 1 levels.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "projects/MEMORY.md is too deep: at most 1 levels.",
+    "write": "projects/MEMORY.md is too deep: at most 1 levels.",
+  },
+  ""projects/p.md"": {
+    "read": "projects/p.md is too deep: at most 1 levels.",
+    "write": "projects/p.md is too deep: at most 1 levels.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "to-private/spaces/s1/notes.md is too deep: at most 1 levels.",
+    "write": "to-private/spaces/s1/notes.md is too deep: at most 1 levels.",
+  },
+  ""to-private/x.md"": {
+    "read": "to-private/x.md is too deep: at most 1 levels.",
+    "write": "to-private/x.md is too deep: at most 1 levels.",
+  },
+  ""topics/a.md"": {
+    "read": "topics/a.md is too deep: at most 1 levels.",
+    "write": "topics/a.md is too deep: at most 1 levels.",
+  },
+  ""travel.md"": {
+    "read": "private/spaces/a/b/c/d/e/f/travel.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/a/b/c/d/e/f/travel.md doesn't exist. memory_list shows what does.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+}
+`;
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for group 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""./travel.md"": {
+    "read": "ok",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""MEMORY.md"": {
+    "read": "MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "MEMORY.md can only be changed in the owner's own conversation, not while a group is part of it.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/b/c.md"": {
+    "read": "a/b/c.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "ok",
+    "write": "groups/telegram_-100/notes.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "That folder holds what another group chat saved; it is not available on this turn.",
+    "write": "That folder holds what another group chat saved; it is not available on this turn.",
+  },
+  ""linked/x.md"": {
+    "read": "linked/x.md: linked is a link or not a folder; memory tools don't follow links.",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+  },
+  ""new/deeper/x.md"": {
+    "read": "new/deeper/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""notes.txt"": {
+    "read": "notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "notes.txt: memory files are Markdown, so the path ends in .md.",
+  },
+  ""people.md"": {
+    "read": "people.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""people/alex.md"": {
+    "read": "People records are written with upsert_person.",
+    "write": "People records are written with upsert_person.",
+  },
+  ""plain-file/x.md"": {
+    "read": "plain-file/x.md: plain-file is a link or not a folder; memory tools don't follow links.",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "projects/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""projects/p.md"": {
+    "read": "ok",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""topics/a.md"": {
+    "read": "ok",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""travel.md"": {
+    "read": "ok",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+}
+`;
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for groupOutside 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""./travel.md"": {
+    "read": "ok",
+    "write": "travel.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""MEMORY.md"": {
+    "read": "MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "MEMORY.md can only be changed in the owner's own conversation, not while a group is part of it.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/b/c.md"": {
+    "read": "a/b/c.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "a/b/c.md doesn't exist. memory_list shows what does.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "ok",
+    "write": "groups/telegram_-100/notes.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "That folder holds what another group chat saved; it is not available on this turn.",
+    "write": "That folder holds what another group chat saved; it is not available on this turn.",
+  },
+  ""linked/x.md"": {
+    "read": "linked/x.md: linked is a link or not a folder; memory tools don't follow links.",
+    "write": "linked/x.md: linked is a link or not a folder; memory tools don't follow links.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+  },
+  ""new/deeper/x.md"": {
+    "read": "new/deeper/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "new/deeper/x.md doesn't exist. memory_list shows what does.",
+  },
+  ""notes.txt"": {
+    "read": "notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "notes.txt: memory files are Markdown, so the path ends in .md.",
+  },
+  ""people.md"": {
+    "read": "people.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "people.md doesn't exist. memory_list shows what does.",
+  },
+  ""people/alex.md"": {
+    "read": "People records are written with upsert_person.",
+    "write": "People records are written with upsert_person.",
+  },
+  ""plain-file/x.md"": {
+    "read": "plain-file/x.md: plain-file is a link or not a folder; memory tools don't follow links.",
+    "write": "plain-file/x.md: plain-file is a link or not a folder; memory tools don't follow links.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "projects/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "projects/MEMORY.md doesn't exist. memory_list shows what does.",
+  },
+  ""projects/p.md"": {
+    "read": "ok",
+    "write": "projects/p.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""topics/a.md"": {
+    "read": "ok",
+    "write": "topics/a.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""travel.md"": {
+    "read": "ok",
+    "write": "travel.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+}
+`;
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for groupView 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""./travel.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""MEMORY.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/b/c.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "ok",
+    "write": "groups/telegram_-100/notes.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "That folder holds what another group chat saved; it is not available on this turn.",
+    "write": "That folder holds what another group chat saved; it is not available on this turn.",
+  },
+  ""linked/x.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+  },
+  ""new/deeper/x.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""notes.txt"": {
+    "read": "notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "notes.txt: memory files are Markdown, so the path ends in .md.",
+  },
+  ""people.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""people/alex.md"": {
+    "read": "People records are written with upsert_person.",
+    "write": "People records are written with upsert_person.",
+  },
+  ""plain-file/x.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""projects/p.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""topics/a.md"": {
+    "read": "ok",
+    "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""travel.md"": {
+    "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+    "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+}
+`;
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for mixed 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""./travel.md"": {
+    "read": "ok",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""MEMORY.md"": {
+    "read": "MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/b/c.md"": {
+    "read": "a/b/c.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "That folder holds what another group chat saved; it is not available on this turn.",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "That folder holds what another group chat saved; it is not available on this turn.",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""linked/x.md"": {
+    "read": "linked/x.md: linked is a link or not a folder; memory tools don't follow links.",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+  },
+  ""new/deeper/x.md"": {
+    "read": "new/deeper/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""notes.txt"": {
+    "read": "notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "notes.txt: memory files are Markdown, so the path ends in .md.",
+  },
+  ""people.md"": {
+    "read": "people.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""people/alex.md"": {
+    "read": "People records are written with upsert_person.",
+    "write": "People records are written with upsert_person.",
+  },
+  ""plain-file/x.md"": {
+    "read": "plain-file/x.md: plain-file is a link or not a folder; memory tools don't follow links.",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "projects/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""projects/p.md"": {
+    "read": "ok",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""topics/a.md"": {
+    "read": "ok",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""travel.md"": {
+    "read": "ok",
+    "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+}
+`;
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for mixedReadOnly 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""./travel.md"": {
+    "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""MEMORY.md"": {
+    "read": "MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/b/c.md"": {
+    "read": "a/b/c.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "That folder holds what another group chat saved; it is not available on this turn.",
+    "write": "That folder holds what another group chat saved; it is not available on this turn.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "That folder holds what another group chat saved; it is not available on this turn.",
+    "write": "That folder holds what another group chat saved; it is not available on this turn.",
+  },
+  ""linked/x.md"": {
+    "read": "linked/x.md: linked is a link or not a folder; memory tools don't follow links.",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+  },
+  ""new/deeper/x.md"": {
+    "read": "new/deeper/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""notes.txt"": {
+    "read": "notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "notes.txt: memory files are Markdown, so the path ends in .md.",
+  },
+  ""people.md"": {
+    "read": "people.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""people/alex.md"": {
+    "read": "People records are written with upsert_person.",
+    "write": "People records are written with upsert_person.",
+  },
+  ""plain-file/x.md"": {
+    "read": "plain-file/x.md: plain-file is a link or not a folder; memory tools don't follow links.",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "projects/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""projects/p.md"": {
+    "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""topics/a.md"": {
+    "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""travel.md"": {
+    "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+}
+`;
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for owner 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""./travel.md"": {
+    "read": "ok",
+    "write": "travel.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""MEMORY.md"": {
+    "read": "MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "MEMORY.md files can't be moved, and nothing can be moved onto them.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/b/c.md"": {
+    "read": "a/b/c.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "a/b/c.md doesn't exist. memory_list shows what does.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "ok",
+    "write": "groups/telegram_-100/notes.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "groups/telegram_-200/notes.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "groups/telegram_-200/notes.md doesn't exist. memory_list shows what does.",
+  },
+  ""linked/x.md"": {
+    "read": "linked/x.md: linked is a link or not a folder; memory tools don't follow links.",
+    "write": "linked/x.md: linked is a link or not a folder; memory tools don't follow links.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+  },
+  ""new/deeper/x.md"": {
+    "read": "new/deeper/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "new/deeper/x.md doesn't exist. memory_list shows what does.",
+  },
+  ""notes.txt"": {
+    "read": "notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "notes.txt: memory files are Markdown, so the path ends in .md.",
+  },
+  ""people.md"": {
+    "read": "people.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "people.md doesn't exist. memory_list shows what does.",
+  },
+  ""people/alex.md"": {
+    "read": "People records are written with upsert_person.",
+    "write": "People records are written with upsert_person.",
+  },
+  ""plain-file/x.md"": {
+    "read": "plain-file/x.md: plain-file is a link or not a folder; memory tools don't follow links.",
+    "write": "plain-file/x.md: plain-file is a link or not a folder; memory tools don't follow links.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "private/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "MEMORY.md files can't be moved, and nothing can be moved onto them.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "ok",
+    "write": "private/spaces/ holds each space's own memory, which only that space writes. Read it here; to change it, ask in the space.",
+  },
+  ""private/x.md"": {
+    "read": "private/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/x.md doesn't exist. memory_list shows what does.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "projects/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "projects/MEMORY.md doesn't exist. memory_list shows what does.",
+  },
+  ""projects/p.md"": {
+    "read": "ok",
+    "write": "projects/p.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "to-private/spaces/s1/notes.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "to-private/spaces/s1/notes.md: to-private is a link or not a folder; memory tools don't follow links.",
+  },
+  ""to-private/x.md"": {
+    "read": "to-private/x.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "to-private/x.md: to-private is a link or not a folder; memory tools don't follow links.",
+  },
+  ""topics/a.md"": {
+    "read": "ok",
+    "write": "topics/a.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""travel.md"": {
+    "read": "ok",
+    "write": "travel.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+}
+`;
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for readOnly 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""./travel.md"": {
+    "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""MEMORY.md"": {
+    "read": "MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/b/c.md"": {
+    "read": "a/b/c.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "groups/telegram_-200/notes.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""linked/x.md"": {
+    "read": "linked/x.md: linked is a link or not a folder; memory tools don't follow links.",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+  },
+  ""new/deeper/x.md"": {
+    "read": "new/deeper/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""notes.txt"": {
+    "read": "notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "notes.txt: memory files are Markdown, so the path ends in .md.",
+  },
+  ""people.md"": {
+    "read": "people.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""people/alex.md"": {
+    "read": "People records are written with upsert_person.",
+    "write": "People records are written with upsert_person.",
+  },
+  ""plain-file/x.md"": {
+    "read": "plain-file/x.md: plain-file is a link or not a folder; memory tools don't follow links.",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "private/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "ok",
+    "write": "private/spaces/ holds each space's own memory, which only that space writes. Read it here; to change it, ask in the space.",
+  },
+  ""private/x.md"": {
+    "read": "private/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "projects/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""projects/p.md"": {
+    "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "to-private/spaces/s1/notes.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""to-private/x.md"": {
+    "read": "to-private/x.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""topics/a.md"": {
+    "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""travel.md"": {
+    "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+}
+`;
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for space 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""./travel.md"": {
+    "read": "private/spaces/s1/travel.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/travel.md doesn't exist. memory_list shows what does.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""MEMORY.md"": {
+    "read": "private/spaces/s1/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/MEMORY.md doesn't exist. memory_list shows what does.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a/b/c.md"": {
+    "read": "private/spaces/s1/a/b/c.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/a/b/c.md doesn't exist. memory_list shows what does.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "private/spaces/s1/groups/telegram_-100/notes.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/groups/telegram_-100/notes.md doesn't exist. memory_list shows what does.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "private/spaces/s1/groups/telegram_-200/notes.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/groups/telegram_-200/notes.md doesn't exist. memory_list shows what does.",
+  },
+  ""linked/x.md"": {
+    "read": "private/spaces/s1/linked/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/linked/x.md doesn't exist. memory_list shows what does.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+  },
+  ""new/deeper/x.md"": {
+    "read": "private/spaces/s1/new/deeper/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/new/deeper/x.md doesn't exist. memory_list shows what does.",
+  },
+  ""notes.txt"": {
+    "read": "private/spaces/s1/notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "private/spaces/s1/notes.txt: memory files are Markdown, so the path ends in .md.",
+  },
+  ""people.md"": {
+    "read": "private/spaces/s1/people.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/people.md doesn't exist. memory_list shows what does.",
+  },
+  ""people/alex.md"": {
+    "read": "private/spaces/s1/people/alex.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/people/alex.md doesn't exist. memory_list shows what does.",
+  },
+  ""plain-file/x.md"": {
+    "read": "private/spaces/s1/plain-file/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/plain-file/x.md doesn't exist. memory_list shows what does.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "private/spaces/s1/private/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/private/MEMORY.md doesn't exist. memory_list shows what does.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "private/spaces/s1/private/spaces/s1/notes.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/private/spaces/s1/notes.md doesn't exist. memory_list shows what does.",
+  },
+  ""private/x.md"": {
+    "read": "private/spaces/s1/private/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/private/x.md doesn't exist. memory_list shows what does.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "private/spaces/s1/projects/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/projects/MEMORY.md doesn't exist. memory_list shows what does.",
+  },
+  ""projects/p.md"": {
+    "read": "private/spaces/s1/projects/p.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/projects/p.md doesn't exist. memory_list shows what does.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "private/spaces/s1/to-private/spaces/s1/notes.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/to-private/spaces/s1/notes.md doesn't exist. memory_list shows what does.",
+  },
+  ""to-private/x.md"": {
+    "read": "private/spaces/s1/to-private/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/to-private/x.md doesn't exist. memory_list shows what does.",
+  },
+  ""topics/a.md"": {
+    "read": "private/spaces/s1/topics/a.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/topics/a.md doesn't exist. memory_list shows what does.",
+  },
+  ""travel.md"": {
+    "read": "private/spaces/s1/travel.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/travel.md doesn't exist. memory_list shows what does.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A path is required, relative to memory/, e.g. "travel.md".",
+  },
+}
+`;
+
+exports[`MemoryStore path resolution > which paths it refuses and allows for subsession 1`] = `
+{
+  ""  "": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  """": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""../x.md"": {
+    "read": "../x.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""./travel.md"": {
+    "read": "ok",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  "".hidden.md"": {
+    "read": ".hidden.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""/etc/x.md"": {
+    "read": "/etc/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""MEMORY.md"": {
+    "read": "MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""Memory/x.md"": {
+    "read": "Paths are relative to memory/: write "x.md", not "Memory/x.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""a/./b.md"": {
+    "read": "a/./b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""a/.b/c.md"": {
+    "read": "a/.b/c.md: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""a//b.md"": {
+    "read": "a//b.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""a/b/c.md"": {
+    "read": "a/b/c.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""a/b/c/d/e/f/g/h/i/j.md"": {
+    "read": "a/b/c/d/e/f/g/h/i/j.md is not a path inside memory/: no "..", empty or "." parts, at most 9 levels.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""a\\\\b.md"": {
+    "read": "a\\b.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""a\\u0000.md"": {
+    "read": "a\\0.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""groups/telegram_-100/notes.md"": {
+    "read": "ok",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""groups/telegram_-200/notes.md"": {
+    "read": "groups/telegram_-200/notes.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""linked/x.md"": {
+    "read": "linked/x.md: linked is a link or not a folder; memory tools don't follow links.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""memory/travel.md"": {
+    "read": "Paths are relative to memory/: write "travel.md", not "memory/travel.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""new/deeper/x.md"": {
+    "read": "new/deeper/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""notes.txt"": {
+    "read": "notes.txt: memory files are Markdown, so the path ends in .md.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""people.md"": {
+    "read": "people.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""people/alex.md"": {
+    "read": "People records are written with upsert_person.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""plain-file/x.md"": {
+    "read": "plain-file/x.md: plain-file is a link or not a folder; memory tools don't follow links.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""private/MEMORY.md"": {
+    "read": "private/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""private/spaces/s1/notes.md"": {
+    "read": "ok",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""private/x.md"": {
+    "read": "private/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""projects/MEMORY.md"": {
+    "read": "projects/MEMORY.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""projects/p.md"": {
+    "read": "ok",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "to-private/spaces/s1/notes.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""to-private/x.md"": {
+    "read": "to-private/x.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""topics/a.md"": {
+    "read": "ok",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""travel.md"": {
+    "read": "ok",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+    "read": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""~/x.md"": {
+    "read": "~/x.md is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  "7": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  "undefined": {
+    "read": "A path is required, relative to memory/, e.g. "travel.md".",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+}
+`;

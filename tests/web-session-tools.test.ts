@@ -23,6 +23,17 @@ beforeEach(() => { root = mkdtempSync(join(tmpdir(), "tomo-session-tools-")); })
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("readSessionTools", () => {
+  it("answers an empty page or a reset when there is no transcript to read", async () => {
+    const token = transcriptToken(SDK);
+    await expect(readSessionTools(root, undefined, { after: 0, transcript: "t" })).rejects.toMatchObject({ code: "transcript_reset" });
+    expect(await readSessionTools(root, undefined, { after: 0 })).toEqual({ items: [], end: 0, transcript: "", complete: true });
+    expect(await readSessionTools(join(root, "gone"), SDK, { from: 0 })).toEqual({ items: [], end: 0, transcript: "", complete: true });
+    expect(await readSessionTools(root, SDK, { from: 0 })).toEqual({ items: [], end: 0, transcript: token, complete: true });
+    await expect(readSessionTools(root, SDK, { after: 0, transcript: token })).rejects.toMatchObject({ code: "transcript_reset" });
+    mkdirSync(file());
+    expect(await readSessionTools(root, SDK, { from: 0 })).toEqual({ items: [], end: 0, transcript: "", complete: true });
+  });
+
   it("returns only tool calls and results at or after `from` — no text, no user messages, no sidechains", async () => {
     writeFileSync(file(),
       line("user", 1_000, "hello") +

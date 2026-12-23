@@ -163,34 +163,10 @@ async function handle(front: FrontDoor, req: IncomingMessage, res: ServerRespons
   const { deps, load } = server;
   const started = performance.now();
   const api = req.url?.startsWith("/api/") ?? false;
-  // An <img> cannot send our header, so media, outgoing pictures and home
-  // pictures need a same-origin image fetch instead (a hostile <img> is cross-site).
-  const mediaRequest = req.method === "GET" && (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}$)/.test(req.url ?? "")
-    // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
-    || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(req.url ?? "")
-    // A link card's picture, sound or map tile (link-preview/service.ts), fetched by the server for the page.
-    || /^\/api\/v1\/link-(?:assets\/[a-f0-9]{32}|tiles\/\d{1,2}\/\d{1,6}\/\d{1,6})$/.test(req.url ?? ""));
-  // A Shelf page cannot send our header either: exempt only as a same-origin
-  // iframe navigation of the shelf file or PDF route, served under its CSP.
-  // A browser sending no Sec-Fetch-Dest is not exempt.
-  const shelfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(req.url ?? "");
-  // A PDF in a chat (a file card's preview) loads the same way, from the
-  // session's PDF route: the same gates as its file and outgoing routes,
-  // served only when the bytes are a PDF, with shelfPdfCsp.
-  const sessionPdfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/pdf\?[^#]*$/.test(req.url ?? "");
-  const frame = shelfFrame || sessionPdfFrame;
-  // A shelf video, read by the page's <video> (which cannot send the header
-  // either, and asks in ranges): a same-origin video read only. Served only
-  // for a video name, as a video type with nosniff (api/shelf.ts shelfVideo).
-  const videoRequest = req.method === "GET" && req.headers["sec-fetch-dest"] === "video" && /^\/api\/v1\/shelf\/video\?[^#]*$/.test(req.url ?? "");
-  const origin = checkRequest(req, front.port, api && !mediaRequest && !frame && !videoRequest, front.externalOrigin);
-  if (frame && (req.headers["sec-fetch-site"] !== "same-origin" || req.headers["sec-fetch-mode"] !== "navigate")) {
-    throw new WebError(403, "same_origin_required");
-  }
-  if (videoRequest && req.headers["sec-fetch-site"] !== "same-origin") throw new WebError(403, "same_origin_required");
-  if (mediaRequest && (req.headers["sec-fetch-site"] !== "same-origin" || !["image", "empty", "audio"].includes(String(req.headers["sec-fetch-dest"] ?? "")))) {
-    throw new WebError(403, "same_origin_required");
-  }
+  const exempt = headerExemption(req);
+  const origin = checkRequest(req, front.port, api && !exempt, front.externalOrigin);
+  if (exempt) requireSameOriginFetch(req, exempt);
+  const frame = exempt === "frame";
   const url = new URL(req.url!, origin);
   const found = api ? findRoute(req.method, url.pathname) : undefined;
   const at: FrontContext = { server, deps, req, res, url, origin };
@@ -209,8 +185,7 @@ async function handle(front: FrontDoor, req: IncomingMessage, res: ServerRespons
   if (load.active >= 8) throw new WebError(429, "request_limit");
   // One bounded disk inspection (TODOs, memory, context) at a time across
   // clients; chat, SSE and the other reads stay available meanwhile.
-  const inspection = req.method === "GET" && (url.pathname === "/api/v1/todos"
-    || url.pathname.startsWith("/api/v1/memory/") || /^\/api\/v1\/sessions\/[^/]+\/context$/.test(url.pathname));
+  const inspection = req.method === "GET" && isInspection(url.pathname);
   if (inspection && load.inspecting) throw new WebError(429, "inspection_busy");
   if (inspection) load.inspecting = true;
   load.active++;
@@ -218,6 +193,49 @@ async function handle(front: FrontDoor, req: IncomingMessage, res: ServerRespons
     if (!found) throw new WebError(404, "not_found");
     await runGate(found.route, ctx);
   } finally { load.active--; if (inspection) load.inspecting = false; }
+}
+
+/** A read the page makes without our API header, because the element that makes it cannot send one. */
+type HeaderExemption = "media" | "frame" | "video";
+
+/** Which exemption a request asks for, by its method, URL and Sec-Fetch-Dest; the URL patterns do not overlap. */
+function headerExemption(req: IncomingMessage): HeaderExemption | undefined {
+  if (req.method !== "GET") return undefined;
+  const url = req.url ?? "";
+  const dest = req.headers["sec-fetch-dest"];
+  // An <img> cannot send our header, so media, outgoing pictures and home
+  // pictures need a same-origin image fetch instead (a hostile <img> is cross-site).
+  if (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}$)/.test(url)
+    // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
+    || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(url)
+    // A link card's picture, sound or map tile (link-preview/service.ts), fetched by the server for the page.
+    || /^\/api\/v1\/link-(?:assets\/[a-f0-9]{32}|tiles\/\d{1,2}\/\d{1,6}\/\d{1,6})$/.test(url)) return "media";
+  // A Shelf page cannot send our header either: exempt only as a same-origin
+  // iframe navigation of the shelf file or PDF route, served under its CSP.
+  // A browser sending no Sec-Fetch-Dest is not exempt.
+  // A PDF in a chat (a file card's preview) loads the same way, from the
+  // session's PDF route: the same gates as its file and outgoing routes,
+  // served only when the bytes are a PDF, with shelfPdfCsp.
+  if (dest === "iframe" && (/^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(url) || /^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/pdf\?[^#]*$/.test(url))) return "frame";
+  // A shelf video, read by the page's <video> (which cannot send the header
+  // either, and asks in ranges): a same-origin video read only. Served only
+  // for a video name, as a video type with nosniff (api/shelf.ts shelfVideo).
+  if (dest === "video" && /^\/api\/v1\/shelf\/video\?[^#]*$/.test(url)) return "video";
+  return undefined;
+}
+
+/** An exempt request must say it is same-origin, and be the kind of fetch its exemption is for. */
+function requireSameOriginFetch(req: IncomingMessage, exempt: HeaderExemption): void {
+  const site = req.headers["sec-fetch-site"];
+  const allowed = exempt === "frame" ? site === "same-origin" && req.headers["sec-fetch-mode"] === "navigate"
+    : exempt === "video" ? site === "same-origin"
+    : site === "same-origin" && ["image", "empty", "audio"].includes(String(req.headers["sec-fetch-dest"] ?? ""));
+  if (!allowed) throw new WebError(403, "same_origin_required");
+}
+
+/** A read of the disk that is bounded but slow (TODOs, memory, a session's context). */
+function isInspection(pathname: string): boolean {
+  return pathname === "/api/v1/todos" || pathname.startsWith("/api/v1/memory/") || /^\/api\/v1\/sessions\/[^/]+\/context$/.test(pathname);
 }
 
 /** The gate parts of one request behind the login (`started`: when it arrived, for its RPC budget). */

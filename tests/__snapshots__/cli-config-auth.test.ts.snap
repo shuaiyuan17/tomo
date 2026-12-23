@@ -1,0 +1,868 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tomo config → Anthropic auth > an API key: required with none stored, kept when blank, cancelled 1`] = `
+[
+  [
+    "info",
+    "Method: Claude subscription
+Source: Claude Code login
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "current",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "pay-as-you-go API billing",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "password",
+    {
+      "message": "Anthropic API key",
+      "validate": [Function],
+    },
+    {
+      "": "API key is required.",
+      "  ": "API key is required.",
+      " sk-new ": null,
+      "1": null,
+      "2": null,
+      "3": null,
+      "9": null,
+      "x": null,
+    },
+  ],
+  [
+    "save",
+    {
+      "auth": {
+        "apiKey": "sk-new",
+        "method": "api-key",
+      },
+    },
+  ],
+  [
+    "success",
+    "Anthropic API key authentication saved. Restart Tomo to use it.",
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > an API key: required with none stored, kept when blank, cancelled 2`] = `
+[
+  [
+    "info",
+    "Method: Anthropic API key
+Source: config.json
+Stored API key: (set)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "use Claude Code login",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "current",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "password",
+    {
+      "message": "Anthropic API key (leave blank to keep existing)",
+      "validate": [Function],
+    },
+    {
+      "": null,
+      "  ": null,
+      " sk-new ": null,
+      "1": null,
+      "2": null,
+      "3": null,
+      "9": null,
+      "x": null,
+    },
+  ],
+  [
+    "save",
+    {
+      "auth": {
+        "apiKey": "sk-old",
+        "method": "api-key",
+      },
+    },
+  ],
+  [
+    "success",
+    "Anthropic API key authentication saved. Restart Tomo to use it.",
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > an API key: required with none stored, kept when blank, cancelled 3`] = `
+[
+  [
+    "info",
+    "Method: Claude subscription
+Source: Claude Code login
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "current",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "pay-as-you-go API billing",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "password",
+    {
+      "message": "Anthropic API key",
+      "validate": [Function],
+    },
+    {
+      "": "API key is required.",
+      "  ": "API key is required.",
+      " sk-new ": null,
+      "1": null,
+      "2": null,
+      "3": null,
+      "9": null,
+      "x": null,
+    },
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > cancelled or back: nothing saved, for each source shown 1`] = `
+[
+  [
+    "info",
+    "Method: Claude subscription
+Source: Claude Code login
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "current",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "pay-as-you-go API billing",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > cancelled or back: nothing saved, for each source shown 2`] = `
+[
+  [
+    "info",
+    "Method: Anthropic API key
+Source: config.json
+Stored API key: (set)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "use Claude Code login",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "current",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > cancelled or back: nothing saved, for each source shown 3`] = `
+[
+  [
+    "info",
+    "Method: Anthropic API key
+Source: ANTHROPIC_API_KEY
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "use Claude Code login",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "current",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 1`] = `
+[
+  [
+    "info",
+    "Method: Claude subscription
+Source: Claude Code login
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "current",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "pay-as-you-go API billing",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "2",
+      "message": "How many Claude accounts? (2 to 8)",
+      "validate": [Function],
+    },
+    {
+      "": "Enter a whole number from 2 to 8",
+      "  ": "Enter a whole number from 2 to 8",
+      " sk-new ": "Enter a whole number from 2 to 8",
+      "1": "Enter a whole number from 2 to 8",
+      "2": null,
+      "3": null,
+      "9": "Enter a whole number from 2 to 8",
+      "x": "Enter a whole number from 2 to 8",
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "~/.claude-tomo-account1",
+      "message": "Claude Code directory for "account1"",
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "~/.claude-tomo-account2",
+      "message": "Claude Code directory for "account2"",
+    },
+  ],
+  [
+    "prepareProfileHistory",
+    [
+      {
+        "configDir": "/accounts/.a",
+        "name": "account1",
+      },
+      {
+        "configDir": "/accounts/.b",
+        "name": "account2",
+      },
+    ],
+    "/tomo-history",
+  ],
+  [
+    "save",
+    {
+      "auth": {
+        "method": "subscription",
+        "profiles": [
+          {
+            "configDir": "/accounts/.a",
+            "name": "account1",
+          },
+          {
+            "configDir": "/accounts/.b",
+            "name": "account2",
+          },
+        ],
+      },
+      "experimental": {
+        "other": true,
+        "subscriptionProfiles": true,
+      },
+    },
+  ],
+  [
+    "info",
+    "Sign in with tomo login --profile "account1"",
+  ],
+  [
+    "info",
+    "Sign in with tomo login --profile "account2"",
+  ],
+  [
+    "success",
+    "Claude profiles saved (experimental.subscriptionProfiles is on). Restart Tomo after signing in to every profile.",
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 2`] = `
+[
+  [
+    "info",
+    "Method: Anthropic API key
+Source: ANTHROPIC_API_KEY
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "use Claude Code login",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "current",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "2",
+      "message": "How many Claude accounts? (2 to 8)",
+      "validate": [Function],
+    },
+    {
+      "": "Enter a whole number from 2 to 8",
+      "  ": "Enter a whole number from 2 to 8",
+      " sk-new ": "Enter a whole number from 2 to 8",
+      "1": "Enter a whole number from 2 to 8",
+      "2": null,
+      "3": null,
+      "9": "Enter a whole number from 2 to 8",
+      "x": "Enter a whole number from 2 to 8",
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "/accounts/.w",
+      "message": "Claude Code directory for "work"",
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "/accounts/.h",
+      "message": "Claude Code directory for "home"",
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "~/.claude-tomo-account3",
+      "message": "Claude Code directory for "account3"",
+    },
+  ],
+  [
+    "prepareProfileHistory",
+    [
+      {
+        "configDir": "/accounts/.w",
+        "name": "work",
+      },
+      {
+        "configDir": "/accounts/.h",
+        "name": "home",
+      },
+      {
+        "configDir": "/accounts/.c",
+        "name": "account3",
+      },
+    ],
+    "/tomo-history",
+  ],
+  [
+    "save",
+    {
+      "auth": {
+        "method": "subscription",
+        "profiles": [
+          {
+            "configDir": "/accounts/.w",
+            "name": "work",
+          },
+          {
+            "configDir": "/accounts/.h",
+            "name": "home",
+          },
+          {
+            "configDir": "/accounts/.c",
+            "name": "account3",
+          },
+        ],
+      },
+      "experimental": {
+        "subscriptionProfiles": true,
+      },
+    },
+  ],
+  [
+    "info",
+    "Sign in with tomo login --profile "work"",
+  ],
+  [
+    "info",
+    "Sign in with tomo login --profile "home"",
+  ],
+  [
+    "info",
+    "Sign in with tomo login --profile "account3"",
+  ],
+  [
+    "success",
+    "Claude profiles saved (experimental.subscriptionProfiles is on). Restart Tomo after signing in to every profile.",
+  ],
+  [
+    "warn",
+    "ANTHROPIC_API_KEY overrides subscription routing until it is unset.",
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 3`] = `
+[
+  [
+    "info",
+    "Method: Claude subscription
+Source: Claude Code login
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "current",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "pay-as-you-go API billing",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "2",
+      "message": "How many Claude accounts? (2 to 8)",
+      "validate": [Function],
+    },
+    {
+      "": "Enter a whole number from 2 to 8",
+      "  ": "Enter a whole number from 2 to 8",
+      " sk-new ": "Enter a whole number from 2 to 8",
+      "1": "Enter a whole number from 2 to 8",
+      "2": null,
+      "3": null,
+      "9": "Enter a whole number from 2 to 8",
+      "x": "Enter a whole number from 2 to 8",
+    },
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 4`] = `
+[
+  [
+    "info",
+    "Method: Claude subscription
+Source: Claude Code login
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "current",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "pay-as-you-go API billing",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "2",
+      "message": "How many Claude accounts? (2 to 8)",
+      "validate": [Function],
+    },
+    {
+      "": "Enter a whole number from 2 to 8",
+      "  ": "Enter a whole number from 2 to 8",
+      " sk-new ": "Enter a whole number from 2 to 8",
+      "1": "Enter a whole number from 2 to 8",
+      "2": null,
+      "3": null,
+      "9": "Enter a whole number from 2 to 8",
+      "x": "Enter a whole number from 2 to 8",
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "~/.claude-tomo-account1",
+      "message": "Claude Code directory for "account1"",
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "~/.claude-tomo-account2",
+      "message": "Claude Code directory for "account2"",
+    },
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 5`] = `
+[
+  [
+    "info",
+    "Method: Claude subscription
+Source: Claude Code login
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "current",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "pay-as-you-go API billing",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "2",
+      "message": "How many Claude accounts? (2 to 8)",
+      "validate": [Function],
+    },
+    {
+      "": "Enter a whole number from 2 to 8",
+      "  ": "Enter a whole number from 2 to 8",
+      " sk-new ": "Enter a whole number from 2 to 8",
+      "1": "Enter a whole number from 2 to 8",
+      "2": null,
+      "3": null,
+      "9": "Enter a whole number from 2 to 8",
+      "x": "Enter a whole number from 2 to 8",
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "~/.claude-tomo-account1",
+      "message": "Claude Code directory for "account1"",
+    },
+  ],
+  [
+    "text",
+    {
+      "defaultValue": "~/.claude-tomo-account2",
+      "message": "Claude Code directory for "account2"",
+    },
+  ],
+  [
+    "warn",
+    "Invalid auth.profiles. Configure two to eight named Claude Code profiles with different names and absolute directories.",
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > subscription, with and without a key in the environment 1`] = `
+[
+  [
+    "info",
+    "Method: Anthropic API key
+Source: config.json
+Stored API key: (set)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "use Claude Code login",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "current",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "save",
+    {
+      "auth": {
+        "method": "subscription",
+      },
+    },
+  ],
+  [
+    "success",
+    "Claude subscription authentication saved",
+  ],
+]
+`;
+
+exports[`tomo config → Anthropic auth > subscription, with and without a key in the environment 2`] = `
+[
+  [
+    "info",
+    "Method: Anthropic API key
+Source: ANTHROPIC_API_KEY
+Stored API key: (none)",
+  ],
+  [
+    "select",
+    {
+      "message": "Anthropic authentication",
+      "options": [
+        {
+          "hint": "use Claude Code login",
+          "label": "Claude subscription",
+          "value": "subscription",
+        },
+        {
+          "hint": "one local Claude Code sign-in per account, assigned per conversation",
+          "label": "Several Claude subscriptions (experimental)",
+          "value": "profiles",
+        },
+        {
+          "hint": "current",
+          "label": "Anthropic API key",
+          "value": "api-key",
+        },
+        {
+          "label": "Back",
+          "value": "back",
+        },
+      ],
+    },
+  ],
+  [
+    "save",
+    {
+      "auth": {
+        "method": "subscription",
+      },
+    },
+  ],
+  [
+    "success",
+    "Claude subscription authentication saved",
+  ],
+  [
+    "warn",
+    "ANTHROPIC_API_KEY is set and overrides config.json until it is unset.",
+  ],
+]
+`;

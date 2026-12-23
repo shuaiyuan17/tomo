@@ -212,6 +212,14 @@ describe("task_spawn backend acp", () => {
     expect(await call({ agent: "codex", read_only: true })).toContain("read-only: it can't write there");
     expect(h.store.get("s2")?.acp?.readOnly).toBe(true);
     expect(await call({ backend: "local", read_only: true })).toContain("only for backend \"acp\"");
+    expect(await call({})).toBe('task_spawn failed: backend "acp" needs agent (configured: codex).');
+    expect(await call({ agent: "codex", repo: "a/b" })).toBe('task_spawn failed: budget_usd, repo and branch are only for backend "managed".');
+    on.agents = {};
+    expect(await call({})).toBe('task_spawn failed: backend "acp" needs agent (configured: none).');
+    expect(await call({ agent: "codex" })).toBe('task_spawn failed: no agent "codex" in acp.agents (configured: none).');
+    // Without cloud tasks set up at all.
+    expect(await call({ backend: "managed" })).toBe("task_spawn failed: cloud tasks are not set up.");
+    expect(await call({ backend: "local", branch: "main" })).toBe('task_spawn failed: repo and branch are only for backend "managed" (a local task works in the owner\'s own checkouts).');
   });
 });
 

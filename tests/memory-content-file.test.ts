@@ -313,3 +313,59 @@ describe("a sub-session's writes", () => {
     expect(get("projects/memo.md")).toContain("- long memo");
   });
 });
+
+describe("readContentFile: what each path gets", () => {
+  it("answers each path with its text or its refusal", async () => {
+    const { readContentFile } = await import("../src/memory/content-file.js");
+    const rules = contentFileRules({ workspaceDir: ws, tomoHome, extraRoots: [trees, join(home, "gone")], userHome: home });
+    const put = (path: string, data: string | Buffer) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, data); return path; };
+    put(join(tmp, "ok.md"), "fine\n");
+    put(join(mem, "inside.md"), "memory\n");
+    put(join(ws, "secrets", "s.md"), "secret\n");
+    put(join(tomoHome, "data", "d.md"), "data\n");
+    put(join(trees, "repo", ".env"), "A=1\n");
+    put(join(trees, "repo", "api-key.txt"), "k\n");
+    put(join(trees, "repo", ".git", "notes.md"), "g\n");
+    put(join(trees, "big.md"), "x".repeat(CONTENT_FILE_MAX_BYTES + 1));
+    put(join(trees, "latin1.md"), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+    put(join(trees, "nul.md"), "a\0b");
+    put(join(trees, "linked.md"), "two names\n");
+    linkSync(join(trees, "linked.md"), join(trees, "second.md"));
+    put(join(home, "elsewhere.md"), "outside\n");
+    symlinkSync(join(home, "elsewhere.md"), join(tmp, "out-link.md"));
+    symlinkSync(join(tmp, "ok.md"), join(trees, "in-link.md"));
+    mkdirSync(join(trees, "folder"), { recursive: true });
+    put(join(tomoHome, "stray.md"), "stray\n");
+    put(join(ws, "notes", "n.md"), "workspace\n");
+    // A NUL is written as \0, so the snapshot stays a text file.
+    const scrub = (text: string) => text.split(join(tomoHome, "..")).join("<dir>").split(ROOT).join("<root>").replaceAll("\0", "\\0");
+    const paths: unknown[] = [
+      42, "  ", "draft.md", `${tmp}/a\0.md`, join(tmp, "missing.md"), ` ${join(tmp, "ok.md")} `, join(trees, "in-link.md"),
+      join(tmp, "out-link.md"), tmp, join(mem, "inside.md"), join(ws, "secrets", "s.md"), join(tomoHome, "data", "d.md"),
+      join(trees, "repo", ".env"), join(trees, "repo", "api-key.txt"), join(trees, "repo", ".git", "notes.md"), join(trees, "folder"),
+      join(trees, "linked.md"), join(trees, "big.md"), join(trees, "latin1.md"), join(trees, "nul.md"),
+    ];
+    const wide = contentFileRules({ workspaceDir: ws, tomoHome, extraRoots: [tomoHome, home], userHome: home });
+    paths.push(join(tomoHome, "stray.md"), join(ws, "notes", "n.md"), join(home, ".ssh", "config"));
+    put(join(home, ".ssh", "config"), "Host x\n");
+    const answers = [rules, wide].flatMap((r) => paths.map((p) => {
+      try { return `${scrub(String(p))} → ${JSON.stringify(readContentFile(p, r))}`; } catch (e) { return `${scrub(String(p))} → ${scrub((e as Error).message)}`; }
+    }));
+    const homeGone = contentFileRules({ workspaceDir: join(ROOT, "no-ws"), tomoHome: join(ROOT, "no-home"), extraRoots: [tmp], userHome: home });
+    answers.push(scrub(readContentFile(join(tmp, "ok.md"), homeGone)));
+    expect(answers).toMatchSnapshot();
+  });
+
+  // Root reads a file whatever its mode.
+  it.skipIf(process.getuid?.() === 0)("says why a file it may not open was refused", async () => {
+    const { readContentFile } = await import("../src/memory/content-file.js");
+    const { chmodSync } = await import("node:fs");
+    const locked = join(trees, "locked.md");
+    writeFileSync(locked, "locked\n");
+    chmodSync(locked, 0o000);
+    try {
+      expect(() => readContentFile(locked, contentFileRules({ workspaceDir: ws, tomoHome, extraRoots: [trees], userHome: home })))
+        .toThrow(`content_file ${locked} can't be opened (EACCES).`);
+    } finally { chmodSync(locked, 0o600); }
+  });
+});

@@ -1,7 +1,7 @@
 import type { core } from "zod";
 import {
   ASSET_NAME, CONDITIONS, homeSceneSchema, MAX_DEPTH, MAX_KINDS, MAX_OBJECTS, MAX_OTHERS, MAX_REACTIONS, MAX_SCENE_BYTES, MAX_SIGN_CHARS,
-  MAX_SPOTS, REACTION_DEFAULTS, REACTIONS, SHAPES, SIGN_VALUES, SMOOTHABLE, type HomePart, type HomeScene,
+  MAX_SPOTS, REACTION_DEFAULTS, REACTIONS, SHAPES, SIGN_VALUES, SMOOTHABLE, type HomePart, type HomeReaction, type HomeScene,
 } from "./scene.js";
 import { centre, num, perAxis, placeScene, roomBox, vec, whatOf, type Box, type Placement, type Vec3 } from "./geometry.js";
 import { describeReaction } from "./floor-plan.js";
@@ -160,54 +160,36 @@ function distance(a: string, b: string): number {
   return last;
 }
 
+/** Where an issue is: its place in words, the field and its parent's name, and the value there. */
+interface IssueAt { place: string; field: string | undefined; parent: string | undefined; value: unknown }
+
 function describeIssue(issue: core.$ZodIssue, root: unknown): string {
   const path = issue.path;
-  const place = placeName(path, root);
-  const field = typeof path.at(-1) === "string" ? String(path.at(-1)) : undefined;
-  const parent = path.length > 1 && typeof path.at(-2) === "string" ? String(path.at(-2)) : undefined;
-  const value = valueAt(path, root);
+  const at: IssueAt = {
+    place: placeName(path, root),
+    field: typeof path.at(-1) === "string" ? String(path.at(-1)) : undefined,
+    parent: path.length > 1 && typeof path.at(-2) === "string" ? String(path.at(-2)) : undefined,
+    value: valueAt(path, root),
+  };
+  const { place, field, value } = at;
   switch (issue.code) {
     case "invalid_type":
       if (value === undefined) return `${place} is missing; add it.`;
       return `${place}: ${shown(value)} should be ${issue.expected === "tuple" ? "a list of three numbers like [1, 0.5, 2]" : `a ${issue.expected}`}.`;
     case "unrecognized_keys":
       return issue.keys.map((key) => `${place}: ${JSON.stringify(key)} is not part of the scene format${didYouMean(key, KNOWN_KEYS)}; remove it or rename it.`).join(" ");
-    case "invalid_value": {
-      if (field === "do") return `${place}: ${shown(value)} is not a reaction${didYouMean(String(value), REACTIONS)}; use one of ${REACTIONS.join(", ")}.`;
-      if (field === "shape") return `${place}: ${shown(value)} is not a shape${didYouMean(String(value), SHAPES)}; use one of ${SHAPES.join(", ")}.`;
-      if (field === "version") return `${place} must be 1.`;
-      if (field === "window") return `${place}: window can only be true (the app draws the sky in it); remove it to make this something else.`;
-      return `${place}: ${shown(value)} is not allowed here; use one of ${issue.values.map((v) => JSON.stringify(v)).join(", ")}.`;
-    }
+    case "invalid_value":
+      return valueIssue(issue, at);
     case "invalid_format":
       if (field === "picture" && typeof value === "string" && !ASSET_NAME.test(value)) {
-        return `${place}: ${shown(value)} is not a picture name; it must be ${formatHint(field, parent)}, with no folder in front.`;
+        return `${place}: ${shown(value)} is not a picture name; it must be ${formatHint(field, at.parent)}, with no folder in front.`;
       }
-      return `${place}: ${shown(value)} should be ${formatHint(field, parent)}.`;
+      return `${place}: ${shown(value)} should be ${formatHint(field, at.parent)}.`;
     case "invalid_key":
       return `${place}: the name ${shown(path.at(-1))} should be ${formatHint(undefined, undefined)}; rename it.`;
     case "too_big":
-    case "too_small": {
-      const big = issue.code === "too_big";
-      const limit = big ? (issue as core.$ZodIssueTooBig).maximum : (issue as core.$ZodIssueTooSmall).minimum;
-      if (issue.origin === "number") return `${place}: ${shown(value)} is too ${big ? "large" : "small"}; the ${big ? "most" : "least"} is ${String(limit)}.`;
-      if (issue.origin === "array") {
-        const n = Array.isArray(value) ? value.length : 0;
-        if (field === "size" || field === "at" || field === "turn") return `${place} must be exactly three numbers [x, y, z]; it has ${n}.`;
-        if (field === "reactions") return `${place} has ${n} reactions; the most is ${MAX_REACTIONS}. Split them over parts.`;
-        if (field === "every") return `${place} must be two numbers [shortest, longest], the seconds it stays at each spot, like [30, 90]; it has ${n}.`;
-        if (field === "spots" && parent === "wander") {
-          return big ? `${place} has ${n} entries; the most is ${String(limit)}. Keep the spots it strolls between to a few.`
-            : `${place} has ${n} ${n === 1 ? "entry" : "entries"}; the least is ${String(limit)}. With one spot there is nowhere to walk to: add another, or remove wander.`;
-        }
-        return `${place} has ${n} entries; the ${big ? "most" : "least"} is ${String(limit)}.`;
-      }
-      if (issue.origin === "string") {
-        if (field === "sign") return `${place}: the sign text is ${String(value).length} characters; the most is ${MAX_SIGN_CHARS}. Shorten it.`;
-        return `${place} is too ${big ? "long" : "short"}; the ${big ? "most" : "least"} is ${String(limit)} characters.`;
-      }
-      return `${place} is too ${big ? "large" : "small"} (limit ${String(limit)}).`;
-    }
+    case "too_small":
+      return sizeIssue(issue, at);
     case "invalid_union":
       if (field === "when") return `${place}: ${shown(value)} should be a condition, or a list of one to four conditions; a condition is ${formatHint("when", undefined)}.`;
       return `${place}: ${shown(value)} is not in a shape the format accepts.`;
@@ -219,23 +201,82 @@ function describeIssue(issue: core.$ZodIssue, root: unknown): string {
   }
 }
 
+/** A value off a list: a reaction, a shape, the version, a window, or any other. */
+function valueIssue(issue: core.$ZodIssueInvalidValue, { place, field, value }: IssueAt): string {
+  if (field === "do") return `${place}: ${shown(value)} is not a reaction${didYouMean(String(value), REACTIONS)}; use one of ${REACTIONS.join(", ")}.`;
+  if (field === "shape") return `${place}: ${shown(value)} is not a shape${didYouMean(String(value), SHAPES)}; use one of ${SHAPES.join(", ")}.`;
+  if (field === "version") return `${place} must be 1.`;
+  if (field === "window") return `${place}: window can only be true (the app draws the sky in it); remove it to make this something else.`;
+  return `${place}: ${shown(value)} is not allowed here; use one of ${issue.values.map((v) => JSON.stringify(v)).join(", ")}.`;
+}
+
+/** A number, list or text over or under its limit. */
+function sizeIssue(issue: core.$ZodIssueTooBig | core.$ZodIssueTooSmall, at: IssueAt): string {
+  const { place, field, value } = at;
+  const big = issue.code === "too_big";
+  const limit = big ? issue.maximum : issue.minimum;
+  if (issue.origin === "number") return `${place}: ${shown(value)} is too ${big ? "large" : "small"}; the ${big ? "most" : "least"} is ${String(limit)}.`;
+  if (issue.origin === "array") return countIssue(big, limit, at);
+  if (issue.origin === "string") {
+    if (field === "sign") return `${place}: the sign text is ${String(value).length} characters; the most is ${MAX_SIGN_CHARS}. Shorten it.`;
+    return `${place} is too ${big ? "long" : "short"}; the ${big ? "most" : "least"} is ${String(limit)} characters.`;
+  }
+  return `${place} is too ${big ? "large" : "small"} (limit ${String(limit)}).`;
+}
+
+/** A list with too many or too few entries, said for what the list is. */
+function countIssue(big: boolean, limit: number | bigint, { place, field, parent, value }: IssueAt): string {
+  const n = Array.isArray(value) ? value.length : 0;
+  if (field === "size" || field === "at" || field === "turn") return `${place} must be exactly three numbers [x, y, z]; it has ${n}.`;
+  if (field === "reactions") return `${place} has ${n} reactions; the most is ${MAX_REACTIONS}. Split them over parts.`;
+  if (field === "every") return `${place} must be two numbers [shortest, longest], the seconds it stays at each spot, like [30, 90]; it has ${n}.`;
+  if (field === "spots" && parent === "wander") {
+    return big ? `${place} has ${n} entries; the most is ${String(limit)}. Keep the spots it strolls between to a few.`
+      : `${place} has ${n} ${n === 1 ? "entry" : "entries"}; the least is ${String(limit)}. With one spot there is nowhere to walk to: add another, or remove wander.`;
+  }
+  return `${place} has ${n} entries; the ${big ? "most" : "least"} is ${String(limit)}.`;
+}
+
 // ---------------------------------------------------------------------------
 // Whole-scene problems
 // ---------------------------------------------------------------------------
 
+type HomeKind = NonNullable<HomeScene["kinds"]>[string];
+
 interface Visit { part: HomePart; place: string; top: boolean; kind?: string }
+
+/** What every part is checked against, the same for each: the kinds, the top-level ids, the kinds characters are drawn with. */
+interface PartRules {
+  readonly kinds: ReadonlyMap<string, HomeKind>;
+  readonly firstId: ReadonlyMap<string, number>;
+  readonly visitorKinds: ReadonlySet<string>;
+  readonly bodyKinds: ReadonlySet<string>;
+  readonly options: HomeCheckOptions;
+}
 
 function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report): void {
   const kinds = new Map(Object.entries(scene.kinds ?? {}));
   const kindNames = [...kinds.keys()];
   const spots = scene.spots ?? {};
-  const visitorKinds = bodyKindSet(scene, "visitors");
-  const bodyKinds = bodyKindSet(scene, "all");
 
   if (kindNames.length > MAX_KINDS) report.problem(`kinds has ${kindNames.length} entries; the most is ${MAX_KINDS}. Merge kinds that look alike.`);
   if (Object.keys(spots).length > MAX_SPOTS) report.problem(`spots has ${Object.keys(spots).length} entries; the most is ${MAX_SPOTS}. Remove spots nothing uses.`);
 
-  // Duplicate top-level ids.
+  const rules: PartRules = { kinds, firstId: topLevelIds(scene, report), visitorKinds: bodyKindSet(scene, "visitors"), bodyKinds: bodyKindSet(scene, "all"), options };
+  const visits = everyPart(scene, kinds);
+  for (const visit of visits) checkPart(visit, rules, report);
+  const usedKinds = new Set(visits.flatMap(({ part }) => (part.kind !== undefined ? [part.kind] : [])));
+  checkOnCycles(scene, rules.firstId, report);
+  checkKindCycles(kinds, report);
+  checkCounts(scene, report);
+  checkCharacters(scene, usedKinds, report);
+  for (const name of kindNames) if (!usedKinds.has(name)) report.warn(`kinds.${name} is defined but nothing uses it; remove it, or use it with "kind": ${JSON.stringify(name)}.`);
+  checkPlacement(scene, report);
+  if (report.problems.length === 0) checkReach(scene, report);
+}
+
+/** Each top-level id and the first object that has it; a repeated one is a problem. */
+function topLevelIds(scene: HomeScene, report: Report): Map<string, number> {
   const firstId = new Map<string, number>();
   scene.objects.forEach((object, index) => {
     if (!object.id) return;
@@ -243,8 +284,11 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
     if (first === undefined) firstId.set(object.id, index);
     else report.problem(`objects[${index}] ${JSON.stringify(object.id)}: objects[${first}] already has this id; give each top-level object its own id.`);
   });
+  return firstId;
+}
 
-  // Every node, in the objects and in the kinds.
+/** Every node, in the objects and in the kinds, with its place in words. */
+function everyPart(scene: HomeScene, kinds: Map<string, HomeKind>): Visit[] {
   const visits: Visit[] = [];
   const collect = (part: HomePart, place: string, top: boolean, kind?: string) => {
     if (visits.length > 20_000) return;
@@ -253,53 +297,65 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
   };
   scene.objects.forEach((object, i) => collect(object, `objects[${i}]${object.id ? ` ${JSON.stringify(object.id)}` : ""}`, true));
   for (const [name, kind] of kinds) kind.parts.forEach((part, i) => collect(part, `kinds.${name}.parts[${i}]${part.id ? ` ${JSON.stringify(part.id)}` : ""}`, false, name));
+  return visits;
+}
 
-  const usedKinds = new Set<string>();
-  const usedPictures = new Set<string>();
-  for (const { part, place, top, kind } of visits) {
-    const what = whatOf(part);
-    if (what.length > 1) report.problem(`${place}: it is a ${what.join(" and a ")} at once; a part is exactly one of shape, kind, picture, sign or window. Split it into separate parts.`);
-    if (what.length === 0 && !(part.parts?.length)) report.problem(`${place}: it is nothing: give it a shape, kind, picture, sign or window, or parts to group.`);
-    if (part.kind !== undefined) {
-      usedKinds.add(part.kind);
-      if (!kinds.has(part.kind)) report.problem(`${place}: kind ${JSON.stringify(part.kind)} is not defined${didYouMean(part.kind, kindNames)}; add it under kinds or use one of ${kindNames.length ? kindNames.join(", ") : "(none defined)"}.`);
-    }
-    if (part.on !== undefined) {
-      if (!top) report.problem(`${place}: on is only for top-level objects; place a part with at, relative to its parent, instead.`);
-      else if (part.on === part.id) report.problem(`${place}: it sits on itself; on must name another top-level object.`);
-      else if (!firstId.has(part.on)) report.problem(`${place}: on ${JSON.stringify(part.on)} names no top-level object${didYouMean(part.on, [...firstId.keys()])}; use the id of the object it rests on.`);
-    }
-    if (part.picture !== undefined) {
-      usedPictures.add(part.picture);
-      const refused = options.refusedAssets?.get(part.picture);
-      if (refused) report.problem(`${place}: picture ${JSON.stringify(part.picture)} is in home/assets/ but cannot be used: ${refused}. Replace the file, or remove the picture.`);
-      else if (options.assets && !options.assets.has(part.picture)) report.problem(`${place}: picture ${JSON.stringify(part.picture)} is not in home/assets/; put the image file there under exactly that name, or remove the picture.`);
-    }
-    if (part.size !== undefined && !what.some((w) => w === "shape" || w === "picture" || w === "sign" || w === "window")) {
-      report.warn(`${place}: size means nothing on a ${what.includes("kind") ? "kind instance" : "group"}; to make it bigger or smaller use "scale" (like "scale": 1.5), which grows it and everything in it.`);
-    }
-    if (part.smooth && !(part.shape && (SMOOTHABLE.includes(part.shape) || part.shape === "rounded-box" || part.shape === "capsule"))) {
-      report.warn(`${place}: smooth does nothing on a ${part.shape ?? what[0] ?? "group"}; ${part.shape ? 'for soft edges use "shape": "rounded-box"' : `it works on a ${SMOOTHABLE.join(", ")}, and is not passed on to the parts inside, so set it on those`}. Remove it here.`);
-    }
-    if (part.background !== undefined && part.sign === undefined) report.warn(`${place}: background only colours a sign's panel, and this part is not a sign; remove it or use color.`);
-    if (part.sign !== undefined) checkSign(part, place, kind !== undefined && visitorKinds.has(kind), report);
-    (part.reactions ?? []).forEach((reaction, i) => {
-      const cap = (REACTION_DEFAULTS as Record<string, { max?: number }>)[reaction.do]?.max;
-      if (cap !== undefined && reaction.amount !== undefined && reaction.amount > cap) {
-        report.warn(`${place}.reactions[${i}]: ${reaction.do} amount ${num(reaction.amount)} is above its cap of ${num(cap)} and will be drawn as ${num(cap)}; use ${num(cap)} or less.`);
-      }
-      if (reaction.do === "tint" && !reaction.color) report.problem(`${place}.reactions[${i}]: tint needs a color to change to; add "color": "#rrggbb".`);
-      for (const condition of Array.isArray(reaction.when) ? reaction.when : [reaction.when]) {
-        const mood = /^(?:not:)?pet:(.+)$/.exec(condition)?.[1];
-        if (mood && !(PET_MOODS as readonly string[]).includes(mood)) report.warn(`${place}.reactions[${i}]: pet:${mood} can never hold; the pet's moods are ${PET_MOODS.join(", ")}.`);
-      }
-      if (asksWalking(reaction.when) && (kind === undefined || !bodyKinds.has(kind))) {
-        report.warn(`${place}.reactions[${i}]: walking only holds on a character's own body (a part of the kind it is drawn with), and this is ${kind === undefined ? "an object in the room" : `in kind ${JSON.stringify(kind)}, which no character is drawn with`}, so ${reaction.when.includes("not:walking") ? "not:walking always holds" : "it never holds"} here; move the reaction into the character's kind, or remove it.`);
-      }
-    });
+function checkPart({ part, place, top, kind }: Visit, rules: PartRules, report: Report): void {
+  const what = whatOf(part);
+  if (what.length > 1) report.problem(`${place}: it is a ${what.join(" and a ")} at once; a part is exactly one of shape, kind, picture, sign or window. Split it into separate parts.`);
+  if (what.length === 0 && !(part.parts?.length)) report.problem(`${place}: it is nothing: give it a shape, kind, picture, sign or window, or parts to group.`);
+  if (part.kind !== undefined && !rules.kinds.has(part.kind)) {
+    const kindNames = [...rules.kinds.keys()];
+    report.problem(`${place}: kind ${JSON.stringify(part.kind)} is not defined${didYouMean(part.kind, kindNames)}; add it under kinds or use one of ${kindNames.length ? kindNames.join(", ") : "(none defined)"}.`);
   }
+  if (part.on !== undefined) checkOn(part, place, top, rules.firstId, report);
+  if (part.picture !== undefined) checkPicture(part.picture, place, rules.options, report);
+  warnIdleFields(part, place, what, report);
+  if (part.sign !== undefined) checkSign(part, place, kind !== undefined && rules.visitorKinds.has(kind), report);
+  (part.reactions ?? []).forEach((reaction, i) => checkReaction(reaction, `${place}.reactions[${i}]`, kind, rules.bodyKinds, report));
+}
 
-  // `on` cycles (a → b → a): each object is on the floor otherwise.
+/** size, smooth and background where they do nothing (`what`: what the part is). */
+function warnIdleFields(part: HomePart, place: string, what: readonly string[], report: Report): void {
+  if (part.size !== undefined && !what.some((w) => w === "shape" || w === "picture" || w === "sign" || w === "window")) {
+    report.warn(`${place}: size means nothing on a ${what.includes("kind") ? "kind instance" : "group"}; to make it bigger or smaller use "scale" (like "scale": 1.5), which grows it and everything in it.`);
+  }
+  if (part.smooth && !(part.shape && (SMOOTHABLE.includes(part.shape) || part.shape === "rounded-box" || part.shape === "capsule"))) {
+    report.warn(`${place}: smooth does nothing on a ${part.shape ?? what[0] ?? "group"}; ${part.shape ? 'for soft edges use "shape": "rounded-box"' : `it works on a ${SMOOTHABLE.join(", ")}, and is not passed on to the parts inside, so set it on those`}. Remove it here.`);
+  }
+  if (part.background !== undefined && part.sign === undefined) report.warn(`${place}: background only colours a sign's panel, and this part is not a sign; remove it or use color.`);
+}
+
+function checkOn(part: HomePart, place: string, top: boolean, firstId: ReadonlyMap<string, number>, report: Report): void {
+  if (!top) report.problem(`${place}: on is only for top-level objects; place a part with at, relative to its parent, instead.`);
+  else if (part.on === part.id) report.problem(`${place}: it sits on itself; on must name another top-level object.`);
+  else if (!firstId.has(part.on!)) report.problem(`${place}: on ${JSON.stringify(part.on)} names no top-level object${didYouMean(part.on!, [...firstId.keys()])}; use the id of the object it rests on.`);
+}
+
+function checkPicture(picture: string, place: string, options: HomeCheckOptions, report: Report): void {
+  const refused = options.refusedAssets?.get(picture);
+  if (refused) report.problem(`${place}: picture ${JSON.stringify(picture)} is in home/assets/ but cannot be used: ${refused}. Replace the file, or remove the picture.`);
+  else if (options.assets && !options.assets.has(picture)) report.problem(`${place}: picture ${JSON.stringify(picture)} is not in home/assets/; put the image file there under exactly that name, or remove the picture.`);
+}
+
+/** `at`: the reaction's place in words. */
+function checkReaction(reaction: HomeReaction, at: string, kind: string | undefined, bodyKinds: ReadonlySet<string>, report: Report): void {
+  const cap = (REACTION_DEFAULTS as Record<string, { max?: number }>)[reaction.do]?.max;
+  if (cap !== undefined && reaction.amount !== undefined && reaction.amount > cap) {
+    report.warn(`${at}: ${reaction.do} amount ${num(reaction.amount)} is above its cap of ${num(cap)} and will be drawn as ${num(cap)}; use ${num(cap)} or less.`);
+  }
+  if (reaction.do === "tint" && !reaction.color) report.problem(`${at}: tint needs a color to change to; add "color": "#rrggbb".`);
+  for (const condition of Array.isArray(reaction.when) ? reaction.when : [reaction.when]) {
+    const mood = /^(?:not:)?pet:(.+)$/.exec(condition)?.[1];
+    if (mood && !(PET_MOODS as readonly string[]).includes(mood)) report.warn(`${at}: pet:${mood} can never hold; the pet's moods are ${PET_MOODS.join(", ")}.`);
+  }
+  if (asksWalking(reaction.when) && (kind === undefined || !bodyKinds.has(kind))) {
+    report.warn(`${at}: walking only holds on a character's own body (a part of the kind it is drawn with), and this is ${kind === undefined ? "an object in the room" : `in kind ${JSON.stringify(kind)}, which no character is drawn with`}, so ${reaction.when.includes("not:walking") ? "not:walking always holds" : "it never holds"} here; move the reaction into the character's kind, or remove it.`);
+  }
+}
+
+/** `on` cycles (a → b → a): each object is on the floor otherwise. */
+function checkOnCycles(scene: HomeScene, firstId: ReadonlyMap<string, number>, report: Report): void {
   scene.objects.forEach((object, index) => {
     const chain: number[] = [index];
     let at = object.on !== undefined ? firstId.get(object.on) : undefined;
@@ -308,13 +364,6 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
       report.problem(`objects[${index}]: ${chain.map((i) => JSON.stringify(scene.objects[i]?.id ?? `objects[${i}]`)).join(" sits on ")} sits on ${JSON.stringify(object.id)} again; something must stand on the floor. Remove one of these on.`);
     }
   });
-
-  checkKindCycles(kinds, report);
-  checkCounts(scene, report);
-  checkCharacters(scene, usedKinds, report);
-  for (const name of kindNames) if (!usedKinds.has(name)) report.warn(`kinds.${name} is defined but nothing uses it; remove it, or use it with "kind": ${JSON.stringify(name)}.`);
-  checkPlacement(scene, report);
-  if (report.problems.length === 0) checkReach(scene, report);
 }
 
 /** The kinds characters are drawn with and every kind those are built from: `{task}` on a visitor, `walking` on any character. */

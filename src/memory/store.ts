@@ -217,6 +217,76 @@ function kb(bytes: number): string {
   return `${(bytes / KB).toFixed(1)} KB`;
 }
 
+/**
+ * The parts of a path given relative to memory/ (or to a space's folder,
+ * which is put in front), refused when it is not one.
+ */
+function memoryPathParts(path: unknown, access: MemoryAccess): string[] {
+  if (typeof path !== "string" || !path.trim()) throw new MemoryToolError("A path is required, relative to memory/, e.g. \"travel.md\".");
+  const rel = path.trim().replace(/^(\.\/)+/, "");
+  if (rel.length > MEMORY_PATH_MAX_CHARS || rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || rel.startsWith("~")) {
+    throw new MemoryToolError(`${path} is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".`);
+  }
+  if (/^memory\//i.test(rel)) {
+    throw new MemoryToolError(`Paths are relative to memory/: write "${rel.slice("memory/".length)}", not "${rel}".`);
+  }
+  const parts = rel.split("/");
+  if (parts.some((p) => !p || p === "." || p === "..") || parts.length > MEMORY_PATH_MAX_DEPTH) {
+    throw new MemoryToolError(`${path} is not a path inside memory/: no "..", empty or "." parts, at most ${MEMORY_PATH_MAX_DEPTH} levels.`);
+  }
+  // Hidden names are skipped by memory_list and memory_search, so a file there would be lost to them.
+  if (parts.some((p) => p.startsWith("."))) {
+    throw new MemoryToolError(`${path}: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.`);
+  }
+  if (access.spaceDir !== undefined) {
+    parts.unshift(...access.spaceDir.split("/"));
+    if (parts.length > MEMORY_PATH_MAX_DEPTH) throw new MemoryToolError(`${path} is too deep: at most ${MEMORY_PATH_MAX_DEPTH - access.spaceDir.split("/").length} levels.`);
+  }
+  return parts;
+}
+
+/** What a turn with a group in it, or outside a space, may not reach. */
+function refuseForAudience(rel: string, abs: string, root: string, access: MemoryAccess, mode: "read" | "write"): void {
+  if (access.privateBarred && (isPrivateMemoryPath(rel)
+    || landsInPrivate(abs, { cwd: root, memoryDir: root, privateDir: join(root, PRIVATE_MEMORY_SUBDIR) }))) {
+    throw new MemoryToolError(PRIVATE_BARRED_REFUSAL);
+  }
+  if (mode === "write" && access.canWrite && access.privateBarred && access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
+  if (access.privateBarred && isOtherGroupMemoryPath(rel, access.groupDir)) throw new MemoryToolError(OTHER_GROUP_REFUSAL);
+  if (access.privateBarred && access.view && !isMemoryPathVisible(rel, access.view, access.groupDir)) throw new MemoryToolError(HIDDEN_MEMORY_REFUSAL);
+  if (mode === "write" && access.spaceDir === undefined && isSpaceMemoryPath(rel)) throw new MemoryToolError(SPACE_MEMORY_WRITE_REFUSAL);
+}
+
+/**
+ * Where this turn may write: at all, a sub-session's folder, the core files, a group's own folder.
+ * Holds on its own, but `resolve` runs it after refuseForAudience, whose refusals come first.
+ */
+function refuseWrite(rel: string, access: MemoryAccess): void {
+  if (!access.canWrite) throw new MemoryToolError(READ_ONLY_REFUSAL);
+  if (access.subsession !== undefined && (!isInsideMemoryFolder(rel, SUBSESSION_WRITE_FOLDER) || isCoreMemoryPath(rel))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
+  if (isCoreMemoryPath(rel) && !access.canWriteCore) throw new MemoryToolError(CORE_WRITE_REFUSAL);
+  if (access.privateBarred) {
+    // A mixed turn (barred, no group folder) is refused in refuseForAudience first; refused here too, so
+    // this check never depends on that one having run (and `groupDir` narrows).
+    if (access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
+    if (!isInsideMemoryFolder(rel, access.groupDir) && !access.outsideGroupAllowed) throw new MemoryToolError(groupWriteRefusal(access.groupDir), "outside_group");
+  }
+}
+
+/** No symlink anywhere: each existing folder along the way here, then the file when it is read or written. */
+function refuseLinksAlong(root: string, rel: string, parts: string[]): void {
+  let dir = root;
+  for (const part of parts.slice(0, -1)) {
+    dir = join(dir, part);
+    let st;
+    try { st = lstatSync(dir); } catch (err) {
+      if (isEnoent(err)) return;
+      throw err;
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new MemoryToolError(`${rel}: ${dir.slice(root.length + 1)} is a link or not a folder; memory tools don't follow links.`);
+  }
+}
+
 interface Resolved {
   rel: string;
   abs: string;
@@ -253,60 +323,16 @@ export class MemoryStore {
 
   /** Relative to memory/, `.md`, no `..`, no symlink along it, not the people registry, allowed for this turn. */
   private resolve(path: unknown, access: MemoryAccess, mode: "read" | "write"): Resolved {
-    if (typeof path !== "string" || !path.trim()) throw new MemoryToolError("A path is required, relative to memory/, e.g. \"travel.md\".");
-    let rel = path.trim().replace(/^(\.\/)+/, "");
-    if (rel.length > MEMORY_PATH_MAX_CHARS || rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || rel.startsWith("~")) {
-      throw new MemoryToolError(`${path} is not a path inside memory/. Give it relative to memory/, e.g. "travel.md" or "private/health.md".`);
-    }
-    if (/^memory\//i.test(rel)) {
-      throw new MemoryToolError(`Paths are relative to memory/: write "${rel.slice("memory/".length)}", not "${rel}".`);
-    }
-    const parts = rel.split("/");
-    if (parts.some((p) => !p || p === "." || p === "..") || parts.length > MEMORY_PATH_MAX_DEPTH) {
-      throw new MemoryToolError(`${path} is not a path inside memory/: no "..", empty or "." parts, at most ${MEMORY_PATH_MAX_DEPTH} levels.`);
-    }
-    // Hidden names are skipped by memory_list and memory_search, so a file there would be lost to them.
-    if (parts.some((p) => p.startsWith("."))) {
-      throw new MemoryToolError(`${path}: names starting with "." are hidden from memory_list and memory_search; pick a name without the dot.`);
-    }
-    if (access.spaceDir !== undefined) {
-      parts.unshift(...access.spaceDir.split("/"));
-      if (parts.length > MEMORY_PATH_MAX_DEPTH) throw new MemoryToolError(`${path} is too deep: at most ${MEMORY_PATH_MAX_DEPTH - access.spaceDir.split("/").length} levels.`);
-    }
-    rel = parts.join("/");
+    const parts = memoryPathParts(path, access);
+    const rel = parts.join("/");
     if (!/\.md$/i.test(rel)) throw new MemoryToolError(`${rel}: memory files are Markdown, so the path ends in .md.`);
     if (isPeopleMemoryPath(rel)) throw new MemoryToolError(PEOPLE_PATH_REFUSAL);
     const root = this.root();
     const abs = join(root, ...parts);
-    if (access.privateBarred && (isPrivateMemoryPath(rel)
-      || landsInPrivate(abs, { cwd: root, memoryDir: root, privateDir: join(root, PRIVATE_MEMORY_SUBDIR) }))) {
-      throw new MemoryToolError(PRIVATE_BARRED_REFUSAL);
-    }
-    if (mode === "write" && access.canWrite && access.privateBarred && access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
-    if (access.privateBarred && isOtherGroupMemoryPath(rel, access.groupDir)) throw new MemoryToolError(OTHER_GROUP_REFUSAL);
-    if (access.privateBarred && access.view && !isMemoryPathVisible(rel, access.view, access.groupDir)) throw new MemoryToolError(HIDDEN_MEMORY_REFUSAL);
-    if (mode === "write" && access.spaceDir === undefined && isSpaceMemoryPath(rel)) throw new MemoryToolError(SPACE_MEMORY_WRITE_REFUSAL);
-    if (mode === "write") {
-      if (!access.canWrite) throw new MemoryToolError(READ_ONLY_REFUSAL);
-      if (access.subsession !== undefined && (!isInsideMemoryFolder(rel, SUBSESSION_WRITE_FOLDER) || isCoreMemoryPath(rel))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
-      if (isCoreMemoryPath(rel) && !access.canWriteCore) throw new MemoryToolError(CORE_WRITE_REFUSAL);
-      if (access.privateBarred) {
-        // Unreachable (refused above): the fail-closed guard, and narrowing.
-        if (access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
-        if (!isInsideMemoryFolder(rel, access.groupDir) && !access.outsideGroupAllowed) throw new MemoryToolError(groupWriteRefusal(access.groupDir), "outside_group");
-      }
-    }
-    // No symlink anywhere: each existing folder along the way, then the file.
-    let dir = root;
-    for (const part of parts.slice(0, -1)) {
-      dir = join(dir, part);
-      let st;
-      try { st = lstatSync(dir); } catch (err) {
-        if (isEnoent(err)) break;
-        throw err;
-      }
-      if (st.isSymbolicLink() || !st.isDirectory()) throw new MemoryToolError(`${rel}: ${dir.slice(root.length + 1)} is a link or not a folder; memory tools don't follow links.`);
-    }
+    // In this order: who may see a path is refused before where this turn may write.
+    refuseForAudience(rel, abs, root, access, mode);
+    if (mode === "write") refuseWrite(rel, access);
+    refuseLinksAlong(root, rel, parts);
     return { rel, abs };
   }
 

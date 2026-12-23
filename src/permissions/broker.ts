@@ -290,6 +290,15 @@ export function permissionActionSummary(kind: PermissionActionKind, vars: Record
   return String(t(`action.${kind}`, vars));
 }
 
+/** The trimmed text of a message that could be an answer: one short word, no reaction, nothing attached. */
+function answerText(message: IncomingMessage): string | undefined {
+  if (message.rawText === undefined || message.isReaction) return undefined;
+  // An answer is a word, nothing else: a captioned photo or file is an ordinary message.
+  if (message.attachmentCount || message.images?.length || message.documents?.length) return undefined;
+  const text = message.rawText.trim();
+  return text.length > 24 ? undefined : text;
+}
+
 /** Normalize transport differences only. The stored prompt, action and grant path stay untouched. */
 function normalizePrompt(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\s/gu, " ").replace(/[\p{Cc}\p{Cf}]/gu, "")
@@ -755,19 +764,11 @@ export class PermissionBroker {
     if (!CHAT_CHANNELS.includes(channel.name)) return false;
     // Check authorship before touching pending requests or in-flight send observations.
     if (!this.deps.isOwnerSender(channel.name, message.senderId)) {
-      if (message.replyToId && (message.replyToEdited || message.replyToText !== undefined)) {
-        const found = this.repliedTo(channel.name, message.chatId, message.replyToId);
-        if (found && this.isOpen(found.request) && (message.replyToEdited || !samePrompt(found.post.prompt, message.replyToText))) {
-          this.logMismatch(found.request, found.post, "non-owner", message.replyToText);
-        }
-      }
+      this.noteNonOwnerReply(channel.name, message);
       return false;
     }
-    if (message.rawText === undefined || message.isReaction) return false;
-    // An answer is a word, nothing else: a captioned photo or file is an ordinary message.
-    if (message.attachmentCount || message.images?.length || message.documents?.length) return false;
-    const text = message.rawText.trim();
-    if (text.length > 24) return false;
+    const text = answerText(message);
+    if (text === undefined) return false;
 
     const t = ownerT("permissions");
     const revokeId = /^revoke\s+(G-[A-Z0-9]{6})$/i.exec(text)?.[1];
@@ -786,21 +787,41 @@ export class PermissionBroker {
     if (!message.replyToId) return false;
     const decision = parseApprovalWord(text);
     if (!decision) return false;
-    let found = this.repliedTo(channel.name, message.chatId, message.replyToId);
-    // The reply may have overtaken the send's own answer (its message ids): wait for the posts still going out to this chat.
-    const inflight = this.posting.get(chatKey(channel.name, message.chatId));
-    if (!found && inflight?.size) {
-      // Bounded: a stalled send must not hold the reply (or the channel's inbound chain) for long.
-      await Promise.race([Promise.allSettled([...inflight]), new Promise((resolve) => setTimeout(resolve, POST_WAIT_MS).unref?.())]);
-      found = this.repliedTo(channel.name, message.chatId, message.replyToId);
-    }
+    const found = await this.repliedToAfterPosts(channel.name, message.chatId, message.replyToId);
     if (!found) return false;
-    const { request, post } = found;
-
     channel.forgetMessage?.(message.chatId, message.id);
+    await this.answer(channel, message, decision, found, t);
+    return true;
+  }
+
+  /** A group member replied to a request's message: logged when what they replied to is not the request as posted. */
+  private noteNonOwnerReply(channelName: string, message: IncomingMessage): void {
+    if (!message.replyToId || !(message.replyToEdited || message.replyToText !== undefined)) return;
+    const found = this.repliedTo(channelName, message.chatId, message.replyToId);
+    if (found && this.isOpen(found.request) && (message.replyToEdited || !samePrompt(found.post.prompt, message.replyToText))) {
+      this.logMismatch(found.request, found.post, "non-owner", message.replyToText);
+    }
+  }
+
+  /** As repliedTo; the reply may have overtaken the send's own answer (its message ids), so posts still going out to this chat are waited for. */
+  private async repliedToAfterPosts(channelName: string, chatId: string, replyToId: string): Promise<{ request: PendingRequest; post: Post } | undefined> {
+    const found = this.repliedTo(channelName, chatId, replyToId);
+    const inflight = this.posting.get(chatKey(channelName, chatId));
+    if (found || !inflight?.size) return found;
+    // Bounded: a stalled send must not hold the reply (or the channel's inbound chain) for long.
+    await Promise.race([Promise.allSettled([...inflight]), new Promise((resolve) => setTimeout(resolve, POST_WAIT_MS).unref?.())]);
+    return this.repliedTo(channelName, chatId, replyToId);
+  }
+
+  /**
+   * The owner's answer to a request's message: decided when it is open and the message unedited, and the chat told.
+   * `t`: the owner's words as they were when the message came in, before any wait for posts.
+   */
+  private async answer(channel: Channel, message: IncomingMessage, decision: PermissionDecision,
+    { request, post }: { request: PendingRequest; post: Post }, t: OwnerT<"permissions">): Promise<void> {
     if (!this.isOpen(request)) {
       await this.say(channel, message.chatId, t("closedLate", { code: request.code }));
-      return true;
+      return;
     }
     // iMessage needs a positive unedited result from chat.db: missing rows, a busy
     // database or unsupported schemas must never turn unknown into unedited.
@@ -809,19 +830,18 @@ export class PermissionBroker {
       this.logMismatch(request, post, "owner", message.replyToText);
       this.decide(request.id, "deny", channel.name as DecisionChannel);
       await this.say(channel, message.chatId, t("unverified"));
-      return true;
+      return;
     }
     const result = this.decide(request.id, decision, channel.name as DecisionChannel);
     if (!result.ok) {
       await this.say(channel, message.chatId, result.code === "permission_config_unwritable"
         ? t("alwaysUnwritable", { code: request.code })
         : t("closed", { code: request.code }));
-      return true;
+      return;
     }
     await this.say(channel, message.chatId, message.isGroup
       ? groupConfirmationText(result.outcome, request, result.grantId)
       : confirmationText(result.outcome, request, result.grantId));
-    return true;
   }
 
   /** The request (open, or recently closed) and which of its messages `replyToId` names, in this chat. */

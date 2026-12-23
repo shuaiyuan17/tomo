@@ -240,3 +240,48 @@ describe("tomo status: MCP variables the daemon did not have", () => {
     expect(renderStatusReport(baseReport(), NOW)).not.toContain("environment variables");
   });
 });
+
+describe("renderStatusReport: whole reports", () => {
+  const problem = (reason: string, fix?: string) => ({ code: "x", reason, ...(fix ? { fix } : {}) }) as never;
+  const CASES: Array<[string, (r: StatusReport) => void]> = [
+    ["running, as is", () => {}],
+    ["running, no uptime, autostart, restarted after a crash", (r) => {
+      r.daemon = { pid: 9, uptimeMs: null, autostart: true };
+      r.previousExit = { state: "crashed", at: NOW - 60_000, problem: problem("boom") } as never;
+    }],
+    ["stopped, autostart, failed start with a fix and channels down", (r) => {
+      r.daemon = { pid: null, uptimeMs: null, autostart: true };
+      r.lastExit = { state: "failed", at: NOW - 5_000, problem: problem("bad token", "set a new one"), waitingForFix: true,
+        channels: { telegram: { state: "down", problem: problem("401", "check the token") } as never, imessage: { state: "up" } as never } };
+    }],
+    ["stopped, vanished, no fix", (r) => {
+      r.daemon = { pid: null, uptimeMs: null, autostart: false };
+      r.lastExit = { state: "vanished", at: NOW - 5_000, channels: {} };
+    }],
+    ["config issues, one", (r) => { r.configIssues = ["a is wrong"]; }],
+    ["config issues, two", (r) => { r.configIssues = ["a is wrong", "b is wrong"]; }],
+    ["channel states", (r) => {
+      r.channels = [
+        { name: "telegram", configured: true, health: { state: "up" } as never },
+        { name: "imessage", configured: true, health: { state: "starting" } as never },
+        { name: "other", configured: true, health: { state: "down", problem: problem("gone") } as never },
+        { name: "fixme", configured: true, health: { state: "down", problem: problem("gone", "do this") } as never },
+        { name: "unused", configured: false, health: { state: "up" } as never },
+      ];
+    }],
+    ["disk ok", (r) => { r.disk = { level: "ok", freeBytes: 50 * 2 ** 30, lowFreeGB: 10, criticalFreeGB: 2 }; }],
+    ["disk low", (r) => { r.disk = { level: "low", freeBytes: 5 * 2 ** 30, lowFreeGB: 10, criticalFreeGB: 2 }; }],
+    ["disk critical", (r) => { r.disk = { level: "critical", freeBytes: 2 ** 30, lowFreeGB: 10, criticalFreeGB: 2 }; }],
+    ["no sessions, no cron", (r) => { r.sessions = []; r.cron = { total: 0, enabled: 0, failing: 0, upcoming: [] }; }],
+    ["many sessions, many upcoming, none failing", (r) => {
+      r.sessions = Array.from({ length: 7 }, (_, i) => ({ key: `dm:p${i}`, contextPct: i, queries: i, costUsd: i / 3 }));
+      r.cron = { total: 5, enabled: 5, failing: 0, upcoming: Array.from({ length: 5 }, (_, i) => ({ name: `job${i}`, nextRunAt: NOW + (i + 1) * 60_000 })) };
+    }],
+    ["cron with no upcoming runs", (r) => { r.cron = { total: 1, enabled: 0, failing: 0, upcoming: [] }; }],
+  ];
+  it.each(CASES)("%s", (_name, change) => {
+    const r = baseReport();
+    change(r);
+    expect(renderStatusReport(r, NOW)).toMatchSnapshot();
+  });
+});

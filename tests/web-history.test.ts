@@ -130,6 +130,40 @@ describe("store-owned web history reads", () => {
     expect(() => data.catalog()).toThrow();
     await expect(data.history(webSessionId(key))).rejects.toThrow();
   });
+  it("skips lines that are not messages, keeps only the fields a record may carry, and refuses a malformed cursor or page", async () => {
+    const stem = transcriptFileStem(key);
+    const lines = [
+      "not json", "null", "42", JSON.stringify("a string"),
+      JSON.stringify({ role: "system", content: "x", timestamp, channel: "web" }),
+      JSON.stringify({ role: "user", content: 1, timestamp, channel: "web" }),
+      JSON.stringify({ role: "user", content: "x", timestamp: "now", channel: "web" }),
+      JSON.stringify({ role: "user", content: "x", timestamp, channel: 3 }),
+      JSON.stringify({ role: "user", content: "kept", timestamp, channel: "web", requestId: "r1", turnId: "t1", mediaRef: "m".repeat(64), seq: 9, extra: "dropped" }),
+      JSON.stringify({ role: "tool_summary", content: "tool", timestamp: timestamp + 1, channel: "web", requestId: "", mediaRef: "m".repeat(65) }),
+      JSON.stringify({ role: "assistant", content: "said", timestamp: timestamp + 2, channel: "web", said: [{ start: 0, at: timestamp + 1 }, { start: 2, at: timestamp + 2 }] }),
+      JSON.stringify({ role: "assistant", content: "plain", timestamp: timestamp + 3, channel: "web", mediaRef: 7 }),
+    ];
+    writeFileSync(join(dirs.sessionsDir, `${stem}.jsonl`), lines.join("\n") + "\n");
+    const page = await readHistoryPage(dirs, key);
+    expect(page.messages.map(({ id: _id, ...rest }) => rest)).toMatchSnapshot();
+    expect(page.nextCursor).toBeNull();
+
+    // An empty file adds nothing; a cursor that is too long or not base64url is refused before it is read.
+    writeFileSync(join(dirs.sessionsDir, `${stem}.legacy-20260901-000000.jsonl`), "");
+    expect((await readHistoryPage(dirs, key)).messages).toHaveLength(4);
+    for (const cursor of ["a".repeat(513), "has space", "plus+slash/"]) {
+      await expect(readHistoryPage(dirs, key, cursor)).rejects.toMatchObject({ code: "invalid_cursor" });
+    }
+    // Once a page and one more are held, an older line is not a candidate; an equally old one later in the file is newer by order.
+    writeFileSync(join(dirs.sessionsDir, `${stem}.jsonl`), [...Array.from({ length: 101 }, (_, i) => row(`held ${i}`, timestamp + 10 + i, i + 1)),
+      row("older", timestamp, 102), row("tied", timestamp + 10, 103)].join(""));
+    const held = await readHistoryPage(dirs, key);
+    expect(held.messages.map((m) => m.content)).toEqual(Array.from({ length: 100 }, (_, i) => `held ${i + 1}`));
+    expect((await readHistoryPage(dirs, key, held.nextCursor!)).messages.map((m) => m.content)).toEqual(["older", "held 0", "tied"]);
+    // A page over 2 MiB is refused.
+    writeFileSync(join(dirs.sessionsDir, `${stem}.jsonl`), Array.from({ length: 3 }, (_, i) => row("x".repeat(800_000), timestamp + i, i + 1)).join(""));
+    await expect(readHistoryPage(dirs, key)).rejects.toMatchObject({ code: "history_too_large" });
+  });
   it("does not create or migrate files during a read-only catalog/history request", async () => {
     const empty = { sessionsDir: join(root, "new"), sdkSessionsDir: dirs.sdkSessionsDir };
     expect(new WebData({ ...empty, owner }).catalog().ownerId).toBe(webSessionId(key));

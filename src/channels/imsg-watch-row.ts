@@ -52,8 +52,11 @@ export function isImessageService(service: string): boolean {
   return service === "iMessage" || service === "iMessageLite";
 }
 
+/** A slash command a row carries: its name and the rest of the text. */
+export interface WatchRowCommand { command: string; args: string }
+
 /** `/task(s)` in any case and padding; every other command starts the text, lower-case. Unknown `/word` is a message. */
-export function parseWatchRowCommand(text: string): { command: string; args: string } | undefined {
+export function parseWatchRowCommand(text: string): WatchRowCommand | undefined {
   const tasksCommand = parseTasksCommand(text);
   if (!tasksCommand && !text.startsWith("/")) return undefined;
   const [first = "", ...rest] = text.slice(1).split(/\s+/);

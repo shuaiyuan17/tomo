@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { log } from "../logger.js";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
+import type { SessionEntry } from "../sessions/types.js";
 import { claudeSessionId } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { mapSaid } from "../sessions/said-blocks.js";
@@ -223,6 +224,17 @@ export function isAttachmentFiledFor(filename: string, sessionKeys: readonly str
     const segment = `${imageSessionSegment(key).toLowerCase()}_`;
     return rest.startsWith(segment) && /^[a-z0-9._-]+$/.test(rest.slice(segment.length));
   });
+}
+
+/**
+ * The last two fields of every catalog card: when the session was last active and how much context it
+ * uses. A session the registry does not hold yet (a new space) reads as never active, nothing used.
+ */
+function sessionActivity(entry: SessionEntry | undefined): Pick<WebCatalog["sessions"][number], "lastActiveAt" | "stats"> {
+  return {
+    lastActiveAt: entry?.lastActiveAt ?? null,
+    stats: { contextUsed: entry?.stats?.contextUsed ?? 0, contextMax: entry?.stats?.contextMax ?? 0, contextEstimated: entry?.stats?.contextEstimated },
+  };
 }
 
 /** Runs in the web process. Never imports the live Agent or starts services. */
@@ -487,11 +499,8 @@ export class WebData {
       if (!group && entry.channelKey !== ownerKey) continue;
       const id = group ? webSessionId(entry.channelKey) : stableOwnerId!;
       keys.set(id, entry.channelKey);
-      sessions.push({ id, title: group ? entry.chatTitle || "Group conversation" : ownerTitle,
-        kind: group ? "group" : "dm", writable: !group, ...(!group || this.options.linkPreviewGroups?.includes(entry.channelKey) ? { linkPreviews: true } : {}),
-        lastActiveAt: entry.lastActiveAt,
-        stats: { contextUsed: entry.stats?.contextUsed ?? 0, contextMax: entry.stats?.contextMax ?? 0,
-          contextEstimated: entry.stats?.contextEstimated } });
+      sessions.push(group ? this.groupCard(id, entry) : { id, title: ownerTitle, kind: "dm", writable: true, linkPreviews: true,
+        ...sessionActivity(entry) });
     }
     if (ownerKey && !keys.has(stableOwnerId!)) {
       const id = stableOwnerId!;
@@ -506,10 +515,16 @@ export class WebData {
       const entry = entries.find((e) => e.channelKey === key);
       keys.set(id, key);
       sessions.push({ id, title: space.title, kind: "space", writable: true, ...(isSpaceIcon(space.icon) ? { icon: space.icon } : {}),
-        lastActiveAt: entry?.lastActiveAt ?? null,
-        stats: { contextUsed: entry?.stats?.contextUsed ?? 0, contextMax: entry?.stats?.contextMax ?? 0, contextEstimated: entry?.stats?.contextEstimated } });
+        ...sessionActivity(entry) });
     }
     return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: ownerKey ? false : owner ? "ambiguous" : "owner" };
+  }
+
+  /** A group as the catalog lists it: read-only, link cards only where the owner turned them on. */
+  private groupCard(id: string, entry: SessionEntry): WebCatalog["sessions"][number] {
+    return { id, title: entry.chatTitle || "Group conversation",
+      kind: "group", writable: false, ...(this.options.linkPreviewGroups?.includes(entry.channelKey) ? { linkPreviews: true } : {}),
+      ...sessionActivity(entry) };
   }
 
   /** `sessionKey` comes from the daemon's task gate; the SDK session is the key's current one. */

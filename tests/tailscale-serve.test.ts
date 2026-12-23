@@ -218,3 +218,36 @@ describe("runTailscaleQuietly", () => {
     rmSync(dir, { recursive: true, force: true });
   }, 15_000);
 });
+
+describe("tomo web --tailscale: every way it ends", () => {
+  const failing = (fail: (args: string[]) => boolean) => {
+    const ts = fakeTailscale();
+    const run = vi.fn(async (command: string, args: string[]) => {
+      if (fail(args)) throw new Error("tailscale broke");
+      return ts.run(command, args);
+    });
+    return { ...ts, run };
+  };
+  const CASES: Array<[string, ReturnType<typeof fakeTailscale>, Partial<TailscaleSetupDeps>]> = [
+    ["web off", fakeTailscale(), { webEnabled: false }],
+    ["not installed", fakeTailscale({ missing: true }), {}],
+    ["no answer from the CLI", failing((args) => args[0] === "status"), {}],
+    ["not signed in", fakeTailscale({ backend: "NeedsLogin" }), {}],
+    ["stopped", fakeTailscale({ backend: "Stopped" }), {}],
+    ["no MagicDNS name", fakeTailscale({ dns: "" }), {}],
+    ["serve status unreadable", failing((args) => args[0] === "serve"), {}],
+    ["funnel on", fakeTailscale({ serve: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9465" } } } }, AllowFunnel: { [`${HOST}:443`]: true } } }), {}],
+    ["foreground serve", fakeTailscale({ serve: { Foreground: { a: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9465" } } } } } } } }), {}],
+    ["serve elsewhere", fakeTailscale({ serve: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } } }), {}],
+    ["serve exits non-zero", fakeTailscale({ serveExit: 2 }), {}],
+    ["daemon stopped, pairing off, origin replaced", fakeTailscale(), { daemonRunning: () => false, tailnetPairing: false, externalOrigin: "https://old.example" }],
+    ["restart declined, tagged node", fakeTailscale(), { confirm: async (m) => !m.startsWith("Restart"), tailnetOwner: null, run: undefined }],
+    ["restart fails, owner set", fakeTailscale(), { restart: async () => false, tailnetOwner: "boss@example.com" }],
+    ["already live", fakeTailscale({ serve: { Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "9465" } } } } } }), { externalOrigin: ORIGIN }],
+  ];
+  it.each(CASES)("%s", async (_name, ts, o) => {
+    const s = setup(ts, Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)));
+    const code = await runTailscaleSetup(s.deps);
+    expect({ code, out: s.out, saved: s.saved }).toMatchSnapshot();
+  });
+});

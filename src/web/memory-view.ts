@@ -122,6 +122,114 @@ function isDated(names: string[]): boolean {
 
 const isReadme = (path: string) => lower(basename(path)) === "readme.md";
 
+type ScannedFile = MemoryScan["files"][number];
+type PeopleRecords = Map<string, { record: PersonRecord; modifiedAt: number }>;
+type MarkOf = (path: string) => PublicPathMarks | undefined;
+type OverviewFolder = WebMemoryFolder & { names: string[]; readme?: ScannedFile };
+type CoreCard = NonNullable<WebMemoryOverview["you"]["core"]>;
+
+/** What sorting a file needs to know: the people records, which one is the owner's, the group names, the marks. */
+interface SectionContext {
+  people: PeopleRecords;
+  ownerPath: string | undefined;
+  groupNames: ReturnType<MemoryViewContext["groups"]>;
+  markOf: MarkOf;
+}
+
+/** The overview's sections as the scan's files fall into them, one file at a time; topics and folder READMEs are read after. */
+class OverviewSections {
+  /** The owner's own people record, as a card. */
+  person: WebMemoryPerson | undefined;
+  readonly people: WebMemoryPerson[] = [];
+  readonly topics: ScannedFile[] = [];
+  readonly folders = new Map<string, OverviewFolder>();
+  readonly groups = new Map<string, WebMemoryGroup>();
+  readonly journals = new Map<string, string[]>();
+  readonly otherFolders = new Set<string>();
+  otherFiles = 0;
+  archived = 0;
+
+  /** `dirs`: every top-level folder is listed, even one with no notes yet. */
+  constructor(private readonly ctx: SectionContext, dirs: readonly string[]) {
+    for (const dir of dirs) {
+      if (!dir.includes("/") && !isReservedTop(dir)) this.folders.set(dir, { path: dir, files: 0, modifiedAt: 0, dated: false, names: [] });
+    }
+  }
+
+  add(file: ScannedFile): void {
+    const { people, markOf } = this.ctx;
+    const parts = file.path.split("/");
+    switch (categoryOf(file.path, { person: people.has(file.path), ownerPath: this.ctx.ownerPath })) {
+      case "you": {
+        // A second core in another case (a case-sensitive disk) is a topic; the owner's record is its card.
+        const p = people.get(file.path);
+        if (p) { this.person = personCard(p.record, file.path, p.modifiedAt); addMarks(this.person, markOf(file.path)); }
+        else this.topics.push(file);
+        break;
+      }
+      case "person": {
+        const p = people.get(file.path)!;
+        const card = personCard(p.record, file.path, p.modifiedAt);
+        addMarks(card, markOf(file.path));
+        this.people.push(card);
+        break;
+      }
+      case "group": this.addToGroup(file, parts[1]); break;
+      case "topic": this.topics.push(file); break;
+      case "folder": this.addToFolder(file, parts); break;
+      case "journal": {
+        const at = parts.findIndex((part, i) => i < parts.length - 1 && lower(part) === "journal");
+        const dir = parts.slice(0, at + 1).join("/");
+        const list = this.journals.get(dir);
+        if (list) list.push(file.path); else this.journals.set(dir, [file.path]);
+        break;
+      }
+      case "archive": this.archived++; break;
+      default: this.otherFiles++; if (parts.length > 1) this.otherFolders.add(topOf(file.path)); break;
+    }
+  }
+
+  private addToGroup(file: ScannedFile, dir: string | undefined): void {
+    if (dir === undefined) return;
+    const group = this.groups.get(dir) ?? { dir, ...conversationOf(this.ctx.groupNames, dir), files: 0, modifiedAt: 0 };
+    group.files++; group.modifiedAt = Math.max(group.modifiedAt, file.modifiedAt);
+    addMarks(group, this.ctx.markOf(file.path));
+    this.groups.set(dir, group);
+  }
+
+  private addToFolder(file: ScannedFile, parts: string[]): void {
+    const top = topOf(file.path);
+    const folder = this.folders.get(top) ?? { path: top, files: 0, modifiedAt: 0, dated: false, names: [] };
+    const name = parts[1];
+    if (parts.length === 2 && name !== undefined) {
+      if (isReadme(file.path)) folder.readme = file;
+      else folder.names.push(name);
+    }
+    if (!(parts.length === 2 && isReadme(file.path))) folder.files++;
+    folder.modifiedAt = Math.max(folder.modifiedAt, file.modifiedAt);
+    addMarks(folder, this.ctx.markOf(file.path));
+    this.folders.set(top, folder);
+  }
+}
+
+/** The page's lists from the sorted sections and the topic cards read for them, each in the order the page shows it. */
+function overviewLists(s: OverviewSections, topics: WebMemoryFileCard[]): Pick<WebMemoryOverview, "people" | "groups" | "topics" | "folders" | "journals" | "other"> {
+  return {
+    people: s.people.sort((a, b) => a.name.localeCompare(b.name)),
+    groups: [...s.groups.values()].sort((a, b) => b.modifiedAt - a.modifiedAt),
+    topics: topics.sort((a, b) => b.modifiedAt - a.modifiedAt),
+    // A folder with no notes at all (pictures only) is not one the page lists.
+    folders: [...s.folders.values()].filter((f) => f.files > 0 || f.description)
+      .map(({ path, description, files, modifiedAt, dated, marks }) => ({ path, ...(description ? { description } : {}), files, modifiedAt, dated, ...(marks ? { marks } : {}) }))
+      .sort((a, b) => b.modifiedAt - a.modifiedAt),
+    journals: [...s.journals.entries()].map(([path, files]) => {
+      const sorted = files.sort((a, b) => basename(b).localeCompare(basename(a)));
+      return { path, files: files.length, ...(sorted[0] ? { latest: sorted[0] } : {}), recent: sorted.slice(0, JOURNAL_RECENT) };
+    }).sort((a, b) => a.path.localeCompare(b.path)),
+    other: { files: s.otherFiles, folders: [...s.otherFolders].sort(), archived: s.archived },
+  };
+}
+
 export class MemoryView {
   /** `marks`: the loop's only way to the web, with no text and nothing about private/. */
   constructor(private readonly reader: MemoryReader, private readonly context: () => MemoryViewContext, private readonly limits = OVERVIEW_LIMITS,
@@ -152,101 +260,64 @@ export class MemoryView {
 
   async overview(): Promise<WebMemoryOverview> {
     const scan = await this.reader.scan();
-    const out: WebMemoryOverview = { you: {}, people: [], groups: [], topics: [], folders: [], journals: [], other: { files: 0, folders: [], archived: 0 }, truncated: scan.truncated, missing: scan.missing };
-    if (scan.missing) return out;
+    if (scan.missing) {
+      return { you: {}, people: [], groups: [], topics: [], folders: [], journals: [], other: { files: 0, folders: [], archived: 0 }, truncated: scan.truncated, missing: scan.missing };
+    }
     const budget = new ReadBudget(this.limits);
     // Marks only for files on disk now (a finding on a file since deleted or moved is not shown, or counted).
     const loopData = this.marks?.overview(onDiskOf(scan.files.map((f) => f.path), !scan.truncated && await this.ignoresCase()));
     const markOf = (path: string) => loopData?.paths.get(path);
     // The core first: it is the one card the page always leads with.
     const core = scan.files.find((f) => f.path === "MEMORY.md") ?? scan.files.find((f) => isCoreMemoryPath(f.path) && !f.path.includes("/"));
-    if (core) {
-      const read = await budget.file(this.reader, core.path);
-      if (read) {
-        const size = coreSize(read.content);
-        out.you.core = {
-          path: core.path, modifiedAt: read.modifiedAt, bytes: Buffer.byteLength(read.content),
-          lines: size.lines + read.hiddenLines, softLines: MEMORY_SOFT_LINES, softBytes: MEMORY_SOFT_KB * 1024, hiddenLines: read.hiddenLines,
-          preview: previewOf(read.content),
-        };
-        addMarks(out.you.core, markOf(core.path));
-      }
-    }
+    const coreCard = core ? await this.coreCard(core.path, budget, markOf) : undefined;
     // People on a budget of their own, as /file reads them: both name the same owner.
     const people = await this.people(scan.files, new ReadBudget(this.limits), budget);
-    const ownerPath = this.ownerPath(people);
-    const groupNames = this.context().groups();
-    const groups = new Map<string, WebMemoryGroup>();
-    const folders = new Map<string, WebMemoryFolder & { names: string[]; readme?: MemoryScan["files"][number] }>();
-    const journals = new Map<string, string[]>();
-    const otherFolders = new Set<string>();
-    const topics: MemoryScan["files"] = [];
-    for (const dir of scan.dirs) {
-      if (!dir.includes("/") && !isReservedTop(dir)) folders.set(dir, { path: dir, files: 0, modifiedAt: 0, dated: false, names: [] });
-    }
-    for (const file of scan.files) {
-      if (file === core) continue;
-      const category = categoryOf(file.path, { person: people.has(file.path), ownerPath });
-      const parts = file.path.split("/");
-      const top = topOf(file.path);
-      switch (category) {
-        case "you": {
-          // A second core in another case (a case-sensitive disk) is a topic; the owner's record is its card.
-          const p = people.get(file.path);
-          if (p) { out.you.person = personCard(p.record, file.path, p.modifiedAt); addMarks(out.you.person, markOf(file.path)); }
-          else topics.push(file);
-          break;
-        }
-        case "person": {
-          const p = people.get(file.path)!;
-          const card = personCard(p.record, file.path, p.modifiedAt);
-          addMarks(card, markOf(file.path));
-          out.people.push(card);
-          break;
-        }
-        case "group": {
-          const dir = parts[1];
-          if (dir === undefined) break;
-          const group = groups.get(dir) ?? { dir, ...conversationOf(groupNames, dir), files: 0, modifiedAt: 0 };
-          group.files++; group.modifiedAt = Math.max(group.modifiedAt, file.modifiedAt);
-          addMarks(group, markOf(file.path));
-          groups.set(dir, group);
-          break;
-        }
-        case "topic": topics.push(file); break;
-        case "folder": {
-          const folder = folders.get(top) ?? { path: top, files: 0, modifiedAt: 0, dated: false, names: [] };
-          const name = parts[1];
-          if (parts.length === 2 && name !== undefined) {
-            if (isReadme(file.path)) folder.readme = file;
-            else folder.names.push(name);
-          }
-          if (!(parts.length === 2 && isReadme(file.path))) folder.files++;
-          folder.modifiedAt = Math.max(folder.modifiedAt, file.modifiedAt);
-          addMarks(folder, markOf(file.path));
-          folders.set(top, folder);
-          break;
-        }
-        case "journal": {
-          const at = parts.findIndex((part, i) => i < parts.length - 1 && lower(part) === "journal");
-          const dir = parts.slice(0, at + 1).join("/");
-          const list = journals.get(dir);
-          if (list) list.push(file.path); else journals.set(dir, [file.path]);
-          break;
-        }
-        case "archive": out.other.archived++; break;
-        default: out.other.files++; if (parts.length > 1) otherFolders.add(top); break;
-      }
-    }
-    for (const file of topics) {
+    const sections = new OverviewSections({ people, ownerPath: this.ownerPath(people), groupNames: this.context().groups(), markOf }, scan.dirs);
+    for (const file of scan.files) if (file !== core) sections.add(file);
+    const topics = await this.topicCards(sections.topics, budget, markOf);
+    await this.describeFolders(sections.folders.values(), budget);
+    const out: WebMemoryOverview = {
+      you: { ...(coreCard ? { core: coreCard } : {}), ...(sections.person ? { person: sections.person } : {}) },
+      ...overviewLists(sections, topics),
+      truncated: scan.truncated || budget.exhausted || budget.missed,
+      missing: scan.missing,
+    };
+    const loop = loopData?.loop;
+    if (loop) out.loop = { ...loop, noDescription: out.topics.filter((t) => t.descriptionProblem).length };
+    return out;
+  }
+
+  /** MEMORY.md's card: its size against the prompt's soft budget and its first lines; undefined when it cannot be read. */
+  private async coreCard(path: string, budget: ReadBudget, markOf: MarkOf): Promise<CoreCard | undefined> {
+    const read = await budget.file(this.reader, path);
+    if (!read) return undefined;
+    const size = coreSize(read.content);
+    const card: CoreCard = {
+      path, modifiedAt: read.modifiedAt, bytes: Buffer.byteLength(read.content),
+      lines: size.lines + read.hiddenLines, softLines: MEMORY_SOFT_LINES, softBytes: MEMORY_SOFT_KB * 1024, hiddenLines: read.hiddenLines,
+      preview: previewOf(read.content),
+    };
+    addMarks(card, markOf(path));
+    return card;
+  }
+
+  /** A card for each topic, read within the budget. */
+  private async topicCards(files: readonly ScannedFile[], budget: ReadBudget, markOf: MarkOf): Promise<WebMemoryFileCard[]> {
+    const cards: WebMemoryFileCard[] = [];
+    for (const file of files) {
       const read = await budget.head(this.reader, file.path);
       // Unreadable (a race with a link, a hard link made since the scan): not listed, and the answer is partial.
       if (!read) { if (budget.lastError !== "limit") continue; }
       const card = fileCard(file, read);
       addMarks(card, markOf(file.path));
-      out.topics.push(card);
+      cards.push(card);
     }
-    for (const folder of folders.values()) {
+    return cards;
+  }
+
+  /** Each folder's description from its README, within the budget, and whether its notes go by date. */
+  private async describeFolders(folders: Iterable<OverviewFolder>, budget: ReadBudget): Promise<void> {
+    for (const folder of folders) {
       if (folder.readme) {
         const read = await budget.head(this.reader, folder.readme.path);
         const description = read ? parseDescription(read.content) : undefined;
@@ -254,22 +325,6 @@ export class MemoryView {
       }
       folder.dated = isDated(folder.names);
     }
-    out.people.sort((a, b) => a.name.localeCompare(b.name));
-    out.groups = [...groups.values()].sort((a, b) => b.modifiedAt - a.modifiedAt);
-    out.topics.sort((a, b) => b.modifiedAt - a.modifiedAt);
-    // A folder with no notes at all (pictures only) is not one the page lists.
-    out.folders = [...folders.values()].filter((f) => f.files > 0 || f.description)
-      .map(({ path, description, files, modifiedAt, dated, marks }) => ({ path, ...(description ? { description } : {}), files, modifiedAt, dated, ...(marks ? { marks } : {}) }))
-      .sort((a, b) => b.modifiedAt - a.modifiedAt);
-    out.journals = [...journals.entries()].map(([path, files]) => {
-      const sorted = files.sort((a, b) => basename(b).localeCompare(basename(a)));
-      return { path, files: files.length, ...(sorted[0] ? { latest: sorted[0] } : {}), recent: sorted.slice(0, JOURNAL_RECENT) };
-    }).sort((a, b) => a.path.localeCompare(b.path));
-    out.other.folders = [...otherFolders].sort();
-    const loop = loopData?.loop;
-    if (loop) out.loop = { ...loop, noDescription: out.topics.filter((t) => t.descriptionProblem).length };
-    out.truncated ||= budget.exhausted || budget.missed;
-    return out;
   }
 
   /** One folder's own files, described, a page at a time, and its subfolders with their counts. */

@@ -144,4 +144,25 @@ describe("home floor plan", () => {
     expect(renderFloorPlan(alone)).not.toContain("Nobody: there are no characters");
     expect(renderFloorPlan(alone)).toContain("- momo (a dog, one of the others)");
   });
+
+  it("is stable for the scene shapes each section of the plan branches on", () => {
+    const bare: HomeScene = { version: 1, room: { size: [3, 2.5, 6], floor: "#a9825b", walls: "#d9cdb6" }, objects: [] };
+    expect(renderFloorPlan(bare)).toMatchSnapshot("bare room");
+    const wandering = structuredClone(SCENE);
+    wandering.light = {};
+    wandering.characters!.tomo!.walk = { speed: 0.8, height: 1.2 };
+    wandering.characters!.tomo!.wander = { spots: ["rug", "seat-1", "hall", "rug"], every: [30, 90], when: "night" };
+    wandering.characters!.visitors = { kind: "guest", spots: ["seat-1", "hall"] };
+    wandering.characters!.pet!.walk = { speed: 0.4, radius: 0.15 };
+    wandering.characters!.others = { momo: { kind: "cat", spot: "hall", walk: { speed: 1.1 } } };
+    wandering.objects.push({ id: "ghost", shape: "box", size: [0.5, 0.5, 0.5], at: [30, 0, 30] }, { id: "floating", shape: "box", size: [0.2, 0.2, 0.2], at: [0, 1, 0], on: "nowhere" });
+    wandering.spots = { ...wandering.spots, ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`extra-${i}`, { at: [-3 + i * 0.5, 0, 2] as [number, number, number], facing: i * 45 }])) };
+    expect(renderFloorPlan(wandering)).toMatchSnapshot("characters wandering, many spots, an object outside and one on nothing");
+    const nested = structuredClone(SCENE);
+    nested.objects.push({ id: "tree", at: [0, 0, 0], parts: Array.from({ length: 3 }, (_, i) => ({ id: `branch-${i}`, shape: "box" as const, size: [0.1, 0.1, 0.1] as [number, number, number],
+      parts: Array.from({ length: 6 }, () => ({ shape: "sphere" as const, size: [0.05, 0.05, 0.05] as [number, number, number], reactions: [{ when: "idle" as const, do: "bob" as const, amount: 0.1 }] })) })) });
+    expect(renderFloorPlan(nested)).toMatchSnapshot("an object with more parts than are listed");
+    expect(renderFloorPlan({ ...SCENE, characters: { visitors: { kind: "guest", spots: ["seat-1"] } } })).toMatchSnapshot("visitors only");
+    expect(renderFloorPlan(STARTER_SCENE)).toMatchSnapshot("the starter scene");
+  });
 });

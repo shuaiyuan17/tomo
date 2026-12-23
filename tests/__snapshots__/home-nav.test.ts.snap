@@ -1,0 +1,196 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`home navigation: exact routes > a straight line 1`] = `
+{
+  "ok": true,
+  "route": {
+    "hopOff": 0,
+    "hopOn": 0,
+    "length": 4,
+    "points": [
+      [
+        -2,
+        -1,
+      ],
+      [
+        2,
+        -1,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`home navigation: exact routes > across the block 1`] = `
+{
+  "ok": true,
+  "route": {
+    "hopOff": 0,
+    "hopOn": 0,
+    "length": 4.923927194931857,
+    "points": [
+      [
+        -2,
+        0,
+      ],
+      [
+        -1.25,
+        -0.8500000000000001,
+      ],
+      [
+        1.25,
+        -0.8500000000000001,
+      ],
+      [
+        2,
+        0.2,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`home navigation: exact routes > corner to corner 1`] = `
+{
+  "ok": true,
+  "route": {
+    "hopOff": 0,
+    "hopOn": 0,
+    "length": 7.733653992654546,
+    "points": [
+      [
+        -2.5,
+        -2.5,
+      ],
+      [
+        1.3500000000000005,
+        -0.75,
+      ],
+      [
+        2.25,
+        0.8500000000000001,
+      ],
+      [
+        2.5,
+        2.5,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`home navigation: exact routes > off the perch 1`] = `
+{
+  "ok": true,
+  "route": {
+    "hopOff": 0.5700877125495687,
+    "hopOn": 0,
+    "length": 5.612575238521271,
+    "points": [
+      [
+        1.5499999999999998,
+        0.6500000000000004,
+      ],
+      [
+        1.3500000000000005,
+        -0.75,
+      ],
+      [
+        1.1500000000000004,
+        -0.8500000000000001,
+      ],
+      [
+        -1.5499999999999998,
+        -0.8500000000000001,
+      ],
+      [
+        -2.5,
+        0,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`home navigation: exact routes > onto the perch 1`] = `
+{
+  "ok": true,
+  "route": {
+    "hopOff": 0,
+    "hopOn": 0.5700877125495688,
+    "length": 3.216364407215078,
+    "points": [
+      [
+        -2,
+        2,
+      ],
+      [
+        1.1500000000000004,
+        1.3500000000000005,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`home navigation: exact routes > the same spot 1`] = `
+{
+  "ok": true,
+  "route": {
+    "hopOff": 0,
+    "hopOn": 0,
+    "length": 0,
+    "points": [
+      [
+        2,
+        2,
+      ],
+      [
+        2,
+        2,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`home navigation: exact routes > the starter room 1`] = `
+{
+  "ok": true,
+  "route": {
+    "hopOff": 0,
+    "hopOn": 0,
+    "length": 3.989480697743507,
+    "points": [
+      [
+        0,
+        0,
+      ],
+      [
+        0.8500000000000001,
+        -1.8499999999999999,
+      ],
+      [
+        1.1500000000000004,
+        -2.25,
+      ],
+      [
+        2.25,
+        -2.25,
+      ],
+      [
+        2.5,
+        -2,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`home navigation: exact routes > the starter room, across 1`] = `
+{
+  "nearest": 5.303300858899107,
+  "ok": false,
+  "reason": "unreachable",
+}
+`;

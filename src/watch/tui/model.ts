@@ -138,132 +138,11 @@ function fmtDuration(ms: number): string {
  */
 export function applyEvent(state: WatchState, event: WatchEvent, backfill = false): WatchState {
   switch (event.type) {
-    case "transcript": {
-      const group = isGroupKey(event.sessionKey);
-      if (event.role === "assistant") {
-        const { visible } = stripTrailingNoReply(event.text);
-        if (isSilentReply(event.text) || visible.length === 0) {
-          return pushItem(state, {
-            ts: event.ts,
-            kind: "notice",
-            text: "tomo stayed quiet (NO_REPLY)",
-            sessionKey: event.sessionKey,
-            isGroup: group,
-          });
-        }
-        return pushItem(state, {
-          ts: event.ts,
-          kind: "assistant",
-          text: visible,
-          meta: `→ ${event.channel}`,
-          sessionKey: event.sessionKey,
-          isGroup: group,
-        });
-      }
-      return pushItem(state, {
-        ts: event.ts,
-        kind: "user",
-        text: event.text,
-        meta: `${event.sender ? `${event.sender} · ` : ""}${event.channel}`,
-        sessionKey: event.sessionKey,
-        isGroup: group,
-      });
-    }
-
-    case "turn.start": {
-      // A fresh turn on this session invalidates any stats stash left by a
-      // previous turn that ended without consuming it (thrown errors).
-      const pendingStats = { ...state.pendingStats };
-      delete pendingStats[event.sessionKey];
-      return {
-        ...state,
-        pendingStats,
-        inFlight: {
-          ...state.inFlight,
-          [event.sessionKey]: { sessionKey: event.sessionKey, source: event.source, startedAt: event.ts },
-        },
-      };
-    }
-
-    case "turn.end": {
-      const inFlight = { ...state.inFlight };
-      delete inFlight[event.sessionKey];
-      const stats = state.pendingStats[event.sessionKey];
-      const pendingStats = { ...state.pendingStats };
-      delete pendingStats[event.sessionKey];
-      let next: WatchState = {
-        ...state,
-        inFlight,
-        pendingStats,
-        turnsToday: backfill ? state.turnsToday : state.turnsToday + 1,
-      };
-      next = pushItem(next, {
-        ts: event.ts,
-        kind: "turn",
-        text: `turn ${event.ok ? "done" : "failed"} (${event.source})`,
-        meta: fmtDuration(event.durationMs) + (stats ? statsMeta(stats) : ""),
-        sessionKey: event.sessionKey,
-        status: event.ok ? "ok" : "error",
-        matchKey: `turn:${event.sessionKey}`,
-        isGroup: isGroupKey(event.sessionKey),
-      });
-      return next;
-    }
-
-    case "turn.stats": {
-      const withVitals: WatchState = {
-        ...state,
-        contextUsed: event.contextUsed,
-        contextMax: event.contextMax,
-        costTodayUsd: backfill ? state.costTodayUsd : state.costTodayUsd + event.costUsd,
-      };
-      // Stats normally precede this turn's turn.end: while a turn is in
-      // flight for this session, always stash for the row it will create.
-      // Scanning the feed instead would annotate an older same-session row
-      // (a prior turn that failed before its stats fired). Only when nothing
-      // is in flight (replayed history with a different interleaving) is
-      // annotating an existing row safe.
-      if (!withVitals.inFlight[event.sessionKey]) {
-        for (let i = withVitals.feed.length - 1; i >= 0; i--) {
-          const item = withVitals.feed[i];
-          if (item?.matchKey === `turn:${event.sessionKey}` && item.kind === "turn" && !item.meta?.includes("$")) {
-            const feed = [...withVitals.feed];
-            feed[i] = { ...item, meta: `${item.meta ?? ""}${statsMeta(event)}` };
-            return { ...withVitals, feed };
-          }
-        }
-      }
-      return {
-        ...withVitals,
-        pendingStats: {
-          ...withVitals.pendingStats,
-          [event.sessionKey]: { costUsd: event.costUsd, contextUsed: event.contextUsed, contextMax: event.contextMax },
-        },
-      };
-    }
-
-    case "tool.start": {
-      const current = event.sessionKey ? state.inFlight[event.sessionKey] : undefined;
-      const withActivity = current
-        ? {
-          ...state,
-          inFlight: {
-            ...state.inFlight,
-            [current.sessionKey]: { ...current, activity: `${event.agent ? `${event.agent} · ` : ""}${event.detail ?? event.tool}` },
-          },
-        }
-        : state;
-      return pushItem(withActivity, {
-        ts: event.ts,
-        kind: "tool",
-        text: `${event.agent ? `${event.agent} · ` : ""}${event.detail ?? event.tool}`,
-        sessionKey: event.sessionKey,
-        status: "pending",
-        matchKey: `tool:${event.sessionKey ?? ""}:${event.tool}`,
-        isGroup: isGroupKey(event.sessionKey),
-      });
-    }
-
+    case "transcript": return pushItem(state, transcriptItem(event));
+    case "turn.start": return turnStarted(state, event);
+    case "turn.end": return turnEnded(state, event, backfill);
+    case "turn.stats": return turnStats(state, event, backfill);
+    case "tool.start": return toolStarted(state, event);
     case "tool.end":
       return resolveItem(
         state,
@@ -271,7 +150,6 @@ export function applyEvent(state: WatchState, event: WatchEvent, backfill = fals
         event.ok ? "ok" : "error",
         event.durationMs !== undefined ? fmtDuration(event.durationMs) : undefined,
       );
-
     case "cron.fired":
       return pushItem(state, {
         ts: event.ts,
@@ -280,13 +158,10 @@ export function applyEvent(state: WatchState, event: WatchEvent, backfill = fals
         status: "pending",
         matchKey: `cron:${event.jobId}`,
       });
-
     case "cron.done":
       return resolveItem(state, `cron:${event.jobId}`, event.ok ? "ok" : "error");
-
     case "heartbeat":
       return pushItem(state, { ts: event.ts, kind: "heartbeat", text: "continuity heartbeat" });
-
     case "compact":
       return pushItem(state, {
         ts: event.ts,
@@ -298,16 +173,124 @@ export function applyEvent(state: WatchState, event: WatchEvent, backfill = fals
         sessionKey: event.sessionKey,
         isGroup: isGroupKey(event.sessionKey),
       });
-
     case "issue":
       return pushItem(
         { ...state, lastIssue: event },
         { ts: event.ts, kind: "issue", text: event.msg, status: event.level === "error" ? "error" : undefined },
       );
-
     default:
       return state;
   }
+}
+
+type EventOf<T extends WatchEvent["type"]> = Extract<WatchEvent, { type: T }>;
+
+/** A message's row: the owner's or a member's words, Tomo's reply, or a note that it stayed quiet. */
+function transcriptItem(event: EventOf<"transcript">): Omit<FeedItem, "id"> {
+  const group = isGroupKey(event.sessionKey);
+  if (event.role === "assistant") {
+    const { visible } = stripTrailingNoReply(event.text);
+    if (isSilentReply(event.text) || visible.length === 0) {
+      return { ts: event.ts, kind: "notice", text: "tomo stayed quiet (NO_REPLY)", sessionKey: event.sessionKey, isGroup: group };
+    }
+    return { ts: event.ts, kind: "assistant", text: visible, meta: `→ ${event.channel}`, sessionKey: event.sessionKey, isGroup: group };
+  }
+  return {
+    ts: event.ts,
+    kind: "user",
+    text: event.text,
+    meta: `${event.sender ? `${event.sender} · ` : ""}${event.channel}`,
+    sessionKey: event.sessionKey,
+    isGroup: group,
+  };
+}
+
+function turnStarted(state: WatchState, event: EventOf<"turn.start">): WatchState {
+  // A fresh turn on this session invalidates any stats stash left by a
+  // previous turn that ended without consuming it (thrown errors).
+  const pendingStats = { ...state.pendingStats };
+  delete pendingStats[event.sessionKey];
+  return {
+    ...state,
+    pendingStats,
+    inFlight: {
+      ...state.inFlight,
+      [event.sessionKey]: { sessionKey: event.sessionKey, source: event.source, startedAt: event.ts },
+    },
+  };
+}
+
+function turnEnded(state: WatchState, event: EventOf<"turn.end">, backfill: boolean): WatchState {
+  const inFlight = { ...state.inFlight };
+  delete inFlight[event.sessionKey];
+  const stats = state.pendingStats[event.sessionKey];
+  const pendingStats = { ...state.pendingStats };
+  delete pendingStats[event.sessionKey];
+  const next: WatchState = {
+    ...state,
+    inFlight,
+    pendingStats,
+    turnsToday: backfill ? state.turnsToday : state.turnsToday + 1,
+  };
+  return pushItem(next, {
+    ts: event.ts,
+    kind: "turn",
+    text: `turn ${event.ok ? "done" : "failed"} (${event.source})`,
+    meta: fmtDuration(event.durationMs) + (stats ? statsMeta(stats) : ""),
+    sessionKey: event.sessionKey,
+    status: event.ok ? "ok" : "error",
+    matchKey: `turn:${event.sessionKey}`,
+    isGroup: isGroupKey(event.sessionKey),
+  });
+}
+
+function turnStats(state: WatchState, event: EventOf<"turn.stats">, backfill: boolean): WatchState {
+  const withVitals: WatchState = {
+    ...state,
+    contextUsed: event.contextUsed,
+    contextMax: event.contextMax,
+    costTodayUsd: backfill ? state.costTodayUsd : state.costTodayUsd + event.costUsd,
+  };
+  // Stats normally precede this turn's turn.end: while a turn is in
+  // flight for this session, always stash for the row it will create.
+  // Scanning the feed instead would annotate an older same-session row
+  // (a prior turn that failed before its stats fired). Only when nothing
+  // is in flight (replayed history with a different interleaving) is
+  // annotating an existing row safe.
+  if (!withVitals.inFlight[event.sessionKey]) {
+    for (let i = withVitals.feed.length - 1; i >= 0; i--) {
+      const item = withVitals.feed[i];
+      if (item?.matchKey === `turn:${event.sessionKey}` && item.kind === "turn" && !item.meta?.includes("$")) {
+        const feed = [...withVitals.feed];
+        feed[i] = { ...item, meta: `${item.meta ?? ""}${statsMeta(event)}` };
+        return { ...withVitals, feed };
+      }
+    }
+  }
+  return {
+    ...withVitals,
+    pendingStats: {
+      ...withVitals.pendingStats,
+      [event.sessionKey]: { costUsd: event.costUsd, contextUsed: event.contextUsed, contextMax: event.contextMax },
+    },
+  };
+}
+
+function toolStarted(state: WatchState, event: EventOf<"tool.start">): WatchState {
+  const current = event.sessionKey ? state.inFlight[event.sessionKey] : undefined;
+  const text = `${event.agent ? `${event.agent} · ` : ""}${event.detail ?? event.tool}`;
+  const withActivity = current
+    ? { ...state, inFlight: { ...state.inFlight, [current.sessionKey]: { ...current, activity: text } } }
+    : state;
+  return pushItem(withActivity, {
+    ts: event.ts,
+    kind: "tool",
+    text,
+    sessionKey: event.sessionKey,
+    status: "pending",
+    matchKey: `tool:${event.sessionKey ?? ""}:${event.tool}`,
+    isGroup: isGroupKey(event.sessionKey),
+  });
 }
 
 /**

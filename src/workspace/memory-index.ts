@@ -316,82 +316,117 @@ export interface CollectOptions {
 
 /** Never follows a symlink; sorted by path so the list stays stable. */
 export function collectMemoryFiles(opts: CollectOptions): { entries: MemoryFileEntry[]; truncated: boolean; unreadableDirs: string[] } {
-  const now = opts.now ?? Date.now;
-  const deadline = now() + (opts.budgetMs ?? 500);
-  const maxFiles = opts.maxFiles ?? 5000;
-  const maxBytes = opts.maxFileBytes ?? 1024 * 1024;
-  const prefix = opts.prefix ? foldPath(opts.prefix.replace(/\/+$/, "")) : "";
-  const entries: MemoryFileEntry[] = [];
-  const unreadableDirs: string[] = [];
-  let truncated = false;
-  const skipped = (rel: string, folder: boolean): boolean => (opts.excludePrivate
-      && (isPrivateMemoryPath(rel) || isOtherGroupMemoryPath(rel, opts.ownGroupDir, folder)))
-    || (!opts.ownFolder && (isPeopleMemoryPath(rel) || isIncomingMemoryPath(rel)))
-    || (opts.skipGroups === true && folded(rel)[0] === GROUPS_MEMORY_SUBDIR);
-  const underPrefix = (rel: string): boolean => {
-    if (!prefix) return true;
-    const f = foldPath(rel);
-    return f === prefix || f.startsWith(`${prefix}/`) || prefix.startsWith(`${f}/`);
-  };
-  const walk = (relDir: string, depth: number): void => {
+  const walk = new MemoryWalk(opts);
+  walk.folder("", 0);
+  const { entries, truncated, unreadableDirs } = walk;
+  // By whole path (a folder's walk would put work/a.md before work.md).
+  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { entries, truncated, unreadableDirs };
+}
+
+/** One walk of memory/ for collectMemoryFiles: what it found, and whether it stopped short. */
+class MemoryWalk {
+  readonly entries: MemoryFileEntry[] = [];
+  readonly unreadableDirs: string[] = [];
+  truncated = false;
+  private readonly now: () => number;
+  private readonly deadline: number;
+  private readonly maxFiles: number;
+  private readonly maxBytes: number;
+  private readonly prefix: string;
+
+  constructor(private readonly opts: CollectOptions) {
+    this.now = opts.now ?? Date.now;
+    this.deadline = this.now() + (opts.budgetMs ?? 500);
+    this.maxFiles = opts.maxFiles ?? 5000;
+    this.maxBytes = opts.maxFileBytes ?? 1024 * 1024;
+    this.prefix = opts.prefix ? foldPath(opts.prefix.replace(/\/+$/, "")) : "";
+  }
+
+  folder(relDir: string, depth: number): void {
+    const { opts } = this;
     let names: string[];
     try { names = readdirSync(relDir ? join(opts.memoryDir, relDir) : opts.memoryDir); } catch (err) {
       // A folder that can't be read is not an empty one: say so, so it doesn't read as its files being deleted.
-      if (!isEnoent(err)) unreadableDirs.push(relDir);
+      if (!isEnoent(err)) this.unreadableDirs.push(relDir);
       return;
     }
     names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     for (const name of names) {
-      if (entries.length >= maxFiles || now() > deadline) { truncated = true; return; }
+      if (this.entries.length >= this.maxFiles || this.now() > this.deadline) { this.truncated = true; return; }
       if (name.startsWith(".")) continue;
       const rel = relDir ? `${relDir}/${name}` : name;
-      if (!underPrefix(rel)) continue;
+      if (!this.underPrefix(rel)) continue;
       let st;
       try { st = lstatSync(join(opts.memoryDir, rel)); } catch (err) {
         // Listed and not examinable (a folder that can be read but not searched): not gone.
-        if (!isEnoent(err) && !skipped(rel, false) && !skipped(rel, true) && !unreadableDirs.includes(relDir)) unreadableDirs.push(relDir);
+        if (!isEnoent(err) && !this.skipped(rel, false) && !this.skipped(rel, true) && !this.unreadableDirs.includes(relDir)) this.unreadableDirs.push(relDir);
         continue;
       }
-      if (st.isSymbolicLink() || skipped(rel, st.isDirectory())) continue;
+      if (st.isSymbolicLink() || this.skipped(rel, st.isDirectory())) continue;
       if (st.isDirectory()) {
-        // Nothing under journal/ or archive/ can be listed: without includeUnlisted, don't spend the budget there.
-        if (!opts.includeUnlisted && ["journal", "archive"].includes(foldPath(name))) continue;
-        if (opts.skipJournal && foldPath(name) === "journal") continue;
-        if (isSpaceMemoryPath(rel) && !opts.includeSpaces && !(prefix && isSpaceMemoryPath(prefix))) continue;
-        if (depth < 8) walk(rel, depth + 1);
+        if (this.entersFolder(name, rel) && depth < 8) this.folder(rel, depth + 1);
         continue;
       }
-      if (!st.isFile() || !/\.md$/i.test(name)) continue;
-      if (isCoreMemoryPath(rel) && !opts.includeCores) continue;
-      const listed = isListedMemoryPath(rel);
-      if (!listed && !opts.includeUnlisted && !(opts.includeCores && isCoreMemoryPath(rel))) continue;
-      if (prefix && foldPath(rel) !== prefix && !foldPath(rel).startsWith(`${prefix}/`)) continue;
-      let content: Buffer;
-      let partial: boolean;
-      try {
-        const read = readMemoryFile(join(opts.memoryDir, rel), opts.memoryDir, opts.excludePrivate, opts.ownGroupDir, opts.headBytes, opts.ownFolder);
-        if (read === null || "refused" in read) continue;
-        content = read.bytes;
-        partial = read.partial === true;
-      } catch {
-        if (opts.reportUnreadable) entries.push({ path: rel, version: "", bytes: 0, listed, unreadable: true });
-        continue;
-      }
-      const description = content.length <= maxBytes ? parseDescription(content.toString("utf8")) : undefined;
-      entries.push({
-        path: rel,
-        ...(description !== undefined ? { description } : {}),
-        version: opts.headBytes !== undefined ? "" : memoryVersion(content),
-        bytes: partial ? st.size : content.length,
-        listed,
-        ...(opts.withContent ? { content } : {}),
-      });
+      if (st.isFile() && this.wantsFile(name, rel)) this.file(rel, st.size);
     }
-  };
-  walk("", 0);
-  // By whole path (a folder's walk would put work/a.md before work.md).
-  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { entries, truncated, unreadableDirs };
+  }
+
+  private skipped(rel: string, folder: boolean): boolean {
+    const { opts } = this;
+    return (opts.excludePrivate
+      && (isPrivateMemoryPath(rel) || isOtherGroupMemoryPath(rel, opts.ownGroupDir, folder)))
+      || (!opts.ownFolder && (isPeopleMemoryPath(rel) || isIncomingMemoryPath(rel)))
+      || (opts.skipGroups === true && folded(rel)[0] === GROUPS_MEMORY_SUBDIR);
+  }
+
+  private underPrefix(rel: string): boolean {
+    const { prefix } = this;
+    if (!prefix) return true;
+    const f = foldPath(rel);
+    return f === prefix || f.startsWith(`${prefix}/`) || prefix.startsWith(`${f}/`);
+  }
+
+  private entersFolder(name: string, rel: string): boolean {
+    const { opts, prefix } = this;
+    // Nothing under journal/ or archive/ can be listed: without includeUnlisted, don't spend the budget there.
+    if (!opts.includeUnlisted && ["journal", "archive"].includes(foldPath(name))) return false;
+    if (opts.skipJournal && foldPath(name) === "journal") return false;
+    return !(isSpaceMemoryPath(rel) && !opts.includeSpaces && !(prefix && isSpaceMemoryPath(prefix)));
+  }
+
+  private wantsFile(name: string, rel: string): boolean {
+    const { opts, prefix } = this;
+    if (!/\.md$/i.test(name)) return false;
+    if (isCoreMemoryPath(rel) && !opts.includeCores) return false;
+    if (!isListedMemoryPath(rel) && !opts.includeUnlisted && !(opts.includeCores && isCoreMemoryPath(rel))) return false;
+    return !(prefix && foldPath(rel) !== prefix && !foldPath(rel).startsWith(`${prefix}/`));
+  }
+
+  private file(rel: string, size: number): void {
+    const { opts } = this;
+    const listed = isListedMemoryPath(rel);
+    let content: Buffer;
+    let partial: boolean;
+    try {
+      const read = readMemoryFile(join(opts.memoryDir, rel), opts.memoryDir, opts.excludePrivate, opts.ownGroupDir, opts.headBytes, opts.ownFolder);
+      if (read === null || "refused" in read) return;
+      content = read.bytes;
+      partial = read.partial === true;
+    } catch {
+      if (opts.reportUnreadable) this.entries.push({ path: rel, version: "", bytes: 0, listed, unreadable: true });
+      return;
+    }
+    const description = content.length <= this.maxBytes ? parseDescription(content.toString("utf8")) : undefined;
+    this.entries.push({
+      path: rel,
+      ...(description !== undefined ? { description } : {}),
+      version: opts.headBytes !== undefined ? "" : memoryVersion(content),
+      bytes: partial ? size : content.length,
+      listed,
+      ...(opts.withContent ? { content } : {}),
+    });
+  }
 }
 
 // ------------------------------------------------------------ the prompt list
@@ -452,6 +487,29 @@ function groupKeyOfPath(path: string): string | undefined {
 export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts: MemoryFilesListOptions): string[] {
   const shown = entries.filter((e) => e.listed && !(opts.audience === "shared"
     && (isPrivateMemoryPath(e.path) || folded(e.path)[0] === GROUPS_MEMORY_SUBDIR)));
+  const items = listItems(shown, opts);
+  if (items.length === 0) return [NO_TOPIC_FILES];
+  // The cut leaves room for its own line and one notice line after the list
+  // (memoryFilesLines), each at most LIST_NOTE_MAX_BYTES: paths in them are shortened.
+  const budget = LIST_BUDGET_KB * 1024 - 2 * LIST_NOTE_MAX_BYTES;
+  let bytes = 0;
+  let count = 0;
+  for (const item of items) {
+    const next = bytes + Buffer.byteLength(item.line, "utf8") + (count > 0 ? 1 : 0);
+    if (next > budget) break;
+    bytes = next;
+    count++;
+  }
+  const lines = items.slice(0, count).map((i) => i.line);
+  if (count < items.length) lines.push(cutLine(items.slice(count)));
+  return lines;
+}
+
+/** A line of the list, how many files it stands for, and the folder it is in. */
+interface ListItem { line: string; files: number; dir: string }
+
+/** One line per file, per group folder, and per folder holding more than LIST_FOLD_FILES files, in path order. */
+function listItems(shown: readonly MemoryFileEntry[], opts: MemoryFilesListOptions): ListItem[] {
   const groupCounts = new Map<string, number>();
   const foldCounts = new Map<string, number>();
   // Per folded line: how many of its files could not be read, so a folded line still says so.
@@ -469,8 +527,7 @@ export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts:
   };
   const readme = (dir: string): string | undefined =>
     shown.find((e) => foldPath(e.path) === foldPath(`${dir}/README.md`))?.description;
-  // Each item: its line and how many files it stands for.
-  const items: Array<{ line: string; files: number; dir: string }> = [];
+  const items: ListItem[] = [];
   const emitted = new Set<string>();
   for (const e of shown) {
     const g = groupKeyOfPath(e.path);
@@ -495,23 +552,12 @@ export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts:
     const text = e.unreadable ? "⚠ could not be read just now" : e.description ?? NO_DESCRIPTION;
     items.push({ line: `- ${e.path} — ${text}`, files: 1, dir: e.path.split("/").slice(0, -1).join("/") });
   }
-  if (items.length === 0) return [NO_TOPIC_FILES];
-  // The cut leaves room for its own line and one notice line after the list
-  // (memoryFilesLines), each at most LIST_NOTE_MAX_BYTES: paths in them are shortened.
-  const budget = LIST_BUDGET_KB * 1024 - 2 * LIST_NOTE_MAX_BYTES;
-  let bytes = 0;
-  let count = 0;
-  for (const item of items) {
-    const next = bytes + Buffer.byteLength(item.line, "utf8") + (count > 0 ? 1 : 0);
-    if (next > budget) break;
-    bytes = next;
-    count++;
-  }
-  const lines = items.slice(0, count).map((i) => i.line);
-  if (count === items.length) return lines;
-  const rest = items.slice(count);
+  return items;
+}
+
+/** The line that counts what the cut left out, and names the folder all of it shares, if any. */
+function cutLine(rest: readonly ListItem[]): string {
   const n = rest.reduce((sum, i) => sum + i.files, 0);
-  // The folder all the unlisted ones share, if any.
   const dirs = rest.map((i) => i.dir.split("/").filter(Boolean));
   const common: string[] = [];
   const [firstDir = []] = dirs;
@@ -520,6 +566,5 @@ export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts:
     common.push(part);
   }
   const where = common.length > 0 ? ` under ${shortPath(`${common.join("/")}/`)}` : "";
-  lines.push(`(${n} more ${n === 1 ? "file" : "files"}${where} not listed: memory_list shows them)`);
-  return lines;
+  return `(${n} more ${n === 1 ? "file" : "files"}${where} not listed: memory_list shows them)`;
 }

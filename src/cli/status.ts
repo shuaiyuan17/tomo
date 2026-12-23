@@ -157,28 +157,7 @@ function describeExit(exit: Pick<UncleanExit, "state" | "at" | "problem">, now: 
 }
 
 export function renderStatusReport(r: StatusReport, now = Date.now()): string {
-  const lines: string[] = [];
-
-  const autostart = r.daemon.autostart ? " [autostart]" : "";
-  if (r.daemon.pid) {
-    const uptime = r.daemon.uptimeMs !== null ? `, up ${formatDuration(r.daemon.uptimeMs)}` : "";
-    lines.push(`Tomo v${r.version} — running (PID ${r.daemon.pid}${uptime})${autostart}`);
-    if (r.previousExit) {
-      lines.push(`Restarted after the last ${describeExit(r.previousExit, now)}`);
-    }
-  } else {
-    const note = r.daemon.autostart ? " — autostart is enabled, it will start at next login" : "";
-    lines.push(`Tomo v${r.version} — not running${note}`);
-    if (r.lastExit) {
-      lines.push(`Last ${describeExit(r.lastExit, now)}`);
-      if (r.lastExit.problem?.fix) lines.push(`  Fix: ${r.lastExit.problem.fix}`);
-      // Only the channels that went wrong.
-      const down: Record<string, ChannelHealth> = {};
-      for (const [name, h] of Object.entries(r.lastExit.channels)) if (h.state === "down") down[name] = h;
-      lines.push(...renderChannelHealth(down));
-      if (r.lastExit.waitingForFix) lines.push("Autostart won't retry this on its own: fix it, then run `tomo restart`.");
-    }
-  }
+  const lines: string[] = [...daemonLines(r, now)];
 
   if (r.autostartDrift) {
     lines.push("");
@@ -196,65 +175,80 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
 
   lines.push("");
   lines.push("Channels:");
-  for (const c of r.channels) {
-    const h = c.health;
-    if (!c.configured || !h) {
-      lines.push(`  ${c.name.padEnd(10)} ${c.configured ? "configured" : "not configured"}`);
-    } else if (h.state === "up") {
-      lines.push(`  ${c.name.padEnd(10)} started`);
-    } else if (h.state === "starting") {
-      lines.push(`  ${c.name.padEnd(10)} starting`);
-    } else {
-      lines.push(`  ${c.name.padEnd(10)} DOWN — ${h.problem.reason}`);
-      if (h.problem.fix) lines.push(`  ${"".padEnd(10)} Fix: ${h.problem.fix}`);
-    }
-  }
+  for (const c of r.channels) lines.push(...channelLines(c));
 
   if (r.web) lines.push(`  ${"web".padEnd(10)} ${renderWeb(r.web, now)}`);
   lines.push(...renderImessageChecks(r.imessageChecks, now));
   lines.push(...renderIgnoredTelegramDms(r.ignoredTelegramDms, now));
 
-  if (r.disk) {
-    lines.push("");
-    const free = formatGiB(r.disk.freeBytes);
-    if (r.disk.level === "ok") lines.push(`Disk: ${free} GB free`);
-    else lines.push(`Disk: ${r.disk.level === "critical" ? "CRITICAL" : "LOW"} — ${free} GB free (below ${r.disk.level === "critical" ? r.disk.criticalFreeGB : r.disk.lowFreeGB} GB); backups and archive maintenance are deferred`);
-  }
-
-  lines.push("");
-  if (r.sessions.length === 0) {
-    lines.push("Sessions: none");
-  } else {
-    lines.push(`Sessions (${r.sessions.length} active):`);
-    const width = Math.max(...r.sessions.slice(0, MAX_SESSIONS_SHOWN).map((s) => s.key.length));
-    for (const s of r.sessions.slice(0, MAX_SESSIONS_SHOWN)) {
-      lines.push(`  ${s.key.padEnd(width)}   ctx ${String(s.contextPct).padStart(3)}% · ${s.queries} queries · $${s.costUsd.toFixed(4)}`);
-    }
-    if (r.sessions.length > MAX_SESSIONS_SHOWN) {
-      lines.push(`  …and ${r.sessions.length - MAX_SESSIONS_SHOWN} more`);
-    }
-  }
-
-  lines.push("");
-  if (r.cron.unreadable) {
-    lines.push(`Scheduled tasks: store unreadable (${r.cron.unreadable})`);
-    lines.push("  `tomo cron list` says why; nothing is reported as \"none\" while it cannot be read");
-  } else if (r.cron.total === 0) {
-    lines.push("Scheduled tasks: none");
-  } else {
-    const failing = r.cron.failing ? `, ${r.cron.failing} failing` : "";
-    lines.push(`Scheduled tasks (${r.cron.total} — ${r.cron.enabled} enabled${failing}):`);
-    const shown = r.cron.upcoming.slice(0, MAX_UPCOMING_SHOWN);
-    const width = shown.length ? Math.max(...shown.map((j) => j.name.length)) : 0;
-    for (const j of shown) {
-      lines.push(`  ${j.name.padEnd(width)}   ${formatRelative(j.nextRunAt, now)}`);
-    }
-    if (r.cron.upcoming.length === 0) {
-      lines.push("  no upcoming runs");
-    }
-  }
-
+  if (r.disk) lines.push("", diskLine(r.disk));
+  lines.push("", ...sessionLines(r.sessions));
+  lines.push("", ...cronLines(r.cron, now));
   return lines.join("\n");
+}
+
+/** The first line (running or not), with how the last run ended when it did not stop cleanly. */
+function daemonLines(r: StatusReport, now: number): string[] {
+  const autostart = r.daemon.autostart ? " [autostart]" : "";
+  if (r.daemon.pid) {
+    const uptime = r.daemon.uptimeMs !== null ? `, up ${formatDuration(r.daemon.uptimeMs)}` : "";
+    const lines = [`Tomo v${r.version} — running (PID ${r.daemon.pid}${uptime})${autostart}`];
+    if (r.previousExit) lines.push(`Restarted after the last ${describeExit(r.previousExit, now)}`);
+    return lines;
+  }
+  const note = r.daemon.autostart ? " — autostart is enabled, it will start at next login" : "";
+  const lines = [`Tomo v${r.version} — not running${note}`];
+  if (!r.lastExit) return lines;
+  lines.push(`Last ${describeExit(r.lastExit, now)}`);
+  if (r.lastExit.problem?.fix) lines.push(`  Fix: ${r.lastExit.problem.fix}`);
+  // Only the channels that went wrong.
+  const down: Record<string, ChannelHealth> = {};
+  for (const [name, h] of Object.entries(r.lastExit.channels)) if (h.state === "down") down[name] = h;
+  lines.push(...renderChannelHealth(down));
+  if (r.lastExit.waitingForFix) lines.push("Autostart won't retry this on its own: fix it, then run `tomo restart`.");
+  return lines;
+}
+
+function channelLines(c: StatusReport["channels"][number]): string[] {
+  const h = c.health;
+  const name = c.name.padEnd(10);
+  if (!c.configured || !h) return [`  ${name} ${c.configured ? "configured" : "not configured"}`];
+  if (h.state === "up") return [`  ${name} started`];
+  if (h.state === "starting") return [`  ${name} starting`];
+  return [`  ${name} DOWN — ${h.problem.reason}`, ...(h.problem.fix ? [`  ${"".padEnd(10)} Fix: ${h.problem.fix}`] : [])];
+}
+
+function diskLine(disk: NonNullable<StatusReport["disk"]>): string {
+  const free = formatGiB(disk.freeBytes);
+  if (disk.level === "ok") return `Disk: ${free} GB free`;
+  const critical = disk.level === "critical";
+  return `Disk: ${critical ? "CRITICAL" : "LOW"} — ${free} GB free (below ${critical ? disk.criticalFreeGB : disk.lowFreeGB} GB); backups and archive maintenance are deferred`;
+}
+
+function sessionLines(sessions: StatusReport["sessions"]): string[] {
+  if (sessions.length === 0) return ["Sessions: none"];
+  const shown = sessions.slice(0, MAX_SESSIONS_SHOWN);
+  const width = Math.max(...shown.map((s) => s.key.length));
+  return [
+    `Sessions (${sessions.length} active):`,
+    ...shown.map((s) => `  ${s.key.padEnd(width)}   ctx ${String(s.contextPct).padStart(3)}% · ${s.queries} queries · $${s.costUsd.toFixed(4)}`),
+    ...(sessions.length > MAX_SESSIONS_SHOWN ? [`  …and ${sessions.length - MAX_SESSIONS_SHOWN} more`] : []),
+  ];
+}
+
+function cronLines(cron: StatusReport["cron"], now: number): string[] {
+  if (cron.unreadable) {
+    return [`Scheduled tasks: store unreadable (${cron.unreadable})`, "  `tomo cron list` says why; nothing is reported as \"none\" while it cannot be read"];
+  }
+  if (cron.total === 0) return ["Scheduled tasks: none"];
+  const failing = cron.failing ? `, ${cron.failing} failing` : "";
+  const shown = cron.upcoming.slice(0, MAX_UPCOMING_SHOWN);
+  const width = shown.length ? Math.max(...shown.map((j) => j.name.length)) : 0;
+  return [
+    `Scheduled tasks (${cron.total} — ${cron.enabled} enabled${failing}):`,
+    ...shown.map((j) => `  ${j.name.padEnd(width)}   ${formatRelative(j.nextRunAt, now)}`),
+    ...(cron.upcoming.length === 0 ? ["  no upcoming runs"] : []),
+  ];
 }
 
 /** Someone wrote to the bot and was ignored: often the owner with a wrong user ID. */

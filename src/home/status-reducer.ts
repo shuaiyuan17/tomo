@@ -117,70 +117,61 @@ export class HomeStatusReducer {
 
   apply(event: WatchEvent): void {
     switch (event.type) {
-      case "turn.start": {
-        const list = this.turns.get(event.sessionKey) ?? [];
-        list.push({ source: turnSource(event.source, event.sessionKey), ...(event.requestId ? { requestId: event.requestId } : {}), startedAt: event.ts });
-        this.turns.set(event.sessionKey, list);
-        // A new turn: the last one's error no longer applies.
-        if (this.trouble.get(event.sessionKey)?.kind === "error") this.trouble.delete(event.sessionKey);
-        return;
-      }
-      case "turn.end":
-        this.closeTurn(event.sessionKey, event.requestId, event.ts, false);
-        return;
-      case "turn.requeue":
-        // Only the declined steer's own turn; never some other open turn.
-        this.closeTurn(event.sessionKey, event.requestId, event.ts, true);
-        return;
-      case "tool.start": {
-        const key = event.sessionKey ?? "";
-        const list = this.tools.get(key) ?? [];
-        const compact = SHELL.has(event.tool) && /\btomo\s+lcm\s+compact\b/.test(event.detail ?? "");
-        list.push({ name: event.tool, kind: toolKind(event.tool), startedAt: event.ts, compact });
-        if (list.length > 64) list.shift();
-        this.tools.set(key, list);
-        if (compact) this.compacting.set(key, event.ts);
-        if (this.trouble.get(key)?.kind === "retry") this.trouble.delete(key);
-        return;
-      }
-      case "tool.end": {
-        const key = event.sessionKey ?? "";
-        const list = this.tools.get(key);
-        if (!list?.length) return;
-        // The latest open one of that name.
-        let index = -1;
-        for (const [i, tool] of list.entries()) if (event.tool === "?" || tool.name === event.tool) index = i;
-        if (index < 0) return;
-        const [closed] = list.splice(index, 1);
-        if (closed?.compact && !list.some((t) => t.compact)) this.compacting.delete(key);
-        if (!list.length) this.tools.delete(key);
-        return;
-      }
+      case "turn.start": this.startTurn(event.sessionKey, event.source, event.requestId, event.ts); return;
+      case "turn.end": this.closeTurn(event.sessionKey, event.requestId, event.ts, false); return;
+      // Only the declined steer's own turn; never some other open turn.
+      case "turn.requeue": this.closeTurn(event.sessionKey, event.requestId, event.ts, true); return;
+      case "tool.start": this.startTool(event.sessionKey ?? "", event.tool, event.detail, event.ts); return;
+      case "tool.end": this.endTool(event.sessionKey ?? "", event.tool); return;
       case "tasks":
         if (event.tasks.length) this.tasks.set(event.sessionKey, event.tasks.slice(0, 256));
         else this.tasks.delete(event.sessionKey);
         return;
-      case "cron.fired":
-        this.cronAt = event.ts;
-        return;
-      case "compact":
-        this.compacting.delete(event.sessionKey ?? "");
-        return;
-      case "sdk": {
-        const key = event.sessionKey ?? "";
-        const signal = event.signal;
-        if (signal.kind === "retry") this.trouble.set(key, { kind: "retry", at: event.ts });
-        else if (signal.kind === "error") this.trouble.set(key, { kind: "error", at: event.ts });
-        else if (signal.kind === "rate_limit") {
-          this.rateLimited = signal.status === "rejected"
-            ? { at: event.ts, ...(signal.resetsAt !== undefined ? { until: signal.resetsAt } : {}) } : undefined;
-        } else if (signal.kind === "compacting") {
-          if (signal.active) this.compacting.set(key, event.ts); else this.compacting.delete(key);
-        }
-        return;
-      }
-      default:
-        return;
+      case "cron.fired": this.cronAt = event.ts; return;
+      case "compact": this.compacting.delete(event.sessionKey ?? ""); return;
+      case "sdk": this.signal(event.sessionKey ?? "", event.signal, event.ts); return;
+      default: return;
+    }
+  }
+
+  private startTurn(key: string, source: string, requestId: string | undefined, at: number): void {
+    const list = this.turns.get(key) ?? [];
+    list.push({ source: turnSource(source, key), ...(requestId ? { requestId } : {}), startedAt: at });
+    this.turns.set(key, list);
+    // A new turn: the last one's error no longer applies.
+    if (this.trouble.get(key)?.kind === "error") this.trouble.delete(key);
+  }
+
+  private startTool(key: string, name: string, detail: string | undefined, at: number): void {
+    const list = this.tools.get(key) ?? [];
+    const compact = SHELL.has(name) && /\btomo\s+lcm\s+compact\b/.test(detail ?? "");
+    list.push({ name, kind: toolKind(name), startedAt: at, compact });
+    if (list.length > 64) list.shift();
+    this.tools.set(key, list);
+    if (compact) this.compacting.set(key, at);
+    if (this.trouble.get(key)?.kind === "retry") this.trouble.delete(key);
+  }
+
+  /** Closes the latest open call of that name ("?": of any name). */
+  private endTool(key: string, name: string): void {
+    const list = this.tools.get(key);
+    if (!list?.length) return;
+    let index = -1;
+    for (const [i, tool] of list.entries()) if (name === "?" || tool.name === name) index = i;
+    if (index < 0) return;
+    const [closed] = list.splice(index, 1);
+    if (closed?.compact && !list.some((t) => t.compact)) this.compacting.delete(key);
+    if (!list.length) this.tools.delete(key);
+  }
+
+  private signal(key: string, signal: Extract<WatchEvent, { type: "sdk" }>["signal"], at: number): void {
+    if (signal.kind === "retry") this.trouble.set(key, { kind: "retry", at });
+    else if (signal.kind === "error") this.trouble.set(key, { kind: "error", at });
+    else if (signal.kind === "rate_limit") {
+      this.rateLimited = signal.status === "rejected"
+        ? { at, ...(signal.resetsAt !== undefined ? { until: signal.resetsAt } : {}) } : undefined;
+    } else if (signal.kind === "compacting") {
+      if (signal.active) this.compacting.set(key, at); else this.compacting.delete(key);
     }
   }
 
@@ -221,16 +212,42 @@ export class HomeStatusReducer {
     for (const [key, list] of this.turns) for (const turn of list) open.push({ ...turn, key });
     open.sort((a, b) => b.startedAt - a.startedAt);
     const lead = open.find((t) => t.source === "owner") ?? open[0];
+    const tool = lead ? this.toolNow(lead.key) : undefined;
+    const { subagents, tasks } = this.visitors(context);
+    const trouble = this.troubleNow();
+    let fill: number | undefined;
+    try { fill = homeFill(context.fill?.()); } catch { /* unknown */ }
 
-    let tool: HomeToolKind | undefined;
+    const working = open.length > 0;
+    return {
+      working,
+      ...(lead ? { by: lead.source } : {}),
+      ...(tool ? { tool } : {}),
+      subagents,
+      tasks,
+      ...(this.cronAt !== undefined ? { cronAt: this.cronAt } : {}),
+      ...(this.nextJobAt !== undefined ? { nextJobAt: this.nextJobAt } : {}),
+      compacting: this.compacting.size > 0,
+      ...(fill !== undefined ? { fill } : {}),
+      ...(trouble ? { trouble } : {}),
+      ...(!working ? { idleSince: this.idleSince } : {}),
+      ...(this.pet ? { pet: this.pet } : {}),
+      at: now,
+    };
+  }
+
+  /** The newest open call of the leading turn's session, else the newest of any session with a turn open. */
+  private toolNow(leadKey: string): HomeToolKind | undefined {
     const newest = (list: OpenTool[] | undefined) => list?.length ? list.reduce((a, b) => (b.startedAt >= a.startedAt ? b : a)) : undefined;
-    if (lead) tool = newest(this.tools.get(lead.key))?.kind;
-    if (!tool && open.length) {
-      let best: OpenTool | undefined;
-      for (const [key, list] of this.tools) if (this.turns.has(key)) { const n = newest(list); if (n && (!best || n.startedAt >= best.startedAt)) best = n; }
-      tool = best?.kind;
-    }
+    const own = newest(this.tools.get(leadKey))?.kind;
+    if (own) return own;
+    let best: OpenTool | undefined;
+    for (const [key, list] of this.tools) if (this.turns.has(key)) { const n = newest(list); if (n && (!best || n.startedAt >= best.startedAt)) best = n; }
+    return best?.kind;
+  }
 
+  /** The visitors (running subagents and sub-sessions, oldest first, cut to MAX_HOME_SUBAGENTS) and the count of other background tasks. */
+  private visitors(context: ReducerContext): { subagents: HomeSubagent[]; tasks: number } {
     const subagents: Array<HomeSubagent & { startedAt: number }> = [];
     let tasks = 0;
     const allowed = new Map<string, boolean>();
@@ -254,31 +271,13 @@ export class HomeStatusReducer {
       subagents.push({ id: subsessionVisitorId(s.id), type: HOME_SUBSESSION_TYPE, ...(text ? { task: text } : {}), ...(full !== undefined ? { fill: full } : {}), startedAt: s.startedAt });
     }
     subagents.sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
+    return { subagents: subagents.slice(0, MAX_HOME_SUBAGENTS).map(({ startedAt: _startedAt, ...rest }) => rest), tasks };
+  }
 
-    let trouble: HomeStatus["trouble"];
-    if (this.rateLimited) trouble = "rate_limit";
-    else if ([...this.trouble.values()].some((t) => t.kind === "error")) trouble = "error";
-    else if (this.trouble.size) trouble = "retry";
-
-    let fill: number | undefined;
-    try { fill = homeFill(context.fill?.()); } catch { /* unknown */ }
-
-    const working = open.length > 0;
-    return {
-      working,
-      ...(lead ? { by: lead.source } : {}),
-      ...(tool ? { tool } : {}),
-      subagents: subagents.slice(0, MAX_HOME_SUBAGENTS).map(({ startedAt: _startedAt, ...rest }) => rest),
-      tasks,
-      ...(this.cronAt !== undefined ? { cronAt: this.cronAt } : {}),
-      ...(this.nextJobAt !== undefined ? { nextJobAt: this.nextJobAt } : {}),
-      compacting: this.compacting.size > 0,
-      ...(fill !== undefined ? { fill } : {}),
-      ...(trouble ? { trouble } : {}),
-      ...(!working ? { idleSince: this.idleSince } : {}),
-      ...(this.pet ? { pet: this.pet } : {}),
-      at: now,
-    };
+  private troubleNow(): HomeStatus["trouble"] {
+    if (this.rateLimited) return "rate_limit";
+    if ([...this.trouble.values()].some((t) => t.kind === "error")) return "error";
+    return this.trouble.size ? "retry" : undefined;
   }
 }
 

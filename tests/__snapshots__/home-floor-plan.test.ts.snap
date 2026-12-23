@@ -94,3 +94,516 @@ Who goes where:
 - The pet (a cat), when Tomo has one: at hall while the pet is sleeping; otherwise at desk-chair at night (outside the window) and while the pet is not hungry; otherwise at rug.
     Walks from rug: to hall: 2.87 m on foot; to desk-chair: it cannot walk (it fades out and back in)."
 `;
+
+exports[`home floor plan > is stable for the scene shapes each section of the plan branches on > an object with more parts than are listed 1`] = `
+""Test study": room 8 m wide × 5 m deep × 3 m high; floor #7a5c3e, walls #e0d6c2, backdrop #101418.
+Light: #fff4e0, from 30° around the room, level 0.7.
+
+Floor plan from above (back wall at the top, the viewer at the bottom; letters are objects, digits are spots):
++------------------------------------------------+  back wall
+|....AAAAAAAAAA..........EEEEEEEEEEEE.HHHHHHHH...|
+|....AAAAAAAABB.......................HHHHHHHH...|
+|....AAAAAAAABB..................................|
+|.......CCCC.....................................|
+|.......CC1C.....................................|
+|...............................................F|
+|...............................................F|
+|G......................II......................F|
+|G..............................................F|
+|G.............................2.....3..........F|
+|G...............................................|
+|..................DDDDDD........................|
+|..................DDDDDD........................|
+|..................DDDDDD........................|
+|.............................................4..|
++------------------------------------------------+  viewer's side
+One column is 0.17 m across, one row 0.33 m deep.
+Legend: A desk, B lamp, C (chair), D big-chair, E window, F board, G poster, H shelf, I tree, 1 spot desk-chair, 2 spot rug, 3 spot seat-1, 4 spot hall.
+
+Floor Tomo and the visitors can walk on (Tomo's size): . floor one of their spots leads to, # in the way, ~ floor none of them gets to, digits are spots.
++------------------------------------------------+
+|#..############.....................############|
+|#..############................................#|
+|#..############................................#|
+|#.....######...................................#|
+|#.....###1##...................................#|
+|#..............................................#|
+|#..............................................#|
+|#..............................................#|
+|#..............................................#|
+|#.............................2.....3..........#|
+|#..............................................#|
+|#................########......................#|
+|#................########......................#|
+|#.................######.......................#|
+|#.................######.....................4.#|
++------------------------------------------------+
+
+Floor the pet can walk on (the pet's size): . floor one of its spots leads to, # in the way, ~ floor none of them gets to, digits are spots.
++------------------------------------------------+
+|....##########..................................|
+|....##########..................................|
+|....##########..................................|
+|.......####.....................................|
+|.......##1#.....................................|
+|................................................|
+|................................................|
+|................................................|
+|................................................|
+|..............................2.....3...........|
+|................................................|
+|..................######........................|
+|..................######........................|
+|................................................|
+|.............................................4..|
++------------------------------------------------+
+
+Objects (9):
+- [A] desk: box 1.6×0.75×0.8 m, #8a6244; back left, base at (-2.5, 0, -1.9), top at 0.75 m.
+- [B] lamp: cylinder 0.15×0.5×0.15 m, #ddcc88; back left, base at (-1.9, 0.75, -1.9), top at 1.25 m; on desk.
+    glows #ffd27a while working and except while working for the owner
+    pulses by 20% while in trouble (retrying, rate-limited or errored)
+- [C] (chair): a chair, turned (0, 180, 0)°; back left, base at (-2.5, 0, -1.1), top at 0.95 m, takes up 0.5 m wide × 0.5 m deep × 0.95 m high.
+- [D] big-chair: a chair, scaled ×1.5; front centre, base at (-0.5, 0, 1.6), top at 1.43 m, takes up 0.75 m wide × 0.75 m deep × 1.43 m high.
+- [E] window: window 1.8×1.2 m (the app draws the sky in it), frame #ffffff; back centre, base at (1, 1.1, -2.47), top at 2.3 m.
+    turns #8899aa while it is raining outside
+- [F] board: sign "Next job {next_job}" 1.6×0.3 m, #111111, on #f5f0e6, turned (0, -90, 0)°; right side, base at (3.9, 1.6, 0), top at 1.9 m.
+- [G] poster: picture poster.png 0.8×1 m, turned (0, 90, 0)°; left side, base at (-3.95, 1.2, 0.5), top at 2.2 m.
+- [H] shelf: group of 2 parts; back right, base at (2.8, 0.5, -2.3), top at 0.94 m, takes up 1.2 m wide × 0.3 m deep × 0.44 m high.
+      part: box 1.2×0.04×0.3 m at (0, 0, 0)
+      part: box 1.2×0.04×0.3 m at (0, 0.4, 0); hidden at night (outside the window)
+- [I] tree: group of 3 parts; middle of the room, base at (0, 0, 0), top at 0.1 m, takes up 0.1 m wide × 0.1 m deep × 0.1 m high.
+      part branch-0: box 0.1×0.1×0.1 m at (0, 0, 0)
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+      part branch-1: box 0.1×0.1×0.1 m at (0, 0, 0)
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+          part: sphere 0.05×0.05×0.05 m at (0, 0, 0); bobs up and down by 0.1 m while idle
+      …and 9 more parts.
+
+Kinds (4): chair (2 parts: box 0.5×0.45×0.5 m, #553311; box 0.5×0.5×0.05 m), me (1 part: sphere 0.6×0.6×0.6 m, #5f7a4f), guest (2 parts: cone 0.4×0.7×0.4 m, #c98a4b; sign "{task}" 1.6×0.15 m), cat (1 part: sphere 0.3×0.25×0.4 m, #333333).
+
+Spots (4):
+- 1 desk-chair: at (-2.5, 0, -1.1), back left, facing 180° (toward the back wall); cannot be walked to or from (it fades out and back in).
+- 2 rug: at (1, 0, 0.8), middle of the room, facing 0° (toward the viewer); on the floor.
+- 3 seat-1: at (2, 0, 0.5), right side, facing 270° (toward the left wall); on the floor.
+- 4 hall: at (3.5, 0, 2.2), front right, facing 0° (toward the viewer); on the floor.
+
+Who goes where:
+- Tomo (a me): at desk-chair while working; otherwise at seat-1 just after a scheduled job fires; otherwise at rug.
+    Walks from rug: to desk-chair: it cannot walk (it fades out and back in); to seat-1: 1.04 m on foot.
+- Subagents (a guest; explore as a guest): one each at seat-1, in order; the rest wait at hall.
+    Walks from hall: to seat-1: 2.23 m on foot.
+- The pet (a cat), when Tomo has one: at hall while the pet is sleeping; otherwise at desk-chair at night (outside the window) and while the pet is not hungry; otherwise at rug.
+    Walks from rug: to hall: 2.87 m on foot; to desk-chair: it cannot walk (it fades out and back in)."
+`;
+
+exports[`home floor plan > is stable for the scene shapes each section of the plan branches on > bare room 1`] = `
+"room 3 m wide × 6 m deep × 2.5 m high; floor #a9825b, walls #d9cdb6.
+
+Floor plan from above (back wall at the top, the viewer at the bottom; letters are objects, digits are spots):
++------------------------+  back wall
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
+|........................|
++------------------------+  viewer's side
+One column is 0.13 m across, one row 0.25 m deep.
+
+Objects (0):
+  (none)
+
+Spots (0):
+  (none)
+
+Who goes where:
+  Nobody: there are no characters, so Tomo is not drawn."
+`;
+
+exports[`home floor plan > is stable for the scene shapes each section of the plan branches on > characters wandering, many spots, an object outside and one on nothing 1`] = `
+""Test study": room 8 m wide × 5 m deep × 3 m high; floor #7a5c3e, walls #e0d6c2, backdrop #101418.
+Light: default colour.
+
+Floor plan from above (back wall at the top, the viewer at the bottom; letters are objects, digits are spots):
++------------------------------------------------+  back wall
+|....AAAAAAAAAA..........EEEEEEEEEEEE.HHHHHHHH...|
+|....AAAAAAAABB.......................HHHHHHHH...|
+|....AAAAAAAABB..................................|
+|.......CCCC.....................................|
+|.......CC1C.....................................|
+|...............................................F|
+|...............................................F|
+|G......................JJ......................F|
+|G..............................................F|
+|G.............................2.....3..........F|
+|G...............................................|
+|..................DDDDDD........................|
+|..................DDDDDD........................|
+|......5..6..7..8..9DD*DD*..*....................|
+|.............................................4..|
++------------------------------------------------+  viewer's side
+One column is 0.17 m across, one row 0.33 m deep.
+Legend: A desk, B lamp, C (chair), D big-chair, E window, F board, G poster, H shelf, I ghost, J floating, 1 spot desk-chair, 2 spot rug, 3 spot seat-1, 4 spot hall, 5 spot extra-0, 6 spot extra-1, 7 spot extra-2, 8 spot extra-3, 9 spot extra-4, * spot extra-5, * spot extra-6, * spot extra-7.
+
+Floor Tomo can walk on (a 0.25 m footprint radius, 1.2 m tall): . floor one of its spots leads to, # in the way, ~ floor none of them gets to, digits are spots.
++------------------------------------------------+
+|#..############.....................############|
+|#..############................................#|
+|#..############................................#|
+|#.....######...................................#|
+|#.....###1##...................................#|
+|#..............................................#|
+|#..............................................#|
+|#.....................####.....................#|
+|#..............................................#|
+|#.............................2.....3..........#|
+|#..............................................#|
+|#................########......................#|
+|#................########......................#|
+|#.....5..6..7..8..9##*##*..*...................#|
+|#.................######.....................4.#|
++------------------------------------------------+
+
+Floor the visitors and momo can walk on (Tomo's size): . floor one of their spots leads to, # in the way, ~ floor none of them gets to, digits are spots.
++------------------------------------------------+
+|#..############.....................############|
+|#..############................................#|
+|#..############................................#|
+|#.....######...................................#|
+|#.....###1##...................................#|
+|#..............................................#|
+|#..............................................#|
+|#..............................................#|
+|#..............................................#|
+|#.............................2.....3..........#|
+|#..............................................#|
+|#................########......................#|
+|#................########......................#|
+|#.....5..6..7..8..9##*##*..*...................#|
+|#.................######.....................4.#|
++------------------------------------------------+
+
+Floor the pet can walk on (a 0.15 m footprint radius): . floor one of its spots leads to, # in the way, ~ floor none of them gets to, digits are spots.
++------------------------------------------------+
+|#..############................................#|
+|#..############................................#|
+|#..############................................#|
+|#......####....................................#|
+|#......##1#....................................#|
+|#..............................................#|
+|#..............................................#|
+|#..............................................#|
+|#..............................................#|
+|#.............................2.....3..........#|
+|#..............................................#|
+|#.................######.......................#|
+|#.................######.......................#|
+|#.....5..6..7..8..9##*##*..*...................#|
+|#............................................4.#|
++------------------------------------------------+
+
+Objects (10):
+- [A] desk: box 1.6×0.75×0.8 m, #8a6244; back left, base at (-2.5, 0, -1.9), top at 0.75 m.
+- [B] lamp: cylinder 0.15×0.5×0.15 m, #ddcc88; back left, base at (-1.9, 0.75, -1.9), top at 1.25 m; on desk.
+    glows #ffd27a while working and except while working for the owner
+    pulses by 20% while in trouble (retrying, rate-limited or errored)
+- [C] (chair): a chair, turned (0, 180, 0)°; back left, base at (-2.5, 0, -1.1), top at 0.95 m, takes up 0.5 m wide × 0.5 m deep × 0.95 m high.
+- [D] big-chair: a chair, scaled ×1.5; front centre, base at (-0.5, 0, 1.6), top at 1.43 m, takes up 0.75 m wide × 0.75 m deep × 1.43 m high.
+- [E] window: window 1.8×1.2 m (the app draws the sky in it), frame #ffffff; back centre, base at (1, 1.1, -2.47), top at 2.3 m.
+    turns #8899aa while it is raining outside
+- [F] board: sign "Next job {next_job}" 1.6×0.3 m, #111111, on #f5f0e6, turned (0, -90, 0)°; right side, base at (3.9, 1.6, 0), top at 1.9 m.
+- [G] poster: picture poster.png 0.8×1 m, turned (0, 90, 0)°; left side, base at (-3.95, 1.2, 0.5), top at 2.2 m.
+- [H] shelf: group of 2 parts; back right, base at (2.8, 0.5, -2.3), top at 0.94 m, takes up 1.2 m wide × 0.3 m deep × 0.44 m high.
+      part: box 1.2×0.04×0.3 m at (0, 0, 0)
+      part: box 1.2×0.04×0.3 m at (0, 0.4, 0); hidden at night (outside the window)
+- [I] ghost: box 0.5×0.5×0.5 m; front right, base at (30, 0, 30), top at 0.5 m.
+- [J] floating: box 0.2×0.2×0.2 m; middle of the room, base at (0, 1, 0), top at 1.2 m; on nowhere (not found: on the floor).
+
+Kinds (4): chair (2 parts: box 0.5×0.45×0.5 m, #553311; box 0.5×0.5×0.05 m), me (1 part: sphere 0.6×0.6×0.6 m, #5f7a4f), guest (2 parts: cone 0.4×0.7×0.4 m, #c98a4b; sign "{task}" 1.6×0.15 m), cat (1 part: sphere 0.3×0.25×0.4 m, #333333).
+
+Spots (12):
+- 1 desk-chair: at (-2.5, 0, -1.1), back left, facing 180° (toward the back wall); cannot be walked to or from (it fades out and back in).
+- 2 rug: at (1, 0, 0.8), middle of the room, facing 0° (toward the viewer); on the floor.
+- 3 seat-1: at (2, 0, 0.5), right side, facing 270° (toward the left wall); on the floor.
+- 4 hall: at (3.5, 0, 2.2), front right, facing 0° (toward the viewer); Tomo: cannot be walked to or from (it fades out and back in); a visitor: cannot be walked to or from (it fades out and back in); the pet: on the floor; momo: cannot be walked to or from (it fades out and back in).
+- 5 extra-0: at (-3, 0, 2), front left, facing 0° (toward the viewer).
+- 6 extra-1: at (-2.5, 0, 2), front left, facing 45° (toward the viewer and right).
+- 7 extra-2: at (-2, 0, 2), front left, facing 90° (toward the right wall).
+- 8 extra-3: at (-1.5, 0, 2), front left, facing 135° (toward the back and right).
+- 9 extra-4: at (-1, 0, 2), front centre, facing 180° (toward the back wall).
+- * extra-5: at (-0.5, 0, 2), front centre, facing 225° (toward the back and left).
+- * extra-6: at (0, 0, 2), front centre, facing 270° (toward the left wall).
+- * extra-7: at (0.5, 0, 2), front centre, facing 315° (toward the viewer and left).
+
+Who goes where:
+- Tomo (a me): at desk-chair while working; otherwise at seat-1 just after a scheduled job fires; otherwise at rug, or wandering.
+    When no rule holds, it wanders between rug, seat-1 and hall while idle and at night (outside the window), staying 30–90 s at each; it walks at 0.8 m/s (1.2 m/s when a rule sends it somewhere), needing 1.2 m above it to pass under something. Not under the viewer's reduced-motion setting: then it stays at its spot.
+    Walks from rug: to desk-chair: it cannot walk (it fades out and back in); to seat-1: 1.04 m on foot; to hall: it cannot walk there (so it does not wander there from here).
+- Subagents (a guest): one each at seat-1, hall, in order; more than 2 are not drawn.
+- The pet (a cat), when Tomo has one: at hall while the pet is sleeping; otherwise at desk-chair at night (outside the window) and while the pet is not hungry; otherwise at rug.
+    It walks at 0.4 m/s (0.6 m/s when a rule sends it somewhere), with a 0.15 m footprint radius.
+    Walks from rug: to hall: 2.87 m on foot; to desk-chair: it cannot walk (it fades out and back in).
+- momo (a cat, one of the others): at hall.
+    It walks at 1.1 m/s (1.65 m/s when a rule sends it somewhere)."
+`;
+
+exports[`home floor plan > is stable for the scene shapes each section of the plan branches on > the starter scene 1`] = `
+""Starter room": room 6 m wide × 6 m deep × 3.2 m high; floor #a9825b, walls #d9cdb6, backdrop #1b1a19.
+Light: #fff1dc, from 35° around the room, level 0.6.
+
+Floor plan from above (back wall at the top, the viewer at the bottom; letters are objects, digits are spots):
++------------------------------------------------+  back wall
+|.......DD......EPOOOOOOOOOOOOOOPCCCCRSSSTTTUUVV.|
+|.......DD....AAAAAAA...FF......GBBBBRRRRTTTRRRR.|
+|.......DD....AMMKKKA...F2......GG......HH.......|
+|.......NNNN..AAAKKKA...FF......GG......HH.......|
+|.......NN1N..AAAKKKA...FF......GG..ZZZZHH.......|
+|.......NNNN..AALKKKA...FF......GG..Z4ZZHH.......|
+|.......DD....AALLLLA...FF......GYYYYYYYYYY......|
+|.......DD....AALLLLA...FF......GYYYYYYYYYY......|
+|QQQQQQQQQQQ....EE......FF......GYYYYYYYYYY......|
+|QQQQQQQQQQQ....EE......FF......GG......HH.......|
+|QQQQQQQQQQQ..IIIIIIIIIIIIIIIIIIIIIIIII.HH.......|
+|QQQQQQQQQQQ..IJJJJJJJJJJJJJJJJJJJJJb5bbHH.......|
+|Wffffffff....IJJJJJJJJJJJJJJJJJJJJJbbbbHH.......|
+|Wffffffff....IJJJJJJJJJJJJJJJJJJaaaaaaaaaa......|
+|Wfff8ffff....IJJJJJJJJJJJJJJJJJJaaaaaaaaaa......|
+|Wffffffff....IJJJJJJJJJJJJJJJJJJaaaaaaaaaa......|
+|WffffffffddddddJJJJJJJJJJJJJJJJJJJJJJI.HH.......|
+|W.....dddddddddJJJJJJJJJJJJJJJJJJJJJJI.HH.......|
+|X.....dddd3ddddJJJJJJJJJJJJJJJJJJJJJJI.HH.......|
+|......dddddddddIIIIIIIIIIIIIIIIIIIIIII.HH.......|
+|......dddddddddEE.eeeeeeF......GG......HH.......|
+|.......DD......EE.eee7eeF......GG6.....HH..cccc.|
+|.......DD......EE.eeeeeeF......GG......HH..cccc.|
+|.......DD......EE......FF......GG......HH.......|
++------------------------------------------------+  viewer's side
+One column is 0.13 m across, one row 0.25 m deep.
+Legend: A desk, B objects[1], C objects[2], D objects[3], E objects[4], F objects[5], G objects[6], H objects[7], I objects[8], J objects[9], K screen, L lamp, M (mug), N (stool), O objects[14], P objects[15], Q (plant), R shelf, S (books), T objects[19], U objects[20], V objects[21], W objects[22], X objects[23], Y (guest-desk), Z (stool), a (guest-desk), b (stool), c objects[28], d objects[29], e objects[30], f (nest), 1 spot desk-chair, 2 spot window, 3 spot cushion, 4 spot guest-seat-1, 5 spot guest-seat-2, 6 spot guest-queue, 7 spot pet-bed, 8 spot pet-nest.
+
+Floor Tomo and the visitors can walk on (Tomo's size): . floor one of their spots leads to, # in the way, ~ floor none of them gets to, digits are spots. Their spots are in 2 areas that cannot reach each other: cushion, window, guest-seat-1, guest-seat-2 and the queue at guest-queue; desk-chair.
++------------------------------------------------+
+|################################################|
+|##.........##########.........................##|
+|##.........##########...2.....................##|
+|##...################.........................##|
+|##...####1###########............#######......##|
+|##...################............###4###......##|
+|##.........##########.........#############...##|
+|#########...#########.........#############...##|
+|##########....................#############...##|
+|##########......................##########....##|
+|##########.......................#######......##|
+|##########.......................###5###......##|
+|##########.....................############...##|
+|##########....................#############...##|
+|####8#####....................#############...##|
+|##########.....................############...##|
+|################..............................##|
+|##..############..............................##|
+|##..######3#####..............................##|
+|##..############..............................##|
+|##..############..............................##|
+|##..############.....7...........6.......#######|
+|##.......................................#######|
+|################################################|
++------------------------------------------------+
+
+Floor the pet can walk on (the pet's size): . floor one of its spots leads to, # in the way, ~ floor none of them gets to, digits are spots.
++------------------------------------------------+
+|................................................|
+|.............##...##............................|
+|........................2.......................|
+|................................................|
+|........#1......................................|
+|....................................4#..........|
+|................................##......##......|
+|.............##...##............##......##......|
+|................................##......##......|
+|########........................................|
+|########........................................|
+|....................................5...........|
+|................................................|
+|##....##........................##......##......|
+|##..8...........................##......##......|
+|##....##........................................|
+|.....###########................................|
+|.....###########................................|
+|.....#####3#####................................|
+|.....###########................................|
+|.....###########................................|
+|.....................7...........6.........###..|
+|...........................................###..|
+|................................................|
++------------------------------------------------+
+
+Objects (32):
+- [A] desk: a desk, turned (0, 90, 0)°; back centre, base at (-0.95, 0, -1.9), top at 0.8 m, takes up 0.8 m wide × 1.5 m deep × 0.8 m high.
+- [B] objects[1]: group of 4 parts; back right, base at (1.25, 2.74, -2.82), top at 2.74 m, takes up 0.36 m wide × 0.36 m deep × 0.66 m high.
+    swings by 22° just after a scheduled job fires
+      part: cylinder 0.03×0.25×0.03 m, #6b4a33 at (0, -0.25, 0)
+      part: sphere 0.08×0.08×0.08 m, #b88a2a at (0, -0.3, 0)
+      part: cone 0.36×0.34×0.36 m, #d6a83a at (0, -0.6, 0); glows #f3cf6b just after a scheduled job fires
+      part: sphere 0.09×0.09×0.09 m, #8a6a1c at (0, -0.66, 0)
+- [C] objects[2]: box 0.3×0.05×0.24 m, #6b4a33; back right, base at (1.25, 2.74, -2.88), top at 2.79 m.
+- [D] objects[3]: box 0.02×0.01×6 m, #9a7450; left side, base at (-2, 0, 0), top at 0.01 m.
+- [E] objects[4]: box 0.02×0.01×6 m, #9a7450; left side, base at (-1, 0, 0), top at 0.01 m.
+- [F] objects[5]: box 0.02×0.01×6 m, #9a7450; middle of the room, base at (0, 0, 0), top at 0.01 m.
+- [G] objects[6]: box 0.02×0.01×6 m, #9a7450; right side, base at (1, 0, 0), top at 0.01 m.
+- [H] objects[7]: box 0.02×0.01×6 m, #9a7450; right side, base at (2, 0, 0), top at 0.01 m.
+- [I] objects[8]: box 3×0.02×2.2 m, #7d8f6b; middle of the room, base at (0.2, 0, 0.7), top at 0.02 m.
+- [J] objects[9]: box 2.7×0.01×1.9 m, #8a9c77; middle of the room, base at (0.2, 0.02, 0.7), top at 0.03 m.
+- [K] screen: a monitor, turned (0, 180, 0)°; back centre, base at (-0.8, 0.8, -1.9), top at 1.42 m, takes up 0.16 m wide × 0.74 m deep × 0.62 m high; on desk.
+- [L] lamp: a lamp, turned (0, 20, 0)°; back centre, base at (-0.83, 0.8, -1.32), top at 1.4 m, takes up 0.38 m wide × 0.38 m deep × 0.6 m high; on desk.
+- [M] (mug): a mug; back left, base at (-1.17, 0.8, -2.4), top at 1.02 m, takes up 0.12 m wide × 0.15 m deep × 0.22 m high; on desk.
+- [N] (stool): a stool; back left, base at (-1.85, 0, -1.9), top at 0.45 m, takes up 0.44 m wide × 0.44 m deep × 0.45 m high.
+- [O] objects[14]: window 1.7×1.3 m (the app draws the sky in it), frame #f1ead9; back centre, base at (0, 1.2, -2.96), top at 2.5 m.
+- [P] objects[15]: box 1.85×0.06×0.16 m, #e4dac6; back centre, base at (0, 1.14, -2.92), top at 1.2 m.
+- [Q] (plant): a plant, scaled ×1.25; left side, base at (-2.45, 0, -0.5), top at 2.17 m, takes up 1.24 m wide × 1 m deep × 2.17 m high.
+- [R] shelf: box 1.3×0.05×0.3 m, #6b4a33; back right, base at (2.2, 1.5, -2.85), top at 1.55 m.
+- [S] (books): a books; back right, base at (1.78, 1.55, -2.85), top at 1.83 m, takes up 0.37 m wide × 0.2 m deep × 0.29 m high; on shelf.
+- [T] objects[19]: group of 3 parts; back right, base at (2.18, 1.55, -2.85), top at 1.88 m, takes up 0.26 m wide × 0.26 m deep × 0.33 m high; on shelf.
+      part: cylinder 0.12×0.03×0.12 m, #3b3833 at (0, 0, 0)
+      part: cylinder 0.02×0.06×0.02 m, #3b3833 at (0, 0.03, 0)
+      part: sphere 0.26×0.26×0.26 m, #6f8fb5 at (0, 0.07, 0); spins at 0.6 turns a second while using the web
+          part: box 0.12×0.08×0.05 m, #7d9a68, turned (0, 20, 0)° at (0.04, 0.12, 0.09)
+- [U] objects[20]: sphere 0.18×0.22×0.18 m, #9fc7c0; back right, base at (2.5, 1.55, -2.85), top at 1.77 m; on shelf.
+    glows while compacting context
+    pulses by 12% while compacting context
+- [V] objects[21]: sphere 0.07×0.07×0.07 m, #55615a; back right, base at (2.72, 1.55, -2.85), top at 1.62 m; on shelf.
+    turns #7fd18b while a background task is running
+    glows #7fd18b while a background task is running
+- [W] objects[22]: box 0.04×0.56×2.05 m, #6b4a33; left side, base at (-2.98, 1.28, 0.3), top at 1.84 m.
+- [X] objects[23]: sign "{status}" 2.6×0.42 m, #efe8d6, on #33413a, turned (0, 90, 0)°; left side, base at (-2.95, 1.33, 0.4), top at 1.75 m.
+- [Y] (guest-desk): a guest-desk; back right, base at (1.6, 0, -1.1), top at 0.75 m, takes up 1.1 m wide × 0.6 m deep × 0.75 m high.
+- [Z] (stool): a stool; back right, base at (1.6, 0, -1.68), top at 0.45 m, takes up 0.44 m wide × 0.44 m deep × 0.45 m high.
+- [a] (guest-desk): a guest-desk; right side, base at (1.6, 0, 0.55), top at 0.75 m, takes up 1.1 m wide × 0.6 m deep × 0.75 m high.
+- [b] (stool): a stool; right side, base at (1.6, 0, -0.03), top at 0.45 m, takes up 0.44 m wide × 0.44 m deep × 0.45 m high.
+- [c] objects[28]: group of 2 parts; front right, base at (2.55, 0, 2.5), top at 1.06 m, takes up 0.34 m wide × 0.38 m deep × 1.06 m high.
+      part: cylinder 0.26×0.42×0.26 m, #6f8fb5 at (0, 0, 0)
+      part: group of 3 parts, turned (8, 0, -6)° at (0, 0, 0); shown only while it is raining outside; shown only while it is stormy outside
+          part: cylinder 0.03×0.9×0.03 m, #3b3833 at (0, 0.1, 0)
+          part: cone 0.2×0.5×0.2 m, #c7694f at (0, 0.55, 0)
+          part: box 0.1×0.03×0.03 m, #3b3833 at (0.04, 1, 0)
+- [d] objects[29]: cylinder 1.1×0.22×1.1 m, #c7694f; front left, base at (-1.7, 0, 1.7), top at 0.26 m.
+      part: cylinder 0.95×0.04×0.95 m, #d98a72 at (0, 0.22, 0)
+- [e] objects[30]: cylinder 0.7×0.1×0.7 m, #7d8f6b; front centre, base at (-0.35, 0, 2.35), top at 0.1 m.
+- [f] (nest): a nest, turned (0, 90, 0)°; left side, base at (-2.5, 0, 0.6), top at 0.92 m, takes up 1.05 m wide × 1.05 m deep × 0.92 m high.
+
+Kinds (18): desk (5 parts: box 1.5×0.08×0.8 m, #8a6244; box 0.08×0.72×0.08 m, #6b4a33; box 0.08×0.72×0.08 m, #6b4a33; …), guest-desk (3 parts: box 1.1×0.07×0.6 m, #9a7450; box 0.07×0.68×0.5 m, #7a5a3e; box 0.07×0.68×0.5 m, #7a5a3e), stool (2 parts: cylinder 0.09×0.37×0.09 m, #6b4a33; cylinder 0.44×0.08×0.44 m, #b5623f), monitor (5 parts: box 0.26×0.02×0.16 m, #232226; box 0.06×0.18×0.06 m, #232226; box 0.74×0.46×0.05 m, #2b2a2f; …), lamp (4 parts: cylinder 0.2×0.03×0.2 m, #3b3833; cylinder 0.03×0.4×0.03 m, #3b3833; sphere 0.1×0.1×0.1 m, #f6e7b5; …), mug (3 parts: cylinder 0.12×0.13×0.12 m, #c7694f; box 0.03×0.07×0.03 m, #c7694f; sphere 0.05×0.05×0.05 m, #f1ead9), plant (4 parts: cylinder 0.44×0.4×0.44 m, #b5623f; cylinder 0.38×0.02×0.38 m, #5b4a3a; cone 0.8×1.1×0.8 m, #2f5a43; …), books (4 parts: box 0.07×0.26×0.2 m, #b5623f; box 0.06×0.22×0.2 m, #5f7a4f; box 0.08×0.28×0.2 m, #6f8fb5; …), eyes (2 parts: sphere 0.08×0.1×0.05 m, #1d1b19; sphere 0.08×0.1×0.05 m, #1d1b19), sleepy-eyes (2 parts: box 0.11×0.02×0.03 m, #1d1b19; box 0.11×0.02×0.03 m, #1d1b19), cheeks (2 parts: sphere 0.08×0.05×0.03 m, #d98a72; sphere 0.08×0.05×0.03 m, #d98a72), tomo (1 part: group of 11 parts), laptop (2 parts: box 0.34×0.02×0.24 m, #3b3833; box 0.34×0.22×0.02 m, #2b2a2f, turned (12, 0, 0)°), task-tag (1 part: sign "{task}" 1.05×0.15 m, #2a2622, on #fbf8f1), visitor (3 parts: group of 3 parts; a laptop; a task-tag), scout (3 parts: group of 4 parts; a laptop; a task-tag), nest (9 parts: cylinder 0.72×0.05×0.72 m, #c9a77a; cylinder 0.56×0.04×0.56 m, #d98a72; box 0.8×0.5×0.06 m, #b88a5a; …), cat (1 part: group of 8 parts).
+
+Spots (8):
+- 1 desk-chair: at (-1.85, 0.45, -1.9), back left, facing 90° (toward the right wall); a perch: a 0.55 m hop from the floor.
+- 2 window: at (0, 0, -2.3), back centre, facing 180° (toward the back wall); on the floor.
+- 3 cushion: at (-1.7, 0.26, 1.7), front left, facing 35° (toward the viewer and right); a perch: a 0.85 m hop from the floor.
+- 4 guest-seat-1: at (1.6, 0.45, -1.68), back right, facing 0° (toward the viewer); a perch: a 0.55 m hop from the floor.
+- 5 guest-seat-2: at (1.6, 0.45, -0.03), right side, facing 0° (toward the viewer); a perch: a 0.55 m hop from the floor.
+- 6 guest-queue: at (1.2, 0, 2.25), front right, facing 20° (toward the viewer); on the floor.
+- 7 pet-bed: at (-0.35, 0.1, 2.35), front centre, facing 40° (toward the viewer and right); on the floor.
+- 8 pet-nest: at (-2.5, 0.09, 0.6), left side, facing 90° (toward the right wall); on the floor.
+
+Who goes where:
+- Tomo (a tomo): at window while working on a heartbeat; otherwise at desk-chair while working; otherwise at cushion.
+    Walks from cushion: to window: a 0.89 m hop down and 3.58 m on foot; to desk-chair: a 0.85 m hop down, 1.9 m on foot and a 0.87 m hop up.
+- Subagents (a visitor; explore as a scout): one each at guest-seat-1, guest-seat-2, in order; the rest wait at guest-queue.
+    Walks from guest-queue: to guest-seat-1: 4.43 m on foot and a 0.55 m hop up; to guest-seat-2: 2.73 m on foot and a 0.55 m hop up.
+- The pet (a cat), when Tomo has one: at pet-nest while the pet is sleeping; otherwise at pet-bed.
+    Walks from pet-bed: to pet-nest: 3.13 m on foot."
+`;
+
+exports[`home floor plan > is stable for the scene shapes each section of the plan branches on > visitors only 1`] = `
+""Test study": room 8 m wide × 5 m deep × 3 m high; floor #7a5c3e, walls #e0d6c2, backdrop #101418.
+Light: #fff4e0, from 30° around the room, level 0.7.
+
+Floor plan from above (back wall at the top, the viewer at the bottom; letters are objects, digits are spots):
++------------------------------------------------+  back wall
+|....AAAAAAAAAA..........EEEEEEEEEEEE.HHHHHHHH...|
+|....AAAAAAAABB.......................HHHHHHHH...|
+|....AAAAAAAABB..................................|
+|.......CCCC.....................................|
+|.......CC1C.....................................|
+|...............................................F|
+|...............................................F|
+|G..............................................F|
+|G..............................................F|
+|G.............................2.....3..........F|
+|G...............................................|
+|..................DDDDDD........................|
+|..................DDDDDD........................|
+|..................DDDDDD........................|
+|.............................................4..|
++------------------------------------------------+  viewer's side
+One column is 0.17 m across, one row 0.33 m deep.
+Legend: A desk, B lamp, C (chair), D big-chair, E window, F board, G poster, H shelf, 1 spot desk-chair, 2 spot rug, 3 spot seat-1, 4 spot hall.
+
+Floor the visitors can walk on (Tomo's size): . floor one of its spots leads to, # in the way, ~ floor none of them gets to, digits are spots.
++------------------------------------------------+
+|#..############.....................############|
+|#..############................................#|
+|#..############................................#|
+|#.....######...................................#|
+|#.....###1##...................................#|
+|#..............................................#|
+|#..............................................#|
+|#..............................................#|
+|#..............................................#|
+|#.............................2.....3..........#|
+|#..............................................#|
+|#................########......................#|
+|#................########......................#|
+|#.................######.......................#|
+|#.................######.....................4.#|
++------------------------------------------------+
+
+Objects (8):
+- [A] desk: box 1.6×0.75×0.8 m, #8a6244; back left, base at (-2.5, 0, -1.9), top at 0.75 m.
+- [B] lamp: cylinder 0.15×0.5×0.15 m, #ddcc88; back left, base at (-1.9, 0.75, -1.9), top at 1.25 m; on desk.
+    glows #ffd27a while working and except while working for the owner
+    pulses by 20% while in trouble (retrying, rate-limited or errored)
+- [C] (chair): a chair, turned (0, 180, 0)°; back left, base at (-2.5, 0, -1.1), top at 0.95 m, takes up 0.5 m wide × 0.5 m deep × 0.95 m high.
+- [D] big-chair: a chair, scaled ×1.5; front centre, base at (-0.5, 0, 1.6), top at 1.43 m, takes up 0.75 m wide × 0.75 m deep × 1.43 m high.
+- [E] window: window 1.8×1.2 m (the app draws the sky in it), frame #ffffff; back centre, base at (1, 1.1, -2.47), top at 2.3 m.
+    turns #8899aa while it is raining outside
+- [F] board: sign "Next job {next_job}" 1.6×0.3 m, #111111, on #f5f0e6, turned (0, -90, 0)°; right side, base at (3.9, 1.6, 0), top at 1.9 m.
+- [G] poster: picture poster.png 0.8×1 m, turned (0, 90, 0)°; left side, base at (-3.95, 1.2, 0.5), top at 2.2 m.
+- [H] shelf: group of 2 parts; back right, base at (2.8, 0.5, -2.3), top at 0.94 m, takes up 1.2 m wide × 0.3 m deep × 0.44 m high.
+      part: box 1.2×0.04×0.3 m at (0, 0, 0)
+      part: box 1.2×0.04×0.3 m at (0, 0.4, 0); hidden at night (outside the window)
+
+Kinds (4): chair (2 parts: box 0.5×0.45×0.5 m, #553311; box 0.5×0.5×0.05 m), me (1 part: sphere 0.6×0.6×0.6 m, #5f7a4f), guest (2 parts: cone 0.4×0.7×0.4 m, #c98a4b; sign "{task}" 1.6×0.15 m), cat (1 part: sphere 0.3×0.25×0.4 m, #333333).
+
+Spots (4):
+- 1 desk-chair: at (-2.5, 0, -1.1), back left, facing 180° (toward the back wall).
+- 2 rug: at (1, 0, 0.8), middle of the room, facing 0° (toward the viewer).
+- 3 seat-1: at (2, 0, 0.5), right side, facing 270° (toward the left wall); on the floor.
+- 4 hall: at (3.5, 0, 2.2), front right, facing 0° (toward the viewer).
+
+Who goes where:
+- Subagents (a guest): one each at seat-1, in order; more than 1 are not drawn."
+`;

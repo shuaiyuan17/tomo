@@ -94,6 +94,43 @@ describe("home status reducer", () => {
     expect(r.status(ts, all).tool).toBeUndefined();
   });
 
+  it("tool calls: the oldest dropped past 64, an end with nothing open or no match ignored, a session-less call kept apart", () => {
+    const r = new HomeStatusReducer(0);
+    r.apply(at({ type: "tool.end", sessionKey: OWNER, tool: "Bash", ok: true }));
+    r.apply(at({ type: "turn.end", sessionKey: OWNER, source: "user", ok: true, durationMs: 1 }));
+    r.apply(at({ type: "turn.start", sessionKey: OWNER, source: "user" }));
+    r.apply(at({ type: "tool.start", sessionKey: OWNER, tool: "WebFetch" }));
+    for (let i = 0; i < 64; i++) r.apply(at({ type: "tool.start", sessionKey: OWNER, tool: "Read" }));
+    // The WebFetch call was dropped: closing every Read leaves nothing open.
+    r.apply(at({ type: "tool.end", sessionKey: OWNER, tool: "Grep", ok: true }));
+    expect(r.status(ts, all).tool).toBe("files");
+    for (let i = 0; i < 64; i++) r.apply(at({ type: "tool.end", sessionKey: OWNER, tool: "Read", ok: true }));
+    expect(r.status(ts, all).tool).toBeUndefined();
+    r.apply(at({ type: "tool.start", tool: "Bash", detail: "tomo lcm compact" }));
+    expect(r.status(ts, all)).toMatchObject({ compacting: true });
+    r.apply(at({ type: "compact" }));
+    expect(r.status(ts, all)).toMatchObject({ compacting: false });
+    expect(r.status(ts, all).tool).toBeUndefined();
+    r.apply(at({ type: "tool.start", tool: "Bash", detail: "tomo lcm compact" }));
+    r.apply(at({ type: "tool.start", tool: "Bash", detail: "tomo lcm compact" }));
+    // Three compacting calls are open (the compact event ended the first one's compaction, not the call).
+    r.apply(at({ type: "tool.end", tool: "Bash", ok: true }));
+    r.apply(at({ type: "tool.end", tool: "Bash", ok: true }));
+    expect(r.status(ts, all).compacting).toBe(true);
+    r.apply(at({ type: "tool.end", tool: "Bash", ok: true }));
+    expect(r.status(ts, all).compacting).toBe(false);
+  });
+
+  it("a stale turn is dropped while a fresh one in the same session stays", () => {
+    const r = new HomeStatusReducer(0);
+    r.apply(at({ type: "turn.start", sessionKey: OWNER, source: "user", requestId: "old" }));
+    ts += TURN_STALE_MS;
+    r.apply(at({ type: "turn.start", sessionKey: OWNER, source: "cron", requestId: "new" }));
+    expect(r.status(ts, all)).toMatchObject({ working: true, by: "cron" });
+    r.apply(at({ type: "turn.end", sessionKey: OWNER, requestId: "new", source: "cron", ok: true, durationMs: 1 }));
+    expect(r.status(ts, all)).toMatchObject({ working: false, idleSince: ts });
+  });
+
   it("subagents and background tasks; ambient and ended ones left out", () => {
     const r = new HomeStatusReducer(0);
     r.apply(at({ type: "tasks", sessionKey: OWNER, tasks: [

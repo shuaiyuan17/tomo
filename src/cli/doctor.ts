@@ -107,116 +107,119 @@ function fromProblem(name: string, problem: StartupProblem): CheckResult {
 }
 
 export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
-  const results: CheckResult[] = [];
-  const add = (r: CheckResult) => results.push(r);
+  const results: CheckResult[] = [nodeCheck(env), configCheck(env), await claudeCheck(env), ownerCheck(env)];
+  results.push(...await telegramChecks(env), ...await imessageChecks(env));
+  addDaemonChecks(env, results);
+  const rest = [autostartCheck(env), await tailscaleServeCheck(env), mcpCheck(env), pluginsCheck(env), skillsCheck(env), opencodeRuntimeCheck(env), channelsCheck(env)];
+  results.push(...rest.filter((r) => r !== null));
+  return results;
+}
 
-  // Node
-  add(nodeSupported(env.nodeVersion)
+function nodeCheck(env: DoctorEnv): CheckResult {
+  return nodeSupported(env.nodeVersion)
     ? { name: "Node.js", status: "ok", detail: env.nodeVersion }
-    : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 24 or newer)`, fix: "Install Node 24 (brew install node@24), then reinstall Tomo: npm install -g tomo-ai" });
+    : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 24 or newer)`, fix: "Install Node 24 (brew install node@24), then reinstall Tomo: npm install -g tomo-ai" };
+}
 
-  // Config
+function configCheck(env: DoctorEnv): CheckResult {
   const configNotices = [env.retiredConfigNotice, env.unknownConfigNotice].filter((notice) => notice !== undefined);
-  add(env.configIssues.length === 0
+  return env.configIssues.length === 0
     ? configNotices.length > 0
       ? { name: "Config", status: "warn", detail: configNotices.join("; "), fix: "Remove the setting from ~/.tomo/config.json (or the environment), or correct its name; Tomo runs the same without it" }
       : { name: "Config", status: "ok", detail: "valid" }
-    : { name: "Config", status: "fail", detail: env.configIssues[0] + (env.configIssues.length > 1 ? ` (and ${env.configIssues.length - 1} more)` : ""), fix: "Fix the value in ~/.tomo/config.json, or change it with `tomo config`" });
+    : { name: "Config", status: "fail", detail: env.configIssues[0] + (env.configIssues.length > 1 ? ` (and ${env.configIssues.length - 1} more)` : ""), fix: "Fix the value in ~/.tomo/config.json, or change it with `tomo config`" };
+}
 
-  // Claude
-  if (env.authError) {
-    add({ name: "Claude", status: "fail", detail: env.authError, fix: "Fix it in `tomo config` → Anthropic authentication" });
-  } else if (env.authMethod === "api-key") {
-    // No login needed, but turns still run on Tomo's Claude Code program.
-    const auth = await env.claudeAuth();
-    add(auth.kind === "missing"
-      ? { name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: "Reinstall Tomo: npm install -g tomo-ai" }
-      : { name: "Claude", status: "ok", detail: "using an Anthropic API key" });
-  } else {
-    const auth = await env.claudeAuth();
-    if (auth.kind === "logged-in") add({ name: "Claude", status: "ok", detail: "a stored login was found (not checked with Anthropic)" });
-    else if (auth.kind === "logged-out") {
-      add({ name: "Claude", status: "fail", detail: "no stored Claude login found, so Tomo can't answer", fix: "Run `tomo login`" });
-    } else if (auth.kind === "missing") {
-      add({ name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: "Reinstall Tomo: npm install -g tomo-ai" });
-    } else {
-      add({ name: "Claude", status: "warn", detail: `could not tell whether Claude is signed in (${auth.detail})`, fix: "Run `tomo doctor` again; if Tomo doesn't answer, run `tomo login`" });
-    }
+const CLAUDE_MISSING_FIX = "Reinstall Tomo: npm install -g tomo-ai";
+
+async function claudeCheck(env: DoctorEnv): Promise<CheckResult> {
+  if (env.authError) return { name: "Claude", status: "fail", detail: env.authError, fix: "Fix it in `tomo config` → Anthropic authentication" };
+  const auth = await env.claudeAuth();
+  if (auth.kind === "missing") return { name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: CLAUDE_MISSING_FIX };
+  // No login needed, but turns still run on Tomo's Claude Code program.
+  if (env.authMethod === "api-key") return { name: "Claude", status: "ok", detail: "using an Anthropic API key" };
+  switch (auth.kind) {
+    case "logged-in": return { name: "Claude", status: "ok", detail: "a stored login was found (not checked with Anthropic)" };
+    case "logged-out": return { name: "Claude", status: "fail", detail: "no stored Claude login found, so Tomo can't answer", fix: "Run `tomo login`" };
+    case "unknown": return { name: "Claude", status: "warn", detail: `could not tell whether Claude is signed in (${auth.detail})`, fix: "Run `tomo doctor` again; if Tomo doesn't answer, run `tomo login`" };
   }
+}
 
-  // Owner
-  const telegramOwner = env.owner?.telegram ?? [];
-  const imessageOwner = env.owner?.imessage ?? [];
-  if (!env.owner) {
-    add({ name: "Owner", status: "fail", detail: "no owner is set, so Tomo answers nobody", fix: "Set yourself as the owner: `tomo config` → Owner" });
-  } else {
-    const missing = [
-      ...(env.telegramToken && telegramOwner.length === 0 ? ["Telegram"] : []),
-      ...(env.imessageEnabled && imessageOwner.length === 0 ? ["iMessage"] : []),
-    ];
-    add(missing.length === 0
-      ? { name: "Owner", status: "ok", detail: env.owner.name }
-      : { name: "Owner", status: "fail", detail: `no ${missing.join(" or ")} address for ${env.owner.name}, so Tomo ignores your messages there`, fix: "Add it: `tomo config` → Owner" });
+function ownerCheck(env: DoctorEnv): CheckResult {
+  if (!env.owner) return { name: "Owner", status: "fail", detail: "no owner is set, so Tomo answers nobody", fix: "Set yourself as the owner: `tomo config` → Owner" };
+  const missing = [
+    ...(env.telegramToken && (env.owner.telegram ?? []).length === 0 ? ["Telegram"] : []),
+    ...(env.imessageEnabled && (env.owner.imessage ?? []).length === 0 ? ["iMessage"] : []),
+  ];
+  return missing.length === 0
+    ? { name: "Owner", status: "ok", detail: env.owner.name }
+    : { name: "Owner", status: "fail", detail: `no ${missing.join(" or ")} address for ${env.owner.name}, so Tomo ignores your messages there`, fix: "Add it: `tomo config` → Owner" };
+}
+
+async function telegramChecks(env: DoctorEnv): Promise<CheckResult[]> {
+  if (!env.telegramToken) return [];
+  const results: CheckResult[] = [];
+  const me = await env.telegramGetMe(env.telegramToken);
+  if (me.kind === "ok") results.push({ name: "Telegram", status: "ok", detail: `bot @${me.username}` });
+  else if (me.kind === "rejected") results.push({ name: "Telegram", status: "fail", detail: "Telegram doesn't accept the bot token", fix: "Copy the token from @BotFather again: `tomo config` → Channels" });
+  else results.push({ name: "Telegram", status: "warn", detail: `could not reach Telegram (${me.detail})`, fix: "Check the network, then run `tomo doctor` again" });
+  const badIds = (env.owner?.telegram ?? []).filter((id) => !isDmAllowlistEntry("telegram", id));
+  if (badIds.length > 0) {
+    results.push({ name: "Telegram owner", status: "fail", detail: `"${badIds[0]}" is not a Telegram user ID (a number)`, fix: "Message @userinfobot for your ID, then `tomo config` → Owner" });
   }
+  // Someone wrote to the bot and was ignored: often the owner, with a wrong ID.
+  const strangers = recentIgnoredTelegramDms(env.ignoredDms, env.now).filter((e) => !isOwnerHandle(env.owner, "telegram", e.id));
+  const ignored = describeIgnoredTelegramDms(strangers);
+  if (ignored) results.push({ name: "Telegram owner", status: "warn", detail: ignored.detail, fix: ignored.fix });
+  return results;
+}
 
-  // Telegram
-  if (env.telegramToken) {
-    const me = await env.telegramGetMe(env.telegramToken);
-    if (me.kind === "ok") add({ name: "Telegram", status: "ok", detail: `bot @${me.username}` });
-    else if (me.kind === "rejected") add({ name: "Telegram", status: "fail", detail: "Telegram doesn't accept the bot token", fix: "Copy the token from @BotFather again: `tomo config` → Channels" });
-    else add({ name: "Telegram", status: "warn", detail: `could not reach Telegram (${me.detail})`, fix: "Check the network, then run `tomo doctor` again" });
-    const badIds = telegramOwner.filter((id) => !isDmAllowlistEntry("telegram", id));
-    if (badIds.length > 0) {
-      add({ name: "Telegram owner", status: "fail", detail: `"${badIds[0]}" is not a Telegram user ID (a number)`, fix: "Message @userinfobot for your ID, then `tomo config` → Owner" });
-    }
-    // Someone wrote to the bot and was ignored: often the owner, with a wrong ID.
-    const strangers = recentIgnoredTelegramDms(env.ignoredDms, env.now).filter((e) => !isOwnerHandle(env.owner, "telegram", e.id));
-    const ignored = describeIgnoredTelegramDms(strangers);
-    if (ignored) add({ name: "Telegram owner", status: "warn", detail: ignored.detail, fix: ignored.fix });
+async function imessageChecks(env: DoctorEnv): Promise<CheckResult[]> {
+  if (!env.imessageEnabled) return [];
+  if (env.platform !== "darwin") return [{ name: "iMessage", status: "fail", detail: "iMessage needs macOS", fix: "Turn iMessage off: `tomo config` → Channels" }];
+  const results: CheckResult[] = [];
+  if (env.darwinMajor !== null && env.darwinMajor < 23) {
+    results.push({ name: "macOS", status: "fail", detail: "iMessage needs macOS 14 (Sonoma) or newer", fix: "Update macOS, or turn iMessage off in `tomo config` → Channels" });
   }
-
-  // iMessage
-  if (env.imessageEnabled) {
-    if (env.platform !== "darwin") {
-      add({ name: "iMessage", status: "fail", detail: "iMessage needs macOS", fix: "Turn iMessage off: `tomo config` → Channels" });
-    } else {
-      if (env.darwinMajor !== null && env.darwinMajor < 23) {
-        add({ name: "macOS", status: "fail", detail: "iMessage needs macOS 14 (Sonoma) or newer", fix: "Update macOS, or turn iMessage off in `tomo config` → Channels" });
-      }
-      const version = await env.imsgVersion(env.imsgCliPath);
-      add(version !== null
-        ? { name: "imsg", status: "ok", detail: version }
-        : { name: "imsg", status: "fail", detail: `imsg did not run (${env.imsgCliPath})`, fix: "Install it: brew install steipete/tap/imsg" });
-      const dbError = env.chatDbReadError();
-      if (dbError === "missing") {
-        add({ name: "Messages database", status: "fail", detail: "no Messages history on this Mac yet", fix: "Open Messages, sign in to iMessage, and send or receive one message" });
-      } else if (dbError === "no-access") {
-        add({ name: "Messages database", status: "fail", detail: `this terminal can't read it`, fix: `Give ${env.terminalApp} Full Disk Access: System Settings → Privacy & Security → Full Disk Access` });
-      } else {
-        add({ name: "Messages database", status: "ok", detail: "readable from this terminal" });
-      }
-      // Asking macOS whether a program may control Messages either needs the
-      // privacy database (more permissions, keyed to a program we would have to
-      // guess) or shows the very prompt we would check for: say where to look.
-      add({ name: "Automation", status: "info", detail: "can't be checked without a macOS prompt; check it by hand",
-        fix: "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends." });
-      // Only what the running Tomo saw: the file starts clean at each start.
-      const checks = env.daemonPid !== null ? env.imessageChecks : null;
-      const sighting = checks?.ownerAddressOnThisMac;
-      // Still one of the owner's addresses (they may have changed it since).
-      if (sighting && env.now - sighting.lastSeenAt < 24 * 3_600_000 && imessageOwner.some((bound) => matchesChannelBinding("imessage", sighting.address, bound))) {
-        add({ name: "iMessage account", status: "fail", detail: `this Mac receives messages at your own address ${sighting.address}, so Tomo can't see what you send from it`, fix: `Give Tomo its own Apple ID, or remove your addresses on this Mac: ${IMESSAGE_SETUP_URL}` });
-      }
-    }
+  const version = await env.imsgVersion(env.imsgCliPath);
+  results.push(version !== null
+    ? { name: "imsg", status: "ok", detail: version }
+    : { name: "imsg", status: "fail", detail: `imsg did not run (${env.imsgCliPath})`, fix: "Install it: brew install steipete/tap/imsg" });
+  results.push(messagesDatabaseCheck(env.chatDbReadError(), env.terminalApp));
+  // Asking macOS whether a program may control Messages either needs the
+  // privacy database (more permissions, keyed to a program we would have to
+  // guess) or shows the very prompt we would check for: say where to look.
+  results.push({ name: "Automation", status: "info", detail: "can't be checked without a macOS prompt; check it by hand",
+    fix: "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends." });
+  // Only what the running Tomo saw: the file starts clean at each start.
+  const checks = env.daemonPid !== null ? env.imessageChecks : null;
+  const sighting = checks?.ownerAddressOnThisMac;
+  // Still one of the owner's addresses (they may have changed it since).
+  if (sighting && env.now - sighting.lastSeenAt < 24 * 3_600_000 && (env.owner?.imessage ?? []).some((bound) => matchesChannelBinding("imessage", sighting.address, bound))) {
+    results.push({ name: "iMessage account", status: "fail", detail: `this Mac receives messages at your own address ${sighting.address}, so Tomo can't see what you send from it`, fix: `Give Tomo its own Apple ID, or remove your addresses on this Mac: ${IMESSAGE_SETUP_URL}` });
   }
+  return results;
+}
 
-  // The running daemon, or why the last one ended
+function messagesDatabaseCheck(dbError: ReturnType<DoctorEnv["chatDbReadError"]>, terminalApp: string): CheckResult {
+  switch (dbError) {
+    case "missing": return { name: "Messages database", status: "fail", detail: "no Messages history on this Mac yet", fix: "Open Messages, sign in to iMessage, and send or receive one message" };
+    case "no-access": return { name: "Messages database", status: "fail", detail: `this terminal can't read it`, fix: `Give ${terminalApp} Full Disk Access: System Settings → Privacy & Security → Full Disk Access` };
+    case null: return { name: "Messages database", status: "ok", detail: "readable from this terminal" };
+  }
+}
+
+/**
+ * The running daemon, or why the last one ended. A channel the running Tomo
+ * reports down for the reason a check in `results` already gave replaces that
+ * line in place, with the running Tomo's fix.
+ */
+function addDaemonChecks(env: DoctorEnv, results: CheckResult[]): void {
   const report = env.startupReport;
-  const ended = env.daemonPid === null ? uncleanExit(report) : null;
   if (env.daemonPid !== null) {
     const live = report && report.pid === env.daemonPid ? report : null;
-    add({ name: "Tomo", status: "ok", detail: `running (PID ${env.daemonPid})` });
-    if (live?.previousExit) add({ name: "Last restart", status: "info", detail: `after the last ${exitWords(live.previousExit)}`, fix: "`tomo logs` has what happened" });
+    results.push({ name: "Tomo", status: "ok", detail: `running (PID ${env.daemonPid})` });
+    if (live?.previousExit) results.push({ name: "Last restart", status: "info", detail: `after the last ${exitWords(live.previousExit)}`, fix: "`tomo logs` has what happened" });
     for (const [name, health] of Object.entries(live?.channels ?? {})) {
       if (name === "web") continue;
       if (health.state !== "down") continue;
@@ -225,121 +228,147 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
       // to come back). A different failure keeps its own line.
       const same = results.findIndex((r) => r.name === label(name) && r.status === "fail" && sameReason(r.detail, health.problem.reason));
       if (same >= 0) results[same] = fromProblem(label(name), health.problem);
-      else add(fromProblem(`${label(name)} (running Tomo)`, health.problem));
+      else results.push(fromProblem(`${label(name)} (running Tomo)`, health.problem));
     }
     if (env.webEnabled && env.webState && (env.webState.state === "failed" || env.webState.state === "backoff")) {
-      add({ name: "Web UI", status: "fail", detail: `not serving${env.webState.lastError ? ` (${env.webState.lastError})` : ""}`, fix: "See `tomo status`; if another program holds the port, change web.port in config.json and `tomo restart`" });
+      results.push({ name: "Web UI", status: "fail", detail: `not serving${env.webState.lastError ? ` (${env.webState.lastError})` : ""}`, fix: "See `tomo status`; if another program holds the port, change web.port in config.json and `tomo restart`" });
     }
-  } else if (report && ended) {
+    return;
+  }
+  const ended = uncleanExit(report);
+  if (report && ended) {
     const down = Object.entries(report.channels).filter((e): e is [string, Extract<ChannelHealth, { state: "down" }>] => e[1].state === "down");
-    add({ name: "Tomo", status: "fail", detail: `not running; the last ${exitWords(ended)}`, fix: lastStartFix(report.problem?.fix, down.length > 0, report.waitingForFix === true) });
-    for (const [name, health] of down) add(fromProblem(label(name), health.problem));
-  } else {
-    add({ name: "Tomo", status: "warn", detail: "not running", fix: "Start it: `tomo start`" });
+    results.push({ name: "Tomo", status: "fail", detail: `not running; the last ${exitWords(ended)}`, fix: lastStartFix(report.problem?.fix, down.length > 0, report.waitingForFix === true) });
+    for (const [name, health] of down) results.push(fromProblem(label(name), health.problem));
+    return;
   }
+  results.push({ name: "Tomo", status: "warn", detail: "not running", fix: "Start it: `tomo start`" });
+}
 
-  // Autostart
-  if (env.autostart.supported) {
-    if (!env.autostart.enabled) add({ name: "Autostart", status: "warn", detail: "off: Tomo won't start again after a restart of this Mac", fix: "Turn it on: `tomo config` → Autostart" });
-    else if (env.autostart.drift) add({ name: "Autostart", status: "warn", detail: `the LaunchAgent is out of date (${env.autostart.drift[0]})`, fix: `Reinstall it: ${env.autostart.reinstallCommand}` });
-    else add({ name: "Autostart", status: "ok", detail: "on" });
-  }
+function autostartCheck(env: DoctorEnv): CheckResult | null {
+  if (!env.autostart.supported) return null;
+  if (!env.autostart.enabled) return { name: "Autostart", status: "warn", detail: "off: Tomo won't start again after a restart of this Mac", fix: "Turn it on: `tomo config` → Autostart" };
+  if (env.autostart.drift) return { name: "Autostart", status: "warn", detail: `the LaunchAgent is out of date (${env.autostart.drift[0]})`, fix: `Reinstall it: ${env.autostart.reinstallCommand}` };
+  return { name: "Autostart", status: "ok", detail: "on" };
+}
 
-  // Tailscale Serve and web.externalOrigin must agree, or the iOS app is told the wrong thing.
-  if (env.webEnabled && env.web && env.tailscaleServe) {
-    const finding = serveFinding(await env.tailscaleServe(), { enabled: true, ...env.web });
-    if (finding) add({ name: "Tailscale Serve", ...finding });
-  }
+/** Tailscale Serve and web.externalOrigin must agree, or the iOS app is told the wrong thing. */
+async function tailscaleServeCheck(env: DoctorEnv): Promise<CheckResult | null> {
+  if (!env.webEnabled || !env.web || !env.tailscaleServe) return null;
+  const finding = serveFinding(await env.tailscaleServe(), { enabled: true, ...env.web });
+  return finding ? { name: "Tailscale Serve", ...finding } : null;
+}
 
-  const mcp = mcpCheck(env);
-  if (mcp) add(mcp);
-  const plugins = pluginsCheck(env);
-  if (plugins) add(plugins);
-  const skills = skillsCheck(env);
-  if (skills) add(skills);
-  const opencode = opencodeRuntimeCheck(env);
-  if (opencode) add(opencode);
-
-  if (!env.telegramToken && !env.imessageEnabled && !env.webEnabled) {
-    add({ name: "Channels", status: "fail", detail: "no channel, and the web UI is off", fix: "Run `tomo init`, or turn a channel on in `tomo config` → Channels" });
-  }
-  return results;
+function channelsCheck(env: DoctorEnv): CheckResult | null {
+  if (env.telegramToken || env.imessageEnabled || env.webEnabled) return null;
+  return { name: "Channels", status: "fail", detail: "no channel, and the web UI is off", fix: "Run `tomo init`, or turn a channel on in `tomo config` → Channels" };
 }
 
 /** An expired OAuth token the running Tomo has had this long to renew counts as not renewing. */
 const OAUTH_RENEW_GRACE_MS = 10 * 60_000;
 const MCP_ENV_FIX = "Write the values into ~/.tomo/config.json (autostart does not see your shell's variables), then `tomo restart`";
 
+/** One thing said about a server: its words, whether it needs attention, and what fixes it. */
+interface McpNote { text: string; status?: "info" | "warn"; needs?: "login" | "reconnect"; fix?: string }
+
 /** What the running Tomo saw and reported, plus stored OAuth sign-ins. Null with nothing configured. */
 function mcpCheck(env: DoctorEnv): CheckResult | null {
   const servers = Object.entries(env.mcpServers ?? {});
   const dropped = droppedMcpEntries(env.configIssues);
   if (servers.length === 0 && dropped === 0) return null;
-  const running = env.daemonPid !== null;
-  const live = running && env.startupReport?.pid === env.daemonPid ? env.startupReport : null;
-  // The running daemon's own record: its pid, and (a reused pid) not older than its start, when its report says when that was.
-  const seen = running && env.mcpStatus?.pid === env.daemonPid && (!live || env.mcpStatus.updatedAt >= live.startedAt) ? env.mcpStatus.servers : null;
+  const { running, live, seen } = runningMcpRecords(env);
   const tokens = servers.some(([, s]) => s.oauthKey !== undefined) ? env.oauthTokens?.() : undefined;
   const items: CheckItem[] = [];
   const fixes = new Set<string>();
   const needs = { login: [] as string[], reconnect: [] as string[] };
 
   for (const [name, server] of servers) {
-    const parts: string[] = [];
-    let status: CheckItem["status"] = "ok";
-    const warn = (text: string) => { parts.push(text); status = "warn"; };
-
-    if (running) {
-      const state = seen && Object.hasOwn(seen, name) ? seen[name] : undefined;
-      if (!seen) parts.push("connection not known (this Tomo has not recorded one yet)");
-      else if (!state) parts.push("not reported by a live session yet");
-      // Its sessions have closed (idle): the next one starts the server afresh, so an old failure is not a problem now.
-      else if (!state.live) { parts.push(`no live session now; last seen ${describeSeen(state.state)} ${roughAgo(env.now - (state.until ?? state.since))}`); if (state.state !== "connected") status = "info"; }
-      else if (state.state === "connected") parts.push(`connected ${lasting(env.now - state.since)}`);
-      else if (state.state === "pending") parts.push(`connecting ${lasting(env.now - state.since)}`);
-      else if (state.state === "disabled") { parts.push("turned off in the running Tomo"); status = "info"; }
-      else if (state.state === "needs-auth") { warn(`waiting for sign-in ${lasting(env.now - state.since)}`); needs.login.push(name); }
-      else { warn(`failing to connect ${lasting(env.now - state.since)}`); needs.reconnect.push(name); }
+    const notes = [
+      ...(running ? [mcpConnectionNote(seen, name, env.now)] : []),
+      ...mcpUnsetEnvNotes(live?.mcpMissingEnv, name),
+      ...(server.oauthKey !== undefined ? [mcpOAuthNote(tokens, server.oauthKey, live, env.now)] : []),
+    ];
+    for (const note of notes) {
+      if (note.fix) fixes.add(note.fix);
+      if (note.needs) needs[note.needs].push(name);
     }
-
-    const missingEnv = live?.mcpMissingEnv;
-    const unset = missingEnv && Object.hasOwn(missingEnv, name) && Array.isArray(missingEnv[name]) ? missingEnv[name] : [];
-    if (unset.length > 0) { warn(`unset variables: ${unset.join(", ")}`); fixes.add(MCP_ENV_FIX); }
-
-    if (server.oauthKey !== undefined) {
-      if (!tokens) parts.push("OAuth sign-in not checked");
-      else if (tokens.kind === "unreadable") {
-        warn(`the OAuth token store could not be read (${tokens.detail})`);
-        fixes.add("Check workspace/secrets/mcp-oauth.json under ~/.tomo (doctor does not repair it)");
-      } else {
-        const token = Object.hasOwn(tokens.tokens, server.oauthKey) ? tokens.tokens[server.oauthKey] : undefined;
-        const expired = token?.expiresAt !== undefined && token.expiresAt <= env.now;
-        if (!token) { warn("not signed in (no stored OAuth token)"); needs.login.push(name); }
-        else if (token.clientRejected) { warn("the issuer rejected the stored OAuth client; sign in again"); needs.login.push(name); }
-        else if (expired && !token.hasRefreshToken) { warn("OAuth sign-in expired, and there is no refresh token"); needs.login.push(name); }
-        // Measured from when this Tomo could first have renewed it: the later of the expiry and its start.
-        else if (expired && live && env.now - Math.max(token.expiresAt!, live.startedAt) > OAUTH_RENEW_GRACE_MS) {
-          warn("OAuth token expired and the running Tomo has not renewed it"); needs.login.push(name);
-        } else if (expired) parts.push("OAuth token expired; Tomo renews it with the refresh token when it next uses it");
-        else if (token.hasRefreshToken || token.expiresAt === undefined) parts.push("signed in (OAuth)");
-        else parts.push(`signed in (OAuth, expires ${inTime(token.expiresAt - env.now)}, and has no refresh token)`);
-      }
-    }
-    items.push({ status, text: `${name}: ${parts.length > 0 ? parts.join("; ") : "configured"}` });
+    const status = notes.some((n) => n.status === "warn") ? "warn" : notes.some((n) => n.status === "info") ? "info" : "ok";
+    items.push({ status, text: `${name}: ${notes.length > 0 ? notes.map((n) => n.text).join("; ") : "configured"}` });
   }
   // Named neither here nor in the item: an invalid key may be a pasted secret. `tomo status` lists every issue.
   if (dropped > 0) items.push({ status: "info", text: `${dropped === 1 ? "1 entry" : `${dropped} entries`} not loaded: invalid as written (see Config, or \`tomo status\` for all)` });
 
-  const login = [...new Set(needs.login)];
-  if (login.length > 0) fixes.add(`Send Tomo \`/mcp login ${login.length === 1 ? login[0] : "<server>"}\` in a private chat`);
-  if (needs.reconnect.length > 0) {
-    fixes.add(`Check the server's entry in ~/.tomo/config.json and \`tomo logs\`, then send Tomo \`/mcp reconnect ${needs.reconnect.length === 1 ? needs.reconnect[0] : "<server>"}\``);
-  }
+  for (const fix of mcpNeedsFixes(needs)) fixes.add(fix);
   const warned = items.filter((i) => i.status === "warn").length;
   const detail = `${servers.length} configured${dropped > 0 ? `, ${dropped} not loaded` : ""}`
     + (warned > 0 ? `; ${warned} need${warned === 1 ? "s" : ""} attention` : "")
     + (running ? "" : " (Tomo is not running: connections not known)");
   return { name: "MCP servers", status: warned > 0 ? "warn" : "ok", detail, ...(fixes.size > 0 ? { fix: [...fixes].join("; ") } : {}), items };
+}
+
+/** The running daemon's own startup report and MCP record, each null when it has not written one (or another process did). */
+function runningMcpRecords(env: DoctorEnv): { running: boolean; live: StartupReport | null; seen: McpConnectionStatusRecord["servers"] | null } {
+  const running = env.daemonPid !== null;
+  const live = running && env.startupReport?.pid === env.daemonPid ? env.startupReport : null;
+  // The running daemon's own record: its pid, and (a reused pid) not older than its start, when its report says when that was.
+  const seen = running && env.mcpStatus?.pid === env.daemonPid && (!live || env.mcpStatus.updatedAt >= live.startedAt) ? env.mcpStatus.servers : null;
+  return { running, live, seen };
+}
+
+/** How to sign in or reconnect the servers that need it: the server by name when there is one, else `<server>`. */
+function mcpNeedsFixes(needs: { login: string[]; reconnect: string[] }): string[] {
+  const fixes: string[] = [];
+  const login = [...new Set(needs.login)];
+  if (login.length > 0) fixes.push(`Send Tomo \`/mcp login ${login.length === 1 ? login[0] : "<server>"}\` in a private chat`);
+  if (needs.reconnect.length > 0) {
+    fixes.push(`Check the server's entry in ~/.tomo/config.json and \`tomo logs\`, then send Tomo \`/mcp reconnect ${needs.reconnect.length === 1 ? needs.reconnect[0] : "<server>"}\``);
+  }
+  return fixes;
+}
+
+/** The server's connection as the running Tomo last recorded it (`seen`: null when it recorded none). */
+function mcpConnectionNote(seen: McpConnectionStatusRecord["servers"] | null, name: string, now: number): McpNote {
+  if (!seen) return { text: "connection not known (this Tomo has not recorded one yet)" };
+  const state = Object.hasOwn(seen, name) ? seen[name] : undefined;
+  if (!state) return { text: "not reported by a live session yet" };
+  // Its sessions have closed (idle): the next one starts the server afresh, so an old failure is not a problem now.
+  if (!state.live) {
+    const text = `no live session now; last seen ${describeSeen(state.state)} ${roughAgo(now - (state.until ?? state.since))}`;
+    return state.state !== "connected" ? { text, status: "info" } : { text };
+  }
+  switch (state.state) {
+    case "connected": return { text: `connected ${lasting(now - state.since)}` };
+    case "pending": return { text: `connecting ${lasting(now - state.since)}` };
+    case "disabled": return { text: "turned off in the running Tomo", status: "info" };
+    case "needs-auth": return { text: `waiting for sign-in ${lasting(now - state.since)}`, status: "warn", needs: "login" };
+    default: return { text: `failing to connect ${lasting(now - state.since)}`, status: "warn", needs: "reconnect" };
+  }
+}
+
+/** The variables the server's config names that were unset in the running Tomo. */
+function mcpUnsetEnvNotes(missingEnv: StartupReport["mcpMissingEnv"], name: string): McpNote[] {
+  const unset = missingEnv && Object.hasOwn(missingEnv, name) && Array.isArray(missingEnv[name]) ? missingEnv[name] : [];
+  return unset.length > 0 ? [{ text: `unset variables: ${unset.join(", ")}`, status: "warn", fix: MCP_ENV_FIX }] : [];
+}
+
+/** The server's stored OAuth sign-in (`tokens`: undefined when the store was not read). */
+function mcpOAuthNote(tokens: OAuthTokenStoreSummary | undefined, key: string, live: StartupReport | null, now: number): McpNote {
+  if (!tokens) return { text: "OAuth sign-in not checked" };
+  if (tokens.kind === "unreadable") {
+    return { text: `the OAuth token store could not be read (${tokens.detail})`, status: "warn", fix: "Check workspace/secrets/mcp-oauth.json under ~/.tomo (doctor does not repair it)" };
+  }
+  const token = Object.hasOwn(tokens.tokens, key) ? tokens.tokens[key] : undefined;
+  if (!token) return { text: "not signed in (no stored OAuth token)", status: "warn", needs: "login" };
+  if (token.clientRejected) return { text: "the issuer rejected the stored OAuth client; sign in again", status: "warn", needs: "login" };
+  const expired = token.expiresAt !== undefined && token.expiresAt <= now;
+  if (expired && !token.hasRefreshToken) return { text: "OAuth sign-in expired, and there is no refresh token", status: "warn", needs: "login" };
+  // Measured from when this Tomo could first have renewed it: the later of the expiry and its start.
+  if (expired && live && now - Math.max(token.expiresAt!, live.startedAt) > OAUTH_RENEW_GRACE_MS) {
+    return { text: "OAuth token expired and the running Tomo has not renewed it", status: "warn", needs: "login" };
+  }
+  if (expired) return { text: "OAuth token expired; Tomo renews it with the refresh token when it next uses it" };
+  if (token.hasRefreshToken || token.expiresAt === undefined) return { text: "signed in (OAuth)" };
+  return { text: `signed in (OAuth, expires ${inTime(token.expiresAt - now)}, and has no refresh token)` };
 }
 
 /** How many mcpServers entries config dropped (each is a configIssues line). */

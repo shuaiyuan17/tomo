@@ -447,6 +447,21 @@ describe("asking the owner", () => {
     expect(live.config.groupSandbox.groups[GROUP]).toBeUndefined();
   });
 
+  it("a reply that is not a chat answer passes on: another channel, no text, a reaction, an attachment, a long text", async () => {
+    const h = harness();
+    await ask(h);
+    const web = { ...chatChannel("web"), sent: h.dm.sent };
+    expect(await h.broker.handleInbound(web as never, inGroup("ok", { replyToId: posted(h) }) as never)).toBe(false);
+    expect(await reply(h, "ok", 1, { rawText: undefined })).toBe(false);
+    expect(await reply(h, "ok", 1, { isReaction: true })).toBe(false);
+    expect(await reply(h, "ok", 1, { attachmentCount: 1 })).toBe(false);
+    expect(await reply(h, "ok", 1, { images: [{}] })).toBe(false);
+    expect(await reply(h, "ok", 1, { documents: [{}] })).toBe(false);
+    expect(await reply(h, "ok ".padEnd(25, "k"))).toBe(false);
+    expect(h.broker.views()).toHaveLength(1);
+    expect(h.notes).toEqual([]);
+  });
+
   it("in the private chat too: only the owner, only a real reply, only to the unedited message", async () => {
     const h = harness();
     await ask(h);

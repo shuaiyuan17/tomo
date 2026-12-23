@@ -1,0 +1,1130 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tomo doctor > reports every line for Tailscale Serve to Tomo without the origin 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+  {
+    "detail": "Tailscale Serve sends https://mac.tail.ts.net to Tomo, but web.externalOrigin isn't set, so Tomo turns that address away (403 invalid_host): the iOS app says it finds no Tomo, or that the address is wrong",
+    "fix": "Run \`tomo web --tailscale\`",
+    "name": "Tailscale Serve",
+    "status": "warn",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for Tailscale Serve, web off 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for Tailscale unavailable 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for Telegram out of reach 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "could not reach Telegram (ETIMEDOUT)",
+    "fix": "Check the network, then run \`tomo doctor\` again",
+    "name": "Telegram",
+    "status": "warn",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for a Tomo that stopped cleanly 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "not running",
+    "fix": "Start it: \`tomo start\`",
+    "name": "Tomo",
+    "status": "warn",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for a crashed Tomo with a channel down 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "not running; the last run crashed",
+    "fix": "Fix the channel below, then \`tomo start\`",
+    "name": "Tomo",
+    "status": "fail",
+  },
+  {
+    "detail": "Telegram could not be reached.",
+    "name": "Telegram",
+    "status": "fail",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for a healthy setup 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for a login that cannot be told 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "could not tell whether Claude is signed in (keychain locked)",
+    "fix": "Run \`tomo doctor\` again; if Tomo doesn't answer, run \`tomo login\`",
+    "name": "Claude",
+    "status": "warn",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for a login, with Claude Code missing 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "Tomo's Claude Code program did not run (ENOENT)",
+    "fix": "Reinstall Tomo: npm install -g tomo-ai",
+    "name": "Claude",
+    "status": "fail",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for a running Tomo whose report is another's 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for a running Tomo with channels down and the web UI failed 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "Telegram doesn't accept the bot token.",
+    "fix": "Copy it again.",
+    "name": "Telegram",
+    "status": "fail",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "after the last run ended without a clean stop (killed, or the Mac lost power)",
+    "fix": "\`tomo logs\` has what happened",
+    "name": "Last restart",
+    "status": "info",
+  },
+  {
+    "detail": "Full Disk Access is missing.",
+    "name": "iMessage (running Tomo)",
+    "status": "fail",
+  },
+  {
+    "detail": "not serving",
+    "fix": "See \`tomo status\`; if another program holds the port, change web.port in config.json and \`tomo restart\`",
+    "name": "Web UI",
+    "status": "fail",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for an API key 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "using an Anthropic API key",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for an API key, with Claude Code missing 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "Tomo's Claude Code program did not run (ENOENT)",
+    "fix": "Reinstall Tomo: npm install -g tomo-ai",
+    "name": "Claude",
+    "status": "fail",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for autostart off 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "off: Tomo won't start again after a restart of this Mac",
+    "fix": "Turn it on: \`tomo config\` → Autostart",
+    "name": "Autostart",
+    "status": "warn",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for autostart out of date 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "the LaunchAgent is out of date (node moved)",
+    "fix": "Reinstall it: tomo autostart reinstall",
+    "name": "Autostart",
+    "status": "warn",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for iMessage off this Mac 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "iMessage needs macOS",
+    "fix": "Turn iMessage off: \`tomo config\` → Channels",
+    "name": "iMessage",
+    "status": "fail",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for no Messages history 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "no Messages history on this Mac yet",
+    "fix": "Open Messages, sign in to iMessage, and send or receive one message",
+    "name": "Messages database",
+    "status": "fail",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for no Telegram address for the owner 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "no Telegram address for sam, so Tomo ignores your messages there",
+    "fix": "Add it: \`tomo config\` → Owner",
+    "name": "Owner",
+    "status": "fail",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for no autostart here 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "bot @tomo_bot",
+    "name": "Telegram",
+    "status": "ok",
+  },
+  {
+    "detail": "0.21.2",
+    "name": "imsg",
+    "status": "ok",
+  },
+  {
+    "detail": "readable from this terminal",
+    "name": "Messages database",
+    "status": "ok",
+  },
+  {
+    "detail": "can't be checked without a macOS prompt; check it by hand",
+    "fix": "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
+    "name": "Automation",
+    "status": "info",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`tomo doctor > reports every line for no channel at all 1`] = `
+[
+  {
+    "detail": "v24.1.0",
+    "name": "Node.js",
+    "status": "ok",
+  },
+  {
+    "detail": "valid",
+    "name": "Config",
+    "status": "ok",
+  },
+  {
+    "detail": "a stored login was found (not checked with Anthropic)",
+    "name": "Claude",
+    "status": "ok",
+  },
+  {
+    "detail": "sam",
+    "name": "Owner",
+    "status": "ok",
+  },
+  {
+    "detail": "running (PID 42)",
+    "name": "Tomo",
+    "status": "ok",
+  },
+  {
+    "detail": "on",
+    "name": "Autostart",
+    "status": "ok",
+  },
+  {
+    "detail": "no channel, and the web UI is off",
+    "fix": "Run \`tomo init\`, or turn a channel on in \`tomo config\` → Channels",
+    "name": "Channels",
+    "status": "fail",
+  },
+]
+`;

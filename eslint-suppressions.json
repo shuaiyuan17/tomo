@@ -502,11 +502,6 @@
       "count": 1
     }
   },
-  "web/src/shelf/bulk.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/shelf/item-actions.tsx": {
     "complexity": {
       "count": 1

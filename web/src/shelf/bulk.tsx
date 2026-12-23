@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import type { TFunction } from "i18next";
 import type { WebBootstrap, WebShelfFolder, WebShelfItem, WebShelfTrashed } from "../../../src/web/protocol.js";
 import { ApiError, mutate } from "../api.js";
 import { useAgentName } from "../agent-name.js";
@@ -108,26 +109,15 @@ export function useShelfDelete({ mutator, notify, refresh, restore, restoreMany,
       refresh();
       return;
     }
-    const went: Array<ShelfTrashedEntry & { item: WebShelfItem }> = [];
-    const failed: WebShelfItem[] = [];
-    let set = 0;
-    for (const item of items) {
-      try { const trashed = await trashOne(item); if (trashed) went.push({ id: trashed.id, title: item.title, path: shelfPath(item), item }); else set++; }
-      catch { failed.push(item); }
-      progress(went.length + failed.length + set);
-    }
+    const { went, failed, set } = await trashEach(items, trashOne, progress);
     if (went.length) gone(went.map((w) => w.item));
     const undo = went.length ? () => void restoreMany(went) : undefined;
     let folderGone = false;
     if (folder && !failed.length && !set && mutator?.bootstrap) {
       try { await mutate("/shelf/folder", "DELETE", { name: folder.name, confirm: true }, mutator.bootstrap, mutator.refresh); folderGone = true; }
       catch (error) {
-        // Only "not empty" means something unlisted is in it; anything else is said as it is. What already went can come back from here.
-        const why = !(error instanceof ApiError) || error.status === 0 ? t("error.folderWhy.offline")
-          : error.code === "shelf_folder_not_empty" ? t("error.folderWhy.notEmpty", { agent })
-          : error.status === 401 || error.status === 403 ? t("error.folderWhy.denied")
-          : error.status === 404 ? t("error.folderWhy.gone") : t("error.folderWhy.server");
-        const text = `${t("error.folderKept", { name: folder.name, why })}${went.length ? ` ${t("error.folderUndo", { count: went.length })}` : ""}`;
+        // What already went can come back from here.
+        const text = `${t("error.folderKept", { name: folder.name, why: folderKeptWhy(error, t, agent) })}${went.length ? ` ${t("error.folderUndo", { count: went.length })}` : ""}`;
         keep({ key: Date.now(), id: `folder:${folder.name}`, text, ...undo ? { undo } : {} });
       }
     }
@@ -136,6 +126,28 @@ export function useShelfDelete({ mutator, notify, refresh, restore, restoreMany,
     if (failed.length) keep({ key: Date.now(), id: `delete:${Date.now()}`, text: t("error.deleteSome", { names: failed.map((f) => `“${f.title}”`).join(", ") }) });
     refresh();
   }, [trashOne, gone, notify, restore, restoreMany, refresh, keep, mutator, t, agent]);
+}
+
+/** What deleting files one after another came to; `set`: how many the server set aside (each with its own notice). */
+interface Trashing { went: Array<ShelfTrashedEntry & { item: WebShelfItem }>; failed: WebShelfItem[]; set: number }
+
+/** Each file in turn, counting each as it is done. */
+async function trashEach(items: readonly WebShelfItem[], trashOne: (item: WebShelfItem) => Promise<WebShelfTrashed | null>, progress: (done: number) => void): Promise<Trashing> {
+  const done: Trashing = { went: [], failed: [], set: 0 };
+  for (const item of items) {
+    try { const trashed = await trashOne(item); if (trashed) done.went.push({ id: trashed.id, title: item.title, path: shelfPath(item), item }); else done.set++; }
+    catch { done.failed.push(item); }
+    progress(done.went.length + done.failed.length + done.set);
+  }
+  return done;
+}
+
+/** Why a folder emptied from here stays: only "not empty" means something unlisted is in it; anything else is said as it is. */
+function folderKeptWhy(error: unknown, t: TFunction<"shelf">, agent: string): string {
+  if (!(error instanceof ApiError) || error.status === 0) return t("error.folderWhy.offline");
+  if (error.code === "shelf_folder_not_empty") return t("error.folderWhy.notEmpty", { agent });
+  if (error.status === 401 || error.status === 403) return t("error.folderWhy.denied");
+  return error.status === 404 ? t("error.folderWhy.gone") : t("error.folderWhy.server");
 }
 
 /** The file itself, saved under its name (a fetch, as the routes want; one at a time for several). */

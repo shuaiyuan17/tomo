@@ -333,12 +333,9 @@ describe("LiveSession background-task tracking", () => {
     harness.pushEvent(resultEvent());
     await turn;
 
-    // Which run a turn of the CLI's own reports is known from its result.
+    // The only report due and nothing live: the CLI's own turn is that report, from its first event.
     harness.pushEvent(assistantEvent("the review finished"));
     await waitFor(() => factory.mock.calls.length === 1);
-    expect(session.isAwaitingTaskReport()).toBe(true);
-    harness.pushEvent({ ...resultEvent(), origin: reportOrigin("a1") });
-    await waitFor(() => !session.isBusy());
     expect(session.isAwaitingTaskReport()).toBe(false);
     session.close();
   });
@@ -440,11 +437,15 @@ describe("LiveSession background-task tracking", () => {
     session.close();
   });
 
-  it("a turn for a Monitor's event settles no task's report", async () => {
+  it.each([false, true])("a turn for a live Monitor's event settles no task's report (ambient: %s)", async (ambient) => {
     const { session, push } = pushing();
-    await push(level(["r1", "local_bash"], ["m1", "local_bash"]));
-    await push(ended("r1", "completed"), level(["m1", "local_bash"]));
-    await push(assistantEvent("tick"), { ...resultEvent(), origin: { kind: "task-notification", producer: "session-task" } });
+    const monitor = { task_id: "m1", run_id: "m1", task_type: "local_bash", description: "watch", ambient };
+    const live = (...tasks: unknown[]) => ({ type: "system", subtype: "background_tasks_changed", session_id: "s", uuid: "u-live", tasks });
+    await push(live(monitor, { task_id: "task-r1", run_id: "r1", task_type: "local_bash", description: "work" }));
+    await push(ended("r1", "completed"), live(monitor));
+    await push(assistantEvent("tick"));
+    expect(session.isAwaitingTaskReport()).toBe(true);
+    await push({ ...resultEvent(), origin: { kind: "task-notification", producer: "session-task" } });
     expect(session.isAwaitingTaskReport()).toBe(true);
     await push(assistantEvent("done"), { ...resultEvent(), origin: reportOrigin("r1") });
     expect(session.isAwaitingTaskReport()).toBe(false);

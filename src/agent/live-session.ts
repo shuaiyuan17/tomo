@@ -568,6 +568,10 @@ export class LiveSession implements RuntimeSession {
     if (!req) return null;
     this.currentRequest = req;
     this.onTurnClaimed();
+    // The result alone names the run a turn reports. With one report due and
+    // nothing live, the turn is taken to be that report, so it can compact. It
+    // can also be an event a Monitor sent just before it ended.
+    if (this.dueTaskReports.size === 1 && !this.hasAnyLiveTasks()) this.dueTaskReports.clear();
     this.unownedTurnDropLogged = false;
     this.refreshActivityTimeout();
     log.info({ session: this.sessionKey, reason }, "Routing unowned SDK turn to default delivery target");

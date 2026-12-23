@@ -64,7 +64,7 @@ interface CameraGlide {
  * with a set `maxFps`, sooner than that after the last one drawn at all: a view turned with no glide (reduced
  * motion) comes to rest between two moves of the finger, and a set cap holds there too.
  */
-export function frameTooSoon(now: number, lastTime: number, drawnAt: number, cap: number, maxFps: number): boolean {
+function frameTooSoon(now: number, lastTime: number, drawnAt: number, cap: number, maxFps: number): boolean {
   if (lastTime && now - lastTime < 1 / cap - 0.004) return true;
   return Number.isFinite(maxFps) && now >= drawnAt && now - drawnAt < 1 / maxFps - 0.004;
 }

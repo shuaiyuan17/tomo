@@ -194,6 +194,27 @@ describe("the stage wanders", () => {
   });
 });
 
+describe("a stroll the stage cannot plan", () => {
+  const withWander = async (wander: { spots: string[]; every: [number, number] }) => {
+    const { HomeStage } = await import("../web/src/home/three/stage.js");
+    const scene = structuredClone(SCENE);
+    scene.characters!.tomo!.wander = wander;
+    const made = new HomeStage({} as HTMLCanvasElement, (name) => name);
+    made.random = seeded(7);
+    made.setScene(scene, "r1");
+    made.setState(state(["idle", "day"]));
+    return { made, tomo: () => inside(made).characters.get("tomo")! };
+  };
+
+  it("new on the page with no stay, it steps on at once without a walk (there is no one yet to walk)", async () => {
+    const { tomo } = await withWander({ spots: ["cushion", "window", "pool-side"], every: [0, 0] });
+    expect(tomo().by).toBe("wander");
+    expect(["cushion", "window", "pool-side"]).toContain(tomo().spot);
+    expect(tomo().plan).toBeNull();
+    expect(tomo().wander!.leaveAt).toBe(clock);
+  });
+});
+
 describe("the stage keeps characters apart", () => {
   it("on first load Tomo's random pick avoids where the pet's rules put it (placed after Tomo)", async () => {
     const { HomeStage } = await import("../web/src/home/three/stage.js");
@@ -542,17 +563,15 @@ describe("the frame cap", () => {
     expect(await drawnIn(Infinity, false)).toBe(30);
     expect(await drawnIn(30, false)).toBe(15);
   });
-  it("a frame is too soon within its cap of the last in the run, or within maxFps of the last drawn at all", async () => {
-    const { frameTooSoon } = await import("../web/src/home/three/stage.js");
-    // The first frame of a run (no last time), and nothing drawn yet.
-    expect(frameTooSoon(10, 0, -1, 30, Infinity)).toBe(false);
-    // 30 fps: a frame every 1/30 s, 4 ms of slack.
-    expect(frameTooSoon(10.02, 10, 10, 30, Infinity)).toBe(true);
-    expect(frameTooSoon(10.03, 10, 10, 30, Infinity)).toBe(false);
-    // A new run of frames still keeps a set cap from the last drawn, never from one drawn in the future.
-    expect(frameTooSoon(10.02, 0, 10, Infinity, 30)).toBe(true);
-    expect(frameTooSoon(10.02, 0, 10, Infinity, Infinity)).toBe(false);
-    expect(frameTooSoon(9, 0, 10, Infinity, 30)).toBe(false);
+  it("a frame timed before the last one drawn is never held back by it", async () => {
+    const { made } = await stage();
+    let frames = 0;
+    made.onFrame = () => frames++;
+    made.maxFps = 30;
+    const internals = inside(made);
+    internals.drawWindows = () => false; internals.stepCharacter = () => false;
+    for (const time of [1000_000, 999_990, 999_980]) { internals.lastTime = 0; internals.tick(time); }
+    expect(frames).toBe(3);
   });
   it("holds between moves that each come to rest (a drag under reduced motion)", async () => {
     const { made } = await stage();

@@ -18,7 +18,7 @@ const SPACE_MADE: OwnerAction = { kind: "space", id: "c1", label: "Drafts", aspe
 const TOLD = 'Space "Drafts": created';
 
 function setup(): { agent: InstanceType<typeof Agent>; tg: MockChannel } {
-  resetConfig({ identities: [{ name: "shuai", channels: { telegram: OWNER_CHAT }, replyPolicy: "last-active" }] });
+  resetConfig({ identities: [{ name: "alex", channels: { telegram: OWNER_CHAT }, replyPolicy: "last-active" }] });
   const agent = new Agent();
   const tg = new MockChannel("telegram");
   agent.addChannel(tg);
@@ -59,7 +59,7 @@ describe("what the owner did in the app", () => {
   it("is told again after a restart in the middle of the turn that had it", async () => {
     const { agent } = setup();
     agent.ownerActions.record(SPACE_MADE);
-    expect(agentInternals(agent).drainPendingNotes("dm:shuai")).toContain(TOLD);
+    expect(agentInternals(agent).drainPendingNotes("dm:alex")).toContain(TOLD);
     const next = new Agent();
     const tg = new MockChannel("telegram");
     next.addChannel(tg);

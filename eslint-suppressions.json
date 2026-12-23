@@ -479,11 +479,6 @@
       "count": 1
     }
   },
-  "web/src/home/layout.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/home/three/sky-canvas.ts": {
     "complexity": {
       "count": 1

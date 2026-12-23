@@ -233,11 +233,6 @@
       "count": 2
     }
   },
-  "src/lcm/stats.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/mcp/config-edit.ts": {
     "complexity": {
       "count": 1

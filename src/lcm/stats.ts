@@ -153,40 +153,50 @@ function parseEvent(e: TranscriptEvent): ParsedEvent | null {
   if (!Array.isArray(content)) return null;
 
   const blocks = content.filter(isRecord);
-  let tokens = 0;
-  if (type === "assistant") {
-    const toolNames: string[] = [];
-    for (const c of blocks) {
-      if (c.type === "text") tokens += tokensOf(c.text);
-      else if (c.type === "tool_use") {
-        tokens += estimateTokens(JSON.stringify(c.input || {}));
-        toolNames.push(c.name ? String(c.name) : "unknown");
-      }
-      else if (c.type === "thinking") tokens += tokensOf(c.thinking);
-    }
-    if (toolNames.length > 0) return { type, timestamp, activity: "tool", tokens, toolNames };
-    // A thinking-only assistant message counts: its tokens are in the window.
-    const says = blocks.some((c) => (c.type === "text" && hasText(c.text)) || (c.type === "thinking" && hasText(c.thinking)));
-    return says ? { type, timestamp, activity: "conversation", tokens } : null;
-  }
+  return type === "assistant" ? assistantEvent(timestamp, blocks) : userEvent(timestamp, blocks);
+}
 
-  // A user message is what the user wrote or the results of tools.
-  if (blocks.some((c) => c.type === "tool_result")) {
-    for (const c of blocks) {
-      const result = c.content;
-      if (typeof result === "string") tokens += estimateTokens(result);
-      else if (Array.isArray(result)) {
-        for (const inner of result) {
-          if (isRecord(inner) && inner.type === "text") tokens += tokensOf(inner.text);
-        }
-      }
+/** An assistant message: a tool message when it calls one, else conversation if it says anything. */
+function assistantEvent(timestamp: string, blocks: readonly Record<string, unknown>[]): ParsedEvent | null {
+  const type = "assistant";
+  let tokens = 0;
+  const toolNames: string[] = [];
+  for (const c of blocks) {
+    if (c.type === "text") tokens += tokensOf(c.text);
+    else if (c.type === "tool_use") {
+      tokens += estimateTokens(JSON.stringify(c.input || {}));
+      toolNames.push(c.name ? String(c.name) : "unknown");
     }
-    return { type, timestamp, activity: "tool", tokens };
+    else if (c.type === "thinking") tokens += tokensOf(c.thinking);
   }
+  if (toolNames.length > 0) return { type, timestamp, activity: "tool", tokens, toolNames };
+  // A thinking-only assistant message counts: its tokens are in the window.
+  const says = blocks.some((c) => (c.type === "text" && hasText(c.text)) || (c.type === "thinking" && hasText(c.thinking)));
+  return says ? { type, timestamp, activity: "conversation", tokens } : null;
+}
+
+/** A user message is what the user wrote or the results of tools; with a result, only the results count. */
+function userEvent(timestamp: string, blocks: readonly Record<string, unknown>[]): ParsedEvent {
+  const type = "user";
+  if (blocks.some((c) => c.type === "tool_result")) {
+    return { type, timestamp, activity: "tool", tokens: blocks.reduce((sum, c) => sum + toolResultTokens(c.content), 0) };
+  }
+  let tokens = 0;
   for (const c of blocks) {
     if (c.type === "text") tokens += tokensOf(c.text);
   }
   return { type, timestamp, activity: "conversation", tokens };
+}
+
+/** A tool result's content: a string, or blocks of which only the text ones count. */
+function toolResultTokens(result: unknown): number {
+  if (typeof result === "string") return estimateTokens(result);
+  if (!Array.isArray(result)) return 0;
+  let tokens = 0;
+  for (const inner of result) {
+    if (isRecord(inner) && inner.type === "text") tokens += tokensOf(inner.text);
+  }
+  return tokens;
 }
 
 /** A block's text field as the SDK writes it: a string, or absent. Anything else counts nothing. */

@@ -311,3 +311,40 @@ describe("TaskBoard", () => {
     routed.dispose();
   });
 });
+
+describe("TaskBoard: a scripted run, as before", () => {
+  it("records tool uses, activity and models, routes slots, and lets them go with their tasks", () => {
+    vi.useFakeTimers({ now: 50_000 });
+    const published: Array<[string, WebTask[]]> = [];
+    const b = new TaskBoard((sessionId, tasks) => published.push([sessionId, tasks]), {
+      now: () => Date.now(),
+      router: () => (slot) => (slot === "hidden" ? undefined : slot.startsWith("task:") ? "dm:owner" : slot),
+      subsessionOf: (slot) => (slot.startsWith("task:") ? slot.slice(5) : undefined),
+    });
+    const facts = () => ({
+      uses: [b.toolUseOf("dm:owner", "a"), b.toolUseOf("task:t1", "s")],
+      models: [b.hasModel("dm:owner", "a"), b.hasModel("task:t1", "s")],
+      list: b.listFor("dm:owner", 0),
+    });
+    const steps: unknown[] = [];
+    b.apply("dm:owner", [task("a", { toolUseId: "tu_a", startedAt: 1 }), task("w", { ambient: true, startedAt: 2 }),
+      task("bash", { taskType: "local_bash", description: "curl -H 'Authorization: Bearer abc' x", parentTaskId: "a", background: false })]);
+    b.apply("task:t1", [task("s", { toolUseId: "tu_s", subagentType: "Explore" })]);
+    b.apply("hidden", [task("h")]);
+    b.setModel("dm:owner", "a", "claude-x");
+    b.setModel("task:t1", "s", "claude-y");
+    steps.push(facts());
+    vi.advanceTimersByTime(1_000);
+    b.apply("dm:owner", [task("a", { toolUseId: "tu_a", startedAt: 1, toolUses: 3, lastTool: "Read", summary: "reading", totalTokens: 900 }),
+      task("w", { ambient: true, startedAt: 2 })]);
+    steps.push(facts());
+    vi.advanceTimersByTime(1_000);
+    b.apply("dm:owner", [task("a", { toolUseId: "tu_a", startedAt: 1, status: "completed" })], [{ taskId: "w", status: "stopped" }]);
+    b.apply("task:t1", [], [{ taskId: "s", status: "failed" }]);
+    steps.push(facts());
+    vi.advanceTimersByTime(TASK_RETENTION_MS + 1);
+    steps.push(facts());
+    expect({ steps, published }).toMatchSnapshot();
+    b.dispose();
+  });
+});

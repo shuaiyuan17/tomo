@@ -62,6 +62,7 @@ function runner(channel: Channel, options: { mirror?: boolean; voiceReply?: Turn
     queueDeliveryFailureNote: (sessionKey, note) => { notes.push({ sessionKey, note }); },
     startTurnTyping: () => () => {},
     isPrivateMemoryBarred: () => false,
+    isAttachmentBarred: () => false,
     delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
     ...(options.voiceReply ? { voiceReply: options.voiceReply } : {}),
     ...(options.mirror === false ? {} : { mirrorMedia: (sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }) => { mirrored.push({ sessionKey, ref, path, ...(opts ? { opts } : {}) }); } }),
@@ -159,6 +160,7 @@ describe("end to end: an iMessage delivery shows on the web history", () => {
       queuePendingErrorNote: () => {},
       startTurnTyping: () => () => {},
       isPrivateMemoryBarred: () => false,
+      isAttachmentBarred: () => false,
       delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
       mirrorMedia: (sessionKey, ref, path) => { store.file(sessionKey, [ref], path); },
     };

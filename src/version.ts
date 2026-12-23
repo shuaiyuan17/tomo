@@ -1,7 +1,8 @@
 import { ownerT } from "./i18n/index.js";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeJsonAtomicSync } from "./fs-utils.js";
 import { log } from "./logger.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
 import type { Agent } from "./agent.js";
@@ -46,7 +47,7 @@ function readCache(): VersionCache | null {
 
 function writeCache(cache: VersionCache): void {
   mkdirSync(join(TOMO_HOME, "data"), { recursive: true });
-  writeFileSync(CACHE_FILE, JSON.stringify(cache, null, 2));
+  writeJsonAtomicSync(CACHE_FILE, cache);
 }
 
 /** semver.org's own pattern, no `v`. Used both to accept and to compare, so the two never disagree. */

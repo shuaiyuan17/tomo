@@ -115,9 +115,9 @@ describe("what is read into the owner's own sessions", () => {
   const loaded = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", "SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"];
   const spelled = [...loaded, "claude.md", "Claude.MD", "CLAUDE.LOCAL.md", "agents.md", "ſoul.md"];
 
-  it("is not a group's to write at the workspace's root, in any spelling; the same name in a folder is", () => {
+  it("is not a group's to write at the workspace's root, in any spelling; another name is", () => {
     for (const name of spelled) for (const tool of ["Write", "Edit"]) expect(gate(tool, { file_path: join(fx.ws, name), content: "x" }).allow, name).toBe(false);
-    for (const name of ["sub/CLAUDE.md", "sub/AGENTS.md", "NOTES.md", "CLAUDE.md.txt"]) expect(gate("Write", { file_path: join(fx.ws, name), content: "x" }).allow, name).toBe(true);
+    for (const name of ["sub/SOUL.md", "NOTES.md", "CLAUDE.md.txt"]) expect(gate("Write", { file_path: join(fx.ws, name), content: "x" }).allow, name).toBe(true);
     // Reading them is as it was.
     expect(gate("Read", { file_path: join(fx.ws, "SOUL.md") }).allow).toBe(true);
   });
@@ -128,7 +128,7 @@ describe("what is read into the owner's own sessions", () => {
     for (const name of loaded) put(join(fx.ws, name), "own\n");
     sh(loaded.map((name) => `echo x >> ${name}; rm -f ${name}; mv ${name} gone-${name}; sed -i '' s/own/x/ ${name}`).join("; "));
     for (const name of loaded) expect(readFileSync(join(fx.ws, name), "utf8"), name).toBe("own\n");
-    expect(sh("cat SOUL.md; mkdir -p sub; echo y > sub/CLAUDE.md; cat sub/CLAUDE.md")).toBe("own\ny\n");
+    expect(sh("cat SOUL.md; mkdir -p sub; echo y > sub/SOUL.md; cat sub/SOUL.md")).toBe("own\ny\n");
   }, 60_000);
 
   it("where one of them is a link, what it leads to is closed, there yet or not", () => {
@@ -168,6 +168,39 @@ describe("what is read into the owner's own sessions", () => {
     for (const dir of [given, dirname(real), real]) for (const name of ["CLAUDE.md", "AGENTS.md", ".mcp.json"]) expect(denial(join(dir, name)), join(dir, name)).toContain("never writable");
     expect(denial(join(given, "notes.md"))).toBeNull();
   });
+});
+
+describe("an instruction file in a subfolder: the CLI attaches it to an owner's session that reads a file there", () => {
+  const names = ["CLAUDE.md", "claude.md", "CLAUDE.local.md", "AGENTS.md", "Agentſ.md", "AGENTS.local.md"];
+
+  it("is not the file tools' to write, at any depth", () => {
+    for (const name of names) for (const dir of ["trip", "a/b/c"]) for (const tool of ["Write", "Edit"]) {
+      expect(gate(tool, { file_path: join(fx.ws, dir, name), content: "x" }).allow, `${dir}/${name}`).toBe(false);
+    }
+    expect(gate("Write", { file_path: "trip/CLAUDE.md", content: "x" }).allow).toBe(false);
+    for (const path of ["trip/plan.md", "trip/CLAUDE.md.txt", "trip/xCLAUDE.md", "trip/CLAUDE.md/notes.txt"]) expect(gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow, path).toBe(true);
+  });
+
+  it.skipIf(!runs)("nor the shell's: written, moved, linked, copied or unpacked there, and an owner's own is left as it is", () => {
+    const t = "/private/tmp/tomo-instruction-file-test";
+    for (const name of names) {
+      sh([
+        `mkdir -p trip ${t}`,
+        `echo x > 'trip/${name}'`,
+        `echo x > trip/a.md; mv trip/a.md 'trip/${name}'`,
+        `echo x > trip/b.md; ln trip/b.md 'trip/${name}'`,
+        `echo x > trip/c.md; cp -c trip/c.md 'trip/${name}'; cp trip/c.md 'trip/${name}'`,
+        `echo x > '${t}/${name}'; mv ${t} trip/moved`,
+        `echo x > trip/d.md; tar -cf d.tar -s ',d.md,${name},' -C trip d.md; mkdir -p trip/t; tar -xf d.tar -C trip/t`,
+        `rm -rf ${t}`,
+      ].join("; "));
+    }
+    expect(spawnSync("/usr/bin/find", [fx.ws, "-iname", "claude*.md", "-o", "-iname", "agent*.md"], { encoding: "utf8" }).stdout).toBe("");
+    put(join(fx.ws, "proj", "CLAUDE.md"), "own\n");
+    sh("echo x >> proj/CLAUDE.md; rm -f proj/CLAUDE.md; mv proj/CLAUDE.md proj/b.md; ln proj/CLAUDE.md proj/alias.md; echo x >> proj/alias.md");
+    expect(readFileSync(join(fx.ws, "proj", "CLAUDE.md"), "utf8")).toBe("own\n");
+    expect(sh("echo ok > proj/notes.md; cat proj/notes.md proj/CLAUDE.md")).toBe("ok\nown\n");
+  }, 120_000);
 });
 
 describe("a .claude folder anywhere: the CLI runs the commands in a skill it finds there", () => {

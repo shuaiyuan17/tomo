@@ -193,6 +193,7 @@ function rig(buildExternalMcpServers?: Deps["buildExternalMcpServers"]): Rig {
     queuePendingErrorNote: () => {},
     startTurnTyping: (): StopTyping => async () => {},
     isPrivateMemoryBarred: () => false,
+    isAttachmentBarred: () => false,
     delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
   };
   const runner = new TurnRunner(deps);

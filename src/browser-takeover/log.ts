@@ -3,8 +3,9 @@
  * held, how it ended. Never a picture, a key, a typed character or a full
  * address. One JSON object per line under data/; only the daemon writes it.
  */
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 
 /** Older lines are dropped when the daemon starts. */
@@ -47,7 +48,7 @@ export class TakeoverLog {
   trim(): void {
     const lines = this.read();
     if (!lines || lines.length <= KEEP_LINES) return;
-    try { writeFileSync(this.path, `${lines.slice(-KEEP_LINES).join("\n")}\n`, { mode: 0o600 }); }
+    try { writeFileAtomicSync(this.path, `${lines.slice(-KEEP_LINES).join("\n")}\n`, { mode: 0o600, fsync: true }); }
     catch (err) { log.warn({ err }, "Could not trim the browser takeover log"); }
   }
 

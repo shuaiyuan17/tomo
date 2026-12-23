@@ -775,6 +775,8 @@ export class ChatCommandHandler {
         stdio: "ignore",
         env: inheritedEnv(),
       });
+      // A spawn that fails reports here, and an unheard 'error' would take the daemon down mid-turn.
+      child.once("error", (err) => log.error({ err }, "Could not start `tomo restart`"));
       child.unref();
     }, 100);
   }

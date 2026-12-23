@@ -401,7 +401,7 @@ export interface TurnRunnerDeps {
    *  time: it changes turn to turn while a group is summoned. Drops private `MEDIA:` attachments. */
   isPrivateMemoryBarred(sessionKey: string): boolean;
   /** On a barred turn, must this attachment be dropped? (SessionAccess.isAttachmentBarred.) */
-  isAttachmentBarred?(sessionKey: string, path: string): boolean;
+  isAttachmentBarred(sessionKey: string, path: string): boolean;
   /** Speak a reply into the chat as a voice message (src/voice/reply.ts). Never throws. */
   voiceReply?(target: { channel: Channel; chatId: string; isGroup: boolean }, response: string, options?: VoiceReplyOptions): Promise<string | null>;
   /** Does a voice reply into `target` go in place of the text (`VoiceReplier.aloneIn`)? Unset: never. */
@@ -809,7 +809,7 @@ export class TurnRunner {
             {
               ...(reply?.replyToMessageId ? { replyTo: reply.replyToMessageId } : {}),
               blockPrivateMedia: () => this.deps.isPrivateMemoryBarred(spec.key),
-              ...(this.deps.isAttachmentBarred ? { attachmentBarred: (p: string) => this.deps.isAttachmentBarred!(spec.key, p) } : {}),
+              attachmentBarred: (p: string) => this.deps.isAttachmentBarred(spec.key, p),
             },
           );
           if (spec.transcript === "on-delivery") {
@@ -968,7 +968,7 @@ export class TurnRunner {
           {
             ...(reply?.replyToMessageId ? { replyTo: reply.replyToMessageId } : {}),
             blockPrivateMedia: () => this.deps.isPrivateMemoryBarred(spec.key),
-            ...(this.deps.isAttachmentBarred ? { attachmentBarred: (p: string) => this.deps.isAttachmentBarred!(spec.key, p) } : {}),
+            attachmentBarred: (p: string) => this.deps.isAttachmentBarred(spec.key, p),
             // The web outlet files its own; another channel's delivery is mirrored for the web view.
             ...(mirror && mediaRef ? { onMediaShipped: (p: string) => mirror(spec.key, mediaRef, p) } : {}),
           },

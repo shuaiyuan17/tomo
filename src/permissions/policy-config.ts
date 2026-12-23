@@ -199,8 +199,11 @@ export function pathWithin(child: string, parent: string): boolean {
 
 const overlaps = (a: string, b: string) => pathWithin(a, b) || pathWithin(b, a);
 
-/** What the CLI loads by itself from the directory a session runs in and from each one above it. No group writes them. */
-export const CLI_LOADED_FILES: readonly string[] = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", ".mcp.json"];
+/** The instruction files the CLI loads by itself: from the directory a session runs in, from each one above it, and
+ *  from a folder below it once a file there is read. No group writes one, anywhere. */
+export const CLI_INSTRUCTION_FILES: readonly string[] = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md"];
+/** Those, and what else the CLI loads from the directory a session runs in and from each one above it. No group writes them. */
+export const CLI_LOADED_FILES: readonly string[] = [...CLI_INSTRUCTION_FILES, ".mcp.json"];
 /** What Tomo puts into the owner's prompt from the workspace (workspace/index.ts), and what it is told to read on its own time. Nor these. */
 export const PROMPT_FILES: readonly string[] = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"];
 /** Nor a folder of this name, anywhere (agent/group-fs-policy.ts says why). */

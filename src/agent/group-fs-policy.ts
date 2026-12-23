@@ -8,7 +8,7 @@ import type { ToolCall } from "../runtime/tool-gate.js";
 import { claudeToolCall } from "./claude-tool-call.js";
 import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
-import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, policyPathProblem, PROMPT_FILES, type PolicyPlaces } from "../permissions/policy-config.js";
+import { CLAUDE_FOLDER, CLI_INSTRUCTION_FILES, CLI_LOADED_FILES, pathWithin, policyPathProblem, PROMPT_FILES, type PolicyPlaces } from "../permissions/policy-config.js";
 import { signInPaths } from "../permissions/policy-places.js";
 import { groupTempPrefix, sharedCliTempDirs } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
@@ -126,6 +126,8 @@ export interface GroupPathPolicy {
   /** A folder of this name is not a group's to make or write, wherever it is;
    *  under a `within` directory (a worktree in `.claude/worktrees/`), only below it. */
   writeDenyFolder?: { name: string; within: string[] };
+  /** A file of one of these names, in any case, is not a group's to make or write, wherever it is. */
+  writeDenyAnywhere?: readonly string[];
   /** A protected entry is a symlink whose target cannot be established: no shell, no file tools. */
   unresolvable?: string;
   /** The shell may connect to services on this machine, but for `closedPorts`. */
@@ -472,6 +474,10 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // The CLI loads and runs a skill in `<any folder>/.claude/skills/` outside
     // the sandbox and every gate. Anywhere: a folder made elsewhere can be moved in.
     writeDenyFolder: { name: CLAUDE_FOLDER, within: writeDirs.map(realOrSpelled).filter(underClaude) },
+    // The CLI attaches one of these from a subfolder, as instructions, when an
+    // owner's session reads a file beside or below it. Costs a group a clone or
+    // an install of anything that ships one.
+    writeDenyAnywhere: CLI_INSTRUCTION_FILES,
     ...(input.ownTempDir ? { tempDir: input.ownTempDir } : {}),
     ...(tempPrefix ? { otherTemps: { prefix: tempPrefix, ...(input.ownTempDir ? { own: input.ownTempDir } : {}) } } : {}),
     ...(unresolvable ? { unresolvable } : {}),
@@ -568,6 +574,8 @@ interface ResolvedGroupPathPolicy {
   denyPrefixes: string[];
   writeDeny: string[];
   writeDenyFolder?: { name: string; within: string[] };
+  /** Folded. */
+  writeDenyAnywhere: string[];
   otherTemps?: { prefix: string; own?: string };
 }
 
@@ -580,6 +588,7 @@ function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedG
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
     writeDeny: resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd),
     ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
+    writeDenyAnywhere: (policy.writeDenyAnywhere ?? []).map(foldPath),
     ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
   };
 }
@@ -619,6 +628,9 @@ function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string
   if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsOtherTemp(s, r.otherTemps) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
   if (r.writeDenyFolder && [s.spelled, s.real].some((at) => inNamedFolder(at, r.writeDenyFolder!))) {
     return `${p} is in a ${r.writeDenyFolder.name} folder, which is never writable from a group turn`;
+  }
+  if ([s.spelled, s.real].some((at) => r.writeDenyAnywhere.includes(foldPath(basename(at))))) {
+    return `${p} is a file loaded as instructions, which is never writable from a group turn`;
   }
   // Nor a directory above a denied path: replacing it moves the tree out from under its name.
   if ([...r.deny, ...r.writeDeny, ...(r.otherTemps ? [r.otherTemps.prefix] : [])].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;

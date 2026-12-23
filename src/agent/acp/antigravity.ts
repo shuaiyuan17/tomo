@@ -10,9 +10,9 @@
  * reads what the tool printed, never what the model says.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { isEnoent } from "../../fs-utils.js";
+import { isEnoent, writeFileAtomicSync } from "../../fs-utils.js";
 
 /** One task's directory for the CLI, `<tomoHome>/data/acp/<task id>/`. */
 export interface AntigravityHome {
@@ -47,9 +47,7 @@ export function prepareAntigravityHome(home: AntigravityHome, readable: readonly
     if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a directory`);
   }
   const file = join(settingsDir, "settings.json");
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(antigravitySettings(readable), null, 2), { mode: 0o600 });
-  renameSync(tmp, file);
+  writeFileAtomicSync(file, JSON.stringify(antigravitySettings(readable), null, 2), { mode: 0o600 });
 }
 
 function rmIfInside(root: string, dir: string): void {

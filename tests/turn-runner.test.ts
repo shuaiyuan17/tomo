@@ -78,6 +78,7 @@ function makeHarness(respond: (req: RunWithRetryRequest) => Promise<string>, ove
       return (options) => { typingStops.push(options); };
     },
     isPrivateMemoryBarred: () => false,
+    isAttachmentBarred: () => false,
     delivery: new DeliveryPipeline({
       queuePendingErrorNote: (sessionKey, visibleError) => {
         errorNotes.push({ sessionKey, visibleError });

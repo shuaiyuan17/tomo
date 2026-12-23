@@ -222,7 +222,7 @@
   },
   "src/cli/init-setup.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/cli/init.ts": {

@@ -83,155 +83,175 @@ export interface ChannelSetupResult {
   imsgCliPath?: string;
 }
 
+/** What runChannelSetup is given beyond the prompts. */
+interface ChannelSetupOptions {
+  isMac: boolean;
+  probeImsg: () => Promise<boolean>;
+  /** Checks a pasted token with Telegram (getMe). Unset: only its shape is checked. */
+  checkTelegramToken?: (token: string) => Promise<TelegramTokenCheck>;
+  /** Reads who messaged the bot (getUpdates), to fill in the owner's ID. */
+  telegramSenders?: (token: string, code: string) => Promise<TelegramSenders>;
+  /** The one-time code the owner sends the bot. */
+  makeCode?: () => string;
+  /** Reads the Messages database once from this process. */
+  chatDbReadError?: () => "missing" | "no-access" | null;
+  /** The app that needs Full Disk Access for that read. */
+  terminalApp?: string;
+  /** imsg's absolute path to save, when the LaunchAgent's PATH would miss it (imsgPathForLaunchd). */
+  locateImsg?: () => string | undefined;
+}
+
 /** Null when cancelled; neither channel is fine (the web UI is always on). */
-export async function runChannelSetup(
-  prompts: InitPromptPort,
-  opts: {
-    isMac: boolean;
-    probeImsg: () => Promise<boolean>;
-    /** Checks a pasted token with Telegram (getMe). Unset: only its shape is checked. */
-    checkTelegramToken?: (token: string) => Promise<TelegramTokenCheck>;
-    /** Reads who messaged the bot (getUpdates), to fill in the owner's ID. */
-    telegramSenders?: (token: string, code: string) => Promise<TelegramSenders>;
-    /** The one-time code the owner sends the bot. */
-    makeCode?: () => string;
-    /** Reads the Messages database once from this process. */
-    chatDbReadError?: () => "missing" | "no-access" | null;
-    /** The app that needs Full Disk Access for that read. */
-    terminalApp?: string;
-    /** imsg's absolute path to save, when the LaunchAgent's PATH would miss it (imsgPathForLaunchd). */
-    locateImsg?: () => string | undefined;
-  },
-): Promise<ChannelSetupResult | null> {
-  let channels: InitChannel[];
+export async function runChannelSetup(prompts: InitPromptPort, opts: ChannelSetupOptions): Promise<ChannelSetupResult | null> {
+  const channels = await pickChannels(prompts, opts.isMac);
+  if (channels === null) return null;
+  const result: ChannelSetupResult = { channels };
+  if (channels.length === 0) {
+    // The web UI only answers while you are on it: nothing reaches you unasked.
+    prompts.log.info("Tomo answers you in the web UI. Reminders, scheduled tasks and notices need Telegram or iMessage; add one any time with `tomo config` → Channels.");
+  }
+  if (channels.includes("telegram") && !await telegramSetup(prompts, opts, result)) return null;
+  if (result.channels.includes("imessage") && !await imessageSetup(prompts, opts, result)) return null;
+  return result;
+}
+
+/** The channels picked (none: the web UI only), asked again until something is; null when cancelled. */
+async function pickChannels(prompts: InitPromptPort, isMac: boolean): Promise<InitChannel[] | null> {
   for (;;) {
     const picked = await prompts.multiselect({
       message: "Where will you talk to Tomo? (space to select; the web UI in your browser is always on)",
       options: [
         { value: "telegram", label: "Telegram", hint: "a bot you create with @BotFather" },
-        { value: "imessage", label: "iMessage", hint: opts.isMac ? "this Mac's Messages app, via the imsg CLI" : "macOS only" },
+        { value: "imessage", label: "iMessage", hint: isMac ? "this Mac's Messages app, via the imsg CLI" : "macOS only" },
         { value: "web", label: "Just the web UI for now", hint: "add Telegram or iMessage later with `tomo config`" },
       ],
       required: true,
     });
     if (prompts.isCancel(picked)) return null;
     const values = picked as string[];
-    channels = values.filter((c): c is InitChannel => c === "telegram" || c === "imessage");
-    if (channels.includes("imessage") && !opts.isMac) {
+    let channels = values.filter((c): c is InitChannel => c === "telegram" || c === "imessage");
+    if (channels.includes("imessage") && !isMac) {
       prompts.log.warn("iMessage needs macOS; skipping it.");
       channels = channels.filter((c) => c !== "imessage");
     }
-    if (channels.length > 0 || values.includes("web")) break;
+    if (channels.length > 0 || values.includes("web")) return channels;
     prompts.log.warn("Pick a channel, or \"Just the web UI for now\".");
   }
+}
 
-  const result: ChannelSetupResult = { channels };
-  if (channels.length === 0) {
-    // The web UI only answers while you are on it: nothing reaches you unasked.
-    prompts.log.info("Tomo answers you in the web UI. Reminders, scheduled tasks and notices need Telegram or iMessage; add one any time with `tomo config` → Channels.");
+/** The bot token and the owner's Telegram ID, into `result`; Telegram dropped from it when skipped. False when cancelled. */
+async function telegramSetup(prompts: InitPromptPort, opts: ChannelSetupOptions, result: ChannelSetupResult): Promise<boolean> {
+  prompts.note([
+    "To connect Tomo to Telegram, you need a bot token:",
+    "",
+    "  1. Open Telegram and message @BotFather",
+    "  2. Send /newbot, choose a name and a username ending in \"bot\"",
+    "  3. BotFather replies with a token like: 123456:ABC-DEF...",
+    "  4. Also send /setprivacy → select your bot → Disable",
+    "     (so Tomo can read group messages once you activate a group)",
+    "",
+    "  Open BotFather: https://t.me/BotFather",
+  ].join("\n"), "Telegram");
+  const token = await askBotToken(prompts, opts.checkTelegramToken);
+  if (token === null) return false;
+  if (token === "skip") {
+    result.channels = result.channels.filter((c) => c !== "telegram");
+    prompts.log.info(result.channels.length > 0
+      ? "Skipped Telegram. Add it any time with `tomo config` → Channels."
+      : "Skipped Telegram: Tomo answers you in the web UI for now. Reminders, scheduled tasks and notices need Telegram or iMessage; add one any time with `tomo config` → Channels.");
+    return true;
   }
-
-  if (channels.includes("telegram")) {
-    prompts.note([
-      "To connect Tomo to Telegram, you need a bot token:",
-      "",
-      "  1. Open Telegram and message @BotFather",
-      "  2. Send /newbot, choose a name and a username ending in \"bot\"",
-      "  3. BotFather replies with a token like: 123456:ABC-DEF...",
-      "  4. Also send /setprivacy → select your bot → Disable",
-      "     (so Tomo can read group messages once you activate a group)",
-      "",
-      "  Open BotFather: https://t.me/BotFather",
-    ].join("\n"), "Telegram");
-    let bot: string | undefined;
-    for (;;) {
-      const token = await prompts.password({ message: "Paste your bot token" });
-      if (prompts.isCancel(token)) return null;
-      const value = String(token ?? "").trim();
-      if (!/^\d+:.+$/.test(value)) {
-        prompts.log.warn("That doesn't look like a bot token. It should be like: 123456:ABC-DEF...");
-        continue;
-      }
-      const check = opts.checkTelegramToken ? await opts.checkTelegramToken(value) : null;
-      if (check?.kind === "rejected") {
-        prompts.log.warn("Telegram doesn't accept this token. Copy it again from @BotFather (the whole line after \"Use this token\").");
-        const next = await prompts.select({
-          message: "What now?",
-          options: [
-            { value: "retry", label: "Paste another token" },
-            { value: "skip", label: "Skip Telegram for now", hint: "add it later with `tomo config` → Channels" },
-          ],
-        });
-        if (prompts.isCancel(next)) return null;
-        if (next === "skip") break;
-        continue;
-      }
-      if (check?.kind === "ok") { bot = check.username; prompts.log.success(`Connected to your bot @${bot}`); }
-      else if (check?.kind === "unreachable") prompts.log.warn(`Couldn't reach Telegram to check the token (${check.detail}); keeping it. \`tomo doctor\` checks it later.`);
-      result.telegramToken = value;
-      break;
-    }
-    if (!result.telegramToken) {
-      channels = channels.filter((c) => c !== "telegram");
-      result.channels = channels;
-      prompts.log.info(channels.length > 0
-        ? "Skipped Telegram. Add it any time with `tomo config` → Channels."
-        : "Skipped Telegram: Tomo answers you in the web UI for now. Reminders, scheduled tasks and notices need Telegram or iMessage; add one any time with `tomo config` → Channels.");
-    } else if (bot && opts.telegramSenders) {
-      const code = (opts.makeCode ?? (() => String(100000 + randomInt(900000))))();
-      const found = await findOwnTelegramId(prompts, bot, code, () => opts.telegramSenders!(result.telegramToken!, code));
-      if (found === null) return null;
-      if (found) result.telegramUserId = found;
-    }
-    if (result.telegramToken && !result.telegramUserId) {
-      prompts.log.info("Your Telegram user ID makes you the owner: only you get answered in DMs. Message @userinfobot to find it.");
-      const id = await promptTelegramUserId(prompts);
-      if (id === null) return null;
-      result.telegramUserId = id;
-    }
+  result.telegramToken = token.value;
+  if (token.bot && opts.telegramSenders) {
+    const senders = opts.telegramSenders;
+    const code = (opts.makeCode ?? (() => String(100000 + randomInt(900000))))();
+    const found = await findOwnTelegramId(prompts, token.bot, code, () => senders(token.value, code));
+    if (found === null) return false;
+    if (found) result.telegramUserId = found;
   }
+  if (!result.telegramUserId) {
+    prompts.log.info("Your Telegram user ID makes you the owner: only you get answered in DMs. Message @userinfobot to find it.");
+    const id = await promptTelegramUserId(prompts);
+    if (id === null) return false;
+    result.telegramUserId = id;
+  }
+  return true;
+}
 
-  if (channels.includes("imessage")) {
-    prompts.note([
-      "Tomo needs its own iMessage address: on this Mac, Messages must not use",
-      "your everyday number or email, or Tomo can't see what you send.",
-      "",
-      "  1. Best: sign in to Messages here with a separate Apple ID for Tomo.",
-      "     Using your own Apple ID works too, with two settings changed;",
-      "     group chats then mostly don't work. See the guide below.",
-      "  2. Install imsg: brew install steipete/tap/imsg",
-      "  3. Give Full Disk Access to the app that starts Tomo (your terminal,",
-      "     or node when Tomo starts at login), then allow it to control",
-      "     Messages when macOS asks.",
-      "",
-      `Step by step: ${IMESSAGE_SETUP_URL}`,
-    ].join("\n"), "iMessage");
-    if (!(await opts.probeImsg())) {
-      prompts.log.warn("imsg was not found. Install it (brew install steipete/tap/imsg) before `tomo start`, or set its path with `tomo config` → Channels → iMessage.");
-    } else {
-      const cliPath = opts.locateImsg?.();
-      if (cliPath) {
-        result.imsgCliPath = cliPath;
-        prompts.log.info(`imsg is at ${cliPath}, outside the PATH Tomo gets when it starts at login; saving that full path.`);
-      }
+/**
+ * A bot token of the right shape that Telegram did not refuse, with the bot's
+ * name when Telegram confirmed it; "skip" when the owner gave up on a refused
+ * one, null when cancelled.
+ */
+async function askBotToken(prompts: InitPromptPort, check: ChannelSetupOptions["checkTelegramToken"]): Promise<{ value: string; bot?: string } | "skip" | null> {
+  for (;;) {
+    const token = await prompts.password({ message: "Paste your bot token" });
+    if (prompts.isCancel(token)) return null;
+    const value = String(token ?? "").trim();
+    if (!/^\d+:.+$/.test(value)) {
+      prompts.log.warn("That doesn't look like a bot token. It should be like: 123456:ABC-DEF...");
+      continue;
     }
-    const dbError = opts.chatDbReadError?.();
-    if (dbError === null) {
-      prompts.log.success("This terminal can read the Messages database.");
-    } else if (dbError === "no-access") {
-      prompts.log.warn(`This terminal can't read the Messages database yet. Give ${opts.terminalApp ?? "your terminal app"} Full Disk Access (System Settings → Privacy & Security → Full Disk Access), then quit and reopen it. If Tomo starts at login, the node program needs it too: the guide above shows how.`);
-    } else if (dbError === "missing") {
-      prompts.log.warn("There is no Messages history on this Mac yet. Open Messages, sign in to iMessage, and send or receive one message.");
+    const checked = check ? await check(value) : null;
+    if (checked?.kind === "rejected") {
+      prompts.log.warn("Telegram doesn't accept this token. Copy it again from @BotFather (the whole line after \"Use this token\").");
+      const next = await prompts.select({
+        message: "What now?",
+        options: [
+          { value: "retry", label: "Paste another token" },
+          { value: "skip", label: "Skip Telegram for now", hint: "add it later with `tomo config` → Channels" },
+        ],
+      });
+      if (prompts.isCancel(next)) return null;
+      if (next === "skip") return "skip";
+      continue;
     }
-    const handles = await promptImessageOwnerHandles(prompts);
-    if (handles.kind === "cancelled") return null;
-    result.imessageHandles = handles.kind === "handles" ? handles.handles : [];
-    if (handles.kind === "skipped") {
-      prompts.log.warn("No iMessage handle set: iMessage DMs are ignored until you add one with `tomo config` → Owner.");
+    if (checked?.kind === "ok") { prompts.log.success(`Connected to your bot @${checked.username}`); return { value, bot: checked.username }; }
+    if (checked?.kind === "unreachable") prompts.log.warn(`Couldn't reach Telegram to check the token (${checked.detail}); keeping it. \`tomo doctor\` checks it later.`);
+    return { value };
+  }
+}
+
+/** imsg and the Messages database checked, and the owner's handles, into `result`. False when cancelled. */
+async function imessageSetup(prompts: InitPromptPort, opts: ChannelSetupOptions, result: ChannelSetupResult): Promise<boolean> {
+  prompts.note([
+    "Tomo needs its own iMessage address: on this Mac, Messages must not use",
+    "your everyday number or email, or Tomo can't see what you send.",
+    "",
+    "  1. Best: sign in to Messages here with a separate Apple ID for Tomo.",
+    "     Using your own Apple ID works too, with two settings changed;",
+    "     group chats then mostly don't work. See the guide below.",
+    "  2. Install imsg: brew install steipete/tap/imsg",
+    "  3. Give Full Disk Access to the app that starts Tomo (your terminal,",
+    "     or node when Tomo starts at login), then allow it to control",
+    "     Messages when macOS asks.",
+    "",
+    `Step by step: ${IMESSAGE_SETUP_URL}`,
+  ].join("\n"), "iMessage");
+  if (!(await opts.probeImsg())) {
+    prompts.log.warn("imsg was not found. Install it (brew install steipete/tap/imsg) before `tomo start`, or set its path with `tomo config` → Channels → iMessage.");
+  } else {
+    const cliPath = opts.locateImsg?.();
+    if (cliPath) {
+      result.imsgCliPath = cliPath;
+      prompts.log.info(`imsg is at ${cliPath}, outside the PATH Tomo gets when it starts at login; saving that full path.`);
     }
   }
-
-  return result;
+  const dbError = opts.chatDbReadError?.();
+  if (dbError === null) {
+    prompts.log.success("This terminal can read the Messages database.");
+  } else if (dbError === "no-access") {
+    prompts.log.warn(`This terminal can't read the Messages database yet. Give ${opts.terminalApp ?? "your terminal app"} Full Disk Access (System Settings → Privacy & Security → Full Disk Access), then quit and reopen it. If Tomo starts at login, the node program needs it too: the guide above shows how.`);
+  } else if (dbError === "missing") {
+    prompts.log.warn("There is no Messages history on this Mac yet. Open Messages, sign in to iMessage, and send or receive one message.");
+  }
+  const handles = await promptImessageOwnerHandles(prompts);
+  if (handles.kind === "cancelled") return false;
+  result.imessageHandles = handles.kind === "handles" ? handles.handles : [];
+  if (handles.kind === "skipped") {
+    prompts.log.warn("No iMessage handle set: iMessage DMs are ignored until you add one with `tomo config` → Owner.");
+  }
+  return true;
 }
 
 /** "" to fall back to typing it, null when cancelled. */

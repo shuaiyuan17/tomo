@@ -234,9 +234,12 @@ async function readRange(fd: FileHandle, start: number, end: number): Promise<Bu
   return buffer.subarray(0, read);
 }
 
+/** One whole line of the file: where it starts, its length with the newline, its text. */
+interface WindowLine { offset: number; bytes: number; text: string }
+
 /** Grows the window (up to MAX_LINE_BYTES) to hold a whole line, so one huge entry cannot stall paging. */
 export async function readWindow(fd: FileHandle, size: number, start: number, end: number, direction: "back" | "forward"):
-  Promise<{ start: number; end: number; lines: { offset: number; bytes: number; text: string }[] }> {
+  Promise<{ start: number; end: number; lines: WindowLine[] }> {
   let lo = start, hi = end;
   for (;;) {
     const bytes = await readRange(fd, lo, hi);
@@ -250,7 +253,7 @@ export async function readWindow(fd: FileHandle, size: number, start: number, en
     const last = bytes.lastIndexOf(0x0a);
     const to = last < from ? from : last + 1;
     if (to > from || (direction === "back" ? lo === 0 : hi >= size) || hi - lo >= MAX_LINE_BYTES) {
-      const lines: { offset: number; bytes: number; text: string }[] = [];
+      const lines: WindowLine[] = [];
       let cursor = from;
       while (cursor < to) {
         const nl = bytes.indexOf(0x0a, cursor);
@@ -269,9 +272,41 @@ export async function readWindow(fd: FileHandle, size: number, start: number, en
   }
 }
 
+/** Byte offsets in the transcript: `before` pages back from one, `after` forward. */
+interface PageCursor { before?: number; after?: number }
+
+/** Why a cursor cannot be read from, if it cannot: not an offset, or past the end (the file was replaced: start over). */
+function cursorProblem(cursor: PageCursor, size: number): "invalid_cursor" | "transcript_reset" | undefined {
+  for (const value of [cursor.before, cursor.after]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) return "invalid_cursor";
+  }
+  if ((cursor.after ?? 0) > size || (cursor.before ?? 0) > size) return "transcript_reset";
+  return undefined;
+}
+
+interface PageLine { line: WindowLine; items: SubagentItem[]; problems: Problem[] }
+
+/**
+ * Whole lines only, in file order, stopping once a page holds MAX_PAGE_ITEMS:
+ * forward pages keep their oldest lines, backward pages their newest. The
+ * first line is kept whatever it holds.
+ */
+function linesKept(perLine: readonly PageLine[], forward: boolean): PageLine[] {
+  const ordered = forward ? perLine : [...perLine].reverse();
+  const kept: PageLine[] = [];
+  let count = 0;
+  for (const entry of ordered) {
+    if (kept.length && count + entry.items.length > MAX_PAGE_ITEMS) break;
+    kept.push(entry);
+    count += entry.items.length;
+  }
+  if (!forward) kept.reverse();
+  return kept;
+}
+
 /** No cursor: the tail. `before`: load earlier. `after`: new lines (live tail). */
 export async function readSubagentPage(sdkSessionsDir: string, sdkSessionId: string, taskId: string,
-  cursor: { before?: number; after?: number } = {}): Promise<SubagentPage> {
+  cursor: PageCursor = {}): Promise<SubagentPage> {
   const path = subagentTranscriptPath(sdkSessionsDir, sdkSessionId, taskId);
   const root = await realpath(sdkSessionsDir).catch(() => { throw new SubagentReadError("transcript_not_found"); });
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => {
@@ -283,27 +318,14 @@ export async function readSubagentPage(sdkSessionsDir: string, sdkSessionId: str
     const stat = await fd.stat();
     if (!stat.isFile()) throw new SubagentReadError("transcript_not_found");
     const size = stat.size;
-    for (const value of [cursor.before, cursor.after]) {
-      if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new SubagentReadError("invalid_cursor");
-    }
-    // A cursor past the end means the file was replaced: start over.
-    if ((cursor.after ?? 0) > size || (cursor.before ?? 0) > size) throw new SubagentReadError("transcript_reset");
+    const refused = cursorProblem(cursor, size);
+    if (refused) throw new SubagentReadError(refused);
     const page = cursor.after !== undefined
       ? await readWindow(fd, size, cursor.after, Math.min(size, cursor.after + PAGE_BYTES), "forward")
       : await readWindow(fd, size, Math.max(0, (cursor.before ?? size) - PAGE_BYTES), cursor.before ?? size, "back");
-    // Whole lines only, stopping once a page holds MAX_PAGE_ITEMS: forward
-    // pages keep their oldest lines, backward pages their newest. The cursor
-    // moves to the edge of the last line kept, so nothing is skipped.
-    const perLine = page.lines.map((line) => ({ line, ...readLine(line.text, line.offset) }));
-    const ordered = cursor.after !== undefined ? perLine : [...perLine].reverse();
-    const kept: typeof perLine = [];
-    let count = 0;
-    for (const entry of ordered) {
-      if (kept.length && count + entry.items.length > MAX_PAGE_ITEMS) break;
-      kept.push(entry);
-      count += entry.items.length;
-    }
-    if (cursor.after === undefined) kept.reverse();
+    // The cursor moves to the edge of the last line kept, so nothing is skipped.
+    const perLine = page.lines.map((line): PageLine => ({ line, ...readLine(line.text, line.offset) }));
+    const kept = linesKept(perLine, cursor.after !== undefined);
     const items = kept.flatMap((entry) => entry.items);
     const all = kept.length === perLine.length;
     const [first] = kept;

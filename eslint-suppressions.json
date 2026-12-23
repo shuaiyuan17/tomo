@@ -280,11 +280,6 @@
       "count": 1
     }
   },
-  "src/web/subagent-reader.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/web/tool-line.ts": {
     "complexity": {
       "count": 1

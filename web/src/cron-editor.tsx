@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { AlertCircle } from "lucide-react";
-import type { WebCronJob, WebCronWriteResult } from "../../src/web/protocol.js";
+import type { TFunction } from "i18next";
+import type { WebCronJob, WebCronScheduleInput, WebCronWriteResult } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectionPill, selectionContent, thumb } from "@/components/ui/selection-pill";
@@ -31,6 +32,18 @@ const REFRESHES = new Set(["cron_changed", "job_not_found", "epoch_changed"]);
 
 type Problem = ScheduleProblem | "name" | "message";
 
+/** What the fields come to, in the words the list uses (a one-off by its time as typed); none while they are not a schedule. */
+function previewOf(parsed: { schedule: WebCronScheduleInput } | { problem: ScheduleProblem }): string | undefined {
+  if (!("schedule" in parsed)) return undefined;
+  return describeSchedule(parsed.schedule.kind === "at" ? { kind: "at", at: parsed.schedule.local } : parsed.schedule).text;
+}
+
+/** The form's note: what is wrong with a field, else why the server refused (a refusal without words of its own as "other"). */
+function noteOf(problem: Problem | null, error: string | null, t: TFunction<["cron", "common"]>): string | null {
+  if (problem) return t(`form.problem.${problem}` as "form.problem.name");
+  return error ? t((SERVER_ERRORS[error] ?? "cron:error.other") as "cron:error.other") : null;
+}
+
 /**
  * A job's name, schedule and message, in place: inside its card to edit it
  * (`job`), or at the top of the list for a new one (for the owner's own
@@ -58,7 +71,7 @@ export function CronEditor({ job, mutator, onSaved, onCancel, onStale }: { job?:
   const set = (change: Partial<ScheduleDraft>) => { setDraft((d) => ({ ...d, ...change })); setProblem(null); setError(null); };
   const scheduleChanged = !job || JSON.stringify(draft) !== JSON.stringify(initial);
   const parsed = scheduleOfDraft(draft);
-  const preview = "schedule" in parsed ? describeSchedule(parsed.schedule.kind === "at" ? { kind: "at", at: parsed.schedule.local } : parsed.schedule) : null;
+  const preview = previewOf(parsed);
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -89,7 +102,7 @@ export function CronEditor({ job, mutator, onSaved, onCancel, onStale }: { job?:
   };
   const field = "h-9 rounded-lg text-[13px] md:text-[13px] max-phone:h-10";
   const label = cn(meta, "block pb-1.5");
-  const note = problem ? t(`form.problem.${problem}` as "form.problem.name") : error ? t((SERVER_ERRORS[error] ?? "cron:error.other") as "cron:error.other") : null;
+  const note = noteOf(problem, error, t);
   const segmented = "isolate rounded-xl bg-foreground/[0.05] p-0.5";
   const segment = "relative h-8 flex-1 rounded-[10px]! px-3 text-[13px] font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground max-phone:h-9";
 
@@ -149,7 +162,7 @@ export function CronEditor({ job, mutator, onSaved, onCancel, onStale }: { job?:
         </div>}
       </div>
       {/* What the fields come to, in the words the list uses. */}
-      <p data-testid="cron-preview" className="m-0 mt-2.5 min-h-5 text-[13px] text-muted-foreground" aria-live="polite">{preview?.text}</p>
+      <p data-testid="cron-preview" className="m-0 mt-2.5 min-h-5 text-[13px] text-muted-foreground" aria-live="polite">{preview}</p>
     </fieldset>
     <div>
       <label htmlFor={`${id}-message`} className={label}>{t("form.message")}</label>

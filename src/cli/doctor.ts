@@ -268,76 +268,107 @@ function channelsCheck(env: DoctorEnv): CheckResult | null {
 const OAUTH_RENEW_GRACE_MS = 10 * 60_000;
 const MCP_ENV_FIX = "Write the values into ~/.tomo/config.json (autostart does not see your shell's variables), then `tomo restart`";
 
+/** One thing said about a server: its words, whether it needs attention, and what fixes it. */
+interface McpNote { text: string; status?: "info" | "warn"; needs?: "login" | "reconnect"; fix?: string }
+
 /** What the running Tomo saw and reported, plus stored OAuth sign-ins. Null with nothing configured. */
 function mcpCheck(env: DoctorEnv): CheckResult | null {
   const servers = Object.entries(env.mcpServers ?? {});
   const dropped = droppedMcpEntries(env.configIssues);
   if (servers.length === 0 && dropped === 0) return null;
-  const running = env.daemonPid !== null;
-  const live = running && env.startupReport?.pid === env.daemonPid ? env.startupReport : null;
-  // The running daemon's own record: its pid, and (a reused pid) not older than its start, when its report says when that was.
-  const seen = running && env.mcpStatus?.pid === env.daemonPid && (!live || env.mcpStatus.updatedAt >= live.startedAt) ? env.mcpStatus.servers : null;
+  const { running, live, seen } = runningMcpRecords(env);
   const tokens = servers.some(([, s]) => s.oauthKey !== undefined) ? env.oauthTokens?.() : undefined;
   const items: CheckItem[] = [];
   const fixes = new Set<string>();
   const needs = { login: [] as string[], reconnect: [] as string[] };
 
   for (const [name, server] of servers) {
-    const parts: string[] = [];
-    let status: CheckItem["status"] = "ok";
-    const warn = (text: string) => { parts.push(text); status = "warn"; };
-
-    if (running) {
-      const state = seen && Object.hasOwn(seen, name) ? seen[name] : undefined;
-      if (!seen) parts.push("connection not known (this Tomo has not recorded one yet)");
-      else if (!state) parts.push("not reported by a live session yet");
-      // Its sessions have closed (idle): the next one starts the server afresh, so an old failure is not a problem now.
-      else if (!state.live) { parts.push(`no live session now; last seen ${describeSeen(state.state)} ${roughAgo(env.now - (state.until ?? state.since))}`); if (state.state !== "connected") status = "info"; }
-      else if (state.state === "connected") parts.push(`connected ${lasting(env.now - state.since)}`);
-      else if (state.state === "pending") parts.push(`connecting ${lasting(env.now - state.since)}`);
-      else if (state.state === "disabled") { parts.push("turned off in the running Tomo"); status = "info"; }
-      else if (state.state === "needs-auth") { warn(`waiting for sign-in ${lasting(env.now - state.since)}`); needs.login.push(name); }
-      else { warn(`failing to connect ${lasting(env.now - state.since)}`); needs.reconnect.push(name); }
+    const notes = [
+      ...(running ? [mcpConnectionNote(seen, name, env.now)] : []),
+      ...mcpUnsetEnvNotes(live?.mcpMissingEnv, name),
+      ...(server.oauthKey !== undefined ? [mcpOAuthNote(tokens, server.oauthKey, live, env.now)] : []),
+    ];
+    for (const note of notes) {
+      if (note.fix) fixes.add(note.fix);
+      if (note.needs) needs[note.needs].push(name);
     }
-
-    const missingEnv = live?.mcpMissingEnv;
-    const unset = missingEnv && Object.hasOwn(missingEnv, name) && Array.isArray(missingEnv[name]) ? missingEnv[name] : [];
-    if (unset.length > 0) { warn(`unset variables: ${unset.join(", ")}`); fixes.add(MCP_ENV_FIX); }
-
-    if (server.oauthKey !== undefined) {
-      if (!tokens) parts.push("OAuth sign-in not checked");
-      else if (tokens.kind === "unreadable") {
-        warn(`the OAuth token store could not be read (${tokens.detail})`);
-        fixes.add("Check workspace/secrets/mcp-oauth.json under ~/.tomo (doctor does not repair it)");
-      } else {
-        const token = Object.hasOwn(tokens.tokens, server.oauthKey) ? tokens.tokens[server.oauthKey] : undefined;
-        const expired = token?.expiresAt !== undefined && token.expiresAt <= env.now;
-        if (!token) { warn("not signed in (no stored OAuth token)"); needs.login.push(name); }
-        else if (token.clientRejected) { warn("the issuer rejected the stored OAuth client; sign in again"); needs.login.push(name); }
-        else if (expired && !token.hasRefreshToken) { warn("OAuth sign-in expired, and there is no refresh token"); needs.login.push(name); }
-        // Measured from when this Tomo could first have renewed it: the later of the expiry and its start.
-        else if (expired && live && env.now - Math.max(token.expiresAt!, live.startedAt) > OAUTH_RENEW_GRACE_MS) {
-          warn("OAuth token expired and the running Tomo has not renewed it"); needs.login.push(name);
-        } else if (expired) parts.push("OAuth token expired; Tomo renews it with the refresh token when it next uses it");
-        else if (token.hasRefreshToken || token.expiresAt === undefined) parts.push("signed in (OAuth)");
-        else parts.push(`signed in (OAuth, expires ${inTime(token.expiresAt - env.now)}, and has no refresh token)`);
-      }
-    }
-    items.push({ status, text: `${name}: ${parts.length > 0 ? parts.join("; ") : "configured"}` });
+    const status = notes.some((n) => n.status === "warn") ? "warn" : notes.some((n) => n.status === "info") ? "info" : "ok";
+    items.push({ status, text: `${name}: ${notes.length > 0 ? notes.map((n) => n.text).join("; ") : "configured"}` });
   }
   // Named neither here nor in the item: an invalid key may be a pasted secret. `tomo status` lists every issue.
   if (dropped > 0) items.push({ status: "info", text: `${dropped === 1 ? "1 entry" : `${dropped} entries`} not loaded: invalid as written (see Config, or \`tomo status\` for all)` });
 
-  const login = [...new Set(needs.login)];
-  if (login.length > 0) fixes.add(`Send Tomo \`/mcp login ${login.length === 1 ? login[0] : "<server>"}\` in a private chat`);
-  if (needs.reconnect.length > 0) {
-    fixes.add(`Check the server's entry in ~/.tomo/config.json and \`tomo logs\`, then send Tomo \`/mcp reconnect ${needs.reconnect.length === 1 ? needs.reconnect[0] : "<server>"}\``);
-  }
+  for (const fix of mcpNeedsFixes(needs)) fixes.add(fix);
   const warned = items.filter((i) => i.status === "warn").length;
   const detail = `${servers.length} configured${dropped > 0 ? `, ${dropped} not loaded` : ""}`
     + (warned > 0 ? `; ${warned} need${warned === 1 ? "s" : ""} attention` : "")
     + (running ? "" : " (Tomo is not running: connections not known)");
   return { name: "MCP servers", status: warned > 0 ? "warn" : "ok", detail, ...(fixes.size > 0 ? { fix: [...fixes].join("; ") } : {}), items };
+}
+
+/** The running daemon's own startup report and MCP record, each null when it has not written one (or another process did). */
+function runningMcpRecords(env: DoctorEnv): { running: boolean; live: StartupReport | null; seen: McpConnectionStatusRecord["servers"] | null } {
+  const running = env.daemonPid !== null;
+  const live = running && env.startupReport?.pid === env.daemonPid ? env.startupReport : null;
+  // The running daemon's own record: its pid, and (a reused pid) not older than its start, when its report says when that was.
+  const seen = running && env.mcpStatus?.pid === env.daemonPid && (!live || env.mcpStatus.updatedAt >= live.startedAt) ? env.mcpStatus.servers : null;
+  return { running, live, seen };
+}
+
+/** How to sign in or reconnect the servers that need it: the server by name when there is one, else `<server>`. */
+function mcpNeedsFixes(needs: { login: string[]; reconnect: string[] }): string[] {
+  const fixes: string[] = [];
+  const login = [...new Set(needs.login)];
+  if (login.length > 0) fixes.push(`Send Tomo \`/mcp login ${login.length === 1 ? login[0] : "<server>"}\` in a private chat`);
+  if (needs.reconnect.length > 0) {
+    fixes.push(`Check the server's entry in ~/.tomo/config.json and \`tomo logs\`, then send Tomo \`/mcp reconnect ${needs.reconnect.length === 1 ? needs.reconnect[0] : "<server>"}\``);
+  }
+  return fixes;
+}
+
+/** The server's connection as the running Tomo last recorded it (`seen`: null when it recorded none). */
+function mcpConnectionNote(seen: McpConnectionStatusRecord["servers"] | null, name: string, now: number): McpNote {
+  if (!seen) return { text: "connection not known (this Tomo has not recorded one yet)" };
+  const state = Object.hasOwn(seen, name) ? seen[name] : undefined;
+  if (!state) return { text: "not reported by a live session yet" };
+  // Its sessions have closed (idle): the next one starts the server afresh, so an old failure is not a problem now.
+  if (!state.live) {
+    const text = `no live session now; last seen ${describeSeen(state.state)} ${roughAgo(now - (state.until ?? state.since))}`;
+    return state.state !== "connected" ? { text, status: "info" } : { text };
+  }
+  switch (state.state) {
+    case "connected": return { text: `connected ${lasting(now - state.since)}` };
+    case "pending": return { text: `connecting ${lasting(now - state.since)}` };
+    case "disabled": return { text: "turned off in the running Tomo", status: "info" };
+    case "needs-auth": return { text: `waiting for sign-in ${lasting(now - state.since)}`, status: "warn", needs: "login" };
+    default: return { text: `failing to connect ${lasting(now - state.since)}`, status: "warn", needs: "reconnect" };
+  }
+}
+
+/** The variables the server's config names that were unset in the running Tomo. */
+function mcpUnsetEnvNotes(missingEnv: StartupReport["mcpMissingEnv"], name: string): McpNote[] {
+  const unset = missingEnv && Object.hasOwn(missingEnv, name) && Array.isArray(missingEnv[name]) ? missingEnv[name] : [];
+  return unset.length > 0 ? [{ text: `unset variables: ${unset.join(", ")}`, status: "warn", fix: MCP_ENV_FIX }] : [];
+}
+
+/** The server's stored OAuth sign-in (`tokens`: undefined when the store was not read). */
+function mcpOAuthNote(tokens: OAuthTokenStoreSummary | undefined, key: string, live: StartupReport | null, now: number): McpNote {
+  if (!tokens) return { text: "OAuth sign-in not checked" };
+  if (tokens.kind === "unreadable") {
+    return { text: `the OAuth token store could not be read (${tokens.detail})`, status: "warn", fix: "Check workspace/secrets/mcp-oauth.json under ~/.tomo (doctor does not repair it)" };
+  }
+  const token = Object.hasOwn(tokens.tokens, key) ? tokens.tokens[key] : undefined;
+  if (!token) return { text: "not signed in (no stored OAuth token)", status: "warn", needs: "login" };
+  if (token.clientRejected) return { text: "the issuer rejected the stored OAuth client; sign in again", status: "warn", needs: "login" };
+  const expired = token.expiresAt !== undefined && token.expiresAt <= now;
+  if (expired && !token.hasRefreshToken) return { text: "OAuth sign-in expired, and there is no refresh token", status: "warn", needs: "login" };
+  // Measured from when this Tomo could first have renewed it: the later of the expiry and its start.
+  if (expired && live && now - Math.max(token.expiresAt!, live.startedAt) > OAUTH_RENEW_GRACE_MS) {
+    return { text: "OAuth token expired and the running Tomo has not renewed it", status: "warn", needs: "login" };
+  }
+  if (expired) return { text: "OAuth token expired; Tomo renews it with the refresh token when it next uses it" };
+  if (token.hasRefreshToken || token.expiresAt === undefined) return { text: "signed in (OAuth)" };
+  return { text: `signed in (OAuth, expires ${inTime(token.expiresAt - now)}, and has no refresh token)` };
 }
 
 /** How many mcpServers entries config dropped (each is a configIssues line). */

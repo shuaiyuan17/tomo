@@ -235,11 +235,6 @@
       "count": 1
     }
   },
-  "src/cli/doctor.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
   "src/cli/init-setup.ts": {
     "complexity": {
       "count": 2

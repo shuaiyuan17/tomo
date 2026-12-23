@@ -785,3 +785,57 @@ exports[`collectMemoryFiles, as before > walks memory the same way: unlistedNoJo
   "unreadableDirs": [],
 }
 `;
+
+exports[`renderMemoryFilesList, as before > cuts past the budget and names the folder the rest share, or none > no shared folder 1`] = `
+[
+  "- a22.md — dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "(2 more files not listed: memory_list shows them)",
+]
+`;
+
+exports[`renderMemoryFilesList, as before > cuts past the budget and names the folder the rest share, or none > one file in a folder 1`] = `
+[
+  "- a22.md — dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "(1 more file under zz/deep/ not listed: memory_list shows them)",
+]
+`;
+
+exports[`renderMemoryFilesList, as before > cuts past the budget and names the folder the rest share, or none > root files among the rest 1`] = `
+[
+  "- a22.md — dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "(9 more files not listed: memory_list shows them)",
+]
+`;
+
+exports[`renderMemoryFilesList, as before > cuts past the budget and names the folder the rest share, or none > shared up to where they part 1`] = `
+[
+  "- a22.md — dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "(2 more files under x/ not listed: memory_list shows them)",
+]
+`;
+
+exports[`renderMemoryFilesList, as before > folds groups and big folders, notes unreadable files, and shows the shared audience less > full 1`] = `
+[
+  "- groups/telegram_-100/ — "Family chat line": 2 files a group chat saved (its members' words) (⚠ 1 could not be read just now)",
+  "- groups/telegram_-200/ — 1 file a group chat saved (its members' words)",
+  "- work/ — 14 files: the work folder (⚠ 1 could not be read just now)",
+  "- private/health.md — about private/health.md",
+  "- private/big/x.md — about private/big/x.md",
+  "- travel.md — ⚠ no description yet: add one next time you touch this file",
+  "- odd.md — ⚠ could not be read just now",
+]
+`;
+
+exports[`renderMemoryFilesList, as before > folds groups and big folders, notes unreadable files, and shows the shared audience less > none 1`] = `
+[
+  "(no topic files yet)",
+]
+`;
+
+exports[`renderMemoryFilesList, as before > folds groups and big folders, notes unreadable files, and shows the shared audience less > shared 1`] = `
+[
+  "- work/ — 14 files: the work folder (⚠ 1 could not be read just now)",
+  "- travel.md — ⚠ no description yet: add one next time you touch this file",
+  "- odd.md — ⚠ could not be read just now",
+]
+`;

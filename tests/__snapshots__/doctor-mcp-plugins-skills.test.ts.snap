@@ -1,0 +1,58 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tomo doctor: MCP servers > says each connection state and sign-in as before, with the fixes in order 1`] = `
+{
+  "detail": "7 configured, 1 not loaded; 5 need attention",
+  "fix": "Write the values into ~/.tomo/config.json (autostart does not see your shell's variables), then \`tomo restart\`; Send Tomo \`/mcp login <server>\` in a private chat; Check the server's entry in ~/.tomo/config.json and \`tomo logs\`, then send Tomo \`/mcp reconnect <server>\`",
+  "items": [
+    {
+      "status": "warn",
+      "text": "a: connecting for 5 min; unset variables: API_KEY, HOST",
+    },
+    {
+      "status": "info",
+      "text": "b: turned off in the running Tomo",
+    },
+    {
+      "status": "warn",
+      "text": "c: waiting for sign-in for 1 min; signed in (OAuth, expires in 2 h, and has no refresh token)",
+    },
+    {
+      "status": "warn",
+      "text": "d: failing to connect for under a minute; signed in (OAuth)",
+    },
+    {
+      "status": "warn",
+      "text": "e: failing to connect for 3 d",
+    },
+    {
+      "status": "info",
+      "text": "f: no live session now; last seen connecting 1 min ago",
+    },
+    {
+      "status": "warn",
+      "text": "g: waiting for sign-in for under a minute; not signed in (no stored OAuth token)",
+    },
+    {
+      "status": "info",
+      "text": "1 entry not loaded: invalid as written (see Config, or \`tomo status\` for all)",
+    },
+  ],
+  "name": "MCP servers",
+  "status": "warn",
+}
+`;
+
+exports[`tomo doctor: MCP servers > says each connection state and sign-in as before, with the fixes in order 2`] = `
+{
+  "detail": "1 configured (Tomo is not running: connections not known)",
+  "items": [
+    {
+      "status": "ok",
+      "text": "a: OAuth sign-in not checked",
+    },
+  ],
+  "name": "MCP servers",
+  "status": "ok",
+}
+`;

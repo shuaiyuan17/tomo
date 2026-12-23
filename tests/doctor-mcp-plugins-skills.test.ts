@@ -102,6 +102,31 @@ describe("tomo doctor: MCP servers", () => {
     expect(JSON.stringify(pasted)).not.toContain("sk-ant");
   });
 
+  it("says each connection state and sign-in as before, with the fixes in order", async () => {
+    const tokens = { kind: "ok" as const, tokens: {
+      short: { hasRefreshToken: false, clientRejected: false, expiresAt: NOW + 2 * 3_600_000 },
+      forever: { hasRefreshToken: false, clientRejected: false },
+    } };
+    const found = await check("MCP servers", {
+      mcpServers: { a: {}, b: {}, c: { oauthKey: "short" }, d: { oauthKey: "forever" }, e: {}, f: {}, g: { oauthKey: "missing" } },
+      oauthTokens: () => tokens,
+      mcpStatus: { pid: 42, updatedAt: NOW, servers: {
+        a: { state: "pending", since: NOW - 5 * 60_000, live: true },
+        b: { state: "disabled", since: NOW, live: true },
+        c: { state: "needs-auth", since: NOW - 60_000, live: true },
+        d: { state: "failed", since: NOW - 30_000, live: true },
+        e: { state: "failed", since: NOW - 3 * 86_400_000, live: true },
+        f: { state: "pending", since: NOW - 90_000, live: false, until: NOW - 60_000 },
+        g: { state: "needs-auth", since: NOW, live: true },
+      } },
+      startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running", channels: {}, mcpMissingEnv: { a: ["API_KEY", "HOST"], toString: ["X"] } },
+      configIssues: ["mcpServers.bad: invalid", "mcpServers[2]: invalid"],
+    });
+    expect(found).toMatchSnapshot();
+    // Not running: no connection line, and OAuth not checked without a token store.
+    expect(await check("MCP servers", { mcpServers: { a: { oauthKey: "short" } }, daemonPid: null, startupReport: null })).toMatchSnapshot();
+  });
+
   it("reads the OAuth sign-in from the token summary, without any token in sight", async () => {
     const tokens = {
       kind: "ok" as const,

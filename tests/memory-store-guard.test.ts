@@ -127,6 +127,26 @@ describe("memory-store guard: Bash", () => {
   });
 });
 
+describe("memory-store guard: the path a command is refused for", () => {
+  it.each<[string, string | null]>([
+    ["dd if=/dev/zero of=memory/a.md", "memory/a.md"],
+    ["dd if=memory/a.md of=/tmp/a.md", null],
+    ["dd of=memory/notes", null],
+    ["cp -t memory/notes /tmp/a.md", "memory/notes"],
+    ["cp -t memory/notes /tmp/photo.png", null],
+    ["cp -t /tmp memory/a.md", null],
+    ["cp -t", null],
+    ["cp", null],
+    ["mv", null],
+    ["FOO=1", null],
+    ["mv memory/a.md", "memory/a.md"],
+    ["ln -s /tmp/a.md memory/link.md", "memory/link.md"],
+    ["ln -t memory/notes /tmp/a.md", "memory/notes"],
+  ])("%j", (command, target) => {
+    expect(memoryStoreCallTarget(claudeToolCall("Bash", { command }), ctx)).toBe(target);
+  });
+});
+
 describe("memory-store guard: the hook and its modes", () => {
   beforeEach(() => { logged.warn.length = 0; });
   const run = async (mode: "enforce" | "warn" | "off", input: { tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }) => {

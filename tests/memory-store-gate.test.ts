@@ -647,6 +647,8 @@ describe("memoryStoreGate: a call that is not Claude's", () => {
       // Not only the first path a command writes.
       expect(await judge(shell("mv memory/private/work.md memory/private/spaces/c1/MEMORY.md"), mode), mode).toStrictEqual(refused);
       expect(await judge(shell("echo a > memory/a.md; echo b > memory/private/spaces/c1/MEMORY.md"), mode), mode).toStrictEqual(refused);
+      expect(await judge(shell("cp /tmp/a.md memory/a.md; cp /tmp/b.md memory/private/spaces/c1/MEMORY.md"), mode), mode).toStrictEqual(refused);
+      expect(await judge(shell("dd if=/tmp/a of=memory/a.md; dd if=/tmp/b of=memory/private/spaces/c1/MEMORY.md"), mode), mode).toStrictEqual(refused);
     }
     // The rest of memory/ still follows the mode.
     expect(await judge(write("memory/private/travel.md"), "off")).toStrictEqual({ allow: true });

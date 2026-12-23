@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { WebRateLimit, WebUsage, WebUsageWindow } from "../src/web/protocol.js";
+import type { WebRateLimit, WebUsage, WebUsageProfile, WebUsageWindow } from "../src/web/protocol.js";
 
 /** The sidebar's Plan usage card: when it reads again. */
 
@@ -14,6 +14,8 @@ let percent = 10;
 let weekly: number | undefined;
 /** The request fails. */
 let failing = false;
+/** Accounts to switch between, when set. */
+let profiles: WebUsageProfile[] | undefined;
 vi.mock("../web/src/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../web/src/api.js")>()),
   api: (path: string) => {
@@ -21,7 +23,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
     if (failing) return Promise.reject(new Error("away"));
     const now = Date.now();
     return Promise.resolve({ state: "ok", plan: "max", fetchedAt: now, updatedAt: now, nextRefreshAt: now, expiresAt: now + TTL, serverNow: now,
-      windows: [window("five_hour", "session", percent), ...(weekly === undefined ? [] : [window("seven_day", "weekly", weekly)])] } satisfies WebUsage);
+      windows: [window("five_hour", "session", percent), ...(weekly === undefined ? [] : [window("seven_day", "weekly", weekly)])], ...profiles ? { profiles } : {} } satisfies WebUsage);
   },
 }));
 const { PlanUsage } = await import("../web/src/plan-usage.js");
@@ -38,7 +40,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await i18n.changeLanguage("en");
-  asked.length = 0; percent = 10; weekly = undefined; failing = false; hidden = false;
+  asked.length = 0; percent = 10; weekly = undefined; failing = false; hidden = false; profiles = undefined;
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
@@ -106,5 +108,20 @@ describe("the warning line and the bar say one percentage for one limit", () => 
     weekly = 82;
     await draw({ live: live(64, "seven_day_opus") });
     expect(host.textContent).toContain("64%");
+  });
+});
+
+describe("accounts to switch between", () => {
+  it("each by name with what it is now: next turn, limit reached, available or unknown, over its own bars", async () => {
+    profiles = [
+      { name: "work", selected: true, state: "exhausted", windows: [window("five_hour", "session", 40)] },
+      { name: "home", selected: false, state: "exhausted", windows: [] },
+      { name: "spare", selected: false, state: "available", windows: [window("seven_day", "weekly", 5)] },
+      { name: "old", selected: false, state: "unknown", windows: [] },
+    ];
+    await draw();
+    const lines = [...host.querySelectorAll("section > div.mb-3 > p")].map((p) => p.textContent);
+    expect(lines).toEqual(["work · next turn", "home · limit reached", "spare · available", "old · usage unknown"]);
+    expect([...host.querySelectorAll("section > div.mb-3")].map((d) => d.querySelectorAll("[role=progressbar]").length)).toEqual([1, 0, 1, 0]);
   });
 });

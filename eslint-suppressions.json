@@ -534,11 +534,6 @@
       "count": 2
     }
   },
-  "src/web/supervisor-rpc.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/web/tasks.ts": {
     "complexity": {
       "count": 2

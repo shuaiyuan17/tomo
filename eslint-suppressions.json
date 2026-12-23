@@ -481,7 +481,7 @@
   },
   "web/src/home/three/stage.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "web/src/main.tsx": {

@@ -59,6 +59,15 @@ interface CameraGlide {
   from: [number, number, number]; to: [number, number, number];
   start: number; duration: number;
 }
+/**
+ * Whether a frame at `now` (seconds) comes sooner than `cap` allows after the last one of this run of frames, or,
+ * with a set `maxFps`, sooner than that after the last one drawn at all: a view turned with no glide (reduced
+ * motion) comes to rest between two moves of the finger, and a set cap holds there too.
+ */
+export function frameTooSoon(now: number, lastTime: number, drawnAt: number, cap: number, maxFps: number): boolean {
+  if (lastTime && now - lastTime < 1 / cap - 0.004) return true;
+  return Number.isFinite(maxFps) && now >= drawnAt && now - drawnAt < 1 / maxFps - 0.004;
+}
 function shortestAngle(from: number, to: number): number {
   const d = MathUtils.euclideanModulo(to - from + Math.PI, Math.PI * 2) - Math.PI;
   return d === -Math.PI ? Math.PI : d;
@@ -692,16 +701,13 @@ export class HomeStage {
     // Ambient motion (a bob, a breath) is drawn at 30 fps; walking, appearing and turning the view at full rate.
     const ambient = !this.fast && !this.cameraGlide && now >= this.fastUntil;
     const cap = ambient ? Math.min(30, this.maxFps / 2) : this.maxFps;
-    if (this.lastTime && now - this.lastTime < 1 / cap - 0.004) { this.invalidate(); return; }
-    // A view turned with no glide (reduced motion) comes to rest between two moves of the finger: a set cap holds there too.
-    if (Number.isFinite(this.maxFps) && now >= this.drawnAt && now - this.drawnAt < 1 / this.maxFps - 0.004) { this.invalidate(); return; }
+    if (frameTooSoon(now, this.lastTime, this.drawnAt, cap, this.maxFps)) { this.invalidate(); return; }
     this.drawnAt = now;
     const sinceLast = this.lastTime ? (now - this.lastTime) * 1000 : 0;
     const dt = this.lastTime ? Math.min(0.1, Math.max(0, now - this.lastTime)) : 1 / 60;
     this.lastTime = now;
     const perfNow = this.now();
-    let busy = false;
-    if (this.built) for (const part of this.built.parts) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
+    let busy = this.stepRoom(dt, now);
     let moving = false;
     for (const character of [...this.characters.values()]) {
       if (this.stepCharacter(character, perfNow, dt)) moving = true;
@@ -711,17 +717,29 @@ export class HomeStage {
     this.fast = moving || cameraMoving;
     if (this.drawWindows(now)) busy = true;
     this.placeGlowLights();
-    // Gliding to a stop after the owner lets go (damping). The controls take a fixed share of the
-    // motion per update; scaled to this frame's length, the glide lasts as long at 120 Hz as at 60.
-    // Only this update: the controls' own updates on each pointer move keep the base share, so a drag
-    // answers the hand the same at any refresh rate.
-    this.controls.dampingFactor = 1 - (1 - DAMPING_PER_60HZ_FRAME) ** (dt * 60);
-    const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
-    this.controls.dampingFactor = DAMPING_PER_60HZ_FRAME;
+    const gliding = this.glideAfterRelease(dt);
     this.renderer.render(this.scene, this.camera);
     this.onFrame?.(performance.now() - perfNow * 1000, sinceLast);
     if (gliding) this.fastUntil = now + 0.1;
     if (busy || moving || cameraMoving || gliding) this.invalidate(); else this.lastTime = 0;
+  }
+  /** Steps the room's own parts; whether any still moves. */
+  private stepRoom(dt: number, now: number): boolean {
+    let busy = false;
+    if (this.built) for (const part of this.built.parts) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
+    return busy;
+  }
+  /**
+   * Glides the view on to a stop after the owner lets go (damping); whether it still glides. The controls take a
+   * fixed share of the motion per update; scaled to this frame's length, the glide lasts as long at 120 Hz as at 60.
+   * Only this update: the controls' own updates on each pointer move keep the base share, so a drag answers the hand
+   * the same at any refresh rate.
+   */
+  private glideAfterRelease(dt: number): boolean {
+    this.controls.dampingFactor = 1 - (1 - DAMPING_PER_60HZ_FRAME) ** (dt * 60);
+    const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
+    this.controls.dampingFactor = DAMPING_PER_60HZ_FRAME;
+    return gliding;
   }
 
   pause(): void {

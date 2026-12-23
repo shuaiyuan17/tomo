@@ -542,6 +542,18 @@ describe("the frame cap", () => {
     expect(await drawnIn(Infinity, false)).toBe(30);
     expect(await drawnIn(30, false)).toBe(15);
   });
+  it("a frame is too soon within its cap of the last in the run, or within maxFps of the last drawn at all", async () => {
+    const { frameTooSoon } = await import("../web/src/home/three/stage.js");
+    // The first frame of a run (no last time), and nothing drawn yet.
+    expect(frameTooSoon(10, 0, -1, 30, Infinity)).toBe(false);
+    // 30 fps: a frame every 1/30 s, 4 ms of slack.
+    expect(frameTooSoon(10.02, 10, 10, 30, Infinity)).toBe(true);
+    expect(frameTooSoon(10.03, 10, 10, 30, Infinity)).toBe(false);
+    // A new run of frames still keeps a set cap from the last drawn, never from one drawn in the future.
+    expect(frameTooSoon(10.02, 0, 10, Infinity, 30)).toBe(true);
+    expect(frameTooSoon(10.02, 0, 10, Infinity, Infinity)).toBe(false);
+    expect(frameTooSoon(9, 0, 10, Infinity, 30)).toBe(false);
+  });
   it("holds between moves that each come to rest (a drag under reduced motion)", async () => {
     const { made } = await stage();
     let frames = 0;

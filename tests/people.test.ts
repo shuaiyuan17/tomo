@@ -243,6 +243,35 @@ describe("people store", () => {
       expect(existsSync(join(dirs.publicDir, "john-appleseed.md"))).toBe(false);
     });
 
+    it("numbers the file of a new record whose name is taken, and of a moved one whose name is taken there", () => {
+      writePerson(dirs.publicDir, "john-appleseed.md", `---\nname: Someone Else\n---\n`);
+      writePerson(dirs.publicDir, "john-appleseed-2.md", `---\nname: Another One\n---\n`);
+      const created = upsertPerson({ name: "John Appleseed" }, { includePrivate: true, dirs }).record;
+      expect(basename(created.filePath)).toBe("john-appleseed-3.md");
+      writePerson(dirs.privateDir, "john-appleseed-3.md", `---\nname: Private Person\n---\n`);
+      const moved = upsertPerson({ name: "John Appleseed", isPrivate: true }, { includePrivate: true, dirs }).record;
+      expect(moved.filePath).toBe(join(dirs.privateDir, "john-appleseed-3-2.md"));
+      expect(existsSync(created.filePath)).toBe(false);
+    });
+
+    it("replaces the aliases when asked, keeping a renamed record's old name, without its new one or repeats", () => {
+      writePerson(dirs.publicDir, "john.md", JOHN);
+      const { record } = upsertPerson({ name: "Johnny", match: "ja", aliases: ["jj", "JJ", "johnny", ""], replaceAliases: true }, { includePrivate: true, dirs });
+      expect(record.aliases).toEqual(["jj", "John Appleseed"]);
+    });
+
+    it.skipIf(process.getuid?.() === 0)("leaves a record where it was when the old file cannot be removed", () => {
+      writePerson(dirs.publicDir, "john.md", JOHN);
+      chmodSync(dirs.publicDir, 0o555);
+      try {
+        expect(() => upsertPerson({ name: "John Appleseed", isPrivate: true }, { includePrivate: true, dirs })).toThrow(/EACCES/);
+        expect(existsSync(join(dirs.privateDir, "john.md"))).toBe(false);
+        expect(readFileSync(join(dirs.publicDir, "john.md"), "utf-8")).toBe(JOHN);
+      } finally {
+        chmodSync(dirs.publicDir, 0o755);
+      }
+    });
+
     it("clears a handle when given an empty string", () => {
       writePerson(dirs.publicDir, "john.md", JOHN);
       const { record } = upsertPerson(

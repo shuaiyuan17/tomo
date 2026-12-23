@@ -102,6 +102,16 @@ describe("to-do card markup", () => {
   });
 });
 
+describe("a to-do call from a newer daemon", () => {
+  it("a resolve with an action this page does not know prints no small print under its line", () => {
+    const shown = one({ kind: "todo_resolve", id: "t7", action: "archive", reason: "old" } as never, undefined, { running: true });
+    const line = /<li data-todo-line="archive"[^]*?<\/li>/.exec(shown)?.[0] ?? "";
+    expect(line).not.toBe("");
+    expect(line.match(/<p /g)).toHaveLength(1);
+    expect(line).not.toContain("old");
+  });
+});
+
 describe("schedule card markup", () => {
   const schedule = (over: Partial<Extract<ToolActivity, { kind: "schedule_create" }>> = {}): ToolActivity =>
     ({ kind: "schedule_create", name: "Water", schedule: "0 9 * * *", message: "Drink", ...over });

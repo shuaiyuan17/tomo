@@ -319,7 +319,8 @@ const RESOLVE_PRINT: { [A in TodoResolve["action"]]: (activity: TodoResolve, out
 /** The small print under a line: an add's next step, who it waits on and its date; a resolve's by what it did. None for a failed call. */
 function todoSmallPrint(activity: TodoActivity, outcome: ToolOutcome, state: CardState, t: TFunction<"activity">): string[] {
   if (state === "error") return [];
-  if (activity.kind === "todo_resolve") return RESOLVE_PRINT[activity.action](activity, outcome, t);
+  // An action from a newer daemon prints nothing, rather than breaking the card.
+  if (activity.kind === "todo_resolve") return Object.hasOwn(RESOLVE_PRINT, activity.action) ? RESOLVE_PRINT[activity.action](activity, outcome, t) : [];
   const small: string[] = [t("card.todoNext", { next: activity.next }), t(WAITING[activity.waitingOn])];
   const date = outcome.review ?? activity.reviewIn;
   if (date) small.push(outcome.due ? t("card.todoDue", { date }) : t("card.todoReview", { date }));

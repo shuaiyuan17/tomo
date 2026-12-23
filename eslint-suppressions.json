@@ -390,11 +390,6 @@
       "count": 1
     }
   },
-  "src/sessions/transcript-search.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/shelf/trash.ts": {
     "complexity": {
       "count": 2

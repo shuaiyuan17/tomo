@@ -275,81 +275,30 @@ export function recallTranscript(src: TranscriptSource, key: string, opts: {
   const limit = opts.limit ?? 50;
   const budget = { ...RECALL_SCAN_BUDGET, ...opts.budget };
   const now = budget.now ?? (() => performance.now());
-  const startedAt = now();
-  const progress: JsonlReadProgress = {
-    bytesRead: 0,
-    maxBytes: budget.maxBytes,
-    outOfTime: () => now() - startedAt > budget.maxMs,
-  };
+  const clock = { now, startedAt: now() };
   const readSet = src.readSet(key);
   const ordered = !readSet.hasSidecars;
-
-  let scanned = 0;
-  let stopped: TranscriptRecall["stopped"];
-  // The oldest placeable record the scan has passed: how far back it got.
-  let reachedBackTo: number | null = null;
-  const exhausted = (): "time" | "bytes" | null => {
-    if (progress.timedOut) return "time";
-    if (progress.bytesRead > budget.maxBytes) return "bytes";
-    // The clock is read once per few records: a search of tens of thousands
-    // of short records should not spend its budget asking the time.
-    if (scanned % RECALL_CLOCK_EVERY === 0 && now() - startedAt > budget.maxMs) return "time";
-    return null;
-  };
-
-  outer: for (const [fileIndex, { path }] of readSet.files.entries()) {
-    // A file beginning after the window is not read, so `before` can reach
-    // history a scan from the newest record would run out of budget for.
-    if (ordered && opts.toTime != null) {
-      // The probes are charged too: a long run of skipped files must not
-      // outspend the budget.
-      const reason = progress.bytesRead > budget.maxBytes ? "bytes" : now() - startedAt > budget.maxMs ? "time" : null;
-      if (reason) {
-        stopped = { reason, reachedBackTo };
-        break;
-      }
-      // A file whose first record is not within the probe is read like any
-      // other.
-      const first = readFirstJsonlRecordSync<SessionMessage>(path, RECALL_FILE_PROBE_BYTES);
-      progress.bytesRead += Math.min(RECALL_FILE_PROBE_BYTES, safeFileSize(path));
-      const firstTime = first ? usableTimestamp(first) : null;
-      if (firstTime != null && firstTime > opts.toTime) continue;
-    }
-    let position = 0;
-    let skipped = 0;
-    for (const msg of iterateJsonlBackwardsSync<SessionMessage>(path, undefined, progress)) {
-      position++;
-      const time = usableTimestamp(msg);
-      const belowWindow = opts.fromTime != null && time != null && time < opts.fromTime;
-      // Reaching the lower bound is the scan finishing, so it is tested before
-      // the budget: a complete scan is not reported as cut short.
-      if (belowWindow && ordered) break outer;
-      const reason = exhausted();
-      if (reason) {
-        stopped = { reason, reachedBackTo: ordered ? reachedBackTo : null };
-        if (skipped > 0) log.debug({ file: path, skipped }, "Skipped transcript records that cannot be placed in the search window");
-        break outer;
-      }
-      scanned++;
-      if (belowWindow) continue;
-      if (time != null) reachedBackTo = time;
-      if ((opts.fromTime != null || opts.toTime != null) && time == null) { skipped++; continue; }
-      if (opts.toTime != null && time != null && time > opts.toTime) continue;
-      if (typeof msg.content !== "string") continue;
-      scorer.observe({ msg, fileIndex, position }, msg.content);
-    }
-    if (skipped > 0) log.debug({ file: path, skipped }, "Skipped transcript records that cannot be placed in the search window");
-    // The reader itself stopped at the budget, inside a line too long to yield
-    // or a run of lines that do not parse.
-    if (progress.cutShort) {
-      stopped = { reason: progress.timedOut ? "time" : "bytes", reachedBackTo: ordered ? reachedBackTo : null };
-      break;
-    }
+  const scan = new RecallScan(scorer, budget, clock, ordered, opts);
+  for (const [fileIndex, { path }] of readSet.files.entries()) {
+    if (!scan.file(fileIndex, path)) break;
   }
+  const { hits, matched } = scorer.results(limit, newestFirst(ordered));
+  return {
+    hits: hits.map((hit) => ({ msg: hit.item.msg, score: hit.score, matchIndex: hit.matchIndex })),
+    matched,
+    scanned: scan.scanned,
+    ...(scorer.clippedMessages > 0 ? { clipped: scorer.clippedMessages } : {}),
+    ...(scan.stopped ? { stopped: scan.stopped } : {}),
+    bytesRead: scan.progress.bytesRead,
+  };
+}
 
-  // Newest first: read order in a chronological read set; with a sidecar, the
-  // records' timestamps, ties by file then position.
-  const newestFirst = (a: RecallCandidate, b: RecallCandidate): number => {
+/**
+ * Newest first: read order in a chronological read set; with a sidecar, the
+ * records' timestamps, ties by file then position.
+ */
+function newestFirst(ordered: boolean): (a: RecallCandidate, b: RecallCandidate) => number {
+  return (a, b) => {
     if (!ordered) {
       const ta = orderTimestamp(a.msg);
       const tb = orderTimestamp(b.msg);
@@ -358,15 +307,98 @@ export function recallTranscript(src: TranscriptSource, key: string, opts: {
     if (a.fileIndex !== b.fileIndex) return a.fileIndex - b.fileIndex;
     return a.position - b.position;
   };
-  const { hits, matched } = scorer.results(limit, newestFirst);
-  return {
-    hits: hits.map((hit) => ({ msg: hit.item.msg, score: hit.score, matchIndex: hit.matchIndex })),
-    matched,
-    scanned,
-    ...(scorer.clippedMessages > 0 ? { clipped: scorer.clippedMessages } : {}),
-    ...(stopped ? { stopped } : {}),
-    bytesRead: progress.bytesRead,
-  };
+}
+
+/** One recall scan across a read set, newest file first: what it scored, how far back it got, and why it stopped. */
+class RecallScan {
+  scanned = 0;
+  stopped: TranscriptRecall["stopped"];
+  readonly progress: JsonlReadProgress;
+  /** The oldest placeable record the scan has passed: how far back it got. */
+  private reachedBackTo: number | null = null;
+  private readonly now: () => number;
+  private readonly startedAt: number;
+
+  /** `clock`: started before the read set was listed, which the budget counts too. */
+  constructor(private readonly scorer: RecallScorer<RecallCandidate>, private readonly budget: RecallScanBudget,
+    clock: { now: () => number; startedAt: number }, private readonly ordered: boolean, private readonly window: { fromTime?: number; toTime?: number }) {
+    const { now, startedAt } = clock;
+    this.now = now;
+    this.startedAt = startedAt;
+    this.progress = { bytesRead: 0, maxBytes: budget.maxBytes, outOfTime: () => now() - startedAt > budget.maxMs };
+  }
+
+  private exhausted(): "time" | "bytes" | null {
+    if (this.progress.timedOut) return "time";
+    if (this.progress.bytesRead > this.budget.maxBytes) return "bytes";
+    // The clock is read once per few records: a search of tens of thousands
+    // of short records should not spend its budget asking the time.
+    if (this.scanned % RECALL_CLOCK_EVERY === 0 && this.now() - this.startedAt > this.budget.maxMs) return "time";
+    return null;
+  }
+
+  /** How far back to report: only a chronological read set can say. */
+  private backTo(): number | null { return this.ordered ? this.reachedBackTo : null; }
+
+  /** Scans one file; false when the scan is over (the lower bound reached, or the budget spent). */
+  file(fileIndex: number, path: string): boolean {
+    // A file beginning after the window is not read, so `before` can reach
+    // history a scan from the newest record would run out of budget for.
+    if (this.ordered && this.window.toTime != null) {
+      const probe = this.probe(path, this.window.toTime);
+      if (probe === "stop") return false;
+      if (probe === "skip") return true;
+    }
+    const { fromTime, toTime } = this.window;
+    let position = 0;
+    let skipped = 0;
+    for (const msg of iterateJsonlBackwardsSync<SessionMessage>(path, undefined, this.progress)) {
+      position++;
+      const time = usableTimestamp(msg);
+      const belowWindow = fromTime != null && time != null && time < fromTime;
+      // Reaching the lower bound is the scan finishing, so it is tested before
+      // the budget: a complete scan is not reported as cut short.
+      if (belowWindow && this.ordered) return false;
+      const reason = this.exhausted();
+      if (reason) {
+        this.stopped = { reason, reachedBackTo: this.backTo() };
+        if (skipped > 0) log.debug({ file: path, skipped }, "Skipped transcript records that cannot be placed in the search window");
+        return false;
+      }
+      this.scanned++;
+      if (belowWindow) continue;
+      if (time != null) this.reachedBackTo = time;
+      if ((fromTime != null || toTime != null) && time == null) { skipped++; continue; }
+      if (toTime != null && time != null && time > toTime) continue;
+      if (typeof msg.content !== "string") continue;
+      this.scorer.observe({ msg, fileIndex, position }, msg.content);
+    }
+    if (skipped > 0) log.debug({ file: path, skipped }, "Skipped transcript records that cannot be placed in the search window");
+    // The reader itself stopped at the budget, inside a line too long to yield
+    // or a run of lines that do not parse.
+    if (this.progress.cutShort) {
+      this.stopped = { reason: this.progress.timedOut ? "time" : "bytes", reachedBackTo: this.backTo() };
+      return false;
+    }
+    return true;
+  }
+
+  /** Reads a file's first record: "skip" when it begins after `toTime`, "stop" when the budget is spent first. */
+  private probe(path: string, toTime: number): "skip" | "stop" | "read" {
+    // The probes are charged too: a long run of skipped files must not
+    // outspend the budget.
+    const reason = this.progress.bytesRead > this.budget.maxBytes ? "bytes" : this.now() - this.startedAt > this.budget.maxMs ? "time" : null;
+    if (reason) {
+      this.stopped = { reason, reachedBackTo: this.reachedBackTo };
+      return "stop";
+    }
+    // A file whose first record is not within the probe is read like any
+    // other.
+    const first = readFirstJsonlRecordSync<SessionMessage>(path, RECALL_FILE_PROBE_BYTES);
+    this.progress.bytesRead += Math.min(RECALL_FILE_PROBE_BYTES, safeFileSize(path));
+    const firstTime = first ? usableTimestamp(first) : null;
+    return firstTime != null && firstTime > toTime ? "skip" : "read";
+  }
 }
 
 /** Search a compaction archive (SDK events) by SDK session id. */

@@ -993,6 +993,23 @@ describe("LiveSession steering", () => {
       expect(seen.filter((line) => !line.endsWith("taken"))).toEqual(["own held", "own over", "a held", "a over"]);
     });
 
+    it("a result that cannot be read ends it as well, and no echo brings it back", async () => {
+      const { session, harness, seen, join, echo } = setup();
+      const turns = [session.send({ text: "first", ...join("own") })];
+      await waitFor(() => harness.inputs.length === 1);
+      turns.push(session.steer({ text: "a", ...join("a") }));
+      await waitFor(() => harness.inputs.length === 2);
+      let reads = 0;
+      // Throws as it arrives, and reads well once the event loop gets to it.
+      harness.pushEvent(Object.defineProperty({ ...resultEvent() }, "parent_tool_use_id", { get: () => { if (reads++ === 0) throw new Error("unreadable"); return null; } }));
+      await waitFor(() => seen.includes("own over"));
+      harness.pushEvent(echo("a", 1));
+      harness.pushEvent(assistantEvent("two"));
+      harness.pushEvent(resultEvent());
+      await Promise.all(turns);
+      expect(seen.filter((line) => !line.endsWith("taken"))).toEqual(["own held", "own over"]);
+    });
+
     it("a message that settled with no echo is not held by a late one", async () => {
       const { session, harness, seen, join, echo } = setup();
       const done = session.send({ text: "first", ...join("own") });

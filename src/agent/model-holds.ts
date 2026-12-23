@@ -58,7 +58,17 @@ export class ModelHolds {
     this.release(uuid);
   }
 
+  /** If it throws, it has said that nothing is held: the event may have been a result. */
   observe(event: RunEvent): void {
+    try {
+      this.read(event);
+    } catch (err) {
+      this.endAll();
+      throw err;
+    }
+  }
+
+  private read(event: RunEvent): void {
     if (event.parent_tool_use_id) return;
     if (event.type === "result") this.releaseAll();
     else if (event.type === "user" && event.isReplay === true && event.uuid !== undefined) this.echoed(event.uuid);
@@ -99,6 +109,7 @@ export class ModelHolds {
   }
 }
 
+/** Synchronous, all three: a promise one returns is neither waited for nor caught. */
 export interface ReadAheadHooks<T> {
   /** Shown each event at once, however long the consumer takes over the ones before it. */
   arrived: (event: T) => void;

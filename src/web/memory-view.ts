@@ -351,7 +351,7 @@ export class MemoryView {
       if (record) {
         // The same people the overview reads (its own folder, as wide a scan), so both name the same owner.
         const scan = await this.reader.scan(parts[0], { entries: 5000, ms: 800, depth: 0 }).catch(() => undefined);
-        const people = scan ? await this.people(scan.files, new ReadBudget(this.limits), undefined) : new Map();
+        const people = scan ? await this.people(scan.files, new ReadBudget(this.limits), undefined) : new Map<string, { record: PersonRecord; modifiedAt: number }>();
         ownerPath = this.ownerPath(people);
         // Asked for in another case than the listing spells it: the same record on a
         // case-insensitive disk, unless the listing has this spelling too (then it is another file).

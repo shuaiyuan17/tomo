@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { getSdkSessionPath } from "../sessions/index.js";
 import { readJsonlFileSync } from "../jsonl.js";
+import { isRecord } from "../is-record.js";
 import type { TranscriptEvent } from "../sessions/transcript-event.js";
 
 export interface ResolvedTimeRange {
@@ -151,40 +152,50 @@ function parseEvent(e: TranscriptEvent): ParsedEvent | null {
   }
   if (!Array.isArray(content)) return null;
 
+  const blocks = content.filter(isRecord);
   let tokens = 0;
   if (type === "assistant") {
     const toolNames: string[] = [];
-    for (const c of content) {
-      if (c?.type === "text") tokens += estimateTokens(c.text ?? "");
-      else if (c?.type === "tool_use") {
+    for (const c of blocks) {
+      if (c.type === "text") tokens += tokensOf(c.text);
+      else if (c.type === "tool_use") {
         tokens += estimateTokens(JSON.stringify(c.input || {}));
-        toolNames.push(c.name || "unknown");
+        toolNames.push(c.name ? String(c.name) : "unknown");
       }
-      else if (c?.type === "thinking") tokens += estimateTokens(c.thinking ?? "");
+      else if (c.type === "thinking") tokens += tokensOf(c.thinking);
     }
     if (toolNames.length > 0) return { type, timestamp, activity: "tool", tokens, toolNames };
     // A thinking-only assistant message counts: its tokens are in the window.
-    const says = content.some((c) => (c?.type === "text" && c.text?.trim()) || (c?.type === "thinking" && c.thinking?.trim()));
+    const says = blocks.some((c) => (c.type === "text" && hasText(c.text)) || (c.type === "thinking" && hasText(c.thinking)));
     return says ? { type, timestamp, activity: "conversation", tokens } : null;
   }
 
   // A user message is what the user wrote or the results of tools.
-  if (content.some((c) => c?.type === "tool_result")) {
-    for (const c of content) {
-      const result = c?.content;
+  if (blocks.some((c) => c.type === "tool_result")) {
+    for (const c of blocks) {
+      const result = c.content;
       if (typeof result === "string") tokens += estimateTokens(result);
       else if (Array.isArray(result)) {
         for (const inner of result) {
-          if (inner?.type === "text") tokens += estimateTokens(inner.text ?? "");
+          if (isRecord(inner) && inner.type === "text") tokens += tokensOf(inner.text);
         }
       }
     }
     return { type, timestamp, activity: "tool", tokens };
   }
-  for (const c of content) {
-    if (c?.type === "text") tokens += estimateTokens(c.text ?? "");
+  for (const c of blocks) {
+    if (c.type === "text") tokens += tokensOf(c.text);
   }
   return { type, timestamp, activity: "conversation", tokens };
+}
+
+/** A block's text field as the SDK writes it: a string, or absent. Anything else counts nothing. */
+function tokensOf(text: unknown): number {
+  return typeof text === "string" ? estimateTokens(text) : 0;
+}
+
+function hasText(text: unknown): boolean {
+  return typeof text === "string" && text.trim() !== "";
 }
 
 /** `name:count` entries added up by name, the most used first. */

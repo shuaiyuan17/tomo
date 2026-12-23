@@ -90,7 +90,7 @@ async function importOpencode(options: LoadOpencodeOptions, importing: () => voi
   env[OPENCODE_HOME_ENV] = dirs.home;
   try {
     importing();
-    const module = await (options.importModule ?? ((url: string) => import(url)))(pathToFileURL(entry).href);
+    const module = await (options.importModule ?? ((url: string): Promise<unknown> => import(url)))(pathToFileURL(entry).href);
     const create = (module as { OpenCode?: { create?: unknown } } | null)?.OpenCode?.create;
     if (typeof create !== "function") throw new Error(`${OPENCODE_SDK_PACKAGE} ${version} has no OpenCode.create`);
     return module as OpencodeModule;

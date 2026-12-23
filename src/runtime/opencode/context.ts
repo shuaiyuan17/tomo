@@ -16,6 +16,7 @@
  * call gets the view over the last good state (`lastGood`) or the plain
  * history, and nothing writes over it.
  */
+import { isUnknownArray } from "../../is-record.js";
 import { config } from "../../config.js";
 import { log } from "../../logger.js";
 import { duePromotionsIn, resolveBlockRangeIn, summaryBudgetCheck, type BlockLevel, type DuePromotion } from "../../lcm/blocks.js";
@@ -223,7 +224,7 @@ export class OpencodeContext {
   private async times(): Promise<Map<string, number>> {
     const stored = await this.deps.storedMessages();
     const times = new Map<string, number>();
-    for (const message of Array.isArray(stored) ? stored : []) {
+    for (const message of isUnknownArray(stored) ? stored : []) {
       const created = message?.time?.created;
       if (typeof message?.id === "string" && typeof created === "number" && Number.isFinite(created)) times.set(message.id, created);
     }

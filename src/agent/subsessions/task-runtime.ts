@@ -8,6 +8,10 @@ import type { TurnInFlight, TurnTally } from "./turn-plan.js";
  *
  * Never persisted. A restart starts every task with none of it: what has to
  * outlive the process is on the record, and recovery rebuilds the rest.
+ *
+ * Absent and all-default mean the same, so an entry is dropped once it holds
+ * nothing (`clear`): the process would otherwise keep one for every task it
+ * ever ran. Hold no reference to an entry across an await: write through `of`.
  */
 export interface TaskRuntime {
   /** A driver is running its turns, one after another, until none is due. */
@@ -46,6 +50,20 @@ export class TaskRuntimes {
     return runtime;
   }
 
+  /** Forget one fact about the task; once nothing is left, the task's entry goes. */
+  clear(id: string, field: keyof TaskRuntime): void {
+    const runtime = this.byId.get(id);
+    if (!runtime) return;
+    if (field === "driving" || field === "continueOwed" || field === "lastTurnFailed") runtime[field] = false;
+    else delete runtime[field];
+    this.dropIfEmpty(id, runtime);
+  }
+
+  /** Every field false or unset: what `of` would make. A field added later keeps its entry while it holds anything. */
+  private dropIfEmpty(id: string, runtime: TaskRuntime): void {
+    if (Object.values(runtime).every((value) => value === false || value === undefined)) this.byId.delete(id);
+  }
+
   /** The task's state to read: undefined for a task nothing has been noted about. */
   peek(id: string): Readonly<TaskRuntime> | undefined {
     return this.byId.get(id);
@@ -70,9 +88,10 @@ export class TaskRuntimes {
 
   /** Stop every retry timer (shutdown): nothing asks again in this process. */
   clearSettleTimers(): void {
-    for (const runtime of this.byId.values()) {
+    for (const [id, runtime] of this.byId) {
       if (runtime.settleTimer) clearTimeout(runtime.settleTimer);
       delete runtime.settleTimer;
+      this.dropIfEmpty(id, runtime);
     }
   }
 
@@ -86,9 +105,8 @@ export class TaskRuntimes {
   /** For the collaborators that settle a "continue" themselves (a task's own words, its finish). */
   readonly continueOwed: Pick<Set<string>, "delete"> = {
     delete: (id) => {
-      const runtime = this.byId.get(id);
-      const owed = runtime?.continueOwed === true;
-      if (runtime) runtime.continueOwed = false;
+      const owed = this.byId.get(id)?.continueOwed === true;
+      this.clear(id, "continueOwed");
       return owed;
     },
   };

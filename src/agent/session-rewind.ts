@@ -4,6 +4,7 @@ import { deleteSession, forkSession, getSessionMessages } from "@anthropic-ai/cl
 import { getSdkSessionPath } from "../sessions/index.js";
 import { log } from "../logger.js";
 import { textOfContent, type TranscriptEvent } from "../sessions/transcript-event.js";
+import { isRecord } from "../is-record.js";
 
 interface Entry extends TranscriptEvent {
   subtype?: string;
@@ -64,6 +65,12 @@ export interface PreparedRewind {
   discard(): Promise<void>;
 }
 
+/** The object blocks of an entry's content; null when the content is not an array. */
+function blocksOf(entry: Entry): Array<Record<string, unknown>> | null {
+  const content = entry.message?.content;
+  return Array.isArray(content) ? content.filter(isRecord) : null;
+}
+
 function previewOf(entry: Entry): string {
   const text = textOfContent(entry.message?.content, " ");
   const flat = text.replace(/\s+/g, " ").trim();
@@ -95,9 +102,9 @@ function keptToolUses(parent: string | null, byId: ReadonlyMap<string, Entry>): 
     const entry = byId.get(cursor);
     if (!entry || seen.has(cursor)) throw new RewindError({ kind: "boundary" });
     seen.add(cursor);
-    if (entry.type === "assistant" && Array.isArray(entry.message?.content)) {
-      for (const block of entry.message.content) {
-        if (block?.type === "tool_use" && typeof block.id === "string") ids.add(block.id);
+    if (entry.type === "assistant") {
+      for (const block of blocksOf(entry) ?? []) {
+        if (block.type === "tool_use" && typeof block.id === "string") ids.add(block.id);
       }
     }
     if (entry.type === "system" && entry.subtype === "compact_boundary") break;
@@ -110,10 +117,9 @@ function toolIds(records: readonly Entry[]): { uses: Set<string>; results: Set<s
   const uses = new Set<string>();
   const results = new Set<string>();
   for (const entry of records) {
-    if (!Array.isArray(entry.message?.content)) continue;
-    for (const block of entry.message.content) {
-      if (entry.type === "assistant" && block?.type === "tool_use" && typeof block.id === "string") uses.add(block.id);
-      if (entry.type === "user" && block?.type === "tool_result" && typeof block.tool_use_id === "string") results.add(block.tool_use_id);
+    for (const block of blocksOf(entry) ?? []) {
+      if (entry.type === "assistant" && block.type === "tool_use" && typeof block.id === "string") uses.add(block.id);
+      if (entry.type === "user" && block.type === "tool_result" && typeof block.tool_use_id === "string") results.add(block.tool_use_id);
     }
   }
   return { uses, results };
@@ -156,8 +162,7 @@ export async function prepareSessionRewind(
     const entry = byId.get(message.uuid);
     if (entry?.type !== "user" || entry.origin?.kind !== "human"
       || entry.isMeta || entry.isSynthetic || entry.isCompactSummary) return false;
-    const content = entry.message?.content;
-    return !Array.isArray(content) || !content.some((block) => block?.type === "tool_result");
+    return !blocksOf(entry)?.some((block) => block.type === "tool_result");
   });
   if (count > human.length) {
     throw new RewindError({ kind: "too_few", count: human.length });
@@ -210,8 +215,8 @@ export async function prepareSessionRewind(
     const kept = keptToolUses(parent, byId);
     const splitsTurn = chain.slice(position.get(target.uuid!)!).some((message) => {
       const entry = byId.get(message.uuid);
-      return entry?.type === "user" && Array.isArray(entry.message?.content)
-        && entry.message.content.some((block) => block?.type === "tool_result" && kept.has(block.tool_use_id));
+      return entry?.type === "user"
+        && !!blocksOf(entry)?.some((block) => block.type === "tool_result" && typeof block.tool_use_id === "string" && kept.has(block.tool_use_id));
     });
     if (!splitsTurn && parent) {
       await assertSnapshotUnchanged();

@@ -84,6 +84,8 @@ export interface OutgoingMessage {
   sticker?: string;
   /** One of IMESSAGE_SEND_EFFECTS; ignored where it cannot render, never put into the text. */
   effect?: string;
+  /** When the model finished writing it. Only the web view is told: it places the block among the turn's tool calls. */
+  saidAt?: number;
 }
 
 /** One part of a {@link GroupMessage}: some text, or a local file. */

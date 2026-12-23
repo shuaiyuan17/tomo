@@ -1,5 +1,5 @@
 import type { HistoryMessage, WebRequest } from "../../src/web/protocol.js";
-import { messageKey, pendingKey, type TimelineEntry, type ToolBlock } from "./inline-tools.js";
+import { messageKey, pendingKey, type ReplyPart, type TimelineEntry, type TurnOutput } from "./inline-tools.js";
 import type { DayStamp } from "./message-meta.js";
 
 /**
@@ -7,14 +7,15 @@ import type { DayStamp } from "./message-meta.js";
  * from how its children changed (a new first row is a prepend; rows past the old count are appended; a
  * same-length list that changed is a fresh transcript), so the list must only ever grow at its ends:
  * - Tool calls ride in the row of the message after them: they load later and would be inserted mid-list.
- * - Live content rides in the last row.
+ *   Those made between a reply's words ride inside it (`parts`).
+ * - Live content rides in the last row; what came before a message of the owner's, in that message's row.
  * - A web message keeps one id (`sent:<requestId>`) from pending to recorded, so its element stays.
  * - Only the latest user message the conversation opened with is a scroll anchor (`openingAnchors`); a
  *   later turn is followed at the end, with no near-screen spacer under it.
  */
 export type ChatRow =
-  | { kind: "message"; id: string; key: string; anchor: boolean; tools: ToolBlock[]; message: HistoryMessage }
-  | { kind: "pending"; id: string; key: string; anchor: boolean; request: WebRequest }
+  | { kind: "message"; id: string; key: string; anchor: boolean; before: TurnOutput[]; message: HistoryMessage; parts?: ReplyPart[] }
+  | { kind: "pending"; id: string; key: string; anchor: boolean; before: TurnOutput[]; request: WebRequest }
   /** Live content with no row to ride in (an empty conversation). */
   | { kind: "live"; id: string; key: string; anchor: false };
 
@@ -22,16 +23,16 @@ export function rowId(message: Pick<HistoryMessage, "id" | "role" | "requestId">
   return message.role === "user" && message.requestId ? `sent:${message.requestId}` : message.id;
 }
 
-export function chatRows(entries: readonly TimelineEntry[], pending: readonly WebRequest[], live: boolean): ChatRow[] {
+export function chatRows(entries: readonly TimelineEntry[], pending: readonly WebRequest[], live: boolean, beforePending: readonly TurnOutput[][] = []): ChatRow[] {
   const rows: ChatRow[] = [];
-  let tools: ToolBlock[] = [];
+  let before: TurnOutput[] = [];
   for (const entry of entries) {
-    if (entry.kind === "tools") { tools.push(entry.block); continue; }
-    const message = entry.message;
-    rows.push({ kind: "message", id: rowId(message), key: messageKey(message), anchor: false, tools, message });
-    tools = [];
+    if (entry.kind !== "message") { before.push(entry.block); continue; }
+    const { message, parts } = entry;
+    rows.push({ kind: "message", id: rowId(message), key: messageKey(message), anchor: false, before, message, ...(parts ? { parts } : {}) });
+    before = [];
   }
-  for (const request of pending) rows.push({ kind: "pending", id: pendingKey(request), key: pendingKey(request), anchor: false, request });
+  for (const [i, request] of pending.entries()) rows.push({ kind: "pending", id: pendingKey(request), key: pendingKey(request), anchor: false, before: beforePending[i] ?? [], request });
   if (live && !rows.length) rows.push({ kind: "live", id: "live", key: "live", anchor: false });
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
@@ -47,7 +48,7 @@ export function chatRows(entries: readonly TimelineEntry[], pending: readonly We
  */
 export function rowStamps(rows: readonly ChatRow[], hidden: (message: HistoryMessage) => boolean): DayStamp[] {
   return rows.map((row) => row.kind === "message"
-    ? { at: row.message.timestamp, empty: !row.tools.length && hidden(row.message) }
+    ? { at: row.message.timestamp, empty: !row.before.length && hidden(row.message) }
     : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true });
 }
 
@@ -66,4 +67,16 @@ export function openingAnchors(keys: readonly string[], claimed: ReadonlySet<str
  */
 export function awaitingOutput(turnActive: boolean, trailingSteps: number, liveBlocks: number): boolean {
   return turnActive && trailingSteps === 0 && liveBlocks === 0;
+}
+
+/** The step a turn is still on when only the owner's own messages follow it (they wrote while it ran): its call has no result yet. */
+export function runningStep(rows: readonly ChatRow[]): string | undefined {
+  for (const row of [...rows].reverse()) {
+    if (row.kind === "live" || (row.kind === "message" && row.message.role !== "user")) return undefined;
+    const last = row.before.at(-1);
+    if (!last) continue;
+    const call = last.kind === "tool" ? last.row : last.kind === "group" ? last.tools.at(-1) : last.kind === "card" ? last.rows.at(-1) : undefined;
+    return call && !call.result ? last.key : undefined;
+  }
+  return undefined;
 }

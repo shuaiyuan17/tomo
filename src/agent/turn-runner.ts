@@ -15,6 +15,8 @@ import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { isNothingSent, partsSent } from "../channels/types.js";
+import { saidBlocks } from "../sessions/said-blocks.js";
+import type { SaidBlock } from "../sessions/types.js";
 import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { formatInboundStamp } from "./inbound-markers.js";
 import { excerptOf, suppressedAttachmentsNote, unansweredNote, withheldAttachmentsNote } from "./turn-notes.js";
@@ -68,7 +70,7 @@ export interface RunWithRetryRequest {
   silentDelivery?: boolean;
   /** One completed delivery unit, while the turn is still running (see
    *  TurnRequest.onBlock). */
-  onBlock?: (block: string, outgoing?: string) => Promise<void>;
+  onBlock?: (block: string, outgoing?: string, at?: number) => Promise<void>;
   /** The block last handed to `onBlock` was given up on (LiveSession's
    *  TurnRequest.onBlockAbandoned). Closes that block's transcript slot in
    *  order, so a late-settling send cannot reorder the transcript. */
@@ -374,7 +376,7 @@ export interface TurnRunnerDeps {
   settleMirrorNote?(ticket: MirrorTicket, told: boolean): void;
   runWithRetry(req: RunWithRetryRequest): Promise<string>;
   /** Append an assistant response to the session transcript. */
-  appendAssistantTranscript(sessionKey: string, content: string, channelName: string, correlation?: { requestId?: string; turnId?: string; mediaRef?: string }): void;
+  appendAssistantTranscript(sessionKey: string, content: string, channelName: string, correlation?: { requestId?: string; turnId?: string; mediaRef?: string; said?: SaidBlock[] }): void;
   /** File an attachment this session delivered on a non-web channel for the web view, under `ref` (Channel.mirrorMedia). */
   mirrorMedia?(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void;
   queuePendingErrorNote(sessionKey: string, visibleError: string): void;
@@ -561,15 +563,16 @@ export class TurnRunner {
     }
   }
 
-  private appendTranscript(spec: TurnSpec, content: string, channel: string): void {
+  private appendTranscript(spec: TurnSpec, content: string, channel: string, blocks: ReadonlyArray<{ text: string; at: number }> = []): void {
     if (spec.joined) return; // The original turn writes the shared reply once.
+    const said = saidBlocks(content, blocks), when = said ? { said } : {};
     if (spec.requestId || spec.replyContext?.webJoined) this.deps.appendAssistantTranscript(spec.key, content, channel,
-      { requestId: spec.requestId, turnId: spec.replyContext!.turnId });
+      { requestId: spec.requestId, turnId: spec.replyContext!.turnId, ...when });
     // A non-web turn's attachments were filed for the web view under its turn
     // id (mirrorMedia): the record names it, so the history can find them.
     // Not a turnId: that would make the web group this turn's blocks as one reply.
-    else if (spec.replyContext && /MEDIA:|STICKER:/i.test(content)) this.deps.appendAssistantTranscript(spec.key, content, channel, { mediaRef: spec.replyContext.turnId });
-    else this.deps.appendAssistantTranscript(spec.key, content, channel);
+    else if (spec.replyContext && /MEDIA:|STICKER:/i.test(content)) this.deps.appendAssistantTranscript(spec.key, content, channel, { mediaRef: spec.replyContext.turnId, ...when });
+    else this.deps.appendAssistantTranscript(spec.key, content, channel, ...(said ? [when] : []));
   }
 
   /**
@@ -715,7 +718,7 @@ export class TurnRunner {
       // Whatever the turn ended on: notes before a NO_REPLY were not said either.
       const unsentText = isSuppressed(delivery) && deliverText.length > 0 && !spec.silentMatcher(deliverText)
         && response !== SHUTDOWN_NOT_PROCESSED && !isAgentErrorResponse(response);
-      if (!recordedPerBlock) this.appendTranscript(spec, unsentText ? `${NOT_DELIVERED_MARKER}${defuseAttachmentTags(deliverText)}` : recorded, reply.channel.name);
+      if (!recordedPerBlock) this.appendTranscript(spec, unsentText ? `${NOT_DELIVERED_MARKER}${defuseAttachmentTags(deliverText)}` : recorded, reply.channel.name, sink.said());
     }
     // The blocks that went out as voice (makeBlockSink): their audio, after the text.
     this.recordSpokenBlocks(spec, sink.spokenAudio());
@@ -849,7 +852,7 @@ export class TurnRunner {
    * turn. Turns that must stay silent use `suppressDelivery`.
    */
   private makeBlockSink(spec: TurnSpec): {
-    onBlock: (block: string, outgoing?: string) => Promise<void>;
+    onBlock: (block: string, outgoing?: string, at?: number) => Promise<void>;
     onBlockAbandoned: () => void;
     onBlockRetract: (block: string, outgoing: string, seq: number) => Promise<void>;
     deliverBlock: (block: string, outgoing?: string) => Promise<boolean>;
@@ -857,6 +860,7 @@ export class TurnRunner {
     hasShipped: () => boolean;
     flushBlockTranscript: () => boolean;
     recordedAny: () => boolean;
+    said: () => Array<{ text: string; at: number }>;
     withheldAny: () => boolean;
     deliveryFailed: () => boolean;
     shownText: () => string | null;
@@ -898,9 +902,9 @@ export class TurnRunner {
     let inFlightOutcome: BlockOutcome | undefined;
     const counts = (pick: (o: BlockOutcome) => boolean): boolean => outcomes.some((o) => !o.superseded && pick(o));
     const transcript = createOrderedBlockTranscript(
-      (entry) => {
+      (entry, at) => {
         if (!channelName) return;
-        this.appendTranscript(spec, entry, channelName);
+        this.appendTranscript(spec, entry, channelName, [{ text: entry, at }]);
         recordedAny = true;
       },
       { defer: spec.transcript !== "on-delivery" },
@@ -924,6 +928,7 @@ export class TurnRunner {
       onSlot?: (slot: BlockTranscriptSlot, outcome: BlockOutcome) => void,
       // A reply block (onBlock), not a cut-off reply: may go out as voice.
       maySpeak = false,
+      at = Date.now(),
     ): Promise<boolean> => {
       if (suppressed) {
         // A silent turn's MEDIA: goes nowhere either; noted once per block so
@@ -970,12 +975,13 @@ export class TurnRunner {
       // The slot is taken here, before the send: the only moment guaranteed to
       // be in model order. Taken when the send settles, a fast block B could
       // overtake a wedged block A in the transcript.
-      const slot = transcript.reserve(block);
+      const slot = transcript.reserve(block, at);
       const outcome: BlockOutcome = { failed: false, withheld: false, superseded: false };
       outcomes.push(outcome);
       onSlot?.(slot, outcome);
       inFlightBlock = block;
       inFlightOutcome = outcome;
+      const saidAt = channelName === "web" ? at : undefined;
       // Voice in place of text on a private chat's voice turn, inside this
       // block's delivery budget and slot; the text is the entry. No voice in
       // time: the text, unless the block was given up on.
@@ -994,7 +1000,7 @@ export class TurnRunner {
       }
       let delivered = false;
       try {
-        const receipt = await sender.deliver(outgoing);
+        const receipt = await sender.deliver(outgoing, saidAt);
         if (receipt) outcome.withheld = true;
         if (receipt?.withheld?.length) this.queueDeliveryNote(spec.key, withheldAttachmentsNote(receipt.withheld));
         // Sent, even with a piece withheld by policy (a private attachment):
@@ -1021,7 +1027,7 @@ export class TurnRunner {
             log.warn({ sessionKey: spec.key }, "Block given up on during the re-send back-off; not re-sending");
           } else {
             try {
-              const retryReceipt = await sender.deliver(outgoing);
+              const retryReceipt = await sender.deliver(outgoing, saidAt);
               if (retryReceipt) outcome.withheld = true;
               if (retryReceipt?.withheld?.length) this.queueDeliveryNote(spec.key, withheldAttachmentsNote(retryReceipt.withheld));
               slot.settle(deliveredEntry(block, retryReceipt));
@@ -1051,12 +1057,12 @@ export class TurnRunner {
     // Every block handed over, in order (onBlockRetract's `seq`): its wire
     // text, and whether it went out whole and is still shown.
     // `slot` and `outcome` are its transcript place and send outcome, when it took one.
-    type Handed = { outgoing: string; shown: boolean; slot?: BlockTranscriptSlot; outcome?: BlockOutcome };
+    type Handed = { block: string; at: number; superseded?: true; outgoing: string; shown: boolean; slot?: BlockTranscriptSlot; outcome?: BlockOutcome };
     const handed: Handed[] = [];
-    const onBlock = async (block: string, outgoing: string = block): Promise<void> => {
-      const entry: Handed = { outgoing, shown: false };
+    const onBlock = async (block: string, outgoing: string = block, at: number = Date.now()): Promise<void> => {
+      const entry: Handed = { block, at, outgoing, shown: false };
       handed.push(entry);
-      entry.shown = await deliverBlock(block, outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; }, true);
+      entry.shown = await deliverBlock(block, outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; }, true, at);
     };
     // Only the web view takes a message back quietly; others keep it. The copy
     // is named by how many shown copies precede it. In an `always` transcript
@@ -1065,6 +1071,7 @@ export class TurnRunner {
     const onBlockRetract = async (_block: string, outgoing: string, seq: number): Promise<void> => {
       const entry = handed[seq];
       if (!entry || entry.outgoing !== outgoing) return;
+      entry.superseded = true;
       if (spec.transcript !== "on-delivery") {
         entry.slot?.drop();
         if (entry.outcome) entry.outcome.superseded = true;
@@ -1093,6 +1100,7 @@ export class TurnRunner {
       // threw, or shutdown converted its rejection into a bare NO_REPLY.
       flushBlockTranscript: () => { transcript.flushAll(); return recordedAny; },
       recordedAny: () => recordedAny,
+      said: () => handed.filter((e) => !e.superseded).map(({ block, at }) => ({ text: block, at })),
       withheldAny: () => counts((o) => o.withheld),
       deliveryFailed: () => counts((o) => o.failed),
       // What the chat shows of this turn: the wire copy (advisory included) of

@@ -7,11 +7,11 @@ import { cn } from "@/lib/utils";
 import { useIntro } from "./intro.js";
 import { Mark } from "./app-header.js";
 import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.js";
-import { awaitingOutput, chatRows, rowId, rowStamps } from "./chat-rows.js";
+import { awaitingOutput, chatRows, rowId, rowStamps, runningStep } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
 import { LinkCardsEnabled } from "./link-cards.js";
-import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
-import { blockKey, interleave, messageKey, NO_TOOLS, pendingKey, type ToolBlock } from "./inline-tools.js";
+import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, Step, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
+import { asSaid, blockKey, interleave, messageKey, NO_TOOLS, pendingKey, saidFrom, type TurnOutput } from "./inline-tools.js";
 import { trapTab } from "./layers.js";
 import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message-meta.js";
 
@@ -20,7 +20,7 @@ import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.
 import { agentReactCalls, reactionState, sameReactCalls, type AgentReactCall, type ShownReaction } from "./reactions.js";
 import { dropSentPreviews } from "./sent-pictures.js";
 import { useSettledHistory } from "./settled-history.js";
-import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
+import { ToolsUnreadableNote } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
 import { useSessionTools } from "./use-session-tools.js";
@@ -126,8 +126,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
 
   const [confirmDismiss, setConfirmDismiss] = useState<string | null>(null);
   const [flashId, setFlashId] = useState<string>();
-  const messages = useRef(history.messages);
-  messages.current = history.messages;
+  const said = useMemo(() => asSaid(history.messages), [history.messages]);
+  const messages = useRef(said);
+  messages.current = said;
   const flashTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => { const timers = flashTimers.current; return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); }; }, []);
   // One object for the rows' whole life: memoized rows never re-render for a new handler.
@@ -194,12 +195,12 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   }, [requests, sessionId]);
   const turnActive = latest?.state === "running" || latest?.state === "queued" || !!sessionActivity;
   const toolsSince = historyStatus === "ready" || historyStatus === "loading-older"
-    ? (history.nextCursor ? history.messages[0]?.timestamp ?? 0 : 0) : null;
+    ? (history.nextCursor && said[0] ? saidFrom(said[0]) : 0) : null;
   const tools = useSessionTools(sessionId, toolsSince, revision, turnActive, store.onToolEvent);
   const toolsCutoff = history.nextCursor ? toolsSince ?? 0 : 0;
-  const timeline = useMemo(() => interleave(history.messages, tools.items, toolsCutoff), [history.messages, tools.items, toolsCutoff]);
-  const parsed = useMemo(() => parseHistory(history.messages), [history.messages]);
-  const messageIndex = useMemo(() => new Map(history.messages.map((m, i) => [m.id, i])), [history.messages]);
+  const timeline = useMemo(() => interleave(said, tools.items, toolsCutoff, { live: blocks, pending: pendingUsers }), [said, tools.items, toolsCutoff, blocks, pendingUsers]);
+  const parsed = useMemo(() => parseHistory(said), [said]);
+  const messageIndex = useMemo(() => new Map(said.map((m, i) => [m.id, i])), [said]);
   // Short quotes match for sure only once the whole history is loaded (an older "OK" may be the one).
   const complete = !history.nextCursor;
   // The same react calls keep the same list, so a poll with other tool calls recomputes no reactions.
@@ -209,20 +210,22 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     if (!sameReactCalls(lastReactCalls.current, next)) lastReactCalls.current = next;
     return lastReactCalls.current;
   }, [tools.items]);
-  const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls),
-    [history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls]);
+  const { pilled, reactions } = useMemo(() => reactionState(said, pendingWithoutSent, webReactions, group, complete, reactCalls),
+    [said, pendingWithoutSent, webReactions, group, complete, reactCalls]);
   const hiddenRows = useMemo(() => parsed.map(({ message, parsed: own }) => {
     const request = message.requestId ? requestById.get(message.requestId) : undefined;
     return rowHidden(message.role, own, pilled.has(message.id), !!request && awaitingOwner(request));
   }), [parsed, pilled, requestById]);
   // What a row's meta line is compared with: the last row above it that shows.
-  const shownBefore = useMemo(() => previousShown(history.messages, (i) => hiddenRows[i] === true), [history.messages, hiddenRows]);
+  const shownBefore = useMemo(() => previousShown(said, (i) => hiddenRows[i] === true), [said, hiddenRows]);
   // The running turn's calls and reply ride in the last row.
-  const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
-  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail)
-    .filter((row) => !held.current || hasLiveTail || row.id !== pendingKey({ requestId: held.current.id })), [timeline.entries, pendingUsers, hasLiveTail, letGo]); // eslint-disable-line react-hooks/exhaustive-deps -- `letGo` stands in for the ref `held`
+  const hasLiveTail = timeline.trailing.length > 0 || timeline.beforePending.some((output) => output.length > 0);
+  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail, timeline.beforePending)
+    .filter((row) => !held.current || hasLiveTail || row.id !== pendingKey({ requestId: held.current.id })), [timeline, pendingUsers, hasLiveTail, letGo]); // eslint-disable-line react-hooks/exhaustive-deps -- `letGo` stands in for the ref `held`
   // The dots ride in the last row and never make one: an empty conversation keeps its greeting.
-  const thinking = historyStatus !== "loading" && awaitingOutput(turnActive, timeline.trailing.length, blocks.length);
+  // The step still running, when the owner wrote after it began: above their message, not among the trailing ones.
+  const stepAbove = turnActive && !timeline.trailing.length ? runningStep(rows) : undefined;
+  const thinking = historyStatus !== "loading" && !stepAbove && awaitingOutput(turnActive, timeline.trailing.length, blocks.length);
   // The entrance is the row's: a sent message keeps its row from pending to recorded, so recording it
   // mid-rise swaps the bubble, not the animation. A later failed read keeps it settled.
   const settled = historyStatus !== "loading" && (historyStatus !== "error" || history.revision !== undefined || history.messages.length > 0);
@@ -232,7 +235,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const appearedRows = useAppeared(rowIds, scope, settled);
   const appearedBlocks = useAppeared(blockIds, scope, settled);
   // The running turn's steps rise in as they come too (the first often takes over from the dots).
-  const trailingIds = useMemo(() => timeline.trailing.map((block) => block.key), [timeline.trailing]);
+  const trailingIds = useMemo(() => timeline.trailing.filter((entry) => entry.kind !== "live").map((step) => step.key), [timeline.trailing]);
   const appearedSteps = useAppeared(trailingIds, scope, settled && tools !== NO_TOOLS); // (They are read after the messages.)
   // A reply that was shown streaming in does not rise a second time when it is recorded (its blocks have
   // finished coming in by then: settled-history.ts). One recorded before any block of it was shown rises
@@ -251,15 +254,19 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   );
   // A silence is no message: it never counts as a new one below the view ("1 new message" over nothing).
   const scrollerKeys = useMemo(
-    () => [...history.messages.filter((m, i) => !(m.role === "assistant" && hiddenRows[i])).map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],
-    [history.messages, hiddenRows, pendingUsers, blocks],
+    () => [...said.filter((m, i) => !(m.role === "assistant" && hiddenRows[i])).map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],
+    [said, hiddenRows, pendingUsers, blocks],
   );
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const onChoice = useCallback((key: string, value: boolean) => setOpenGroups((old) => old[key] === value ? old : { ...old, [key]: value }), []);
-  // A turn's step rows (calls, its todo list, its sources) sit close together; the last one keeps the gap before the next message.
-  const toolBlock = (block: ToolBlock, running: boolean, enter = false) => <div key={block.key} data-slot="turn-block" className={cn("mx-auto mb-4 max-w-[740px] has-[+[data-slot=turn-block]]:mb-0.5", enter && "motion-enter")}>
-    <TurnBlock block={block} running={running} choices={openGroups} onChoice={onChoice} /></div>;
+  const steps = useMemo(() => ({ choices: openGroups, onChoice }), [openGroups, onChoice]);
+  const lastWords = timeline.trailing.map((entry) => entry.kind).lastIndexOf("live");
+  /** What a turn put out, in its order. A later block of a reply goes on without a header, straight under the one before it or after a step. */
+  const output = (entries: readonly TurnOutput[], running: (entry: TurnOutput, i: number) => boolean, enter = false) => entries.map((entry, i) => entry.kind === "live"
+    ? <LiveReply key={entry.key} block={entry.block} enter={enter && appearedBlocks.has(entry.key)} agent={agent} sessionId={sessionId}
+      continued={entries.slice(0, i).some((earlier) => earlier.kind === "live" && blockKey(earlier.block) === blockKey(entry.block))} afterStep={entries[i - 1]?.kind !== "live"} />
+    : <Step key={entry.key} block={entry} running={running(entry, i)} enter={enter && appearedSteps.has(entry.key)} {...steps} />);
   const rowProps = useMemo(() => ({ agent, group, writable, live, sessionId, actions, receipts: ownerConversation }), [agent, group, writable, live, sessionId, actions, ownerConversation]);
   const pending = (request: WebRequest) => <PendingMessage key={request.requestId} request={request} sent={sent[request.requestId]} reactions={reactions.get(request.requestId) ?? NO_REACTIONS}
     confirming={confirmDismiss === request.requestId} {...rowProps} />;
@@ -337,7 +344,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       {dividers.first && <DayDivider label={dividers.first} />}
       </>}>
       {rows.map((row, rowIndex) => <ChatRow key={row.id} row={row}>
-        {row.kind === "message" && row.tools.map((block) => toolBlock(block, false))}
+        {row.kind !== "live" && output(row.before, (entry) => entry.key === stepAbove)}
         {/* One element from pending bubble to recorded message: the entrance plays once, through the swap. */}
         {row.kind !== "live" && <div data-slot="message-entrance" className={enters(row) ? "motion-enter" : undefined}>
           {row.kind === "pending" ? pending(row.request) : (() => {
@@ -346,17 +353,14 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             const entry = parsed[index];
             if (!entry) return null;
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
-            return <RecordedMessage message={message} parsed={entry.parsed} quotedId={entry.quotedId} request={request}
+            return <RecordedMessage message={message} parsed={entry.parsed} parts={row.parts} steps={row.parts && steps} quotedId={entry.quotedId} request={request}
               reactions={reactions.get(message.id) ?? NO_REACTIONS} pilled={pilled.has(message.id)}
               {...metaProps(shownBefore[index], message)}
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;
           })()}</div>}
         {rowIndex === rows.length - 1 && <>
-          {timeline.trailing.map((block) => toolBlock(block, turnActive, appearedSteps.has(block.key)))}
-          {blocks.map((block, i) => { const before = blocks[i - 1];
-            return <LiveReply key={block.id} block={block} enter={appearedBlocks.has(block.id)} agent={agent} sessionId={sessionId}
-              continued={!!before && blockKey(before) === blockKey(block)} />; })}
+          {output(timeline.trailing, (entry, i) => turnActive && (entry.kind === "todos" || i > lastWords), true)}
           {thinking && <ThinkingDots afterTapback={lastIsTapback(row)} />}
         </>}
         {/* A change of day: at the end of the earlier row, so no row ever changes at its top (chat-rows.ts). */}

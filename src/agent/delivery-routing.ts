@@ -11,7 +11,7 @@ import {
   rawSessionKey,
   replyTargetFromRawSessionKey,
 } from "../sessions/keys.js";
-import type { ReplyTarget } from "../sessions/types.js";
+import type { ReplyTarget, SaidBlock } from "../sessions/types.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { DOORBELL_CHANNEL_NAME, type DeliveryTarget, type Doorbell } from "./doorbell.js";
 import { extractAttachments } from "./text-utils.js";
@@ -85,7 +85,7 @@ export class DeliveryRouting {
     sessionKey: string,
     content: string,
     channelName: string,
-    correlation?: { requestId?: string; turnId?: string; mediaRef?: string },
+    correlation?: { requestId?: string; turnId?: string; mediaRef?: string; said?: SaidBlock[] },
   ): void {
     try {
       this.deps.sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });

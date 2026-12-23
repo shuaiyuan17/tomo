@@ -1117,7 +1117,7 @@ export class WebChannel implements Channel {
     }
     if (!message.text && !images && !files) return;
     const block: Extract<WebEvent, { type: "block" }> = { type: "block", sessionId,
-      requestId, turnId: receipt.request.responseTurnId, id: `${requestId}:${this.blockSeq++}`, text: message.text, ...(images ? { images } : {}), ...(files ? { files } : {}) };
+      requestId, turnId: receipt.request.responseTurnId, id: `${requestId}:${this.blockSeq++}`, text: message.text, at: message.saidAt ?? Date.now(), ...(images ? { images } : {}), ...(files ? { files } : {}) };
     const bytes = Buffer.byteLength(JSON.stringify(block));
     // The rest of the snapshot frame is reserved for receipts and the task
     // panel, whose worst case is fixed, so the snapshot never truncates it.

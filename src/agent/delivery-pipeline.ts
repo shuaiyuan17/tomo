@@ -277,8 +277,8 @@ export interface DeliverOptions {
 export interface BlockSender {
   /** Ship one completed block. Resolves when it has reached the channel,
    *  with a receipt when some piece was withheld rather than sent (see
-   *  {@link DeliveryReceipt}). */
-  deliver(block: string): Promise<DeliveryReceipt | void>;
+   *  {@link DeliveryReceipt}). `saidAt`: see OutgoingMessage. */
+  deliver(block: string, saidAt?: number): Promise<DeliveryReceipt | void>;
 }
 
 export function isAgentErrorResponse(response: string): boolean {
@@ -357,7 +357,8 @@ export class DeliveryPipeline {
     };
 
     return {
-      deliver: async (block: string): Promise<DeliveryReceipt | void> => {
+      deliver: async (block: string, saidAt?: number): Promise<DeliveryReceipt | void> => {
+        const said = saidAt !== undefined ? { saidAt } : {};
         // Defence in depth: renderBlock already drops a bare-NO_REPLY block,
         // but callers that hand over raw text get the drop here too.
         if (endsWithTrailingNoReply(block)) return;
@@ -381,7 +382,7 @@ export class DeliveryPipeline {
         const { cleanText, mediaPaths, stickerIds } = extractAttachments(block, attachable);
         if (mediaPaths.length === 0 && stickerIds.length === 0) {
           // No tags stripped, so no blank line to collapse: ship it verbatim.
-          settleReplyTo(await deliverText(channel, chatId, block, { ...offerReplyTo(), sentFiles }));
+          settleReplyTo(await deliverText(channel, chatId, block, { ...offerReplyTo(), sentFiles, ...said }));
           return;
         }
 
@@ -468,7 +469,7 @@ export class DeliveryPipeline {
           const carriesCaption = captionState === "pending" && !captionOffered;
           if (carriesCaption) captionOffered = true;
           try {
-            await send({ chatId, photo: path, text: carriesCaption ? caption : "", ...offerReplyTo() });
+            await send({ chatId, photo: path, text: carriesCaption ? caption : "", ...offerReplyTo(), ...said });
             // Only on a resolved send: the file may vanish after existsSync.
             segment.delivered = true;
             shipped(path);
@@ -507,7 +508,7 @@ export class DeliveryPipeline {
           // Either no readable picture to ride, or the one that carried it
           // was refused outright. The caption's own send speaks for it.
           try {
-            settleReplyTo(await deliverText(channel, chatId, cleanText, { ...offerReplyTo(), sentFiles }));
+            settleReplyTo(await deliverText(channel, chatId, cleanText, { ...offerReplyTo(), sentFiles, ...said }));
             if (captionSegment) captionSegment.delivered = true;
           } catch (err) {
             noteFailure(err, provablyUndelivered(err));
@@ -523,7 +524,7 @@ export class DeliveryPipeline {
             continue;
           }
           try {
-            await send({ chatId, text: "", sticker: id, ...offerReplyTo() });
+            await send({ chatId, text: "", sticker: id, ...offerReplyTo(), ...said });
             segment.delivered = true;
             if (/^[/~]/.test(id)) shipped(id);
           } catch (err) {

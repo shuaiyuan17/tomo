@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryMessage, SessionTools, SubagentItem, WebRequest } from "../src/web/protocol.js";
-import { blockKey, interleave, jumpLabel, jumpVisible, mergeTools, messageKey, NO_TOOLS, pendingKey, unseenKeys } from "../web/src/inline-tools.js";
-import { chatRows, openingAnchors, rowId } from "../web/src/chat-rows.js";
+import { asSaid, blockKey, interleave, jumpLabel, jumpVisible, mergeTools, messageKey, NO_TOOLS, pendingKey, unseenKeys } from "../web/src/inline-tools.js";
+import { chatRows, openingAnchors, rowId, runningStep } from "../web/src/chat-rows.js";
 
 const msg = (id: string, role: "user" | "assistant", timestamp: number, extra: Partial<HistoryMessage> = {}): HistoryMessage =>
   ({ id, role, content: id, channel: "web", timestamp, ...extra });
@@ -62,6 +62,69 @@ describe("interleave: tool calls between the chat's messages", () => {
   });
 });
 
+describe("a turn's words and steps stand in the order they came", () => {
+  const block = (id: string, at?: number) => ({ type: "block" as const, sessionId: "s", requestId: "q", id, text: id, ...(at !== undefined ? { at } : {}) });
+  const pending = (requestId: string, timestamp: number) => ({ requestId, sessionId: "s", state: "running", text: requestId, timestamp }) as WebRequest;
+  /** One.\nTwo.\nThree. */
+  const reply = (...at: number[]) => {
+    const words = ["One.", "Two.", "Three."].slice(0, at.length);
+    let start = 0;
+    return msg("a1", "assistant", 900, { content: words.join("\n"), said: words.map((text, i) => { const place = { start, at: at[i]! }; start += text.length + 1; return place; }) });
+  };
+  const partsOf = (out: ReturnType<typeof interleave>, id: string) => out.entries.flatMap((e) => e.kind === "message" && e.message.id === id && e.parts ? e.parts.map((p) => p.kind === "words" ? p.text.trim() : p.key) : []);
+
+  it("while it runs: words among the calls by when they were written, the running call last; words in the same instant lead to the call", () => {
+    const items = [...call("r1", "Read", 200), ...call("b1", "Bash", 400, false)];
+    expect(shape(interleave([msg("u1", "user", 100)], items, 0, { live: [block("w1", 200), block("w2", 300)] })))
+      .toEqual(["u1", "|", "live:w1", "tool:call:r1", "live:w2", "tool:call:b1"]);
+    // From a Tomo that sends no time: after the calls.
+    expect(shape(interleave([msg("u1", "user", 100)], items, 0, { live: [block("w1")] }))).toEqual(["u1", "|", "group:calls:r1", "live:w1"]);
+  });
+  it("recorded: the same order, inside the one message; words with nothing between them stay one text", () => {
+    const items = [...call("p1", "Read", 150), ...call("r1", "Read", 250), ...call("b1", "Bash", 350)];
+    const out = interleave(asSaid([msg("u1", "user", 100), reply(200, 300, 400)]), items);
+    expect(shape(out)).toEqual(["u1", "tool:call:p1", "a1", "|"]);
+    expect(partsOf(out, "a1")).toEqual(["One.", "call:r1", "Two.", "call:b1", "Three."]);
+    expect(partsOf(interleave(asSaid([reply(200, 300, 400)]), call("b1", "Bash", 350)), "a1")).toEqual(["One.\nTwo.", "call:b1", "Three."]);
+    expect(partsOf(interleave(asSaid([reply(200, 300, 400)]), call("b1", "Bash", 150)), "a1")).toEqual([]);
+  });
+  it("a call after a reply's last words comes after it, whenever the reply was recorded", () => {
+    expect(shape(interleave(asSaid([msg("u1", "user", 100), reply(200), msg("u2", "user", 950)]), call("b1", "Bash", 300)))).toEqual(["u1", "a1", "tool:call:b1", "u2", "|"]);
+  });
+  it("a reply the owner wrote into is in pieces around their message, each dated by its own last words", () => {
+    const messages = [msg("u1", "user", 100), msg("u2", "user", 250), reply(200, 300, 400)];
+    const said = asSaid(messages);
+    expect(said.map((m) => [m.id, m.content, m.timestamp])).toEqual([["u1", "u1", 100], ["a1~0", "One.", 200], ["u2", "u2", 250], ["a1", "Two.\nThree.", 400]]);
+    // The same objects for the same record, so a poll re-renders nothing.
+    expect(asSaid([...messages])[1]).toBe(said[1]);
+    expect(shape(interleave(said, [...call("r1", "Read", 220), ...call("b1", "Bash", 350)]))).toEqual(["u1", "a1~0", "tool:call:r1", "u2", "a1", "|"]);
+    // Without times nothing is split or moved.
+    const old = [msg("u1", "user", 100), msg("a1", "assistant", 900)];
+    expect(asSaid(old)).toBe(old);
+  });
+  it("a message not recorded yet keeps what came before it above it, in its row; the step still running is told there", () => {
+    const items = call("b1", "Bash", 300, false);
+    const out = interleave([msg("u1", "user", 100)], items, 0, { live: [block("w1", 200), block("w2", 500)], pending: [pending("q2", 400)] });
+    expect(out.beforePending.map((list) => list.map((b) => b.key))).toEqual([["w1", "call:b1"]]);
+    expect(out.trailing.map((b) => b.key)).toEqual(["w2"]);
+    const rows = chatRows(out.entries, [pending("q2", 400)], true, out.beforePending);
+    expect(rows.map((row) => row.id)).toEqual(["u1", "sent:q2"]);
+    expect(runningStep(rows)).toBe("call:b1");
+    expect(runningStep(chatRows(interleave([msg("u1", "user", 100), msg("u2", "user", 400), msg("u3", "user", 450)], items).entries, [], true))).toBe("call:b1");
+    // It returned, or a reply came after it: nothing up there runs.
+    expect(runningStep(chatRows(interleave([msg("u1", "user", 100), msg("u2", "user", 400)], call("b2", "Bash", 300)).entries, [], true))).toBeUndefined();
+    expect(runningStep(chatRows(interleave([msg("u1", "user", 100), msg("a1", "assistant", 400)], items).entries, [], true))).toBeUndefined();
+  });
+  it("words are never folded with a turn's cards", () => {
+    const cards = Array.from({ length: 8 }, (_, i) => {
+      const [tool, result] = call(`c${i}`, "mcp__tomo-internal__task_spawn", 200 + i * 10);
+      return [{ ...tool, activity: { kind: "task_spawn", title: `T${i}`, brief: "b" } } as SubagentItem, { ...result, outcome: { kind: "task_spawn", id: `s${i}` } } as unknown as SubagentItem];
+    }).flat();
+    const out = interleave([msg("u1", "user", 100)], cards, 0, { live: [block("w1", 265)] });
+    expect(out.trailing.map((b) => b.kind)).toEqual([...Array.from({ length: 6 }, () => "card"), "more", "live", "more"]);
+  });
+});
+
 describe("mergeTools", () => {
   const page = (items: SubagentItem[], end: number, transcript = "t"): SessionTools => ({ items, end, transcript, complete: true });
   it("a scan replaces; a tail appends only new ids; a new transcript replaces", () => {
@@ -115,7 +178,7 @@ describe("new-message counter", () => {
 
 describe("chatRows: the Message Scroller's rows", () => {
   const request = (requestId: string, extra: Partial<WebRequest> = {}): WebRequest => ({ requestId, sessionId: "s", state: "running", text: requestId, ...extra } as WebRequest);
-  const shapeOf = (rows: ReturnType<typeof chatRows>) => rows.map((row) => `${row.id}${row.anchor ? "*" : ""}${row.kind === "message" && row.tools.length ? `[${row.tools.map((t) => t.key).join(",")}]` : ""}`);
+  const shapeOf = (rows: ReturnType<typeof chatRows>) => rows.map((row) => `${row.id}${row.anchor ? "*" : ""}${row.kind === "message" && row.before.length ? `[${row.before.map((t) => t.key).join(",")}]` : ""}`);
   it("tool calls ride in the row of the message they precede: loading them grows a row, never inserts one", () => {
     const messages = [msg("u1", "user", 100), msg("a1", "assistant", 500), msg("u2", "user", 600), msg("a2", "assistant", 900)];
     const before = chatRows(interleave(messages, []).entries, [], false);

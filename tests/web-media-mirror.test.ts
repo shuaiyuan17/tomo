@@ -85,7 +85,7 @@ describe("a reply delivered on another channel is filed for the web view", () =>
     expect(h.mirrored).toHaveLength(1);
     expect(h.mirrored[0]).toMatchObject({ sessionKey: "dm:owner", path: picture });
     expect(h.transcript).toHaveLength(1);
-    expect(h.transcript[0].correlation).toEqual({ mediaRef: h.mirrored[0].ref });
+    expect(h.transcript[0].correlation).toEqual({ mediaRef: h.mirrored[0].ref, said: [{ start: 0, at: expect.any(Number) }] });
     // Not a web turn: no requestId / turnId (the web groups a turn's blocks by those).
     expect(h.transcript[0].correlation).not.toHaveProperty("turnId");
   });
@@ -177,6 +177,8 @@ describe("end to end: an iMessage delivery shows on the web history", () => {
     expect(reply.content).not.toContain(picture);
     expect(reply).not.toHaveProperty("mediaRef");
     expect(data.outgoingFile(id, token![1]).bytes.equals(PNG)).toBe(true);
+    // The tag is a token of another length now: where each block starts is where it starts in what is sent.
+    expect(reply.said).toEqual([{ start: 0, at: expect.any(Number) }]);
   });
 });
 

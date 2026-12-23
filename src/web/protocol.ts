@@ -666,8 +666,11 @@ export interface WebPermissionRevokeResult { status: "revoked" }
 /** A file (not a picture) the agent sent, filed in the outgoing media store: shown as a card, fetched as a download. */
 export interface WebSentFile { id: string; name: string; size: number }
 export type WebEvent =
-  /** `images` / `files`: what this block sent, filed in the outgoing media store (see outgoing-media.ts). */
-  | { type: "block"; sessionId: string; requestId: string; turnId?: string; id: string; text: string; images?: string[]; files?: WebSentFile[] }
+  /**
+   * `images` / `files`: what this block sent, filed in the outgoing media store (see outgoing-media.ts).
+   * `at`: when the model finished writing it, on the clock of the tool calls' `ts`; absent on older daemons.
+   */
+  | { type: "block"; sessionId: string; requestId: string; turnId?: string; id: string; text: string; at?: number; images?: string[]; files?: WebSentFile[] }
   /** A block shown earlier was taken back (the SDK superseded the message it came from): drop it from the live view. */
   | { type: "block-retract"; sessionId: string; requestId: string; id: string }
   | { type: "request"; request: WebRequest }

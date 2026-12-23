@@ -1,5 +1,7 @@
 import type { RuntimeId } from "../runtime/ids.js";
 
+export interface SaidBlock { start: number; at: number }
+
 export interface SessionMessage {
   /** Web ingress correlation; absent in older/provider transcript records. */
   requestId?: string;
@@ -7,6 +9,12 @@ export interface SessionMessage {
   turnId?: string;
   /** A non-web reply's attachments, filed for the web view under this id (Channel.mirrorMedia). */
   mediaRef?: string;
+  /**
+   * An assistant record's blocks: where in `content` each starts, and when the model finished writing it.
+   * The record is written once the turn is over, so its own `timestamp` cannot place them among the turn's
+   * tool calls. Absent on older records, and when the blocks cannot be found in `content`.
+   */
+  said?: SaidBlock[];
   role: "user" | "assistant" | "tool_summary";
   content: string;
   channel: string;

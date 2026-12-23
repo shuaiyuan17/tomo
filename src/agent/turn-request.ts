@@ -47,7 +47,7 @@ interface TurnInputOptions {
   text: string;
   images?: Array<{ data: string; mediaType: string }>;
   documents?: Array<{ data: string; mediaType: string; filename?: string }>;
-  onBlock?: (block: string, outgoing?: string) => void | Promise<void>;
+  onBlock?: (block: string, outgoing?: string, at?: number) => void | Promise<void>;
   onBlockAbandoned?: () => void;
   /** See TurnRequest.onBlockRetract. */
   onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
@@ -86,9 +86,10 @@ export interface TurnRequest {
    * One completed block, the moment the SDK closes it, mid-turn. Awaited, so
    * blocks reach the channel in model order; never rejects. `block` is the
    * model's words verbatim (sinks classify and transcribe from it); `outgoing`,
-   * the wire text when it differs (the inbound-marker advisory).
+   * the wire text when it differs (the inbound-marker advisory); `at`, when the
+   * model finished writing it, on the clock the SDK stamps its tool calls with.
    */
-  onBlock?: (block: string, outgoing?: string) => void | Promise<void>;
+  onBlock?: (block: string, outgoing?: string, at?: number) => void | Promise<void>;
   /**
    * The last block handed to `onBlock` was given up on (over budget or the sink
    * threw). Called synchronously before the next block, so an ordered sink can

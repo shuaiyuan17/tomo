@@ -38,6 +38,7 @@
 
 ### Trace lines
 
+- A turn's words and steps stand in the order they came, the step it is on last: the same while it runs, once it is recorded and after a reload. A turn is recorded as one reply when it ends, so the record says when each of its blocks was written (`said`, in the history too: `start` in `content`, `at`), as a live block does (`at`); both are the CLI's own stamps, which its tool calls carry too. A message sent mid-turn stands between what came before and after it, the reply in a piece on each side. Replies recorded without `said` (older ones) keep their calls above them.
 - A turn's steps are **Trace** lines (`web/src/components/ui/trace.tsx`), the same in the chat and the task view: icon, title, optional description (a duration such as `4s`, a count), state (running shimmers; failed is in the error colour and says so to a screen reader). Each opens in place.
 - A folded run of calls is summarised by what they did, in order of first use ("Read 3 files, ran 2 commands, edited a file"). While running, the step shows only the latest call's title, shimmering, behind Tomo's mark drawing itself (still under reduced motion), and the elapsed time; the summary replaces it when the turn ends.
 - A Bash call is titled by the model's description ("Run the test suite"), the command inside the row; other calls keep their summary (`Read src/web/http.ts`). Other MCP calls: `server · tool "first string value"`.
@@ -55,7 +56,7 @@
   - `request_permission`: read or write, path, reason; the footer says only that it went out or was already allowed (the card does not follow the answer). `request_credential`: name, purpose, the channel asked on; never the value.
   - Memory writes (`memory_write`, `memory_str_replace`, `memory_append`, `memory_move`, `memory_delete`) merge like to-dos ("Memory · 3 changes · 1 failed"): a line each with the path, linking to `#study/memory/<path>` (not under `private/`, which the Study does not open; not a path the card cannot show exactly), then the edit (old → new, 80 characters each), lines added, new or replaced file, or the move; a refused one is red with the store's reason; a save over the core file's budget carries the tool's note in warn. `memory_read`, `memory_list`, `memory_search` are lines ("Read travel.md · 12 lines", "Searched memory for “kyoto” · 3 matches").
   - In a group's conversation every memory call keeps only its path(s), its output is withheld, and it has no card (whether a path reaches `private/` can hinge on a link that changes later).
-  - At most six cards a turn: from the seventh, the rest of the turn folds under **N more activities**.
+  - At most six cards a turn: from the seventh, the rest of the turn folds under **N more activities** (its words never do: each stretch between them folds on its own).
   - States: running (mark, shimmer, time so far), done, failed (destructive outline, the tool's reason); returned-but-did-nothing in warn; no result once the turn is over says so and claims neither way.
   - `{}` opens the raw data: each call's full name, id, time, INPUT and OUTPUT as served (4,000 characters, secrets masked, the panel says so), copy buttons for the id and the call as JSON; it stays open across paging and live updates.
   - A subagent's calls carry no `activity` (results not paired), so they stay lines.

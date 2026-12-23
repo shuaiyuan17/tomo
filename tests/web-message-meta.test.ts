@@ -172,7 +172,7 @@ describe("Tomo's silence shows nothing", () => {
   });
   it("a silence never counts as a new message for the jump pill", () => {
     const source = readFileSync(resolve(import.meta.dirname, "../web/src/conversation.tsx"), "utf8");
-    expect(source).toMatch(/history\.messages\.filter\(\(m, i\) => !\(m\.role === "assistant" && hiddenRows\[i\]\)\)\.map\(messageKey\)/);
+    expect(source).toMatch(/said\.filter\(\(m, i\) => !\(m\.role === "assistant" && hiddenRows\[i\]\)\)\.map\(messageKey\)/);
   });
 });
 
@@ -202,7 +202,7 @@ describe("an empty row announces no day", () => {
 
   it("the chat's rows: Tomo's silence with no tool calls is empty, one that carries tool calls or a message that shows is not", () => {
     const row = (id: string, role: HistoryMessage["role"], content: string, timestamp: number, tools = 0): ChatRow => ({
-      kind: "message", id, key: id, anchor: false, tools: Array.from({ length: tools }, () => ({}) as ToolBlock),
+      kind: "message", id, key: id, anchor: false, before: Array.from({ length: tools }, () => ({}) as ToolBlock),
       message: { id, role, content, timestamp, channel: "imessage" },
     });
     const now = at(2026, 11, 15, 10);

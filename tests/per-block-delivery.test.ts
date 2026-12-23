@@ -223,6 +223,8 @@ interface Rig {
   order: string[];
   channel: OrderedChannel;
   transcript: string[];
+  /** What each transcript record says of when its blocks were written. */
+  said: Array<Array<{ start: number; at: number }> | undefined>;
   /** DURABLE notes queued for the next turn (queueDeliveryFailureNote). */
   errorNotes: string[];
   /** The session under test — for state the hooks read (undelivered reply). */
@@ -242,6 +244,7 @@ function makeRig(settings: {
   const order: string[] = [];
   const channel = new OrderedChannel(order);
   const transcript: string[] = [];
+  const said: Rig["said"] = [];
   const errorNotes: string[] = [];
   const session = new LiveSession({} as never, "test:session", undefined, settings);
   const harness = harnessRef.current!;
@@ -250,7 +253,7 @@ function makeRig(settings: {
     drainPendingNotes: () => "",
     runWithRetry: settings.runWithRetry
       ?? ((req) => session.send({ text: req.prompt, onBlock: req.onBlock, onBlockAbandoned: req.onBlockAbandoned })),
-    appendAssistantTranscript: (_key, content) => { transcript.push(content); },
+    appendAssistantTranscript: (_key, content, _channel, correlation) => { transcript.push(content); said.push(correlation?.said); },
     queuePendingErrorNote: () => {},
     queueDeliveryFailureNote: (_key, note) => { errorNotes.push(note); },
     blockRetryDelayMs: 0,
@@ -294,7 +297,7 @@ function makeRig(settings: {
     return done;
   };
 
-  return { order, channel, transcript, errorNotes, session, run, close: () => session.close() };
+  return { order, channel, transcript, said, errorNotes, session, run, close: () => session.close() };
 }
 
 let rigs: Rig[] = [];
@@ -312,6 +315,25 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const r of rigs) r.close();
+});
+
+describe("when each block was written", () => {
+  const stamped = (at: number, content: unknown[]) => ({ ...assistant(content), timestamp: new Date(at).toISOString() });
+  it("the one record of a turn keeps each block's own time, by the CLI's stamp, not when it was handled or sent", async () => {
+    const r = rig(), t = Date.now() - 60_000;
+    await r.run([stamped(t, [textBlock("Looking.")]), stamped(t + 1, [toolUseBlock("Bash", "b1")]), toolResult("b1"), stamped(t + 9_000, [textBlock("Found it.")]), result()]);
+    expect(r.transcript).toEqual(["Looking.\nFound it."]);
+    expect(r.said).toEqual([[{ start: 0, at: t }, { start: 9, at: t + 9_000 }]]);
+    // Not something for the chat's own channel.
+    expect(r.channel.sent.some((message) => "saidAt" in message)).toBe(false);
+  });
+  it("records written block by block each keep theirs; without a stamp (or with one ahead of the clock) it is when the block came", async () => {
+    const r = rig(), t = Date.now() - 60_000, before = Date.now();
+    await r.run([stamped(t, [textBlock("One.")]), assistant([textBlock("Two.")]), stamped(Date.now() + 3_600_000, [textBlock("Three.")]), result()], { transcript: "on-delivery" });
+    expect(r.transcript).toEqual(["One.", "Two.", "Three."]);
+    expect(r.said[0]).toEqual([{ start: 0, at: t }]);
+    for (const said of r.said.slice(1)) { expect(said![0]!.at).toBeGreaterThanOrEqual(before); expect(said![0]!.at).toBeLessThanOrEqual(Date.now()); }
+  });
 });
 
 describe("CLI API error delivery", () => {

@@ -30,12 +30,12 @@ function voiceErrorText(code: string, t: TFunction<"common">): string {
   }
 }
 
-/** The card's note: why it cannot be picked (unreadable, being prepared, no on-device speech, offline), else what it does. */
-function voiceNote(unreadable: boolean, view: WebVoiceSettings | undefined, live: boolean, t: TFunction<"common">): string {
+/** The card's note: why it cannot be picked (unreadable, being prepared, no on-device speech, offline), else what it does (also while it loads). */
+function voiceNote(unreadable: boolean, loaded: boolean, preparing: boolean, available: boolean, live: boolean, t: TFunction<"common">): string {
   if (unreadable) return t("voice.unreadable");
-  if (!view) return t("voice.note");
-  if (view.preparing === true) return t("voice.preparing");
-  if (!view.locales) return t("voice.unavailable");
+  if (!loaded) return t("voice.note");
+  if (preparing) return t("voice.preparing");
+  if (!available) return t("voice.unavailable");
   return live ? t("voice.note") : t("voice.offline");
 }
 
@@ -76,7 +76,7 @@ export function VoiceSetting({ reload, mutator }: { reload: number; mutator: Mut
       setError(code);
     } finally { setBusy(false); refetch(); }
   };
-  const note = voiceNote(resource.state === "error", view, mutator.live, t);
+  const note = voiceNote(resource.state === "error", !!view, preparing, !!locales, mutator.live, t);
   return <Card className={cn(card, "mb-4")} aria-labelledby="voice-heading">
     <CardHeader className="items-center gap-x-6 gap-y-2 pb-4 max-phone:grid-cols-1">
       <div className="min-w-0">

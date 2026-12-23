@@ -242,15 +242,14 @@ function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
 }
 
 /** What a preview shows of its file: why not, the player, the page or PDF in its frame, that it is loading, or the text. */
-function previewBody(shown: FilePreviewState | null, name: string, onVideoFailed: () => void): ReactNode {
-  const pdf = shown?.kind === "pdf";
+function previewBody(shown: FilePreviewState | null, pdf: boolean, name: string, onVideoFailed: () => void): ReactNode {
   if (shown?.failed) return <p className="m-0 p-4 text-[13px] text-destructive">{i18n.t("chat:file.failed")}</p>;
   if (shown?.noPreview) return <p className="m-0 p-4 text-[13px] text-muted-foreground" data-preview-none="">{i18n.t("chat:file.noPreview")}</p>;
   if (shown?.video) return <div className="grid size-full place-items-center bg-black"><VideoPlayer src={shown.video} title={name} onFailed={onVideoFailed} data-preview-video=""
     className="max-h-[calc(88vh-3rem)] max-w-full" /></div>;
   // A page brings its own colours: white behind it, as a browser tab would be.
   if (shown?.page) return <iframe src={shown.page} title={name} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-preview-page="" className="block size-full border-0 bg-white" />;
-  if (pdf && shown.frame) return <iframe src={shown.frame} title={name} referrerPolicy="no-referrer" data-preview-pdf="" className="block size-full border-0 bg-muted/30" />;
+  if (pdf && shown?.frame) return <iframe src={shown.frame} title={name} referrerPolicy="no-referrer" data-preview-pdf="" className="block size-full border-0 bg-muted/30" />;
   if (pdf || shown?.text === undefined) return <p className="m-0 p-4 text-[13px] text-muted-foreground">{i18n.t("chat:file.loading")}</p>;
   if (shown.kind === "markdown") return <div className="markdown px-6 py-5 max-phone:px-4" data-preview-markdown=""><Text>{shown.text}</Text></div>;
   return <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-[12.5px] !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{shown.text}</pre>;
@@ -280,7 +279,7 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
   const shown = preview ?? last.current;
   const pdf = shown?.kind === "pdf";
   const tall = pdf || !!shown?.page;
-  const body = previewBody(shown, name, onVideoFailed);
+  const body = previewBody(shown, pdf, name, onVideoFailed);
   const iconButton = "grid size-8 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
     data-state={motion.shown ? "open" : "closed"}

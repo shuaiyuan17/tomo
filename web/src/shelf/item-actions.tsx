@@ -22,8 +22,8 @@ import { folderDeletable, type ShelfDeleteTarget } from "./bulk.js";
 /** How many files a delete of several names before "and others". */
 const DIALOG_NAMES = 3;
 
-/** What the delete dialog says about what it asks to delete: its title, what happens to it, and for several, which ones. */
-interface DeleteWords { title: string; body: string; names: string | null }
+/** What the delete dialog asks to delete (how many files, and the folder when it is one) and what it says of it: its title, what happens to it, and for several, which ones. */
+interface DeleteWords { count: number; folder: ShelfDeleteTarget["folder"]; title: string; body: string; names: string | null }
 function deleteWords(target: ShelfDeleteTarget | null, t: TFunction<"shelf">): DeleteWords {
   const count = target?.items.length ?? 0;
   const folder = target?.folder;
@@ -34,7 +34,7 @@ function deleteWords(target: ShelfDeleteTarget | null, t: TFunction<"shelf">): D
   const names = count > 1 ? (count > DIALOG_NAMES
     ? t("deleteDialog.namesMore", { names: formatList(listed, "unit"), count })
     : formatList(listed)) : null;
-  return { title, body, names };
+  return { count, folder, title, body, names };
 }
 
 /**
@@ -55,8 +55,7 @@ export function DeleteDialog({ target, onClose, onDelete, onGone }: {
   const [shown, setShown] = useState(target);
   const [last, setLast] = useState(target);
   if (target !== last) { setLast(target); if (target) { setShown(target); setError(null); setDone(0); } }
-  const count = shown?.items.length ?? 0;
-  const folder = shown?.folder;
+  const { count, folder, title, body, names } = deleteWords(shown, t);
   const tooBig = !!folder && !folderDeletable(folder);
   const confirm = async () => {
     if (!target) return;
@@ -70,7 +69,6 @@ export function DeleteDialog({ target, onClose, onDelete, onGone }: {
       if (stale) onGone();
     } finally { setBusy(false); }
   };
-  const { title, body, names } = deleteWords(shown, t);
   return <AlertDialog open={!!target} busy={busy} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
     <AlertDialogContent data-shelf-delete-dialog="">
       <AlertDialogHeader>

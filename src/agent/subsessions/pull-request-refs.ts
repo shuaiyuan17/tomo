@@ -67,16 +67,51 @@ function simpleCommands(source: string): Words[] {
 
 /** The command one `list` is reading: its words so far, the word in progress, and what is pending for them. */
 class CommandWords {
-  words: Words = [];
-  word: string | undefined;
+  private words: Words = [];
+  private word: string | undefined;
   /** The next word is a redirection's target, not an argument. */
-  redirect = false;
+  private redirect = false;
   /** Heredocs this line opened, read from the next line on. */
-  readonly heredocs: Array<{ tag: string; tabs: boolean; words: Words }> = [];
+  private readonly heredocs: Array<{ tag: string; tabs: boolean; words: Words }> = [];
   /** The next word is a heredoc's tag. */
-  heredocTag: { tabs: boolean } | undefined;
+  private heredocTag: { tabs: boolean } | undefined;
 
   constructor(private readonly out: Words[]) {}
+
+  /** A word is in progress. */
+  inWord(): boolean {
+    return this.word !== undefined;
+  }
+
+  /** The heredocs this line opened, handed over once. */
+  takeHeredocs(): Array<{ tag: string; tabs: boolean; words: Words }> {
+    return this.heredocs.splice(0);
+  }
+
+  /** A word in progress that is only digits is a redirection's descriptor (`2>`), not a word. */
+  dropDescriptor(): void {
+    if (this.word !== undefined && /^\d+$/.test(this.word)) this.word = undefined;
+  }
+
+  /** A process substitution stands as a word of its own. */
+  substituted(): void {
+    this.word = "\0";
+  }
+
+  /** The next word is a heredoc's tag. */
+  expectHeredocTag(tabs: boolean): void {
+    this.heredocTag = { tabs };
+  }
+
+  /** The command reads a file it is not named as an argument. */
+  readsFile(): void {
+    this.words.push(READS_FILE);
+  }
+
+  /** The next word is a redirection's target. */
+  expectRedirectTarget(): void {
+    this.redirect = true;
+  }
 
   /** Start a word, empty, unless one is in progress (`''` is a word). */
   startWord(): void {
@@ -123,7 +158,7 @@ class ShellLine {
       else if (c === '"') this.doubleQuoted(cmd, end, depth);
       else if (c === "$") this.dollar(cmd, depth);
       else if (c === "`" && depth < 20) this.substitution(cmd, "`", 1, depth);
-      else if (c === "#" && cmd.word === undefined) this.comment();
+      else if (c === "#" && !cmd.inWord()) this.comment();
       else if (c === "\n") this.newline(cmd);
       else if (c === " " || c === "\t" || c === "\r") { cmd.endWord(); this.i++; }
       else if (c === "<" || c === ">" || (c === "&" && source[this.i + 1] === ">")) this.redirection(cmd, c, depth);
@@ -202,7 +237,7 @@ class ShellLine {
   private newline(cmd: CommandWords): void {
     cmd.endCommand();
     this.i++;
-    for (const heredoc of cmd.heredocs.splice(0)) this.heredocBody(heredoc);
+    for (const heredoc of cmd.takeHeredocs()) this.heredocBody(heredoc);
   }
 
   /** A heredoc's lines, to its tag; one with an expansion in it reads as a file to its command. */
@@ -221,18 +256,18 @@ class ShellLine {
   private redirection(cmd: CommandWords, c: string, depth: number): void {
     const source = this.source;
     // The descriptor before it (`2>`) belongs to it.
-    if (cmd.word !== undefined && /^\d+$/.test(cmd.word)) cmd.word = undefined;
+    cmd.dropDescriptor();
     cmd.endWord();
-    if (c !== "&" && source[this.i + 1] === "(" && depth < 20) { this.i += 2; this.list(")", depth + 1); cmd.word = "\0"; return; }
+    if (c !== "&" && source[this.i + 1] === "(" && depth < 20) { this.i += 2; this.list(")", depth + 1); cmd.substituted(); return; }
     if (source.startsWith("<<", this.i) && source[this.i + 2] !== "<") {
       const tabs = source[this.i + 2] === "-";
-      cmd.heredocTag = { tabs };
+      cmd.expectHeredocTag(tabs);
       this.i += tabs ? 3 : 2;
       return;
     }
-    if (c === "<") cmd.words.push(READS_FILE);
+    if (c === "<") cmd.readsFile();
     while (this.i < source.length && "<>&|".includes(source.charAt(this.i))) this.i++;
-    cmd.redirect = true;
+    cmd.expectRedirectTarget();
   }
 }
 

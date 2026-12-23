@@ -208,11 +208,6 @@
       "count": 2
     }
   },
-  "src/lcm/prune-tools.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/lcm/runner.ts": {
     "complexity": {
       "count": 1

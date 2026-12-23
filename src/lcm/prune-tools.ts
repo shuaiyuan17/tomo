@@ -68,8 +68,6 @@ export function pruneTools(req: PruneToolsRequest): PruneToolsResult {
 }
 
 function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number): PruneToolsResult {
-  const minSize = req.minSize ?? DEFAULT_PRUNE_MIN_SIZE;
-
   // Pinned snapshot up to the last complete line; partial mid-write bytes
   // stay outside it and are handled by the late-splice loop below.
   const snapshot = readWholeFileFromFd(sourceFd);
@@ -83,90 +81,11 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     reportRawJsonlLines(events, { sessionId: req.sdkSessionId, op: "prune-tools" }, { dryRun: req.dryRun === true });
   }
 
-  const toolNameById = new Map<string, string>();
+  const pruner = new BlockPruner(req, toolNamesById(events));
   for (const evt of events) {
-    if (isRawJsonlLine(evt)) continue;
-    for (const block of contentBlocks(evt)) {
-      if (isRecord(block) && block.type === "tool_use" && isNonEmptyString(block.id) && isNonEmptyString(block.name)) {
-        toolNameById.set(block.id, block.name);
-      }
-    }
+    if (!isRawJsonlLine(evt)) pruner.pruneEvent(evt);
   }
-
-  const pruned: PrunedEntry[] = [];
-  const toolFilter = req.tools ? new Set(req.tools.map((t) => t.toLowerCase())) : null;
-  const includeImages = req.includeImages !== false; // default true
-
-  for (const evt of events) {
-    if (isRawJsonlLine(evt)) continue;
-    const content = contentBlocks(evt);
-
-    for (let i = 0; i < content.length; i++) {
-      // A block that is not an object is carried as it is: the rewrite keeps
-      // what it cannot read, like an unparseable line.
-      const block = content[i];
-      if (!isRecord(block)) continue;
-
-      if (block.type === "tool_result") {
-        const useId = block.tool_use_id;
-        const toolName = (typeof useId === "string" ? toolNameById.get(useId) : undefined) ?? "unknown";
-
-        if (toolFilter && !toolFilter.has(toolName.toLowerCase())) continue;
-
-        const resultContent = block.content;
-        let size: number;
-        if (typeof resultContent === "string") {
-          size = resultContent.length;
-        } else if (Array.isArray(resultContent)) {
-          size = resultContent.reduce((sum: number, c: unknown) => sum + JSON.stringify(c).length, 0);
-        } else {
-          continue;
-        }
-
-        if (size < minSize) continue;
-
-        pruned.push({ category: "tool", tool: toolName, originalSize: size });
-
-        if (!req.dryRun) {
-          block.content = `[pruned — ${size.toLocaleString()} chars from ${toolName}]`;
-        }
-        continue;
-      }
-
-      const source = block.source;
-      if (includeImages && block.type === "image" && isRecord(source) && source.type === "base64") {
-        const size = stringOr(source.data, "").length;
-        if (size < minSize) continue;
-
-        const mediaType = stringOr(source.media_type, "image/unknown");
-        const sizeKb = Math.round(size / 1024);
-        pruned.push({ category: "image", mediaType, originalSize: size });
-
-        if (!req.dryRun) {
-          content[i] = {
-            type: "text",
-            text: `[pruned — ${mediaType}, ${sizeKb}KB base64]`,
-          };
-        }
-        continue;
-      }
-    }
-
-    // The event-level toolUseResult (SDK visual previews).
-    const tur = evt.toolUseResult;
-    if (includeImages && isRecord(tur) && tur.type === "image" && isRecord(tur.file)) {
-      const size = stringOr(tur.file.base64 ?? tur.file.data, "").length;
-      if (size >= minSize) {
-        const mediaType = stringOr(tur.file.type ?? tur.file.media_type, "image/unknown");
-        const sizeKb = Math.round(size / 1024);
-        pruned.push({ category: "image", mediaType, originalSize: size });
-
-        if (!req.dryRun) {
-          evt.toolUseResult = { type: "text", text: `[pruned — ${mediaType}, ${sizeKb}KB base64]` };
-        }
-      }
-    }
-  }
+  const pruned = pruner.pruned;
 
   if (pruned.length === 0) {
     return { success: true, pruned: [], totalCharsRemoved: 0 };
@@ -240,6 +159,102 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
   }, "Tool results pruned");
 
   return { success: true, pruned, totalCharsRemoved };
+}
+
+/** Each tool_use's tool name, by its id. */
+function toolNamesById(events: readonly SdkEntry[]): Map<string, string> {
+  const toolNameById = new Map<string, string>();
+  for (const evt of events) {
+    if (isRawJsonlLine(evt)) continue;
+    for (const block of contentBlocks(evt)) {
+      if (isRecord(block) && block.type === "tool_use" && isNonEmptyString(block.id) && isNonEmptyString(block.name)) {
+        toolNameById.set(block.id, block.name);
+      }
+    }
+  }
+  return toolNameById;
+}
+
+/**
+ * One prune pass over a transcript's events: what it stubbed, in order. Each
+ * bulky block is stubbed in place, unless it is a dry run.
+ */
+class BlockPruner {
+  readonly pruned: PrunedEntry[] = [];
+  private readonly minSize: number;
+  private readonly toolFilter: Set<string> | null;
+  private readonly includeImages: boolean;
+  private readonly dryRun: boolean;
+
+  constructor(req: PruneToolsRequest, private readonly toolNameById: ReadonlyMap<string, string>) {
+    this.minSize = req.minSize ?? DEFAULT_PRUNE_MIN_SIZE;
+    this.toolFilter = req.tools ? new Set(req.tools.map((t) => t.toLowerCase())) : null;
+    this.includeImages = req.includeImages !== false; // default true
+    this.dryRun = Boolean(req.dryRun);
+  }
+
+  pruneEvent(evt: SdkEvent): void {
+    const content = contentBlocks(evt);
+    for (let i = 0; i < content.length; i++) {
+      // A block that is not an object is carried as it is: the rewrite keeps
+      // what it cannot read, like an unparseable line.
+      const block = content[i];
+      if (!isRecord(block)) continue;
+      if (block.type === "tool_result") this.toolResult(block);
+      else this.imageBlock(content, i, block);
+    }
+    this.preview(evt);
+  }
+
+  private toolResult(block: Record<string, unknown>): void {
+    const useId = block.tool_use_id;
+    const toolName = (typeof useId === "string" ? this.toolNameById.get(useId) : undefined) ?? "unknown";
+    if (this.toolFilter && !this.toolFilter.has(toolName.toLowerCase())) return;
+    const resultContent = block.content;
+    let size: number;
+    if (typeof resultContent === "string") {
+      size = resultContent.length;
+    } else if (Array.isArray(resultContent)) {
+      size = resultContent.reduce((sum: number, c: unknown) => sum + JSON.stringify(c).length, 0);
+    } else {
+      return;
+    }
+    if (size < this.minSize) return;
+    this.pruned.push({ category: "tool", tool: toolName, originalSize: size });
+    if (!this.dryRun) {
+      block.content = `[pruned — ${size.toLocaleString()} chars from ${toolName}]`;
+    }
+  }
+
+  private imageBlock(content: unknown[], i: number, block: Record<string, unknown>): void {
+    const source = block.source;
+    if (!(this.includeImages && block.type === "image" && isRecord(source) && source.type === "base64")) return;
+    const size = stringOr(source.data, "").length;
+    if (size < this.minSize) return;
+    const mediaType = stringOr(source.media_type, "image/unknown");
+    const sizeKb = Math.round(size / 1024);
+    this.pruned.push({ category: "image", mediaType, originalSize: size });
+    if (!this.dryRun) {
+      content[i] = {
+        type: "text",
+        text: `[pruned — ${mediaType}, ${sizeKb}KB base64]`,
+      };
+    }
+  }
+
+  /** The event-level toolUseResult (SDK visual previews). */
+  private preview(evt: SdkEvent): void {
+    const tur = evt.toolUseResult;
+    if (!(this.includeImages && isRecord(tur) && tur.type === "image" && isRecord(tur.file))) return;
+    const size = stringOr(tur.file.base64 ?? tur.file.data, "").length;
+    if (size < this.minSize) return;
+    const mediaType = stringOr(tur.file.type ?? tur.file.media_type, "image/unknown");
+    const sizeKb = Math.round(size / 1024);
+    this.pruned.push({ category: "image", mediaType, originalSize: size });
+    if (!this.dryRun) {
+      evt.toolUseResult = { type: "text", text: `[pruned — ${mediaType}, ${sizeKb}KB base64]` };
+    }
+  }
 }
 
 /** The event's content blocks, in place (the prune edits them); none when `content` is not an array. */

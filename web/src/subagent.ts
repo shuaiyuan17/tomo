@@ -268,8 +268,18 @@ export function groupRows(rows: ViewRow[]): ViewBlock[] {
     const cardsAt = blocks.flatMap((block, i) => i >= turn.start && block.kind === "card" ? [{ i, block }] : []);
     const from = cardsAt[MAX_TURN_CARDS];
     if (from) {
-      const rest = blocks.splice(from.i);
-      blocks.push({ kind: "more", key: `more:${from.block.rows[0].toolUseId}`, cards: cardsAt.length - MAX_TURN_CARDS, blocks: rest });
+      // Words are never folded: each stretch between them folds on its own.
+      let stretch: ViewBlock[] = [];
+      const fold = () => {
+        const cards = stretch.filter((block) => block.kind === "card"), [first] = cards;
+        if (first) blocks.push({ kind: "more", key: `more:${first.rows[0].toolUseId}`, cards: cards.length, blocks: stretch });
+        else blocks.push(...stretch);
+        stretch = [];
+      };
+      for (const block of blocks.splice(from.i)) {
+        if (block.kind === "text") { fold(); blocks.push(block); } else stretch.push(block);
+      }
+      fold();
     }
     turn = { tools: [], afterTools: 0, start: blocks.length };
   };

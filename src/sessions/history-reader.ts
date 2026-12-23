@@ -7,7 +7,8 @@ import { z } from "zod";
 import { isDmSessionKey } from "./keys.js";
 import { SessionStore } from "./store.js";
 import { summonedGroupLine, type SummonedGroupLine } from "./summoned-group-line.js";
-import type { SessionMessage } from "./types.js";
+import type { SaidBlock, SessionMessage } from "./types.js";
+import { readSaid } from "./said-blocks.js";
 
 /** Another `v` reads as `history_changed`, so paging restarts instead of using a mismatched tie-break. */
 const CURSOR_VERSION = 2;
@@ -42,6 +43,7 @@ interface CandidateRecord {
   requestId?: string;
   turnId?: string;
   mediaRef?: string;
+  said?: SaidBlock[];
   group?: SummonedGroupLine;
   groupChat?: string;
 }
@@ -113,6 +115,8 @@ export async function readHistoryPage(
             timestamp: m.timestamp, channel: m.channel, ...(m.requestId ? { requestId: m.requestId } : {}),
             ...(m.turnId ? { turnId: m.turnId } : {}),
             ...(typeof m.mediaRef === "string" && m.mediaRef.length <= 64 ? { mediaRef: m.mediaRef } : {}) };
+          const said = m.role === "assistant" ? readSaid(m.content, m.timestamp, m.said) : undefined;
+          if (said) candidate.said = said;
           const read = summonsInto ? summonedGroupLine(m) : undefined;
           if (read) {
             candidate.group = read.line;

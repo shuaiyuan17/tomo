@@ -56,9 +56,9 @@ export interface BlockTranscriptSlot {
 export interface OrderedBlockTranscript {
   /**
    * Take this block's place in the transcript. Called before the send, so
-   * entries are in dispatch order.
+   * entries are in dispatch order. `at`: when the model finished writing it.
    */
-  reserve(block: string): BlockTranscriptSlot;
+  reserve(block: string, at: number): BlockTranscriptSlot;
   /**
    * Give up on the oldest still-open slot, recording it with
    * {@link DELIVERY_UNKNOWN_MARKER}. Called when LiveSession abandons a block
@@ -85,12 +85,13 @@ export interface OrderedBlockTranscriptOptions {
 }
 
 export function createOrderedBlockTranscript(
-  append: (entry: string) => void,
+  append: (entry: string, at: number) => void,
   options: OrderedBlockTranscriptOptions = {},
 ): OrderedBlockTranscript {
   interface Slot {
     /** The block's text, kept so an abandoned slot can still be marked. */
     block: string;
+    at: number;
     /** null while open. */
     entry: string | null;
     /** Superseded: skipped when the prefix is appended. */
@@ -109,7 +110,7 @@ export function createOrderedBlockTranscript(
       const slot = slots[appended]!;
       if (slot.dropped) { appended++; continue; }
       if (slot.entry === null) return;
-      append(slot.entry);
+      append(slot.entry, slot.at);
       appended++;
     }
   };
@@ -122,8 +123,8 @@ export function createOrderedBlockTranscript(
   };
 
   return {
-    reserve(block) {
-      const slot: Slot = { block, entry: null, dropped: false };
+    reserve(block, at) {
+      const slot: Slot = { block, at, entry: null, dropped: false };
       slots.push(slot);
       open.push(slot);
       return {

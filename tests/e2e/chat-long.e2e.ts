@@ -300,7 +300,14 @@ it("while a reply comes: it goes on at the end, once; a message sent hours ago d
   await browserExpect.poll(async () => (await lines(page)).length).toBeLessThanOrEqual(200);
   await browserExpect(history(page).getByText("The first question", { exact: true })).toHaveCount(0);
   await browserExpect(history(page).getByText("The first answer.", { exact: true })).toHaveCount(0);
-  await browserExpect(history(page).getByText("Part one.", { exact: true })).toBeInViewport();
+  // What was said before those lines stays above them; what is said now comes at the end.
+  await browserExpect(history(page).getByText("Part one.", { exact: true })).toHaveCount(1);
+  expect(await history(page).evaluate((el) => {
+    const top = (text: string) => [...el.querySelectorAll("p")].find((p) => p.textContent === text)!.getBoundingClientRect().top;
+    return top("Part one.") < top([...el.querySelectorAll("p")].find((p) => /^Line \d+$/.test(p.textContent ?? ""))!.textContent!);
+  })).toBe(true);
+  mockSdk.queryControllers.at(-1)!.pushEvent({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "Part two." }] } });
+  await browserExpect(history(page).getByText("Part two.", { exact: true })).toBeInViewport();
   await browserExpect(history(page).getByText("The second question", { exact: true })).toHaveCount(0);
   answer("The second answer.");
   await browserExpect(history(page).getByText("The second answer.", { exact: true })).toHaveCount(1);

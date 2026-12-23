@@ -221,8 +221,8 @@ export class BackgroundTurns {
       blockPrivateMedia: () => this.deps.access.isPrivateMemoryBarred(key),
       attachmentBarred: (path) => this.deps.access.isAttachmentBarred(key, path),
     });
-    const transcript = createOrderedBlockTranscript((entry) => {
-      this.deps.routing.appendAssistantRecord(key, entry, channel.name);
+    const transcript = createOrderedBlockTranscript((entry, at) => {
+      this.deps.routing.appendAssistantRecord(key, entry, channel.name, { said: [{ start: 0, at }] });
     });
 
     const stop = async () => {
@@ -236,14 +236,14 @@ export class BackgroundTurns {
     };
 
     return {
-      onBlock: async (block, outgoing = block) => {
+      onBlock: async (block, outgoing = block, at = Date.now()) => {
         if (isAgentErrorResponse(block) || isSilentReply(block)) return;
         // Read per block: the setting can change while the session lives.
         if (groupStrictDelivery(key, config)) {
           log.info({ key }, "Background task output kept out of the chat (strict delivery: the group hears send_message only)");
           return;
         }
-        const slot = transcript.reserve(block);
+        const slot = transcript.reserve(block, at);
         try {
           const receipt = await sender.deliver(outgoing);
           slot.settle(deliveredEntry(block, receipt));

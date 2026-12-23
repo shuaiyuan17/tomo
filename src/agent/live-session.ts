@@ -130,6 +130,12 @@ function childExited(child: CliChild): Promise<void> {
  * sends these on a timer whatever the tool does, so a hung tool would hold the
  * turn open forever; a silent call gets about two windows.
  */
+/** When the model finished writing this message's block: the stamp the CLI also puts on its record of the turn's calls. */
+function finishedAt(event: SDKMessage): number {
+  const now = Date.now(), at = Date.parse((event as { timestamp?: string }).timestamp ?? "");
+  return at <= now ? at : now;
+}
+
 function isOverdueToolProgress(event: SDKMessage, windowMs: number): boolean {
   return event.type === "tool_progress" && event.elapsed_time_seconds * 1000 >= windowMs;
 }
@@ -202,7 +208,7 @@ export class LiveSession implements RuntimeSession {
    * later frame or clean end ships it with the cut-off mark; a failed end hands
    * it to the failure (SdkResultError.partialReply).
    */
-  private heldPartial: { uuid?: string; block: ResponseBlock } | null = null;
+  private heldPartial: { uuid?: string; block: ResponseBlock; at: number } | null = null;
   /** Calls to each request's `onBlock` this turn (ShippedBlock.seq). Reset with `parts`. */
   private blockCalls = new Map<TurnRequest, number>();
   private sessionId: string | null = null;
@@ -656,7 +662,7 @@ export class LiveSession implements RuntimeSession {
    * its own shorter budget, past which the block is abandoned here, so its
    * transcript outcome is settled in order even though the send runs on.
    */
-  private async shipBlock(block: ResponseBlock, shippedTo?: ShippedBlock[]): Promise<void> {
+  private async shipBlock(block: ResponseBlock, at: number, shippedTo?: ShippedBlock[]): Promise<void> {
     if (block.type === "thinking" && !this.showThinking) {
       // Dropped: under `omitted` a non-empty thinking block is a summary, not
       // the model's words. Empty ones are normal; the warn rate shows how often
@@ -696,7 +702,7 @@ export class LiveSession implements RuntimeSession {
     // Counted for every call, tracked or not: `seq` must match the sink's count.
     const seq = this.nextBlockCall(req);
     shippedTo?.push({ req, text: rendered.text, outgoing, seq });
-    await this.deliverCompletedBlock(req, rendered.text, outgoing);
+    await this.deliverCompletedBlock(req, rendered.text, outgoing, at);
     // Browser clients share the same owner session: one web outlet per block,
     // even when several requests joined. Provider delivery remains unchanged.
     const seen = new Set([req.replyContext?.channel]);
@@ -705,7 +711,7 @@ export class LiveSession implements RuntimeSession {
       seen.add(joined.replyContext?.channel);
       const joinedSeq = this.nextBlockCall(joined);
       shippedTo?.push({ req: joined, text: rendered.text, outgoing, seq: joinedSeq });
-      await this.deliverCompletedBlock(joined, rendered.text, outgoing);
+      await this.deliverCompletedBlock(joined, rendered.text, outgoing, at);
     }
   }
 
@@ -740,7 +746,7 @@ export class LiveSession implements RuntimeSession {
     const held = this.heldPartial;
     if (!held) return;
     this.heldPartial = null;
-    await this.shipBlock(held.block, this.messageRecord(held.uuid)?.shipped);
+    await this.shipBlock(held.block, held.at, this.messageRecord(held.uuid)?.shipped);
   }
 
   /**
@@ -770,14 +776,14 @@ export class LiveSession implements RuntimeSession {
     if (dropped > 0) log.info({ session: this.sessionKey, blocks: dropped }, "Dropped blocks a later assistant message supersedes");
   }
 
-  private async deliverCompletedBlock(req: TurnRequest, text: string, outgoing: string): Promise<void> {
+  private async deliverCompletedBlock(req: TurnRequest, text: string, outgoing: string, at: number): Promise<void> {
     const outstanding: OutstandingDelivery = { req, abandoned: false };
     this.outstandingDelivery = outstanding;
     this.deliverySuspensions++;
     this.clearActivityTimeout();
     try {
       await withDeliveryTimeout(
-        Promise.resolve(req.onBlock!(text, outgoing)),
+        Promise.resolve(req.onBlock!(text, outgoing, at)),
         DELIVERY_TIMEOUT_MS,
         `Block delivery timed out after ${formatTimeout(DELIVERY_TIMEOUT_MS)}`,
       );
@@ -856,6 +862,7 @@ export class LiveSession implements RuntimeSession {
       // error as one message (handleResult). A real frame after it flushes it.
       if (this.heldPartial && !apiError) await this.flushHeldPartial();
       const record = this.messageRecord(frame.uuid);
+      const at = finishedAt(event);
 
       for (const block of event.message.content) {
         if (apiError && (isTextBlock(block) || isThinkingBlock(block))) continue;
@@ -869,13 +876,13 @@ export class LiveSession implements RuntimeSession {
           const partial: ResponseBlock = { type: "text", text: block.text, partial: true };
           this.parts.push(partial);
           record?.blocks.push(partial);
-          this.heldPartial = { ...(frame.uuid ? { uuid: frame.uuid } : {}), block: partial };
+          this.heldPartial = { ...(frame.uuid ? { uuid: frame.uuid } : {}), block: partial, at };
           log.info({ session: this.sessionKey, chars: block.text.length }, "Assistant message cut short (aborted); holding it until the turn ends");
         } else if (isTextBlock(block)) {
           const text: ResponseBlock = { type: "text", text: block.text };
           this.parts.push(text);
           record?.blocks.push(text);
-          await this.shipBlock(text, record?.shipped);
+          await this.shipBlock(text, at, record?.shipped);
         } else if (isThinkingBlock(block)) {
           // Kept as a typed block; whether it reaches the channel is decided
           // by renderBlock from the type, never from the text.
@@ -883,7 +890,7 @@ export class LiveSession implements RuntimeSession {
           const thinking: ResponseBlock = { type: "thinking", text: block.thinking };
           this.parts.push(thinking);
           record?.blocks.push(thinking);
-          await this.shipBlock(thinking, record?.shipped);
+          await this.shipBlock(thinking, at, record?.shipped);
         } else if (isToolUseBlock(block)) {
           this.usage.noteToolUse();
           if (block.id) this.pendingToolNames.set(block.id, block.name);
@@ -1056,7 +1063,7 @@ export class LiveSession implements RuntimeSession {
         // Handed to the sink as shipBlock would have: the model said its piece.
         this.undeliveredReplyPending = false;
       }
-      else await this.shipBlock(held.block, this.messageRecord(held.uuid)?.shipped);
+      else await this.shipBlock(held.block, held.at, this.messageRecord(held.uuid)?.shipped);
     }
     // Text only in the result: when no assistant frame carried text but the
     // result has some, it becomes the turn's closing text block and takes the
@@ -1066,7 +1073,7 @@ export class LiveSession implements RuntimeSession {
       const finalText = result.result?.trim();
       if (finalText) {
         this.parts.push({ type: "text", text: finalText });
-        await this.shipBlock({ type: "text", text: finalText });
+        await this.shipBlock({ type: "text", text: finalText }, Date.now());
       }
     }
     const rendered = renderResponseBlocks(this.parts, this.showThinking);

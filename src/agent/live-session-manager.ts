@@ -1126,9 +1126,9 @@ export class LiveSessionManager {
     // so the retry's are shifted past the first attempt's (blocks it handed
     // over and the sink filtered, so nothing shipped and the retry was allowed).
     let blockCalls = 0;
-    const onBlock = req.onBlock && (async (block: string, outgoing?: string): Promise<void> => {
+    const onBlock = req.onBlock && (async (block: string, outgoing?: string, at?: number): Promise<void> => {
       blockCalls++;
-      await req.onBlock!(block, outgoing);
+      await req.onBlock!(block, outgoing, at);
     });
     const onBlockRetract = req.onBlockRetract;
 

@@ -10,7 +10,7 @@ export async function deliverText(
   channel: Pick<Channel, "send">,
   chatId: string,
   text: string,
-  options: { replyTo?: string; sentFiles?: ReplyFiles } = {},
+  options: { replyTo?: string; sentFiles?: ReplyFiles; saidAt?: number } = {},
 ): Promise<SendResult | null> {
   const body = text.trim();
   if (!body) return null;
@@ -18,6 +18,7 @@ export async function deliverText(
     chatId,
     text: body,
     ...(options.replyTo ? { replyTo: options.replyTo } : {}),
+    ...(options.saidAt !== undefined ? { saidAt: options.saidAt } : {}),
   };
   return await channel.send(options.sentFiles ? inReply(message, options.sentFiles) : message) ?? {};
 }

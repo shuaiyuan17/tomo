@@ -1,15 +1,17 @@
 import { memo, type ReactNode } from "react";
-import type { HistoryMessage, WebReaction, WebRequest, WebSnapshot } from "../../src/web/protocol.js";
+import type { HistoryMessage, WebReaction, WebRequest } from "../../src/web/protocol.js";
 import { CopyAction, MessageActions, ReactAction, ReactionPills, ReplyAction, TapbackLine } from "@/components/ai/message-actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { askOf } from "./ask.js";
+import type { LiveBlock, ReplyPart, ToolBlock } from "./inline-tools.js";
 import { MessageBody } from "./message-body.js";
 import { channelLabel, messageDateTime, messageTime } from "./message-meta.js";
 import { awaitingOwner, historyBadge, pendingLabel, readReceipt } from "./pending.js";
 import { parseTapback, quoteFor, reactionKind, type ShownReaction } from "./reactions.js";
 import { ReadReceiptMark } from "./read-receipt.js";
+import { TurnBlock } from "./tool-calls.js";
 import { sentPictures } from "./sent-pictures.js";
 import { findQuoted, messageText, parseReply, type ReplyContext } from "./reply.js";
 import { parseSendMarker, sendMarkerLabel, type SendMarker } from "./send-marker.js";
@@ -104,8 +106,18 @@ function OwnerTapback({ children }: { children: ReactNode }) {
   return <div data-slot="owner-column" className="flex justify-end">{children}</div>;
 }
 
+/** The reader's own open and closed steps, by block key. */
+export interface StepChoices { choices: Readonly<Record<string, boolean>>; onChoice: (key: string, open: boolean) => void }
+
+/** A turn's step rows (calls, its todo list, its sources) sit close together; the last one keeps the gap before what follows. */
+export function Step({ block, running, enter = false, choices, onChoice }: StepChoices & { block: ToolBlock; running: boolean; enter?: boolean }) {
+  return <div data-slot="turn-block" className={cn("mx-auto mb-4 max-w-[740px] has-[+[data-slot=turn-block]]:mb-0.5", enter && "motion-enter")}>
+    <TurnBlock block={block} running={running} choices={choices} onChoice={onChoice} /></div>;
+}
+
 export interface RecordedMessageProps {
   message: HistoryMessage; parsed: ParsedMessage; quotedId?: string;
+  /** Its words and the steps between them, when it has any (inline-tools.ts). */ parts?: ReplyPart[]; steps?: StepChoices;
   request?: WebRequest;
   /** Shown reactions; compared by content, not identity. */
   reactions: readonly ShownReaction[];
@@ -120,7 +132,7 @@ export interface RecordedMessageProps {
 }
 
 export const RecordedMessage = memo(function RecordedMessage(props: RecordedMessageProps) {
-  const { message, parsed, quotedId, request, reactions, pilled, showTime, showChannel, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
+  const { message, parsed, parts, steps, quotedId, request, reactions, pilled, showTime, showChannel, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
   // Memoized: subscribe, so a language switch re-renders the row.
   useTranslation();
   const { sent, reply, body, tapback } = parsed;
@@ -182,6 +194,11 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
       {badges}
       {messageActions}</div>
     {user ? <UserMessage side="left" {...userProps}>{(above, last) => <div className="flex max-w-[85%] flex-col items-start">{above}<LastPiece piece={last} reactions={reactions} agent={agent} side="left" /></div>}</UserMessage>
+      : parts && steps ? <>{parts.map((part, i) => part.kind === "words"
+          // The gap a reply still being written leaves under its words (LiveReply), so nothing moves as it is recorded.
+          ? <div key={part.key} className={cn("markdown reading", i < parts.length - 1 && "mb-7")}><MessageBody body={part.text} sessionId={sessionId} thinking="joined" /></div>
+          : <Step key={part.key} block={part} running={false} {...steps} />)}
+        <ReactionPills reactions={reactions} agent={agent} className="mt-1" /></>
       : <><div className={cn("markdown", message.role === "assistant" && "reading")}><MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} thinking={message.role === "assistant" ? "joined" : undefined} /></div>
         <ReactionPills reactions={reactions} agent={agent} className="mt-1" /></>}
     {user && interruptedActions}</article>;
@@ -234,13 +251,14 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
 });
 
 /** A block of the reply streaming in, until the transcript records the turn. */
-export const LiveReply = memo(function LiveReply({ block, enter, continued = false, agent, sessionId }: {
-  block: WebSnapshot["blocks"][number]; /** Rises in: it came while the page was open (not with a reload mid-reply). */ enter: boolean;
+export const LiveReply = memo(function LiveReply({ block, enter, continued = false, afterStep = false, agent, sessionId }: {
+  block: LiveBlock; /** Rises in: it came while the page was open (not with a reload mid-reply). */ enter: boolean;
   /** A later block of the same reply: no header of its own and no gap above, as the recorded message joins them. */ continued?: boolean;
+  /** Continued after a step, which leaves its own gap. */ afterStep?: boolean;
   agent: string; sessionId: string;
 }) {
   const { t } = useTranslation("chat");
-  return <article className={cn("message assistant mx-auto mb-7 max-w-[740px]", continued && "-mt-7", enter && "motion-enter")}>
+  return <article className={cn("message assistant mx-auto mb-7 max-w-[740px]", continued && !afterStep && "-mt-7", enter && "motion-enter")}>
     {!continued && <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="min-w-0 truncate font-sans text-[13px] font-semibold text-foreground">{agent}</span><span>{t("message.inProgress")}</span></div>}
     <div className="markdown reading"><MessageBody body={[block.text, ...(block.images ?? []).map((id) => `MEDIA:web:${id}`),
       ...(block.files ?? []).map((file) => `MEDIA:web:file:${file.id}:${file.size}:${file.name}`)].filter(Boolean).join("\n")} sessionId={sessionId} thinking="block" /></div></article>;

@@ -8,6 +8,7 @@ import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type 
 import { SessionStore } from "../sessions/store.js";
 import { claudeSessionId } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
+import { mapSaid } from "../sessions/said-blocks.js";
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, spaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { isSpaceIcon } from "../spaces/limits.js";
 import { SpaceStore, type Space } from "../spaces/store.js";
@@ -841,7 +842,10 @@ export class WebData {
       // A picture the agent sent: its MEDIA:/STICKER: tag becomes the id it
       // was filed under at delivery, or "gone". The path never goes out.
       page.messages = page.messages.map((message) => message.role !== "assistant" ? message
-        : (({ mediaRef, ...shown }) => ({ ...shown, content: this.outgoing.rewrite(key, [shown.requestId, shown.turnId, mediaRef], shown.content).content }))(message));
+        : (({ mediaRef, ...shown }) => {
+          const { content, said } = mapSaid(shown.content, shown.said ?? [], (text) => this.outgoing.rewrite(key, [shown.requestId, shown.turnId, mediaRef], text).content);
+          return { ...shown, content, ...(shown.said ? { said } : {}) };
+        })(message));
       for (const message of page.messages) {
         if (message.role !== "user" || !INBOUND_CHANNELS.has(message.channel)) continue;
         // A browser upload is filed as web_owner (channels/web.ts), and only a

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { awaitingOwner, dismissAfterAcceptedSend, draftAfterSend, historyBadge, isResendOf, MAX_KEPT_REQUESTS, pendingLabel, pendingUserMessages, pressedContent, samePressed, readReceipt, recordedReplyIds, resendAfterDraftChange, streamOutcome, trimRequests } from "../web/src/pending.js";
+import { awaitingOwner, dismissAfterAcceptedSend, draftAfterSend, historyBadge, isResendOf, latestRequest, MAX_KEPT_REQUESTS, pendingLabel, pendingUserMessages, pressedContent, putRequest, samePressed, readReceipt, recordedReplyIds, resendAfterDraftChange, streamOutcome, trimRequests } from "../web/src/pending.js";
 import { readReceiptLabel } from "../web/src/read-receipt.js";
 import type { HistoryMessage, HistoryPage, WebRequest } from "../src/web/protocol.js";
 
@@ -62,6 +62,40 @@ describe("request list bounds", () => {
     expect(awaiting.every((r) => kept.includes(r))).toBe(true);
     expect(live.every((r) => kept.includes(r))).toBe(true);
     expect(kept.filter((r) => r.state === "completed")).toEqual(settled.slice(-MAX_KEPT_REQUESTS));
+  });
+});
+
+describe("the conversation's latest request", () => {
+  const old = request("old", { state: "interrupted", text: undefined, timestamp: 1_000 });
+  const own = message("m1", { requestId: "old", timestamp: 1_000 });
+  const latest = (requests: WebRequest[], ...messages: HistoryMessage[]) => latestRequest(requests, page(...messages), "owner")?.requestId;
+
+  it("stays the last one sent when an older one is updated", () => {
+    const done = request("new", { state: "completed", text: undefined, timestamp: 2_000 });
+    const requests = putRequest([request("old", { state: "interrupted", timestamp: 1_000 }), done], old);
+    expect(requests).toEqual([old, done]);
+    expect(latest(requests)).toBe("new");
+  });
+  it("adds one not listed yet at the end, and still trims", () => {
+    const settled = Array.from({ length: MAX_KEPT_REQUESTS }, (_, i) => request(`s${i}`, { state: "completed", text: undefined }));
+    expect(putRequest(settled, request("new", { state: "completed" })).map((r) => r.requestId)).toEqual([...settled.slice(1).map((r) => r.requestId), "new"]);
+  });
+  it("is an interrupted one until the owner writes again, from any channel", () => {
+    expect(latest([old], own)).toBe("old");
+    expect(latest([old], own, message("m2", { requestId: "new", timestamp: 2_000 }))).toBeUndefined();
+    expect(latest([old], own, message("m2", { channel: "imessage", timestamp: 2_000 }))).toBeUndefined();
+    expect(latest([old], own, message("m2", { channel: "telegram", timestamp: 2_000, group: { sender: "Owner", owner: true, text: "hi" } }))).toBeUndefined();
+  });
+  it("is still the interrupted one after a reply, someone else's group message, or what came before it", () => {
+    expect(latest([old], message("m0", { requestId: "earlier", timestamp: 500 }), own, message("r", { role: "assistant", timestamp: 2_000 }),
+      message("g", { channel: "telegram", timestamp: 3_000, group: { sender: "Sam", text: "hi" } }))).toBe("old");
+    // Not recorded at all: nothing else would say it went unanswered.
+    expect(latest([request("lost", { state: "interrupted", timestamp: 1_000 })])).toBe("lost");
+  });
+  it("is another state's request whatever the history holds, and never another conversation's", () => {
+    const later = message("m2", { timestamp: 9_000 });
+    for (const state of ["queued", "running", "completed", "failed", "refused", "unknown"] as const) expect(latest([request("r", { state, timestamp: 1_000 })], later)).toBe("r");
+    expect(latest([request("g", { sessionId: "group" })])).toBeUndefined();
   });
 });
 

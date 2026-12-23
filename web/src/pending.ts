@@ -42,6 +42,24 @@ export function trimRequests(requests: WebRequest[]): WebRequest[] {
   return requests.filter((r) => !drop.has(r));
 }
 
+/** A request already listed keeps its place, so the list stays in the order they were sent. */
+export function putRequest(requests: WebRequest[], request: WebRequest): WebRequest[] {
+  const known = requests.some((r) => r.requestId === request.requestId);
+  return trimRequests(known ? requests.map((r) => r.requestId === request.requestId ? request : r) : [...requests, request]);
+}
+
+/**
+ * The conversation's latest request. An interrupted one stands only until the owner writes again, from any
+ * channel. The history says so: a snapshot carries an interrupted request for days, but not the settled ones after it.
+ */
+export function latestRequest(requests: WebRequest[], history: HistoryPage, sessionId: string): WebRequest | undefined {
+  const latest = requests.filter((r) => r.sessionId === sessionId).at(-1);
+  if (latest?.state !== "interrupted") return latest;
+  const sentAt = latest.timestamp ?? Infinity;
+  const wroteSince = history.messages.some((m) => m.role === "user" && (!m.group || m.group.owner) && m.requestId !== latest.requestId && m.timestamp > sentAt);
+  return wroteSince ? undefined : latest;
+}
+
 /** An edit of the original keeps at least half of its words; other content typed over it does not. */
 export function isResendOf(original: string, sent: string): boolean {
   const a = original.trim(); const b = sent.trim();

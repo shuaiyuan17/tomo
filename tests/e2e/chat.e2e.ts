@@ -48,6 +48,38 @@ it("round-trips 16,000 three-byte characters through the chat and transcript", a
   expect(mockSdk.promptsBySession).toHaveLength(1);
 });
 
+it("an interrupted message is a problem in the composer status until the owner writes again, and not once more after a reload", async () => {
+  const internals = channel as unknown as { now: () => number; state(id: string, state: string): void };
+  const status = page.locator(".feedback");
+  const interrupted = /Interrupted by a restart/;
+  mockSdk.responseFn = () => "Done.";
+  let requestId = "";
+  page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/api/v1/messages")) requestId = JSON.parse(request.postData() ?? "{}").requestId; });
+  const send = async (text: string, replies: number) => {
+    await page.getByRole("textbox", { name: "Message Tomo" }).fill(text);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await browserExpect(page.locator("article.message.assistant").filter({ hasText: "Done." })).toHaveCount(replies);
+    await browserExpect.poll(() => channel.request(requestId).state).toBe("completed");
+  };
+  await send("first", 1);
+  // As a restart leaves a message the transcript has: interrupted, its text let go.
+  internals.state(requestId, "interrupted");
+  await browserExpect(status).toContainText(interrupted);
+  await page.reload();
+  await browserExpect(status).toContainText(interrupted);
+
+  await send("second", 2);
+  await browserExpect(status).not.toContainText(interrupted);
+  // An hour on, a fresh snapshot has the interrupted request but no longer the one after it.
+  internals.now = () => Date.now() + 60 * 60_000;
+  expect(channel.snapshot().requests.map((request) => request.state)).toEqual(["interrupted"]);
+  await page.reload();
+  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "Done." })).toHaveCount(2);
+  // The interrupted one is known to the page (its bubble says so) and yet not the composer's news.
+  await browserExpect(page.locator("article.message.user").filter({ hasText: "first" })).toContainText("Interrupted");
+  await browserExpect(status).not.toContainText(interrupted);
+});
+
 it("one composer status follows a request, and a plain finish leaves it quiet", async () => {
   mockSdk.responseFn = () => "Done.";
   await page.getByRole("textbox", { name: "Message Tomo" }).fill("status check");

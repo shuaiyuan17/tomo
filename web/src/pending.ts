@@ -105,6 +105,32 @@ export function draftAfterSend(draft: string, sent: string): string {
   const rest = draft.trimStart();
   return rest.startsWith(text) ? rest.slice(text.length).trimStart() : draft;
 }
+/** What a message is made of: its text, attachments, what it answers or asks about, the interrupted one it resends. */
+export interface MessageContent { text: string; keys: readonly string[]; replyTo: object | null; asking: object | null; resending: Resend | null }
+/**
+ * What pressing Send stood for, to tell whether it still does: the composer's content less what `before`, still on
+ * its way, takes with it. A resend's images may be read back meanwhile; one that does not come back is a change.
+ */
+export function pressedContent(now: MessageContent, before: { text: string; sentKeys: readonly string[]; sentAs: Resend | null; replyTo: object | null; asking?: object | null } | null) {
+  const resend = before ? resendAfterSend(now.resending, before.sentAs) : now.resending;
+  const keys = before ? now.keys.filter((key) => !before.sentKeys.includes(key)) : now.keys;
+  const back = resend?.restoring ? [] : resend?.imageKeys ?? [];
+  return {
+    text: before ? draftAfterSend(now.text, before.text) : now.text,
+    keys: keys.filter((key) => !back.includes(key)),
+    replyTo: before && now.replyTo === before.replyTo ? null : now.replyTo,
+    asking: before && now.asking === (before.asking ?? null) ? null : now.asking,
+    resend: resend?.token,
+    missing: missingAttachments(resend) + back.filter((key) => !keys.includes(key)).length,
+  };
+}
+export type PressedContent = ReturnType<typeof pressedContent>;
+export function samePressed(a: PressedContent, b: PressedContent): boolean {
+  return a.text === b.text && a.replyTo === b.replyTo && a.asking === b.asking && a.resend === b.resend && a.missing === b.missing
+    && a.keys.length === b.keys.length && a.keys.every((key, i) => key === b.keys[i]);
+}
+/** A held send goes within this long, or not at all: later, nobody expects it any more. */
+export const HELD_SEND_MS = 2 * 60_000;
 /** A send whose answer never came, seen in the request stream: `cleared` as `checkOutcome` would; `resolved`, "may have arrived" is answered. */
 export function streamOutcome(request: WebRequest | undefined): { cleared: boolean; resolved: boolean } {
   if (!request) return { cleared: false, resolved: false };

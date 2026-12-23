@@ -27,7 +27,7 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
       const failed = item.status === "failed";
       const error = say(item.error);
       const retryLabel = error ? i18n.t("chat:attach.retryWith", { error }) : i18n.t("chat:attach.retry");
-      const remove = <button type="button" data-press="icon" onClick={() => onRemove(item.key)} aria-label={i18n.t("chat:attach.remove", { name: nameOf(item, index) })}
+      const remove = <button type="button" data-press="icon" onMouseDown={keepFieldFocus} onClick={() => onRemove(item.key)} aria-label={i18n.t("chat:attach.remove", { name: nameOf(item, index) })}
         className="absolute top-1 right-1 grid size-6 place-items-center rounded-full bg-foreground/70 text-background transition-[background-color,scale] hover:bg-foreground focus-visible:outline-offset-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"><X className="size-3" strokeWidth={2.5} /></button>;
       if (item.kind === "file") return <TrayItem key={item.key} aria-label={attachmentLabel(item, index)} data-kind="file"
         className={cn("relative flex h-16 max-w-[260px] items-center gap-2.5 overflow-hidden rounded-xl border bg-muted/40 py-2 pr-9 pl-3", failed && "border-destructive/60")}>
@@ -37,7 +37,7 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
           <span className="text-[11px] text-muted-foreground tabular-nums">{failed ? error || i18n.t("chat:attach.failed")
             : item.status === "uploading" ? i18n.t("chat:attach.sizeProgress", { size: formatSize(item.file.size), percent: Math.round(item.progress * 100) }) : formatSize(item.file.size)}</span></span>
         {item.status === "uploading" && <UploadProgress progress={item.progress} className="inset-x-3" />}
-        {failed && <button type="button" data-press="icon" onClick={() => onRetry(item.key)} title={error || undefined} aria-label={retryLabel}
+        {failed && <button type="button" data-press="icon" onMouseDown={keepFieldFocus} onClick={() => onRetry(item.key)} title={error || undefined} aria-label={retryLabel}
           className="absolute top-1 right-8 grid size-6 place-items-center rounded-full text-destructive transition-[background-color,scale] hover:bg-background/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"><RotateCw className="size-3.5" /></button>}
         {remove}
       </TrayItem>;
@@ -49,7 +49,7 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
           <img src={item.preview} alt="" draggable={false} onError={() => { if (item.preview) setUndrawn((old) => new Set(old).add(item.preview)); }}
             className={cn("size-full object-cover", item.status !== "done" && "opacity-60")} /></button>
         {item.status === "uploading" && <UploadProgress progress={item.progress} className="inset-x-1.5" />}
-        {failed && <button type="button" onClick={() => onRetry(item.key)} title={error || undefined} aria-label={retryLabel}
+        {failed && <button type="button" onMouseDown={keepFieldFocus} onClick={() => onRetry(item.key)} title={error || undefined} aria-label={retryLabel}
           className="absolute inset-0 grid place-items-center bg-background/60 text-destructive hover:bg-background/40"><RotateCw className="size-4" /></button>}
         {remove}
       </TrayItem>;
@@ -59,7 +59,7 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
     onShow={setViewing} onClose={() => setViewing(undefined)} /></>;
 }
 
-/** Opened with the pointer while writing, a picture leaves the focus in the field, where the viewer returns it. */
+/** Used with the pointer while writing, the tray leaves the focus in the field: the next Enter still sends, and the viewer returns there. */
 function keepFieldFocus(event: MouseEvent) {
   if (document.activeElement instanceof HTMLTextAreaElement) event.preventDefault();
 }

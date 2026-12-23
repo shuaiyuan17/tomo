@@ -307,3 +307,11 @@ describe("the main chat's tool items carry activity and outcome", () => {
     expect(paired[1].kind === "result" && paired[1].outcome).toBeUndefined();
   });
 });
+
+describe("a tool name is the model's to write", () => {
+  // The readers are looked up by name: a name every object answers to must not find one.
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf", "no_such_tool", ""])("%s reads as no tool of Tomo's", (tool) => {
+    expect(toolActivity(`mcp__tomo-internal__${tool}`, { id: "s1", target: "dm:owner", path: "a.md" })).toBeUndefined();
+    expect(toolOutcome(`mcp__tomo-internal__${tool}`, "OK.")).toBeUndefined();
+  });
+});

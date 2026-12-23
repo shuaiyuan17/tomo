@@ -489,11 +489,6 @@
       "count": 1
     }
   },
-  "src/web/activity.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
   "src/web/bundle-files.ts": {
     "complexity": {
       "count": 1

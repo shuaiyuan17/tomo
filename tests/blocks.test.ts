@@ -17,6 +17,7 @@ import {
   resolveBlockRange as resolveBlockRangeImpl,
   findDuePromotions as findDuePromotionsImpl,
   duePromotionsIn,
+  resolveBlockRangeIn,
   clearDuePromotionCache,
   isWarmTailCandidate,
   globalFreshTailStartIdx,
@@ -1084,5 +1085,45 @@ describe("duePromotionsIn — every level, with and without the global fresh tai
     mockedConfig.lcm.dailyFreshTail = 4;
     mockedConfig.lcm.globalFreshTail = globalFreshTail;
     expect(duePromotionsIn(events())).toEqual(expected);
+  });
+});
+
+describe("resolveBlockRangeIn — with the global fresh tail on", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    mockedConfig.lcm.dailyFreshTail = 32;
+    mockedConfig.lcm.globalFreshTail = false;
+  });
+
+  let n = 0;
+  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).toISOString();
+  const block = (tag: string, timestamp: string) =>
+    ({ type: "user", uuid: `b${n++}`, timestamp, isCompactSummary: true, blockTag: tag, message: { role: "user", content: `[${tag}]` } }) as BlockScanEvent;
+  const raw = (timestamp: string, role: "user" | "assistant" = "user") =>
+    ({ type: role, uuid: `r${n++}`, timestamp, message: { role, content: "hello there" } }) as BlockScanEvent;
+
+  it.each<[BlockLevel, string, string | null]>([
+    ["weekly", "2026-W19", "create weekly 2026-W19: 2 events"],
+    ["weekly", "2026-W25", null],
+    ["weekly", "2026-W10", null],
+    ["monthly", "2026-06", null],
+    ["monthly", "2025-03", "update monthly 2025-03: 2 events (existing block will be replaced)"],
+    ["yearly", "2026", null],
+    ["yearly", "2025", "create yearly 2025: 1 events"],
+    ["daily", "2026-06-15", "update daily 2026-06-15: 1 events (existing block will be replaced) (4 most-recent events kept raw)"],
+    ["daily", "2026-06-14", null],
+  ])("%s %s", (level, period, description) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 5, 17, 12));
+    mockedConfig.lcm.dailyFreshTail = 4;
+    mockedConfig.lcm.globalFreshTail = true;
+    // Today is Wed 17 June 2026; the four newest records, all of the 15th, are the warm tail.
+    const events = [
+      block("daily 2026-05-04", at(2026, 5, 4, 23)), block("daily 2026-05-05", at(2026, 5, 5, 23)),
+      block("weekly 2025-W10", at(2025, 3, 9)), block("monthly 2025-03", at(2025, 4, 1)),
+      block("daily 2026-06-15", at(2026, 6, 15, 23)),
+      raw(at(2026, 6, 15, 9)), raw(at(2026, 6, 15, 10), "assistant"), raw(at(2026, 6, 15, 11)), raw(at(2026, 6, 15, 12), "assistant"),
+    ];
+    expect(resolveBlockRangeIn(events, level, period)?.description ?? null).toBe(description);
   });
 });

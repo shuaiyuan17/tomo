@@ -97,6 +97,16 @@ describe("running-agents ledger", () => {
     expect(onDisk().running.map((r) => r.taskId)).toEqual([]);
   });
 
+  it("fills what a task's event leaves empty: start time from the clock, then the record's description and start", () => {
+    const ledger = open();
+    ledger.observe("dm:owner", [agent("a1", { startedAt: 0 })]);
+    expect(onDisk().running).toMatchObject([{ taskId: "a1", startedAt: clock, description: "do a1", subagentType: "general-purpose" }]);
+    const started = clock;
+    clock += 5_000;
+    ledger.observe("dm:owner", [agent("a1", { startedAt: 0, description: "", subagentType: undefined, toolUses: 3 })]);
+    expect(onDisk().running).toEqual([expect.objectContaining({ taskId: "a1", startedAt: started, description: "do a1", subagentType: "general-purpose" })]);
+  });
+
   it("throttles progress-only writes", () => {
     const ledger = open();
     ledger.observe("dm:owner", [agent("a1")]);

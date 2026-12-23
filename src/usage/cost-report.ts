@@ -64,219 +64,270 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
   const { from, to, timeZone, now } = options;
   const today = localParts(now, timeZone).date;
   const glanceFrom = addDays(today, -29);
-  const files = reader.files();
-  const wanted = new Set([...monthFilesFor(files, from, to), ...monthFilesFor(files, glanceFrom, today)]);
-  // The earliest file says since when anything is recorded.
-  const [firstFile] = files;
-  if (firstFile !== undefined) wanted.add(firstFile);
-  const chosen = files.filter((f) => wanted.has(f));
-  const months = reader.rows(chosen);
-  // History rebuilt from the activity log (backfill.ndjson): all before the ledger started, so it never overlaps the month files.
-  const backfill = reader.backfillRows();
-  const perFile = [...months, backfill];
-
-  let recordedSince: number | null = null;
-  const [firstMonth = []] = months;
-  for (const rows of [firstMonth, backfill]) {
-    for (const row of rows) if (recordedSince === null || row.ts < recordedSince) recordedSince = row.ts;
-  }
+  const { months, backfill } = ledgerRows(reader, [from, to], [glanceFrom, today]);
+  const recordedSince = earliestTs([months[0] ?? [], backfill]);
   const firstRecorded = recordedSince === null ? null : localParts(recordedSince, timeZone).date;
-
-  const days = new Map<string, DayAcc>();
-  const dayAcc = (date: string) => {
-    let acc = days.get(date);
-    if (!acc) days.set(date, acc = { costUsd: 0, turns: 0, byCategory: split(), overcounted: false, backfilled: false });
-    return acc;
-  };
-  const hours: WebCostHour[] = Array.from({ length: 24 }, (_, hour) => ({ hour, costUsd: 0, turns: 0, byCategory: split() }));
-  const sessions = new Map<string, WebCostSession & { key: string }>();
-  const crons = new Map<string, WebCostCron>();
-  const models = new Map<string, WebCostModel>();
-  const tasks = new Map<string, WebCostTask>();
-  const cloud = new Map<string, WebCost["cloud"]["list"][number]>();
-  const groups = new Map<string, WebCostGroup>();
-  const groupAcc = (key: string) => {
-    let group = groups.get(key);
-    if (!group) {
-      const { id, label } = options.describeSession(key);
-      const daily = options.dailyBudgets?.get(key);
-      groups.set(key, group = { ...(id ? { id } : {}), label, costUsd: 0, turns: 0, todayUsd: 0, ...(daily !== undefined ? { dailyUsd: daily } : {}) });
-    }
-    return group;
-  };
-  if (options.groupOf) for (const key of options.dailyBudgets?.keys() ?? []) groupAcc(key);
-  let unattributedRelayCostUsd = 0;
-  const taskAcc = (id: string) => {
-    let task = tasks.get(id);
-    if (!task) tasks.set(id, task = { id, label: options.describeSession(taskSessionKey(id)).label, costUsd: 0, selfCostUsd: 0, relayCostUsd: 0, turns: 0 });
-    return task;
-  };
-  const totals = { costUsd: 0, turns: 0, byCategory: split(), overcountedCostUsd: 0 };
-  let unsplitCostUsd = 0;
-  let unsplitTurns = 0;
-  const unsplitByCategory = split();
-  const top = Math.min(Math.max(options.top ?? DEFAULT_TOP_TURNS, 0), MAX_TOP_TURNS);
-  const topRows: { row: CostRow; date: string }[] = [];
-
-  for (const rows of perFile) {
+  const tally = new CostTally(options, { from, to, glanceFrom, today });
+  for (const rows of [...months, backfill]) {
     for (const row of rows) {
       const { date, hour } = localParts(row.ts, timeZone);
-      const inGlance = date >= glanceFrom && date <= today;
-      const inRange = date >= from && date <= to;
-      if (!inGlance && !inRange) continue;
-      if (row.cloud) {
-        if (!inRange) continue;
-        const id = row.taskId ?? row.sessionKey;
-        let task = cloud.get(id);
-        if (!task) cloud.set(id, task = { id, label: options.describeSession(row.sessionKey).label, costUsd: 0 });
+      tally.add(row, date, hour);
+    }
+  }
+  return tally.report(recordedSince, firstRecorded);
+}
+
+/**
+ * The rows of the month files that can hold the range's and the glance's
+ * dates, and of the earliest file (since when anything is recorded); and the
+ * history rebuilt from the activity log (backfill.ndjson), all before the
+ * ledger started, so it never overlaps the month files.
+ */
+function ledgerRows(reader: LedgerReader, range: [string, string], glance: [string, string]): { months: CostRow[][]; backfill: CostRow[] } {
+  const files = reader.files();
+  const wanted = new Set([...monthFilesFor(files, ...range), ...monthFilesFor(files, ...glance)]);
+  const [firstFile] = files;
+  if (firstFile !== undefined) wanted.add(firstFile);
+  return { months: reader.rows(files.filter((f) => wanted.has(f))), backfill: reader.backfillRows() };
+}
+
+function earliestTs(perFile: readonly CostRow[][]): number | null {
+  let earliest: number | null = null;
+  for (const rows of perFile) {
+    for (const row of rows) if (earliest === null || row.ts < earliest) earliest = row.ts;
+  }
+  return earliest;
+}
+
+/** The report's sums, one ledger row at a time: a row counts for the glance (the last 30 days), the range, or both. */
+class CostTally {
+  private readonly days = new Map<string, DayAcc>();
+  private readonly hours: WebCostHour[] = Array.from({ length: 24 }, (_, hour) => ({ hour, costUsd: 0, turns: 0, byCategory: split() }));
+  private readonly sessions = new Map<string, WebCostSession & { key: string }>();
+  private readonly crons = new Map<string, WebCostCron>();
+  private readonly models = new Map<string, WebCostModel>();
+  private readonly tasks = new Map<string, WebCostTask>();
+  private readonly cloud = new Map<string, WebCost["cloud"]["list"][number]>();
+  private readonly groups = new Map<string, WebCostGroup>();
+  private unattributedRelayCostUsd = 0;
+  private readonly totals = { costUsd: 0, turns: 0, byCategory: split(), overcountedCostUsd: 0 };
+  private unsplitCostUsd = 0;
+  private unsplitTurns = 0;
+  private readonly unsplitByCategory = split();
+  private readonly top: number;
+  /** The costliest turns in the range, highest first. */
+  private readonly topRows: { row: CostRow; date: string }[] = [];
+
+  constructor(private readonly options: CostReportOptions, private readonly window: { from: string; to: string; glanceFrom: string; today: string }) {
+    this.top = Math.min(Math.max(options.top ?? DEFAULT_TOP_TURNS, 0), MAX_TOP_TURNS);
+    if (options.groupOf) for (const key of options.dailyBudgets?.keys() ?? []) this.group(key);
+  }
+
+  add(row: CostRow, date: string, hour: number): void {
+    const { from, to, glanceFrom, today } = this.window;
+    const inGlance = date >= glanceFrom && date <= today;
+    const inRange = date >= from && date <= to;
+    if (!inGlance && !inRange) return;
+    if (row.cloud) {
+      if (inRange) this.addCloud(row);
+      return;
+    }
+    const groupKey = this.options.groupOf?.(row.sessionKey);
+    if (groupKey !== undefined) {
+      // Today as a budget counts it: the owner's day, cloud tasks aside (above).
+      const group = this.group(groupKey);
+      if (date === today) group.todayUsd += row.costUsd;
+      if (inRange) { group.costUsd += row.costUsd; group.turns++; }
+    }
+    this.addToDay(row, date);
+    if (!inRange) return;
+    this.totals.costUsd += row.costUsd;
+    this.totals.turns++;
+    this.totals.byCategory[row.category] += row.costUsd;
+    if (row.overcounted) this.totals.overcountedCostUsd += row.costUsd;
+    const h = this.hours[hour];
+    if (h) {
+      h.costUsd += row.costUsd;
+      h.turns++;
+      h.byCategory[row.category] += row.costUsd;
+    }
+    this.addToSession(row);
+    this.addToTask(row);
+    if (row.category === "scheduled") this.addToCron(row);
+    this.addToModels(row);
+    this.keepIfTop(row, date);
+  }
+
+  private addCloud(row: CostRow): void {
+    const id = row.taskId ?? row.sessionKey;
+    let task = this.cloud.get(id);
+    if (!task) this.cloud.set(id, task = { id, label: this.options.describeSession(row.sessionKey).label, costUsd: 0 });
+    task.costUsd += row.costUsd;
+  }
+
+  private group(key: string): WebCostGroup {
+    let group = this.groups.get(key);
+    if (!group) {
+      const { id, label } = this.options.describeSession(key);
+      const daily = this.options.dailyBudgets?.get(key);
+      this.groups.set(key, group = { ...(id ? { id } : {}), label, costUsd: 0, turns: 0, todayUsd: 0, ...(daily !== undefined ? { dailyUsd: daily } : {}) });
+    }
+    return group;
+  }
+
+  private addToDay(row: CostRow, date: string): void {
+    let day = this.days.get(date);
+    if (!day) this.days.set(date, day = { costUsd: 0, turns: 0, byCategory: split(), overcounted: false, backfilled: false });
+    day.costUsd += row.costUsd;
+    day.turns++;
+    day.byCategory[row.category] += row.costUsd;
+    if (row.overcounted) day.overcounted = true;
+    if (row.backfilled) day.backfilled = true;
+  }
+
+  private addToSession(row: CostRow): void {
+    let session = this.sessions.get(row.sessionKey);
+    if (!session) {
+      const label = this.options.describeSession(row.sessionKey);
+      this.sessions.set(row.sessionKey, session = { key: row.sessionKey, ...label, costUsd: 0, turns: 0, byCategory: split() });
+    }
+    session.costUsd += row.costUsd;
+    session.turns++;
+    session.byCategory[row.category] += row.costUsd;
+  }
+
+  /** A task's own turns, and the relay turns that name it; a relay turn that names none is counted apart. */
+  private addToTask(row: CostRow): void {
+    if (row.source === "task" && row.taskId) {
+      const task = this.task(row.taskId);
+      task.selfCostUsd += row.costUsd;
+      task.costUsd += row.costUsd;
+      task.turns++;
+    } else if (row.source === "task-relay") {
+      if (row.taskId) {
+        const task = this.task(row.taskId);
+        task.relayCostUsd += row.costUsd;
         task.costUsd += row.costUsd;
-        continue;
-      }
-      const groupKey = options.groupOf?.(row.sessionKey);
-      if (groupKey !== undefined) {
-        // Today as a budget counts it: the owner's day, cloud tasks aside (above).
-        const group = groupAcc(groupKey);
-        if (date === today) group.todayUsd += row.costUsd;
-        if (inRange) { group.costUsd += row.costUsd; group.turns++; }
-      }
-      const day = dayAcc(date);
-      day.costUsd += row.costUsd;
-      day.turns++;
-      day.byCategory[row.category] += row.costUsd;
-      if (row.overcounted) day.overcounted = true;
-      if (row.backfilled) day.backfilled = true;
-      if (!inRange) continue;
-
-      totals.costUsd += row.costUsd;
-      totals.turns++;
-      totals.byCategory[row.category] += row.costUsd;
-      if (row.overcounted) totals.overcountedCostUsd += row.costUsd;
-
-      const h = hours[hour];
-      if (h) {
-        h.costUsd += row.costUsd;
-        h.turns++;
-        h.byCategory[row.category] += row.costUsd;
-      }
-
-      let session = sessions.get(row.sessionKey);
-      if (!session) {
-        const label = options.describeSession(row.sessionKey);
-        sessions.set(row.sessionKey, session = { key: row.sessionKey, ...label, costUsd: 0, turns: 0, byCategory: split() });
-      }
-      session.costUsd += row.costUsd;
-      session.turns++;
-      session.byCategory[row.category] += row.costUsd;
-
-      if (row.source === "task" && row.taskId) {
-        const task = taskAcc(row.taskId);
-        task.selfCostUsd += row.costUsd;
-        task.costUsd += row.costUsd;
-        task.turns++;
-      } else if (row.source === "task-relay") {
-        if (row.taskId) {
-          const task = taskAcc(row.taskId);
-          task.relayCostUsd += row.costUsd;
-          task.costUsd += row.costUsd;
-        } else {
-          unattributedRelayCostUsd += row.costUsd;
-        }
-      }
-
-      if (row.category === "scheduled") {
-        const jobKey = row.source === "cron" && (row.jobId || row.jobName) ? `job:${row.jobId ?? row.jobName}` : "other";
-        let cron = crons.get(jobKey);
-        if (!cron) crons.set(jobKey, cron = jobKey === "other"
-          ? { jobId: null, name: OTHER_SCHEDULED, costUsd: 0, runs: 0 }
-          : { jobId: row.jobId ?? null, name: row.jobName ?? row.jobId!, costUsd: 0, runs: 0 });
-        cron.costUsd += row.costUsd;
-        cron.runs++;
-        if (jobKey !== "other" && row.jobName) cron.name = row.jobName;
-      }
-
-      // What the row's models do not account for: all of it without a split, else nothing unless the two disagree.
-      let unsplit = row.costUsd;
-      if (row.models) {
-        // Older turns logged a natively 1M model with its `[1m]` tag
-        // (`claude-opus-5-5[1m]`): one row per model, a turn counted once.
-        const counted = new Set<string>();
-        for (const [rawId, m] of Object.entries(row.models)) {
-          const id = normalizeModelId(rawId);
-          let model = models.get(id);
-          if (!model) models.set(id, model = { model: id, costUsd: 0, turns: 0, byCategory: split(), tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 } });
-          model.costUsd += m.costUsd;
-          model.byCategory[row.category] += m.costUsd;
-          unsplit -= m.costUsd;
-          if (!counted.has(id)) { counted.add(id); model.turns++; }
-          model.tokens.input += m.input;
-          model.tokens.output += m.output;
-          model.tokens.cacheRead += m.cacheRead;
-          model.tokens.cacheCreated += m.cacheCreated;
-        }
       } else {
-        unsplitTurns++;
-      }
-      if (Math.abs(unsplit) > FLOAT_NOISE_USD) {
-        unsplitCostUsd += unsplit;
-        unsplitByCategory[row.category] += unsplit;
-      }
-
-      const lowest = topRows.at(-1);
-      if (top > 0 && (topRows.length < top || (lowest !== undefined && row.costUsd > lowest.row.costUsd))) {
-        // Kept highest first: the new row goes before the first one it beats.
-        const beaten = topRows.findIndex((t) => t.row.costUsd < row.costUsd);
-        topRows.splice(beaten === -1 ? topRows.length : beaten, 0, { row, date });
-        if (topRows.length > top) topRows.pop();
+        this.unattributedRelayCostUsd += row.costUsd;
       }
     }
   }
 
-  const dayOut = (date: string): WebCostDay => {
-    const acc = days.get(date);
-    const recorded = firstRecorded !== null && date >= firstRecorded && date <= today;
+  private task(id: string): WebCostTask {
+    let task = this.tasks.get(id);
+    if (!task) this.tasks.set(id, task = { id, label: this.options.describeSession(taskSessionKey(id)).label, costUsd: 0, selfCostUsd: 0, relayCostUsd: 0, turns: 0 });
+    return task;
+  }
+
+  /** A scheduled turn, under its cron job (named by its latest name), or under OTHER_SCHEDULED without one. */
+  private addToCron(row: CostRow): void {
+    const jobKey = row.source === "cron" && (row.jobId || row.jobName) ? `job:${row.jobId ?? row.jobName}` : "other";
+    let cron = this.crons.get(jobKey);
+    if (!cron) this.crons.set(jobKey, cron = jobKey === "other"
+      ? { jobId: null, name: OTHER_SCHEDULED, costUsd: 0, runs: 0 }
+      : { jobId: row.jobId ?? null, name: row.jobName ?? row.jobId!, costUsd: 0, runs: 0 });
+    cron.costUsd += row.costUsd;
+    cron.runs++;
+    if (jobKey !== "other" && row.jobName) cron.name = row.jobName;
+  }
+
+  private addToModels(row: CostRow): void {
+    // What the row's models do not account for: all of it without a split, else nothing unless the two disagree.
+    let unsplit = row.costUsd;
+    if (row.models) {
+      // Older turns logged a natively 1M model with its `[1m]` tag
+      // (`claude-opus-5-5[1m]`): one row per model, a turn counted once.
+      const counted = new Set<string>();
+      for (const [rawId, m] of Object.entries(row.models)) {
+        const id = normalizeModelId(rawId);
+        let model = this.models.get(id);
+        if (!model) this.models.set(id, model = { model: id, costUsd: 0, turns: 0, byCategory: split(), tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 } });
+        model.costUsd += m.costUsd;
+        model.byCategory[row.category] += m.costUsd;
+        unsplit -= m.costUsd;
+        if (!counted.has(id)) { counted.add(id); model.turns++; }
+        model.tokens.input += m.input;
+        model.tokens.output += m.output;
+        model.tokens.cacheRead += m.cacheRead;
+        model.tokens.cacheCreated += m.cacheCreated;
+      }
+    } else {
+      this.unsplitTurns++;
+    }
+    if (Math.abs(unsplit) > FLOAT_NOISE_USD) {
+      this.unsplitCostUsd += unsplit;
+      this.unsplitByCategory[row.category] += unsplit;
+    }
+  }
+
+  private keepIfTop(row: CostRow, date: string): void {
+    const { top, topRows } = this;
+    const lowest = topRows.at(-1);
+    if (top > 0 && (topRows.length < top || (lowest !== undefined && row.costUsd > lowest.row.costUsd))) {
+      // Kept highest first: the new row goes before the first one it beats.
+      const beaten = topRows.findIndex((t) => t.row.costUsd < row.costUsd);
+      topRows.splice(beaten === -1 ? topRows.length : beaten, 0, { row, date });
+      if (topRows.length > top) topRows.pop();
+    }
+  }
+
+  report(recordedSince: number | null, firstRecorded: string | null): WebCost {
+    const { from, to, timeZone, now } = this.options;
+    const byCost = <T extends { costUsd: number }>(a: T, b: T) => b.costUsd - a.costUsd;
+    return {
+      from, to, timeZone, recordedSince,
+      totals: this.totals,
+      days: this.span(from, to, firstRecorded),
+      hours: this.hours,
+      sessions: [...this.sessions.values()].sort(byCost).map(({ key: _key, ...s }) => s),
+      tasks: taskTotals([...this.tasks.values()].sort(byCost), this.unattributedRelayCostUsd),
+      crons: [...this.crons.values()].sort(byCost),
+      groups: [...this.groups.values()].sort(byCost),
+      models: [...this.models.values()].sort(byCost),
+      unsplitCostUsd: this.unsplitCostUsd,
+      unsplitTurns: this.unsplitTurns,
+      unsplitByCategory: this.unsplitByCategory,
+      cloud: { costUsd: [...this.cloud.values()].reduce((sum, c) => sum + c.costUsd, 0), list: [...this.cloud.values()].sort(byCost) },
+      topTurns: this.topRows.map(({ row, date }) => turnOut(row, date, this.options.describeSession(row.sessionKey))),
+      glance: this.glance(firstRecorded),
+      limits: this.options.limits ?? null,
+      generatedAt: now,
+    };
+  }
+
+  private glance(firstRecorded: string | null): WebCostGlance {
+    const { glanceFrom, today } = this.window;
+    const period = (a: string, b: string): WebCostPeriod => {
+      const list = this.span(a, b, firstRecorded);
+      return { from: a, to: b, costUsd: list.reduce((s, d) => s + d.costUsd, 0), comparable: !list.some((d) => d.overcounted) };
+    };
+    const thisWeek = period(addDays(today, -6), today);
+    const lastWeek = period(addDays(today, -13), addDays(today, -7));
+    const fair = this.span(glanceFrom, today, firstRecorded).filter((d) => d.recorded && !d.overcounted);
+    const busiest = fair.reduce<WebCostDay | null>((best, d) => (!best || d.costUsd > best.costUsd ? d : best), null);
+    return {
+      today,
+      thisWeek,
+      lastWeek,
+      weekRatio: thisWeek.comparable && lastWeek.comparable && lastWeek.costUsd > 0 ? thisWeek.costUsd / lastWeek.costUsd : null,
+      last30: period(glanceFrom, today),
+      typicalDay: fair.length > 0 ? { costUsd: median(fair.map((d) => d.costUsd)), days: fair.length } : null,
+      busiestDay: busiest ? { date: busiest.date, costUsd: busiest.costUsd } : null,
+    };
+  }
+
+  /** Every date from `a` to `b`, with nothing spent on a date no row fell on. */
+  private span(a: string, b: string, firstRecorded: string | null): WebCostDay[] {
+    return Array.from({ length: daysBetween(a, b) + 1 }, (_, i) => this.day(addDays(a, i), firstRecorded));
+  }
+
+  private day(date: string, firstRecorded: string | null): WebCostDay {
+    const acc = this.days.get(date);
+    const recorded = firstRecorded !== null && date >= firstRecorded && date <= this.window.today;
     return { date, costUsd: acc?.costUsd ?? 0, turns: acc?.turns ?? 0, byCategory: acc?.byCategory ?? split(), recorded,
       overcounted: acc?.overcounted ?? false, backfilled: acc?.backfilled ?? false };
-  };
-  const span = (a: string, b: string) => Array.from({ length: daysBetween(a, b) + 1 }, (_, i) => dayOut(addDays(a, i)));
-
-  const period = (a: string, b: string): WebCostPeriod => {
-    const list = span(a, b);
-    return { from: a, to: b, costUsd: list.reduce((s, d) => s + d.costUsd, 0), comparable: !list.some((d) => d.overcounted) };
-  };
-  const thisWeek = period(addDays(today, -6), today);
-  const lastWeek = period(addDays(today, -13), addDays(today, -7));
-  const fair = span(glanceFrom, today).filter((d) => d.recorded && !d.overcounted);
-  const busiest = fair.reduce<WebCostDay | null>((best, d) => (!best || d.costUsd > best.costUsd ? d : best), null);
-  const glance: WebCostGlance = {
-    today,
-    thisWeek,
-    lastWeek,
-    weekRatio: thisWeek.comparable && lastWeek.comparable && lastWeek.costUsd > 0 ? thisWeek.costUsd / lastWeek.costUsd : null,
-    last30: period(glanceFrom, today),
-    typicalDay: fair.length > 0 ? { costUsd: median(fair.map((d) => d.costUsd)), days: fair.length } : null,
-    busiestDay: busiest ? { date: busiest.date, costUsd: busiest.costUsd } : null,
-  };
-
-  const byCost = <T extends { costUsd: number }>(a: T, b: T) => b.costUsd - a.costUsd;
-  return {
-    from, to, timeZone, recordedSince,
-    totals,
-    days: span(from, to),
-    hours,
-    sessions: [...sessions.values()].sort(byCost).map(({ key: _key, ...s }) => s),
-    tasks: taskTotals([...tasks.values()].sort(byCost), unattributedRelayCostUsd),
-    crons: [...crons.values()].sort(byCost),
-    groups: [...groups.values()].sort(byCost),
-    models: [...models.values()].sort(byCost),
-    unsplitCostUsd,
-    unsplitTurns,
-    unsplitByCategory,
-    cloud: { costUsd: [...cloud.values()].reduce((sum, c) => sum + c.costUsd, 0), list: [...cloud.values()].sort(byCost) },
-    topTurns: topRows.map(({ row, date }) => turnOut(row, date, options.describeSession(row.sessionKey))),
-    glance,
-    limits: options.limits ?? null,
-    generatedAt: now,
-  };
+  }
 }
 
 function taskTotals(list: WebCostTask[], unattributedRelayCostUsd: number): WebCostTasks {

@@ -328,11 +328,6 @@
       "count": 1
     }
   },
-  "src/mcp/subsession-tools.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
   "src/memory/content-file.ts": {
     "complexity": {
       "count": 1

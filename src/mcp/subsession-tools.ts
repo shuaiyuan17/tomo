@@ -435,58 +435,19 @@ function taskSpawnTool(deps: TaskOwnerDeps, { context, gated }: OwnerToolKit): R
   };
   /** `onOwnersWord`: started without asking, so the owner is told. */
   const start = async (args: SpawnArgs, scopeOverride?: string, onOwnersWord = false): Promise<ToolText> => {
-    const { title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd, read_only } = args;
     const c = context("task_spawn", scopeOverride);
     if (!c.ok) return c.error;
-    const managed = backend === "managed";
-    const acp = backend === "acp";
-    if (deps.groupScope) {
-      // What group members write is theirs, never the owner's words (the task would take a quote as the owner's).
-      if (quote?.length) return fail("task_spawn", "quote is only for the owner's own words, and in a group chat none of the messages count as that. Put what was asked into the brief, saying it is the group's request, and spawn again without quote.");
-      if (managed || acp) return fail("task_spawn", "a group's own chat starts local tasks only; cloud and agent CLI tasks are for the owner's own conversation.");
-    }
-    if ((agent !== undefined || cwd !== undefined || read_only !== undefined) && !acp) return fail("task_spawn", "agent, cwd and read_only are only for backend \"acp\".");
-    if (acp) {
-      if ((budget_usd ?? repo ?? branch) !== undefined) return fail("task_spawn", "budget_usd, repo and branch are only for backend \"managed\".");
-      const agents = deps.acpAgents?.();
-      if (!agents) return fail("task_spawn", "agent CLI tasks are off (acp.enabled is false in the config).");
-      if (!agent) return fail("task_spawn", `backend "acp" needs agent (configured: ${Object.keys(agents).join(", ") || "none"}).`);
-      const name = agent.trim().toLowerCase();
-      const entry = Object.hasOwn(agents, name) ? agents[name] : undefined;
-      if (!entry) return fail("task_spawn", `no agent "${agent}" in acp.agents (configured: ${Object.keys(agents).join(", ") || "none"}).`);
-    }
-    if (budget_usd !== undefined && !managed) return fail("task_spawn", "budget_usd is only for backend \"managed\".");
-    if ((repo !== undefined || branch !== undefined) && !managed) return fail("task_spawn", "repo and branch are only for backend \"managed\" (a local task works in the owner's own checkouts).");
-    if (branch !== undefined && repo === undefined) return fail("task_spawn", "branch needs repo.");
-    if (managed) {
-      const notReady = deps.managedReady ? await deps.managedReady() : "cloud tasks are not set up";
-      if (notReady) return fail("task_spawn", `${notReady}.`);
-    }
-    let repoSpawn: RepoSpawn | undefined;
-    if (managed && repo !== undefined) {
-      const checked = deps.managedRepo ? await deps.managedRepo(repo, branch) : { ok: false as const, error: "repositories are not set up for cloud tasks" };
-      if (!checked.ok) return fail("task_spawn", `${checked.error}.`);
-      repoSpawn = checked.repo;
-    }
-    const result = c.s.spawn(c.scope, {
-      title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-      ...(managed ? { backend: "managed" as const, ...(budget_usd !== undefined ? { budgetCents: Math.round(budget_usd * 100) } : {}) } : {}),
-      ...(acp ? { backend: "acp" as const, agent: agent!, ...(cwd !== undefined ? { cwd } : {}), ...(read_only !== undefined ? { readOnly: read_only } : {}) } : {}),
-      ...(repoSpawn ? { repo: repoSpawn } : {}),
-    });
+    const refused = spawnArgsRefusal(args, deps);
+    if (refused) return fail("task_spawn", refused);
+    const cloud = args.backend === "managed" ? await cloudSpawn(args, deps) : { ok: true as const };
+    if (!cloud.ok) return fail("task_spawn", cloud.error);
+    const result = c.s.spawn(c.scope, spawnInput(args, cloud.repo));
     if (!result.ok) return fail("task_spawn", result.error);
     if (onOwnersWord) {
-      const refused = await tellOrStop(c.s, result.record.id, args);
-      if (refused) return refused;
+      const notTold = await tellOrStop(c.s, result.record.id, args);
+      if (notTold) return notTold;
     }
-    const mounted = result.record.remote?.repo;
-    const agentNote = result.record.backend === "acp" && result.record.acp
-      ? ` It runs in ${result.record.acp.agent} on this machine, ${result.record.acp.readOnly ? `reading ${result.record.acp.cwd} (read-only: it can't write there)` : `working in ${result.record.acp.cwd} (writes only there; no commits)`}.`
-      : "";
-    const cloud = result.record.backend === "managed"
-      ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`
-      : "";
-    return ok(`Started ${result.record.id} (${result.record.status}). Its messages show as [${result.record.id} · ${result.record.title}].${cloud}${agentNote}${onOwnersWord ? STARTED_WITH_GROUP : ""}`);
+    return ok(startedText(result.record, onOwnersWord));
   };
   return defineTool(
     "task_spawn",
@@ -524,6 +485,70 @@ function taskSpawnTool(deps: TaskOwnerDeps, { context, gated }: OwnerToolKit): R
       (args, ownerScope) => start(args, ownerScope, true)),
     { alwaysLoad: true, searchHint: "sub-session spawn start background long task delegate" },
   );
+}
+
+/** Why task_spawn's arguments do not go together, checked in this order; undefined when they do. */
+function spawnArgsRefusal(args: SpawnArgs, deps: Pick<TaskOwnerDeps, "groupScope" | "acpAgents">): string | undefined {
+  const { quote, backend, budget_usd, repo, branch, agent, cwd, read_only } = args;
+  const managed = backend === "managed";
+  const acp = backend === "acp";
+  if (deps.groupScope) {
+    // What group members write is theirs, never the owner's words (the task would take a quote as the owner's).
+    if (quote?.length) return "quote is only for the owner's own words, and in a group chat none of the messages count as that. Put what was asked into the brief, saying it is the group's request, and spawn again without quote.";
+    if (managed || acp) return "a group's own chat starts local tasks only; cloud and agent CLI tasks are for the owner's own conversation.";
+  }
+  if ((agent !== undefined || cwd !== undefined || read_only !== undefined) && !acp) return "agent, cwd and read_only are only for backend \"acp\".";
+  if (acp) {
+    const refused = acpAgentRefusal(args, deps.acpAgents?.());
+    if (refused) return refused;
+  }
+  if (budget_usd !== undefined && !managed) return "budget_usd is only for backend \"managed\".";
+  if ((repo !== undefined || branch !== undefined) && !managed) return "repo and branch are only for backend \"managed\" (a local task works in the owner's own checkouts).";
+  if (branch !== undefined && repo === undefined) return "branch needs repo.";
+  return undefined;
+}
+
+/** backend "acp": no cloud arguments, and an agent acp.agents configures (`agents`: undefined while acp is off). */
+function acpAgentRefusal({ budget_usd, repo, branch, agent }: SpawnArgs, agents: Readonly<Record<string, { label: string }>> | undefined): string | undefined {
+  if ((budget_usd ?? repo ?? branch) !== undefined) return "budget_usd, repo and branch are only for backend \"managed\".";
+  if (!agents) return "agent CLI tasks are off (acp.enabled is false in the config).";
+  if (!agent) return `backend "acp" needs agent (configured: ${Object.keys(agents).join(", ") || "none"}).`;
+  const name = agent.trim().toLowerCase();
+  const entry = Object.hasOwn(agents, name) ? agents[name] : undefined;
+  if (!entry) return `no agent "${agent}" in acp.agents (configured: ${Object.keys(agents).join(", ") || "none"}).`;
+  return undefined;
+}
+
+/** backend "managed": cloud tasks set up now, and the repository it asks for one it may have. */
+async function cloudSpawn({ repo, branch }: SpawnArgs, deps: Pick<TaskOwnerDeps, "managedReady" | "managedRepo">): Promise<{ ok: true; repo?: RepoSpawn } | { ok: false; error: string }> {
+  const notReady = deps.managedReady ? await deps.managedReady() : "cloud tasks are not set up";
+  if (notReady) return { ok: false, error: `${notReady}.` };
+  if (repo === undefined) return { ok: true };
+  const checked = deps.managedRepo ? await deps.managedRepo(repo, branch) : { ok: false as const, error: "repositories are not set up for cloud tasks" };
+  return checked.ok ? { ok: true, repo: checked.repo } : { ok: false, error: `${checked.error}.` };
+}
+
+/** What the service spawns: the arguments of the task's backend, and nothing it was not given. */
+function spawnInput(args: SpawnArgs, repoSpawn: RepoSpawn | undefined): Parameters<SubsessionService["spawn"]>[1] {
+  const { title, brief, quote, model, effort, backend, budget_usd, agent, cwd, read_only } = args;
+  return {
+    title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+    ...(backend === "managed" ? { backend: "managed" as const, ...(budget_usd !== undefined ? { budgetCents: Math.round(budget_usd * 100) } : {}) } : {}),
+    ...(backend === "acp" ? { backend: "acp" as const, agent: agent!, ...(cwd !== undefined ? { cwd } : {}), ...(read_only !== undefined ? { readOnly: read_only } : {}) } : {}),
+    ...(repoSpawn ? { repo: repoSpawn } : {}),
+  };
+}
+
+/** task_spawn's answer: the task, how its messages show, and where it runs when that is not here. */
+function startedText(record: SubsessionRecord, onOwnersWord: boolean): string {
+  const mounted = record.remote?.repo;
+  const agentNote = record.backend === "acp" && record.acp
+    ? ` It runs in ${record.acp.agent} on this machine, ${record.acp.readOnly ? `reading ${record.acp.cwd} (read-only: it can't write there)` : `working in ${record.acp.cwd} (writes only there; no commits)`}.`
+    : "";
+  const cloud = record.backend === "managed"
+    ? ` It runs in the cloud with a spend cap of $${((record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`
+    : "";
+  return `Started ${record.id} (${record.status}). Its messages show as [${record.id} · ${record.title}].${cloud}${agentNote}${onOwnersWord ? STARTED_WITH_GROUP : ""}`;
 }
 
 function taskStatusTool({ context }: OwnerToolKit): RuntimeTool {

@@ -118,11 +118,6 @@
       "count": 1
     }
   },
-  "src/agent/subsessions/pull-request-refs.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/subsessions/service.ts": {
     "complexity": {
       "count": 2

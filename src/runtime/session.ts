@@ -47,9 +47,12 @@ export interface SessionBackgroundTasks {
   activeBackgroundTaskCount(): number;
   /** Resolves true once no background task is live (or the session dies), false if `timeoutMs` elapses first. */
   waitForBackgroundIdle(timeoutMs: number): Promise<boolean>;
-  /** True between a background drain and the next turn the runtime starts on its own to report it. */
+  /**
+   * True while nothing runs in the background and the runtime still owes the model the report of a
+   * task that ended (not one that was stopped), which it gives in a turn it starts on its own.
+   */
   isAwaitingTaskReport(): boolean;
-  /** The same, but only for `maxAgeMs` after the drain: a result folded into a running turn never clears the flag. */
+  /** The same, but only for `maxAgeMs` after the last task left: a report the session never sees arrive must not hold it for good. */
   isAwaitingTaskReportWithin(maxAgeMs: number): boolean;
   /** Stop one task at the owner's request; the turn and the session carry on. False when it could not be asked. */
   stopTask(taskId: string): Promise<boolean>;

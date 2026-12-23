@@ -33,7 +33,7 @@ const BACKGROUND_LAUNCH_DENIAL =
 /** What the session is doing in the background, as the reservation sees it. */
 export interface BackgroundState {
   activeBackgroundTasks: number;
-  /** Background set drained, the SDK's follow-up report turn not yet started. */
+  /** Nothing runs, and a task that ended (not a stopped one) has its report still to come. */
   awaitingTaskReport: boolean;
   /** Foreground tasks being moved to the background right now (web action). */
   backgroundingInFlight: number;

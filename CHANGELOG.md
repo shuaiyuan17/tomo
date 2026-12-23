@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Compaction after background work**: `lcm_rollup` and `lcm_prune` were refused as `awaiting-task-report` for up to ten minutes after the last background task was stopped, or after its report had already reached Tomo in a turn that was running or one it shared with a message of yours. A stopped task is no longer waited for, and a report counts as arrived by whichever road it came (#1202).
 - **Group sandbox (security)**: a group could have Tomo write a `CLAUDE.md` or `AGENTS.md` in a subfolder of the workspace, which your own session then loaded as instructions the next time it read a file there. **Behaviour change:** those names (and their `.local` variants) are not a group's to write in any folder, by the file tools or the shell, so a group's shell cannot clone or unpack a project that ships one.
 - **Reliability**: a `/restart` whose helper process cannot start no longer takes the daemon down; the browser takeover log and the update-check cache are replaced atomically; a delivery sink that throws while a block is given up on no longer stops a session's close.
 - **Groups**: `strictDelivery: true` in a group's policy keeps Tomo's reply text out of that group: it speaks there only by calling `send_message`, so working notes written between tool calls can no longer land in the chat. A reply written and never sent gets one reminder turn, then a private notice to you. Off by default.

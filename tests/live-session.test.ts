@@ -340,6 +340,114 @@ describe("LiveSession background-task tracking", () => {
     session.close();
   });
 
+  describe("a report is due only while one can still come", () => {
+    const level = (...tasks: Array<{ task_id: string; ambient?: boolean }>) =>
+      ({ type: "system", subtype: "background_tasks_changed", session_id: "s", uuid: "u", tasks: tasks.map((task) => ({ task_type: "local_agent", description: "review", ...task })) });
+    const ends = (task_id: string, status: string) => ({ type: "system", subtype: "task_notification", session_id: "s", uuid: "n", task_id, status, output_file: "", summary: "" });
+    const notice = { type: "user", isReplay: true, message: { content: [{ type: "text", text: "<task-notification>done</task-notification>" }] } };
+    const started = async (...ids: string[]) => {
+      const factory = vi.fn(() => ({ resolve: () => {}, reject: () => {}, onBlock: () => {} }));
+      const session = new LiveSession({} as never, "dm:owner", factory);
+      const harness = harnessRef.current!;
+      harness.pushEvent(level(...ids.map((task_id) => ({ task_id }))));
+      await waitFor(() => session.activeBackgroundTaskCount() === ids.length);
+      return { session, harness };
+    };
+    const drained = async (session: { hasActiveBackgroundTasks(): boolean }) => { await waitFor(() => !session.hasActiveBackgroundTasks()); await flushMicrotasks(); };
+
+    it.each([["stopped", false], ["killed", false], ["completed", true], ["failed", true]])("a task that ended %s: report due %s", async (status, due) => {
+      const { session, harness } = await started("a1");
+      harness.pushEvent(status === "killed" ? { type: "system", subtype: "task_updated", session_id: "s", uuid: "n", task_id: "a1", patch: { status } } : ends("a1", status));
+      harness.pushEvent(level());
+      await drained(session);
+      expect(session.isAwaitingTaskReport()).toBe(due);
+      expect(session.isAwaitingTaskReportWithin(60_000)).toBe(due);
+      session.close();
+    });
+
+    it("the last task stopped while an earlier one's report is still out: still due", async () => {
+      const { session, harness } = await started("a1", "a2");
+      harness.pushEvent(ends("a1", "completed"));
+      harness.pushEvent(level({ task_id: "a2" }));
+      harness.pushEvent(ends("a2", "stopped"));
+      harness.pushEvent(level());
+      await drained(session);
+      expect(session.isAwaitingTaskReport()).toBe(true);
+      session.close();
+    });
+
+    it("a task that only turned ambient has not ended: nothing is due", async () => {
+      const { session, harness } = await started("a1");
+      harness.pushEvent(level({ task_id: "a1", ambient: true }));
+      await drained(session);
+      expect(session.isAwaitingTaskReport()).toBe(false);
+      expect(session.hasAnyLiveTasks()).toBe(true);
+      session.close();
+    });
+
+    it("the report the CLI gave in one turn with a message of ours: that turn's result settles it", async () => {
+      const { session, harness } = await started("a1");
+      harness.pushEvent(ends("a1", "completed"));
+      harness.pushEvent(level());
+      await drained(session);
+      const turn = session.send({ text: "hi", onBlock: () => {} });
+      await flushMicrotasks();
+      harness.pushEvent(assistantEvent("the review is in, and hello"));
+      expect(session.isAwaitingTaskReport()).toBe(true);
+      harness.pushEvent({ ...resultEvent(), user_message_uuids: [harness.uuids[0]], user_message_uuid: harness.uuids[0], origin: { kind: "task-notification" }, num_turns: 2 });
+      await turn;
+      expect(session.isAwaitingTaskReport()).toBe(false);
+      session.close();
+    });
+
+    it("the report read inside a turn already running: its echo settles it, before the turn ends", async () => {
+      const { session, harness } = await started("a1");
+      const turn = session.send({ text: "hi", onBlock: () => {} });
+      await flushMicrotasks();
+      harness.pushEvent({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }] } });
+      harness.pushEvent(ends("a1", "completed"));
+      harness.pushEvent(level());
+      await drained(session);
+      expect(session.isAwaitingTaskReport()).toBe(true);
+      harness.pushEvent({ ...notice, origin: { kind: "task-notification", runId: "r1" } });
+      await waitFor(() => !session.isAwaitingTaskReport());
+      harness.pushEvent(assistantEvent("done"));
+      harness.pushEvent(resultEvent());
+      await turn;
+      expect(session.isAwaitingTaskReport()).toBe(false);
+      session.close();
+    });
+
+    it.each([
+      ["a message with no origin", notice],
+      ["a scheduled prompt's delivery", { ...notice, origin: { kind: "task-notification", subkind: "scheduled-trigger" } }],
+      ["another session's message", { ...notice, origin: { kind: "task-notification", subkind: "peer-send-message" } }],
+      ["a person's message", { ...notice, origin: { kind: "human" } }],
+    ])("%s is not a task's report", async (_what, event) => {
+      const { session, harness } = await started("a1");
+      harness.pushEvent(ends("a1", "completed"));
+      harness.pushEvent(level());
+      await drained(session);
+      const turn = session.send({ text: "hi", onBlock: () => {} });
+      await flushMicrotasks();
+      harness.pushEvent(event);
+      harness.pushEvent(assistantEvent("hello"));
+      harness.pushEvent(resultEvent());
+      await turn;
+      expect(session.isAwaitingTaskReport()).toBe(true);
+      session.close();
+    });
+
+    it("a closed session owes nothing and runs nothing", async () => {
+      const { session, harness } = await started("a1", "a2");
+      harness.pushEvent(ends("a1", "completed"));
+      harness.pushEvent(level({ task_id: "a2" }));
+      await waitFor(() => session.activeBackgroundTaskCount() === 1);
+      session.close();
+      expect([session.hasActiveBackgroundTasks(), session.hasAnyLiveTasks(), session.isAwaitingTaskReport()]).toEqual([false, false, false]);
+    });
+  });
+
   it("logs a turn's async failure handler that rejects instead of leaving the rejection unhandled", async () => {
     const factory = vi.fn(() => ({ resolve: () => {}, reject: async () => { throw new Error("handler blew up"); }, onBlock: () => {} }));
     const session = new LiveSession({} as never, "dm:owner", factory);

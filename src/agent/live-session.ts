@@ -36,6 +36,7 @@ import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
 import { ownerToolTitle } from "../web/session-tools.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
 import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessage } from "./task-tracker.js";
+import { BackgroundTasks, isTaskReportOrigin, type MessageOriginLike } from "./background-tasks.js";
 import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js";
 import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker } from "./read-receipts.js";
@@ -180,25 +181,13 @@ export class LiveSession implements RuntimeSession {
   private idleWaiters: Array<() => void> = [];
   /** Messages pushed to the SDK not yet seen consumed (see read-receipts.ts). */
   private readReceipts = new ReadReceiptTracker();
-  /**
-   * Live non-ambient background tasks as the SDK last reported them (the full
-   * set, replaced). They outlive a turn; closing the session kills them.
-   */
-  private backgroundTaskIds = new Set<string>();
-  /** Live ambient tasks: they hold no compact or retirement, but closing kills them, so the reaper waits. */
-  private ambientTaskIds = new Set<string>();
+  /** The live background tasks and the report the CLI owes for one that ended (see background-tasks.ts). */
+  private background = new BackgroundTasks();
   /** Last activity (created, handed out, or an SDK event): what the idle reaper measures from. */
   private lastActivity = Date.now();
   /** Full task records for the web "working now" panel (see task-tracker.ts). */
   private taskTracker = new TaskTracker();
   private backgroundIdleWaiters: Array<() => void> = [];
-  /**
-   * Set when the background set drains, cleared at the next claim: the CLI
-   * reports a finished task in a follow-up turn, which looks idle until its first event.
-   */
-  private awaitingTaskReport = false;
-  /** When the background set last drained into `awaitingTaskReport` (ms epoch). */
-  private awaitingTaskReportSince = 0;
   private turnStartWaiters: Array<() => void> = [];
   private parts: ResponseBlock[] = [];
   /** This turn's main-thread assistant messages by uuid, with their blocks and shipments, for `supersedes`. */
@@ -364,6 +353,7 @@ export class LiveSession implements RuntimeSession {
     }
     this.alive = false;
     this.publishTasks(this.taskTracker.reset());
+    this.background.reset();
     this.notifyBackgroundIdle();
     this.onTurnClaimed();
     this.inputWaiter?.();
@@ -407,12 +397,12 @@ export class LiveSession implements RuntimeSession {
 
   /** True while the SDK reports live, non-ambient background tasks. */
   hasActiveBackgroundTasks(): boolean {
-    return this.backgroundTaskIds.size > 0;
+    return this.background.phase() === "running";
   }
 
   /** True while the SDK reports any live background task, ambient ones included. */
   hasAnyLiveTasks(): boolean {
-    return this.backgroundTaskIds.size > 0 || this.ambientTaskIds.size > 0;
+    return this.background.anyLive();
   }
 
   /** Record that the session is in use (a turn is about to run on it). */
@@ -427,12 +417,12 @@ export class LiveSession implements RuntimeSession {
 
   /** How many live, non-ambient background tasks the SDK last reported. */
   activeBackgroundTaskCount(): number {
-    return this.backgroundTaskIds.size;
+    return this.background.count();
   }
 
-  /** A drained task's report turn still due, for `maxAgeMs` only: the result may have folded into a running turn. */
+  /** An ended task's report still due, for `maxAgeMs` only: one this session never sees arrive must not hold it for good. */
   isAwaitingTaskReportWithin(maxAgeMs: number): boolean {
-    return this.awaitingTaskReport && Date.now() - this.awaitingTaskReportSince < maxAgeMs;
+    return this.background.reportDueWithin(maxAgeMs);
   }
 
   /**
@@ -440,7 +430,7 @@ export class LiveSession implements RuntimeSession {
    * false if `timeoutMs` elapses first.
    */
   async waitForBackgroundIdle(timeoutMs: number): Promise<boolean> {
-    if (!this.alive || this.backgroundTaskIds.size === 0) return true;
+    if (!this.alive || this.background.count() === 0) return true;
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => {
         this.backgroundIdleWaiters = this.backgroundIdleWaiters.filter((w) => w !== done);
@@ -454,9 +444,9 @@ export class LiveSession implements RuntimeSession {
     });
   }
 
-  /** True between a background drain and the next SDK-initiated turn. */
+  /** True while nothing runs in the background and an ended task's report is still due. */
   isAwaitingTaskReport(): boolean {
-    return this.awaitingTaskReport;
+    return this.background.phase() === "report-due";
   }
 
   /**
@@ -480,7 +470,7 @@ export class LiveSession implements RuntimeSession {
 
   /** Wake turn-start waiters on any claim; only an SDK-initiated turn counts as the task report. */
   private onTurnClaimed(sdkInitiated = false): void {
-    if (sdkInitiated) this.awaitingTaskReport = false;
+    if (sdkInitiated) this.background.reportSeen();
     const waiters = this.turnStartWaiters;
     this.turnStartWaiters = [];
     for (const w of waiters) w();
@@ -910,6 +900,9 @@ export class LiveSession implements RuntimeSession {
       this.matchSteerEchoes(event.message.content);
     }
 
+    // A task's notification among the messages this turn consumed: its report has reached the model.
+    if (event.type === "user" && isTaskReportOrigin((event as { origin?: MessageOriginLike }).origin)) this.background.reportSeen();
+
     if (event.type === "user" && event.message?.content && Array.isArray(event.message.content)) {
       this.logToolResults(event.message.content);
     }
@@ -921,7 +914,10 @@ export class LiveSession implements RuntimeSession {
     }
 
     if (event.type === "result") {
-      await this.handleResult(event as unknown as SdkResultLike);
+      const result = event as unknown as SdkResultLike;
+      // Whoever's turn it was (ours when the CLI merged a message of ours into it): the report went with it.
+      if (isTaskReportOrigin(result.origin)) this.background.reportSeen();
+      await this.handleResult(result);
     }
   }
 
@@ -932,20 +928,12 @@ export class LiveSession implements RuntimeSession {
       if (task.subtype === "task_started" && task.task_type === "local_agent") {
         try { this.onAgentStarted?.(task.tool_use_id, task.task_id); } catch (err) { log.warn({ err, session: this.sessionKey }, "Agent-started callback threw"); }
       }
-      this.publishTasks(this.taskTracker.apply(task));
-    }
-
-    if (event.type === "system" && (event as { subtype?: string }).subtype === "background_tasks_changed") {
-      const tasks = (event as { tasks?: Array<{ task_id: string; ambient?: boolean }> }).tasks ?? [];
-      const hadTasks = this.backgroundTaskIds.size > 0;
-      this.backgroundTaskIds = new Set(tasks.filter((t) => !t.ambient).map((t) => t.task_id));
-      this.ambientTaskIds = new Set(tasks.filter((t) => t.ambient).map((t) => t.task_id));
-      if (this.backgroundTaskIds.size === 0) {
-        if (hadTasks) {
-          this.awaitingTaskReport = true;
-          this.awaitingTaskReportSince = Date.now();
-        }
-        this.notifyBackgroundIdle();
+      const change = this.taskTracker.apply(task);
+      this.publishTasks(change);
+      if (task.subtype === "background_tasks_changed") {
+        // The tracker has each task's end as its own run reported it; a task it does not know left with none.
+        const ended = new Map((change?.ended ?? []).map((end) => [end.taskId, end.status]));
+        if (this.background.level(task.tasks ?? [], ended)) this.notifyBackgroundIdle();
       }
     }
 
@@ -1558,6 +1546,7 @@ export class LiveSession implements RuntimeSession {
     const child = this.closedSettled ? undefined : this.cliChild();
     this.alive = false;
     this.publishTasks(this.taskTracker.reset());
+    this.background.reset();
     this.notifyBackgroundIdle();
     this.onTurnClaimed();
     if (this.outstandingDelivery) this.abandonDelivery(this.outstandingDelivery);

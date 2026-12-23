@@ -1,6 +1,7 @@
 /** SDK result classification for one LiveSession turn: fabricated replies, result errors, token totals. */
 
 import type { ModelCounters, UsageBaseline } from "../sessions/types.js";
+import type { MessageOriginLike } from "./background-tasks.js";
 import type { SdkErrorKind } from "./sdk-signals.js";
 
 /**
@@ -35,7 +36,7 @@ export interface SdkResultLike {
   user_message_uuid?: string;
   user_message_uuids?: string[];
   /** Set when the CLI started the turn itself, e.g. `{ kind: "task-notification" }`. */
-  origin?: { kind?: string };
+  origin?: MessageOriginLike;
   duration_ms?: number;
   duration_api_ms?: number;
   total_cost_usd?: number;

@@ -263,11 +263,6 @@
       "count": 2
     }
   },
-  "src/home/status-reducer.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
   "src/lcm/blocks.ts": {
     "complexity": {
       "count": 2

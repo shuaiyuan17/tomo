@@ -76,6 +76,28 @@ function groupOf(record: SubsessionRecord, viewer: SubsessionViewer): WebSubsess
   return { sessionId: group.sessionId, ...(title ? { title: clip(title, TITLE_LIMIT).text } : {}) };
 }
 
+/** What the running task says of itself: background work under way, an answer being written, its model. */
+function liveMarks(record: SubsessionRecord, status: WebSubsessionStatus, live: SubsessionLive): Pick<WebSubsession, "background" | "answering" | "model"> {
+  return {
+    ...(live.background && status === "waiting" && record.waitingOn === "external" ? { background: true as const } : {}),
+    ...(live.answering && status === "finished" ? { answering: true as const } : {}),
+    ...(live.model ? { model: live.model } : {}),
+  };
+}
+
+/** Where a task runs when not here: a cloud task with its spending, or an agent by its label. */
+function backendOf(record: SubsessionRecord, live: SubsessionLive): Pick<WebSubsession, "backend" | "spentUsd" | "budgetUsd" | "agent"> {
+  if (record.backend === "managed") {
+    return {
+      backend: "managed",
+      ...(record.remote?.spentCents !== undefined ? { spentUsd: record.remote.spentCents / 100 } : {}),
+      ...(record.remote?.budgetCents ? { budgetUsd: record.remote.budgetCents / 100 } : {}),
+    };
+  }
+  if (record.backend === "acp") return { backend: "acp", agent: clip(live.agent ?? record.acp?.agent ?? "agent", AGENT_LABEL_LIMIT).text };
+  return {};
+}
+
 /** The browser's view of one record, or undefined when it is not one the viewer may see (another scope, archived). */
 export function subsessionView(record: SubsessionRecord, viewer: string | SubsessionViewer, now: number, working: boolean, live: SubsessionLive = {}): WebSubsession | undefined {
   if (record.status === "archived") return undefined;
@@ -97,15 +119,8 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
     ...(progress ? { progress } : {}),
     // Only an open task has a turn worth showing as running.
     working: working && OPEN.has(status),
-    ...(live.background && status === "waiting" && record.waitingOn === "external" ? { background: true as const } : {}),
-    ...(live.answering && status === "finished" ? { answering: true as const } : {}),
-    ...(live.model ? { model: live.model } : {}),
-    ...(record.backend === "managed" ? {
-      backend: "managed" as const,
-      ...(record.remote?.spentCents !== undefined ? { spentUsd: record.remote.spentCents / 100 } : {}),
-      ...(record.remote?.budgetCents ? { budgetUsd: record.remote.budgetCents / 100 } : {}),
-    } : {}),
-    ...(record.backend === "acp" ? { backend: "acp" as const, agent: clip(live.agent ?? record.acp?.agent ?? "agent", AGENT_LABEL_LIMIT).text } : {}),
+    ...liveMarks(record, status, live),
+    ...backendOf(record, live),
     createdAt: record.createdAt,
     lastActivityAt: record.lastActivityAt,
     ...(record.endedAt !== undefined ? { endedAt: record.endedAt } : {}),

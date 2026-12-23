@@ -287,7 +287,7 @@
   },
   "src/web/subsessions-view.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/web/tool-line.ts": {

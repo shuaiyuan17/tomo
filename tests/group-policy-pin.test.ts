@@ -284,25 +284,36 @@ async function carriedOn(agent: AgentInstance, key: string): Promise<Record<stri
 describe.each(COMBINATIONS)("%s", (_name, settings, alone, steered) => {
   const full = settings.full === true;
 
-  it("files, shell and attachments, turn by turn", async () => {
+  /** A fresh agent after one group turn and one private turn: what the turn in flight on a key may reach, for the audiences given. */
+  const reachAfterBothTurns = async () => {
     const { agent, tg } = await boot(settings);
     await inGroup(tg);
     await drainQueue(agent);
     await inPrivate(tg);
     await drainQueue(agent);
-
-    const during = async (key: string, ...audiences: string[][]) => {
+    return async (key: string, ...audiences: string[][]) => {
       const ids = audiences.map((a) => registry(agent).begin(key, a));
       const reach = await reachOn(agent, key);
       for (const id of ids) registry(agent).end(key, id);
       return reach;
     };
-    // The group's own session: its members' turn, a job with no audience, the owner's delegate.
+  };
+
+  // Two tests, not one: every call runs each guard, and each guard resolves
+  // its paths on disk one segment at a time, so all nine turns in one test take
+  // seconds on a busy machine, close to vitest's 5 s timeout.
+  it("files, shell and attachments, turn by turn: the group's own session", async () => {
+    const during = await reachAfterBothTurns();
+    // Its members' turn, a job with no audience, the owner's delegate.
     expect(await during(GROUP, [GROUP]), "own turn").toEqual(REACH[alone]);
     expect(await during(GROUP), "no turn").toEqual(REACH[alone]);
     expect(await during(GROUP, ["dm"]), "owner's delegate").toEqual(REACH[alone]);
     // Another group has a part in it.
     expect(await during(GROUP, [GROUP], [OTHER]), "steered by another group").toEqual(REACH[steered]);
+  });
+
+  it("files, shell and attachments, turn by turn: the owner's DM", async () => {
+    const during = await reachAfterBothTurns();
     // Summoned into the owner's DM.
     expect(await during(DM, [GROUP]), "summoned").toEqual(REACH[alone]);
     expect(await during(DM, [GROUP], ["dm"]), "summoned beside the owner's turn").toEqual(REACH.default);

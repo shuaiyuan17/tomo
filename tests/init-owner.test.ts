@@ -213,6 +213,18 @@ describe("runChannelSetup (init channel step)", () => {
   it("returns null when cancelled", async () => {
     expect(await runChannelSetup(scripted({ multiselect: [CANCEL] }).port, { isMac: true, probeImsg: async () => true })).toBeNull();
     expect(await runChannelSetup(scripted({ multiselect: [["imessage"]], text: [CANCEL] }).port, { isMac: true, probeImsg: async () => true })).toBeNull();
+    // At the token, finding the owner's ID, and typing it.
+    expect(await runChannelSetup(scripted({ multiselect: [["telegram"]], password: [CANCEL] }).port, { isMac: true, probeImsg: async () => true })).toBeNull();
+    const okToken = async () => ({ kind: "ok" as const, username: "tomo_bot", id: 9 });
+    expect(await runChannelSetup(scripted({ multiselect: [["telegram"]], password: [TOKEN], confirm: [CANCEL] }).port,
+      { isMac: true, probeImsg: async () => true, checkTelegramToken: okToken, telegramSenders: async () => ({ kind: "ok", senders: [] }) })).toBeNull();
+    expect(await runChannelSetup(scripted({ multiselect: [["telegram"]], password: [TOKEN], text: [CANCEL] }).port, { isMac: true, probeImsg: async () => true })).toBeNull();
+  });
+
+  it("says when this Mac has no Messages history yet", async () => {
+    const { port, logs } = scripted({ multiselect: [["imessage"]], text: ["me@example.com"] });
+    await runChannelSetup(port, { isMac: true, probeImsg: async () => true, chatDbReadError: () => "missing" });
+    expect(logs).toContain("warn: There is no Messages history on this Mac yet. Open Messages, sign in to iMessage, and send or receive one message.");
   });
 });
 

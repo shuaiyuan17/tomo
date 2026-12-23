@@ -24,11 +24,6 @@
       "count": 1
     }
   },
-  "src/agent/group-fs-policy.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/inbound-dispatcher.ts": {
     "complexity": {
       "count": 1

@@ -140,6 +140,13 @@ describe("a file in a message opens in the page", () => {
     expect(clicks).toEqual(["report.pdf"]);
     expect(fetched.at(-1)!.url).toBe(`/api/v1/sessions/s1/outgoing/${"d".repeat(32)}`);
   });
+  it("a PDF whose route has not answered yet says it is loading, with no frame", async () => {
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    await render(createElement(SentFileCard, { file: { id: "d".repeat(32), name: "report.pdf", size: 8 }, sessionId: "s1" }));
+    await openFirst();
+    expect(dialog()!.querySelector("iframe")).toBeNull();
+    expect(dialog()!.querySelector("[data-preview-panel] > div:last-child")!.textContent).toBe("Loading…");
+  });
   it("in Safari the frame asks for the PDF unsandboxed (its viewer shows nothing sandboxed), as the Shelf's pane does", async () => {
     servePdf(204);
     vi.spyOn(navigator, "vendor", "get").mockReturnValue("Apple Computer, Inc.");

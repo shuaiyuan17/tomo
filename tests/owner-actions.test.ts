@@ -83,7 +83,29 @@ describe("the Shelf", () => {
     await webData().shelfRestore(first.id);
     webData().shelfDelete("Trip/a.md", Math.round(statSync(join(shelf, "Trip/a.md")).mtimeMs));
     webData().shelfDeleteFolder("Trip");
-    expect(told()).toEqual(['Shelf file "Trip/a.md": deleted', 'Shelf folder "Trip": deleted']);
+    expect(told()).toEqual(['Shelf folder "Trip" and its 1 file: deleted']);
+  });
+
+  it("tells a folder deleted or put back with its files in one line, and a file by itself in its own", async () => {
+    mkdirSync(join(shelf, "Trip 2"));
+    const loose = [put("top.md"), put("Trip 2/c.md")];
+    const files = ["Trip/a.md", "Trip/b.md"].map((path) => webData().shelfDelete(path, put(path)));
+    webData().shelfDelete("top.md", loose[0]!);
+    webData().shelfDelete("Trip 2/c.md", loose[1]!);
+    webData().shelfDeleteFolder("Trip");
+    expect(told()).toEqual(['Shelf file "top.md": deleted', 'Shelf file "Trip 2/c.md": deleted', 'Shelf folder "Trip" and its 2 files: deleted']);
+    // As the page's Undo does it: the folder, then each file.
+    webData().shelfMakeFolder("Trip");
+    for (const { id } of files) await webData().shelfRestore(id);
+    expect(told()).toEqual(['Shelf folder "Trip" and its 2 files: put back from the trash']);
+  });
+
+  it("still names the file that stayed deleted when its folder came back", async () => {
+    const [kept] = ["Trip/a.md", "Trip/b.md"].map((path) => webData().shelfDelete(path, put(path)));
+    webData().shelfDeleteFolder("Trip");
+    webData().shelfMakeFolder("Trip");
+    await webData().shelfRestore(kept!.id);
+    expect(told()).toEqual(['Shelf file "Trip/b.md": deleted']);
   });
 
   it("does not record a pin, nor a write that was refused", async () => {

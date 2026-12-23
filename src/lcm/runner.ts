@@ -226,7 +226,7 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
     log.warn({ err, sessionKey }, "Rollup memory step: could not tell whether the memory loop acts; nudging as in shadow");
   }
   if (p.level === "daily") return act ? dailyPassWithFindings(today, sessionKey, deps.loop!) : { today };
-  return weeklyPass(p.period, { today, room, act, sessionKey }, deps);
+  return weeklyPass(p.period, today, room, act, sessionKey, deps);
 }
 
 /**
@@ -260,18 +260,13 @@ function dailyPassWithFindings(today: string, sessionKey: string, loop: MemoryLo
   }
 }
 
-/** What a weekly step is built from, found before it. */
-interface WeeklyPassBasis {
-  today: string;
-  /** Tokens below the forced-compaction line; undefined: not known. */
-  room: number | undefined;
-  /** The memory loop is closed (memory.verify.act). */
-  act: boolean;
-  sessionKey: string;
-}
-
-/** A weekly step: the cores' sizes, then with the loop closed the health line, and the `said` check unless the nightly check makes it needless or there is no room. */
-function weeklyPass(period: string, { today, room, act, sessionKey }: WeeklyPassBasis, deps: MemoryPassDeps): MemoryPass {
+/**
+ * A weekly step: the cores' sizes, then with the loop closed (`act`) the
+ * health line, and the `said` check unless the nightly check makes it
+ * needless or there is no `room` (tokens below the forced-compaction line;
+ * undefined: not known).
+ */
+function weeklyPass(period: string, today: string, room: number | undefined, act: boolean, sessionKey: string, deps: MemoryPassDeps): MemoryPass {
   let memoryDir: string;
   try { memoryDir = deps.memoryDir(); } catch (err) {
     log.warn({ err, sessionKey }, "Rollup memory step: memory root unresolved; nudging without the said check");

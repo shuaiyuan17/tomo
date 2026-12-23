@@ -93,10 +93,10 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   }
 
   const oauth = creds.claudeAiOauth;
-  if (!oauth?.accessToken) {
+  if (!hasAccessToken(oauth)) {
     return fail("no_token", (t: OwnerT<"usage">) => t("failure.noToken"));
   }
-  return new UsageRead(deps, { fetchImpl, now, loadCredentials }, oauth, oauth.accessToken).read();
+  return new UsageRead(deps, { fetchImpl, now, loadCredentials }, oauth).read();
 }
 
 /** Why the stored credentials could not be read. Only our own fixed messages reach the chat, never an arbitrary err.message. */
@@ -114,6 +114,17 @@ interface UsageIo {
   loadCredentials: () => Promise<ClaudeCredentials>;
 }
 
+/** Claude Code's stored OAuth credentials. */
+type ClaudeOauth = NonNullable<ClaudeCredentials["claudeAiOauth"]>;
+
+/** Stored credentials with an access token to send (any truthy one: the store's word is taken). */
+function hasAccessToken(oauth: ClaudeOauth | undefined): oauth is ClaudeOauth & { accessToken: string } {
+  return Boolean(oauth?.accessToken);
+}
+
+/** What asking the usage endpoint gave: its response, or the failure to report. */
+type EndpointAnswer = { res: Response } | { failed: UsageResult };
+
 /**
  * One usage read with a stored token: the credentials it sends, and what
  * refreshing them has done so far. Claude Code gets one refresh per read.
@@ -121,13 +132,17 @@ interface UsageIo {
 class UsageRead {
   private refreshAttempted = false;
   private lastOutcome: RefreshOutcome | undefined;
+  private oauth: ClaudeOauth;
+  private token: string;
 
   constructor(
     private readonly deps: UsageDeps,
     private readonly io: UsageIo,
-    private oauth: NonNullable<ClaudeCredentials["claudeAiOauth"]>,
-    private token: string,
-  ) {}
+    oauth: ClaudeOauth & { accessToken: string },
+  ) {
+    this.oauth = oauth;
+    this.token = oauth.accessToken;
+  }
 
   async read(): Promise<UsageResult> {
     const refreshFailure = await this.refreshIfExpired();
@@ -167,7 +182,7 @@ class UsageRead {
    * rotated it after the read). Claude Code gets one chance to refresh;
    * retried once, only if the token changed.
    */
-  private async request(): Promise<{ res: Response } | { failed: UsageResult }> {
+  private async request(): Promise<EndpointAnswer> {
     let res = await requestUsage(this.io.fetchImpl, this.token);
     if (typeof res === "string") return { failed: requestFailure(res) };
     if (res.status === 401 && this.oauth.refreshToken && !this.refreshAttempted) {

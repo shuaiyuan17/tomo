@@ -2,13 +2,15 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join, sep } from "node:path";
-import { PAGE_BYTES, readLine, readWindow, type ToolRedaction } from "./subagent-reader.js";
-import { isSidechainLine, mayHoldToolBlocks, reportUnreadable, SDK_SESSION_ID, sessionTranscriptFile, type Problem } from "./sdk-transcript.js";
+import { callTitle, PAGE_BYTES, readLine, readWindow, type ToolRedaction } from "./subagent-reader.js";
+import { isSidechainLine, mayHoldToolBlocks, reportUnreadable, SDK_SESSION_ID, sessionTranscriptFile, todoList, type Problem } from "./sdk-transcript.js";
 import { redactText, redactToolInput } from "./redact-command.js";
 import { isPrivateMemoryAccess } from "../agent/private-memory-access.js";
 import { isMemoryCheckTool } from "../agent/tool-summary.js";
 import type { CallItem, SessionTools, SubagentItem } from "./protocol.js";
 import { failureReason, toolOutcome } from "./activity.js";
+import { activityTitle, toolLineText, type ActivityT } from "./tool-line.js";
+import { ownerT } from "../i18n/index.js";
 
 /**
  * Tool calls of a conversation's current SDK transcript for the chat to show
@@ -55,6 +57,19 @@ function redaction(scope: PrivateScope): ToolRedaction {
     reachesPrivate: reaches,
     activities: true,
   };
+}
+
+/**
+ * A running call's line as the owner's own chat shows it (nothing withheld but secrets and the memory check's
+ * findings), in the owner's language. Undefined when the chat has no line that says more than the tool's name.
+ */
+export function ownerToolTitle(name: string, input: Record<string, unknown> = {}): string | undefined {
+  // The to-do list is a panel in the chat, not a line.
+  if (todoList(name, input)) return undefined;
+  const { summary, prose, activity } = callTitle(name, input, redaction({ owner: true }));
+  const sentence = activity && activityTitle(activity, undefined, ownerT("activity") as unknown as ActivityT);
+  const line = toolLineText({ name, summary, ...(prose ? { prose } : {}) }, sentence).replace(/\s+/g, " ").trim();
+  return line && line !== name ? line : undefined;
 }
 
 /** A path-addressed tool's input reduced to the fields PATH_TOOLS keeps (redacted). */

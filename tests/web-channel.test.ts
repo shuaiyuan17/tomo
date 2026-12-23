@@ -167,6 +167,17 @@ describe("WebChannel", () => {
     expect(channel.snapshot().blocks).toEqual([]);
     await expect(channel.send({ chatId: requestId, text: "late failed send" })).rejects.toThrow("unavailable");
   });
+  it("a running call's title goes out for the owner's own conversation only", () => {
+    const { bus, events } = setup();
+    bus.publish({ type: "tool.start", sessionKey: "dm:owner", tool: "Bash", toolUseId: "t1", detail: "secret arguments", title: "Look in on the cat" });
+    bus.publish({ type: "tool.start", sessionKey: "telegram:-1", tool: "Bash", toolUseId: "t2", title: "group words" });
+    bus.publish({ type: "tool.end", sessionKey: "dm:owner", tool: "Bash", toolUseId: "t1", ok: true });
+    expect(events).toEqual([
+      { type: "tool", sessionId: webSessionId("dm:owner"), tool: "Bash", toolUseId: "t1", state: "started", title: "Look in on the cat" },
+      { type: "tool", sessionId: webSessionId("telegram:-1"), tool: "Bash", toolUseId: "t2", state: "started" },
+      { type: "tool", sessionId: webSessionId("dm:owner"), tool: "Bash", toolUseId: "t1", state: "completed" },
+    ]);
+  });
   it("forwards only safe attributed activity and isolates observers/lifecycle failures", async () => {
     const { channel, bus, events } = setup();
     bus.publish({ type: "tool.start", tool: "Read", detail: "secret arguments" });

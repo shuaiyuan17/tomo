@@ -669,7 +669,11 @@ export type WebEvent =
   | { type: "cron" }
   /** The owner's sub-sessions changed (status, progress, a message either way). No payload: the page re-reads /subsessions. */
   | { type: "subsessions" }
-  | { type: "tool"; sessionId: string; tool: string; state: "started" | "completed" | "failed" }
+  /**
+   * `toolUseId` pairs a call with its end. `title` (started, the owner's own conversation only): the call's line as the
+   * chat words it, in config `locale`; absent when it would say no more than the tool's name.
+   */
+  | { type: "tool"; sessionId: string; tool: string; toolUseId?: string; state: "started" | "completed" | "failed"; title?: string }
   | { type: "typing"; sessionId: string; active: boolean }
   /** The latest compact request changed state. */
   | { type: "compact"; request: WebCompactState }

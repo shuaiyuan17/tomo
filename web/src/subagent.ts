@@ -2,6 +2,7 @@ import type { SubagentItem, SubagentPage, TodoEntry, ToolActivity, ToolOutcome, 
 import { safeHref } from "./links.js";
 import { i18n } from "./i18n/index.js";
 import { formatUnit, formatUnitPair } from "./i18n/format.js";
+import { toolLineText } from "../../src/web/tool-line.js";
 import { activityKind, activityKindText, activityLine, isCardRow, MAX_TURN_CARDS, mergesWith } from "./activity.js";
 
 /** Pure state for the read-only subagent view. */
@@ -380,5 +381,5 @@ export function groupSummary(tools: ToolRow[]): string {
 export function groupLabel(tools: ToolRow[], running = false): { lead: string; running?: string } {
   const latest = tools.at(-1);
   if (!running || !latest) return { lead: groupSummary(tools) };
-  return { lead: "", running: `${activityLine(latest)?.title ?? (latest.summary || latest.name)}${latest.result ? "" : "…"}` };
+  return { lead: "", running: `${toolLineText(latest, activityLine(latest)?.title)}${latest.result ? "" : "…"}` };
 }

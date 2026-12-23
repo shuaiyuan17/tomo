@@ -98,13 +98,13 @@ describe("ActivityLog", () => {
     activityLog.start();
     bus.publish({ type: "sdk", sessionKey: "dm:me", signal: { kind: "suggestion", text: "secret plans" } });
     bus.publish({ type: "fabricated-marker", sessionKey: "dm:me", shape: "stamp", marker: "secret marker" });
-    bus.publish({ type: "tool.start", sessionKey: "dm:me", tool: "Bash", detail: "cat secret.txt" });
+    bus.publish({ type: "tool.start", sessionKey: "dm:me", tool: "Bash", detail: "cat secret.txt", title: "Read the secret" });
     bus.publish({ type: "sdk", sessionKey: "dm:me", signal: { kind: "stopped" } });
 
     const lines = readLines(path);
     expect(lines[0]).toMatchObject({ type: "sdk", signal: { kind: "suggestion", textChars: 12 } });
     expect(lines[1]).toMatchObject({ type: "fabricated-marker", shape: "stamp", markerChars: 13 });
-    expect(lines[2]).toMatchObject({ type: "tool.start", tool: "Bash", detailChars: 14 });
+    expect(lines[2]).toMatchObject({ type: "tool.start", tool: "Bash", detailChars: 14, titleChars: 15 });
     expect(lines[3]).toMatchObject({ type: "sdk", signal: { kind: "stopped" } });
     expect(readFileSync(path, "utf-8")).not.toContain("secret");
   });

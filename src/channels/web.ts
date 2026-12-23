@@ -1413,7 +1413,9 @@ export class WebChannel implements Channel {
       this.observeTasks(event.sessionKey, event);
     } else if (event.type === "tool.start" || event.type === "tool.end") {
       this.events.publish({ type: "tool", sessionId, tool: event.tool.slice(0, 128),
-        state: event.type === "tool.start" ? "started" : event.ok ? "completed" : "failed" });
+        ...(event.toolUseId ? { toolUseId: event.toolUseId.slice(0, 128) } : {}),
+        state: event.type === "tool.start" ? "started" : event.ok ? "completed" : "failed",
+        ...(event.type === "tool.start" && event.title && sessionId === this.ownerId ? { title: event.title } : {}) });
     }
   }
 }

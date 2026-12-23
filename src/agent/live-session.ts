@@ -16,6 +16,7 @@ import { clip, TOOL_DETAIL_LIMIT } from "../watch/protocol.js";
 import type { sdkOptions } from "./sdk-options.js";
 import { silentTurnSteerNote } from "../continuity-defaults.js";
 import type { UsageBaseline } from "../sessions/types.js";
+import { isDmSessionKey } from "../sessions/keys.js";
 import type { UsageRecorder } from "../usage/ledger.js";
 import { SessionUsageMeter } from "./session-usage-meter.js";
 import {
@@ -32,6 +33,7 @@ import { McpAuthRefresher, type McpAuthRefreshOutcome } from "./mcp-auth-refresh
 import { isAgentErrorResponse } from "./delivery-pipeline.js";
 import { prepareReplyBlock, renderResponseBlocks, type ResponseBlock } from "./block-render.js";
 import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
+import { ownerToolTitle } from "../web/session-tools.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
 import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessage } from "./task-tracker.js";
 import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js";
@@ -1253,11 +1255,14 @@ export class LiveSession implements RuntimeSession {
   ): void {
     this.rememberCommand(block);
     if (block.id) this.pendingToolStarts.set(block.id, Date.now());
+    const title = this.sessionKey && isDmSessionKey(this.sessionKey) ? ownerToolTitle(block.name, block.input) : undefined;
     watchBus.publish({
       type: "tool.start",
       ...(this.sessionKey ? { sessionKey: this.sessionKey } : {}),
       tool: block.name,
+      ...(block.id ? { toolUseId: block.id } : {}),
       ...(agent ? { agent } : {}),
+      ...(title ? { title } : {}),
       detail: clip(summarizeToolInput(block.name, block.input), TOOL_DETAIL_LIMIT),
     });
   }
@@ -1286,6 +1291,7 @@ export class LiveSession implements RuntimeSession {
           type: "tool.end",
           ...(this.sessionKey ? { sessionKey: this.sessionKey } : {}),
           tool: name ?? "?",
+          ...(tr.tool_use_id ? { toolUseId: tr.tool_use_id } : {}),
           ok: !tr.is_error,
           ...(startedAt !== undefined ? { durationMs: Date.now() - startedAt } : {}),
           ...(agent ? { agent } : {}),

@@ -1,14 +1,6 @@
 /** How an opened tool call reads: a Bash command line, `~/…` paths, a file title split into folder and file; else raw JSON. */
 
-/**
- * `/Users/<name>` (not Shared) or `/home/<name>` where a path can begin. A heuristic on the path's shape
- * (the browser is not told the daemon's home): what follows the name must end a path's first part, or the
- * path is left alone. The full path stays on hover and in Copy.
- */
-const HOME = /(^|[\s"'=:(,;&|<>])(?:\/Users\/(?!Shared(?![A-Za-z0-9._-]))|\/home\/)[A-Za-z0-9._-]+(?=[/\s"',;&|<>)]|$)/gm;
-export function shortenHome(text: string): string {
-  return text.replace(HOME, "$1~");
-}
+import { shortenHome } from "../../src/web/tool-line.js";
 
 export function toolInputView(name: string, input: string, truncated: boolean): { text: string; copy: string } {
   if (name === "Bash" && !truncated) {

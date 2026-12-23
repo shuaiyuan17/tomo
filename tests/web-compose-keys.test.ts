@@ -35,4 +35,15 @@ describe("Enter-to-send with input methods", () => {
     g.end(); flush();
     expect(g.shouldSubmit(enter)).toBe(true);
   });
+  it("a real Enter that beats the deferred reset (a busy page) sends: the confirming key came up in between", () => {
+    const { g } = guard();
+    g.start(); g.keyUp();
+    expect(g.shouldSubmit(enter)).toBe(false);
+    g.end();
+    expect(g.shouldSubmit(enter)).toBe(false);
+    g.keyUp();
+    expect(g.shouldSubmit(enter)).toBe(true);
+    g.start(); g.keyUp();
+    expect(g.shouldSubmit(enter)).toBe(false);
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { awaitingOwner, dismissAfterAcceptedSend, draftAfterSend, historyBadge, isResendOf, MAX_KEPT_REQUESTS, pendingLabel, pendingUserMessages, readReceipt, recordedReplyIds, resendAfterDraftChange, streamOutcome, trimRequests } from "../web/src/pending.js";
+import { awaitingOwner, dismissAfterAcceptedSend, draftAfterSend, historyBadge, isResendOf, MAX_KEPT_REQUESTS, pendingLabel, pendingUserMessages, pressedContent, samePressed, readReceipt, recordedReplyIds, resendAfterDraftChange, streamOutcome, trimRequests } from "../web/src/pending.js";
 import { readReceiptLabel } from "../web/src/read-receipt.js";
 import type { HistoryMessage, HistoryPage, WebRequest } from "../src/web/protocol.js";
 
@@ -137,5 +137,27 @@ describe("streamOutcome", () => {
     expect(streamOutcome({ requestId: "a", state: "interrupted" })).toEqual({ cleared: false, resolved: true });
     expect(streamOutcome({ requestId: "a", state: "unknown" })).toEqual({ cleared: false, resolved: false });
     expect(streamOutcome(undefined)).toEqual({ cleared: false, resolved: false });
+  });
+});
+
+describe("whether a held send still stands for the same message", () => {
+  const base = { text: "hello", keys: ["a1"], replyTo: null, asking: null, resending: null };
+  const same = (a: Parameters<typeof pressedContent>, b: Parameters<typeof pressedContent>) => samePressed(pressedContent(...a), pressedContent(...b));
+  it("any change is a change: the text, an attachment, what it answers or asks about", () => {
+    expect(same([base, null], [{ ...base }, null])).toBe(true);
+    for (const change of [{ text: "hello " }, { keys: [] }, { keys: ["a1", "a2"] }, { replyTo: {} }, { asking: {} }]) expect(same([base, null], [{ ...base, ...change }, null])).toBe(false);
+  });
+  it("the message before it leaving the composer is not one", () => {
+    const replyTo = {}, sentAs = { requestId: "r", original: "one", token: 1 };
+    const before = { text: "one", sentKeys: ["a1"], sentAs, replyTo };
+    expect(same([{ text: "one two", keys: ["a1", "a2"], replyTo, asking: null, resending: sentAs }, before], [{ ...base, text: "two", keys: ["a2"] }, null])).toBe(true);
+  });
+  it("a resend's images coming back are not one; missing, removed, or no longer a resend are", () => {
+    const resending = { requestId: "r", original: "hello", fileKeys: ["f"], restoring: true, expected: 2, token: 1 };
+    const pressed = { ...base, keys: ["f"], resending }, back = { ...resending, restoring: false, imageKeys: ["i"] };
+    expect(same([pressed, null], [{ ...pressed, keys: ["f", "i"], resending: back }, null])).toBe(true);
+    expect(same([pressed, null], [{ ...pressed, resending: { ...back, imageKeys: [] } }, null])).toBe(false);
+    expect(same([pressed, null], [{ ...pressed, resending: back }, null])).toBe(false);
+    expect(same([pressed, null], [{ ...pressed, resending: null }, null])).toBe(false);
   });
 });

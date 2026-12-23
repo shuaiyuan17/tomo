@@ -96,8 +96,11 @@ export function updateAttachment(list: readonly Attachment[], key: string, chang
 
 export function canSendWith(text: string, list: readonly Attachment[]): boolean {
   if (list.some((item) => item.status !== "done")) return false;
-  return text.trim().length > 0 || list.length > 0;
+  return hasContent(text, list);
 }
+
+/** Whether there is anything to send, ready or not. */
+export function hasContent(text: string, list: readonly Attachment[]): boolean { return text.trim().length > 0 || list.length > 0; }
 
 export function uploadIds(list: readonly Attachment[]): string[] {
   return list.flatMap((item) => (item.status === "done" && item.uploadId ? [item.uploadId] : []));

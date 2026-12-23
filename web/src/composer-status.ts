@@ -135,7 +135,9 @@ export function rateLimitNotice(limit: WebRateLimit | undefined, now: number, ba
 }
 
 /**
- * The composer's one status line. Live tool/typing activity first; then a
+ * The composer's one status line. What the owner's own send is doing (`own`)
+ * and a note that something of theirs failed come first, even while a turn
+ * runs: they answer what was just pressed. Then live tool/typing activity; then a
  * note the page produced, but only while the latest request is still where
  * it was when the note was written (any change of request or state retires
  * it, so a note can never hold back "Queued" or a request's end); then the
@@ -149,6 +151,8 @@ export function rateLimitNotice(limit: WebRateLimit | undefined, now: number, ba
  * say to a screen reader.
  */
 export function composerStatus(input: ComposerStatusInput): string {
+  if (input.own) return say(input.own.text);
+  if (warns(input)) return say(input.note.text);
   const labels = requestLabels(input.agent);
   const { latest } = input;
   const working = input.activity === TYPING_ACTIVITY || latest?.state === "running";
@@ -178,6 +182,7 @@ export function composerStatus(input: ComposerStatusInput): string {
  * the line is anything else (it speaks for itself).
  */
 export function composerStatusSpoken(input: ComposerStatusInput): string {
+  if (input.own || warns(input)) return "";
   const { latest } = input;
   const quiet = !input.activity && !(input.note.text && input.note.at === requestStamp(latest));
   const running = input.activity === TYPING_ACTIVITY || (quiet && latest?.state === "running");
@@ -186,7 +191,13 @@ export function composerStatusSpoken(input: ComposerStatusInput): string {
   return "";
 }
 
+export interface OwnSend { text: Message; warn?: boolean }
+/** A note that something failed, still current. */
+const warns = ({ note, latest }: ComposerStatusInput) => !!note.text && !!note.warn && note.at === requestStamp(latest);
+
 export interface ComposerStatusInput {
+  /** The owner's send: on its way, what it waits for, or (`warn`) that it was not sent. */
+  own?: OwnSend | null;
   activity: string | undefined;
   note: ComposerNote;
   latest: WebRequest | undefined;
@@ -211,8 +222,10 @@ const PROBLEM_STATES = new Set<WebRequest["state"]>(["failed", "refused", "unkno
  */
 export function composerStatusIsProblem(input: ComposerStatusInput): boolean {
   const { latest } = input;
+  if (input.own) return !!input.own.warn;
+  if (warns(input)) return true;
   if (input.activity) return false;
-  if (input.note.text && input.note.at === requestStamp(latest)) return !!input.note.warn;
+  if (input.note.text && input.note.at === requestStamp(latest)) return false;
   if (latest?.state === "completed" && input.settled === latest.requestId) return false;
   const status = latest?.state === "queued" || latest?.state === "running" ? undefined : input.turn?.status;
   if (status && turnOutcome(input.turn)) return status.kind === "error" || (status.kind === "refusal" && !status.fallbackModel);

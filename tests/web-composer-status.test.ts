@@ -162,3 +162,27 @@ describe("composer status: problems read as problems", () => {
     expect(problem(req("completed"), { note: { text: deferred.t("chat:composer.checkFailed"), at: "old", warn: true } })).toBe(false);
   });
 });
+
+describe("what the owner just pressed", () => {
+  const base = { settled: null, activity: TYPING_ACTIVITY, latest: req("running"), note: { text: null, at: "" } };
+  it("a send on its way, or one that waits, is said over a running turn", () => {
+    const input = { ...base, own: { text: deferred.t("chat:composer.sending") } };
+    expect(composerStatus(input)).toBe("Sending…");
+    expect(composerStatusSpoken(input)).toBe("");
+    expect(composerStatusIsProblem(input)).toBe(false);
+  });
+  it("one that was taken back is a problem, said over a running turn too", () => {
+    const input = { ...base, own: { text: deferred.t("chat:composer.unsent.changed"), warn: true } };
+    expect(composerStatus(input)).toContain("Not sent");
+    expect(composerStatusIsProblem(input)).toBe(true);
+  });
+  it("a send that failed is said over a running turn; other notes still wait for it", () => {
+    const at = requestStamp(req("running")), text = deferred.t("chat:composer.failure.tooLarge");
+    const failed = { ...base, note: { text, at, warn: true } };
+    expect(composerStatus(failed)).toContain("too large");
+    expect(composerStatusSpoken(failed)).toBe("");
+    expect(composerStatusIsProblem(failed)).toBe(true);
+    expect(composerStatus({ ...base, note: { text, at } })).toBe("");
+    expect(composerStatus({ ...base, note: { text, at: "old", warn: true } })).toBe("");
+  });
+});

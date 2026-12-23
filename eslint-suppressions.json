@@ -461,11 +461,6 @@
       "count": 1
     }
   },
-  "web/src/groups/draft.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/groups/editor.tsx": {
     "complexity": {
       "count": 1

@@ -39,6 +39,8 @@ export class Agent {
   readonly groupPolicyPage = this.parts.groupPolicyPage;
   /** The owner's spaces (src/spaces/): their titles and instructions. */
   readonly spaces = this.parts.spaces;
+  /** What the owner did by hand in the app, for their session's next turn (src/owner-actions/). */
+  readonly ownerActions = this.parts.ownerActions;
   /** The web Study's MCP view and actions. */
   readonly mcpWeb = this.parts.mcpWeb;
   /** Null unless `credentialBroker.enabled`. Read by the internal MCP server. */

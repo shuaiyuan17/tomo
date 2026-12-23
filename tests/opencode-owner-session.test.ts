@@ -129,6 +129,15 @@ async function ownerTurnOnOpencode(agent: AgentInstance, tg: MockChannel, n: num
 }
 
 describe("the owner's conversation on a listed OpenCode model", () => {
+  it("is told on its next turn, once, what the owner did in the app", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON });
+    agent.ownerActions.record({ kind: "space", id: "c1", label: "Drafts", aspect: "exists", before: null, after: "there", did: "created" });
+    await ownerTurnOnOpencode(agent, tg, 1, "Hello.");
+    await ownerTurnOnOpencode(agent, tg, 2, "Again.");
+    expect(prompts().map(({ text }) => text.includes('Space "Drafts": created'))).toEqual([true, false]);
+    await agent.stop();
+  });
+
   it("runs the turn on OpenCode, ships its blocks to the owner's chat, links the session with its runtime, and never asks Claude", async () => {
     const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON });
     const before = mockSdk.optionsBySession.length;

@@ -54,8 +54,8 @@ interface ShelfTrashed { id: string; name: string; folder?: string; expiresAt: n
  * `unverified`: the file is in entry `id`, but its mark could not be written, so the app cannot put it back.
  */
 export type ShelfDeleteResult = { trashed: ShelfTrashed } | { refused: "not_found" | "changed" | "failed" } | { refused: "suspect" | "unverified"; id: string };
-/** `item` absent: put back, but it could not be listed just after (Tomo moved it meanwhile). */
-export type ShelfRestoreResult = { item?: ShelfItem } | { refused: "not_found" | "taken" | "failed" };
+/** `path`: where on the shelf it is again. `item` absent: put back, but it could not be listed just after (Tomo moved it meanwhile). */
+export type ShelfRestoreResult = { path: string; item?: ShelfItem } | { refused: "not_found" | "taken" | "failed" };
 /**
  * Tests only: stand-ins for a race or a failing disk. `beforeMove`: before the last check; `beforeRename`: after it,
  * just before the move; `beforeMark`: before an entry is marked (verified or suspect); `beforeLink`: just before a
@@ -171,7 +171,8 @@ export async function restoreShelfFile(workspaceDir: string, id: string, now = D
   try { unlinkSync(trashed); } catch { /* the trashed name stays a second link; removed with its entry below */ }
   removeEntry(entry);
   const item = await shelfItemAt(parent, record.name, record.folder);
-  return item ? { item } : {};
+  const path = record.folder === undefined ? record.name : `${record.folder}/${record.name}`;
+  return item ? { path, item } : { path };
 }
 
 const sameFile = (a: { ino: number; dev: number }, b: { ino: number; dev: number }) => a.ino === b.ino && a.dev === b.dev;

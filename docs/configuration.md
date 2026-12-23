@@ -683,7 +683,7 @@ What compaction moves out is appended to `data/sessions/_archive_<sdkSessionId>.
     secrets/                  # Harness-managed credentials (e.g. MCP OAuth tokens, mode 0600)
     .claude/skills/           # Agent skills
   data/
-    tomo.db                   # SQLite database (+ -wal/-shm): pending prompt notes, scheduled tasks (cron_jobs), sub-session tasks, the durable inbox. `tomo db check|dump|export`
+    tomo.db                   # SQLite database (+ -wal/-shm): pending prompt notes, what you did by hand in the app until Tomo has read it (owner_actions), scheduled tasks (cron_jobs), sub-session tasks, the durable inbox. `tomo db check|dump|export`
     cron/jobs.json            # Placeholder only: the old jobs file, imported into tomo.db (renamed .migrated-<ts>)
     todos/                    # Todo store (todos.json + done.ndjson)
     sessions/                 # Transcript logs and session registry

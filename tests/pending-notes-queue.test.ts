@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { formatTomoEvent, markOwnerAudience } from "../src/tomo-event.js";
 import { INTERRUPTED_NOTE_MARKER, PendingNotesQueue, type DurablePendingNotesStore } from "../src/agent/pending-notes-queue.js";
 
@@ -332,5 +332,22 @@ describe("PendingNotesQueue when the stored notes cannot be read", () => {
     expect(queue.drain("k")).toBe("");
     readable = true;
     expect(queue.drain("k")).toBe("stored\n\n");
+  });
+});
+
+describe("PendingNotesQueue live note", () => {
+  const drained = (end: (queue: PendingNotesQueue, prefix: string) => void) => {
+    const queue = new PendingNotesQueue({ getPendingNotes: () => [], setPendingNotes: () => {} });
+    const live = { text: "LIVE", settle: vi.fn(), restore: vi.fn(), interrupted: vi.fn() };
+    const prefix = queue.drain("dm:owner", { live: () => live });
+    expect(prefix).toBe("LIVE\n\n");
+    end(queue, prefix);
+    expect(queue.drain("dm:owner")).toBe("");
+    return [live.settle, live.restore, live.interrupted].map((fn) => fn.mock.calls.length);
+  };
+  it("is told how its turn ended, and is never queued", () => {
+    expect(drained((queue, prefix) => { queue.settle("dm:owner", prefix); })).toEqual([1, 0, 0]);
+    expect(drained((queue, prefix) => { queue.restore("dm:owner", prefix); })).toEqual([0, 1, 0]);
+    expect(drained((queue, prefix) => { queue.restoreInterrupted("dm:owner", prefix); })).toEqual([0, 0, 1]);
   });
 });

@@ -57,6 +57,7 @@ export type TomoEventType =
   | "subsession-message"  // a sub-session's task_reply / task_ask, handed to its owning session to pass on (name = task id:ms-n)
   | "subsession-activity" // something a sub-session said to the owner, told to its owning session (name = task id)
   | "subsession-handback" // a failed sub-session's unanswered messages from the owner, in full (name = task id)
+  | "owner-actions"    // what the owner did by hand in the app since their session's last turn, merged (src/owner-actions/)
   | "note";            // bare harness aside with no producer of its own
                        //   (appendToTomoEventBody's fallback wrapper)
 

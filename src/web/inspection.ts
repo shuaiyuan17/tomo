@@ -9,6 +9,8 @@ import type { CronJob, CronSchedule } from "../cron/types.js";
 import { computeContextStatsFromEvents } from "../lcm/stats.js";
 import { summaryBlocksFromEvents, type SummaryBlock } from "../lcm/summary-reader.js";
 import type { TranscriptEvent } from "../sessions/transcript-event.js";
+import type { OwnerActionLog } from "../owner-actions/log.js";
+import { jobCreated, jobDeleted, jobEdited, jobSwitched } from "../owner-actions/recorders.js";
 import type { SessionEntry } from "../sessions/types.js";
 import { claudeSessionId } from "../sessions/store-support.js";
 import { WebError, type WebContext, type WebCronJob, type WebCronScheduleInput, type WebCronWriteResult } from "./protocol.js";
@@ -31,7 +33,8 @@ function webCronJob(job: CronJob): WebCronJob {
 /** Fresh from the daemon's database (path handed over), through CronStore and its guarded writes, like `tomo cron`. */
 export class WebCron {
   /** `ownerKey`: the owner's own conversation, where a job made in the Study delivers. */
-  constructor(private readonly path: string | undefined, private readonly ownerKey: () => string | undefined = () => undefined) {}
+  constructor(private readonly path: string | undefined, private readonly ownerKey: () => string | undefined = () => undefined,
+    private readonly ownerActions?: Pick<OwnerActionLog, "record">) {}
   async list(): Promise<{ jobs: WebCronJob[] }> {
     return { jobs: this.read().map(webCronJob) };
   }
@@ -42,7 +45,8 @@ export class WebCron {
   }
   /** Enable / disable (`enabled` given) or delete a job, if it still has the reviewed `revision`. */
   async change(id: string, revision: string, enabled?: boolean): Promise<{ ok: true }> {
-    if (!this.read().some((job) => job.id === id)) throw new WebError(404, "job_not_found");
+    const before = this.read().find((job) => job.id === id);
+    if (!before) throw new WebError(404, "job_not_found");
     const guard = (job: CronJob) => cronRevision(job) === revision;
     let result: ReturnType<CronStore["setEnabled"]> | ReturnType<CronStore["remove"]>;
     try {
@@ -52,6 +56,7 @@ export class WebCron {
     if (result === "refused") throw new WebError(409, "cron_changed");
     if (result === "unschedulable") throw new WebError(422, "unschedulable");
     if (!result) throw new WebError(404, "job_not_found");
+    this.ownerActions?.record(enabled === undefined ? jobDeleted(before) : jobSwitched(before, enabled));
     return { ok: true };
   }
   /** Only at the reviewed `revision`; the session never changes. A schedule of another kind brings that kind's default lifecycle. */
@@ -65,6 +70,7 @@ export class WebCron {
     if (result === "refused") throw new WebError(409, "cron_changed");
     if (result === "running") throw new WebError(409, "cron_running");
     if (!result) throw new WebError(404, "job_not_found");
+    this.ownerActions?.record(...jobEdited(before, result));
     return { ok: true, job: webCronJob(result) };
   }
   /** A new job for the owner's own conversation (enabled; a date-time runs once). */
@@ -74,6 +80,7 @@ export class WebCron {
     this.read();
     const schedule = scheduleOf(input.schedule);
     const job = this.write((store) => store.addSchedulable({ name: input.name, message: input.message, schedule, sessionKey }));
+    this.ownerActions?.record(jobCreated(job));
     return { ok: true, job: webCronJob(job) };
   }
   /** One store write: a schedule the store will not take is `invalid_schedule`, one with no future run `unschedulable`, anything else unavailable. */

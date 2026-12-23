@@ -518,6 +518,17 @@ Copy the exact HTTPS origin Serve reports into `web.externalOrigin` and restart 
 
 The iOS app uses the browser's API with an `X-Tomo-Client: ios/<version>` header; the inbound stamp then names the source `tomo-ios` instead of `web` (`[tomo-ios · Wed 2026/12/02 17:12 PST] …`). Nothing else changes: channel `web`, same owner session, replies, receipts and transcript. Only the header counts (a body `client` is dropped), only `ios` or `ios/<version>`; without it the stamp says `web`.
 
+### Notifications for Tomo for iOS
+
+What the owner sets up and when a push goes out: [configuration.md](configuration.md#notifications-in-tomo-for-ios). The contract with the app (`src/push/`, `src/web/api/push.ts`):
+
+- Bootstrap (both kinds) carries `push: { "available": true }` while a relay is set and its key is readable. Without the field the app offers no switch.
+- `PUT /api/v1/push/device` `{ token, env, kid, key }`: `token` the APNs device token in hex, `env` `production` or `development`, `kid` 16 hex characters naming the key, `key` 32 bytes in base64. The same token again replaces its entry; past 8 phones the oldest goes. `DELETE` of the same path takes `{ token }`. Both answer `{ "ok": true }`; 400 `invalid_device`, 409 `push_unavailable`, 503 `persist_failed`. Usual login, headers, CSRF and epoch.
+- `POST /api/v1/presence` `{ active }` (204): the browser page is in use, or no longer. Sent every 30 s while in use; a report is good for 45 s, kept in memory per login. The app does not call it.
+- To the relay: `POST <relay>/v1/push` `{ token, env, kind, kid, enc }` with the relay's key as bearer. `kind` is `message` or `waiting` (a task's report asks something of the owner). A reply that is only a picture has no `kid` and `enc`; the phone shows its fixed line. 410 removes the phone.
+- `enc`, at most 2,800 characters: base64 of a 12-byte nonce, the AES-256-GCM ciphertext and the 16-byte tag (CryptoKit's `SealedBox(combined:)`), under `key`, with `tomo-push/1|<kind>|<kid>` as additional data. Inside, JSON: `v` 1, `ts` (seconds), `body`, and for `waiting` `title` and `task`. A fixed example is in `tests/push-seal.test.ts`.
+- To try it without a relay or a phone: `npx tsx tests/helpers/push-relay.ts` is both, against a Tomo of your own.
+
 ### Pairing by Tailscale identity
 
 Once `web.externalOrigin` is set, a device signed in to Tailscale as the owner gets the access token without typing it (the iOS app finds Tomo on the tailnet and pairs in one step). Off with `web.tailnetPairing: false`:

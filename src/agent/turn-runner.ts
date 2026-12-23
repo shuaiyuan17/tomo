@@ -13,11 +13,11 @@ import type { MessageOrigin } from "../runtime/session.js";
 import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./sdk-result.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
-import { attachmentRefusalReason } from "./private-memory-guard.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { isNothingSent, partsSent } from "../channels/types.js";
 import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { formatInboundStamp } from "./inbound-markers.js";
+import { excerptOf, suppressedAttachmentsNote, unansweredNote, withheldAttachmentsNote } from "./turn-notes.js";
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
@@ -130,6 +130,8 @@ interface ReplyTurnDelivery extends SuppressedOutput {
    * for a summoned group's turn), which picks the gate and the shorter cap.
    */
   voiceReply?: { group: boolean; spoken: boolean };
+  /** See ReplyContext.fromApp. */
+  fromApp?: boolean;
 }
 
 /** Delivery to a target resolved before the turn (cron turns). */
@@ -175,25 +177,6 @@ function blockRetryDelay(err: unknown, base: number): number {
     return Math.min(Math.max(base, retryAfter * 1000), MAX_BLOCK_RETRY_DELAY_MS);
   }
   return base;
-}
-
-function excerptOf(text: string, max = 160): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > max ? `"${line.slice(0, max)}…"` : `"${line}"`;
-}
-
-/** The note for attachments named in a turn whose output is never delivered (a heartbeat, a sub-session report; `strict`: a strict-delivery group's reply). */
-function suppressedAttachmentsNote(paths: readonly string[], strict = false): string {
-  const shown = paths.slice(0, 5).map((path) => excerptOf(path, 120)).join(", ") + (paths.length > 5 ? `, and ${paths.length - 5} more` : "");
-  return `[not delivered] ${strict ? "Your reply in a strict-delivery chat" : "A background turn's reply"} named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}), `
-    + `but that turn's text is never delivered, so nobody received ${paths.length === 1 ? "it" : "them"}. To show ${paths.length === 1 ? "it" : "them"}, send with send_message.`;
-}
-
-/** The next turn's note for attachments a block named that the turn's audience may not read: dropped before the send, the rest delivered. */
-function withheldAttachmentsNote(paths: readonly string[]): string {
-  const shown = paths.slice(0, 5).map((path) => excerptOf(path, 120)).join(", ") + (paths.length > 5 ? `, and ${paths.length - 5} more` : "");
-  return `[not delivered] Your reply named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}) that this turn's audience may not read `
-    + `(${attachmentRefusalReason(paths)}), so ${paths.length === 1 ? "it was" : "they were"} not sent; the rest of the message was.`;
 }
 
 /** How one block's send went, for the post-turn `always` append (makeBlockSink). */
@@ -427,6 +410,8 @@ export interface TurnRunnerDeps {
    * (spec.errors.ownerNotice). Fire-and-forget; must not throw.
    */
   reportSuppressedError?(sessionKey: string, target: OwnerNoticeTarget, detail: string): void;
+  /** The reply to a message from Tomo for iOS is in the conversation (`text` without its attachment tags): tell the phone. */
+  pushReply?(sessionKey: string, text: string): void;
   /** Every turn's outcome, after it ends (ok as returned by runTurn). */
   recordTurnOutcome?(sessionKey: string, ok: boolean): void;
 }
@@ -438,13 +423,6 @@ export interface TurnRunnerDeps {
  */
 export function originForSource(source: TurnSource): MessageOrigin {
   return source === "user" ? { kind: "human" } : { kind: "unclassified" };
-}
-
-const UNANSWERED_EXCERPT_CHARS = 600;
-
-function unansweredNote(prompt: string): string {
-  const excerpt = prompt.length > UNANSWERED_EXCERPT_CHARS ? `${prompt.slice(0, UNANSWERED_EXCERPT_CHARS)}…` : prompt;
-  return `The turn that was running when this message arrived failed, so it may not have been answered. Answer it now if it still needs one:\n${excerpt}`;
 }
 
 /** The ledger source a turn gets when its builder does not name one. */
@@ -611,7 +589,7 @@ export class TurnRunner {
     const channel = delivery.kind === "deferred-send" ? "" : delivery.channel.name;
     spec.replyContext = { turnId: spec.requestId ?? randomUUID(), channel, requestId: spec.requestId,
       interactive: spec.source === "user" && delivery.kind === "reply", usage: usageAttributionFor(spec),
-      ...(reply?.voiceReply ? { voice: reply.voiceReply.spoken } : {}) };
+      ...(reply?.voiceReply ? { voice: reply.voiceReply.spoken } : {}), ...(reply?.fromApp ? { fromApp: true } : {}) };
     const sink = this.makeBlockSink(spec);
     let rawResponse: string;
     try {
@@ -764,8 +742,9 @@ export class TurnRunner {
       const target = this.resolveSendTarget(delivery);
       // Routed to the app (agent/doorbell.ts), the error is only seen once it
       // is recorded there; a chat shows it as sent, as before.
-      if (target && await this.sendError(spec, target, visibleError) && Doorbell.isRouted(target.channel)) {
-        this.appendTranscript(spec, visibleError, target.channel.name);
+      if (target && await this.sendError(spec, target, visibleError)) {
+        if (Doorbell.isRouted(target.channel)) this.appendTranscript(spec, visibleError, target.channel.name);
+        this.pushReply(spec, visibleError);
       }
       await stopTyping({ clear: true });
       return false;
@@ -829,6 +808,7 @@ export class TurnRunner {
       }
     }
     await stopTyping({ clear: true });
+    this.pushReply(spec, deliverText);
     // The spoken reply follows the text, made from what the chat shows (not
     // raw model text); nothing for a stopped turn or a failed or withheld send.
     // Inside the turn, holding the queue: detached, the voice and its record
@@ -842,6 +822,13 @@ export class TurnRunner {
     }
     this.maybeRequestRestate(spec, delivery);
     return true;
+  }
+
+  /** Once per turn, by the turn that owns the reply; not one the owner stopped. */
+  private pushReply(spec: TurnSpec, text: string): void {
+    const answered = spec.replyContext;
+    if (!answered?.fromApp || answered.channel !== "web" || answered.stopped || spec.joined) return;
+    this.deps.pushReply?.(spec.key, extractAttachments(text, () => true).cleanText);
   }
 
   /** Record a voice reply's audio like any attachment, so the web history keeps it. */
@@ -1169,12 +1156,14 @@ export class TurnRunner {
     try {
       if (shownWith !== undefined) {
         if (target) this.appendTranscript(spec, shownWith, target.channel.name);
+        this.pushReply(spec, shownWith);
       } else if (target && await this.sendError(spec, target, visibleError)) {
         // A delivered message must be recorded, whatever it says. This
         // is also the entry that follows the turn's already-shipped blocks on a
         // turn that died mid-delivery, so recall reads back what the owner
         // actually saw: the blocks, then the failure.
         this.appendTranscript(spec, visibleError, target.channel.name);
+        this.pushReply(spec, visibleError);
       }
     } finally {
       await stopTyping({ clear: true });

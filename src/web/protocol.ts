@@ -12,6 +12,7 @@ import type { SummaryBlock } from "../lcm/summary-reader.js";
 import type { MessageReaction } from "../channels/types.js";
 import { WEB_REPLY_TEXT_LIMIT } from "./reply-limits.js";
 import { MCP_LIVE_NAME_RE, SERVER_NAME_RE } from "../mcp/names.js";
+import { pushDeviceSchema } from "../push/device.js";
 import { groupPolicyEntrySchema } from "../config-group-policies.js";
 import type { GroupPolicyState, PolicySaveResult } from "../permissions/policy-edit.js";
 
@@ -733,6 +734,8 @@ export interface WebBootstrap extends WebCatalog {
   permissionRequests?: WebPermissionRequest[];
   /** The open browser takeover's card, so a reload still shows it (absent: none, or an older daemon). */
   takeovers?: WebTakeover[];
+  /** Can this Tomo push to Tomo for iOS (`push.relay` and its key are set)? Absent: no relay, or an older daemon. */
+  push?: { available: boolean };
 }
 /** One tick of the read-only screen view: a JPEG when live, otherwise why there is none. */
 export interface WebScreenFrame { status: "live" | "locked" | "away" | "unconfirmed" | "unavailable" | "too_large"; capturedAt: number; jpeg?: string }
@@ -1132,6 +1135,7 @@ export function clipSearchQuery(query: string): string {
   return out;
 }
 
+export const presenceSchema = z.object({ active: z.boolean() }).strict();
 const browserSessionId = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 /** This is a closed RPC protocol, never a generic method/file/command proxy. */
 export const rpcSchema = z.discriminatedUnion("method", [
@@ -1198,6 +1202,11 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("subsession-message"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionMessageSchema, groups: z.literal(true).optional() }).strict(),
   z.object({ method: z.literal("subsession-done"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionDoneSchema, groups: z.literal(true).optional() }).strict(),
   ...SPACE_RPCS,
+  /** A phone's notifications on (or renewed), and off (src/push/). */
+  z.object({ method: z.literal("push-register"), epoch: z.uuid(), device: pushDeviceSchema }).strict(),
+  z.object({ method: z.literal("push-unregister"), epoch: z.uuid(), token: pushDeviceSchema.shape.token }).strict(),
+  /** Is the page of this login (a digest of its cookie) in use right now? */
+  z.object({ method: z.literal("presence"), epoch: z.uuid(), login: z.string().regex(/^[0-9a-f]{64}$/), active: z.boolean() }).strict(),
   /** Revoke a group's Always allow, for the permission broker. */
   z.object({ method: z.literal("permission-revoke"), epoch: z.uuid(), grantId: permissionRevokeSchema.shape.grantId }).strict(),
   /** The owner pressed Take over on the card: which space and tab the web process's bridge binds. */
@@ -1218,7 +1227,7 @@ export function rpcTimeoutMs(method: Rpc["method"]): number {
   return method === "usage" ? USAGE_RPC_TIMEOUT_MS
     : method === "mcp-reconnect" || method === "mcp-login" || method === "mcp-login-complete" ? MCP_RECONNECT_RPC_TIMEOUT_MS : RPC_TIMEOUT_MS;
 }
-export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests" | "takeovers">;
+export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests" | "takeovers" | "push">;
 export type WebStreamSnapshot = WebSnapshot & { resync: boolean };
 export interface WebSync { snapshot: WebSnapshot; replay: EventEnvelope[] | null }
 /** Daemon answer to the `task` RPC. `sessionKey` stays inside the web process. */

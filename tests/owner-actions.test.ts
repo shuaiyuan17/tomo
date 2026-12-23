@@ -259,6 +259,8 @@ describe("the app's writes", () => {
     "acceptTakeover", "takeoverTicket", "takeoverInput", "finishTakeover",
     // Nothing of the owner's changes.
     "dismiss", "upload", "discardStagedUpload", "reconnectMcp", "mcpLogin", "completeMcpLogin",
+    // The phone registers itself; a page says it is in use.
+    "registerDevice", "unregisterDevice", "presence",
     // The session's own prompt says which model it runs on.
     "switchModel",
   ];

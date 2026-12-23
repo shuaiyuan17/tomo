@@ -7,7 +7,8 @@ import { log } from "../logger.js";
 import type { McpOAuthManager } from "../mcp/oauth.js";
 import type { PermissionBroker } from "../permissions/broker.js";
 import type { OwnerRouter } from "../router.js";
-import { isSpaceSessionKey, rawSessionKey } from "../sessions/keys.js";
+import type { LastSource } from "../sessions/types.js";
+import { isDmSessionKey, isSpaceSessionKey, rawSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
 import type { BlockedInboundLog } from "./blocked-inbound-log.js";
 import type { InboundQueue, InboxCustody } from "./inbound-queue.js";
@@ -31,6 +32,8 @@ export interface InboundDispatcherDeps {
   blockedInbound: Pick<BlockedInboundLog, "record">;
   credentialBroker: Pick<CredentialBroker, "handleInbound"> | null;
   permissionBroker: Pick<PermissionBroker, "handleInbound">;
+  /** The owner wrote on their own conversation from the app or the web UI. */
+  noteSource(sessionKey: string, source: LastSource): void;
   mcpOAuthManager: Pick<McpOAuthManager, "completeAuthorizationFromChat">;
   taskRouting: Pick<TaskOwnerRouting, "enabled" | "routeOwnerToTask">;
   custody: InboxCustody;
@@ -95,7 +98,11 @@ export class InboundDispatcher {
     }
 
     let resolution = this.deps.router.resolve(channel.name, message.chatId, isGroup);
-    if (channel.name === "web") resolution.replyTarget = { channelName: "web", chatId: message.id };
+    if (channel.name === "web") {
+      resolution.replyTarget = { channelName: "web", chatId: message.id };
+      // Not a space, nor a legacy key whose adoption is deferred (router.resolve).
+      if (isDmSessionKey(resolution.sessionKey)) this.deps.noteSource(resolution.sessionKey, message.client === "ios" ? "ios" : "web");
+    }
     if (taskKey) resolution = { ...resolution, sessionKey: taskKey };
 
     let inboxId: string | undefined;

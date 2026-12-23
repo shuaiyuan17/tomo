@@ -398,12 +398,31 @@ By default a message you send while Tomo is mid-task is steered into the running
 |---|---|
 | `"chat"` (default) | The full message goes to the private chat you last wrote from (Telegram or iMessage). |
 | `"app"` | The message goes to your conversation in the web UI and iOS app; your chat gets one fixed line ("Something new for you. Open the app to read it.", never the message) so your phone rings. Messages close together ring once: the first after about two seconds, then at most once a minute. The line is sent whether or not you already read it. |
-| `"app-only"` | As `"app"`, without the line: nothing rings (Tomo has no push notifications of its own). |
+| `"app-only"` | As `"app"`, without the line: nothing rings, unless a phone gets [notifications](#notifications-in-tomo-for-ios). |
 
 - **Replies are not affected.** A turn answering your message (any channel, web included) replies where it came from, and its `send_message` to you goes to your chat. A message you send while a routed turn runs waits and gets its own reply turn in your chat. `edit_message` and `unsend_message` without a match never pick the line. Groups and anything a group started (its scheduled job, a summoned group's turn) are not affected. A `send_message` naming a channel (`imessage:<handle>`) goes there. After you give a credential Tomo asked for in your chat, the answer comes back there.
 - **Pictures and files** still go to your chat; they show in the app too.
 - **Fallback.** With the web UI not running (`web` off or its server down), everything goes to your chat in full, as with `"chat"`; so does a message that cannot be written to your conversation (a full disk), without the line. Whether the iOS app is paired cannot be seen from the Mac: with the web UI running, the conversation holds the message until the app or a browser opens it.
 - In the app and web UI they show with the channel "App"; a `send_message` and a notice carry the "sent on its own" label.
+
+### Notifications in Tomo for iOS
+
+Off until a push relay is set. Apple takes notifications only from the app's own developer account, so Tomo hands them to a relay that holds that account's key; whoever runs one gives you a relay line, `https://<relay>#<key>`. In `tomo config`, under Push, paste it: Tomo asks the relay whether it takes the key, writes the address to `push.relay` in `config.json` and the key to the macOS Keychain. Restart Tomo, then switch notifications on in the app; it registers the phone with this Tomo.
+
+With at least one phone registered:
+
+| Your last message to Tomo was sent from | The reply | A message Tomo sends on its own |
+|---|---|---|
+| Telegram or iMessage | In that chat, no push | As `proactiveDelivery` says, but the ring (`"app"`, and now also `"app-only"`) is a push |
+| Tomo for iOS | In the app, and a push | In your conversation, and a push |
+| The web UI | In the web UI, no push | In your conversation, and a push; no push while the web UI is in use |
+
+- **One or the other.** A push the relay did not take for any phone (it is down, refuses, or takes over 5 s) falls back to the chat, once: the full text with `"chat"`, the fixed line with `"app"`, nothing with `"app-only"`. A reply's fallback is the line, since the reply is already in the app.
+- **In use** means a browser tab that is visible, has the focus, and saw the pointer, a key or a scroll in the last two minutes. The app never counts.
+- Messages to and from groups are never pushed. Pictures and files go to the chat as before.
+- **What leaves your Mac.** The text is shortened, encrypted for the phone with a key only the phone and this Tomo hold, and decrypted on the phone. The relay and Apple see the phone's push token, the time, the size, and whether it is a message or a task waiting for you.
+- **How many went out.** Each push is one `"Push"` line in `~/.tomo/logs/tomo.log`, without the text: `kind`, `reply`, `sent`, and `chat` (what the chat got instead: `nothing`, `text` or `line`). `grep -c '"msg":"Push"' ~/.tomo/logs/tomo.log` counts them.
+- With no relay, no key in the Keychain or no phone registered, everything works as if this section did not exist.
 
 ## Durable inbox
 
@@ -692,6 +711,7 @@ What compaction moves out is appended to `data/sessions/_archive_<sdkSessionId>.
     subsessions.json          # Left by an older version (the sub-session tasks are in tomo.db); ignored
     permissions/              # Group permission request log
     pet.json                  # Virtual pet state
+    push-devices.json         # Phones that get notifications: push token and encryption key (0600)
     summons.json              # Active group summons
     startup.json              # How the last start went: each channel up or down and why (read by `tomo start` / `tomo status`)
     usage/YYYY-MM.ndjson      # Usage ledger: estimated cost and tokens per turn, per model

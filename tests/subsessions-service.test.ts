@@ -29,6 +29,23 @@ describe("SubsessionService", () => {
     expect(h.messageWakes).toEqual(["dm:owner"]);
   });
 
+  it("names the one task whose unread report waits for the owner, for the push", async () => {
+    const h = harness({}, working((turn, hh) => hh.service.finish(turn.key, "Done", turn.key === "task:s1" ? undefined : "Pick an album")));
+    h.service.start();
+    spawn(h, "Nothing to do");
+    await flush();
+    expect(h.service.waitingReport("dm:owner")).toBeUndefined();
+    spawn(h, "Sort the photos");
+    await flush();
+    expect(h.service.waitingReport("dm:owner")).toMatchObject({ id: "s2", title: "Sort the photos" });
+    h.notes.set("dm:owner", []);
+    expect(h.service.waitingReport("dm:owner")).toBeUndefined();
+    spawn(h, "Two");
+    spawn(h, "Three");
+    await flush();
+    expect(h.service.waitingReport("dm:owner")).toBeUndefined();
+  });
+
   it("counts a turn's tool calls with one read of the task table, and none for an unknown task", async () => {
     let reads = -1;
     const h = harness({}, (turn, hh) => {

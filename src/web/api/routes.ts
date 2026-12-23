@@ -7,6 +7,7 @@ import * as files from "./files.js";
 import * as home from "./home.js";
 import * as login from "./login.js";
 import * as mcp from "./mcp.js";
+import * as push from "./push.js";
 import * as shelf from "./shelf.js";
 import * as spaces from "./spaces.js";
 import * as streams from "./streams.js";
@@ -86,6 +87,11 @@ export const ROUTES: readonly Route[] = [
   { method: "GET", path: new RegExp(`^/api/v1/subsessions/(${SUBSESSION})$`), gate: "read", handle: tasks.subsession },
   { method: "POST", path: new RegExp(`^/api/v1/subsessions/(${SUBSESSION})/messages$`), gate: "csrf", handle: tasks.messageSubsession },
   { method: "POST", path: new RegExp(`^/api/v1/subsessions/(${SUBSESSION})/done$`), gate: "csrf", handle: tasks.markSubsessionDone },
+
+  // Notifications to Tomo for iOS, and whether the owner is at a page
+  { method: "PUT", path: "/api/v1/push/device", gate: "owner", handle: push.registerDevice },
+  { method: "DELETE", path: "/api/v1/push/device", gate: "owner", handle: push.unregisterDevice },
+  { method: "POST", path: "/api/v1/presence", gate: "owner", handle: push.presence },
 
   // Home
   { method: "GET", path: "/api/v1/home", gate: "read", handle: home.home },

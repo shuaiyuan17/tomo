@@ -33,6 +33,8 @@ import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsession, WebSub
 import type { WebCredentialRequest, WebCredentialResult, WebCredentialSubmit, WebHome, WebModelChangeResult, WebModelView, WebPermissionDecision, WebPermissionRequest, WebPermissionResult, WebPermissionRevokeResult, WebVoiceSettings } from "../web/protocol.js";
 import type { WebTakeover, WebTakeoverEnding, WebTakeoverTarget } from "../web/takeover-protocol.js";
 import { modelLabel } from "../models.js";
+import type { PushDevice } from "../push/device.js";
+import type { PushService } from "../push/service.js";
 import { formatReactionMarker, formatReplyContextMarker } from "./text-utils.js";
 import { formatShelfMarker, shelfRefAt } from "../shelf/ask.js";
 import { formatTodoMarker, todoRef } from "../todos/ask.js";
@@ -77,6 +79,9 @@ export interface WebPermissionAccess {
   /** Take back an Always allow by grant id: "unknown" (no such grant), or whether config.json was written. */
   revoke(grantId: string): "revoked" | "unknown" | "unwritable";
 }
+
+/** The push service as a phone and a page reach it (src/push/service.ts). */
+export type WebPushAccess = Pick<PushService, "available" | "register" | "unregister"> & { presence: Pick<PushService["presence"], "report"> };
 
 /** The browser takeover service as the card and viewer reach it (src/browser-takeover/service.ts). */
 export interface WebTakeoverAccess {
@@ -232,6 +237,8 @@ export interface WebChannelOptions {
   takeovers?: WebTakeoverAccess;
   /** The owner's sub-sessions (Tasks rail, and writing to one); absent: sub-sessions are off. */
   subsessions?: WebSubsessionAccess;
+  /** Notifications to Tomo for iOS; absent: none (409 on a registration). */
+  push?: WebPushAccess;
   /** Where Tomo's reactions on web messages are kept (JSON); absent: in memory only. */
   reactionsPath?: string;
 }
@@ -307,6 +314,7 @@ export class WebChannel implements Channel {
   private readonly credentials: WebCredentialAccess | undefined;
   private readonly permissions: WebPermissionAccess | undefined;
   private readonly takeovers: WebTakeoverAccess | undefined;
+  private readonly push: WebPushAccess | undefined;
   private readonly subsessionAccess: WebSubsessionAccess | undefined;
   private subsessionTimer: ReturnType<typeof setTimeout> | undefined;
   /** Live and recently ended subagents/background tasks, per visible session. */
@@ -333,6 +341,7 @@ export class WebChannel implements Channel {
     this.credentials = options.credentials;
     this.permissions = options.permissions;
     this.takeovers = options.takeovers;
+    this.push = options.push;
     this.subsessionAccess = options.subsessions;
     this.models = options.models;
     this.voice = options.voice;
@@ -632,7 +641,32 @@ export class WebChannel implements Channel {
       ...(this.reactions.size ? { reactions: Object.fromEntries(this.reactions) } : {}),
       ...(this.credentialRequest() ? { credentialRequest: this.credentialRequest() } : {}),
       ...(this.permissionRequests().length ? { permissionRequests: this.permissionRequests() } : {}),
-      ...(this.takeoverViews().length ? { takeovers: this.takeoverViews() } : {}) };
+      ...(this.takeoverViews().length ? { takeovers: this.takeoverViews() } : {}),
+      ...(this.push?.available() ? { push: { available: true } } : {}) };
+  }
+
+  registerPushDevice(device: PushDevice): { ok: true } {
+    return this.savePush((push) => push.register(device));
+  }
+
+  unregisterPushDevice(token: string): { ok: true } {
+    return this.savePush((push) => push.unregister(token));
+  }
+
+  private savePush(change: (push: WebPushAccess) => void): { ok: true } {
+    if (!this.push?.available()) throw new WebError(409, "push_unavailable");
+    try {
+      change(this.push);
+    } catch (err) {
+      log.error({ code: (err as NodeJS.ErrnoException).code }, "Push devices could not be saved");
+      throw new WebError(503, "persist_failed");
+    }
+    return { ok: true };
+  }
+
+  reportPresence(login: string, active: boolean): { ok: true } {
+    this.push?.presence.report(login, active);
+    return { ok: true };
   }
 
   /** A deleted space's requests stay out of the list a page loads; looked up by id, they are still there. */

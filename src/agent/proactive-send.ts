@@ -8,6 +8,7 @@ import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
 import type { ReplyTarget, SessionEntry } from "../sessions/types.js";
+import { Doorbell } from "./doorbell.js";
 import {
   dmIdentityFromSessionKey,
   dmSessionKeyForIdentity,
@@ -221,7 +222,10 @@ export class ProactiveSendService {
       replyToId = undefined;
       effect = undefined;
       effectNote = undefined;
-      routedNote = `Note: this went to the owner's conversation in the app and web UI (proactiveDelivery is "${config.proactiveDelivery}"), not to their ${replyTarget.channelName} chat${config.proactiveDelivery === "app" ? ", which got a short ping without the text" : ""}. Pictures and files still went to that chat.`;
+      const why = config.proactiveDelivery === "chat" ? "they last wrote from there" : `proactiveDelivery is "${config.proactiveDelivery}"`;
+      const told = Doorbell.pushes(channel) ? " (a notification tells them, unless they are at the web UI)"
+        : config.proactiveDelivery === "app" ? ", which got a short ping without the text" : "";
+      routedNote = `Note: this went to the owner's conversation in the app and web UI (${why}), not to their ${replyTarget.channelName} chat${told}. Pictures and files still went to that chat.`;
     }
 
     /** Per-piece outcome in model order, set only when something failed. */

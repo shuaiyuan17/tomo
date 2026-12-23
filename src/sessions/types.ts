@@ -110,6 +110,9 @@ export interface ModelCounters {
   costUsd: number;
 }
 
+/** Where the owner wrote from, when not a chat: Tomo for iOS or the web UI. */
+export type LastSource = "ios" | "web";
+
 export interface ReplyTarget {
   channelName: string;
   chatId: string;
@@ -169,6 +172,8 @@ export interface SessionEntry {
   usageBaseline?: UsageBaseline;
   /** Reply routing target for unified multi-channel sessions */
   replyTarget?: ReplyTarget;
+  /** The owner's last message came from Tomo for iOS or the web UI, not `replyTarget`'s chat (absent). */
+  lastSource?: LastSource;
   /** The raw `<channel>:<chatId>` key before a re-key to `dm:`; for iMessage the GUID key cron jobs go back to, which the handle cannot rebuild. */
   migratedFrom?: string;
   /** Display title for groups (or any session that has a friendly name). */

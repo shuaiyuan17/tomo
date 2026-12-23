@@ -18,6 +18,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const value = await response.json().catch(() => ({}));
     throw new ApiError(response.status, value.error ?? "unavailable", stringFields(value));
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -40,8 +41,8 @@ export async function readBootstrap(signal?: AbortSignal): Promise<WebBootstrap>
  * epoch; an uncertain transport failure must never resubmit.
  */
 export async function mutate<T>(path: string, method: "POST" | "PUT" | "PATCH" | "DELETE", input: unknown,
-  bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<T> {
-  const send = (csrfToken: string) => api<T>(path, { method, headers: {
+  bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>, keepalive = false): Promise<T> {
+  const send = (csrfToken: string) => api<T>(path, { method, keepalive, headers: {
     "content-type": "application/json", "x-tomo-csrf": csrfToken, "x-tomo-epoch": bootstrap.epoch,
   }, body: JSON.stringify(input) });
   try { return await send(bootstrap.csrfToken); }
@@ -60,6 +61,11 @@ export function sendMessage(input: MessageInput, bootstrap: WebBootstrap, refres
 /** The owner dealt with an interrupted request: its bubble goes, the record stays. */
 export function dismissRequest(requestId: string, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebRequest> {
   return mutate<WebRequest>(`/messages/${requestId}/dismiss`, "POST", {}, bootstrap, refresh);
+}
+
+/** Somebody is at this page, or no longer (presence.ts). Sent also as the page goes away. */
+export function reportPresence(active: boolean, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<void> {
+  return mutate<void>("/presence", "POST", { active }, bootstrap, refresh, true);
 }
 
 /** A picture of Tomo's home, answering a `home-look` (only ever then). */

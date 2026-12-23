@@ -14,6 +14,7 @@ import type { SessionStore } from "../sessions/index.js";
 import { isGroupSessionKey, replyTargetFromRawSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { BackgroundTurns } from "./background-turns.js";
+import type { Doorbell } from "./doorbell.js";
 import type { OwnerNotices } from "./owner-notices.js";
 import type { SessionAccess } from "./session-access.js";
 import type { TurnScope } from "./turn-scope.js";
@@ -32,8 +33,8 @@ interface BrokerParts {
 }
 
 /** The broker when `credentialBroker.enabled`, else null. */
-export function createCredentialBroker(parts: BrokerParts & { ownerNotices: Pick<OwnerNotices, "sendNotification"> }): CredentialBroker | null {
-  const { router, getChannel, backgroundTurns, ownerNotices } = parts;
+export function createCredentialBroker(parts: BrokerParts & { ownerNotices: Pick<OwnerNotices, "sendNotification">; doorbell: Pick<Doorbell, "routes"> }): CredentialBroker | null {
+  const { router, getChannel, backgroundTurns, ownerNotices, doorbell } = parts;
   if (!config.credentialBroker?.enabled) return null;
   const broker = new CredentialBroker({
     backend: new KeychainBackend(),
@@ -46,7 +47,7 @@ export function createCredentialBroker(parts: BrokerParts & { ownerNotices: Pick
       // routed to the app (agent/doorbell.ts): the owner is there, mid-request.
       // A request asked on the web card has no chat to pin: it is the app already.
       // With the doorbell off nothing is pinned.
-      const pinned = config.proactiveDelivery !== "chat" && origin.channel !== "web" ? { deliveryTarget: { channelName: origin.channel, chatId: origin.chatId } } : {};
+      const pinned = doorbell.routes() && origin.channel !== "web" ? { deliveryTarget: { channelName: origin.channel, chatId: origin.chatId } } : {};
       backgroundTurns.handleCronMessage(formatTomoEvent("credential", neutralizeTomoEventTags(body), { name: "result" }), sessionKey, { showTyping: false, ...pinned })
         .catch((err) => log.error({ err, sessionKey }, "Credential result turn failed to queue"));
     },

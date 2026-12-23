@@ -368,6 +368,7 @@ export class InboundTurns {
         passiveListen: isPassiveGroup,
         ...(strict ? { strictDelivery: { addressed: items.some((it) => it.message.isMentioned === true) } } : {}),
         ...(ownItem ? { voiceReply: { group: isGroup && !isDm, spoken: spokenTurn } } : {}),
+        ...(isDm && last.message.client === "ios" ? { fromApp: true } : {}),
         ...(inboxHooks ? { inboxHooks } : {}),
         ...(turn.webRequestId ? { webRequestId: turn.webRequestId } : {}),
       });
@@ -433,6 +434,7 @@ export class InboundTurns {
         steer: req.steer,
         steerAudience: req.steerAudience,
         ...(req.voiceReply ? { voiceReply: req.voiceReply } : {}),
+        ...(req.fromApp ? { fromApp: true } : {}),
         ...(onUnsent ? { suppressDelivery: true, suppressedLog: "Reply text kept out of the chat (strict delivery: the group hears send_message only)", onSuppressedResponse: onUnsent } : {}),
       },
       silentMatcher: isSilentReply,

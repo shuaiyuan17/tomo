@@ -28,6 +28,8 @@ export interface OwnerNoticesDeps {
   routeNotice?(target: { channel: Channel; chatId: string }): { channel: Channel; chatId: string };
   /** Record a routed notice in the owner's conversation (the transcript the app reads). Throws when it could not be written. */
   recordNotice?(text: string, channelName: string): void;
+  /** A recorded notice was handed to the app (Doorbell.recorded). */
+  noticeHandedOver?(): void;
 }
 
 /**
@@ -171,6 +173,7 @@ export class OwnerNotices {
         return;
       }
       await routed.channel.send({ chatId: routed.chatId, text });
+      this.deps.noticeHandedOver?.();
       return;
     }
     await target.channel.send({ chatId: target.chatId, text });

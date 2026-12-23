@@ -18,6 +18,7 @@ import { configCostAnalysis } from "./costs.js";
 import { configAnthropicAuth } from "./auth.js";
 import { configLanguage } from "./language.js";
 import { configProactiveDelivery } from "./proactive.js";
+import { configPush } from "./push.js";
 
 export const configCommand = new Command("config")
   .description("Interactive configuration")
@@ -112,6 +113,7 @@ async function runConfig(): Promise<void> {
         { value: "sessions", label: "Sessions", hint: "view and configure sessions" },
         { value: "language", label: "Language", hint: "English or 简体中文, for Tomo's own messages" },
         { value: "proactive", label: "Proactive messages", hint: "your chat, or the app with a ping" },
+        { value: "push", label: "Push / 推送", hint: "notifications in Tomo for iOS, through a relay" },
       ];
       // These read no config at all, so they stay available.
       options.push(
@@ -143,6 +145,7 @@ async function runConfig(): Promise<void> {
         if (choice === "sessions") await configSessions();
         if (choice === "language") await configLanguage();
         if (choice === "proactive") await configProactiveDelivery();
+        if (choice === "push") await configPush();
         if (choice === "cron") await configCron();
         if (choice === "costs") await configCostAnalysis();
         if (choice === "autostart") await configAutostart();

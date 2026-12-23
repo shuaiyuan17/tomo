@@ -1,0 +1,384 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const relayKey = vi.hoisted(() => ({ value: null as string | null }));
+vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+vi.mock("../src/credentials/store.js", async (original) => ({
+  ...await original<typeof import("../src/credentials/store.js")>(),
+  KeychainBackend: class { async get() { return relayKey.value; } async put() {} },
+}));
+
+import {
+  Agent,
+  MockChannel,
+  SessionStore,
+  agentEnv,
+  agentInternals,
+  drainQueue,
+  installAgentTestHooks,
+  makeMsg,
+  mockConfig,
+  mockSdk,
+  ownerIdentity,
+  resetConfig,
+  seedSession,
+  waitFor,
+} from "./helpers/agent-harness.js";
+import { log } from "../src/logger.js";
+import { fakePhone, startFakeRelay } from "./helpers/push-relay.js";
+
+installAgentTestHooks();
+
+const PING = "Something new for you. Open the app to read it.";
+const OWNER_KEY = "dm:shuai";
+type Mode = "chat" | "app" | "app-only";
+type Source = "chat" | "ios" | "web";
+
+class FakeWeb extends MockChannel {
+  serving = true;
+  constructor() { super("web"); }
+  ownerConversationServing(): boolean { return this.serving; }
+}
+
+let relay: Awaited<ReturnType<typeof startFakeRelay>>;
+beforeEach(async () => { relay = await startFakeRelay(); relayKey.value = `${relay.address}#${relay.key}`; });
+afterEach(async () => { await relay.close(); });
+
+let sent = 0;
+/** The owner writes from the app or the web UI. */
+async function write(agent: Agent, web: FakeWeb, source: "ios" | "web", text = "hi"): Promise<string> {
+  const id = `00000000-0000-4000-8000-${String(++sent).padStart(12, "0")}`;
+  await web.simulateMessage(makeMsg({ id, chatId: "owner", text, ...(source === "ios" ? { client: "ios" } : {}) }));
+  await drainQueue(agent);
+  return id;
+}
+
+/** `phones`: how many are registered; the owner's last message came from `source`, and what that did is forgotten. */
+async function setup({ mode = "chat", source = "chat", phones = 1, webActive = false, configured = true }: { mode?: Mode; source?: Source; phones?: number; webActive?: boolean; configured?: boolean } = {}) {
+  resetConfig({ identities: [ownerIdentity("shuai", { telegram: "12345" })], proactiveDelivery: mode, push: { relay: configured ? relay.address : null } } as never);
+  const agent = new Agent();
+  const tg = new MockChannel("telegram");
+  const web = new FakeWeb();
+  agent.addChannel(tg);
+  agent.addChannel(web);
+  await seedSession(agent, tg);
+  if (source !== "chat") await write(agent, web, source);
+  for (let i = 0; i < phones; i++) { const phone = fakePhone(); relay.phones.push(phone); agent.push.register(phone); }
+  if (webActive) agent.push.presence.report("login", true);
+  tg.clearDelivered();
+  web.clearDelivered();
+  return { agent, tg, web };
+}
+
+/** Everything still on its way to the phone or the chat, now. */
+async function settle(agent: Agent): Promise<void> {
+  await agentInternals(agent).doorbell.flush();
+}
+
+function lastAssistant(): { content: string; channel?: string } | undefined {
+  const { messages } = new SessionStore(mockConfig.sessionsDir, 50, mockConfig.sdkSessionsDir).get(OWNER_KEY);
+  return [...messages].reverse().find((m) => m.role === "assistant") as { content: string; channel?: string } | undefined;
+}
+
+const pushed = () => relay.pushes.map((p) => p.note?.body);
+const texts = (channel: MockChannel) => channel.sent.map((m) => m.text);
+
+/** The three ways Tomo speaks to the owner unasked. */
+const UNASKED: Array<[string, (agent: Agent) => Promise<unknown>]> = [
+  ["a send_message", (agent) => agent.toolPorts.send.sendToSession("owner", "the news")],
+  ["a scheduled job", (agent) => { mockSdk.responseFn = () => "the news"; return agent.handleCronMessage("job", OWNER_KEY); }],
+  ["a notice", (agent) => agent.notifyOwner("the news" as never)],
+];
+
+describe.each(UNASKED)("%s, by where the owner last wrote from", (_name, speak) => {
+  it.each([
+    { source: "chat", webActive: false, phone: false },
+    { source: "chat", webActive: true, phone: false },
+    { source: "ios", webActive: false, phone: true },
+    { source: "ios", webActive: true, phone: true },
+    { source: "web", webActive: false, phone: true },
+  ] as const)("$source, web in use: $webActive → phone: $phone, else the chat", async ({ source, webActive, phone }) => {
+    const { agent, tg } = await setup({ source, webActive });
+    await speak(agent);
+    await settle(agent);
+    expect(pushed()).toEqual(phone ? ["the news"] : []);
+    expect(texts(tg)).toEqual(phone ? [] : ["the news"]);
+    if (phone) expect(lastAssistant()).toMatchObject({ content: expect.stringContaining("the news") as string, channel: "app" });
+    else expect(lastAssistant()?.channel).not.toBe("app");
+    await agent.stop();
+  });
+
+  it("web, and the web UI is in use → only in the conversation", async () => {
+    const { agent, tg } = await setup({ source: "web", webActive: true });
+    await speak(agent);
+    await settle(agent);
+    expect(pushed()).toEqual([]);
+    expect(texts(tg)).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ content: expect.stringContaining("the news") as string, channel: "app" });
+    await agent.stop();
+  });
+
+  it.each(["ios", "web"] as const)("%s, without a phone or a relay → the chat, as without push", async (source) => {
+    for (const without of [{ phones: 0 }, { configured: false }]) {
+      const { agent, tg } = await setup({ source, ...without });
+      await speak(agent);
+      await settle(agent);
+      expect(texts(tg)).toEqual(["the news"]);
+      expect(relay.pushes).toEqual([]);
+      expect(lastAssistant()?.channel).not.toBe("app");
+      await agent.stop();
+    }
+  });
+
+  it("no phone could be reached → the whole text in the chat, once", async () => {
+    const { agent, tg } = await setup({ source: "ios", phones: 2 });
+    relay.answer = () => 502;
+    await speak(agent);
+    await settle(agent);
+    expect(relay.pushes).toHaveLength(2);
+    expect(texts(tg)).toEqual(["the news"]);
+    await agent.stop();
+  });
+
+  it("the web UI is not served → the chat", async () => {
+    const { agent, tg, web } = await setup({ source: "ios" });
+    web.serving = false;
+    await speak(agent);
+    await settle(agent);
+    expect(pushed()).toEqual([]);
+    expect(texts(tg)).toEqual(["the news"]);
+    await agent.stop();
+  });
+});
+
+describe("the reply to the owner's message", () => {
+  it.each([true, false])("from the app: one push once it is written (web in use: %s)", async (webActive) => {
+    const { agent, tg, web } = await setup({ webActive });
+    mockSdk.responseFn = () => "**Yes**, at noon";
+    const id = await write(agent, web, "ios");
+    await settle(agent);
+    expect(web.sent).toEqual([expect.objectContaining({ chatId: id, text: "**Yes**, at noon" })]);
+    expect(pushed()).toEqual(["Yes, at noon"]);
+    expect(texts(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it.each([true, false])("from the web UI: no push (in use: %s)", async (webActive) => {
+    const { agent, tg, web } = await setup({ webActive });
+    mockSdk.responseFn = () => "yes";
+    await write(agent, web, "web");
+    await settle(agent);
+    expect(texts(web)).toEqual(["yes"]);
+    expect(relay.pushes).toEqual([]);
+    expect(texts(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it("from the chat: in the chat, no push, also when the app was last before", async () => {
+    const { agent, tg } = await setup({ source: "ios" });
+    mockSdk.responseFn = () => "yes";
+    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "lunch?" }));
+    await drainQueue(agent);
+    // The chat is where the owner is again.
+    await agent.toolPorts.send.sendToSession("owner", "and one more thing");
+    await settle(agent);
+    expect(texts(tg)).toEqual(["yes", "and one more thing"]);
+    expect(relay.pushes).toEqual([]);
+    await agent.stop();
+  });
+
+  it.each([
+    ["chat", [PING]], ["app", [PING]], ["app-only", []],
+  ] as const)("no phone could be reached (%s) → the chat gets the line at most, never the text", async (mode, chat) => {
+    const { agent, tg, web } = await setup({ mode });
+    relay.answer = () => 502;
+    mockSdk.responseFn = () => "yes";
+    await write(agent, web, "ios");
+    await settle(agent);
+    expect(texts(web)).toEqual(["yes"]);
+    expect(texts(tg)).toEqual(chat);
+    await agent.stop();
+  });
+
+  it("is not pushed when there is nothing to read, or when Tomo stays silent", async () => {
+    const { agent, tg, web } = await setup();
+    mockSdk.responseFn = () => "NO_REPLY";
+    await write(agent, web, "ios");
+    await settle(agent);
+    expect(relay.pushes).toEqual([]);
+    expect(texts(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it("pushes the error that came instead", async () => {
+    const { agent, web } = await setup();
+    mockSdk.responseFn = () => "API Error: 429 rate limited";
+    await write(agent, web, "ios");
+    await settle(agent);
+    expect(pushed()).toEqual([texts(web).at(-1)]);
+    await agent.stop();
+  });
+
+  it.each([
+    ["web", "ios", "answers"], ["ios", "ios", "answers"], ["ios", "web", "answers"], ["ios", "ios", "fails"],
+  ] as const)("to a message from %s and one from %s that joined its turn, which %s: one push", async (first, second, outcome) => {
+    const { agent, tg, web } = await setup();
+    if (outcome === "fails") mockSdk.nextResult = { subtype: "error_during_execution", is_error: true, errors: ["Synthetic turn failure"] };
+    mockSdk.steerEcho = true;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    mockSdk.responseFn = async (text) => { if (text.includes("FIRST")) await gate; return "both answered"; };
+    const running = write(agent, web, first, "FIRST");
+    const live = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: unknown[]; isBusy(): boolean }> }).liveSessions.get(OWNER_KEY);
+    await waitFor(() => expect(live()?.isBusy()).toBe(true));
+    const joining = write(agent, web, second, "SECOND");
+    await waitFor(() => expect(live()?.pendingSteers).toHaveLength(1));
+    release();
+    await Promise.all([running, joining]);
+    await settle(agent);
+    expect(relay.pushes).toHaveLength(1);
+    expect(texts(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it("in a space of the owner's: no push, and the space is not where the owner last wrote from", async () => {
+    const { agent, tg, web } = await setup();
+    const space = agentInternals(agent).spaces.create("Rewrite");
+    mockSdk.responseFn = () => "in the space";
+    await web.simulateMessage(makeMsg({ id: "00000000-0000-4000-9000-000000000001", chatId: `space:${space.id}`, text: "hi", client: "ios" }));
+    await drainQueue(agent);
+    await agent.toolPorts.send.sendToSession("owner", "news");
+    await settle(agent);
+    expect(texts(web)).toEqual(["in the space"]);
+    expect(relay.pushes).toEqual([]);
+    expect(texts(tg)).toEqual(["news"]);
+    await agent.stop();
+  });
+});
+
+describe("groups", () => {
+  it("neither their turns nor what they are sent reaches the phone", async () => {
+    const { agent, tg } = await setup({ source: "ios" });
+    mockConfig.passiveGroups = { telegram: ["-100"] };
+    mockSdk.responseFn = () => "hello group";
+    await tg.simulateMessage(makeMsg({ chatId: "-100", isGroup: true, isMentioned: true, text: "hi Tomo" }));
+    await drainQueue(agent);
+    await agent.handleCronMessage("job", "telegram:-100");
+    await settle(agent);
+    expect(tg.sent.map((m) => [m.chatId, m.text])).toEqual([["-100", "hello group"], ["-100", "hello group"]]);
+    expect(relay.pushes).toEqual([]);
+    // A group's message is not where the owner last wrote from.
+    await agent.toolPorts.send.sendToSession("owner", "news");
+    await settle(agent);
+    expect(pushed()).toEqual(["news"]);
+    await agent.stop();
+  });
+});
+
+describe("with proactiveDelivery set", () => {
+  it.each([
+    ["app", 200, []], ["app", 502, [PING]], ["app-only", 200, []], ["app-only", 502, []],
+  ] as const)("%s, relay answers %i → chat gets %j", async (mode, status, chat) => {
+    const { agent, tg } = await setup({ mode });
+    relay.answer = () => status;
+    await agent.toolPorts.send.sendToSession("owner", "the news");
+    await settle(agent);
+    expect(pushed()).toEqual(["the news"]);
+    expect(texts(tg)).toEqual(chat);
+    await agent.stop();
+  });
+
+  it("app, no phone → the line, as without push", async () => {
+    const { agent, tg } = await setup({ mode: "app", source: "ios", phones: 0 });
+    await agent.toolPorts.send.sendToSession("owner", "the news");
+    await settle(agent);
+    expect(texts(tg)).toEqual([PING]);
+    await agent.stop();
+  });
+});
+
+describe("a push", () => {
+  it("goes out for each message, in order, without waiting for others", async () => {
+    const { agent } = await setup({ source: "ios" });
+    for (const text of ["one", "two", "three"]) await agent.toolPorts.send.sendToSession("owner", text);
+    await waitFor(() => expect(pushed()).toEqual(["one", "two", "three"]));
+    await agent.stop();
+  });
+
+  it("does not go out for a message the conversation could not take: the chat has it, once", async () => {
+    const { agent, tg } = await setup({ source: "ios" });
+    const { sessions } = agentInternals(agent);
+    const append = vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("disk full"); });
+    await agent.toolPorts.send.sendToSession("owner", "one");
+    mockSdk.responseFn = () => "two";
+    await agent.handleCronMessage("job", OWNER_KEY);
+    await agent.notifyOwner("three" as never);
+    append.mockRestore();
+    await settle(agent);
+    expect(relay.pushes).toEqual([]);
+    expect(texts(tg)).toEqual(["one", "two", "three"]);
+    await agent.stop();
+  });
+
+  it("falls back to the chat when Tomo stops before a slow relay answered", async () => {
+    const { agent, tg } = await setup({ source: "ios" });
+    relay.answer = () => "silence";
+    await agent.toolPorts.send.sendToSession("owner", "the news");
+    await agent.stop();
+    expect(texts(tg)).toEqual(["the news"]);
+  });
+
+  it("names the task when the turn is about one that waits for the owner", async () => {
+    const { agent } = await setup({ source: "ios" });
+    const { subsessions } = agentInternals(agent);
+    vi.spyOn(subsessions!, "hasWakeNote").mockReturnValueOnce(true).mockReturnValue(false);
+    vi.spyOn(subsessions!, "waitingReport").mockReturnValue({ id: "s12", title: "Sort the photos" });
+    mockSdk.responseFn = async () => { await agent.toolPorts.send.sendToSession("owner", "Pick an album"); return "NO_REPLY"; };
+    agentInternals(agent).wakes.message(OWNER_KEY);
+    await drainQueue(agent);
+    await agent.toolPorts.send.sendToSession("owner", "unrelated");
+    await settle(agent);
+    expect(relay.pushes.map((p) => [p.kind, p.note?.title, p.note?.task, p.note?.body])).toEqual([
+      ["waiting", "Sort the photos", "s12", "Pick an album"], ["message", undefined, undefined, "unrelated"]]);
+    await agent.stop();
+  });
+
+  it("is one log line, countable, without the text", async () => {
+    const { agent, web } = await setup({ source: "ios" });
+    const info = vi.mocked(log.info);
+    info.mockClear();
+    await agent.toolPorts.send.sendToSession("owner", "the news");
+    await settle(agent);
+    relay.answer = () => 502;
+    mockSdk.responseFn = () => "yes";
+    await write(agent, web, "ios");
+    await settle(agent);
+    const lines = info.mock.calls.filter((call) => call[1] === "Push").map((call) => call[0]);
+    expect(lines).toEqual([
+      { kind: "message", reply: false, sent: true, chat: "nothing" }, { kind: "message", reply: true, sent: false, chat: "line" }]);
+    await agent.stop();
+  });
+});
+
+describe("where the owner last wrote from", () => {
+  it("survives a restart, next to the chat replies go to", async () => {
+    const { agent } = await setup({ source: "ios" });
+    await agent.stop();
+    const stored = JSON.parse(readFileSync(join(agentEnv.tmpDir, "sessions", "_sessions.json"), "utf8")) as { sessions: Array<{ channelKey: string }> };
+    expect(stored.sessions.find((s) => s.channelKey === OWNER_KEY)).toMatchObject({ lastSource: "ios", replyTarget: { channelName: "telegram", chatId: "12345" } });
+
+    const next = new Agent();
+    const tg = new MockChannel("telegram");
+    next.addChannel(tg);
+    next.addChannel(new FakeWeb());
+    await next.toolPorts.send.sendToSession("owner", "the news");
+    await settle(next);
+    expect(pushed()).toEqual(["the news"]);
+    expect(texts(tg)).toEqual([]);
+    await next.stop();
+  });
+});

@@ -1,0 +1,84 @@
+import { errorMessage } from "../error-text.js";
+import { log } from "../logger.js";
+import type { PushService } from "../push/service.js";
+import type { LastSource } from "../sessions/types.js";
+
+/** A task whose report asks something of the owner. */
+export interface WaitingTask { id: string; title: string }
+
+export interface PushBellDeps {
+  service: Pick<PushService, "available" | "ready" | "push" | "presence">;
+  /** Where the owner's last message on their own conversation came from; undefined: a chat. */
+  lastSource(): LastSource | undefined;
+}
+
+interface PushedMessage {
+  text: string;
+  /** The answer to what the owner asked in the app, not something sent unasked. */
+  reply?: boolean;
+  waiting?: WaitingTask;
+}
+
+/** What the chat gets when no phone could be reached: the text, the doorbell's line, or nothing. */
+export interface ChatFallback { with: "text" | "line" | "nothing"; send(): Promise<void> | void }
+
+/**
+ * The doorbell's ring as a notification in Tomo for iOS (src/push/). Decides
+ * push, nothing, or the chat after all, so the owner hears of a message once.
+ * Knows no mode and no chat: `doorbell.ts` does.
+ */
+export class PushBell {
+  private about: WaitingTask | undefined;
+
+  constructor(private readonly deps: PushBellDeps) {}
+
+  /** A push may have happened, or may yet (a relay is set). */
+  available(): boolean {
+    return this.deps.service.available();
+  }
+
+  /** There is a phone to push to. */
+  ready(): boolean {
+    return this.deps.service.ready();
+  }
+
+  /** The owner last wrote from the app or the web UI, and has a phone to push to. */
+  followsOwner(): boolean {
+    return this.deps.lastSource() !== undefined && this.ready();
+  }
+
+  /** What is sent while `run` runs is about this task. */
+  async during<T>(task: WaitingTask | undefined, run: () => Promise<T>): Promise<T> {
+    this.about = task;
+    try {
+      return await run();
+    } finally {
+      this.about = undefined;
+    }
+  }
+
+  waitingTask(): WaitingTask | undefined {
+    return this.about;
+  }
+
+  /** `giveUp`: aborted at a shutdown, which cannot wait for a slow relay. Never throws. */
+  async ring(message: PushedMessage, fallback: ChatFallback, giveUp: AbortSignal): Promise<void> {
+    if (!message.reply && this.deps.lastSource() === "web" && this.deps.service.presence.active()) {
+      log.info("Push: not sent, the owner is at the web UI");
+      return;
+    }
+    const kind = message.waiting ? "waiting" : "message";
+    const sent = await this.deps.service.push({
+      kind, body: message.text,
+      ...(message.waiting ? { title: message.waiting.title, task: message.waiting.id } : {}),
+    }, giveUp);
+    // One line per push, so they can be counted afterwards.
+    log.info({ kind, reply: message.reply === true, sent, chat: sent ? "nothing" : fallback.with }, "Push");
+    if (sent) return;
+    try {
+      await fallback.send();
+    } catch (err) {
+      log.warn({ error: errorMessage(err) }, "Push: the chat could not be reached either (the message itself is in the conversation)");
+    }
+  }
+}

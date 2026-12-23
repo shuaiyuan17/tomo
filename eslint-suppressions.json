@@ -448,11 +448,6 @@
       "count": 2
     }
   },
-  "src/web/request-journal.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/web/session-tools.ts": {
     "complexity": {
       "count": 1

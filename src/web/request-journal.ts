@@ -65,7 +65,7 @@ interface Entry extends JournalEntry { resolved?: Resolution; notified?: boolean
 
 /**
  * Dropped at settlement; every drop, restore and copy goes through this list.
- * A new field still needs its own parsing in `load()` and argument in
+ * A new field still needs its own parsing in `receivedEntry` and argument in
  * `recordReceived`.
  */
 export const PAYLOAD_KEYS = ["text", "images", "files", "reply", "shelf", "todo"] as const satisfies readonly (keyof JournalEntry)[];
@@ -90,6 +90,62 @@ class JournalUnavailableError extends Error {
   constructor(cause: unknown) { super("Web request journal is unreadable"); this.cause = cause; this.name = "JournalUnavailableError"; }
 }
 
+/**
+ * The entries a journal's text records, in order. `tornTail`: its last line
+ * was cut off mid-write (never acknowledged, so skipped); any other line that
+ * does not parse throws {@link JournalUnavailableError}.
+ */
+function replayJournal(raw: string): { entries: Map<string, Entry>; tornTail: boolean } {
+  const entries = new Map<string, Entry>();
+  const lines = raw.split("\n");
+  let last = lines.length - 1;
+  while (last >= 0 && lines[last]?.trim() === "") last--;
+  let tornTail = false;
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    let record: JournalRecord;
+    try { record = JSON.parse(line) as JournalRecord; } catch (err) {
+      if (index === last && !raw.endsWith("\n")) { tornTail = true; continue; } // never acknowledged
+      throw new JournalUnavailableError(err);
+    }
+    if (typeof record?.id === "string") applyRecord(entries, record);
+  }
+  return { entries, tornTail };
+}
+
+/** One record's change to the entries; a record naming an entry that is not there changes nothing. */
+function applyRecord(entries: Map<string, Entry>, record: JournalRecord): void {
+  if (record.op === "recv") {
+    if (typeof record.digest !== "string") return;
+    entries.delete(record.id);
+    entries.set(record.id, receivedEntry(record));
+    return;
+  }
+  const entry = entries.get(record.id);
+  if (!entry) return;
+  switch (record.op) {
+    case "state": entry.state = record.state; if (record.state !== "interrupted") dropPayload(entry); break;
+    case "resolve": entry.resolved = record.how; dropPayload(entry); break;
+    case "notified": entry.notified = true; break;
+    default: break;
+  }
+}
+
+/** A received request as its record wrote it, each payload field kept only when it has the right shape. */
+function receivedEntry(record: Extract<JournalRecord, { op: "recv" }>): Entry {
+  return { requestId: record.id, digest: record.digest, timestamp: Number(record.ts) || 0,
+    // Kept as written even when it names no space now: only a record without one is the owner's DM.
+    state: "queued", ...(record.chat !== undefined ? { chat: typeof record.chat === "string" ? record.chat.slice(0, 128) : "invalid" } : {}),
+    ...(typeof record.text === "string" ? { text: record.text } : {}),
+    ...(Array.isArray(record.images) && record.images.every((p: unknown) => typeof p === "string") ? { images: record.images.slice(0, 6) } : {}),
+    ...(Array.isArray(record.files) && record.files.every(isFiledFile) ? { files: record.files.slice(0, 6) } : {}),
+    ...(record.reply !== undefined && webReplySchema.safeParse(record.reply).success ? { reply: record.reply } : {}),
+    ...(isShelfRef(record.shelf) ? { shelf: { path: record.shelf.path, ...(typeof record.shelf.title === "string" ? { title: record.shelf.title } : {}),
+      ...(typeof record.shelf.kind === "string" ? { kind: record.shelf.kind } : {}) } } : {}),
+    ...(isTodoRef(record.todo) ? { todo: { id: record.todo.id, title: record.todo.title } } : {}) };
+}
+
+
 export class WebRequestJournal {
   private entries = new Map<string, Entry>();
   private appends = 0;
@@ -108,41 +164,7 @@ export class WebRequestJournal {
     try { raw = readFileSync(this.path, "utf8"); } catch (err) {
       if (!isEnoent(err)) throw new JournalUnavailableError(err);
     }
-    const entries = new Map<string, Entry>();
-    const lines = raw.split("\n");
-    let last = lines.length - 1;
-    while (last >= 0 && lines[last]?.trim() === "") last--;
-    let tornTail = false;
-    for (const [index, line] of lines.entries()) {
-      if (!line.trim()) continue;
-      let record: JournalRecord;
-      try { record = JSON.parse(line) as JournalRecord; } catch (err) {
-        if (index === last && !raw.endsWith("\n")) { tornTail = true; continue; } // never acknowledged
-        throw new JournalUnavailableError(err);
-      }
-      if (record?.op === "recv" && typeof record.id === "string" && typeof record.digest === "string") {
-        entries.delete(record.id);
-        entries.set(record.id, { requestId: record.id, digest: record.digest, timestamp: Number(record.ts) || 0,
-          // Kept as written even when it names no space now: only a record without one is the owner's DM.
-          state: "queued", ...(record.chat !== undefined ? { chat: typeof record.chat === "string" ? record.chat.slice(0, 128) : "invalid" } : {}),
-          ...(typeof record.text === "string" ? { text: record.text } : {}),
-          ...(Array.isArray(record.images) && record.images.every((p: unknown) => typeof p === "string") ? { images: record.images.slice(0, 6) } : {}),
-          ...(Array.isArray(record.files) && record.files.every(isFiledFile) ? { files: record.files.slice(0, 6) } : {}),
-          ...(record.reply !== undefined && webReplySchema.safeParse(record.reply).success ? { reply: record.reply } : {}),
-          ...(isShelfRef(record.shelf) ? { shelf: { path: record.shelf.path, ...(typeof record.shelf.title === "string" ? { title: record.shelf.title } : {}),
-            ...(typeof record.shelf.kind === "string" ? { kind: record.shelf.kind } : {}) } } : {}),
-          ...(isTodoRef(record.todo) ? { todo: { id: record.todo.id, title: record.todo.title } } : {}) });
-      } else if (record?.op === "state" && typeof record.id === "string") {
-        const entry = entries.get(record.id);
-        if (entry) { entry.state = record.state; if (record.state !== "interrupted") dropPayload(entry); }
-      } else if (record?.op === "resolve" && typeof record.id === "string") {
-        const entry = entries.get(record.id);
-        if (entry) { entry.resolved = record.how; dropPayload(entry); }
-      } else if (record?.op === "notified" && typeof record.id === "string") {
-        const entry = entries.get(record.id);
-        if (entry) entry.notified = true;
-      }
-    }
+    const { entries, tornTail } = replayJournal(raw);
     this.entries = entries;
     this.loaded = true;
     const interrupted: JournalEntry[] = [];

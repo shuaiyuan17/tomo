@@ -415,14 +415,6 @@
       "count": 2
     }
   },
-  "src/watch/tui/model.ts": {
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/web/bundle-files.ts": {
     "complexity": {
       "count": 1

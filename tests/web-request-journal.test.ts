@@ -348,3 +348,24 @@ describe("a request written in a space", () => {
     expect(spaceRun().unnotifiedAtStart.map((e) => e.requestId)).toEqual([inSpace]);
   });
 });
+
+describe("WebRequestJournal.load: what each record restores", () => {
+  it("reads each field of a received record as before, and applies later records to it", () => {
+    mkdirSync(dirname(path), { recursive: true });
+    const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    const lines = [
+      { op: "recv", id: id(1), digest: "d1", ts: "not a number", chat: 42, text: "hi", images: ["a.png", 3], files: "nope", reply: { bad: true }, shelf: { path: "notes/a.md" }, todo: { id: "t" } },
+      { op: "recv", id: id(2), digest: "d2", ts: 5, chat: "space:".padEnd(200, "x"), images: Array.from({ length: 8 }, (_, i) => `${i}.png`), shelf: { path: "b.md", title: "B", kind: "doc" } },
+      { op: "recv", id: id(3), digest: "d3", ts: 6, text: "later" },
+      { op: "state", id: id(3), state: "completed" },
+      { op: "recv", id: id(4), digest: "d4", ts: 7, text: "resolved" },
+      { op: "resolve", id: id(4), how: "dismissed" },
+      { op: "notified", id: id(2) },
+      { op: "state", id: id(9), state: "completed" },
+      { op: "unknown", id: id(1) },
+      { op: "recv", id: 5, digest: "d5" },
+    ];
+    writeFileSync(path, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    expect(new WebRequestJournal(path).load()).toMatchSnapshot();
+  });
+});

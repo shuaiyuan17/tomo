@@ -8,39 +8,19 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      matrix:
-        node-version: [24, 26]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ matrix.node-version }}
-          cache: npm
-      - run: npm ci
-      # What ci.yml's static job checks, once.
-      - run: npm run lint
-        if: matrix.node-version == 24
-      - run: npm run deps:check
-        if: matrix.node-version == 24
-      - run: npm run deadcode
-        if: matrix.node-version == 24
-      - run: npm run typecheck:tests
-        if: matrix.node-version == 24
-      - run: npm run build
-      - run: npm test
+  # Everything a pull request must pass, on the commit the release names: the
+  # static checks, the unit tests on both Node versions, the OpenCode contract
+  # and the browser tests. A release is cut from main, which ran them when it
+  # merged, but the tag can name any commit.
+  ci:
+    uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: test
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The token npm's trusted publishing accepts: this job only, so nothing the
-    # test job installs or runs can ask for it.
+    # ci jobs install or run can ask for it.
     permissions:
       id-token: write
       contents: read

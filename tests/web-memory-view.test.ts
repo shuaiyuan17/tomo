@@ -56,6 +56,34 @@ describe("categoryOf: first rule that matches", () => {
 });
 
 describe("the overview", () => {
+  it("reads as before for a memory with one of everything, twice over", async () => {
+    const t = Date.UTC(2026, 10, 1);
+    put("MEMORY.md", "# Index\nLikes tea.\n", t);
+    put("memory.md", topic("a second core on a case-sensitive disk"), t + 1);
+    put("people/alex.md", person("name: Alex Chen\nrelation: me"), t + 2);
+    put("people/zed.md", person("name: Zed"), t + 3);
+    put("people/amy.md", person("name: Amy"), t + 4);
+    put("groups/telegram_-100/notes.md", topic("group notes"), t + 5);
+    put("groups/telegram_-100/more.md", topic("more"), t + 6);
+    put("groups/telegram_-200/notes.md", topic("other group"), t + 7);
+    put("coffee.md", topic("coffee"), t + 8);
+    put("tea.md", "no description", t + 9);
+    put("projects/README.md", topic("what I am building"), t + 10);
+    put("projects/a.md", topic("a"), t + 11);
+    put("projects/deep/b.md", topic("b"), t + 12);
+    put("pictures/cat.png", "png", t + 13);
+    put("notes/2026-01-01.md", topic("day"), t + 14);
+    put("notes/2026-01-02.md", topic("day"), t + 15);
+    put("journal/2026-01-01.md", "a day", t + 16);
+    put("journal/2026-01-03.md", "a day", t + 17);
+    put("work/journal/2026-01-02.md", "a day", t + 18);
+    put("archive/old.md", "old", t + 19);
+    put("incoming-files/x.md", "x", t + 20);
+    put("people/sub/x.md", "x", t + 21);
+    groupNames.set("telegram_-100", { title: "Family" } as never);
+    expect(await view.overview()).toMatchSnapshot();
+  });
+
   it("sorts public memory into sections, with descriptions, counts and the owner's own card", async () => {
     put("MEMORY.md", "# Index\n\nLives in a rainy city.\n- [Secret](private/secret.md)\nLikes pour-over.\n");
     put("coffee.md", topic("Beans and brew ratios"), 3_000_000);

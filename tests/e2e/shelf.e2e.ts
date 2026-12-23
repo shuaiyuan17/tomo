@@ -561,7 +561,7 @@ it("an item's menu downloads, copies its link and deletes it (asked first) with 
   const row = page.locator('[data-shelf-item="weekly-notes.md"]');
   const menu = page.getByRole("menu");
   const more = page.getByRole("button", { name: "More for Week of December 7" });
-  const toast = page.locator("[data-shelf-toast]");
+  const toast = page.locator("[data-toast]");
   await row.hover();
   await more.click();
   await menu.getByRole("menuitem", { name: "Copy link" }).click();
@@ -607,7 +607,7 @@ it("after a delete focus goes to the next row; ⌘Z undoes; a notice held by the
   put("b.md", "# Bravo\n", 20);
   await goShelf();
   const dialog = page.locator("[data-shelf-delete-dialog]");
-  const toast = page.locator("[data-shelf-toast]");
+  const toast = page.locator("[data-toast]");
   await page.getByRole("button", { name: "Open Alpha" }).focus();
   await page.keyboard.press("Delete");
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
@@ -643,8 +643,8 @@ it("an Undo that fails stays, one per file, with Try again, past its time and ot
   put("c.md", "# Charlie\n", 2400);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   await goShelf();
-  const toast = page.locator("[data-shelf-toast]");
-  const stuck = page.locator("[data-shelf-toast-stuck]");
+  const toast = page.locator("[data-toast]");
+  const stuck = page.locator("[data-toast-stuck]");
   const deleteRow = async (title: string) => {
     await page.getByRole("button", { name: `Open ${title}` }).focus();
     await page.keyboard.press("Delete");
@@ -687,7 +687,7 @@ it("a delete the server quarantined says where it is kept, and the notice stays 
   await page.keyboard.press("Delete");
   await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
   await browserExpect(page.locator("[data-shelf-delete-dialog]")).toHaveCount(0);
-  const stuck = page.locator("[data-shelf-toast-stuck]");
+  const stuck = page.locator("[data-toast-stuck]");
   await browserExpect(stuck).toContainText("shelf/.trash/1700000000000-0123456789abcdef.suspect");
   await browserExpect(stuck.getByRole("button", { name: "Try again" })).toHaveCount(0);
   await page.waitForTimeout(7000);
@@ -704,7 +704,7 @@ it("a delete that moved the file but could not mark it safe to undo offers no Un
   await page.getByRole("button", { name: "Open Alpha" }).focus();
   await page.keyboard.press("Delete");
   await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
-  const stuck = page.locator("[data-shelf-toast-stuck]");
+  const stuck = page.locator("[data-toast-stuck]");
   await browserExpect(stuck).toContainText("can't be put back from here");
   await browserExpect(stuck).toContainText("shelf/.trash/1700000000000-0123456789abcdef");
   await browserExpect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
@@ -754,7 +754,7 @@ it("a right click or a long press inside an item's open note is the note's, neve
   await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("refused")) } }); });
   await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Copy link" }).click();
-  await browserExpect(page.locator("[data-shelf-toast]")).toHaveText("Link copied");
+  await browserExpect(page.locator("[data-toast]")).toHaveText("Link copied");
 });
 
 it("a finger held on an item opens its menu, and the tap that ends the hold opens nothing", async () => {
@@ -829,7 +829,7 @@ it("pins from the keyboard: focus stays on the row and the tag as they move; Shi
   await more.focus();
   await page.keyboard.press("Enter");
   await browserExpect(menu).toBeVisible();
-  // Ask about this, Download, Copy link, Pin to top.
+  // Chat about this, Download, Copy link, Pin to top.
   for (const next of ["Download", "Copy link", "Pin to top"]) {
     await page.keyboard.press("ArrowDown");
     await browserExpect(menu.getByRole("menuitem", { name: next })).toBeFocused();
@@ -853,7 +853,7 @@ it("pins from the keyboard: focus stays on the row and the tag as they move; Shi
   await browserExpect(trip).toBeFocused();
 });
 
-it("Ask about this opens the owner's conversation beside the Shelf: a strip over its composer, the agent told where it is, a card that opens it again", async () => {
+it("Chat about this opens the owner's conversation beside the Shelf: a strip over its composer, the agent told where it is, a card that opens it again", async () => {
   put("Trip/plan.md", "# Kyoto plan\n", 60);
   const seen: string[] = [];
   mockSdk.responseFn = (text) => { seen.push(text); return "It is missing day 3."; };
@@ -862,14 +862,14 @@ it("Ask about this opens the owner's conversation beside the Shelf: a strip over
   const panel = page.getByRole("main", { name: "Conversation" });
   await browserExpect(panel).toBeHidden();
   await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
-  await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Chat about this" }).click();
   // The Shelf stays; the conversation opens beside it, remembered as open.
   await browserExpect(panel).toBeVisible();
   await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
   // Once it has slid in, the Shelf is too narrow to split: its list alone (a row's menu opened before then goes with the old layout).
   await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-layout", "list");
   expect(await page.evaluate(() => localStorage.getItem("tomo-shelf-chat-open"))).toBe("1");
-  const strip = panel.getByRole("group", { name: "Asking about a Shelf file" });
+  const strip = panel.getByRole("group", { name: "Chatting about a Shelf file" });
   await browserExpect(strip).toContainText("Kyoto plan");
   const input = panel.getByRole("textbox", { name: "Message Tomo" });
   await browserExpect(input).toBeFocused();
@@ -877,7 +877,7 @@ it("Ask about this opens the owner's conversation beside the Shelf: a strip over
   await input.press("Escape");
   await browserExpect(strip).toHaveCount(0);
   await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
-  await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Chat about this" }).click();
   await browserExpect(strip).toContainText("Kyoto plan");
   await browserExpect(input).toBeFocused();
   await input.fill("What's missing?");
@@ -896,17 +896,17 @@ it("Ask about this opens the owner's conversation beside the Shelf: a strip over
   await browserExpect(page.getByTestId("shelf-pane").locator("[data-preview-markdown] h1")).toHaveText("Kyoto plan");
 });
 
-it("on a phone, Ask about this opens the conversation's drawer over the Shelf, the file in its composer", async () => {
+it("on a phone, Chat about this opens the conversation's drawer over the Shelf, the file in its composer", async () => {
   put("Trip/plan.md", "# Kyoto plan\n", 60);
   await page.setViewportSize({ width: 390, height: 844 });
   await goShelf("#shelf/Trip/");
   const panel = page.getByRole("dialog", { name: "Conversation" });
   await browserExpect(panel).toBeHidden();
   await page.locator('[data-shelf-item="plan.md"]').click({ button: "right" });
-  await page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Chat about this" }).click();
   await browserExpect(panel).toBeVisible();
   await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
-  await browserExpect(panel.getByRole("group", { name: "Asking about a Shelf file" })).toContainText("Kyoto plan");
+  await browserExpect(panel.getByRole("group", { name: "Chatting about a Shelf file" })).toContainText("Kyoto plan");
   const input = panel.getByRole("textbox", { name: "Message Tomo" });
   await browserExpect(input).toBeFocused();
   // Closed, the Shelf is there under it, focus back on the file asked about.
@@ -916,7 +916,7 @@ it("on a phone, Ask about this opens the conversation's drawer over the Shelf, t
   await browserExpect(page.getByRole("button", { name: "Open Kyoto plan" })).toBeFocused();
 });
 
-it("Ask about this from the keyboard while a group shows: the owner's own conversation takes the file, and closing it gives focus back to the file", async () => {
+it("Chat about this from the keyboard while a group shows: the owner's own conversation takes the file, and closing it gives focus back to the file", async () => {
   new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }).setChatTitle("telegram:-1", "Test group");
   new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }).append("telegram:-1", { role: "user", content: "A shared group note.", channel: "telegram", timestamp: Date.now() });
   put("Trip/plan.md", "# Kyoto plan\n", 60);
@@ -930,7 +930,7 @@ it("Ask about this from the keyboard while a group shows: the owner's own conver
   await page.getByRole("button", { name: "Open Kyoto plan" }).focus();
   await more.focus();
   await page.keyboard.press("Enter");
-  const ask = page.getByRole("menu").getByRole("menuitem", { name: "Ask about this" });
+  const ask = page.getByRole("menu").getByRole("menuitem", { name: "Chat about this" });
   await browserExpect(ask).toBeVisible();
   await ask.focus();
   await page.keyboard.press("Enter");
@@ -940,7 +940,7 @@ it("Ask about this from the keyboard while a group shows: the owner's own conver
   // The owner's own conversation, not the group's: the field writable, the file in it, the group's note gone.
   const input = panel.getByRole("textbox", { name: "Message Tomo" });
   await browserExpect(input).toBeEnabled();
-  await browserExpect(panel.getByRole("group", { name: "Asking about a Shelf file" })).toContainText("Kyoto plan");
+  await browserExpect(panel.getByRole("group", { name: "Chatting about a Shelf file" })).toContainText("Kyoto plan");
   await browserExpect(panel.getByText("A shared group note.", { exact: true })).toHaveCount(0);
   await browserExpect(input).toBeFocused();
   await page.keyboard.press("Escape");
@@ -1502,11 +1502,11 @@ it("chooses several files as Finder does (⌘ and Shift clicks, ⌘A, Escape) an
   await browserExpect(dialog.getByRole("heading")).toHaveText("Delete 2 files?");
   await browserExpect(dialog.locator("[data-shelf-delete-names]")).toHaveText("“Alpha” and “Bravo”");
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 2 files");
+  await browserExpect(page.locator("[data-toast]")).toContainText("Deleted 2 files");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
   await browserExpect(bar).toHaveCount(0);
-  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
-  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Put back 2 files");
+  await page.locator("[data-toast]").getByRole("button", { name: "Undo" }).click();
+  await browserExpect(page.locator("[data-toast]")).toContainText("Put back 2 files");
   await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(4);
   // One refused: the rest go, and the refused one is named until dismissed.
   await page.route("**/api/v1/shelf/file", (route) => route.request().method() === "DELETE" && route.request().postData()?.includes("charlie.md")
@@ -1515,8 +1515,8 @@ it("chooses several files as Finder does (⌘ and Shift clicks, ⌘A, Escape) an
   await row("Delta").click({ modifiers: ["ControlOrMeta"] });
   await bar.getByRole("button", { name: "Delete selected" }).click();
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 1 file");
-  await browserExpect(page.locator("[data-shelf-toast-stuck]")).toContainText("Couldn't delete “Charlie”");
+  await browserExpect(page.locator("[data-toast]")).toContainText("Deleted 1 file");
+  await browserExpect(page.locator("[data-toast-stuck]")).toContainText("Couldn't delete “Charlie”");
   await browserExpect(page.locator('[data-shelf-item="charlie.md"]')).toHaveCount(1);
   await browserExpect(page.locator('[data-shelf-item="delta.md"]')).toHaveCount(0);
 });
@@ -1552,17 +1552,17 @@ it("deletes a whole folder file by file into the trash, then the empty folder; U
   await browserExpect(dialog.getByRole("heading")).toHaveText("Delete the folder “Trip”?");
   await browserExpect(dialog).toContainText("Its 3 files go to the shelf's trash");
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted the folder “Trip”");
+  await browserExpect(page.locator("[data-toast]")).toContainText("Deleted the folder “Trip”");
   await browserExpect(page.locator('[data-shelf-folder="Trip"]')).toHaveCount(0);
   expect(existsSync(join(shelf, "Trip"))).toBe(false);
-  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
+  await page.locator("[data-toast]").getByRole("button", { name: "Undo" }).click();
   await browserExpect(page.locator('[data-shelf-folder="Trip"]')).toHaveText(/Trip\s*3/);
   expect(["one", "two", "three"].every((name) => existsSync(join(shelf, "Trip", `${name}.md`)))).toBe(true);
   // Something the list never shows keeps the folder: its files still go, and the notice says why it stays.
   await page.locator('[data-shelf-folder="Other"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete folder…" }).click();
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-  await browserExpect(page.locator("[data-shelf-toast-stuck]")).toContainText("The folder “Other” wasn't removed: it still holds something the list doesn't show.");
+  await browserExpect(page.locator("[data-toast-stuck]")).toContainText("The folder “Other” wasn't removed: it still holds something the list doesn't show.");
   expect(readFileSync(join(shelf, "Other", ".hidden"), "utf8")).toBe("dot");
   expect(existsSync(join(shelf, "Other", "kept.md"))).toBe(false);
 });
@@ -1619,7 +1619,7 @@ it("Delete on a row while several are chosen deletes those chosen, not the row i
   await page.keyboard.press("ControlOrMeta+a");
   await browserExpect(page.getByRole("toolbar", { name: "Selected files" })).toContainText("1 selected");
   await page.keyboard.press("Escape");
-  await browserExpect(page.locator("[data-shelf-toast]")).toContainText("Deleted 2 files");
+  await browserExpect(page.locator("[data-toast]")).toContainText("Deleted 2 files");
   expect(existsSync(join(shelf, "charlie.md"))).toBe(true);
   expect(existsSync(join(shelf, "alpha.md"))).toBe(false);
   // With none chosen, it is the focused row's again.
@@ -1635,7 +1635,7 @@ it("an empty folder deleted comes back with Undo", async () => {
   await page.locator('[data-shelf-folder="Drafts"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete folder…" }).click();
   await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
-  const toast = page.locator("[data-shelf-toast]");
+  const toast = page.locator("[data-toast]");
   await browserExpect(toast).toContainText("Deleted the folder “Drafts”");
   expect(existsSync(join(shelf, "Drafts"))).toBe(false);
   await toast.getByRole("button", { name: "Undo" }).click();
@@ -1652,12 +1652,12 @@ it("an Undo of several where one name was taken since puts back the rest, and na
   await row("Bravo").click({ modifiers: ["ControlOrMeta"] });
   await page.getByRole("toolbar", { name: "Selected files" }).getByRole("button", { name: "Delete selected" }).click();
   await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
-  const toast = page.locator("[data-shelf-toast]");
+  const toast = page.locator("[data-toast]");
   await browserExpect(toast).toContainText("Deleted 2 files");
   put("bravo.md", "# New Bravo\n", 5);
   await toast.getByRole("button", { name: "Undo" }).click();
   await browserExpect(toast).toContainText("Put back 1 file");
-  const stuck = page.locator("[data-shelf-toast-stuck]");
+  const stuck = page.locator("[data-toast-stuck]");
   await browserExpect(stuck).toHaveCount(1);
   await browserExpect(stuck).toContainText("Couldn't put back “bravo.md”: there's a new file with that name.");
   expect(readFileSync(join(shelf, "alpha.md"), "utf8")).toBe("# Alpha\n");
@@ -1675,12 +1675,12 @@ it("a folder that could not be removed for another reason says so, not that some
   await page.locator('[data-shelf-folder="Trip"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete folder…" }).click();
   await page.locator("[data-shelf-delete-dialog]").getByRole("button", { name: "Delete", exact: true }).click();
-  const stuck = page.locator("[data-shelf-toast-stuck]");
+  const stuck = page.locator("[data-toast-stuck]");
   await browserExpect(stuck).toContainText("The folder “Trip” wasn't removed: something went wrong on the Mac. Try again in a moment. Its 2 files are in the shelf's trash; Undo puts them back.");
   await browserExpect(stuck).not.toContainText("doesn't show");
   expect(existsSync(join(shelf, "Trip", "one.md"))).toBe(false);
   await page.mouse.move(0, 0);
-  await browserExpect(page.locator("[data-shelf-toast]")).toHaveCount(0, { timeout: 9000 });
+  await browserExpect(page.locator("[data-toast]")).toHaveCount(0, { timeout: 9000 });
   await stuck.getByRole("button", { name: "Undo" }).click();
   await browserExpect(stuck).toHaveCount(0);
   await browserExpect.poll(() => ["one", "two"].every((name) => existsSync(join(shelf, "Trip", `${name}.md`)))).toBe(true);

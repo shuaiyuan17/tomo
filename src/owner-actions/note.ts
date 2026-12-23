@@ -16,6 +16,7 @@ const KINDS = {
   "mcp-server": "MCP server",
   group: "Permissions of group",
   persona: "Persona file",
+  todo: "Todo",
 } as const;
 type OwnerActionKind = keyof typeof KINDS;
 
@@ -87,7 +88,7 @@ function mergeAspect(aspect: string, all: readonly OwnerActionRow[]): Change | u
   return { aspect, before, after, told: `${replaced ? "replaced" : last.did}${values}${last.note !== undefined ? ` (${last.note})` : ""}` };
 }
 
-interface Line { at: number; text: string }
+interface Line { id: number; at: number; text: string }
 
 /** One thing's rows as one line, or undefined when nothing came of them. */
 function mergeThing(rows: readonly OwnerActionRow[]): Line | undefined {
@@ -113,7 +114,7 @@ function mergeThing(rows: readonly OwnerActionRow[]): Line | undefined {
   else if (existence?.before === null) changes = changes.filter((change) => change.aspect !== "name");
   if (changes.length === 0) return undefined;
   const again = rows.some((row) => row.handed) ? " (you may have been told already)" : "";
-  return { at: last.at, text: `${KINDS[last.action.kind]} ${quote(last.action.label)}${was}: ${changes.map((change) => change.told).join("; ")}${again}` };
+  return { id: last.id, at: last.at, text: `${KINDS[last.action.kind]} ${quote(last.action.label)}${was}: ${changes.map((change) => change.told).join("; ")}${again}` };
 }
 
 /** The note for these rows (oldest first), or undefined when they come to nothing. */
@@ -125,7 +126,7 @@ export function ownerActionsNote(rows: readonly OwnerActionRow[]): string | unde
     if (of) of.push(row);
     else things.set(key, [row]);
   }
-  const lines = [...things.values()].map(mergeThing).filter((line) => line !== undefined).sort((a, b) => a.at - b.at);
+  const lines = [...things.values()].map(mergeThing).filter((line) => line !== undefined).sort((a, b) => a.id - b.id);
   if (lines.length === 0) return undefined;
   const told: string[] = [];
   let chars = 0;

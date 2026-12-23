@@ -4,6 +4,7 @@ import { CopyAction, MessageActions, ReactAction, ReactionPills, ReplyAction, Ta
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { askOf } from "./ask.js";
 import { MessageBody } from "./message-body.js";
 import { channelLabel, messageDateTime, messageTime } from "./message-meta.js";
 import { awaitingOwner, historyBadge, pendingLabel, readReceipt } from "./pending.js";
@@ -226,7 +227,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
   return <article className="message user group/message mx-auto mb-4 max-w-[740px]" data-request-id={request.requestId}>
     <UserMessage side="right" body={`${filed.length ? `[Sent ${filed.length === 1 ? "an image" : `${filed.length} images`}, saved to: ${filed.join(", ")}]\n` : ""}${request.text ?? ""}`} sessionId={sessionId} sent={sentPictures(request.requestId)}
       reply={request.reply && { verb: "replying", excerpt: quote, truncated: false }}
-      local={{ images: sent?.images, files, shelf: request.shelf && { path: request.shelf.path, title: request.shelf.title ?? request.shelf.path } }}>
+      local={{ images: sent?.images, files, ask: askOf(request) }}>
       {(above, last) => <OwnerColumn above={above} bubble={last && <LastPiece piece={last} reactions={reactions} agent={agent} side="right" />}
         meta={<><ReadReceiptMark receipt={receipts ? readReceipt(request.requestId, [request]) : undefined} agent={agent} resting /><Badge variant="outline" className={metaBadge}>{pendingLabel(request)}</Badge><span>{channelLabel("web")}</span></>}
         after={interruptedActions} />}</UserMessage></article>;

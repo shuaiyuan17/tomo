@@ -26,7 +26,7 @@ import { lazyView } from "./lazy-view.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { AppHeader, type View } from "./app-header.js";
 import { Sidebar } from "./sidebar.js";
-import { askAboutShelf, focusShelfRow, type ShelfAsk } from "./shelf/ask.js";
+import { askAbout, focusShelfRow, type ShelfAsk, type TodoAsk } from "./ask.js";
 import { Conversation } from "./conversation.js";
 import { useHistory } from "./use-history.js";
 import { BESIDE_ROOM_QUERY, OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalLayer, useStoredFlag } from "./layers.js";
@@ -76,15 +76,15 @@ function ConnectedHome({ store, bootstrap, inert, side }: { store: WebStore; boo
   </ChunkBoundary>;
 }
 
-function ConnectedStudy({ store, page, onPage, session, reload, inert, focus, bootstrap, live }: {
+function ConnectedStudy({ store, page, onPage, session, reload, inert, focus, bootstrap, live, onAskTodo }: {
   store: WebStore; page: StudyPage; onPage: (page: StudyPage) => void; session?: WebSession;
-  reload: number; inert: boolean; focus: ReturnType<typeof useStudyRoute>[2]; bootstrap?: WebBootstrap; live: boolean;
+  reload: number; inert: boolean; focus: ReturnType<typeof useStudyRoute>[2]; bootstrap?: WebBootstrap; live: boolean; onAskTodo?: (ask: TodoAsk) => void;
 }) {
   const { t } = useTranslation();
   const cronRevision = useWebSelector(store, (s) => s.cronRevision);
   const mutator = useMemo(() => ({ bootstrap, refresh: store.refreshBootstrap, live }), [bootstrap, store.refreshBootstrap, live]);
   return <ChunkBoundary what={t("nav.study")} className="min-h-0 min-w-0 flex-1">
-    <Study page={page} onPage={onPage} session={session} reload={reload} inert={inert} focus={focus} cronRevision={cronRevision} mutator={mutator} />
+    <Study page={page} onPage={onPage} session={session} reload={reload} inert={inert} focus={focus} cronRevision={cronRevision} mutator={mutator} onAskTodo={onAskTodo} />
   </ChunkBoundary>;
 }
 
@@ -241,7 +241,7 @@ export function App() {
   const chatMotion = useMountedFor(chatPanel);
   const chatPanelMounted = beside && chatMotion.mounted;
   const chatModal = chatPanel && overlay;
-  // Opened by "Ask about this": closing it gives focus back to the file asked about, while its row is there.
+  // Opened by "Chat about this": closing it gives focus back to the file asked about, while its row is there.
   const askedFrom = useRef<string | null>(null);
   const closeChat = useCallback(() => {
     setPageChatOpen(false);
@@ -320,15 +320,22 @@ export function App() {
   const inSpace = !session || session.kind === "space";
   const openPlace = useCallback((target: View) => { if (target === "conversation" && inSpace && ownerId) openSession(ownerId); else navigate(target); }, [inSpace, ownerId, openSession, navigate]);
   const onStudyPage = useCallback((page: StudyPage) => setStudy(page), [setStudy]);
-  // "Ask about this" on the Shelf: the owner's conversation in the panel beside it (over it, narrow), its composer holding the file.
+  // "Chat about this" on the Shelf: the owner's conversation in the panel beside it (over it, narrow), its composer holding the file.
   const askShelf = useCallback((ask: ShelfAsk) => {
     if (ownerId) setSelected(ownerId);
     askedFrom.current = ask.path;
-    askAboutShelf(ask);
+    askAbout(ask);
     setMenuOpen(false);
     if (overlayNow.current) setTasksOpen(false);
     setShelfChatOpen(true);
   }, [ownerId, setSelected, setTasksOpen, setShelfChatOpen]);
+  // "Chat about this" on a todo: the Study gives way to the owner's conversation, its composer holding the todo.
+  const askTodo = useCallback((ask: TodoAsk) => {
+    if (!ownerId) return;
+    askAbout(ask);
+    if (overlayNow.current) setTasksOpen(false);
+    openSession(ownerId);
+  }, [ownerId, openSession, setTasksOpen]);
   const onScheduledNavigate = useCallback(() => { if (overlayNow.current) setTasksOpen(false); }, [setTasksOpen]);
 
   const toggleMenu = useCallback(() => { setTasksOpen(false); closeChats(); setMenuOpen((open) => !open); }, [setTasksOpen, closeChats]);
@@ -363,7 +370,7 @@ export function App() {
         className="fixed inset-0 top-(--app-header) z-20 bg-[#1a1612]/25 backdrop-blur-[2px] transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
       <Sidebar sidebarRef={sidebar} view={view} onNavigate={openPlace} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
         sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} onOpenSpace={openSession} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
-      {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
+      {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} onAskTodo={ownerId ? askTodo : undefined} />}
       {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} side={chatMain} />}
       {shelf && <ChunkBoundary what={t("nav.shelf")} className={chatMain ? "order-1 min-h-0 w-[clamp(280px,28vw,420px)] shrink-0" : "min-h-0 min-w-0 flex-1"}>
         <ShelfPage folder={shelf.folder} name={shelf.name} inert={modal} mutator={shelfMutator} onAsk={ownerId ? askShelf : undefined} side={chatMain} crowded={!overlay && (chatPanelMounted || (railMounted && !railAway))} /></ChunkBoundary>}

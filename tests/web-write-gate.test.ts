@@ -63,6 +63,8 @@ const ROUTES: Record<string, Route> = {
   "delete an empty shelf folder": { method: "DELETE", path: "/shelf/folder", body: { name: "Trip", confirm }, checks: FULL },
   "make a shelf folder again": { method: "POST", path: "/shelf/folder", body: { name: "Trip" }, checks: FULL },
   "put a shelf file back": { method: "POST", path: "/shelf/restore", body: { id: `${"1".repeat(13)}-${"a".repeat(16)}` }, checks: FULL },
+  "close a todo": { method: "POST", path: "/todos/t-1/resolve", body: { action: "done", updatedAt: 1 }, checks: FULL },
+  "reopen a todo": { method: "POST", path: "/todos/t-1/reopen", body: { resolvedAt: 1 }, checks: FULL },
   "pin a shelf file": { method: "PUT", path: "/shelf/pin", body: { path: "a.md", pinned: true }, checks: FULL },
   "save a setting": { method: "PATCH", path: "/settings/steering", body: { value: false, from: true, confirm }, checks: FULL },
   "answer a credential card": { method: "POST", path: `/credentials/${ID}`, body: { cancel: true }, checks: FULL },
@@ -112,11 +114,13 @@ beforeEach(async () => {
   };
   const data = {
     catalog: () => ({ sessions: [], ownerId, setupRequired: ownerId ? false : "owner" }),
-    agentName: () => "Tomo", locale: () => undefined, shelfDeletable: () => true,
+    agentName: () => "Tomo", locale: () => undefined, shelfDeletable: () => true, todosWritable: () => true,
     cron: { change: async () => { reached.push("cron"); return { ok: true }; }, edit: async () => { reached.push("cron"); return { ok: true }; },
       create: async () => { reached.push("cron"); return { ok: true }; } },
     config: { mcp: async () => ({ fingerprints: {} }) },
     persona: { write: () => { reached.push("persona"); return { name: "SOUL.md" }; } },
+    resolveTodo: () => { reached.push("todos"); return {}; },
+    reopenTodo: () => { reached.push("todos"); return {}; },
     shelfDelete: () => { reached.push("shelf"); return { id: "x", name: "a.md", expiresAt: 0 }; },
     shelfDeleteFolder: () => { reached.push("shelf"); },
     shelfMakeFolder: () => { reached.push("shelf"); },

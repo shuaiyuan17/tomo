@@ -12,6 +12,7 @@ import { INTRO_TITLE_AT, useIntro } from "./intro.js";
 import { useAgentName } from "./agent-name.js";
 import { ContextView } from "./context-page.js";
 import { CostPage } from "./cost-page.js";
+import type { TodoAsk } from "./ask.js";
 import { Todos } from "./study-todos.js";
 import { Memory } from "./study-memory.js";
 import { Cron } from "./study-cron.js";
@@ -37,7 +38,7 @@ const INTRO = {
   cost: "intro.cost", cron: "intro.cron", mcp: "intro.mcp", skills: "intro.skills", machine: "intro.machine", groups: "intro.groups", config: "intro.config",
 } as const satisfies Record<StudyPage, string>;
 
-export function Study({ page, onPage, session, reload, inert, mutator, focus, cronRevision = 0 }: { page: StudyPage; onPage: (page: StudyPage) => void; session?: WebSession; reload: number; inert?: boolean; mutator: Mutator;
+export function Study({ page, onPage, session, reload, inert, mutator, focus, cronRevision = 0, onAskTodo }: { page: StudyPage; onPage: (page: StudyPage) => void; session?: WebSession; reload: number; inert?: boolean; mutator: Mutator; onAskTodo?: (ask: TodoAsk) => void;
   /** An item to scroll to and highlight (`#study/cron/<jobId>`). */ focus?: string | null; cronRevision?: number }) {
   const [local, setLocal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -117,7 +118,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         <div ref={panelRef} {...intro} className={cn("min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]", intro.className)} role="tabpanel" aria-label={studyLabel(page)}>
           <div key={page} className={arrivingPage === page ? "view-fade" : undefined}
             onAnimationEnd={(event) => { if (event.animationName === "view-fade" && event.target === event.currentTarget) settlePage(); }}>
-            {page === "todos" && <Todos reload={key} />}
+            {page === "todos" && <Todos reload={key} mutator={mutator} onAsk={onAskTodo} />}
             {page === "memory" && <Memory reload={key} focus={focus ?? null} mutator={mutator} />}
             {page === "context" && <Context session={session} reload={key} />}
             {page === "model" && <ModelPage session={session} reload={key} mutator={mutator} />}

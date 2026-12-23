@@ -32,14 +32,16 @@ import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { isVideoName, VideoPlayer } from "../video-player.js";
 import { shelfPath } from "./route.js";
 import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, OPEN_OVERLAY, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
-import type { ShelfAsk } from "./ask.js";
+import type { ShelfAsk } from "../ask.js";
 import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.js";
 import { usePdfCheck, useShelfRead } from "./reads.js";
 import { ShelfSelectionBar, ShelfSelectionContext, useShelfSelection } from "./selection.js";
 import { downloadShelfFile, useRestore, useShelfDelete, type ShelfDeleteTarget, type ShelfMutator } from "./bulk.js";
 import { ShelfGlide } from "./glide.js";
 import { closeToList, enterFolder, fromList, leaveFolder, onList, openShelfItem, topListState } from "./history.js";
-import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, ShelfToast, useLongPress, type ShelfActions, type ShelfNotice } from "./item-actions.js";
+import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, type ShelfActions } from "./item-actions.js";
+import { useLongPress } from "../long-press.js";
+import { Toast, type Notice } from "../toast.js";
 import { shelfIndex, shelfSearch, shelfWords, type ShelfIndexed, type ShelfRange } from "./search.js";
 import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything, shelfFiltered, shelfFoldersPinnedFirst, shelfHome, shelfPinned, shelfSections, shelfSorted, weekStart, type ShelfCategory, type ShelfSort, type ShelfWhen } from "./groups.js";
 
@@ -126,7 +128,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => { setHidden(new Set()); }, [read]);
   const listing = useMemo(() => read && (hidden.size ? withoutPaths(read, hidden) : read), [read, hidden]);
-  const [toast, setToast] = useState<ShelfNotice | null>(null);
+  const [toast, setToast] = useState<Notice | null>(null);
   const notify = useCallback((text: string, undo?: () => void) => setToast({ key: Date.now(), text, ...(undo ? { undo } : {}) }), []);
   const endToast = useCallback(() => setToast(null), []);
   const [deleting, setDeleting] = useState<ShelfDeleteTarget | null>(null);
@@ -265,7 +267,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
       <AnimatePresence initial={false}>{pageView && <PageView key={shelfPath(pageView)} item={pageView} inert={inert} />}</AnimatePresence>
     </ShelfGlide></div>
     <DeleteDialog target={deleting} onClose={() => setDeleting(null)} onDelete={remove} onGone={refresh} />
-    <ShelfToast toast={toast} onDone={endToast} stuck={stuck} onDismissStuck={dismissStuck} />
+    <Toast toast={toast} onDone={endToast} stuck={stuck} onDismissStuck={dismissStuck} />
   </ShelfPicturesContext.Provider></ShelfSelectionContext.Provider></ShelfActionsContext.Provider>;
 }
 

@@ -34,6 +34,7 @@ export const webReplySchema = z.object({
   reaction: z.enum(WEB_REACTIONS).optional(),
 }).strict();
 export type WebReply = z.infer<typeof webReplySchema>;
+export const TODO_ID = /^t-\d{1,15}$/;
 export const messageInputSchema = z.object({
   requestId: z.uuid(),
   targetId: z.string().max(128).optional(),
@@ -52,13 +53,15 @@ export const messageInputSchema = z.object({
    *  the daemon did not file for an interrupted request. */
   refiled: z.array(z.string().min(1).max(4096)).min(1).max(6).optional(),
   /** `reply`: replying to (or, with `reaction`, reacting to) an earlier message. `shelf`: asking about a
-   *  Shelf file (`<name>` or `<folder>/<name>`): the message names it to the agent and shows its card. */
+   *  Shelf file (`<name>` or `<folder>/<name>`): the message names it to the agent and shows its card.
+   *  `todo`: about an open todo, in the same way. */
   reply: webReplySchema.optional(), shelf: z.object({ path: z.string().min(1).max(512) }).strict().optional(),
+  todo: z.object({ id: z.string().regex(TODO_ID) }).strict().optional(),
   /** The client it came from, when not the browser: set by the HTTP layer from
    *  `X-Tomo-Client` only (a body's own value is dropped), for the inbound stamp. */
   client: z.literal("ios").optional(),
 }).strict().refine((input) => {
-  const content = input.text.length > 0 || (input.images?.length ?? 0) > 0 || (input.files?.length ?? 0) > 0 || (input.refiled?.length ?? 0) > 0 || !!input.shelf;
+  const content = input.text.length > 0 || (input.images?.length ?? 0) > 0 || (input.files?.length ?? 0) > 0 || (input.refiled?.length ?? 0) > 0 || !!input.shelf || !!input.todo;
   // A reaction is the whole message; anything else needs content of its own.
   return input.reply?.reaction ? !content : content;
 }, { message: "empty message" });
@@ -88,7 +91,10 @@ export interface WebRequest { requestId: string; state: RequestState; sessionId?
   read?: boolean; text?: string; timestamp?: number; images?: string[]; files?: WebFiledFile[];
   /** What this message replied or reacted to; its text cut to {@link WEB_REQUEST_QUOTE_LIMIT} code points. Kept while `text` is. */
   /** The Shelf file it asked about (ShelfRef: its title and kind as they were, for its card). Kept while `text` is. */
-  reply?: WebReply; shelf?: ShelfRef }
+  reply?: WebReply; shelf?: ShelfRef;
+  /** The todo it asked about, its title as it was. Kept while `text` is. */
+  todo?: WebTodoRef }
+export interface WebTodoRef { id: string; title: string }
 /** Code points of a reply's quoted text a request keeps for its pending bubble. */
 export const WEB_REQUEST_QUOTE_LIMIT = 200;
 /**
@@ -708,7 +714,7 @@ export interface WebBootstrap extends WebCatalog {
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
   /** Absent on older daemons. `homePage`: SHA-256 of the embedded room page, GET /home/page. */
-  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; takeover?: boolean };
+  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; todoActions?: boolean; todoAsk?: boolean; takeover?: boolean };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   /** `externalOrigin`: `web.externalOrigin` (the Tailscale Serve address) when set, where a copied link points; absent on older daemons. */
@@ -877,6 +883,11 @@ export interface WebTodos {
   moreResolved: boolean;
   limits: { maxOpen: number; maxSnoozes: number };
 }
+/** POST /todos/<id>/resolve: `drop` is the page's Delete. `updatedAt`: as shown; an item touched since is a 409 `todo_changed`. Answers the WebTodoResolution. */
+export const todoResolveSchema = z.object({ action: z.enum(["done", "drop"]), updatedAt: z.number().int().nonnegative() }).strict();
+export type WebTodoResolve = z.infer<typeof todoResolveSchema>;
+/** POST /todos/<id>/reopen, the undo of the owner's own resolve: `resolvedAt` as that one answered. Answers the WebTodoItem as it was. */
+export const todoReopenSchema = z.object({ resolvedAt: z.number().int().nonnegative() }).strict();
 /** Finished todos one `/todos` response carries. */
 export const MAX_WEB_TODO_RESOLUTIONS = 20;
 export type { WebMachine, WebMachinePoint, WebMachineProcess, WebMachineSession, WebMachineVolume, WebMachineVolumeRole } from "./machine-protocol.js";

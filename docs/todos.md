@@ -13,7 +13,7 @@ The rules are enforced by the tools (`todo_add` / `todo_list` / `todo_resolve`),
 
 ## Storage
 
-Items are stored in `~/.tomo/data/todos/todos.json` (rewritten atomically under a file lock, and checked again just before the rename so a writer that got in meanwhile is never overwritten) and `done.ndjson` (one line per finished item, append-only, fsynced before `todos.json` is rewritten; an id found there counts as closed, so a crash between the two writes heals itself and closing twice records once). There is no Markdown copy. A store that cannot be read is reported as an error, never as an empty list.
+Items are stored in `~/.tomo/data/todos/todos.json` (rewritten atomically under a file lock, and checked again just before the rename so a writer that got in meanwhile is never overwritten) and `done.ndjson` (one line per finished item, appended; only the undo of your own close in the web app takes one out; fsynced before `todos.json` is rewritten; an id found there counts as closed, so a crash between the two writes heals itself and closing twice records once). There is no Markdown copy. A store that cannot be read is reported as an error, never as an empty list.
 
 Tomo cannot write those files directly: on every session a `PreToolUse` guard denies `Write`/`Edit` into the directory and Bash writes into it (redirections, `tee`, `cp`, `mv`, `rm`, `ln`, `sed -i`, `perl -i`, `truncate`, `dd of=`); reading is allowed. See [SECURITY.md](../SECURITY.md#todo-store-what-it-does-not-stop) for what this does not stop.
 

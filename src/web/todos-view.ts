@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { canSeeTodo } from "../todos/format.js";
 import { DEFAULT_TODOS, type TodoConfig } from "../todos/limits.js";
-import { parseResolutions, parseTodoFile, TodoStoreError, type TodoItem, type TodoResolution } from "../todos/store.js";
+import { OWNER_DROP_REASON, parseResolutions, parseTodoFile, TodoStoreError, type TodoItem, type TodoResolution } from "../todos/store.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
 import { MAX_WEB_TODO_RESOLUTIONS, WebError, type WebTodoItem, type WebTodoResolution, type WebTodos } from "./protocol.js";
 import { isEnoent } from "../fs-utils.js";
@@ -52,6 +52,29 @@ async function readTail(path: string, max: number, limit?: number): Promise<{ te
   } finally { await file.close(); }
 }
 
+type WebTodoScope = Pick<WebTodosOptions, "ownerKey" | "groupTitle">;
+
+export function webTodo(todo: TodoItem, { ownerKey, groupTitle }: WebTodoScope): WebTodoItem {
+  return {
+    id: todo.id, title: todo.title, next: todo.next, waitingOn: todo.waiting_on,
+    reviewAt: Date.parse(todo.review_at),
+    ...(todo.ref ? { ref: todo.ref } : {}),
+    createdAt: Date.parse(todo.created_at) || 0, updatedAt: Date.parse(todo.updated_at) || 0,
+    source: todo.source, snoozes: todo.snoozes,
+    ...(todo.snooze_reason ? { snoozeReason: todo.snooze_reason } : {}),
+    ...(todo.session !== ownerKey && isGroupSessionKey(todo.session) ? { group: groupTitle(todo.session) } : {}),
+  };
+}
+
+export function webTodoResolution(todo: TodoResolution, scope: WebTodoScope): WebTodoResolution {
+  return {
+    ...webTodo(todo, scope), resolution: todo.resolution, resolvedAt: Date.parse(todo.resolved_at), resolvedBy: todo.resolved_by,
+    // The stock reason says no more than the resolution and who made it.
+    ...(todo.reason && todo.reason !== OWNER_DROP_REASON ? { reason: todo.reason } : {}),
+    ...(todo.evidence ? { evidence: todo.evidence } : {}),
+  };
+}
+
 /**
  * Read-only, async and bounded (`todos.json` whole, the tail of
  * `done.ndjson`), no lock, no file created; parsed with the store's parsers.
@@ -81,20 +104,8 @@ export async function readWebTodos(options: WebTodosOptions): Promise<WebTodos> 
   }
   const closedIds = new Set(closed.map((record) => record.id));
   open = open.filter((item) => !closedIds.has(item.id));
-  const item = (todo: TodoItem): WebTodoItem => ({
-    id: todo.id, title: todo.title, next: todo.next, waitingOn: todo.waiting_on,
-    reviewAt: Date.parse(todo.review_at),
-    ...(todo.ref ? { ref: todo.ref } : {}),
-    createdAt: Date.parse(todo.created_at) || 0, updatedAt: Date.parse(todo.updated_at) || 0,
-    source: todo.source, snoozes: todo.snoozes,
-    ...(todo.snooze_reason ? { snoozeReason: todo.snooze_reason } : {}),
-    ...(todo.session !== ownerKey && isGroupSessionKey(todo.session) ? { group: options.groupTitle(todo.session) } : {}),
-  });
-  const resolution = (todo: TodoResolution): WebTodoResolution => ({
-    ...item(todo), resolution: todo.resolution, resolvedAt: Date.parse(todo.resolved_at), resolvedBy: todo.resolved_by,
-    ...(todo.reason ? { reason: todo.reason } : {}),
-    ...(todo.evidence ? { evidence: todo.evidence } : {}),
-  });
+  const item = (todo: TodoItem) => webTodo(todo, options);
+  const resolution = (todo: TodoResolution) => webTodoResolution(todo, options);
   const finished = closed.filter(visible).map(resolution).sort((a, b) => b.resolvedAt - a.resolvedAt);
   return {
     items: open.filter(visible).map(item),

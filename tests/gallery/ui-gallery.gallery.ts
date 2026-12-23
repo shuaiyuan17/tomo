@@ -1002,6 +1002,29 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap();
     });
   }
+  await s("study", "todos-menu", async (snap) => {
+    await reset(page, "#study/todos");
+    await page.locator("[data-todo-more]").first().click();
+    await page.locator("[data-todo-ask]").waitFor();
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  await s("study", "todos-done", async (snap) => {
+    await reset(page, "#study/todos");
+    await page.locator("[data-todo-done]").first().click();
+    await page.locator("[data-toast]").waitFor();
+    await snap();
+    await page.locator("[data-toast]").getByRole("button").click();
+    await page.locator("[data-toast]").filter({ hasText: "Open again" }).waitFor();
+  });
+  await s("study", "todos-chat", async (snap) => {
+    await reset(page, "#study/todos");
+    await page.locator("[data-todo-more]").first().click();
+    await page.locator("[data-todo-ask]").click();
+    await page.getByTestId("ask-strip").getByRole("group").waitFor();
+    await snap();
+    await page.keyboard.press("Escape");
+  });
   // A persona file open in the editor: the reload note above the whole file.
   await s("study", "memory-self-edit", async (snap) => {
     await page.goto(`${url}/#study/memory/~self~SOUL.md`);
@@ -1241,7 +1264,7 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await reset(page, "#shelf");
     await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });
     await page.locator("[data-shelf-ask]").click();
-    await page.getByTestId("shelf-ask-strip").getByRole("group").waitFor();
+    await page.getByTestId("ask-strip").getByRole("group").waitFor();
     await snap();
     await page.keyboard.press("Escape");
   });
@@ -1268,9 +1291,9 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await page.locator('[data-shelf-item="weekly-notes.md"]').click({ button: "right" });
     await page.locator("[data-shelf-delete]").click();
     await page.locator("[data-shelf-delete-confirm]").click();
-    await page.locator("[data-shelf-toast]").waitFor();
+    await page.locator("[data-toast]").waitFor();
     await snap();
-    await page.locator("[data-shelf-toast]").getByRole("button").click();
+    await page.locator("[data-toast]").getByRole("button").click();
     await page.locator('[data-shelf-item="weekly-notes.md"]').waitFor();
   });
   await s("shelf", "folder", async (snap) => {

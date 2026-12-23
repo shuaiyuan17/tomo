@@ -4,7 +4,7 @@ import { neutralizeMarkerDelimiters } from "../channels/text-utils.js";
 import { folderPath, openShelfFile, parseShelfPath, shelfDirectory, shelfItemAt, type ShelfRef } from "./files.js";
 
 /**
- * "Ask about this": a web message that names a Shelf file. The file is
+ * "Chat about this": a web message that names a Shelf file. The file is
  * checked as the file routes check theirs (src/shelf/files.ts openShelfFile:
  * an ordinary file exactly there, never through a link); the agent gets its
  * title and where it is, the page a card that opens it on the Shelf.

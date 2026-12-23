@@ -18,5 +18,11 @@ export const todos = {
   next: "下一步", snoozeLast: "{{snooze}}，已用完", snoozeReason: "：{{reason}}", inGroup: "在 {{group}}", addedByYou: "你添加的",
   snoozed_other: "已推迟 {{count}}/{{max}} 次",
   due: "{{when}}到期", review: "{{when}}回顾", reviewOn: "{{date}}回顾",
+  actions: { more: "{{title}}的更多操作", chat: "聊聊这个", done: "标为完成", doneFor: "把{{title}}标为完成", delete: "删除" },
+  toast: {
+    done: "已完成「{{title}}」", deleted: "已删除「{{title}}」", reopened: "已恢复「{{title}}」",
+    changed: "这条待办刚刚有变动，没有改动它。", failed: "没改成功，请再试一次。",
+    undoChanged: "它之后又有变动，撤销不了。", undoFailed: "没能恢复「{{title}}」。",
+  },
   recent: { heading: "最近关闭", latest_other: "最近 {{count}} 项", done: "{{when}}完成 · {{who}}", dropped: "{{when}}放弃 · {{who}}", you: "你" },
 } satisfies Translation<typeof en>;

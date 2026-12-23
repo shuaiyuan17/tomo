@@ -9,7 +9,7 @@ import { Text } from "./markdown.js";
 import { FileCard, filePdfUrl, fileUrl, Lightbox, mediaUrl, Placeholder, ReplyQuote, Thumbnail } from "./message-body.js";
 import type { ReplyContext } from "./reply.js";
 import { thumbSize, type SentPicture } from "./sent-pictures.js";
-import { ShelfAskCard, type ShelfAsk } from "./shelf/ask.js";
+import { AskCard, type Ask } from "./ask.js";
 import { useSnug } from "./snug.js";
 import { formatSize } from "./uploads.js";
 
@@ -25,7 +25,7 @@ const CARD = `${CORNER} my-0 border-transparent bg-bubble`;
 const INSET_CODE = "[&>[data-slot=code-block]]:-mx-2 [&>[data-slot=code-block]]:max-w-none [&>[data-slot=code-block]]:my-2.5 [&>[data-slot=code-block]]:rounded-[10px] [&>[data-slot=code-block]:first-child]:mt-0 [&>[data-slot=code-block]:last-child]:mb-0";
 
 /** What this tab still holds of a message on its way. */
-export interface LocalAttachments { images?: readonly string[]; files: ReadonlyArray<{ name: string; size?: number }>; shelf?: ShelfAsk }
+export interface LocalAttachments { images?: readonly string[]; files: ReadonlyArray<{ name: string; size?: number }>; ask?: Ask }
 
 const Words = memo(function Words({ text, reply, onQuote, hide }: { text: string; reply?: ReplyContext; onQuote?: () => void; hide?: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -78,7 +78,7 @@ export function UserMessage({ side, body, reply, sessionId, onQuote, sent, sizes
   const add = (piece: ReactNode) => { pieces.push(<Fragment key={pieces.length}>{piece}</Fragment>); };
   const firstText = parts.findIndex((part) => part.kind === "text");
   if (reply && firstText < 0) add(<Words text="" reply={reply} onQuote={onQuote} />);
-  if (local?.shelf) add(<ShelfAskCard ask={local.shelf} className={CARD} />);
+  if (local?.ask) add(<AskCard ask={local.ask} className={CARD} />);
   if (local?.images?.length) add(<Pictures shots={local.images.map((src, i) => ({ src, sent: sent?.[i], local: true }))} />);
   if (local?.files.length) add(<Files>{local.files.map((file, i) => <FileCard key={i} name={file.name} size={file.size === undefined ? undefined : formatSize(file.size)} className={CARD} />)}</Files>);
   parts.forEach((part, i) => add(piece(part, i === firstText)));
@@ -87,7 +87,7 @@ export function UserMessage({ side, body, reply, sessionId, onQuote, sent, sizes
   function piece(part: MessagePart, quotes: boolean): ReactNode {
     switch (part.kind) {
       case "text": return <Words text={part.text} hide={hide} reply={quotes ? reply : undefined} onQuote={onQuote} />;
-      case "shelf": return <ShelfAskCard ask={part} className={CARD} />;
+      case "shelf": case "todo": return <AskCard ask={part} className={CARD} />;
       case "images": return <Pictures sticker={part.sticker} missing={part.missing} more={part.more} shots={part.paths.map((path, i) => {
         const src = mediaUrl(sessionId, path);
         return { src, sent: (part.paths.length === sent?.length ? sent[i] : undefined) ?? (sizes?.[path] && thumbSize(...sizes[path], part.sticker ? 140 : undefined)), onOpen: () => setViewing(src) };

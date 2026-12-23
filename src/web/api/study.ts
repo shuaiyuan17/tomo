@@ -1,5 +1,5 @@
 import { cronChangeSchema, cronCreateSchema, cronEditSchema, groupPolicyMoveSchema, groupPolicySaveSchema, personaWriteSchema, restartSchema,
-  settingSaveSchema, voiceLanguageChangeSchema, WebError, type WebSettingKey, type WebSkillsLive, type WebUsage } from "../protocol.js";
+  settingSaveSchema, todoReopenSchema, todoResolveSchema, voiceLanguageChangeSchema, WebError, type WebSettingKey, type WebSkillsLive, type WebUsage } from "../protocol.js";
 import { PERSONA_MAX_BYTES } from "../persona-files.js";
 import { body, capture, json, required, type RequestContext } from "./route.js";
 
@@ -8,6 +8,21 @@ const PERSONA_BODY_BYTES = PERSONA_MAX_BYTES * 2 + 1024;
 
 export async function todos({ deps, res }: RequestContext): Promise<void> {
   json(res, 200, await deps.data.todos());
+}
+
+/** Written in the web process, under the store's own lock. */
+export async function resolveTodo({ deps, req, res, params }: RequestContext): Promise<void> {
+  const id = capture(params, 0);
+  const parsed = todoResolveSchema.safeParse(await body(req));
+  if (!parsed.success) throw new WebError(400, "invalid_todo_change");
+  json(res, 200, deps.data.resolveTodo(id, parsed.data));
+}
+
+export async function reopenTodo({ deps, req, res, params }: RequestContext): Promise<void> {
+  const id = capture(params, 0);
+  const parsed = todoReopenSchema.safeParse(await body(req));
+  if (!parsed.success) throw new WebError(400, "invalid_todo_change");
+  json(res, 200, deps.data.reopenTodo(id, parsed.data.resolvedAt));
 }
 
 export async function memoryTree({ deps, res }: RequestContext): Promise<void> {

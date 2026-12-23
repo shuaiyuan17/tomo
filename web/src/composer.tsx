@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import { flushSync } from "react-dom";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
-import { ArrowUp, Library, Plus, Reply, Square, X } from "lucide-react";
-import { onShelfAsk, takeShelfAsk, type ShelfAsk } from "./shelf/ask.js";
+import { ArrowUp, Plus, Reply, Square, X } from "lucide-react";
+import { askIcon, askOf, onAsk, takeAsk, type Ask } from "./ask.js";
 import type { WebReaction, WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -74,6 +74,7 @@ export function sendFailure(err: unknown, unknownLabel: Message): { text: Messag
       : err.status === 401 ? deferred.t("chat:composer.failure.unauthorized")
       : err.code === "owner_dm_only" ? deferred.t("chat:composer.failure.groupReadOnly")
       : err.code === "upload_missing" ? deferred.t("chat:composer.failure.uploadMissing")
+      : err.code === "todo_missing" ? deferred.t("chat:composer.failure.todoMissing")
       : err.code === "no_space" ? deferred.t("chat:composer.failure.noSpace")
       : err.code === "uploads_disabled" ? deferred.t("chat:composer.failure.uploadsDisabled")
       : deferred.t("chat:composer.failure.other");
@@ -97,7 +98,7 @@ const missingNote = (missing: number) => deferred.t("chat:composer.missing", { c
 /** sessionStorage: the uncertain send's request id, and its text. */
 const PENDING_KEY = "tomo-pending-request", PENDING_TEXT_KEY = "tomo-pending-request-text";
 /** `done`: accepted and finished, by whichever answer came first. */
-interface Outgoing { requestId: string; text: string; sentKeys: string[]; sentAs: Resend | null; replyTo: { id: string; who: Message; text: string } | null; asking?: ShelfAsk | null; done?: boolean }
+interface Outgoing { requestId: string; text: string; sentKeys: string[]; sentAs: Resend | null; replyTo: { id: string; who: Message; text: string } | null; asking?: Ask | null; done?: boolean }
 
 const COMPOSER_MAX_HEIGHT = 240;
 function fitComposer(element: HTMLTextAreaElement | null) {
@@ -140,8 +141,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
   // Another conversation: the reply strip is gone with the one it was for (at once: nothing plays on a switch),
   // and each conversation keeps its own draft, so text written in a space is never sent to another.
   const [replySession, setReplySession] = useState(sessionId);
-  /** The Shelf file the next send asks about ("Ask about this" on the Shelf): the owner's own conversation only. */
-  const [asking, setAsking] = useState<ShelfAsk | null>(null);
+  /** What the next send asks about (a Shelf file, a todo): the owner's own conversation only. */
+  const [asking, setAsking] = useState<Ask | null>(null);
   const drafts = useRef(new Map<string, string>());
   if (replySession !== sessionId) {
     setReplySession(sessionId); setReplyingTo(null); setAsking(null);
@@ -155,16 +156,19 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const ownConversation = !!session && session.kind === "dm" && session.writable && session.id === bootstrap?.ownerId;
   useEffect(() => {
     if (!ownConversation || away) return;
-    const take = () => { const ask = takeShelfAsk(); if (ask) setAsking(ask); };
+    const take = () => { const ask = takeAsk(); if (ask) setAsking(ask); };
     take();
-    return onShelfAsk(take);
+    return onAsk(take);
   }, [ownConversation, away]);
-  // Asked from the Shelf: the field takes focus once the conversation shows (the Shelf's menu has let go of it by then).
+  // The field takes focus once the conversation shows (the menu it was asked from has let go of it by then).
   useEffect(() => {
     if (!asking) return;
     const frame = requestAnimationFrame(() => input.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [asking]);
+  const askingTodo = !!asking && "todo" in asking;
+  const askingLabel = askingTodo ? i18n.t("chat:composer.askingTodo") : i18n.t("chat:composer.askingAbout");
+  const AskingIcon = asking && askIcon(asking);
   /** The last Always allow answered on a card, so its grant ID stays on screen after the card goes. */
   const [granted, setGranted] = useState<GrantedPermission | null>(null);
   const attachments = useAttachments(bootstrap, store.refreshBootstrap, writable ? session!.id : undefined, { images: uploadsOn, files: filesOn });
@@ -331,7 +335,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     onSending(requestId);
     try {
       const request = await sendMessage({ requestId, targetId: session.id, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(refiled.length ? { refiled } : {}),
-        ...(mine.replyTo ? { reply: { text: mine.replyTo.text } } : {}), ...(mine.asking ? { shelf: { path: mine.asking.path } } : {}) }, bootstrap, store.refreshBootstrap);
+        ...(mine.replyTo ? { reply: { text: mine.replyTo.text } } : {}), ...(!mine.asking ? {} : "todo" in mine.asking ? { todo: { id: mine.asking.todo } } : { shelf: { path: mine.asking.path } }) }, bootstrap, store.refreshBootstrap);
       if (mine.done) { store.acceptRequest({ ...request, text, timestamp: Date.now() }); return; }
       // One commit, so one frame: the draft leaves the composer as its bubble comes, not a frame or two after
       // (the list would jump up for the one and back down for the other).
@@ -422,7 +426,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     setResending({ requestId: request.requestId, original: request.text ?? "", ...(fileKeys.length ? { fileKeys } : {}), ...(restoringImages ? { restoring: true } : {}), ...(expected ? { expected } : {}), token });
     setDraft(request.text ?? ""); input.current?.focus();
     setReplyingTo(request.reply ? { id: "", who: deferred.t("chat:composerWho.earlier"), text: request.reply.text } : null);
-    setAsking(request.shelf ? { path: request.shelf.path, title: request.shelf.title ?? request.shelf.path } : null);
+    setAsking(askOf(request) ?? null);
     // Its images come back too: read from where they were filed, attached (uploaded) again.
     // Until every one is back, Send stays off: a send now would leave them behind.
     if (restoringImages) void reattach(request.images!, { fileKeys, expected, token });
@@ -497,12 +501,12 @@ export const Composer = memo(function Composer({ handle, store, session, session
         <Button type="button" variant="ghost" size="icon" aria-label={i18n.t("chat:composer.cancelReply")} onClick={() => { setReplyingTo(null); input.current?.focus(); }}
           className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"><X className="size-3.5" strokeWidth={2} /></Button>
       </Tip></div>}</Reveal>
-    <Reveal open={!!asking && writable} scope={`${sessionId}:${sends}`} className="pb-2" data-testid="shelf-ask-strip">{asking && <div className="flex items-center gap-2.5 rounded-2xl border bg-card/70 py-1.5 pr-1.5 pl-3" role="group" aria-label={i18n.t("chat:composer.askingAbout")}>
-      <Library className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+    <Reveal open={!!asking && writable} scope={`${sessionId}:${sends}`} className="pb-2" data-testid="ask-strip">{asking && <div className="flex items-center gap-2.5 rounded-2xl border bg-card/70 py-1.5 pr-1.5 pl-3" role="group" aria-label={askingLabel}>
+      {AskingIcon && <AskingIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />}
       <div className="min-w-0 flex-1">
-        <span className="block text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground">{i18n.t("chat:composer.askingAbout")}</span>
+        <span className="block text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground">{askingLabel}</span>
         <span className="block truncate text-[12.5px] leading-snug text-foreground/80">{asking.title}</span></div>
-      <Button type="button" variant="ghost" size="icon" aria-label={i18n.t("chat:composer.cancelAsk")} onClick={() => { setAsking(null); input.current?.focus(); }}
+      <Button type="button" variant="ghost" size="icon" aria-label={askingTodo ? i18n.t("chat:composer.cancelTodo") : i18n.t("chat:composer.cancelAsk")} onClick={() => { setAsking(null); input.current?.focus(); }}
         className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"><X className="size-3.5" strokeWidth={2} /></Button></div>}</Reveal>
     <form ref={form} onSubmit={(e) => void send(e)} className={cn("composer relative isolate", COMPOSER_FORM)}>
       <span ref={frame} aria-hidden="true" data-slot="composer-frame" className="pointer-events-none invisible absolute -inset-px -z-10 rounded-2xl border border-inherit bg-card" />

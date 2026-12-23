@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { chromium, expect as browserExpect, type Browser } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -8,7 +8,7 @@ vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/ag
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -86,10 +86,104 @@ it("the Study's Todos page shows the todo store: sections by who moves next, due
   await browserExpect(recent.getByText("Order seeds")).toBeVisible();
   await browserExpect(recent.getByRole("link", { name: "example.com/orders/1042" })).toHaveAttribute("href", "https://example.com/orders/1042");
 
-  // Read-only: nothing on the page writes, and viewing it left the store as it was.
-  await browserExpect(study.getByRole("tabpanel").getByRole("button")).toHaveCount(1);
+  // Looking at it leaves the store as it was.
   await page.setViewportSize({ width: 390, height: 844 });
   await browserExpect(study.getByTestId("todo-open")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(files()).toEqual(before);
+});
+
+/** The Study open on three todos of the owner's, in a browser with these options. */
+async function openTodos(options: BrowserContextOptions): Promise<{ page: Page; store: TodoStore; row: (id: string) => Locator }> {
+  const store = new TodoStore(resolve(mockConfig.tomoHome, "data", "todos"), DEFAULT_TODOS);
+  for (const [title, next] of [["Review the release PR", "Read the diff"], ["Build the trellis", "Pick a wall"], ["Order seeds", "Place the order"]] as const) {
+    store.add({ title, next, waiting_on: "owner", session: "dm:owner", source: "self" });
+  }
+  agent = new Agent();
+  const channel = new WebChannel(mockConfig.owner, undefined, { stop: (key) => agent.stopTurn(key), todoStore: () => store });
+  const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
+  channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
+  await channel.start();
+  browser = await chromium.launch();
+  const page = await (await browser.newContext(options)).newPage();
+  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/todos`);
+  await browserExpect(page.locator('[data-connection="live"]')).toBeAttached();
+  await browserExpect(page.getByRole("region", { name: "Waiting on you" }).getByRole("listitem")).toHaveCount(3);
+  return { page, store, row: (id) => page.locator(`#study [data-todo="${id}"]`) };
+}
+
+it("a todo is marked done or deleted from its row, each with an Undo that puts it back; one Tomo touched meanwhile is left alone", async () => {
+  const { page, store, row } = await openTodos({ viewport: { width: 1280, height: 1000 } });
+  const before = store.list();
+  const toast = page.locator("[data-toast]");
+  await page.getByRole("button", { name: "Mark Review the release PR as done" }).click();
+  await browserExpect(row("t-1")).toHaveCount(0);
+  await browserExpect(toast).toContainText("Done: “Review the release PR”");
+  await browserExpect(page.getByTestId("todo-open")).toHaveText(/^2 /);
+  await browserExpect(row("t-2").locator("[data-todo-more]")).toBeFocused();
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await browserExpect(row("t-1")).toBeVisible();
+  expect(store.list()).toEqual(before);
+
+  // The menu from the keyboard; its Delete, undone by ⌘Z.
+  await row("t-3").locator("[data-todo-more]").focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu");
+  await browserExpect(menu.getByRole("menuitem")).toHaveText(["Chat about this", "Mark as done", "Delete"]);
+  await menu.getByRole("menuitem", { name: "Delete" }).focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(toast).toContainText("Deleted “Order seeds”");
+  await browserExpect(row("t-3")).toHaveCount(0);
+  // The last row left: focus goes to the one before it, not to the page's start.
+  await browserExpect(row("t-2").locator("[data-todo-more]")).toBeFocused();
+  await page.keyboard.press("Control+z");
+  await browserExpect(row("t-3")).toBeVisible();
+  expect(store.list()).toEqual(before);
+
+  // A right click opens the same menu.
+  store.resolve("t-2", { action: "snooze", by: "self", until: "5d", reason: "The wood is late." });
+  await row("t-2").click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Delete" }).click();
+  await browserExpect(toast).toContainText("changed meanwhile");
+  await browserExpect(row("t-2")).toContainText("The wood is late.");
+  expect(store.list()).toHaveLength(3);
+});
+
+it("on a touch screen the row's buttons are there to tap, and a long press opens its menu", async () => {
+  const { page, store, row } = await openTodos({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const done = page.getByRole("button", { name: "Mark Review the release PR as done" });
+  await browserExpect(done).toBeVisible();
+  const box = (await done.boundingBox())!;
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(36);
+  await done.tap();
+  await browserExpect(page.locator("[data-toast]")).toContainText("Done");
+  await browserExpect(row("t-1")).toHaveCount(0);
+  expect(store.list().map((item) => item.id)).toEqual(["t-2", "t-3"]);
+  const title = row("t-2").getByText("Build the trellis");
+  await title.dispatchEvent("pointerdown", { pointerType: "touch", clientX: 100, clientY: 100 });
+  await browserExpect(page.getByRole("menu").getByRole("menuitem", { name: "Chat about this" })).toBeVisible();
+  await title.dispatchEvent("pointerup", { pointerType: "touch" });
+});
+
+it("Chat about this goes to the owner's conversation, the todo held over its composer until it is sent, and Tomo is told which one", async () => {
+  const seen: string[] = [];
+  mockSdk.responseFn = (text) => { seen.push(text); return "The south one."; };
+  const { page, row } = await openTodos({ viewport: { width: 1280, height: 1000 } });
+  await row("t-2").locator("[data-todo-more]").click();
+  await page.getByRole("menuitem", { name: "Chat about this" }).click();
+  await browserExpect(page.locator("#study")).toHaveCount(0);
+  const strip = page.getByRole("group", { name: "Chatting about a todo" });
+  await browserExpect(strip).toContainText("Build the trellis");
+  const input = page.getByRole("textbox", { name: "Message Tomo" });
+  await browserExpect(input).toBeFocused();
+  expect(seen).toEqual([]);
+  await input.fill("Which wall?");
+  await input.press("Enter");
+  await browserExpect(strip).toHaveCount(0);
+  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "The south one." })).toBeVisible();
+  expect(seen.join("\n")).toContain('[Asking about a todo: "Build the trellis" (todo:t-2), waiting on the owner. Next step: "Pick a wall".] Which wall?');
+  const bubble = page.locator("article.message.user").filter({ hasText: "Which wall?" }).last();
+  await browserExpect(bubble).not.toContainText("Asking about");
+  await bubble.getByRole("link", { name: "Open the todo Build the trellis" }).click();
+  await browserExpect(page).toHaveURL(/#study\/todos$/);
 });

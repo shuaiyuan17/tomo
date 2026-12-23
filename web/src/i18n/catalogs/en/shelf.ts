@@ -32,7 +32,7 @@ export const shelf = {
     delete: "Delete selected", pin: "Pin selected", unpin: "Unpin selected", download: "Download selected" },
   week: { pinned: "Pinned", today: "Today", thisWeek: "This week", earlier: "Earlier" },
   search: { label: "Search the shelf", placeholder: "Search", cancel: "Cancel", none: "Nothing named “{{query}}”.", results_one: "{{count}} result", results_other: "{{count}} results" },
-  actions: { more: "More for {{title}}", ask: "Ask about this", download: "Download", copyLink: "Copy link", pin: "Pin to top", unpin: "Unpin", delete: "Delete…", deleteFolder: "Delete folder…" },
+  actions: { more: "More for {{title}}", ask: "Chat about this", download: "Download", copyLink: "Copy link", pin: "Pin to top", unpin: "Unpin", delete: "Delete…", deleteFolder: "Delete folder…" },
   deleteDialog: { title: "Delete “{{title}}”?", body: "It goes to the shelf's trash and is kept there for 30 days.", action: "Delete", working: "Deleting…",
     many_one: "Delete {{count}} file?", many_other: "Delete {{count}} files?", manyBody: "They go to the shelf's trash and are kept there for 30 days.",
     folder: "Delete the folder “{{name}}”?", folderBody_one: "Its {{count}} file goes to the shelf's trash for 30 days, then the empty folder goes. Undo brings both back.",
@@ -40,7 +40,7 @@ export const shelf = {
     folderTooBig: "This folder holds more than the list shows; ask {{agent}} to delete it.",
     progress: "Deleting {{done}} of {{count}}…", namesMore_one: "{{names}} and others ({{count}} in all)", namesMore_other: "{{names}} and others ({{count}} in all)" },
   toast: { deleted: "Deleted “{{title}}”", deletedMany_one: "Deleted {{count}} file", deletedMany_other: "Deleted {{count}} files", deletedFolder: "Deleted the folder “{{name}}”", restoredFolder: "Put back the folder “{{name}}”",
-    restoredMany_one: "Put back {{count}} file", restoredMany_other: "Put back {{count}} files", undo: "Undo", retry: "Try again", dismiss: "Dismiss", restored: "Put back “{{title}}”", copied: "Link copied", copyFailed: "Couldn't copy the link" },
+    restoredMany_one: "Put back {{count}} file", restoredMany_other: "Put back {{count}} files", restored: "Put back “{{title}}”", copied: "Link copied", copyFailed: "Couldn't copy the link" },
   folder: {
     section: "Folders",
     open_one: "Open folder {{name}}, {{count}} file", open_other: "Open folder {{name}}, {{count}} files",

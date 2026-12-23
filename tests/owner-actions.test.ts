@@ -175,6 +175,11 @@ describe("the note", () => {
     expect(told()).toEqual(['Setting "city": changed back to "Paris"']);
   });
 
+  it("lists things in the order they were last touched, also within one millisecond", () => {
+    const rows = [setting("a", "1", "2"), setting("b", "1", "2"), setting("a", "2", "3")].map((action, i) => ({ id: i + 1, at: now, handed: false, action }));
+    expect(linesOf(ownerActionsNote(rows)!)).toEqual(['Setting "b": changed from "1" to "2"', 'Setting "a": changed from "1" to "3"']);
+  });
+
   it("is bounded: the newest things, and how many more", () => {
     const log = actionLog();
     for (let i = 0; i < 60; i++) log.record(setting(`k${i}`, "a", "b".repeat(500)));
@@ -242,7 +247,7 @@ describe("the note", () => {
 
 /** Every write of the app, by whether its effect is recorded: a new one has to be put on a side. */
 describe("the app's writes", () => {
-  const RECORDED = ["createSpace", "updateSpace", "deleteSpace", "saveSpaceInstructions", "shelfDelete", "shelfFolderDelete", "shelfFolderMake", "shelfRestore",
+  const RECORDED = ["createSpace", "updateSpace", "deleteSpace", "saveSpaceInstructions", "shelfDelete", "shelfFolderDelete", "shelfFolderMake", "shelfRestore", "resolveTodo", "reopenTodo",
     "savePersona", "createCronJob", "changeCronJob", "saveSetting", "saveGroupPolicy", "setVoiceLanguage", "addMcpServers", "editMcpServer"];
   const NOT = [
     // Arrangement.

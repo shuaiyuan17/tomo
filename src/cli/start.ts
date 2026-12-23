@@ -555,7 +555,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
     ...(agent.credentialBroker ? { credentials: {
       current: () => agent.credentialBroker?.formRequest("web") ?? null,
       submit: (id, input) => agent.credentialBroker!.fulfill(id, input),
-    } } : {}) } satisfies AllDeps<WebChannelOptions, "now" | "credentials">);
+    } } : {}) } satisfies AllDeps<WebChannelOptions, "now" | "credentials" | "todoStore">);
   const supervisor = new WebSupervisor(web, {
     ...config.web, owner: config.owner,
     sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir, tomoHome: config.tomoHome,

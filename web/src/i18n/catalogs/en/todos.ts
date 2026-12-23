@@ -16,5 +16,11 @@ export const todos = {
   next: "Next", snoozeLast: "{{snooze}}, none left", snoozeReason: ": {{reason}}", inGroup: "In {{group}}", addedByYou: "Added by you",
   snoozed_one: "Snoozed {{count}} of {{max}}", snoozed_other: "Snoozed {{count}} of {{max}}",
   due: "Due {{when}}", review: "Review {{when}}", reviewOn: "Review {{date}}",
+  actions: { more: "More for {{title}}", chat: "Chat about this", done: "Mark as done", doneFor: "Mark {{title}} as done", delete: "Delete" },
+  toast: {
+    done: "Done: “{{title}}”", deleted: "Deleted “{{title}}”", reopened: "Open again: “{{title}}”",
+    changed: "This todo changed meanwhile, so it was left as it is.", failed: "Couldn't change the todo. Try again.",
+    undoChanged: "It changed meanwhile, so it can't be undone.", undoFailed: "Couldn't reopen “{{title}}”.",
+  },
   recent: { heading: "Recently closed", latest_one: "Latest {{count}}", latest_other: "Latest {{count}}", done: "Done {{when}} · by {{who}}", dropped: "Dropped {{when}} · by {{who}}", you: "you" },
 } as const;

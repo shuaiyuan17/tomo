@@ -1,5 +1,5 @@
 import { canSeeTodo, formatTodoLine, formatTodoList } from "../todos/format.js";
-import { TodoRuleError, TodoStoreError, type TodoRule, type TodoStore } from "../todos/store.js";
+import { OWNER_DROP_REASON, TodoRuleError, TodoStoreError, type TodoRule, type TodoStore } from "../todos/store.js";
 import { errorDetail } from "../i18n/error-detail.js";
 import { joinText, ownerLocale, ownerT, type Locale, type OwnerT, type OwnerText } from "../i18n/index.js";
 
@@ -64,7 +64,7 @@ export function runTodoCommand(command: TodoCommand, deps: { store: TodoStore; s
         return t("done", { id: item.id, title: item.title });
       }
       case "drop": {
-        const { item } = store.resolve(command.id, { action: "drop", reason: command.reason ?? "Dropped by the owner.", by: "owner" }, now, visible);
+        const { item } = store.resolve(command.id, { action: "drop", reason: command.reason ?? OWNER_DROP_REASON, by: "owner" }, now, visible);
         return t("dropped", { id: item.id, title: item.title });
       }
     }

@@ -130,7 +130,7 @@ it("rows under a deleted one close over it, and make room again as Undo puts it 
   await held.release();
   near(await top(row(page, "Charlie")), bravo);
   held = await hold(page);
-  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
+  await page.locator("[data-toast]").getByRole("button", { name: "Undo" }).click();
   await browserExpect(row(page, "Bravo")).toHaveCount(1);
   // Bravo is in its place, covered; what is under it starts from where it was.
   near(await top(row(page, "Bravo")), bravo);
@@ -150,7 +150,7 @@ it("a delete undone mid-way turns back from where it is", async () => {
   await held.to(80);
   const caught = await top(charlie);
   expect(caught).toBeLessThan(there - 5);
-  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
+  await page.locator("[data-toast]").getByRole("button", { name: "Undo" }).click();
   await browserExpect(row(page, "Bravo")).toHaveCount(1);
   near(await top(charlie), caught);
   await held.release();
@@ -311,7 +311,7 @@ it("with reduced motion everything is where it ends at once, and no copy is made
   await remove(page, "Bravo");
   await browserExpect(row(page, "Bravo")).toHaveCount(0);
   near(await top(row(page, "Charlie")), bravo);
-  await page.locator("[data-shelf-toast]").getByRole("button", { name: "Undo" }).click();
+  await page.locator("[data-toast]").getByRole("button", { name: "Undo" }).click();
   await browserExpect(row(page, "Bravo")).toHaveCount(1);
   near(await top(row(page, "Bravo")), bravo);
   await page.locator('[data-shelf-folder="Trip"]').click();

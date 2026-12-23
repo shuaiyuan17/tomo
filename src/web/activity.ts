@@ -1,3 +1,4 @@
+import { isUnknownArray } from "../is-record.js";
 import { posix } from "node:path";
 import { scrubSecretValues } from "../redact.js";
 import { redactText } from "./redact-command.js";
@@ -184,7 +185,7 @@ const ACTIVITY_READERS: { [K in ToolKind]: (input: ToolInput, kind: K) => ToolAc
     return pet ? { kind, name: pet } : undefined;
   },
   recall_conversation: (input, kind) => {
-    const queries = [...(Array.isArray(input.queries) ? input.queries : []), input.query].flatMap((q) => line(q) ?? []);
+    const queries = [...(isUnknownArray(input.queries) ? input.queries : []), input.query].flatMap((q) => line(q) ?? []);
     return { kind, ...(queries.length ? { query: queries[0], ...(queries.length > 1 ? { more: queries.length - 1 } : {}) } : {}) };
   },
   lcm_rollup: (input, kind) => {

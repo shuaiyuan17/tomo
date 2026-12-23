@@ -126,7 +126,7 @@ export class LimitsLog {
 
   private async record(source: LimitSource, stream: string, windows: LimitWindowSample[], profiles?: WebUsageProfile[]): Promise<void> {
     const now = this.now();
-    const key = JSON.stringify(profiles ?? windows, (field, value) => field === "observedAt" ? undefined : value);
+    const key = JSON.stringify(profiles ?? windows, (field: string, value: unknown) => field === "observedAt" ? undefined : value);
     try {
       // Serialized per file, and the dedup decision is made at write time against
       // what actually landed: so the last line and `last` always agree, and a

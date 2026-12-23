@@ -47,8 +47,9 @@ export function scrubDeep<T>(value: T, depth = 0): T {
   if (value === null || typeof value !== "object") return value;
   if (depth > MAX_WALK_DEPTH) return TOO_DEEP_OUTPUT as unknown as T;
   if (Array.isArray(value)) {
-    const next = value.map((item) => scrubDeep(item, depth + 1));
-    return next.some((item, i) => item !== value[i]) ? (next as unknown as T) : value;
+    const items: readonly unknown[] = value;
+    const next = items.map((item) => scrubDeep(item, depth + 1));
+    return next.some((item, i) => item !== items[i]) ? (next as unknown as T) : value;
   }
   // Keys too: a known value can be a key (an env map, a JSON object keyed by token).
   const entries = Object.entries(value as Record<string, unknown>);

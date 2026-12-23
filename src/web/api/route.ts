@@ -89,15 +89,21 @@ export function json(res: ServerResponse, status: number, value: unknown): void 
 /** A raw body of at most `limit` bytes (a larger one is refused before it is read in full). */
 export async function body(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   if (Number(req.headers["content-length"]) > limit) throw new WebError(413, "body_too_large");
+  const raw = await readUpTo(req, limit);
+  try { return JSON.parse(raw.toString("utf8")) as unknown; }
+  catch { throw new WebError(400, "invalid_json"); }
+}
+
+/** A request yields bytes: nothing here sets an encoding on it. */
+async function readUpTo(source: AsyncIterable<Uint8Array>, limit: number): Promise<Buffer> {
   let bytes = 0;
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of source) {
     bytes += chunk.length;
     if (bytes > limit) throw new WebError(413, "body_too_large");
     chunks.push(chunk);
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
-  catch { throw new WebError(400, "invalid_json"); }
+  return Buffer.concat(chunks);
 }
 
 export function required<T>(value: T | undefined): T {

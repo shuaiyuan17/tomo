@@ -1,3 +1,4 @@
+import { isUnknownArray } from "../is-record.js";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { link } from "node:fs/promises";
@@ -1196,9 +1197,9 @@ export class WebChannel implements Channel {
     }
     try {
       const parsed = JSON.parse(raw) as { reactions?: unknown };
-      if (!Array.isArray(parsed.reactions)) throw new Error("no reactions list");
+      if (!isUnknownArray(parsed.reactions)) throw new Error("no reactions list");
       for (const item of parsed.reactions.slice(-MAX_WEB_REACTIONS)) {
-        const [id, reaction] = Array.isArray(item) ? item : [];
+        const [id, reaction] = isUnknownArray(item) ? item : [];
         if (typeof id === "string" && id.length <= 128 && (WEB_REACTIONS as readonly unknown[]).includes(reaction)) this.reactions.set(id, reaction as WebReaction);
       }
       this.reactionsPath = path;

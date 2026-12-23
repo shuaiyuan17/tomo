@@ -90,7 +90,7 @@ export const chat = {
     suggestion: "Use this as your message", resending: "Resending an interrupted message", restoring: "Restoring attachments…",
     resendNote: "The original is dismissed once this one is accepted.", notResend: "Not a resend",
     replying: "Replying", replyingTo: "Replying to {{who}}", cancelReply: "Cancel reply", cancelReplyTitle: "Cancel reply (Esc)",
-    askingAbout: "Asking about a Shelf file", askingTodo: "Chatting about a todo", cancelTodo: "Don't chat about this todo", cancelAsk: "Don't chat about this file",
+    askingAbout: "Chatting about a Shelf file", askingTodo: "Chatting about a todo", cancelTodo: "Don't chat about this todo", cancelAsk: "Don't chat about this file",
     attachFiles: "Attach files", attachImages: "Attach images", attachFilesTitle: "Attach photos or files (or drop / paste them)",
     attachImagesTitle: "Attach images (or drop / paste them)", uploadsOff: "Uploads are off (saveInboundImages and saveInboundFiles are false in config)",
     label: "Message {{agent}}", groupPlaceholder: "This group is read-only", spacePlaceholder: "Write in {{title}}", placeholder: "What's on your mind?",

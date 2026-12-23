@@ -143,7 +143,7 @@ function useTodoActions(read: WebTodos | undefined, { bootstrap, refresh: refres
     setHidden((old) => new Set([...old, item.id]));
     try {
       const closed = await mutate<WebTodoResolution>(`/todos/${item.id}/resolve`, "POST", { action, updatedAt: item.updatedAt }, bootstrap, refreshBootstrap);
-      notify(t(action === "done" ? "toast.done" : "toast.deleted", { title: item.title }), () => void reopen(closed));
+      notify(action === "done" ? t("toast.done", { title: item.title }) : t("toast.deleted", { title: item.title }), () => void reopen(closed));
     } catch (error) {
       setHidden((old) => new Set([...old].filter((id) => id !== item.id)));
       notify(error instanceof ApiError && (error.status === 409 || error.status === 404) ? t("toast.changed") : t("toast.failed"));

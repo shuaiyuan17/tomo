@@ -282,7 +282,7 @@
   },
   "src/web/subagent-reader.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/web/tool-line.ts": {

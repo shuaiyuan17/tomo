@@ -52,11 +52,14 @@ export function metaModels(raw: string): unknown[] {
 export type ResultPart = { type: "text"; text: string } | { type: "image" } | { type: "other"; name: string; link?: WebLink };
 
 /** At its original index (item ids `<offset>:<index>`). `skip`: known, not shown; `unreadable`: unknown. */
+export interface ToolUseBlock { type: "tool_use"; id?: string; name: string; input: Record<string, unknown> }
+export interface ToolResultBlock { type: "tool_result"; toolUseId: string; isError: boolean; parts: ResultPart[] }
+
 export type Block =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
-  | { type: "tool_use"; id?: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; toolUseId: string; isError: boolean; parts: ResultPart[] }
+  | ToolUseBlock
+  | ToolResultBlock
   | { type: "image" }
   | { type: "skip" }
   | { type: "unreadable" };

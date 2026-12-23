@@ -8,7 +8,7 @@ import { redactText } from "./redact-command.js";
 import { toolActivity } from "./activity.js";
 import type { SubagentBrief, SubagentItem, SubagentPage, TodoEntry, ToolActivity, WebSource } from "./protocol.js";
 import { fetchedPage, mayBeAssistant, metaModels, parseEntry, reportUnreadable, searchResultLinks, subagentMetaFile, subagentTranscriptFile,
-  todoList, taskNotice, BACKGROUND_TASK_TOOL, SUBAGENT_MESSAGE_TOOL, type Block, type Entry, type Problem, type ResultPart, type TaskNotice, type WebLink } from "./sdk-transcript.js";
+  todoList, taskNotice, BACKGROUND_TASK_TOOL, SUBAGENT_MESSAGE_TOOL, type Block, type Entry, type Problem, type ResultPart, type TaskNotice, type ToolResultBlock, type ToolUseBlock, type WebLink } from "./sdk-transcript.js";
 
 /**
  * Bounded, read-only pages over one subagent's transcript, as clipped and
@@ -141,53 +141,59 @@ export function callTitle(name: string, raw: Record<string, unknown>, redact?: T
 }
 
 function itemsFromBlocks(entry: Extract<Entry, { kind: "message" }>, content: Block[], offset: number, redact?: ToolRedaction): SubagentItem[] {
-  const ts = entry.ts;
   const items: SubagentItem[] = [];
   // One entry is always returned whole (pages never split a line); an entry
   // with more blocks than the cap says how many were left out.
   const hidden = Math.max(0, content.length - MAX_LINE_ITEMS);
   content.slice(0, MAX_LINE_ITEMS).forEach((b, index) => {
-    const id = `${offset}:${index}`;
-    if (entry.role === "assistant" && b.type === "text" && b.text.trim()) {
-      const { text, truncated } = clip(b.text, TEXT_LIMIT);
-      items.push({ kind: "text", id, text, truncated, ...(ts ? { ts } : {}) });
-    } else if (entry.role === "assistant" && b.type === "thinking" && b.text.trim()) {
-      // Empty thinking (display "omitted": a signature-only block) and redacted thinking show nothing.
-      const { text, truncated } = clip(b.text, TEXT_LIMIT);
-      items.push({ kind: "thinking", id, text, truncated, ...(ts ? { ts } : {}) });
-    } else if (entry.role === "assistant" && b.type === "tool_use") {
-      const raw = b.input;
-      const todos = todoList(b.name, raw);
-      if (todos) {
-        // The agent's todo list: parsed, bounded and scrubbed like any other text.
-        items.push({ kind: "todos", id, toolUseId: b.id ?? id, todos: todos.slice(0, MAX_TODOS).map((todo) => todoEntry(todo, redact)),
-          ...(todos.length > MAX_TODOS ? { more: todos.length - MAX_TODOS } : {}), ...(ts ? { ts } : {}) });
-        return;
-      }
-      const { input, activity, ...title } = callTitle(b.name, raw, redact);
-      const inputText = clip(JSON.stringify(input, null, 2), IO_LIMIT);
-      const reaches = redact?.reachesPrivate?.(b.name, raw) === true;
-      const page = reaches ? undefined : sources([fetchedPage(b.name, raw)], redact);
-      items.push({ kind: "tool", id, toolUseId: b.id ?? id, name: b.name.slice(0, 128),
-        ...title, input: inputText.text, inputTruncated: inputText.truncated,
-        ...(ts ? { ts } : {}), ...(page ? { sources: page } : {}), ...(reaches ? { privateOutput: true } : {}),
-        ...(activity ? { activity } : {}) });
-    } else if (entry.role === "user" && b.type === "tool_result") {
-      const result = resultText(b.parts);
-      // memory_check_list's findings are withheld here too, even unpaired (a subagent's page).
-      if (isMemoryCheckListText(result.text)) {
-        items.push({ kind: "result", id, toolUseId: b.toolUseId, output: MEMORY_CHECK_WITHHELD, truncated: false, isError: b.isError, ...(ts ? { ts } : {}) });
-        return;
-      }
-      const { text, truncated } = clip(result.text, IO_LIMIT);
-      // Links are read from the whole result (they can sit past the clip), then bounded on their own.
-      const links = sources(searchResultLinks(b.parts), redact);
-      items.push({ kind: "result", id, toolUseId: b.toolUseId, output: redact ? redact.output(text) : text, truncated, isError: b.isError,
-        ...(result.images ? { images: result.images } : {}), ...(ts ? { ts } : {}), ...(links ? { sources: links } : {}) });
-    }
+    const item = blockItem(entry.role, b, `${offset}:${index}`, entry.ts, redact);
+    if (item) items.push(item);
   });
   if (hidden) items.push({ kind: "text", id: `${offset}:more`, text: `… ${hidden} more entries in this step are not shown.`, truncated: true });
   return items;
+}
+
+/** What one block shows, if anything: the assistant's text, thinking and calls, the results in a user entry. */
+function blockItem(role: "user" | "assistant", b: Block, id: string, ts: number | undefined, redact?: ToolRedaction): SubagentItem | undefined {
+  // Empty thinking (display "omitted": a signature-only block) and redacted thinking show nothing.
+  if (role === "assistant" && (b.type === "text" || b.type === "thinking") && b.text.trim()) {
+    const { text, truncated } = clip(b.text, TEXT_LIMIT);
+    return { kind: b.type, id, text, truncated, ...(ts ? { ts } : {}) };
+  }
+  if (role === "assistant" && b.type === "tool_use") return callItem(b, id, ts, redact);
+  if (role === "user" && b.type === "tool_result") return resultItem(b, id, ts, redact);
+  return undefined;
+}
+
+function callItem(b: ToolUseBlock, id: string, ts: number | undefined, redact?: ToolRedaction): SubagentItem {
+  const raw = b.input;
+  const todos = todoList(b.name, raw);
+  if (todos) {
+    // The agent's todo list: parsed, bounded and scrubbed like any other text.
+    return { kind: "todos", id, toolUseId: b.id ?? id, todos: todos.slice(0, MAX_TODOS).map((todo) => todoEntry(todo, redact)),
+      ...(todos.length > MAX_TODOS ? { more: todos.length - MAX_TODOS } : {}), ...(ts ? { ts } : {}) };
+  }
+  const { input, activity, ...title } = callTitle(b.name, raw, redact);
+  const inputText = clip(JSON.stringify(input, null, 2), IO_LIMIT);
+  const reaches = redact?.reachesPrivate?.(b.name, raw) === true;
+  const page = reaches ? undefined : sources([fetchedPage(b.name, raw)], redact);
+  return { kind: "tool", id, toolUseId: b.id ?? id, name: b.name.slice(0, 128),
+    ...title, input: inputText.text, inputTruncated: inputText.truncated,
+    ...(ts ? { ts } : {}), ...(page ? { sources: page } : {}), ...(reaches ? { privateOutput: true } : {}),
+    ...(activity ? { activity } : {}) };
+}
+
+function resultItem(b: ToolResultBlock, id: string, ts: number | undefined, redact?: ToolRedaction): SubagentItem {
+  const result = resultText(b.parts);
+  // memory_check_list's findings are withheld here too, even unpaired (a subagent's page).
+  if (isMemoryCheckListText(result.text)) {
+    return { kind: "result", id, toolUseId: b.toolUseId, output: MEMORY_CHECK_WITHHELD, truncated: false, isError: b.isError, ...(ts ? { ts } : {}) };
+  }
+  const { text, truncated } = clip(result.text, IO_LIMIT);
+  // Links are read from the whole result (they can sit past the clip), then bounded on their own.
+  const links = sources(searchResultLinks(b.parts), redact);
+  return { kind: "result", id, toolUseId: b.toolUseId, output: redact ? redact.output(text) : text, truncated, isError: b.isError,
+    ...(result.images ? { images: result.images } : {}), ...(ts ? { ts } : {}), ...(links ? { sources: links } : {}) };
 }
 
 /** An activity's text fields through the caller's output redaction too. */

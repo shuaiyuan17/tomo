@@ -479,7 +479,7 @@
   },
   "web/src/message-body.tsx": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "web/src/plan-usage.tsx": {

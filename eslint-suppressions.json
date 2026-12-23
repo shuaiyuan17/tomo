@@ -422,7 +422,7 @@
   },
   "web/src/activity-card.tsx": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "web/src/chat-glide.ts": {

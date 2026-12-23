@@ -10,7 +10,7 @@ import { IdPill } from "./id-pill.js";
 import { ModelBadge } from "./model-badge.js";
 import { RunningMark } from "./running-mark.js";
 import { activityIcon, knownActivity } from "./activity.js";
-import { useActivityEnv, useSubsessionById } from "./activity-env.js";
+import { useActivityEnv, useSubsessionById, type ActivityEnv } from "./activity-env.js";
 import { isOpenSubsession, isWorkingState, stateLabel, subsessionState, type SubsessionShownState } from "./subsessions.js";
 import { callDuration, elapsedSince, type ToolRow } from "./subagent.js";
 import { useNow } from "./use-now.js";
@@ -242,21 +242,37 @@ function CancelCard({ row, state, raw }: CardProps & { row: ToolRow & { activity
 }
 
 const CHANNELS = ["telegram", "imessage", "web"] as const;
-function SendCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: Extract<ToolActivity, { kind: "send_message" }> } }) {
+type SendActivity = Extract<ToolActivity, { kind: "send_message" }>;
+/** Where a send went, by the conversation's title when it has one, else the target as the tool wrote it. */
+function sendName(activity: SendActivity, env: ActivityEnv): string {
+  const session = activity.targetId ? env.sessions.find((s) => s.id === activity.targetId) : undefined;
+  return session?.title || activity.target;
+}
+/** The channel a send to someone else went by, in words; none for one to the owner, or to a target on no channel the page names. */
+function sendChannel(activity: SendActivity, t: TFunction<"activity">): string | undefined {
+  const [prefix] = activity.target.split(":");
+  const via = CHANNELS.find((c) => c === prefix);
+  return !activity.toOwner && via ? t(`card.via.${via}`) : undefined;
+}
+/** A direct message to the conversation on screen is its next bubble: the card only says so (unless the tool noted something went wrong). */
+function sentHere(activity: SendActivity, state: CardState, noted: boolean, env: ActivityEnv): boolean {
+  if (activity.mode !== "direct" || state !== "done" || noted) return false;
+  return activity.toOwner ? !!env.ownerConversation : !!activity.targetId && activity.targetId === env.sessionId;
+}
+/** A send's heads by state: a delegate asks, a direct send sends; either says "you" when it went to the owner. */
+function sendHeads(activity: SendActivity): Record<CardState, string> {
+  if (activity.mode === "delegate") return activity.toOwner ? HEADS.delegateYou : HEADS.delegate;
+  return activity.toOwner ? HEADS.sendYou : HEADS.send;
+}
+function SendCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: SendActivity } }) {
   const { t } = useTranslation("activity");
   const env = useActivityEnv();
   const activity = row.activity;
-  const session = activity.targetId ? env.sessions.find((s) => s.id === activity.targetId) : undefined;
-  const name = session?.title || activity.target;
-  const [prefix] = activity.target.split(":");
-  const via = CHANNELS.find((c) => c === prefix);
-  const channel = !activity.toOwner && via ? t(`card.via.${via}`) : undefined;
-  const values = { name };
-  // A direct message to the conversation on screen is its next bubble: the card only says so (unless the tool noted something went wrong).
-  const here = activity.mode === "direct" && state === "done" && !row.result?.outcome?.note && (activity.toOwner ? !!env.ownerConversation : !!activity.targetId && activity.targetId === env.sessionId);
-  if (here) return <Card rows={[row]} state={state} head={{ k: "card.sentHere" }} {...raw} compact />;
+  const channel = sendChannel(activity, t);
+  const values = { name: sendName(activity, env) };
+  if (sentHere(activity, state, !!row.result?.outcome?.note, env)) return <Card rows={[row]} state={state} head={{ k: "card.sentHere" }} {...raw} compact />;
   const delegate = activity.mode === "delegate";
-  const k = (delegate ? (activity.toOwner ? HEADS.delegateYou : HEADS.delegate) : activity.toOwner ? HEADS.sendYou : HEADS.send)[state];
+  const k = sendHeads(activity)[state];
   return <Card rows={[row]} state={state} head={{ k, values }} {...raw}>
     {channel && <span className="sr-only"> · {channel}</span>}
     {channel && <p aria-hidden="true" className="m-0 -mt-0.5 pl-6 text-[11.5px] text-muted-foreground">{channel}</p>}

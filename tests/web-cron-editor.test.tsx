@@ -92,6 +92,24 @@ it("says why the server refused, keeps what was typed, and reads the list again 
   expect(onSaved).not.toHaveBeenCalled();
 });
 
+it("a refusal it has no words for says the change could not be confirmed", async () => {
+  await act(async () => root.render(createElement(CronEditor, { job, mutator, onSaved: () => {}, onCancel: () => {} })));
+  type(field("Message"), "Drink more");
+  answer = { status: 500, body: { error: "disk_full" } };
+  await submit();
+  expect(host.querySelector("[role=alert]")!.textContent).toBe("The change could not be confirmed. Refresh and check the job before trying again.");
+});
+
+it("the preview says what the fields come to: a one-off by its time as typed, nothing while they are not a schedule", async () => {
+  const preview = () => host.querySelector("[data-testid=cron-preview]")!.textContent;
+  await act(async () => root.render(createElement(CronEditor, { job: { ...job, schedule: { kind: "at", at: "2099-01-01T09:00" } }, mutator, onSaved: () => {}, onCancel: () => {} })));
+  expect(preview()).toBe("Once");
+  await act(async () => root.render(createElement(CronEditor, { key: "daily", job: { ...job, schedule: { kind: "cron", expr: "0 9 * * *" } }, mutator, onSaved: () => {}, onCancel: () => {} })));
+  expect(preview()).toBe("Every day at 9:00 AM");
+  type(field("Time") as HTMLInputElement, "25:00");
+  expect(preview()).toBe("");
+});
+
 it("Esc cancels and ⌘Enter saves, from any field", async () => {
   const onCancel = vi.fn();
   await act(async () => root.render(createElement(CronEditor, { job, mutator, onSaved: () => {}, onCancel })));

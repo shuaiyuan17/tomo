@@ -37,9 +37,13 @@ const outsideIntact = () => { expect(readFileSync(join(outside, "secret.md"), "u
 const trashEntries = () => existsSync(join(shelf, ".trash")) ? readdirSync(join(shelf, ".trash")) : [];
 
 describe("deleting a shelf file: the failures before and at the move", () => {
-  it("no shelf, a trash that cannot be made, an entry that cannot be written, a move that fails", () => {
+  it("no shelf: not found", () => {
+    expect(trashShelfFile(join(root, "no-workspace"), "a.md", put("a.md"))).toEqual({ refused: "not_found" });
+  });
+
+  // Read-only folders stop everyone but root.
+  it.skipIf(process.getuid?.() === 0)("a trash that cannot be made, an entry that cannot be written, a move that fails", () => {
     const at = put("a.md");
-    expect(trashShelfFile(join(root, "no-workspace"), "a.md", at)).toEqual({ refused: "not_found" });
     // The shelf read-only: the trash folder cannot be made.
     chmodSync(shelf, 0o500);
     try { expect(trashShelfFile(workspace, "a.md", at)).toEqual({ refused: "failed" }); } finally { chmodSync(shelf, 0o700); }

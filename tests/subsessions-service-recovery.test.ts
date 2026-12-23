@@ -536,8 +536,7 @@ describe("SubsessionService: a failed task hands back what it never answered", (
 
 /** What the service holds of turns in flight: per turn, "turn" and each thing it has noted on it. */
 function turnStateLeft(h: Harness): string[] {
-  const inflight = h.service["inflight"];
-  return [...inflight.values()].flatMap((t) => [
+  return h.service["runtimes"].turns().flatMap((t) => [
     "turn",
     ...(t.interruptible ? ["interruptible"] : []),
     ...(t.interrupted ? ["interrupted"] : []),

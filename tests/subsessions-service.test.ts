@@ -61,7 +61,7 @@ describe("SubsessionService", () => {
     await flush();
     expect(reads).toBe(1);
     h.service.noteToolUse("task:s99");
-    expect(h.service["tally"].has("s99")).toBe(false);
+    expect(h.service["runtimes"].peek("s99")?.tally).toBeUndefined();
   });
 
   it("runs at most maxRunning tasks; the rest wait queued until a slot frees", async () => {

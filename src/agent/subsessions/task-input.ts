@@ -28,7 +28,7 @@ export interface TaskInputHost extends ServiceHost {
   /** Why these words may not go to a cloud task (SpawnAdmission.cloudTextProblem). */
   cloudTextProblem(texts: readonly string[]): { reason: "secret"; what: string } | { reason: "unchecked" } | undefined;
   /** The turn in flight of each task (see TurnInFlight): the one an interrupt stops. */
-  readonly inflight: ReadonlyMap<string, TurnInFlight>;
+  readonly inflight: Pick<ReadonlyMap<string, TurnInFlight>, "get">;
   kick(id: string): void;
   schedule(): void;
   /** queued → active past the slot cap: the owner's words never wait for a slot. */

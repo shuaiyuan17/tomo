@@ -96,6 +96,27 @@ describe("the Shelf's list as it changes", () => {
     expect(of("z", "transform")).toEqual([["translate(0px, -5000px)", "translate(0px, -4600px)"]]);
   });
 
+  it("rows gone below the list's end copy nothing; those that move on screen glide only as far as the list is high", () => {
+    const many = Array.from({ length: 20 }, (_, i) => `n${i}`);
+    show(<List rows={many} />);
+    show(<List rows={many.filter((n) => n !== "n15" && n !== "n16")} />);
+    expect(of("copy", "clipPath")).toEqual([]);
+    expect(layer().textContent).toBe("");
+    expect(played.filter((p) => p.frames.transform).map((p) => p.on)).toEqual([]);
+  });
+
+  it("a card to another line of the grid off screen fades nowhere; one on screen that was half there fades from there", () => {
+    const grid = (cards: Array<[string, number, number]>) => <div data-glide-view="" {...at(0, 0, 400, 200)}>
+      <div data-glide="start" {...at(0, 0, 400, 0)} />
+      {cards.map(([key, x, y]) => <div key={key} data-glide={key} data-glide-card="" {...at(x, y, 90, 90)}>{key}</div>)}
+      <div data-glide="end" {...at(0, 600, 400, 0)} /></div>;
+    show(grid([["a", 0, 0], ["b", 100, 300], ["c", 200, 300]]));
+    show(grid([["a", 100, 0], ["c", 0, 400], ["b", 200, 300]]));
+    expect(of("c", "opacity")).toEqual([]);
+    expect(of("a", "transform")).toEqual([["translate(-100px, 0px)", "translate(0px, 0px)"]]);
+    expect(of("b", "transform")).toEqual([]);
+  });
+
   it("another folder pushes in from the right, the old title and rows out to the left; back is the other way", () => {
     show(<List rows={["a"]} />);
     show(<List key="Trip" rows={["t"]} title="Trip" />, { folder: "Trip" });

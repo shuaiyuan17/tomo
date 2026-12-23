@@ -226,11 +226,6 @@
       "count": 1
     }
   },
-  "src/people.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/permissions/sandbox-reload.ts": {
     "complexity": {
       "count": 1

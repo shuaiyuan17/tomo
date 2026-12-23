@@ -401,6 +401,38 @@ export interface UpsertPersonResult {
   created: boolean;
 }
 
+/** The canonical IANA name of a time zone given, undefined for none or blank; throws for one that is not a zone. */
+function checkedTimeZone(given: string | undefined): string | undefined {
+  const rawZone = given?.trim();
+  const timezone = rawZone ? canonicalTimeZone(rawZone) : undefined;
+  if (rawZone && !timezone) {
+    throw new Error(`"${rawZone}" is not a valid IANA time zone identifier (e.g. "Asia/Tokyo", "America/New_York").`);
+  }
+  return timezone;
+}
+
+/** `first` in `dir`, else the first of `<stem>-2.md`, `<stem>-3.md`, … not taken. */
+function freeRecordPath(dir: string, first: string, stem: string): string {
+  let file = first;
+  for (let i = 2; existsSync(join(dir, file)); i++) file = `${stem}-${i}.md`;
+  return join(dir, file);
+}
+
+/** The given aliases replace or join the old ones, then a renamed record's old name; never its new name, a blank one or one twice. */
+function updatedAliases(old: readonly string[], input: UpsertPersonInput, renamedFrom: string | undefined): string[] {
+  const merged = input.aliases
+    ? (input.replaceAliases ? [...input.aliases] : [...old, ...input.aliases])
+    : [...old];
+  if (renamedFrom !== undefined) merged.push(renamedFrom);
+  const seen = new Set<string>();
+  return merged.filter((a) => {
+    const key = normalizeName(a);
+    if (!key || key === normalizeName(input.name) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** Throws on ambiguity, so it never edits the wrong friend. */
 export function upsertPerson(
   given: UpsertPersonInput,
@@ -416,11 +448,7 @@ export function upsertPerson(
   // Checked before anything on disk changes. Rejected rather than
   // stored-and-ignored: the model can correct a tool call at once, while a
   // typo that silently never renders goes unnoticed. Stored canonicalized.
-  const rawZone = input.timezone?.trim();
-  const timezone = rawZone ? canonicalTimeZone(rawZone) : undefined;
-  if (rawZone && !timezone) {
-    throw new Error(`"${rawZone}" is not a valid IANA time zone identifier (e.g. "Asia/Tokyo", "America/New_York").`);
-  }
+  const timezone = checkedTimeZone(input.timezone);
   const matchKey = input.match ?? input.name;
   const matches = findPeopleByName(people, matchKey);
   if (matches.length > 1) {
@@ -435,15 +463,14 @@ export function upsertPerson(
   if (!record) {
     const dir = input.isPrivate ? dirs.privateDir : dirs.publicDir;
     mkdirSync(dir, { recursive: true });
-    let file = `${slugForName(input.name)}.md`;
-    for (let i = 2; existsSync(join(dir, file)); i++) file = `${slugForName(input.name)}-${i}.md`;
+    const slug = slugForName(input.name);
     record = {
       name: input.name,
       aliases: [],
       handles: {},
       extra: {},
       notes: "",
-      filePath: join(dir, file),
+      filePath: freeRecordPath(dir, `${slug}.md`, slug),
       isPrivate: !!input.isPrivate,
     };
     created = true;
@@ -451,31 +478,16 @@ export function upsertPerson(
     // Move between public/private subtrees, keeping the filename.
     const dir = input.isPrivate ? dirs.privateDir : dirs.publicDir;
     mkdirSync(dir, { recursive: true });
-    let file = basename(record.filePath);
-    for (let i = 2; existsSync(join(dir, file)); i++) {
-      file = `${basename(record.filePath, ".md")}-${i}.md`;
-    }
     movedFrom = record.filePath;
-    record.filePath = join(dir, file);
+    record.filePath = freeRecordPath(dir, basename(record.filePath), basename(record.filePath, ".md"));
     record.isPrivate = input.isPrivate;
   }
 
   const previousName = record.name;
   record.name = input.name;
-  const merged = input.aliases
-    ? (input.replaceAliases ? [...input.aliases] : [...record.aliases, ...input.aliases])
-    : [...record.aliases];
   // On a rename, keep the old canonical name reachable as an alias.
-  if (!created && normalizeName(previousName) !== normalizeName(input.name)) {
-    merged.push(previousName);
-  }
-  const seen = new Set<string>();
-  record.aliases = merged.filter((a) => {
-    const key = normalizeName(a);
-    if (!key || key === normalizeName(record.name) || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const renamedFrom = !created && normalizeName(previousName) !== normalizeName(input.name) ? previousName : undefined;
+  record.aliases = updatedAliases(record.aliases, input, renamedFrom);
   if (input.telegram !== undefined) record.handles.telegram = input.telegram.trim();
   if (input.imessage !== undefined) record.handles.imessage = normalizeHandle("imessage", input.imessage);
   for (const channel of HANDLE_CHANNELS) {

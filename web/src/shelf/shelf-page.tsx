@@ -221,7 +221,9 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
     {searching && list && list.categories.length > 0 && <div role="group" aria-label={t("menu.type")} className="group/chips isolate mb-4 flex flex-wrap gap-1.5">
       {(["all", ...list.categories] as const).map((value) => <button key={value} type="button" data-press="control" data-shelf-chip={value} aria-pressed={picked === value} onClick={() => setCategory(value)}
         className={cn("group/chip relative h-7 rounded-full bg-card px-3 text-[12.5px] transition-[background-color,scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
-          picked !== value && "hover:bg-foreground/[0.09]")}>
+          picked !== value && "hover:bg-foreground/[0.09]",
+          // No hover tint, fading or not, under the labels' midtone (below).
+          "group-has-[[data-gliding]]/chips:bg-card! group-has-[[data-gliding]]/chips:transition-[scale]")}>
         {picked === value && <SelectionPill layoutId={chipPill} selected={value} radius={999} className="inset-0 bg-foreground" />}
         {/* Readable all the way while the pill travels: every label takes a midtone that reads on the card and on the pill
             until the pill has arrived; then the picked one turns light. */}

@@ -89,21 +89,22 @@ it("viewing a message's pictures full size leaves its bubble as it was: the same
       const thumbnail = message.getByRole("button", { name: "Open image" }).first();
       await browserExpect.poll(() => message.getByRole("img", { name: "Image" }).evaluateAll((imgs: HTMLImageElement[]) => imgs.every((img) => img.complete && img.naturalWidth > 0))).toBe(true);
       await browserExpect(thumbnail).toHaveAttribute("data-loaded", "true");
+      // Compared to a tenth of a px: the box is a difference of scroll-dependent floats.
       const tall = () => message.evaluate((el) => el.getBoundingClientRect().height);
       const before = await tall();
       await thumbnail.click();
       await browserExpect(viewer).toBeVisible();
-      expect(await tall()).toBe(before);
+      expect(await tall()).toBeCloseTo(before, 1);
       // Not inside the message: as the last child of its `.markdown` it gave the text back a bottom margin.
       await browserExpect(message.locator("[data-lightbox]")).toHaveCount(0);
       if (paged) {
         await page.getByRole("button", { name: "Next image" }).click();
         await browserExpect(viewer.getByRole("img", { name: "Image 2 of 2" })).toBeVisible();
-        expect(await tall()).toBe(before);
+        expect(await tall()).toBeCloseTo(before, 1);
       }
       await page.getByRole("button", { name: "Close image" }).click();
       await browserExpect(viewer).toHaveCount(0);
-      expect(await tall()).toBe(before);
+      expect(await tall()).toBeCloseTo(before, 1);
       // Focus is back on the picture, without a ring: it came back after a click.
       await browserExpect(thumbnail).toBeFocused();
       expect(await thumbnail.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
@@ -121,7 +122,7 @@ it("viewing a message's pictures full size leaves its bubble as it was: the same
   await browserExpect(thumbnail).toBeFocused();
   const outline = () => thumbnail.evaluate((el) => getComputedStyle(el).outlineStyle);
   expect(await outline()).toBe("solid");
-  expect(await message.evaluate((el) => el.getBoundingClientRect().height)).toBe(before);
+  expect(await message.evaluate((el) => el.getBoundingClientRect().height)).toBeCloseTo(before, 1);
   await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
   expect(await thumbnail.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
   expect(await outline()).toBe("none");

@@ -30,6 +30,21 @@ function cronStatus(job: WebCronJob): { label: string; tone: "ok" | "warn" | "mu
   return { label: i18n.t("cron:status.never"), tone: "muted" };
 }
 
+/**
+ * When a one-shot not counting down to a next run (paused, which clears it) was set for; null for any other job.
+ * A time with Z or an offset, or a date alone (which the scheduler, like any JS Date, reads as midnight UTC), is an
+ * instant: shown in the reader's zone, with its time. A date-time with no offset is read by the scheduler in the
+ * daemon's zone, not the browser's: it is shown as written, never shifted. A relative one ("1h", counted from when
+ * it was set) says nothing about when: none is shown.
+ */
+function setFor(job: WebCronJob): string | null {
+  if (job.schedule.kind !== "at") return null;
+  if (job.nextRunAt) return formatWhen(job.nextRunAt);
+  const at = job.schedule.at;
+  if (/(?:Z|[+-]\d{2}:?\d{2})$|^\d{4}-\d{2}-\d{2}$/i.test(at) && !Number.isNaN(Date.parse(at))) return formatWhen(Date.parse(at));
+  return /^\d{4}-\d{2}-\d{2}/.test(at) ? at.replace("T", " ") : null;
+}
+
 export function CronJobRow({ job, actions, highlighted, sessions, motion, editor }: { job: WebCronJob; actions?: ReactNode; highlighted?: boolean; sessions?: readonly WebSession[];
   /** A row coming in or going (`listMotion`). */ motion?: string;
   /** The job's form, open in its card in place of its run state and message. */ editor?: ReactNode }) {
@@ -38,14 +53,7 @@ export function CronJobRow({ job, actions, highlighted, sessions, motion, editor
   const showsNext = job.enabled && !!job.nextRunAt;
   // The shared clock, so "in 12m" counts down while the page stays open (it ticks only while a next run is shown).
   const now = useNow(showsNext);
-  // A one-shot not counting down to a next run (paused, which clears it) still says when it was set for.
-  // A time with Z or an offset, or a date alone (which the scheduler, like any JS Date, reads as midnight UTC), is an
-  // instant: shown in the reader's zone, with its time. A date-time with no offset is read by the scheduler in the
-  // daemon's zone, not the browser's: it is shown as written, never shifted. A relative one ("1h", counted from when
-  // it was set) says nothing about when: none is shown.
-  const at = job.schedule.kind !== "at" || showsNext ? null : job.nextRunAt ? formatWhen(job.nextRunAt)
-    : /(?:Z|[+-]\d{2}:?\d{2})$|^\d{4}-\d{2}-\d{2}$/i.test(job.schedule.at) && !Number.isNaN(Date.parse(job.schedule.at)) ? formatWhen(Date.parse(job.schedule.at))
-    : /^\d{4}-\d{2}-\d{2}/.test(job.schedule.at) ? job.schedule.at.replace("T", " ") : null;
+  const at = showsNext ? null : setFor(job);
   const schedule = describeSchedule(job.schedule);
   const oneShot = job.schedule.kind === "at" || job.deleteAfterRun;
   const Icon = oneShot ? CalendarClock : Repeat;

@@ -502,11 +502,6 @@
       "count": 3
     }
   },
-  "web/src/study-cron.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/study-mcp.tsx": {
     "complexity": {
       "count": 1

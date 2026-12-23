@@ -70,11 +70,6 @@
       "count": 4
     }
   },
-  "src/agent/memory-store-guard.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/opencode-wiring.ts": {
     "complexity": {
       "count": 1

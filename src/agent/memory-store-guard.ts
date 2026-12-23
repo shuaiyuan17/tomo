@@ -142,58 +142,72 @@ function bashMemoryWrite(command: string, ctx: Ctx): string | null {
 
 /** The memory paths a command writes: the first only, or with `all` every one (for the spaces' check). */
 function bashMemoryWrites(command: string, ctx: Ctx, all: boolean): string[] {
-  const found: string[] = [];
+  const writes = new MemoryWrites(all);
   for (const { segment, cwd } of storeCommandSegments(withoutHeredocBodies(command), ctx.cwd)) {
-    const here = { cwd, memoryDir: ctx.memoryDir };
-    // Every `>` counts: a segment cut at `$(` can hold half of a quoted run.
-    for (const t of redirectTargets(segment, true)) {
-      const hit = isMemoryNote(t, here);
-      if (hit) { found.push(hit); if (!all) return found; }
-    }
-    // Words as the shell splits them (a quoted path keeps its spaces), without redirections.
-    const words = argumentWords(segment);
-    const at = commandWordIndex(words);
-    const verb = at === -1 ? null : writerAt(words, at, FILE_WRITERS);
-    if (!verb) continue;
-    const args = words.slice(at + 1);
-    const operands = args.flatMap((word) => pathCandidates(word)).filter((w) => !w.startsWith("-"));
-    if (verb === "dd") {
-      for (const of of args.filter((w) => w.startsWith("of=")).map((w) => w.slice(3))) {
-        const hit = isMemoryNote(of, here);
-        if (hit) { found.push(hit); if (!all) return found; }
-      }
-      continue;
-    }
-    if (verb === "cp" || verb === "ln") {
-      // Only the destination is written: the last operand, or `-t <dir>`.
-      const t = args.indexOf("-t");
-      const dest = t !== -1 && args[t + 1] !== undefined ? args[t + 1] : operands[operands.length - 1];
-      const sources = t !== -1 ? operands.filter((o) => o !== dest) : operands.slice(0, -1);
-      if (dest === undefined) continue;
-      const hit = isMemoryNote(dest, here) ?? (sources.some((src) => isMarkdown(src) || maybeDir(src, cwd)) ? intoMemoryFolder(dest, here) : undefined);
-      if (hit) { found.push(hit); if (!all) return found; }
-      continue;
-    }
-    if (verb === "mv") {
-      // mv removes its sources and writes its destination.
-      const dest = operands[operands.length - 1];
-      const sources = operands.slice(0, -1);
-      for (const s of sources) {
-        const hit = isMemoryTree(s, here);
-        if (hit) { found.push(hit); if (!all) return found; }
-      }
-      if (dest !== undefined) {
-        const hit = isMemoryNote(dest, here) ?? (sources.some((src) => isMarkdown(src) || maybeDir(src, cwd)) ? intoMemoryFolder(dest, here) : undefined);
-        if (hit) { found.push(hit); if (!all) return found; }
-      }
-      continue;
-    }
-    for (const o of operands) {
-      const hit = DESTRUCTIVE.has(verb) ? isMemoryTree(o, here) : isMemoryNote(o, here);
-      if (hit) { found.push(hit); if (!all) return found; }
-    }
+    if (collectSegmentWrites(segment, { cwd, memoryDir: ctx.memoryDir }, writes)) break;
   }
-  return found;
+  return writes.found;
+}
+
+/** Memory paths found so far, in order. Without `all`, the search stops at the first: nothing after it is judged. */
+class MemoryWrites {
+  readonly found: string[] = [];
+
+  constructor(private readonly all: boolean) {}
+
+  /** Keep `hit`, if there is one; true when the search stops here. */
+  add(hit: string | undefined): boolean {
+    if (!hit) return false;
+    this.found.push(hit);
+    return !this.all;
+  }
+}
+
+/** Add what one command segment writes to `writes`; true when the search stops. */
+function collectSegmentWrites(segment: string, here: Ctx, writes: MemoryWrites): boolean {
+  // Every `>` counts: a segment cut at `$(` can hold half of a quoted run.
+  for (const t of redirectTargets(segment, true)) {
+    if (writes.add(isMemoryNote(t, here))) return true;
+  }
+  // Words as the shell splits them (a quoted path keeps its spaces), without redirections.
+  const words = argumentWords(segment);
+  const at = commandWordIndex(words);
+  const verb = at === -1 ? null : writerAt(words, at, FILE_WRITERS);
+  if (!verb) return false;
+  const args = words.slice(at + 1);
+  const operands = args.flatMap((word) => pathCandidates(word)).filter((w) => !w.startsWith("-"));
+  if (verb === "dd") {
+    for (const of of args.filter((w) => w.startsWith("of=")).map((w) => w.slice(3))) {
+      if (writes.add(isMemoryNote(of, here))) return true;
+    }
+    return false;
+  }
+  if (verb === "cp" || verb === "ln") return writes.add(copyDestination(args, operands, here));
+  if (verb === "mv") return collectMoveWrites(operands, here, writes);
+  for (const o of operands) {
+    if (writes.add(DESTRUCTIVE.has(verb) ? isMemoryTree(o, here) : isMemoryNote(o, here))) return true;
+  }
+  return false;
+}
+
+/** The memory path a `cp` or `ln` writes: only the destination, the last operand or `-t <dir>`. */
+function copyDestination(args: readonly string[], operands: readonly string[], here: Ctx): string | undefined {
+  const t = args.indexOf("-t");
+  const dest = t !== -1 && args[t + 1] !== undefined ? args[t + 1] : operands[operands.length - 1];
+  const sources = t !== -1 ? operands.filter((o) => o !== dest) : operands.slice(0, -1);
+  if (dest === undefined) return undefined;
+  return isMemoryNote(dest, here) ?? (sources.some((src) => isMarkdown(src) || maybeDir(src, here.cwd)) ? intoMemoryFolder(dest, here) : undefined);
+}
+
+/** `mv` removes its sources and writes its destination: add each memory path it touches; true when the search stops. */
+function collectMoveWrites(operands: readonly string[], here: Ctx, writes: MemoryWrites): boolean {
+  const dest = operands[operands.length - 1];
+  const sources = operands.slice(0, -1);
+  for (const s of sources) {
+    if (writes.add(isMemoryTree(s, here))) return true;
+  }
+  if (dest === undefined) return false;
+  return writes.add(isMemoryNote(dest, here) ?? (sources.some((src) => isMarkdown(src) || maybeDir(src, here.cwd)) ? intoMemoryFolder(dest, here) : undefined));
 }
 
 /** A folder under memory/ (not an attachment folder) a `.md` is copied or moved into. */

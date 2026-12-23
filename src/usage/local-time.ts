@@ -24,6 +24,8 @@ function zoneOffsetMs(ts: number, timeZone: string): number {
     switch (part.type) {
       case "year": case "month": case "day": case "hour": case "minute": case "second":
         parts[part.type] = Number(part.value);
+        break;
+      default: break;
     }
   }
   const local = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);

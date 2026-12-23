@@ -1,55 +1,438 @@
 {
+  "src/agent/acp/backend.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/agent/background-turns.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/bash-sandbox.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/delivery-pipeline.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/force-compactor.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/group-fs-policy.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/inbound-dispatcher.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/inbound-replay.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/inbound-turns.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
   "src/agent/live-session-manager.ts": {
+    "complexity": {
+      "count": 3
+    },
     "max-lines": {
       "count": 1
     }
   },
   "src/agent/live-session.ts": {
+    "complexity": {
+      "count": 4
+    },
     "max-lines": {
+      "count": 1
+    }
+  },
+  "src/agent/managed/backend.ts": {
+    "complexity": {
+      "count": 3
+    }
+  },
+  "src/agent/managed/repos.ts": {
+    "complexity": {
+      "count": 4
+    }
+  },
+  "src/agent/memory-store-guard.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/opencode-wiring.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/private-memory-guard.ts": {
+    "complexity": {
       "count": 1
     }
   },
   "src/agent/proactive-send.ts": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/agent/running-agents-ledger.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/sdk-options.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/agent/sdk-signals.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/session-mcp.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/subsessions/commands.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/subsessions/pull-request-refs.ts": {
+    "complexity": {
       "count": 1
     }
   },
   "src/agent/subsessions/service.ts": {
+    "complexity": {
+      "count": 2
+    },
     "max-lines": {
+      "count": 1
+    }
+  },
+  "src/agent/subsessions/spawn-admission.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/subsessions/state-machine.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/subsessions/store.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/agent/subsessions/table-upkeep.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/agent/subsessions/task-speech.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/agent/subsessions/turn-plan.ts": {
+    "complexity": {
       "count": 1
     }
   },
   "src/agent/turn-runner.ts": {
+    "complexity": {
+      "count": 3
+    },
     "max-lines-per-function": {
       "count": 2
     }
   },
+  "src/agent/usage.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/browser-takeover/bridge.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "src/channels/imessage-imsg.ts": {
+    "complexity": {
+      "count": 2
+    },
     "max-lines": {
       "count": 1
+    }
+  },
+  "src/channels/imsg-inbound-attachments.ts": {
+    "complexity": {
+      "count": 2
     }
   },
   "src/channels/web.ts": {
+    "complexity": {
+      "count": 3
+    },
     "max-lines": {
       "count": 1
     }
   },
+  "src/cli/backup-restore.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cli/backup.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cli/config/auth.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cli/config/channels.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cli/config/index.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cli/config/sessions.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cli/db.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cli/doctor.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/cli/init-setup.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
   "src/cli/init.ts": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
       "count": 1
     }
   },
+  "src/cli/login-openai.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cli/service.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cli/status.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/cli/tailscale-serve.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/cron/store.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/home/check.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
   "src/home/floor-plan.ts": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/home/nav.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/home/status-reducer.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/lcm/blocks.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/lcm/compact.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lcm/force-compact.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/lcm/prune-tools.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lcm/runner.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/lcm/stats.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/mcp/config-edit.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/mcp/home-tools.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/mcp/subsession-tools.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/memory/content-file.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/memory/outside.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/memory/public-marks.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/memory/said-check.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/memory/store.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/memory/verify-session.ts": {
+    "complexity": {
       "count": 1
     }
   },
   "src/memory/verify.ts": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
       "count": 1
     }
   },
+  "src/people.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/permissions/broker.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/permissions/policy-config.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/permissions/policy-edit.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/permissions/policy-levels.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/permissions/sandbox-reload.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/runtime/opencode/context.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/runtime/opencode/login.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/runtime/opencode/plugin.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "src/runtime/opencode/session.ts": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines": {
       "count": 1
     },
@@ -57,18 +440,132 @@
       "count": 1
     }
   },
+  "src/runtime/opencode/tool-call.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/sessions/archive-image-strip.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/sessions/history-reader.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "src/sessions/store.ts": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines": {
       "count": 1
     }
   },
+  "src/sessions/transcript-search.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/shelf/trash.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
   "src/usage/cost-report.ts": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
       "count": 1
     }
   },
   "src/watch/tui/model.ts": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/web/activity.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/web/bundle-files.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/web/data.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/web/http.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/web/memory-view.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/web/request-journal.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/web/session-tools.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/web/subagent-reader.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/web/subsessions-view.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/web/supervisor-rpc.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/web/tasks.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/web/tool-line.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/workspace/memory-index.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/workspace/memory-reader.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/activity-card.tsx": {
+    "complexity": {
+      "count": 3
+    }
+  },
+  "web/src/chat-glide.ts": {
+    "complexity": {
       "count": 1
     }
   },
@@ -78,22 +575,164 @@
     }
   },
   "web/src/composer.tsx": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "web/src/conversation-rows.tsx": {
+    "complexity": {
       "count": 1
     }
   },
   "web/src/conversation.tsx": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "web/src/cron-editor.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/groups/draft.ts": {
+    "complexity": {
       "count": 1
     }
   },
   "web/src/groups/editor.tsx": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
       "count": 1
     }
   },
+  "web/src/groups/groups-page.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/home/home-page.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/home/layout.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/home/three/sky-canvas.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/home/three/stage.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "web/src/home/walk.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "web/src/main.tsx": {
+    "complexity": {
+      "count": 1
+    },
     "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "web/src/markdown.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/message-body.tsx": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "web/src/plan-usage.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/screen.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/shelf/bulk.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/shelf/glide.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/shelf/item-actions.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/shelf/shelf-page.tsx": {
+    "complexity": {
+      "count": 3
+    }
+  },
+  "web/src/study-cron.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/study-mcp.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/study-memory.tsx": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "web/src/study-model.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/subsession-view.tsx": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "web/src/takeover-viewer.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/tasks-panel.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/tool-calls.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "web/src/voice-setting.tsx": {
+    "complexity": {
       "count": 1
     }
   }

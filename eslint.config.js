@@ -87,6 +87,12 @@ export default tseslint.config(
       "@typescript-eslint/await-thenable": "error",
       "max-lines": ["error", { max: 800, skipBlankLines: true, skipComments: true }],
       "max-lines-per-function": ["error", { max: 150, skipBlankLines: true, skipComments: true }],
+      // Paths through one function: each `if`, loop, `case`, `&&`, `||`, `??`, `?.`, `?:` and
+      // default value adds one. Past this a function is several, and no test walks them all.
+      complexity: ["error", 25],
+      // A switch with no `default` names every member of its union, so a new member is a
+      // question at each such switch, at lint time. One with a `default` has answered it.
+      "@typescript-eslint/switch-exhaustiveness-check": ["error", { considerDefaultExhaustiveForUnions: true }],
     },
   },
   {

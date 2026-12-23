@@ -689,7 +689,7 @@ export class ImsgChannel implements Channel {
     // child can restart and replay it; the replay is then authoritative, so
     // `generation` is re-checked after every await before a side effect.
     const row = readWatchRowFields(data);
-    const { chatGuid, guid, text, isFromMe, senderName, timestampMs, isGroup, threadOriginatorGuid } = row;
+    const { chatGuid, guid, text, isFromMe, senderName, timestampMs, isGroup } = row;
     if (!chatGuid) {
       // Malformed/unjoined row: nothing to dispatch, deterministic on replay.
       this.rpc.advanceCursor(rowId);
@@ -725,46 +725,12 @@ export class ImsgChannel implements Channel {
       return;
     }
 
-    // Received at one of the owner's own addresses: this Mac's account holds it.
-    if (row.destination) this.ownAddressWatch.noteReceivedAt(row.destination);
-    // Tomo's own words coming back (imsg-self-echo.ts): never a message, or
-    // Tomo would answer itself without end.
-    if (this.selfEcho.check(row)) {
-      if (guid) this.messageGuidDedupe.record(guid);
-      this.rpc.advanceCursor(rowId);
-      return;
-    }
-
-    // Second layer behind the rowid cursor (see MessageGuidDedupeStore). Only
-    // a check here: the GUID is recorded after dispatch, below.
-    if (guid && this.messageGuidDedupe.has(guid)) {
-      log.debug({ guid }, "Dropping replayed imsg message (guid already seen)");
-      this.rpc.advanceCursor(rowId);
-      return;
-    }
-
-    const origin = this.rowOrigin(row);
-    if (!origin) {
-      if (guid) this.messageGuidDedupe.record(guid);
-      this.rpc.advanceCursor(rowId);
-      return;
-    }
-    const { senderId, service } = origin;
-
-    // iMessage has no @mention system: every group message counts as mentioned.
-    const isMentioned = isGroup;
+    const origin = this.newMessageOrigin(row, rowId);
+    if (!origin) return;
 
     const slashCommand = parseWatchRowCommand(text);
     if (slashCommand) {
-      for (const handler of this.commandHandlers) {
-        // A throw goes to recoverFromGap, so the command row replays rather than being skipped.
-        await handler(slashCommand.command, chatGuid, senderName, slashCommand.args, senderId);
-      }
-      // If the child restarted while a handler ran, the replay owns this row:
-      // recording it would dedupe the authoritative replay away.
-      if (this.rpc.isStaleGeneration(generation, rowId)) return;
-      if (guid) this.messageGuidDedupe.record(guid);
-      this.rpc.advanceCursor(rowId);
+      await this.runCommandRow(slashCommand, row, origin.senderId, rowId, generation);
       return;
     }
 
@@ -773,90 +739,25 @@ export class ImsgChannel implements Channel {
     // agent makes and logs the custody decision.
     const admitted = this.isAdmitted(chatGuid);
     const rawAttachments = admitted && Array.isArray(data.attachments) ? data.attachments as Array<Record<string, unknown>> : [];
-    // `deferred`: still downloading; announced as pending and re-checked after dispatch.
-    const loaded = await this.intake.loadAttachments(rawAttachments, chatGuid, { isGroup });
-    const { images, documents, deferred, waitingFiles, oversized } = loaded;
-    // Transcribed on this Mac before the staleness check, bounded per message;
-    // a failure leaves the file notice alone.
-    const heard = [...loaded.files, ...waitingFiles];
-    const voice = heard.some((file) => isAudioAttachment(file.mimeType, file.filename));
-    const voiceMarker = voice ? await voiceTranscriptMarkers(loaded.files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
+    const loaded = await this.loadRowAttachments(rawAttachments, chatGuid, isGroup);
 
     // Attachment loading may have blocked long enough for a restart + replay to
     // supersede this row. Bail before any side effect (read, dispatch, cursor).
     if (this.rpc.isStaleGeneration(generation, rowId)) return;
-
-    // Mark chat as read (best-effort; needs the bridge's read-receipt path).
-    if (!admitted) {
-      // No read receipt for a chat that will not be answered.
-    } else if (this.rpc.currentCapabilities.readReceipts) {
-      this.rpc.request("read", { chat_guid: chatGuid }, 5_000).catch(() => {});
-    } else {
-      // A degraded snapshot may be stale: re-probe in the background,
-      // rate-limited, off the inbound path.
-      this.rpc.maybeReprobeCapabilities();
-    }
+    this.markChatRead(chatGuid, admitted);
 
     // Decided before writing the markers, so "still downloading" is never
     // promised for a message that gets no follow-up.
+    const { deferred } = loaded;
     const deferKey = guid || `row:${rowId}`;
     const deferPlan = deferred.length > 0 ? this.intake.planDeferredAttachmentWatch(deferKey, deferred.length) : "none";
-    const pendingForMarkers = deferPlan === "arm" || deferPlan === "active" ? deferred : [];
-    const { stickerMarker, imageMarker, docMarker } = this.intake.attachmentMarkers(rawAttachments.filter((a) => !oversized.includes(a)), images, documents, pendingForMarkers);
-    // Path-only marker: unlike the image/document markers, this is the only
-    // representation of the file the agent gets; no bytes are attached.
-    const files = [...loaded.files, ...this.intake.waitingNotices(waitingFiles, pendingForMarkers.length > 0)];
-    const fileMarker = formatFileMarker(files);
-
-    // Only on real text: a satellite marker on an attachment-only or ghost row
-    // says nothing.
-    const satelliteMarker = text.trim() && isSatelliteService(service) ? SATELLITE_MARKER : "";
-
-    // Only thread_originator_guid marks a genuine Reply: reply_to_guid is set on
-    // nearly every row (usually pointing at Tomo's last message). Without imsg's
-    // reply_to_text the ring is tried before a quote-less marker. Only rows
-    // with content are tagged, so a ghost row can't become a prompt.
-    const hasContent = Boolean(text.trim()) || images.length > 0 || documents.length > 0 || files.length > 0;
-    const replyMarker = threadOriginatorGuid && hasContent
-      ? formatReplyContextMarker(
-        (typeof data.reply_to_text === "string" && data.reply_to_text)
-          || this.recent.find(chatGuid, threadOriginatorGuid)?.text,
-      )
-      : "";
-
-    const composedText = composeInboundText(text, [satelliteMarker, replyMarker, stickerMarker, imageMarker, docMarker, fileMarker, voiceMarker]);
-
+    const message = this.watchRowMessage(data, row, origin, loaded, rawAttachments, deferPlan === "arm" || deferPlan === "active" ? deferred : []);
     // Ghost, poll and system rows must not become blank prompts.
-    if (!composedText.trim() && images.length === 0 && documents.length === 0 && files.length === 0) {
+    if (!message) {
       log.debug({ guid }, "Ignoring empty imsg message (no text or attachments)");
       this.rpc.advanceCursor(rowId);
       return;
     }
-
-    const message: IncomingMessage = {
-      id: guid,
-      // Verbatim, never normalized (see the class doc).
-      chatId: chatGuid,
-      senderName,
-      senderId,
-      text: composedText,
-      images: images.length > 0 ? images : undefined,
-      documents: documents.length > 0 ? documents : undefined,
-      timestamp: timestampMs,
-      isGroup,
-      isMentioned,
-      chatTitle: row.chatTitle,
-      rawText: text,
-      attachmentCount: rawAttachments.length,
-      ...(voice ? { voice: true } : {}),
-      ...(threadOriginatorGuid ? {
-        replyToId: threadOriginatorGuid,
-        // In a private chat too: a permission request there is answered by a reply.
-        replyToEdited: this.quotedEditStatus(threadOriginatorGuid),
-        // The marker and recent-message ring may be stale or abbreviated. Never use them as proof.
-        ...(typeof data.reply_to_text === "string" ? { replyToText: data.reply_to_text } : {}),
-      } : {}),
-    };
 
     // Final staleness gate before the delivery side effect.
     if (this.rpc.isStaleGeneration(generation, rowId)) return;
@@ -886,6 +787,137 @@ export class ImsgChannel implements Channel {
     if (deferPlan === "arm") {
       this.intake.startDeferredAttachmentWatch(deferKey, deferred, rawAttachments, message, text);
     }
+  }
+
+  /** A command row: every command handler runs it, then it is committed, unless a replay owns it by then. */
+  private async runCommandRow(slashCommand: NonNullable<ReturnType<typeof parseWatchRowCommand>>, row: ImsgWatchRowFields, senderId: string | undefined,
+    rowId: number, generation: number): Promise<void> {
+    for (const handler of this.commandHandlers) {
+      // A throw goes to recoverFromGap, so the command row replays rather than being skipped.
+      await handler(slashCommand.command, row.chatGuid, row.senderName, slashCommand.args, senderId);
+    }
+    // If the child restarted while a handler ran, the replay owns this row:
+    // recording it would dedupe the authoritative replay away.
+    if (this.rpc.isStaleGeneration(generation, rowId)) return;
+    if (row.guid) this.messageGuidDedupe.record(row.guid);
+    this.rpc.advanceCursor(rowId);
+  }
+
+  /**
+   * Who a row someone else sent is from, when it is a new message. Undefined
+   * when it is Tomo's own words coming back, a replay, or not over iMessage:
+   * the row is then passed (the cursor advanced, the GUID recorded where it
+   * had to be).
+   */
+  private newMessageOrigin(row: ImsgWatchRowFields, rowId: number): RowOrigin | undefined {
+    const { guid } = row;
+    // Received at one of the owner's own addresses: this Mac's account holds it.
+    if (row.destination) this.ownAddressWatch.noteReceivedAt(row.destination);
+    // Tomo's own words coming back (imsg-self-echo.ts): never a message, or
+    // Tomo would answer itself without end.
+    if (this.selfEcho.check(row)) {
+      if (guid) this.messageGuidDedupe.record(guid);
+      this.rpc.advanceCursor(rowId);
+      return undefined;
+    }
+    // Second layer behind the rowid cursor (see MessageGuidDedupeStore). Only
+    // a check here: the GUID is recorded after dispatch.
+    if (guid && this.messageGuidDedupe.has(guid)) {
+      log.debug({ guid }, "Dropping replayed imsg message (guid already seen)");
+      this.rpc.advanceCursor(rowId);
+      return undefined;
+    }
+    const origin = this.rowOrigin(row);
+    if (!origin) {
+      if (guid) this.messageGuidDedupe.record(guid);
+      this.rpc.advanceCursor(rowId);
+    }
+    return origin;
+  }
+
+  /**
+   * The row's attachments, filed (`deferred`: still downloading; announced as
+   * pending and re-checked after dispatch), and its audio transcribed on this
+   * Mac, bounded per message; a failure leaves the file notice alone.
+   */
+  private async loadRowAttachments(rawAttachments: Array<Record<string, unknown>>, chatGuid: string, isGroup: boolean) {
+    const loaded = await this.intake.loadAttachments(rawAttachments, chatGuid, { isGroup });
+    const voice = [...loaded.files, ...loaded.waitingFiles].some((file) => isAudioAttachment(file.mimeType, file.filename));
+    const voiceMarker = voice ? await voiceTranscriptMarkers(loaded.files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
+    return { ...loaded, voice, voiceMarker };
+  }
+
+  /** Best-effort, through the bridge's read-receipt path; never for a chat that will not be answered. */
+  private markChatRead(chatGuid: string, admitted: boolean): void {
+    if (!admitted) return;
+    if (this.rpc.currentCapabilities.readReceipts) {
+      this.rpc.request("read", { chat_guid: chatGuid }, 5_000).catch(() => {});
+    } else {
+      // A degraded snapshot may be stale: re-probe in the background,
+      // rate-limited, off the inbound path.
+      this.rpc.maybeReprobeCapabilities();
+    }
+  }
+
+  /**
+   * The message the agent gets for a row: its text with the markers for what
+   * it carries ahead of it. Undefined when it says nothing (no text, no
+   * attachment). `pending`: the deferred attachments a watch follows up on.
+   */
+  private watchRowMessage(data: Record<string, unknown>, row: ImsgWatchRowFields, origin: RowOrigin, loaded: Awaited<ReturnType<ImsgChannel["loadRowAttachments"]>>,
+    rawAttachments: Array<Record<string, unknown>>, pending: Array<Record<string, unknown>>): IncomingMessage | undefined {
+    const { chatGuid, text, threadOriginatorGuid } = row;
+    const { images, documents, oversized } = loaded;
+    const { stickerMarker, imageMarker, docMarker } = this.intake.attachmentMarkers(rawAttachments.filter((a) => !oversized.includes(a)), images, documents, pending);
+    // Path-only marker: unlike the image/document markers, this is the only
+    // representation of the file the agent gets; no bytes are attached.
+    const files = [...loaded.files, ...this.intake.waitingNotices(loaded.waitingFiles, pending.length > 0)];
+    const fileMarker = formatFileMarker(files);
+
+    // Only on real text: a satellite marker on an attachment-only or ghost row
+    // says nothing.
+    const satelliteMarker = text.trim() && isSatelliteService(origin.service) ? SATELLITE_MARKER : "";
+
+    // Only thread_originator_guid marks a genuine Reply: reply_to_guid is set on
+    // nearly every row (usually pointing at Tomo's last message). Without imsg's
+    // reply_to_text the ring is tried before a quote-less marker. Only rows
+    // with content are tagged, so a ghost row can't become a prompt.
+    const hasContent = Boolean(text.trim()) || images.length > 0 || documents.length > 0 || files.length > 0;
+    const replyMarker = threadOriginatorGuid && hasContent
+      ? formatReplyContextMarker(
+        (typeof data.reply_to_text === "string" && data.reply_to_text)
+          || this.recent.find(chatGuid, threadOriginatorGuid)?.text,
+      )
+      : "";
+
+    const composedText = composeInboundText(text, [satelliteMarker, replyMarker, stickerMarker, imageMarker, docMarker, fileMarker, loaded.voiceMarker]);
+    if (!composedText.trim() && images.length === 0 && documents.length === 0 && files.length === 0) return undefined;
+
+    return {
+      id: row.guid,
+      // Verbatim, never normalized (see the class doc).
+      chatId: chatGuid,
+      senderName: row.senderName,
+      senderId: origin.senderId,
+      text: composedText,
+      images: images.length > 0 ? images : undefined,
+      documents: documents.length > 0 ? documents : undefined,
+      timestamp: row.timestampMs,
+      isGroup: row.isGroup,
+      // iMessage has no @mention system: every group message counts as mentioned.
+      isMentioned: row.isGroup,
+      chatTitle: row.chatTitle,
+      rawText: text,
+      attachmentCount: rawAttachments.length,
+      ...(loaded.voice ? { voice: true } : {}),
+      ...(threadOriginatorGuid ? {
+        replyToId: threadOriginatorGuid,
+        // In a private chat too: a permission request there is answered by a reply.
+        replyToEdited: this.quotedEditStatus(threadOriginatorGuid),
+        // The marker and recent-message ring may be stale or abbreviated. Never use them as proof.
+        ...(typeof data.reply_to_text === "string" ? { replyToText: data.reply_to_text } : {}),
+      } : {}),
+    };
   }
 
   /**

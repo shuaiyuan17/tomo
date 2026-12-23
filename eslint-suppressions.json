@@ -181,7 +181,7 @@
   },
   "src/channels/imessage-imsg.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     },
     "max-lines": {
       "count": 1

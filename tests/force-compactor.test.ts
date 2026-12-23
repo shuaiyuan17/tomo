@@ -177,6 +177,21 @@ describe("ForceCompactor run", () => {
     expect(String(part.deps.notifyOwner.mock.calls[0][0])).toMatch(/compacted part of it.*could not finish/);
   });
 
+  it("words the owner's notice from the report: still high, and nothing archived or stopped; or all three parts", async () => {
+    const notice = async (over: Partial<ForceCompactReport>, interrupted: RunningTaskRecord[]) => {
+      const { deps } = makeDeps({ compact: vi.fn(async () => okReport(over)), markInterrupted: vi.fn(() => interrupted) });
+      const fc = new ForceCompactor(deps);
+      fc.maybeStart("dm:owner", reading(970), "threshold");
+      await fc.running("dm:owner");
+      fc.maybeStart("dm:owner", reading(300), "threshold");
+      return String(deps.notifyOwner.mock.calls[0][0]);
+    };
+    expect(await notice({ reachedSafe: false, afterTokens: 900 }, [])).toBe(
+      "🗜️ The context of your conversation was full (97%). Tomo compacted it itself, but it is still about 90%; the next turn may need another pass.");
+    expect(await notice({ archived: [{ from: "a", to: "b", events: 5, blockTag: "daily x" }] }, [agent, { ...agent, taskId: "a2" }])).toBe(
+      "🗜️ The context of your conversation was full (97%), so Tomo compacted it itself — now about 40%. Part of the history could not be summarized and was archived instead (still searchable). 2 background tasks were stopped for it and will be resumed.");
+  });
+
   it("recovers a refusal right after a restart with the window the registry recorded", async () => {
     const { deps } = makeDeps({ persistedWindow: () => 1_000_000 });
     const fc = new ForceCompactor(deps);

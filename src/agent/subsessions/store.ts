@@ -512,11 +512,6 @@ export function readSubsessionParents(dbPath: string): Map<string, string> {
   return parents;
 }
 
-/**
- * Shape-check a table read from disk. Core fields must be right or the whole
- * read fails (the table is unreadable); fields added later are defaulted.
- * Exported for tests.
- */
 /** Move `record` to `target` at `now`: bank its active time, set or clear the fields that belong to each status, log the change. */
 function moveToStatus(record: SubsessionRecord, from: SubsessionStatus, target: TransitionTarget, event: SubsessionEvent, reason: string | undefined, now: number): void {
   if (from === "active" && record.activeSince !== undefined) {
@@ -558,6 +553,11 @@ function dropOutOfStateFields(record: SubsessionRecord): void {
   if (record.status === "finished" || TERMINAL_STATUSES.has(record.status)) delete record.quotaPass;
 }
 
+/**
+ * Shape-check a table read from disk. Core fields must be right or the whole
+ * read fails (the table is unreadable); fields added later are defaulted.
+ * Exported for tests.
+ */
 export function parseTable(raw: unknown): SubsessionTable {
   if (!raw || typeof raw !== "object") throw new Error("not an object");
   const t = raw as Record<string, unknown>;

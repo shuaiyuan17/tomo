@@ -83,6 +83,9 @@ export interface GroupPolicyEntry {
   closed?: boolean;
 }
 
+/** What a preset sets: everything but the lists an entry names itself. */
+export type PresetSettings = Readonly<Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny" | "memory">> & { tomoToolsDeny: readonly string[] };
+
 const BOXED = { shell: "sandboxed", localhost: false, apps: false, privateMemory: "blocked", outside: "ask", subsessions: false, tomoToolsDeny: [], fileWrite: true } as const;
 const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask", tomoToolsDeny: [], fileWrite: true } as const;
 
@@ -92,7 +95,7 @@ const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask"
  * `unsandboxed` and `groupFullAccess`; `qa` only answers (no shell, no writes,
  * {@link QA_DENIED_TOMO_TOOLS} off).
  */
-export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Readonly<Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny" | "memory">> & { tomoToolsDeny: readonly string[] }>> = {
+export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, PresetSettings>> = {
   sandboxed: BOXED,
   work: BOXED,
   unsandboxed: { ...OPEN, privateMemory: "not-loaded", subsessions: false },

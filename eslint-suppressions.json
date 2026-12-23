@@ -251,11 +251,6 @@
       "count": 1
     }
   },
-  "src/permissions/policy-levels.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/permissions/sandbox-reload.ts": {
     "complexity": {
       "count": 1

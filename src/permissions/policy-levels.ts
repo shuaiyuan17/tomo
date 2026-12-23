@@ -1,4 +1,4 @@
-import { GROUP_POLICY_PRESETS, groupPolicyProblems, policySettings, type GroupPolicyEntry, type PolicySettings } from "./policy-config.js";
+import { GROUP_POLICY_PRESETS, groupPolicyProblems, policySettings, type GroupPolicyEntry, type PolicySettings, type PresetSettings } from "./policy-config.js";
 
 /**
  * How the web page speaks of a group's policy: three levels, and what a save
@@ -19,16 +19,23 @@ export function policyLevel(entry: GroupPolicyEntry): PolicyLevel {
  * back as it is.
  */
 export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
-  // Spending, the model and strict delivery ride along at any level, the owner's equal's too.
-  const kept = { ...(entry.budget ? { budget: entry.budget } : {}), ...(entry.model !== undefined ? { model: entry.model } : {}),
-    ...(entry.strictDelivery === true ? { strictDelivery: true } : {}), ...(entry.grants ? { grants: entry.grants } : {}) };
+  const kept = keptAtAnyLevel(entry);
   if (groupPolicyProblems(entry).some((p) => p.settings.length === 2)) return entry;
   const level = policyLevel(entry);
   if (level === "me") return { preset: "owner", ...kept };
-  const s = policySettings(entry);
   const preset = level === "mac" ? "unsandboxed" : entry.preset === "work" || entry.preset === "qa" ? entry.preset : undefined;
-  const base: Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny" | "memory"> & { tomoToolsDeny: readonly string[] } = GROUP_POLICY_PRESETS[preset ?? "sandboxed"];
-  const out: GroupPolicyEntry = preset ? { preset } : {};
+  return { ...(preset ? { preset } : {}), ...settingsBeyond(policySettings(entry), GROUP_POLICY_PRESETS[preset ?? "sandboxed"]), ...kept };
+}
+
+/** Spending, the model and strict delivery ride along at any level, the owner's equal's too. */
+function keptAtAnyLevel(entry: GroupPolicyEntry): GroupPolicyEntry {
+  return { ...(entry.budget ? { budget: entry.budget } : {}), ...(entry.model !== undefined ? { model: entry.model } : {}),
+    ...(entry.strictDelivery === true ? { strictDelivery: true } : {}), ...(entry.grants ? { grants: entry.grants } : {}) };
+}
+
+/** The settings of `s` that its preset does not give, in the order a save writes them. */
+function settingsBeyond(s: PolicySettings, base: PresetSettings): GroupPolicyEntry {
+  const out: GroupPolicyEntry = {};
   const files = Object.fromEntries((["read", "write", "deny"] as const).flatMap((list) => (s.files[list].length ? [[list, s.files[list]]] : [])));
   if (Object.keys(files).length) out.files = files;
   if (s.shell !== base.shell) out.shell = s.shell;
@@ -43,7 +50,7 @@ export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
   if (s.memory.visible !== "all" || !s.memory.core) {
     out.memory = { ...(s.memory.visible !== "all" ? { visible: s.memory.visible } : {}), ...(!s.memory.core ? { core: false } : {}) };
   }
-  return { ...out, ...kept };
+  return out;
 }
 
 /** The same names, in any order. */

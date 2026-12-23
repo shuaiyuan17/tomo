@@ -734,6 +734,12 @@ export function otherFields(fields: string[], person: boolean): string[] {
   return out;
 }
 
+/** A file's section: as the server reads it once this file has loaded (not the last one, still shown while it loads), else as its path says. */
+function fileSection(path: string, shown: WebMemoryFile | null, overview: WebMemoryOverview | undefined): Section {
+  if (shown?.path === path && shown.category) return SECTION_OF[shown.category] ?? "other";
+  return sectionOf(path, overview);
+}
+
 /** A file: crumbs, the rest of its section beside it on a wide screen, then the file. */
 function Reader({ path, reload, overview, onOpen, onBack, onSection }: { path: string; reload: number; overview?: WebMemoryOverview;
   onOpen: (path: string) => void; onBack: (section: Section) => void; onSection: (section: Section) => void }) {
@@ -744,7 +750,7 @@ function Reader({ path, reload, overview, onOpen, onBack, onSection }: { path: s
   const [lastFile, setLastFile] = useState<WebMemoryFile | null>(null);
   if (file.state === "ready" && lastFile !== file.value) setLastFile(file.value);
   const shown = file.state === "ready" ? file.value : file.state === "loading" ? lastFile : null;
-  const section: Section = shown?.path === path && shown.category ? SECTION_OF[shown.category] ?? "other" : sectionOf(path, overview);
+  const section = fileSection(path, shown, overview);
   const parent = parentOf(path);
   const listsFolder = (section === "folders" || section === "groups" || section === "journals") && parent !== "";
   const [siblings] = useResource<WebMemoryFolderPage>(listsFolder ? `/memory/folder?path=${encodeURIComponent(parent)}` : null, reload);

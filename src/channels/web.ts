@@ -37,7 +37,7 @@ import type { PushDevice } from "../push/device.js";
 import type { PushService } from "../push/service.js";
 import { formatReactionMarker, formatReplyContextMarker } from "./text-utils.js";
 import { formatShelfMarker, shelfRefAt } from "../shelf/ask.js";
-import { formatTodoMarker, todoRef } from "../todos/ask.js";
+import { formatTodoMarker, todoRef } from "./todo-ask.js";
 import { canSeeTodo } from "../todos/format.js";
 import { TodoStore, TodoStoreError, type TodoItem } from "../todos/store.js";
 import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_REQUEST_QUOTE_LIMIT, WebError, type WebReaction, type WebReply, type MessageInput, type TaskOutput, type WebCompaction, type WebCompactResult, type WebCompactState, type WebEvent, type WebRateLimit, type TaskAction, type WebStopResult, type WebTaskActionResult, type WebTurnStatus, type WebUsage, type WebRequest, type WebTaskAccess, type WebFiledFile, type WebSentFile } from "../web/protocol.js";

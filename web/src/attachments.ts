@@ -14,7 +14,7 @@ export type MessagePart =
   | { kind: "sentFiles"; files: SentFile[] }
   /** The Shelf file a message asked about (src/shelf/ask.ts formatShelfMarker): opened on the Shelf. */
   | { kind: "shelf"; path: string; title: string }
-  /** The todo it asked about (src/todos/ask.ts formatTodoMarker). */
+  /** The todo it asked about (src/channels/todo-ask.ts formatTodoMarker). */
   | { kind: "todo"; todo: string; title: string };
 export interface SentFile { id: string; name: string; size: number }
 interface InboundFile { name: string; size?: string; path?: string }

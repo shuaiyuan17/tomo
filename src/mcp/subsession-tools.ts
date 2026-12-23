@@ -5,7 +5,7 @@ import { EFFORT_LEVELS } from "../config/models.js";
 import { type SubsessionService } from "../agent/subsessions/service.js";
 import { NOTIFY_WAKE_WINDOW_MS } from "../agent/subsessions/notify-wake.js";
 import { unreadLines, unreadMark, waitNote, type UnreadMessages } from "../agent/subsessions/input-wait.js";
-import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STATUS_WORDS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STATUS_WORDS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionCompaction, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
 import { permissionActionSummary } from "../permissions/broker.js";
 import { scrubDeep, scrubKnownSecrets } from "../credentials/redactor.js";
@@ -65,58 +65,47 @@ export function formatTaskLine(r: SubsessionRecord, now = Date.now(), background
 /** `unread`: for the owning session only. */
 export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false, withBrief = false, unread?: UnreadMessages): string {
   const reason = r.waitingReason ? (background ? ` — when that is done: ${r.waitingReason}` : ` — ${r.waitingReason}`) : "";
-  const lines = [
+  const ownerTask = needsOwner(r);
+  return [
     `${r.id}: ${r.title}`,
     `Status: ${statusLabel(r, background)}${reason}`,
-    ...(needsOwner(r) ? [`The owner has to: ${needsOwner(r)} (report ${reportNumber(r)}; task_done("${r.id}", ${reportNumber(r)}) once they say it is done)`] : []),
+    ...(ownerTask ? [`The owner has to: ${ownerTask} (report ${reportNumber(r)}; task_done("${r.id}", ${reportNumber(r)}) once they say it is done)`] : []),
     `Created ${ago(r.createdAt, now)}, last activity ${ago(r.lastActivityAt, now)}`,
     ...(unread ? unreadLines(unread) : []),
-  ];
-  if (r.model) lines.push(`Model: ${r.model}`);
-  if (r.plan?.length && OPEN_STATUSES.has(r.status)) {
-    lines.push("Plan (steps still ahead):");
-    for (const step of r.plan) lines.push(`- [${PLAN_STATUS_WORDS[step.status]}] ${step.text}`);
-  }
-  const doneSteps = (r.doneSteps ?? []).slice(-5);
-  if (doneSteps.length > 0) {
-    lines.push("Steps done (newest last):");
-    for (const e of doneSteps) lines.push(`- ${new Date(e.at).toISOString()}: ${e.text}${e.result ? ` — ${e.result}` : ""}`);
-  }
-  const updates = (r.updates ?? []).slice(-5);
-  if (updates.length > 0) {
-    lines.push("Decisions and updates (newest last):");
-    for (const e of updates) lines.push(`- ${new Date(e.at).toISOString()}: ${e.kind === "plan" ? `Plan changed: ${e.text}` : e.text}`);
-  }
-  // The owning session checks a report against what it asked for (the task has its brief already).
-  if (withBrief) {
-    lines.push("Brief:", r.brief);
-    if (r.quote?.length) lines.push("The owner's own words when it started:", ...r.quote.map((q) => `> ${q.replace(/\n/g, "\n> ")}`));
-  }
-  if (r.checkpoint) lines.push("Checkpoint:", r.checkpoint);
-  const compactions = (r.compactions ?? []).slice(-3);
-  if (compactions.length > 0) {
-    lines.push("Compactions (newest last):");
-    const k = (n: number | undefined) => (n === undefined ? "?" : `${Math.round(n / 1000)}k`);
-    for (const c of compactions) {
-      const who = c.by === "main" ? `asked by the main session${c.reason ? ` (${c.reason})` : ""}`
-        : c.by === "auto" ? "by the SDK on its own, in the middle of a turn (context near the model's window)" : "over subsessions.maxContextTokens";
-      const size = c.ok ? `context ${k(c.before)} → ${c.after === undefined ? "not known until its next turn" : k(c.after)} tokens` : "failed";
-      lines.push(`- ${new Date(c.at).toISOString()}: ${who}; ${size}`);
-    }
-  }
-  for (const e of r.earlierReports ?? []) lines.push(`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text);
-  if (r.report) lines.push(r.reportSeq ? `Report #${r.reportSeq}:` : "Report:", r.report);
-  if (r.askViaMain) lines.push("Question waiting for your answer (task_message):", r.askViaMain.text);
-  if (r.sent.length > 0) {
-    lines.push("Messages to the owner (newest last):");
-    for (const m of r.sent.slice(-5)) lines.push(`- ${new Date(m.at).toISOString()}${viaLabel(m.via)}: ${m.text}`);
-  }
-  const recent = r.transitions.slice(-5);
-  if (recent.length > 0) {
-    lines.push("Recent status changes:");
-    for (const t of recent) lines.push(`- ${new Date(t.at).toISOString()}: ${t.from ?? "(new)"} → ${t.to} on ${t.event}${t.reason ? ` (${t.reason})` : ""}`);
-  }
-  return lines.join("\n");
+    ...(r.model ? [`Model: ${r.model}`] : []),
+    ...section("Plan (steps still ahead):", OPEN_STATUSES.has(r.status) ? (r.plan ?? []).map((step) => `- [${PLAN_STATUS_WORDS[step.status]}] ${step.text}`) : []),
+    ...section("Steps done (newest last):", (r.doneSteps ?? []).slice(-5).map((e) => `- ${iso(e.at)}: ${e.text}${e.result ? ` — ${e.result}` : ""}`)),
+    ...section("Decisions and updates (newest last):", (r.updates ?? []).slice(-5).map((e) => `- ${iso(e.at)}: ${e.kind === "plan" ? `Plan changed: ${e.text}` : e.text}`)),
+    // The owning session checks a report against what it asked for (the task has its brief already).
+    ...(withBrief ? briefLines(r) : []),
+    ...(r.checkpoint ? ["Checkpoint:", r.checkpoint] : []),
+    ...section("Compactions (newest last):", (r.compactions ?? []).slice(-3).map(compactionLine)),
+    ...(r.earlierReports ?? []).flatMap((e) => [`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text]),
+    ...(r.report ? [r.reportSeq ? `Report #${r.reportSeq}:` : "Report:", r.report] : []),
+    ...(r.askViaMain ? ["Question waiting for your answer (task_message):", r.askViaMain.text] : []),
+    ...section("Messages to the owner (newest last):", r.sent.slice(-5).map((m) => `- ${iso(m.at)}${viaLabel(m.via)}: ${m.text}`)),
+    ...section("Recent status changes:", r.transitions.slice(-5).map((t) => `- ${iso(t.at)}: ${t.from ?? "(new)"} → ${t.to} on ${t.event}${t.reason ? ` (${t.reason})` : ""}`)),
+  ].join("\n");
+}
+
+/** A heading over its entries; nothing at all without entries. */
+function section(heading: string, entries: readonly string[]): string[] {
+  return entries.length > 0 ? [heading, ...entries] : [];
+}
+
+const iso = (at: number): string => new Date(at).toISOString();
+
+function briefLines(r: SubsessionRecord): string[] {
+  return ["Brief:", r.brief, ...(r.quote?.length ? ["The owner's own words when it started:", ...r.quote.map((q) => `> ${q.replace(/\n/g, "\n> ")}`)] : [])];
+}
+
+/** One compaction: who asked for it, and the context before and after (in thousands of tokens). */
+function compactionLine(c: SubsessionCompaction): string {
+  const k = (n: number | undefined) => (n === undefined ? "?" : `${Math.round(n / 1000)}k`);
+  const who = c.by === "main" ? `asked by the main session${c.reason ? ` (${c.reason})` : ""}`
+    : c.by === "auto" ? "by the SDK on its own, in the middle of a turn (context near the model's window)" : "over subsessions.maxContextTokens";
+  const size = c.ok ? `context ${k(c.before)} → ${c.after === undefined ? "not known until its next turn" : k(c.after)} tokens` : "failed";
+  return `- ${iso(c.at)}: ${who}; ${size}`;
 }
 
 /** task_spawn's `model`. The ids that run on OpenCode are named only when there are some. */

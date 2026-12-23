@@ -103,11 +103,6 @@
       "count": 2
     }
   },
-  "src/agent/sdk-signals.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/session-mcp.ts": {
     "complexity": {
       "count": 1

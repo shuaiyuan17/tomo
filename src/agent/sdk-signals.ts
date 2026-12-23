@@ -92,58 +92,61 @@ export function sdkSignalOf(event: unknown): SdkSignal | undefined {
   if (!event || typeof event !== "object") return undefined;
   const e = event as Record<string, unknown>;
   if (e.parent_tool_use_id) return undefined;
-
-  if (e.type === "system") {
-    if (e.subtype === "api_retry") {
-      const attempt = finite(e.attempt);
-      if (attempt === undefined) return undefined;
-      const status = finite(e.error_status);
-      return { kind: "retry", attempt, maxRetries: finite(e.max_retries) ?? attempt, delayMs: Math.max(0, finite(e.retry_delay_ms) ?? 0),
-        error: errorKind(e.error), ...(status !== undefined ? { status } : {}) };
-    }
-    if (e.subtype === "status" && (e.status === "compacting" || e.status === null)) {
-      // `compacting` while the SDK compacts, null once done. `requesting` (every
-      // API call) would only flood the bus. The compact_boundary that follows a
-      // compaction also ends it (status-reducer.ts).
-      return { kind: "compacting", active: e.status === "compacting" };
-    }
-    if (e.subtype === "model_refusal_fallback" || e.subtype === "model_refusal_no_fallback") {
-      // A subagent's or side question's fallback leaves the session model alone: not the owner's turn.
-      if (e.scope === "local") return undefined;
-      const model = text(e.original_model, MODEL_LIMIT);
-      if (!model) return undefined;
-      const fallbackModel = e.subtype === "model_refusal_fallback" ? text(e.fallback_model, MODEL_LIMIT) : undefined;
-      const category = text(e.api_refusal_category, 64);
-      return { kind: "refusal", model, ...(fallbackModel ? { fallbackModel } : {}), ...(category ? { category } : {}) };
-    }
-    return undefined;
-  }
-
-  if (e.type === "rate_limit_event") {
-    const info = e.rate_limit_info as Record<string, unknown> | undefined;
-    const status = info?.status;
-    if (!info || (status !== "allowed" && status !== "allowed_warning" && status !== "rejected")) return undefined;
-    const limit = text(info.rateLimitType, 64);
-    const resetsAt = epochMs(info.resetsAt);
-    const utilization = percent(info.utilization);
-    const rawUtilization = utilization !== undefined ? finite(info.utilization) : undefined;
-    return { kind: "rate_limit", status, ...(limit ? { limit } : {}), ...(resetsAt !== undefined ? { resetsAt } : {}),
-      ...(utilization !== undefined ? { utilization } : {}), ...(rawUtilization !== undefined ? { rawUtilization } : {}), ...(info.isUsingOverage === true ? { overage: true } : {}) };
-  }
-
-  if (e.type === "tool_progress") {
-    const toolUseId = text(e.tool_use_id, 128);
-    const tool = text(e.tool_name, 128);
-    const elapsedSeconds = finite(e.elapsed_time_seconds);
-    if (!toolUseId || !tool || elapsedSeconds === undefined) return undefined;
-    return { kind: "tool_progress", toolUseId, tool, elapsedSeconds: Math.max(0, Math.round(elapsedSeconds)) };
-  }
-
+  if (e.type === "system") return systemSignal(e);
+  if (e.type === "rate_limit_event") return rateLimitSignal(e.rate_limit_info as Record<string, unknown> | undefined);
+  if (e.type === "tool_progress") return toolProgressSignal(e);
   if (e.type === "assistant" && typeof e.error === "string") return { kind: "error", error: errorKind(e.error) };
-
   if (e.type === "prompt_suggestion") {
     const suggestion = cleanSuggestion(e.suggestion);
     return suggestion ? { kind: "suggestion", text: suggestion } : undefined;
   }
   return undefined;
+}
+
+/** A `system` event's signal: a retry, compaction starting or ending, a refusal. */
+function systemSignal(e: Record<string, unknown>): SdkSignal | undefined {
+  if (e.subtype === "api_retry") {
+    const attempt = finite(e.attempt);
+    if (attempt === undefined) return undefined;
+    const status = finite(e.error_status);
+    return { kind: "retry", attempt, maxRetries: finite(e.max_retries) ?? attempt, delayMs: Math.max(0, finite(e.retry_delay_ms) ?? 0),
+      error: errorKind(e.error), ...(status !== undefined ? { status } : {}) };
+  }
+  if (e.subtype === "status" && (e.status === "compacting" || e.status === null)) {
+    // `compacting` while the SDK compacts, null once done. `requesting` (every
+    // API call) would only flood the bus. The compact_boundary that follows a
+    // compaction also ends it (status-reducer.ts).
+    return { kind: "compacting", active: e.status === "compacting" };
+  }
+  if (e.subtype === "model_refusal_fallback" || e.subtype === "model_refusal_no_fallback") return refusalSignal(e);
+  return undefined;
+}
+
+function refusalSignal(e: Record<string, unknown>): SdkSignal | undefined {
+  // A subagent's or side question's fallback leaves the session model alone: not the owner's turn.
+  if (e.scope === "local") return undefined;
+  const model = text(e.original_model, MODEL_LIMIT);
+  if (!model) return undefined;
+  const fallbackModel = e.subtype === "model_refusal_fallback" ? text(e.fallback_model, MODEL_LIMIT) : undefined;
+  const category = text(e.api_refusal_category, 64);
+  return { kind: "refusal", model, ...(fallbackModel ? { fallbackModel } : {}), ...(category ? { category } : {}) };
+}
+
+function rateLimitSignal(info: Record<string, unknown> | undefined): SdkSignal | undefined {
+  const status = info?.status;
+  if (!info || (status !== "allowed" && status !== "allowed_warning" && status !== "rejected")) return undefined;
+  const limit = text(info.rateLimitType, 64);
+  const resetsAt = epochMs(info.resetsAt);
+  const utilization = percent(info.utilization);
+  const rawUtilization = utilization !== undefined ? finite(info.utilization) : undefined;
+  return { kind: "rate_limit", status, ...(limit ? { limit } : {}), ...(resetsAt !== undefined ? { resetsAt } : {}),
+    ...(utilization !== undefined ? { utilization } : {}), ...(rawUtilization !== undefined ? { rawUtilization } : {}), ...(info.isUsingOverage === true ? { overage: true } : {}) };
+}
+
+function toolProgressSignal(e: Record<string, unknown>): SdkSignal | undefined {
+  const toolUseId = text(e.tool_use_id, 128);
+  const tool = text(e.tool_name, 128);
+  const elapsedSeconds = finite(e.elapsed_time_seconds);
+  if (!toolUseId || !tool || elapsedSeconds === undefined) return undefined;
+  return { kind: "tool_progress", toolUseId, tool, elapsedSeconds: Math.max(0, Math.round(elapsedSeconds)) };
 }

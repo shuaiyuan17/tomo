@@ -512,11 +512,6 @@
       "count": 1
     }
   },
-  "web/src/shelf/glide.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/shelf/item-actions.tsx": {
     "complexity": {
       "count": 1

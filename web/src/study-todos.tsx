@@ -244,7 +244,7 @@ function TodoButtons({ item, actions, open, onOpen }: { item: WebTodoItem; actio
   const { close, ask } = actions;
   const button = "grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground pointer-coarse:size-9";
   const row = "rounded-lg py-1.5 text-[13px]";
-  return <div className="-mt-px -mr-2 -mb-1 flex self-start max-phone:col-start-3 max-phone:row-start-1 pointer-coarse:-my-2">
+  return <div className="-mt-px -mr-2 -mb-1 flex self-start max-phone:col-start-3 max-phone:row-start-1 pointer-coarse:-mt-1 pointer-coarse:-mb-2 pointer-coarse:max-phone:-mt-2">
     {close && <Tip label={t("actions.done")}>
       <button type="button" data-press="icon" data-todo-done="" aria-label={t("actions.doneFor", { title: item.title })} onClick={() => close(item, "done")} className={button}>
         <Check className="size-4" strokeWidth={1.75} aria-hidden="true" /></button></Tip>}

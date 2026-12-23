@@ -263,11 +263,6 @@
       "count": 1
     }
   },
-  "src/home/check.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/home/nav.ts": {
     "complexity": {
       "count": 2

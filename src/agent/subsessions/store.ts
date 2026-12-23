@@ -5,7 +5,7 @@ import { deleteMeta, isPlaceholder, metaValue } from "../../db/legacy.js";
 import { log } from "../../logger.js";
 import { taskSessionKey } from "../../sessions/keys.js";
 import { parsePullRequestUrl } from "./pull-request-refs.js";
-import { IllegalTransitionError, nextStatus, type SubsessionEvent } from "./state-machine.js";
+import { IllegalTransitionError, nextStatus, type SubsessionEvent, type TransitionTarget } from "./state-machine.js";
 import {
   type AcpTaskState,
   OWNER_MESSAGE_IDS_KEEP,
@@ -260,43 +260,10 @@ export class SubsessionStore {
         return { ok: false, from, record: clone(record), refused };
       }
       const now = this.now();
-      if (target !== "same") {
-        if (from === "active" && record.activeSince !== undefined) {
-          record.activeMs += Math.max(0, now - record.activeSince);
-          delete record.activeSince;
-          delete record.activeSeenAt;
-        }
-        record.status = target.status;
-        if (target.status === "waiting") {
-          record.waitingOn = target.waitingOn;
-          if (opts.reason) record.waitingReason = opts.reason;
-          else delete record.waitingReason;
-        } else {
-          delete record.waitingOn;
-          delete record.waitingReason;
-        }
-        if (target.status === "active") { record.activeSince = now; record.activeSeenAt = now; }
-        if (target.status === "finished" || target.status === "cancelled" || target.status === "failed" || target.status === "archived") {
-          record.endedAt = now;
-        } else {
-          delete record.endedAt;
-        }
-        // An ended task never changes again, so nothing a backup held about it can be newer.
-        if (TERMINAL_STATUSES.has(target.status)) delete record.restored;
-        record.transitions.push({ at: now, from, to: target.status, event, ...(opts.reason ? { reason: opts.reason } : {}) });
-        log.info({ id, event, from, to: target.status, waitingOn: record.waitingOn, reason: opts.reason }, "Sub-session transition");
-      }
+      if (target !== "same") moveToStatus(record, from, target, event, opts.reason, now);
       record.lastActivityAt = now;
       opts.patch?.(record);
-      // A question handed to the main session stands only while the task
-      // waits for its answer (the patch still sees it: the note that ends the
-      // wait is marked as that answer).
-      if (record.status !== "waiting" || record.waitingOn !== "owner") delete record.askViaMain;
-      // Why a pause was made stands only while that pause does: not once the
-      // task moved on, nor once it waits on a question instead.
-      if (record.status !== "waiting" || record.waitingOn !== "owner" || record.askViaMain) delete record.pausedBy;
-      // A quota go-ahead is for the work in hand, not for whatever a finished task is woken to do later.
-      if (record.status === "finished" || TERMINAL_STATUSES.has(record.status)) delete record.quotaPass;
+      dropOutOfStateFields(record);
       if (record.status !== (target === "same" ? from : target.status)) {
         throw new Error(`Sub-session ${id}: a transition patch may not change the status`);
       }
@@ -550,6 +517,47 @@ export function readSubsessionParents(dbPath: string): Map<string, string> {
  * read fails (the table is unreadable); fields added later are defaulted.
  * Exported for tests.
  */
+/** Move `record` to `target` at `now`: bank its active time, set or clear the fields that belong to each status, log the change. */
+function moveToStatus(record: SubsessionRecord, from: SubsessionStatus, target: TransitionTarget, event: SubsessionEvent, reason: string | undefined, now: number): void {
+  if (from === "active" && record.activeSince !== undefined) {
+    record.activeMs += Math.max(0, now - record.activeSince);
+    delete record.activeSince;
+    delete record.activeSeenAt;
+  }
+  record.status = target.status;
+  if (target.status === "waiting") {
+    record.waitingOn = target.waitingOn;
+    if (reason) record.waitingReason = reason;
+    else delete record.waitingReason;
+  } else {
+    delete record.waitingOn;
+    delete record.waitingReason;
+  }
+  if (target.status === "active") { record.activeSince = now; record.activeSeenAt = now; }
+  if (target.status === "finished" || target.status === "cancelled" || target.status === "failed" || target.status === "archived") {
+    record.endedAt = now;
+  } else {
+    delete record.endedAt;
+  }
+  // An ended task never changes again, so nothing a backup held about it can be newer.
+  if (TERMINAL_STATUSES.has(target.status)) delete record.restored;
+  record.transitions.push({ at: now, from, to: target.status, event, ...(reason ? { reason } : {}) });
+  log.info({ id: record.id, event, from, to: target.status, waitingOn: record.waitingOn, reason }, "Sub-session transition");
+}
+
+/** Drop what belongs to a state the task is no longer in, after a transition and its patch. */
+function dropOutOfStateFields(record: SubsessionRecord): void {
+  // A question handed to the main session stands only while the task
+  // waits for its answer (the patch still sees it: the note that ends the
+  // wait is marked as that answer).
+  if (record.status !== "waiting" || record.waitingOn !== "owner") delete record.askViaMain;
+  // Why a pause was made stands only while that pause does: not once the
+  // task moved on, nor once it waits on a question instead.
+  if (record.status !== "waiting" || record.waitingOn !== "owner" || record.askViaMain) delete record.pausedBy;
+  // A quota go-ahead is for the work in hand, not for whatever a finished task is woken to do later.
+  if (record.status === "finished" || TERMINAL_STATUSES.has(record.status)) delete record.quotaPass;
+}
+
 export function parseTable(raw: unknown): SubsessionTable {
   if (!raw || typeof raw !== "object") throw new Error("not an object");
   const t = raw as Record<string, unknown>;

@@ -1,0 +1,513 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`home check: every problem in words, as before > schema: at of two 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk".at must be exactly three numbers [x, y, z]; it has 2.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: colour format 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk".color: "red" should be a colour written as # and six hex digits, like #a9825b.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: condition format 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[1] "screen".reactions[0].when[1]: "busy" should be a condition from the list (working, idle, by:owner, by:cron, by:heartbeat, by:group, tool:shell, tool:files, tool:web, tool:search, tool:subagent, tool:other, subagents, tasks, cron, compacting, trouble, day, night, weather:clear, weather:clouds, weather:overcast, weather:fog, weather:rain, weather:snow, weather:storm, walking), optionally with not: in front, or pet:<mood>.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: enum value elsewhere 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[1] "screen".reactions[0]: "ease" is not part of the scene format; remove it or rename it.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: every backwards 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "characters.tomo.wander.every: [90,30] has the shortest stay after the longest; write it as [shortest, longest] in seconds, like [30, 90].",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: every of three 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "characters.tomo.wander.every must be two numbers [shortest, longest], the seconds it stays at each spot, like [30, 90]; it has 3.",
+    "characters.tomo.wander.every[0]: 1 is too small; the least is 5.",
+    "characters.tomo.wander.every[1]: 2 is too small; the least is 5.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: key name 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "kinds.Bad Kind: the name "Bad Kind" should be lowercase letters, digits and dashes, starting with a letter, at most 40 characters (like desk-lamp); rename it.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: missing field 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "room.floor is missing; add it.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: name empty 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "name is too short; the least is 1 characters.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: name too long 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "name is too long; the most is 60 characters.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: no visitor spots 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "characters.visitors.spots has 0 entries; the least is 1.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: number of the wrong type 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk".scale: "big" should be a number.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: number too large 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk".scale: 50 is too large; the most is 10.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: number too small 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk".scale: 0.01 is too small; the least is 0.1.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: picture of a bad name 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[2] "poster".picture: "Poster.PNG" is not a picture name; it must be a file name in home/assets/ (lowercase, ending .png, .jpg, .webp or .svg, like "poster.png"), with no folder in front.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: picture with a folder 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[2] "poster".picture: "art/poster.png" is not a picture name; it must be a file name in home/assets/ (lowercase, ending .png, .jpg, .webp or .svg, like "poster.png"), with no folder in front.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: reaction off the list 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[1] "screen".reactions[0].do: "glwo" is not a reaction; use one of show, hide, glow, tint, bob, spin, swing, pulse.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: shape off the list 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk".shape: "boxx" is not a shape (did you mean "box"?); use one of box, cylinder, cone, sphere, rounded-box, capsule.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: sign empty 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[2] "board".sign: the sign text is 0 characters; the most is 80. Shorten it.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: sign too long 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[2] "board".sign: the sign text is 200 characters; the most is 80. Shorten it.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: size of four 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk".size must be exactly three numbers [x, y, z]; it has 4.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: slug format 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "Desk Lamp".id: "Desk Lamp" should be lowercase letters, digits and dashes, starting with a letter, at most 40 characters (like desk-lamp).",
+    "objects[1] "screen".on: "Desk Lamp" should be lowercase letters, digits and dashes, starting with a letter, at most 40 characters (like desk-lamp).",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: too many objects 1`] = `
+{
+  "ok": true,
+  "problems": [],
+  "warnings": [
+    "objects[0] "o0" and objects[1] "o1" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[2] "o2" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[3] "o3" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[4] "o4" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[5] "o5" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[6] "o6" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[7] "o7" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[8] "o8" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[9] "o9" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[10] "o10" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[11] "o11" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[12] "o12" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[13] "o13" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[14] "o14" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[15] "o15" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[16] "o16" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[17] "o17" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[18] "o18" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[19] "o19" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[20] "o20" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[21] "o21" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[22] "o22" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[23] "o23" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[24] "o24" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[25] "o25" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[26] "o26" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[27] "o27" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[28] "o28" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[29] "o29" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[30] "o30" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[31] "o31" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[32] "o32" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[33] "o33" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[34] "o34" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[35] "o35" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[36] "o36" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[37] "o37" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[38] "o38" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[39] "o39" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+    "objects[0] "o0" and objects[40] "o40" occupy the same space around (0, 0.05, 0); move one of them, or put one on the other with on.",
+  ],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: too many reactions 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[1] "screen".reactions has 20 reactions; the most is 6. Split them over parts.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: too many visitor spots 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "characters.visitors.spots has 13 entries; the most is 12.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: tuple of the wrong type 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk".at: "here" should be a list of three numbers like [1, 0.5, 2].",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: union elsewhere 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "kinds.me: 7 should be a object.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: unknown keys 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk": "colr" is not part of the scene format (did you mean "color"?); remove it or rename it. objects[0] "desk": "zzzzzz" is not part of the scene format; remove it or rename it.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: version 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "version must be 1.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: wander with many spots 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "characters.tomo.wander.spots has 9 entries; the most is 8. Keep the spots it strolls between to a few.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: wander with one spot 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "characters.tomo.wander.spots has 1 entry; the least is 2. With one spot there is nowhere to walk to: add another, or remove wander.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: when of the wrong shape 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[1] "screen".reactions[0].when: 3 should be a condition, or a list of one to four conditions; a condition is a condition from the list (working, idle, by:owner, by:cron, by:heartbeat, by:group, tool:shell, tool:files, tool:web, tool:search, tool:subagent, tool:other, subagents, tasks, cron, compacting, trouble, day, night, weather:clear, weather:clouds, weather:overcast, weather:fog, weather:rain, weather:snow, weather:storm, walking), optionally with not: in front, or pet:<mood>.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > schema: window 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[0] "desk".window: window can only be true (the app draws the sky in it); remove it to make this something else.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: a sign on a visitor 1`] = `
+{
+  "ok": true,
+  "problems": [],
+  "warnings": [
+    "objects[2] "board": {task} is only filled in on a visitor's own sign (a part of the visitors kind); here it stays empty.",
+    "objects[2] "board": the sign "{task}" needs about 5.94 m even at its smallest text, but the panel is 1 m wide, so it will be cut short; make it wider, lower, or shorten the text.",
+    "kinds.guest.parts[1]: the sign "{task}" needs about 5.94 m even at its smallest text, but the panel is 1 m wide, so it will be cut short; make it wider, lower, or shorten the text.",
+  ],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: duplicate ids 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[2] "desk": objects[0] already has this id; give each top-level object its own id.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: nested ids in places 1`] = `
+{
+  "ok": true,
+  "problems": [],
+  "warnings": [
+    "kinds.me.parts[0].parts[0] "eye": background only colours a sign's panel, and this part is not a sign; remove it or use color.",
+  ],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: on cycles 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[2]: "a" sits on "b" sits on "c" sits on "a" again; something must stand on the floor. Remove one of these on.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: on misuse 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[2] "self": it sits on itself; on must name another top-level object.",
+    "objects[3] "lost": on "dsek" names no top-level object; use the id of the object it rests on.",
+    "objects[4] "group".parts[0]: on is only for top-level objects; place a part with at, relative to its parent, instead.",
+  ],
+  "warnings": [
+    "objects[2] "self" and objects[3] "lost" occupy the same space around (0, 0.5, 0); move one of them, or put one on the other with on.",
+    "objects[2] "self" and objects[4] "group" occupy the same space around (0, 0.5, 0); move one of them, or put one on the other with on.",
+    "objects[3] "lost" and objects[4] "group" occupy the same space around (0, 0.5, 0); move one of them, or put one on the other with on.",
+  ],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: pictures 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[3] "p2": picture "gone.png" is not in home/assets/; put the image file there under exactly that name, or remove the picture.",
+    "objects[4] "p3": picture "bad.png" is in home/assets/ but cannot be used: it is not an image. Replace the file, or remove the picture.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: reactions 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[1] "screen".reactions[1]: tint needs a color to change to; add "color": "#rrggbb".",
+  ],
+  "warnings": [
+    "objects[1] "screen".reactions[2]: pet:flying can never hold; the pet's moods are sleeping, recovering, blissful, happy, content, bored, sad, miserable, sick, hungry.",
+    "objects[1] "screen".reactions[3]: walking only holds on a character's own body (a part of the kind it is drawn with), and this is an object in the room, so it never holds here; move the reaction into the character's kind, or remove it.",
+    "objects[1] "screen".reactions[4]: walking only holds on a character's own body (a part of the kind it is drawn with), and this is an object in the room, so not:walking always holds here; move the reaction into the character's kind, or remove it.",
+    "kinds.lamp.parts[0].reactions[0]: walking only holds on a character's own body (a part of the kind it is drawn with), and this is in kind "lamp", which no character is drawn with, so it never holds here; move the reaction into the character's kind, or remove it.",
+  ],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: size, smooth and background where they mean nothing 1`] = `
+{
+  "ok": true,
+  "problems": [],
+  "warnings": [
+    "objects[2] "g": size means nothing on a group; to make it bigger or smaller use "scale" (like "scale": 1.5), which grows it and everything in it.",
+    "objects[3] "ki": size means nothing on a kind instance; to make it bigger or smaller use "scale" (like "scale": 1.5), which grows it and everything in it.",
+    "objects[4] "sm": smooth does nothing on a box; for soft edges use "shape": "rounded-box". Remove it here.",
+    "objects[5] "sm2": smooth does nothing on a group; it works on a cylinder, cone, sphere, and is not passed on to the parts inside, so set it on those. Remove it here.",
+    "objects[6] "bg": background only colours a sign's panel, and this part is not a sign; remove it or use color.",
+    "objects[2] "g" and objects[3] "ki" occupy the same space around (0, 0.25, 0); move one of them, or put one on the other with on.",
+    "objects[2] "g" and objects[4] "sm" occupy the same space around (0, 0.5, 0); move one of them, or put one on the other with on.",
+    "objects[2] "g" and objects[5] "sm2" occupy the same space around (0, 0.5, 0); move one of them, or put one on the other with on.",
+    "objects[2] "g" and objects[6] "bg" occupy the same space around (0, 0.5, 0); move one of them, or put one on the other with on.",
+    "objects[3] "ki" and objects[4] "sm" occupy the same space around (0, 0.25, 0); move one of them, or put one on the other with on.",
+    "objects[3] "ki" and objects[5] "sm2" occupy the same space around (0, 0.25, 0); move one of them, or put one on the other with on.",
+    "objects[3] "ki" and objects[6] "bg" occupy the same space around (0, 0.25, 0); move one of them, or put one on the other with on.",
+    "objects[4] "sm" and objects[5] "sm2" occupy the same space around (0, 0.5, 0); move one of them, or put one on the other with on.",
+    "objects[4] "sm" and objects[6] "bg" occupy the same space around (0, 0.5, 0); move one of them, or put one on the other with on.",
+    "objects[5] "sm2" and objects[6] "bg" occupy the same space around (0, 0.5, 0); move one of them, or put one on the other with on.",
+  ],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: two things at once, and nothing 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[2] "both": it is a shape and a sign at once; a part is exactly one of shape, kind, picture, sign or window. Split it into separate parts.",
+    "objects[3] "nothing": it is nothing: give it a shape, kind, picture, sign or window, or parts to group.",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: undefined kinds 1`] = `
+{
+  "ok": false,
+  "problems": [
+    "objects[2] "k": kind "mee" is not defined; add it under kinds or use one of (none defined).",
+    "objects[3] "k2": kind "x" is not defined; add it under kinds or use one of (none defined).",
+  ],
+  "warnings": [],
+}
+`;
+
+exports[`home check: every problem in words, as before > whole scene: unused kind 1`] = `
+{
+  "ok": true,
+  "problems": [],
+  "warnings": [
+    "kinds.spare is defined but nothing uses it; remove it, or use it with "kind": "spare".",
+  ],
+}
+`;

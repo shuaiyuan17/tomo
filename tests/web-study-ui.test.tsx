@@ -29,7 +29,7 @@ it("the cost and context pages' sections use the shared card and caption styles"
 it("the Todos page uses the shared card style, and says so when nothing is open", async () => {
   const todos: WebTodos = { items: [], openTotal: 0, recent: [], moreResolved: false, limits: { maxOpen: 20, maxSnoozes: 3 } };
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(todos), { headers: { "content-type": "application/json" } })));
-  await act(async () => { root.render(createElement(Todos, { reload: 0 })); });
+  await act(async () => { root.render(createElement(Todos, { reload: 0, mutator: { refresh: () => Promise.reject(new Error("unused")), live: true } })); });
   await vi.waitFor(() => expect(host.textContent).toContain("No open todos."));
   expect(host.querySelector("section")?.className).toContain("shared-card");
 });

@@ -106,6 +106,8 @@ export const ROUTES: readonly Route[] = [
 
   // Study
   { method: "GET", path: "/api/v1/todos", gate: "read", handle: study.todos },
+  { method: "POST", path: /^\/api\/v1\/todos\/(t-\d{1,15})\/resolve$/, gate: "owner", handle: study.resolveTodo },
+  { method: "POST", path: /^\/api\/v1\/todos\/(t-\d{1,15})\/reopen$/, gate: "owner", handle: study.reopenTodo },
   { method: "GET", path: "/api/v1/memory/tree", gate: "read", handle: study.memoryTree },
   { method: "GET", path: "/api/v1/memory/file", gate: "read", handle: study.memoryFile },
   { method: "GET", path: "/api/v1/memory/checks", gate: "read", handle: study.memoryChecks },

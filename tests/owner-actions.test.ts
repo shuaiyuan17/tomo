@@ -242,7 +242,7 @@ describe("the note", () => {
 
 /** Every write of the app, by whether its effect is recorded: a new one has to be put on a side. */
 describe("the app's writes", () => {
-  const RECORDED = ["createSpace", "updateSpace", "deleteSpace", "saveSpaceInstructions", "shelfDelete", "shelfFolderDelete", "shelfFolderMake", "shelfRestore",
+  const RECORDED = ["createSpace", "updateSpace", "deleteSpace", "saveSpaceInstructions", "shelfDelete", "shelfFolderDelete", "shelfFolderMake", "shelfRestore", "resolveTodo", "reopenTodo",
     "savePersona", "createCronJob", "changeCronJob", "saveSetting", "saveGroupPolicy", "setVoiceLanguage", "addMcpServers", "editMcpServer"];
   const NOT = [
     // Arrangement.

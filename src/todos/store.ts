@@ -4,7 +4,7 @@ import { z } from "zod";
 import { config, TOMO_HOME } from "../config.js";
 import { DEFAULT_TODOS, type TodoConfig } from "./limits.js";
 import { withFileLockSync, type FileLockOptions } from "../file-lock.js";
-import { writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
+import { writeFileAtomicSync, writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
 import { errorMessage } from "../error-text.js";
 import { TODO_ACTIONS, TODO_RESOLUTIONS, TODO_SOURCES, WAITING_ON, type TodoAction, type TodoResolutionKind, type TodoSource, type WaitingOn } from "./types.js";
 
@@ -140,6 +140,14 @@ export class TodoRuleError extends Error {
   constructor(readonly rule: TodoRule) {
     super(todoRuleMessage(rule));
     this.name = "TodoRuleError";
+  }
+}
+
+/** The item is no longer as the caller saw it (`ResolveInput.seen`, `reopen`): nothing was written. */
+export class TodoChangedError extends Error {
+  constructor(id: string) {
+    super(`${id} changed since it was read. Nothing was written.`);
+    this.name = "TodoChangedError";
   }
 }
 
@@ -292,13 +300,21 @@ export interface ResolveInput {
   /** snooze / handoff: replace the next step. */
   next?: string;
   by: TodoSource;
+  /** Refuse (`TodoChangedError`) when an open item's `updated_at` is not this, in ms: someone else touched it. */
+  seen?: number;
 }
 
 export interface ResolveResult {
   action: TodoAction;
   /** The item after the action (for done/drop, as it was when it closed). */
   item: TodoItem;
+  /** done/drop: the done log's record. `already`: it was closed before this call, which wrote nothing. */
+  record?: TodoResolution;
+  already?: true;
 }
+
+/** The reason kept when the owner drops an item without giving one. */
+export const OWNER_DROP_REASON = "Dropped by the owner.";
 
 /** Visibility predicate supplied by the caller (session scope). */
 export type TodoVisible = (item: TodoItem) => boolean;
@@ -407,10 +423,11 @@ export class TodoStore {
         // Closing an item that is already closed is a no-op, not a second record.
         const done = closed.get(key);
         if (done && visible(done) && (input.action === "done" || input.action === "drop")) {
-          return { action: done.resolution, item: stripResolution(done) };
+          return { action: done.resolution, item: stripResolution(done), record: done, already: true };
         }
         throw new TodoRuleError({ kind: "not_found", id: id.trim() });
       }
+      if (input.seen !== undefined && Date.parse(found.updated_at) !== input.seen) throw new TodoChangedError(found.id);
       const stamp = new Date(now).toISOString();
 
       if (input.action === "done" || input.action === "drop") {
@@ -428,7 +445,7 @@ export class TodoStore {
         appendDurably(this.donePath, `${JSON.stringify(record)}\n`);
         closed.set(record.id, record);
         file.items.splice(index, 1);
-        return { action: input.action, item: found };
+        return { action: input.action, item: found, record };
       }
 
       if (input.action === "snooze") {
@@ -462,10 +479,50 @@ export class TodoStore {
   }
 
   /**
-   * Lock, read fresh, change, publish atomically; re-read before the rename,
-   * and another writer's change means redo from a fresh read.
+   * Undoes the owner's own close at `resolvedAt` (ms): the item is open again
+   * exactly as it was, and the done log no longer has it. A close that is not
+   * that one (Tomo's, a later one) is a `TodoChangedError`. `from`: how it was
+   * closed; absent when it was open already and nothing was written.
    */
-  private mutate<T>(fn: (file: StoreFile, closed: Map<string, TodoResolution>) => T): T {
+  reopen(id: string, resolvedAt: number, visible: TodoVisible = () => true): { item: TodoItem; from?: TodoResolutionKind } {
+    const key = id.trim().toLowerCase();
+    let logged = false;
+    return this.mutate((file, closed) => {
+      logged = false;
+      const open = file.items.find((item) => item.id === key);
+      if (open && visible(open)) return { item: open };
+      const record = closed.get(key);
+      if (!record || !visible(record)) throw new TodoRuleError({ kind: "not_found", id: id.trim() });
+      if (record.resolved_by !== "owner" || Date.parse(record.resolved_at) !== resolvedAt) throw new TodoChangedError(record.id);
+      const item = stripResolution(record);
+      file.items.push(item);
+      file.items.sort((a, b) => idNumber(a) - idNumber(b));
+      logged = true;
+      return { item, from: record.resolution };
+      // The log second: until its rename the item is in both files, which every read takes as closed.
+    }, () => { if (logged) this.forgetClosed(key); });
+  }
+
+  /** The done log without `id`; every other line stays as it is, a torn one too. */
+  private forgetClosed(id: string): void {
+    const raw = readFileSync(this.donePath, "utf-8");
+    const kept = raw.split("\n").filter((text) => {
+      try { return (JSON.parse(text) as { id?: unknown } | null)?.id !== id; } catch { return true; }
+    });
+    writeFileAtomicSync(this.donePath, kept.join("\n"), {
+      fsync: true,
+      beforeRename: () => {
+        if (readFileSync(this.donePath, "utf-8") !== raw) throw new TodoStoreConflictError(this.donePath);
+      },
+    });
+  }
+
+  /**
+   * Lock, read fresh, change, publish atomically; re-read before the rename,
+   * and another writer's change means redo from a fresh read. `after` runs
+   * once published, still under the lock.
+   */
+  private mutate<T>(fn: (file: StoreFile, closed: Map<string, TodoResolution>) => T, after?: () => void): T {
     mkdirSync(this.dir, { recursive: true });
     // Never reclaimed from a live local holder; the re-read guards the rest.
     return withFileLockSync(this.lockPath, () => {
@@ -479,6 +536,7 @@ export class TodoStore {
               if (this.rawNow() !== state.raw) throw new TodoStoreConflictError(this.path);
             },
           });
+          after?.();
           return result;
         } catch (err) {
           if (err instanceof TodoStoreConflictError && attempt < WRITE_ATTEMPTS) continue;

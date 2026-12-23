@@ -104,7 +104,7 @@ describe("over HTTP", () => {
     };
     const data = {
       catalog: () => ({ sessions: [], ownerId, setupRequired: ownerId ? false : "owner" }),
-      agentName: () => "Tomo", locale: () => undefined, shelfDeletable: () => true, persona,
+      agentName: () => "Tomo", locale: () => undefined, shelfDeletable: () => true, todosWritable: () => true, persona,
     } as unknown as WebData;
     web = await startWebService({ data, rpc, assetsDir: join(root, "assets") });
   });

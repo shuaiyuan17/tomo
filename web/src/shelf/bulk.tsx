@@ -6,7 +6,7 @@ import { useTranslation } from "../i18n/index.js";
 import { saveBlob } from "../message-body.js";
 import { shelfPath } from "./route.js";
 import { shelfFileUrl } from "./shared.js";
-import type { ShelfStuckNotice } from "./item-actions.js";
+import type { StuckNotice } from "../toast.js";
 
 /**
  * Deleting and putting back more than one file, and a whole folder: one call per file through the
@@ -33,8 +33,8 @@ export interface ShelfTrashedEntry { id: string; title: string; path: string }
 export function useRestore(mutator: ShelfMutator | undefined, notify: Notify, refresh: () => void) {
   const { t } = useTranslation("shelf");
   const agent = useAgentName();
-  const [stuck, setStuck] = useState<ShelfStuckNotice[]>([]);
-  const keep = useCallback((notice: ShelfStuckNotice) => setStuck((current) => {
+  const [stuck, setStuck] = useState<StuckNotice[]>([]);
+  const keep = useCallback((notice: StuckNotice) => setStuck((current) => {
     const at = current.findIndex((n) => n.id === notice.id);
     return at < 0 ? [...current, notice] : current.map((n, i) => i === at ? notice : n);
   }), []);
@@ -85,7 +85,7 @@ export function useRestore(mutator: ShelfMutator | undefined, notify: Notify, re
 export function useShelfDelete({ mutator, notify, refresh, restore, restoreMany, quarantined, keep, gone }: {
   mutator: ShelfMutator | undefined; notify: Notify; refresh: () => void;
   restore: (entry: ShelfTrashedEntry) => Promise<void>; restoreMany: (trashed: readonly ShelfTrashedEntry[], folder?: string) => Promise<void>;
-  quarantined: (id: string, path: string, unmarked: boolean) => void; keep: (notice: ShelfStuckNotice) => void;
+  quarantined: (id: string, path: string, unmarked: boolean) => void; keep: (notice: StuckNotice) => void;
   gone: (items: readonly WebShelfItem[], folder?: string) => void;
 }) {
   const { t } = useTranslation("shelf");

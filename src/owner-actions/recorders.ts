@@ -7,6 +7,7 @@ import type { WebSettingsAccess } from "../settings/web-settings.js";
 import type { VoiceSettingsAccess } from "../voice/settings.js";
 import type { WebMcpEditResult, WebSettingKey, WebSettingValue } from "../web/protocol.js";
 import type { OwnerActionLog } from "./log.js";
+import type { TodoItem, TodoResolution } from "../todos/store.js";
 import { stateToken, type OwnerAction } from "./note.js";
 
 /**
@@ -45,6 +46,17 @@ export function shelfFolderMade(name: string): OwnerAction {
 
 export function personaSaved(name: string, before: string | null, after: string | null): OwnerAction {
   return { kind: "persona", id: name, label: name, aspect: "content", before, after, did: before === null ? "written" : "edited" };
+}
+
+const OPEN = "open";
+
+export function todoClosed(record: TodoResolution): OwnerAction {
+  return { kind: "todo", id: record.id, label: `${record.id} ${record.title}`, aspect: "state", before: OPEN, after: record.resolution,
+    did: record.resolution === "done" ? "marked done" : "deleted" };
+}
+
+export function todoReopened(item: TodoItem, from: TodoResolution["resolution"]): OwnerAction {
+  return { kind: "todo", id: item.id, label: `${item.id} ${item.title}`, aspect: "state", before: from, after: OPEN, did: "opened again" };
 }
 
 const jobToken = ({ name, message, schedule }: CronJob) => stateToken([name, message, schedule]);

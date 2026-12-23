@@ -22,10 +22,12 @@ import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 export { sniffImageType };
-import { WebError, type SessionTools, type WebShelf, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodos } from "./protocol.js";
-import { readWebTodos } from "./todos-view.js";
-import { todosDirIn } from "../todos/store.js";
-import type { TodoConfig } from "../todos/limits.js";
+import { WebError, type SessionTools, type WebShelf, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
+import { readWebTodos, webTodo, webTodoResolution } from "./todos-view.js";
+import { OWNER_DROP_REASON, TodoChangedError, TodoRuleError, TodoStore, TodoStoreError, todosDirIn, type TodoItem } from "../todos/store.js";
+import { canSeeTodo } from "../todos/format.js";
+import { DEFAULT_TODOS, type TodoConfig } from "../todos/limits.js";
+import { FileLockTimeoutError } from "../file-lock.js";
 import { readSessionContext, WebCron } from "./inspection.js";
 import { WebConfigReader } from "./config-view.js";
 import { MemoryReader } from "../workspace/memory-reader.js";
@@ -39,7 +41,7 @@ import { readHomeAsset } from "../home/files.js";
 import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { OwnerActionLog } from "../owner-actions/log.js";
-import { shelfFileDeleted, shelfFileRestored, shelfFolderDeleted, shelfFolderMade } from "../owner-actions/recorders.js";
+import { shelfFileDeleted, shelfFileRestored, shelfFolderDeleted, shelfFolderMade, todoClosed, todoReopened } from "../owner-actions/recorders.js";
 import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError, type ShelfFile } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
@@ -188,6 +190,7 @@ export function imagePaths(content: string): string[] {
 
 /** Most files taken from one message's markers: past any channel's own per-message count, so every card a message shows opens. */
 const MAX_MESSAGE_FILES = 100;
+const TODO_LOCK_WAIT_MS = 1_000;
 /** Inbound files the web may hand out: whatever the channels keep. Streamed, never read whole. */
 export const MAX_ATTACHMENT_BYTES = MAX_STORED_FILE_BYTES;
 /** Where the channels file inbound files and documents (channels/fileStore.ts, documentStore.ts). */
@@ -372,14 +375,63 @@ export class WebData {
 
   /** Read, never written; scoped to what the owner's conversation sees. */
   todos(): Promise<WebTodos> {
-    const { tomoHome, owner, todoLimits } = this.options;
+    const { tomoHome, todoLimits } = this.options;
     if (!tomoHome) return Promise.reject(new WebError(503, "todos_unavailable"));
-    const titles = new Map(SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir).map((e) => [e.channelKey, e.chatTitle]));
-    return readWebTodos({
-      dir: todosDirIn(tomoHome), limits: todoLimits,
+    return readWebTodos({ dir: todosDirIn(tomoHome), limits: todoLimits, ...this.todoScope() });
+  }
+
+  private todoScope(): { ownerKey: string | undefined; groupTitle: (key: string) => string } {
+    const { owner, sessionsDir, sdkSessionsDir } = this.options;
+    let titles: Map<string, string | undefined> | undefined;
+    return {
       ownerKey: owner ? ownerSessionKey(owner) : undefined,
-      groupTitle: (key) => titles.get(key) || "Group conversation",
+      groupTitle: (key) => {
+        titles ??= new Map(SessionStore.readSnapshot(sessionsDir, sdkSessionsDir).map((e) => [e.channelKey, e.chatTitle]));
+        return titles.get(key) || "Group conversation";
+      },
+    };
+  }
+
+  /** Whether the todo routes can write: there is a home and an owner (bootstrap `capabilities.todoActions`, `todoAsk`). */
+  todosWritable(): boolean { return !!this.options.tomoHome && !!this.options.owner; }
+
+  /**
+   * Closes a todo as the owner, where `todo_resolve` does; 409 when it is no
+   * longer as the page showed it. The same request again (its answer was
+   * lost) answers the same and records nothing.
+   */
+  resolveTodo(id: string, { action, updatedAt }: WebTodoResolve): WebTodoResolution {
+    return this.writeTodo((store, visible) => {
+      const { record, already } = store.resolve(id, { action, by: "owner", seen: updatedAt, ...(action === "drop" ? { reason: OWNER_DROP_REASON } : {}) }, Date.now(), visible);
+      if (!record || (already && (record.resolved_by !== "owner" || record.resolution !== action || Date.parse(record.updated_at) !== updatedAt))) throw new TodoChangedError(id);
+      if (!already) this.ownerActions.record(todoClosed(record));
+      return webTodoResolution(record, this.todoScope());
     });
+  }
+
+  /** Undoes the owner's own resolve: the todo is back as it was. */
+  reopenTodo(id: string, resolvedAt: number): WebTodoItem {
+    return this.writeTodo((store, visible) => {
+      const { item, from } = store.reopen(id, resolvedAt, visible);
+      if (from) this.ownerActions.record(todoReopened(item, from));
+      return webTodo(item, this.todoScope());
+    });
+  }
+
+  /** The store and what the owner's conversation may touch, its refusals as the API's (no path or file text). */
+  private writeTodo<T>(write: (store: TodoStore, visible: (item: TodoItem) => boolean) => T): T {
+    const { tomoHome, todoLimits } = this.options;
+    const { ownerKey } = this.todoScope();
+    if (!tomoHome || ownerKey === undefined) throw new WebError(503, "todos_unavailable");
+    // The wait blocks this process, so it is short: every writer holds the lock for milliseconds.
+    const store = new TodoStore(todosDirIn(tomoHome), { ...DEFAULT_TODOS, ...todoLimits }, { timeoutMs: TODO_LOCK_WAIT_MS });
+    try { return write(store, (item) => canSeeTodo(item, ownerKey)); }
+    catch (error) {
+      if (error instanceof TodoChangedError) throw new WebError(409, "todo_changed");
+      if (error instanceof TodoRuleError) throw new WebError(404, "todo_not_found");
+      if (error instanceof TodoStoreError || error instanceof FileLockTimeoutError) throw new WebError(503, "todos_unavailable");
+      throw error;
+    }
   }
 
   /** The titles the sidebar already shows. Unreadable: none. */

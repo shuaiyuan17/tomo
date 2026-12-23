@@ -16,6 +16,7 @@ const KINDS = {
   "mcp-server": "MCP server",
   group: "Permissions of group",
   persona: "Persona file",
+  todo: "Todo",
 } as const;
 type OwnerActionKind = keyof typeof KINDS;
 

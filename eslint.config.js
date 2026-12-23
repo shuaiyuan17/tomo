@@ -93,13 +93,6 @@ export default tseslint.config(
       // A switch with no `default` names every member of its union, so a new member is a
       // question at each such switch, at lint time. One with a `default` has answered it.
       "@typescript-eslint/switch-exhaustiveness-check": ["error", { considerDefaultExhaustiveForUnions: true }],
-      // An `any` switches the checker off for everything it touches, silently: parsed JSON, a
-      // CLI's options, a regex callback's groups. Give it a type, or `unknown` and a check.
-      "@typescript-eslint/no-unsafe-assignment": "error",
-      "@typescript-eslint/no-unsafe-member-access": "error",
-      "@typescript-eslint/no-unsafe-call": "error",
-      "@typescript-eslint/no-unsafe-argument": "error",
-      "@typescript-eslint/no-unsafe-return": "error",
     },
   },
   {

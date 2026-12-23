@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { open, realpath, type FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join, sep } from "node:path";
 import { callTitle, PAGE_BYTES, readLine, readWindow, type ToolRedaction } from "./subagent-reader.js";
@@ -191,70 +191,93 @@ export async function readSessionTools(sdkSessionsDir: string, sdkSessionId: str
     if (!(await realpath(path)).startsWith(root + sep)) return EMPTY;
     const stat = await fd.stat();
     if (!stat.isFile()) return EMPTY;
-    const size = stat.size;
-    // Lines this answer read that the parser did not recognise: counted in
-    // the answer (the chat notes it) and logged once per transcript.
-    const problems: Problem[] = [];
-    let unreadable = 0;
-    const read = (line: { text: string; offset: number }) => {
-      const result = toolLine(line.text, line.offset, scope);
-      if (result.problems.length) { unreadable++; problems.push(...result.problems); }
-      return result.items;
-    };
-    const flagged = () => {
-      reportUnreadable(path, "session", unreadable, problems);
-      return unreadable ? { unreadable } : {};
-    };
-    if (query.after !== undefined) {
-      if (query.after > size) throw new SessionToolsError("transcript_reset");
-      const items: SubagentItem[] = [];
-      let cursor = query.after;
-      while (cursor < size && cursor - query.after < MAX_SCAN_BYTES && items.length < MAX_TOOL_ITEMS) {
-        const page = await readWindow(fd, size, cursor, Math.min(size, cursor + PAGE_BYTES), "forward");
-        if (page.end <= cursor) break; // only a partial line so far
-        for (const line of page.lines) items.push(...read(line));
-        cursor = page.end;
-      }
-      // Results whose call was on an earlier page: find those calls just before `after`.
-      const inPage = new Set(items.flatMap((item) => isCallItem(item) ? [item.toolUseId] : []));
-      const wanted = new Set(items.flatMap((item) => item.kind === "result" && !inPage.has(item.toolUseId) ? [item.toolUseId] : []));
-      const known = new Map<string, KnownCall>();
-      let hi = query.after;
-      while (wanted.size && hi > 0 && query.after - hi < PAIR_LOOKBACK_BYTES) {
-        const page = await readWindow(fd, size, Math.max(0, hi - PAGE_BYTES), hi, "back");
-        for (const line of page.lines) {
-          for (const item of toolItemsFromLine(line.text, line.offset, scope)) {
-            if (isCallItem(item) && wanted.has(item.toolUseId)) {
-              known.set(item.toolUseId, knownCall(item)); wanted.delete(item.toolUseId);
-            }
-          }
-        }
-        if (page.start >= hi) break;
-        hi = page.start;
-      }
-      return { items: pairOutputs(items, known, scope.owner), end: cursor, transcript: token, complete: true, ...flagged() };
-    }
-    const from = query.from ?? 0;
-    const pages: SubagentItem[][] = [];
-    let end: number | undefined;
-    let hi = size;
-    let count = 0;
-    let reached = false;
-    while (hi > 0 && size - hi < MAX_SCAN_BYTES && count < MAX_TOOL_ITEMS) {
-      const page = await readWindow(fd, size, Math.max(0, hi - PAGE_BYTES), hi, "back");
-      end ??= page.end;
-      const items = page.lines.flatMap(read);
-      pages.unshift(items);
-      count += items.length;
-      if (items.some((item) => isCallItem(item) && item.ts !== undefined && item.ts < from)) { reached = true; break; }
-      if (page.start >= hi) break;
-      hi = page.start;
-    }
-    const all = pages.flat();
-    const tools = all.filter((item): item is CallItem => isCallItem(item) && (item.ts ?? Infinity) >= from);
-    const kept = new Set(tools.slice(-MAX_TOOL_ITEMS / 2).map((item) => item.toolUseId));
-    const items = all.filter((item) => (isCallItem(item) || item.kind === "result") && kept.has(item.toolUseId));
-    // Incomplete: the scan stopped at a cap before reaching `from`, or found more calls than it keeps.
-    return { items: pairOutputs(items, undefined, scope.owner), end: end ?? 0, transcript: token, complete: (reached || hi === 0) && tools.length <= MAX_TOOL_ITEMS / 2, ...flagged() };
+    const lines = new ToolLines(path, scope);
+    const read = query.after !== undefined ? await readAfter(fd, stat.size, query.after, lines, scope) : await readLatest(fd, stat.size, query.from ?? 0, lines, scope.owner);
+    return { items: read.items, end: read.end, transcript: token, complete: read.complete, ...lines.flagged() };
   } finally { await fd.close(); }
+}
+
+/**
+ * Reads lines into tool items, keeping count of those the parser did not
+ * recognise: counted in the answer (the chat notes it) and logged once per
+ * transcript.
+ */
+class ToolLines {
+  private readonly problems: Problem[] = [];
+  private unreadable = 0;
+
+  constructor(private readonly path: string, private readonly scope: PrivateScope) {}
+
+  read(line: { text: string; offset: number }): SubagentItem[] {
+    const result = toolLine(line.text, line.offset, this.scope);
+    if (result.problems.length) { this.unreadable++; this.problems.push(...result.problems); }
+    return result.items;
+  }
+
+  flagged(): { unreadable?: number } {
+    reportUnreadable(this.path, "session", this.unreadable, this.problems);
+    return this.unreadable ? { unreadable: this.unreadable } : {};
+  }
+}
+
+/** What was written after `after`, forward, up to the caps; each result paired with its call, found further back if need be. */
+async function readAfter(fd: FileHandle, size: number, after: number, lines: ToolLines, scope: PrivateScope): Promise<Omit<SessionTools, "transcript">> {
+  if (after > size) throw new SessionToolsError("transcript_reset");
+  const items: SubagentItem[] = [];
+  let cursor = after;
+  while (cursor < size && cursor - after < MAX_SCAN_BYTES && items.length < MAX_TOOL_ITEMS) {
+    const page = await readWindow(fd, size, cursor, Math.min(size, cursor + PAGE_BYTES), "forward");
+    if (page.end <= cursor) break; // only a partial line so far
+    for (const line of page.lines) items.push(...lines.read(line));
+    cursor = page.end;
+  }
+  // Results whose call was on an earlier page: find those calls just before `after`.
+  const inPage = new Set(items.flatMap((item) => isCallItem(item) ? [item.toolUseId] : []));
+  const wanted = new Set(items.flatMap((item) => item.kind === "result" && !inPage.has(item.toolUseId) ? [item.toolUseId] : []));
+  const known = await callsBefore(fd, size, after, wanted, scope);
+  return { items: pairOutputs(items, known, scope.owner), end: cursor, complete: true };
+}
+
+/** The calls named in `wanted`, looked for backwards from `after` within PAIR_LOOKBACK_BYTES. */
+async function callsBefore(fd: FileHandle, size: number, after: number, wanted: Set<string>, scope: PrivateScope): Promise<Map<string, KnownCall>> {
+  const known = new Map<string, KnownCall>();
+  let hi = after;
+  while (wanted.size && hi > 0 && after - hi < PAIR_LOOKBACK_BYTES) {
+    const page = await readWindow(fd, size, Math.max(0, hi - PAGE_BYTES), hi, "back");
+    for (const line of page.lines) {
+      for (const item of toolItemsFromLine(line.text, line.offset, scope)) {
+        if (isCallItem(item) && wanted.has(item.toolUseId)) {
+          known.set(item.toolUseId, knownCall(item)); wanted.delete(item.toolUseId);
+        }
+      }
+    }
+    if (page.start >= hi) break;
+    hi = page.start;
+  }
+  return known;
+}
+
+/** The latest calls at or after `from`, read backwards from the end, up to the caps, with their results. */
+async function readLatest(fd: FileHandle, size: number, from: number, lines: ToolLines, owner: boolean | undefined): Promise<Omit<SessionTools, "transcript">> {
+  const pages: SubagentItem[][] = [];
+  let end: number | undefined;
+  let hi = size;
+  let count = 0;
+  let reached = false;
+  while (hi > 0 && size - hi < MAX_SCAN_BYTES && count < MAX_TOOL_ITEMS) {
+    const page = await readWindow(fd, size, Math.max(0, hi - PAGE_BYTES), hi, "back");
+    end ??= page.end;
+    const items = page.lines.flatMap((line) => lines.read(line));
+    pages.unshift(items);
+    count += items.length;
+    if (items.some((item) => isCallItem(item) && item.ts !== undefined && item.ts < from)) { reached = true; break; }
+    if (page.start >= hi) break;
+    hi = page.start;
+  }
+  const all = pages.flat();
+  const tools = all.filter((item): item is CallItem => isCallItem(item) && (item.ts ?? Infinity) >= from);
+  const kept = new Set(tools.slice(-MAX_TOOL_ITEMS / 2).map((item) => item.toolUseId));
+  const items = all.filter((item) => (isCallItem(item) || item.kind === "result") && kept.has(item.toolUseId));
+  // Incomplete: the scan stopped at a cap before reaching `from`, or found more calls than it keeps.
+  return { items: pairOutputs(items, undefined, owner), end: end ?? 0, complete: (reached || hi === 0) && tools.length <= MAX_TOOL_ITEMS / 2 };
 }

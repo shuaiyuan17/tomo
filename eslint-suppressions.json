@@ -430,11 +430,6 @@
       "count": 2
     }
   },
-  "src/web/session-tools.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/web/subagent-reader.ts": {
     "complexity": {
       "count": 2

@@ -417,11 +417,6 @@
       "count": 1
     }
   },
-  "src/sessions/history-reader.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/sessions/store.ts": {
     "complexity": {
       "count": 1

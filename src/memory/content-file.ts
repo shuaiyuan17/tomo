@@ -65,6 +65,24 @@ export function readContentFile(path: unknown, rules: ContentFileRules): string 
   if (!isAbsolute(given) || given.includes("\0")) throw new ContentFileError(`content_file must be an absolute path, e.g. ${join(rules.roots[0] ?? "/tmp", "draft.md")}.`);
   const where = real(given);
   if (where === null) throw new ContentFileError(`content_file ${given} doesn't exist or can't be read.`);
+  refusePlace(given, where, rules);
+  let fd: number;
+  try { fd = openSync(where, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch (err) {
+    throw new ContentFileError(`content_file ${given} can't be opened (${(err as NodeJS.ErrnoException).code ?? "error"}).`);
+  }
+  let bytes: Buffer;
+  try {
+    bytes = readOpened(fd, given, where);
+  } finally {
+    closeSync(fd);
+  }
+  const text = bytes.toString("utf8");
+  if (!Buffer.from(text, "utf8").equals(bytes) || text.includes("\0")) throw new ContentFileError(`content_file ${given} is not UTF-8 text.`);
+  return text;
+}
+
+/** Throws unless the real path is strictly inside a root, outside every denied place, and not named like a credential. */
+function refusePlace(given: string, where: string, rules: ContentFileRules): void {
   const allowedIn = rules.roots.map(real).filter((r): r is string => r !== null);
   const roots = rules.roots.join(", ");
   if (!allowedIn.some((root) => isInsideExact(where, root) && where !== root)) {
@@ -82,40 +100,31 @@ export function readContentFile(path: unknown, rules: ContentFileRules): string 
   if (parts.slice(0, -1).some((p) => SECRET_DIR_NAMES.has(p.toLowerCase())) || SECRET_FILE_RE.test(basename(where)) || SECRET_WORD_RE.test(basename(where))) {
     throw new ContentFileError(`content_file ${given} looks like credentials or key material; it can't be copied into memory.`);
   }
-  let fd: number;
-  try { fd = openSync(where, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch (err) {
-    throw new ContentFileError(`content_file ${given} can't be opened (${(err as NodeJS.ErrnoException).code ?? "error"}).`);
+}
+
+/** The opened file's bytes: a plain file with one name, under the cap, still the file at `where` once read. */
+function readOpened(fd: number, given: string, where: string): Buffer {
+  const st = fstatSync(fd);
+  const opened = { dev: st.dev, ino: st.ino };
+  if (!st.isFile()) throw new ContentFileError(`content_file ${given} is not a plain file.`);
+  // A second name could be anywhere (a hard link to a key file); the real path says nothing about it.
+  if (st.nlink > 1) throw new ContentFileError(`content_file ${given} has more than one name (a hard link); copy it to a new file first.`);
+  if (st.size > CONTENT_FILE_MAX_BYTES) throw new ContentFileError(`content_file ${given} is ${Math.ceil(st.size / 1024)} KB, over the ${CONTENT_FILE_MAX_BYTES / 1024} KB limit.`);
+  // Read at most one byte past the limit, so a file that grew after fstat is caught too.
+  const buf = Buffer.alloc(CONTENT_FILE_MAX_BYTES + 1);
+  let n = 0;
+  for (;;) {
+    const got = readSync(fd, buf, n, buf.length - n, null);
+    if (got === 0) break;
+    n += got;
+    if (n > CONTENT_FILE_MAX_BYTES) throw new ContentFileError(`content_file ${given} is over the ${CONTENT_FILE_MAX_BYTES / 1024} KB limit.`);
   }
-  let bytes: Buffer;
-  let opened: { dev: number; ino: number };
-  try {
-    const st = fstatSync(fd);
-    opened = { dev: st.dev, ino: st.ino };
-    if (!st.isFile()) throw new ContentFileError(`content_file ${given} is not a plain file.`);
-    // A second name could be anywhere (a hard link to a key file); the real path says nothing about it.
-    if (st.nlink > 1) throw new ContentFileError(`content_file ${given} has more than one name (a hard link); copy it to a new file first.`);
-    if (st.size > CONTENT_FILE_MAX_BYTES) throw new ContentFileError(`content_file ${given} is ${Math.ceil(st.size / 1024)} KB, over the ${CONTENT_FILE_MAX_BYTES / 1024} KB limit.`);
-    // Read at most one byte past the limit, so a file that grew after fstat is caught too.
-    const buf = Buffer.alloc(CONTENT_FILE_MAX_BYTES + 1);
-    let n = 0;
-    for (;;) {
-      const got = readSync(fd, buf, n, buf.length - n, null);
-      if (got === 0) break;
-      n += got;
-      if (n > CONTENT_FILE_MAX_BYTES) throw new ContentFileError(`content_file ${given} is over the ${CONTENT_FILE_MAX_BYTES / 1024} KB limit.`);
-    }
-    bytes = buf.subarray(0, n);
-    // A swap along the way would have opened another file; names counted with
-    // the fd still open also catch a hard link made meanwhile.
-    let at: { dev: number; ino: number } | null = null;
-    try { at = lstatSync(where); } catch { /* removed meanwhile */ }
-    if (real(given) !== where || !at || at.dev !== opened.dev || at.ino !== opened.ino || fstatSync(fd).nlink > 1) {
-      throw new ContentFileError(`content_file ${given} changed while it was being read. Try again.`);
-    }
-  } finally {
-    closeSync(fd);
+  // A swap along the way would have opened another file; names counted with
+  // the fd still open also catch a hard link made meanwhile.
+  let at: { dev: number; ino: number } | null = null;
+  try { at = lstatSync(where); } catch { /* removed meanwhile */ }
+  if (real(given) !== where || !at || at.dev !== opened.dev || at.ino !== opened.ino || fstatSync(fd).nlink > 1) {
+    throw new ContentFileError(`content_file ${given} changed while it was being read. Try again.`);
   }
-  const text = bytes.toString("utf8");
-  if (!Buffer.from(text, "utf8").equals(bytes) || text.includes("\0")) throw new ContentFileError(`content_file ${given} is not UTF-8 text.`);
-  return text;
+  return buf.subarray(0, n);
 }

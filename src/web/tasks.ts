@@ -124,35 +124,10 @@ export class TaskBoard {
     for (const task of live) {
       // Bounded fields keep the snapshot size a guarantee (see above).
       if (!BOARD_TASK_ID.test(task.taskId)) continue;
-      if (task.toolUseId) { const uses = this.toolUses.get(sessionId) ?? new Map<string, string>(); uses.set(task.taskId, task.toolUseId); this.toolUses.set(sessionId, uses); }
+      if (task.toolUseId) slotMap(this.toolUses, sessionId).set(task.taskId, task.toolUseId);
       const previous = old.get(task.taskId);
-      const reported = task.status;
-      if (previous && (previous.toolUses !== task.toolUses || previous.lastTool !== task.lastTool
-        || previous.summary !== task.summary || previous.totalTokens !== task.totalTokens)) {
-        const seen = this.activity.get(sessionId) ?? new Map<string, number>();
-        seen.set(task.taskId, now);
-        this.activity.set(sessionId, seen);
-      }
-      next.set(task.taskId, {
-        sessionId,
-        taskId: task.taskId,
-        taskType: clip(task.taskType, LABEL_LIMIT),
-        ...(task.subagentType ? { subagentType: clip(task.subagentType, LABEL_LIMIT) } : {}),
-        ...(this.models.get(sessionId)?.get(task.taskId) ? { model: this.models.get(sessionId)!.get(task.taskId)! } : {}),
-        // Shell commands are redacted here, before any send (see redact-command.ts).
-        description: clip(task.taskType === "local_bash" ? redactCommand(task.description) : task.description, 200),
-        ...(task.parentTaskId && BOARD_TASK_ID.test(task.parentTaskId) ? { parentTaskId: task.parentTaskId } : {}),
-        ambient: task.ambient,
-        ...(task.background ? { background: true as const } : {}),
-        startedAt: task.startedAt,
-        // The end report can arrive while the task is still in the SDK's set.
-        state: reported ?? "running",
-        ...(reported ? { endedAt: previous?.endedAt ?? now } : {}),
-        ...(task.lastTool ? { lastTool: clip(task.lastTool, LABEL_LIMIT) } : {}),
-        ...(task.summary ? { summary: clip(task.summary, 200) } : {}),
-        ...(task.totalTokens !== undefined ? { totalTokens: task.totalTokens } : {}),
-        ...(task.toolUses !== undefined ? { toolUses: task.toolUses } : {}),
-      });
+      if (previous && progressed(previous, task)) slotMap(this.activity, sessionId).set(task.taskId, now);
+      next.set(task.taskId, boardTask(sessionId, task, this.models.get(sessionId)?.get(task.taskId), previous?.endedAt ?? now));
     }
     for (const [id, task] of old) {
       if (next.has(id)) continue;
@@ -237,6 +212,30 @@ export class TaskBoard {
    * is sent as empty; a running task that does not fit appears when there is room.
    */
   publish(): void {
+    this.expire();
+    dropUnless(this.toolUses, (slot, id) => this.sessions.get(slot)?.has(id) ?? false);
+    dropUnless(this.activity, (slot, id) => this.sessions.get(slot)?.get(id)?.state === "running");
+    dropUnless(this.models, (slot, id) => this.sessions.get(slot)?.has(id) ?? false);
+    const route = this.router();
+    const targets = new Map<string, string>();
+    for (const slot of this.sessions.keys()) {
+      const target = route(slot);
+      if (target !== undefined) targets.set(slot, target);
+    }
+    const { out, slots } = this.byTarget(this.pick([...targets.keys()].sort()), targets);
+    this.shownSlots = slots;
+    for (const id of new Set([...this.shown.keys(), ...out.keys()])) {
+      const list = out.get(id) ?? [];
+      const before = this.shown.get(id) ?? [];
+      if (JSON.stringify(before) === JSON.stringify(list)) continue;
+      if (list.length) this.shown.set(id, list); else this.shown.delete(id);
+      this.send(id, list.map((task) => ({ ...task })));
+    }
+    this.schedule();
+  }
+
+  /** Drops what settled a retention window ago, and a session left with nothing. */
+  private expire(): void {
     const now = this.now();
     for (const [sessionId, tasks] of [...this.sessions]) {
       const settled = settledTimes(tasks);
@@ -246,33 +245,17 @@ export class TaskBoard {
       }
       if (!tasks.size) this.sessions.delete(sessionId);
     }
-    for (const [slot, uses] of [...this.toolUses]) {
-      const tasks = this.sessions.get(slot);
-      for (const id of [...uses.keys()]) if (!tasks?.has(id)) uses.delete(id);
-      if (!uses.size) this.toolUses.delete(slot);
-    }
-    for (const [slot, seen] of [...this.activity]) {
-      const tasks = this.sessions.get(slot);
-      for (const id of [...seen.keys()]) if (tasks?.get(id)?.state !== "running") seen.delete(id);
-      if (!seen.size) this.activity.delete(slot);
-    }
-    for (const [slot, models] of [...this.models]) {
-      const tasks = this.sessions.get(slot);
-      for (const id of [...models.keys()]) if (!tasks?.has(id)) models.delete(id);
-      if (!models.size) this.models.delete(slot);
-    }
-    const route = this.router();
-    const targets = new Map<string, string>();
-    for (const slot of this.sessions.keys()) {
-      const target = route(slot);
-      if (target !== undefined) targets.set(slot, target);
-    }
-    const ids = [...targets.keys()].sort();
+  }
+
+  /**
+   * The tasks each visible slot may show, within MAX_BOARD_TASKS. Activity
+   * first: running (an ended task whose work runs on included), then recently
+   * ended; watchers (ambient) only get what is left, so they never take a
+   * running task's place.
+   */
+  private pick(ids: string[]): Map<string, WebTask[]> {
     const picked = new Map<string, WebTask[]>(ids.map((id) => [id, []]));
     let room = MAX_BOARD_TASKS;
-    // Activity first: running (an ended task whose work runs on included),
-    // then recently ended; watchers (ambient) only get what is left, so they
-    // never take a running task's place.
     const settled = new Map(ids.map((id) => [id, settledTimes(this.sessions.get(id)!)]));
     for (const [ambient, ended] of [[false, false], [false, true], [true, false], [true, true]] as const) {
       const queues = ids.map((id) => {
@@ -288,6 +271,11 @@ export class TaskBoard {
         }
       }
     }
+    return picked;
+  }
+
+  /** The picked tasks under the browser session each slot routes to, and each one's slot. */
+  private byTarget(picked: Map<string, WebTask[]>, targets: Map<string, string>): { out: Map<string, WebTask[]>; slots: Map<string, Map<string, string>> } {
     const out = new Map<string, WebTask[]>();
     const slots = new Map<string, Map<string, string>>();
     for (const [slot, tasks] of picked) {
@@ -298,15 +286,7 @@ export class TaskBoard {
       for (const task of tasks) bySlot.set(task.taskId, slot);
       slots.set(target, bySlot);
     }
-    this.shownSlots = slots;
-    for (const id of new Set([...this.shown.keys(), ...out.keys()])) {
-      const list = out.get(id) ?? [];
-      const before = this.shown.get(id) ?? [];
-      if (JSON.stringify(before) === JSON.stringify(list)) continue;
-      if (list.length) this.shown.set(id, list); else this.shown.delete(id);
-      this.send(id, list.map((task) => ({ ...task })));
-    }
-    this.schedule();
+    return { out, slots };
   }
 
   private schedule(): void {
@@ -320,6 +300,52 @@ export class TaskBoard {
     this.timer = setTimeout(() => { this.timer = undefined; this.publish(); }, Math.max(0, next - this.now()));
     this.timer.unref?.();
   }
+}
+
+/** The slot's own map in a per-slot map, made and stored when missing. */
+function slotMap<V>(bySlot: Map<string, Map<string, V>>, slot: string): Map<string, V> {
+  const map = bySlot.get(slot) ?? new Map<string, V>();
+  bySlot.set(slot, map);
+  return map;
+}
+
+/** Drops each task entry `keep` refuses, and a slot left with none. */
+function dropUnless<V>(bySlot: Map<string, Map<string, V>>, keep: (slot: string, taskId: string) => boolean): void {
+  for (const [slot, map] of [...bySlot]) {
+    for (const id of [...map.keys()]) if (!keep(slot, id)) map.delete(id);
+    if (!map.size) bySlot.delete(slot);
+  }
+}
+
+/** Did the update move the task on (a tool, a summary, tokens)? */
+function progressed(previous: WebTask, task: WatchTask): boolean {
+  return previous.toolUses !== task.toolUses || previous.lastTool !== task.lastTool
+    || previous.summary !== task.summary || previous.totalTokens !== task.totalTokens;
+}
+
+/** A live task as the board keeps it, every field bounded. `endedAt`: used only when the task reported its end. */
+function boardTask(sessionId: string, task: WatchTask, model: string | undefined, endedAt: number): WebTask {
+  const reported = task.status;
+  return {
+    sessionId,
+    taskId: task.taskId,
+    taskType: clip(task.taskType, LABEL_LIMIT),
+    ...(task.subagentType ? { subagentType: clip(task.subagentType, LABEL_LIMIT) } : {}),
+    ...(model ? { model } : {}),
+    // Shell commands are redacted here, before any send (see redact-command.ts).
+    description: clip(task.taskType === "local_bash" ? redactCommand(task.description) : task.description, 200),
+    ...(task.parentTaskId && BOARD_TASK_ID.test(task.parentTaskId) ? { parentTaskId: task.parentTaskId } : {}),
+    ambient: task.ambient,
+    ...(task.background ? { background: true as const } : {}),
+    startedAt: task.startedAt,
+    // The end report can arrive while the task is still in the SDK's set.
+    state: reported ?? "running",
+    ...(reported ? { endedAt } : {}),
+    ...(task.lastTool ? { lastTool: clip(task.lastTool, LABEL_LIMIT) } : {}),
+    ...(task.summary ? { summary: clip(task.summary, 200) } : {}),
+    ...(task.totalTokens !== undefined ? { totalTokens: task.totalTokens } : {}),
+    ...(task.toolUses !== undefined ? { toolUses: task.toolUses } : {}),
+  };
 }
 
 /**

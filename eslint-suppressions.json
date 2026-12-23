@@ -435,11 +435,6 @@
       "count": 2
     }
   },
-  "src/web/tasks.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
   "src/web/tool-line.ts": {
     "complexity": {
       "count": 1

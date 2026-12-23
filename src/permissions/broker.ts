@@ -790,7 +790,7 @@ export class PermissionBroker {
     const found = await this.repliedToAfterPosts(channel.name, message.chatId, message.replyToId);
     if (!found) return false;
     channel.forgetMessage?.(message.chatId, message.id);
-    await this.answer(channel, message, decision, found);
+    await this.answer(channel, message, decision, found, t);
     return true;
   }
 
@@ -813,10 +813,12 @@ export class PermissionBroker {
     return this.repliedTo(channelName, chatId, replyToId);
   }
 
-  /** The owner's answer to a request's message: decided when it is open and the message unedited, and the chat told. */
+  /**
+   * The owner's answer to a request's message: decided when it is open and the message unedited, and the chat told.
+   * `t`: the owner's words as they were when the message came in, before any wait for posts.
+   */
   private async answer(channel: Channel, message: IncomingMessage, decision: PermissionDecision,
-    { request, post }: { request: PendingRequest; post: Post }): Promise<void> {
-    const t = ownerT("permissions");
+    { request, post }: { request: PendingRequest; post: Post }, t: OwnerT<"permissions">): Promise<void> {
     if (!this.isOpen(request)) {
       await this.say(channel, message.chatId, t("closedLate", { code: request.code }));
       return;

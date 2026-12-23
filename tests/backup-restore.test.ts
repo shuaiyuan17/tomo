@@ -130,8 +130,8 @@ const { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, ren
   await import("node:fs");
 const actualCopy = (from: string, to: string): void => cpSync(from, to, { recursive: true, dereference: false });
 const { backupCommand, setPromptOutput } = await import("../src/cli/backup.js");
-const { acquireRestoreLock, RestoreLockHeldError, restoreLegsStaged, StagedRestoreError, sweepRestoreLeftovers } =
-  await import("../src/cli/backup-restore.js");
+const { restoreLegsStaged, StagedRestoreError, sweepRestoreLeftovers } = await import("../src/cli/backup-restore.js");
+const { acquireRestoreLock, RestoreLockHeldError } = await import("../src/restore-lock.js");
 
 afterAll(() => {
   rmSync(paths.home, { recursive: true, force: true });

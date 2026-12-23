@@ -13,7 +13,7 @@
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { liveRestorePid, restoreLockPath } from "../../cli/backup-restore.js";
+import { liveRestorePid, restoreLockPath } from "../../restore-lock.js";
 import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } from "../../db/lock.js";
 import { isEnoent } from "../../fs-utils.js";
 import { parseBoolLike } from "../../bool-like.js";

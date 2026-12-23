@@ -599,7 +599,7 @@ export class TurnRunner {
     const sink = this.makeBlockSink(spec);
     let rawResponse: string;
     try {
-      rawResponse = await this.deps.runWithRetry(this.runRequest(spec, prompt, sink, contextNote, handoff));
+      rawResponse = await this.deps.runWithRetry(this.runRequest(spec, reply, prompt, sink, contextNote, handoff));
     } catch (err) {
       // The turn died, maybe with blocks shipped: `always` would record
       // nothing on this path, so the sink's blocks are flushed in dispatch
@@ -671,15 +671,16 @@ export class TurnRunner {
     // when they arrived, retried below, or never handed to onBlock).
     const target = sink.handledAny() ? undefined : this.resolveSendTarget(delivery);
     // True when the whole response went out in the one send below.
-    const wholeDelivered = target ? await this.deliverWholeResponse(spec, target, joined.deliverText) : false;
+    const wholeDelivered = target ? await this.deliverWholeResponse(spec, reply, target, joined.deliverText) : false;
     await stopTyping({ clear: true });
     this.pushReply(spec, joined.deliverText);
     // The spoken reply follows the text, made from what the chat shows (not
     // raw model text). Inside the turn, holding the queue: detached, the voice
     // and its record could land after the next turn's.
-    if (reply && this.speaksAfterText(spec, reply, sink)) {
+    const speak = reply ? this.voiceAfterText(spec, reply, sink) : undefined;
+    if (speak) {
       const spoken = sink.handledAny() ? sink.shownText() : (wholeDelivered ? joined.deliverText : null);
-      const audio = spoken ? await this.deps.voiceReply!({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply!.group }, spoken) : null;
+      const audio = spoken ? await speak(spoken) : null;
       if (audio) this.recordSpokenBlocks(spec, [audio]);
     }
     this.maybeRequestRestate(spec, delivery);
@@ -689,12 +690,12 @@ export class TurnRunner {
   /** What the turn hands the session: its prompt, and the hooks through which the session reports back to this turn. */
   private runRequest(
     spec: TurnSpec,
+    reply: ReplyTurnDelivery | undefined,
     prompt: string,
     sink: BlockSink,
     contextNote: PromptContextTicket | undefined,
     handoff: { ticket?: HandoffTicket } | undefined,
   ): RunWithRetryRequest {
-    const reply = spec.delivery.kind === "reply" ? spec.delivery : undefined;
     return {
       key: spec.key,
       prompt,
@@ -790,8 +791,8 @@ export class TurnRunner {
       return "failed";
     }
     const target = this.resolveSendTarget(spec.delivery);
-    // Routed to the app (agent/doorbell.ts), the error is only seen once it
-    // is recorded there; a chat shows it as sent, as before.
+    // Routed to the app (agent/doorbell.ts), the error is seen only once it
+    // is recorded there, so it is recorded; a chat shows it once sent.
     if (target && await this.sendError(spec, target, visibleError)) {
       if (Doorbell.isRouted(target.channel)) this.appendTranscript(spec, visibleError, target.channel.name);
       this.pushReply(spec, visibleError);
@@ -810,8 +811,7 @@ export class TurnRunner {
   }
 
   /** Send the whole response as one message, for a turn the sink sent nothing for; true when every piece went out. */
-  private async deliverWholeResponse(spec: TurnSpec, target: { channel: Channel; chatId: string }, deliverText: string): Promise<boolean> {
-    const reply = spec.delivery.kind === "reply" ? spec.delivery : undefined;
+  private async deliverWholeResponse(spec: TurnSpec, reply: ReplyTurnDelivery | undefined, target: { channel: Channel; chatId: string }, deliverText: string): Promise<boolean> {
     // Recorded after the send, never before (the per-block sink's rule):
     // recorded first, a channel throw would leave a clean transcript entry
     // for a message that never arrived, which recall would read back as
@@ -833,13 +833,17 @@ export class TurnRunner {
   }
 
   /**
-   * Is the reply spoken after its text? Not for a stopped turn or a failed or
-   * withheld send, nor where voice replaced the text block by block.
+   * How the reply is spoken after its text, or undefined when it is not: not
+   * for a stopped turn or a failed or withheld send, nor where voice replaced
+   * the text block by block.
    */
-  private speaksAfterText(spec: TurnSpec, reply: ReplyTurnDelivery, sink: BlockSink): boolean {
-    if (!reply.voiceReply || spec.replyContext?.voice !== true || !this.deps.voiceReply || spec.replyContext.stopped || sink.deliveryFailed()) return false;
-    if (sink.spokenAudio().length) return false;
-    return reply.voiceReply.group || !this.deps.voiceReplyAlone?.({ channel: reply.channel, chatId: reply.chatId, isGroup: false });
+  private voiceAfterText(spec: TurnSpec, reply: ReplyTurnDelivery, sink: BlockSink): ((spoken: string) => Promise<string | null>) | undefined {
+    const voice = reply.voiceReply;
+    const voiceReply = this.deps.voiceReply;
+    if (!voice || spec.replyContext?.voice !== true || !voiceReply || spec.replyContext.stopped || sink.deliveryFailed()) return undefined;
+    if (sink.spokenAudio().length) return undefined;
+    if (!voice.group && this.deps.voiceReplyAlone?.({ channel: reply.channel, chatId: reply.chatId, isGroup: false })) return undefined;
+    return (spoken) => voiceReply.call(this.deps, { channel: reply.channel, chatId: reply.chatId, isGroup: voice.group }, spoken);
   }
 
   /** Once per turn, by the turn that owns the reply; not one the owner stopped. */

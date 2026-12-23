@@ -34,7 +34,7 @@ import { INSTRUCTION_FILES, sessionPermissions, type PermissionRule } from "./ho
 import { OPENCODE_HOME_ENV } from "./load.js";
 import { droppedRead, readAsOnDisk } from "./read-target.js";
 import { OUTPUT_WITHHELD, redactKnownCredentials, type OutputRedactor } from "./redact.js";
-import { HOST_TOOL_SERVER, opencodeToolCalls } from "./tool-call.js";
+import { HOST_TOOL_SERVER, opencodeToolCalls, type OpencodeToolCallOptions } from "./tool-call.js";
 
 export const OPENCODE_PLUGIN_ID = "tomo-host";
 
@@ -252,14 +252,8 @@ async function judge(binding: SessionBinding | undefined, event: { tool?: unknow
 
   // A `read` is asked as what it will be on disk: a listing or a read (read-target.ts).
   const judged = tool === "read" ? readAsOnDisk(translated.calls, binding.workspaceDir) : translated.calls;
-  // Every call is judged, even after one was refused: a gate may keep a record of what it was asked.
-  let refusal: string | undefined;
-  let rewrite: unknown;
-  for (const call of judged) {
-    const decision = await gate(call);
-    if (!decision.allow) refusal ??= decision.reason;
-    else if (decision.rewrite !== undefined) rewrite = decision.rewrite;
-  }
+  const judgement = await judgeEach(gate, judged);
+  let refusal = judgement.refusal;
   // A refused listing of a folder answers with the read's reason, as a file or a missing path would (read-target.ts).
   const unasked = refusal === undefined ? undefined : droppedRead(translated.calls, judged);
   if (unasked !== undefined) {
@@ -275,10 +269,32 @@ async function judge(binding: SessionBinding | undefined, event: { tool?: unknow
   // After the gates, so that a path they refuse is never answered with whether it exists.
   const missing = missingRead(tool, translated.calls, binding.workspaceDir);
   if (missing !== undefined) return refuse(missing);
-  if (rewrite === undefined) return {};
+  if (judgement.rewrite === undefined) return {};
+  return rewriteVerdict(tool, judgement.rewrite, judged.length, options);
+}
 
+/** What the gates said of a call's judgements: the first refusal, and the last rewrite. */
+interface Judgement {
+  refusal: string | undefined;
+  rewrite: unknown;
+}
+
+/** Every call is judged, even after one was refused: a gate may keep a record of what it was asked. */
+async function judgeEach(gate: ToolGate, judged: readonly ToolCall[]): Promise<Judgement> {
+  let refusal: string | undefined;
+  let rewrite: unknown;
+  for (const call of judged) {
+    const decision = await gate(call);
+    if (!decision.allow) refusal ??= decision.reason;
+    else if (decision.rewrite !== undefined) rewrite = decision.rewrite;
+  }
+  return { refusal, rewrite };
+}
+
+/** A gate's rewrite of a call judged as `judgedCount` calls, checked as the model's own input is. */
+function rewriteVerdict(tool: string, rewrite: unknown, judgedCount: number, options: OpencodeToolCallOptions): Verdict {
   // A rewrite is one whole input; of several judgements each may have meant another.
-  if (judged.length > 1) return refuse("This call was refused: a check needed to change it, and a call that is judged as several cannot be changed. For a patch, make one call per file.");
+  if (judgedCount > 1) return refuse("This call was refused: a check needed to change it, and a call that is judged as several cannot be changed. For a patch, make one call per file.");
   // The rewrite is not put to the gates again: each gate judges the call the
   // model made (composeGates, rule 1), and a rewrite is a gate's own doing.
   const rewritten = opencodeToolCalls(tool, rewrite, HOST_NAMESPACE, options);

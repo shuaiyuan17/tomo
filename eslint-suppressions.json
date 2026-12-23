@@ -276,11 +276,6 @@
       "count": 1
     }
   },
-  "src/runtime/opencode/plugin.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/runtime/opencode/session.ts": {
     "complexity": {
       "count": 1

@@ -340,7 +340,8 @@ describe("readContentFile: what each path gets, as before", () => {
     mkdirSync(join(trees, "folder"), { recursive: true });
     put(join(tomoHome, "stray.md"), "stray\n");
     put(join(ws, "notes", "n.md"), "workspace\n");
-    const scrub = (text: string) => text.split(join(tomoHome, "..")).join("<dir>").split(ROOT).join("<root>");
+    // A NUL is written as \0, so the snapshot stays a text file.
+    const scrub = (text: string) => text.split(join(tomoHome, "..")).join("<dir>").split(ROOT).join("<root>").replaceAll("\0", "\\0");
     const paths: unknown[] = [
       42, "  ", "draft.md", `${tmp}/a\0.md`, join(tmp, "missing.md"), ` ${join(tmp, "ok.md")} `, join(trees, "in-link.md"),
       join(tmp, "out-link.md"), tmp, join(mem, "inside.md"), join(ws, "secrets", "s.md"), join(tomoHome, "data", "d.md"),

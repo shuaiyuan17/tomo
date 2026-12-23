@@ -42,7 +42,8 @@ const PATHS: unknown[] = [
 /** What `resolve` says, through a read and through a write, for one path and access. */
 function attempt(access: MemoryAccess, path: unknown): { read: string; write: string } {
   const say = (fn: () => unknown) => {
-    try { fn(); return "ok"; } catch (err) { return (err as Error).message.replaceAll(ROOT, "<root>"); }
+    // A NUL is written as \0, so the snapshot stays a text file.
+    try { fn(); return "ok"; } catch (err) { return (err as Error).message.replaceAll(ROOT, "<root>").replaceAll("\0", "\\0"); }
   };
   // `move` onto itself resolves both ends for writing before any other check;
   // a read of a missing file says so after resolving.

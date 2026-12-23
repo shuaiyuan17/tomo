@@ -1126,4 +1126,10 @@ describe("resolveBlockRangeIn — with the global fresh tail on", () => {
     ];
     expect(resolveBlockRangeIn(events, level, period)?.description ?? null).toBe(description);
   });
+
+  it("counts the range by conversation records only: a system record before it is not one", () => {
+    const system = { type: "system", uuid: "s0", timestamp: at(2026, 5, 1), message: { role: "system", content: "note" } } as unknown as BlockScanEvent;
+    const events = [system, block("daily 2026-05-04", at(2026, 5, 4, 23)), block("daily 2026-05-05", at(2026, 5, 5, 23))];
+    expect(resolveBlockRangeIn(events, "weekly", "2026-W19")).toMatchObject({ fromIdx: 0, toIdx: 1, description: "create weekly 2026-W19: 2 events" });
+  });
 });

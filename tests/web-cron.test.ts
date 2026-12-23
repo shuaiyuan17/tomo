@@ -216,7 +216,7 @@ describe("WebCron.edit and create", () => {
     expect(new CronStore(path).get(job.id)!.schedule).toEqual({ kind: "every", everyMs: 3_600_000 });
   });
 
-  it("adds nothing with no owner, a time that has passed, or a store it cannot write", async () => {
+  it.skipIf(process.getuid?.() === 0)("adds nothing with no owner, a time that has passed, or a store it cannot write", async () => {
     const input = { name: "Stretch", message: "m", schedule: { kind: "every" as const, everyMs: 1_800_000 } };
     await expect(new WebCron(path, () => undefined).create(input)).rejects.toMatchObject({ status: 409, code: "owner_setup_required" });
     await expect(new WebCron(path, ownerKey).create({ ...input, schedule: { kind: "at", local: "2020-01-01T09:00", tz: "UTC" } })).rejects.toMatchObject({ status: 422, code: "unschedulable" });
@@ -230,7 +230,7 @@ describe("WebCron.edit and create", () => {
     expect(new CronStore(path).list()).toEqual([]);
   });
 
-  it("reports an edit the store could not write, and leaves the job as it was", async () => {
+  it.skipIf(process.getuid?.() === 0)("reports an edit the store could not write, and leaves the job as it was", async () => {
     const job = store.add({ name: "Example task", schedule: { kind: "every", everyMs: 3_600_000 }, message: "m", sessionKey: "dm:owner" });
     const revision = await reviewed(job.id);
     closeCronStoreConnections();
@@ -315,7 +315,7 @@ describe("cron edits over HTTP", () => {
     expect((await service.get("/api/v1/cron")).json<{ jobs: unknown[] }>().jobs).toHaveLength(1);
   });
 
-  it("answers a schedule with no future run, and a store it cannot write, by name", async () => {
+  it.skipIf(process.getuid?.() === 0)("answers a schedule with no future run, and a store it cannot write, by name", async () => {
     const { revision } = await job();
     expect(await send("PATCH", `/cron/${jobId}`, { revision, confirm: true, schedule: { kind: "at", local: "2020-01-01T09:00", tz: "UTC" } })).toEqual({ status: 422, value: { error: "unschedulable" } });
     closeCronStoreConnections();

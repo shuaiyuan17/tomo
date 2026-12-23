@@ -19,7 +19,7 @@ cronCommand
   .option("--once", "Delete after successful run (default: true for one-time 'at' schedules, false for recurring)")
   .option("--stale-after <duration>",
     'How late a missed run may still fire, e.g. "30m", "6h"; a run missed by more is skipped and the owner is told (a one-shot is left disabled). "0" = always catch up. Default: half the period, at most 12h, for daily-or-shorter jobs; longer periods always catch up; 2h for one-shots (at least 1m), except a sub-session\'s own, which always catch up')
-  .action((opts) => withCronStore(() => {
+  .action((opts: { name: string; schedule: string; message: string; session: string; once?: boolean; staleAfter?: string }) => withCronStore(() => {
     let staleAfterMs: number | undefined;
     if (opts.staleAfter !== undefined) {
       const parsedStale = parseStaleAfter(opts.staleAfter);
@@ -92,7 +92,7 @@ cronCommand
 cronCommand
   .command("remove <id>")
   .description("Remove a scheduled task")
-  .action((id) => withCronStore(() => {
+  .action((id: string) => withCronStore(() => {
     if (store.remove(id)) {
       console.log(`Removed job ${id}`);
     } else {
@@ -104,7 +104,7 @@ cronCommand
 cronCommand
   .command("enable <id>")
   .description("Re-enable a disabled task (recomputes next run)")
-  .action((id) => withCronStore(() => {
+  .action((id: string) => withCronStore(() => {
     const job = store.setEnabled(id, true);
     if (!job) {
       console.error(`Job ${id} not found`);
@@ -128,7 +128,7 @@ cronCommand
   .command("edit <id>")
   .description("Change settings of an existing task")
   .option("--stale-after <duration>", 'How late a missed run may still fire ("30m", "6h"), "0" = always catch up, "default" = back to the default')
-  .action((id, opts: { staleAfter?: string }) => withCronStore(() => {
+  .action((id: string, opts: { staleAfter?: string }) => withCronStore(() => {
     if (opts.staleAfter === undefined) {
       console.error("Nothing to change. Use --stale-after <duration|0|default>.");
       process.exit(1);
@@ -150,7 +150,7 @@ cronCommand
 cronCommand
   .command("disable <id>")
   .description("Disable a task without deleting it")
-  .action((id) => withCronStore(() => {
+  .action((id: string) => withCronStore(() => {
     // Disabling never refuses: the sentinel is only reachable when enabling.
     const job = store.setEnabled(id, false);
     if (!job || job === "unschedulable") {
@@ -163,7 +163,7 @@ cronCommand
 cronCommand
   .command("run <id>")
   .description("Preview what a job would send (does not run it)")
-  .action((id) => withCronStore(() => {
+  .action((id: string) => withCronStore(() => {
     const job = store.get(id);
     if (!job) {
       console.error(`Job ${id} not found`);

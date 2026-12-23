@@ -303,7 +303,7 @@ describe("OpencodeContextStore", () => {
     expect(store.read("k", "ses_d").blocks[0]!.text).toBe("THIRD");
   });
 
-  it("takes only a missing file for no record: any other read error is one", () => {
+  it.skipIf(process.getuid?.() === 0)("takes only a missing file for no record: any other read error is one", () => {
     const sub = join(dir, "eacces-store");
     const store = new OpencodeContextStore(sub);
     store.write("k", "ses_e", { blocks: [block()] });
@@ -315,7 +315,7 @@ describe("OpencodeContextStore", () => {
     }
   });
 
-  it("keeps the last good state of a record that cannot be read", () => {
+  it.skipIf(process.getuid?.() === 0)("keeps the last good state of a record that cannot be read", () => {
     const sub = join(dir, "eacces-last-good");
     const store = new OpencodeContextStore(sub);
     store.write("k", "ses_e", { blocks: [block()] });
@@ -449,7 +449,7 @@ describe("OpencodeContext", () => {
     expect(notices).toHaveLength(1);
   });
 
-  it("an unreadable record is left as it is: the last good state (or the plain history), one notice, nothing written over it; used again once readable", async () => {
+  it.skipIf(process.getuid?.() === 0)("an unreadable record is left as it is: the last good state (or the plain history), one notice, nothing written over it; used again once readable", async () => {
     // Set aside on a read error (EMFILE, EACCES), the record would be rebuilt from empty by a forced compaction.
     config.lcm.dailyFreshTail = 2;
     const { store, context, notices } = make("eacces");

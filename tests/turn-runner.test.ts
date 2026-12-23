@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTypingOptions } from "../src/channels/types.js";
 import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
 import { isSilentReply } from "../src/agent/text-utils.js";
-import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SteerDeclinedError, TurnInterruptedError } from "../src/agent/sdk-result.js";
+import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError } from "../src/agent/sdk-result.js";
+import { SHUTDOWN_NOT_PROCESSED } from "../src/agent/block-transcript.js";
+import { turnRan, type TurnOutcome } from "../src/agent/turn-outcome.js";
 import { PartialSendError } from "../src/channels/types.js";
 import {
   TurnRunner,
@@ -158,7 +160,7 @@ describe("SDK error results through the turn pipeline", () => {
 
     const ok = await h.runner.runTurn(replySpec(h));
 
-    expect(ok).toBe(false);
+    expect(turnRan(ok)).toBe(false);
     expect(h.channel.sent.map((m) => m.text)).toEqual([
       "partial progress",
       "[error] Something went wrong while I was working on that and the turn stopped early.",
@@ -183,7 +185,7 @@ describe("SDK error results through the turn pipeline", () => {
   it("user turn: a cut-off reply and the error go out as one message, both recorded", async () => {
     const h = makeHarness(async (req) => { throw failedWithCutOff(req.replyContext?.turnId); });
     const ok = await h.runner.runTurn(replySpec(h));
-    expect(ok).toBe(false);
+    expect(turnRan(ok)).toBe(false);
     const error = "[error] Something went wrong while I was working on that and the turn stopped early.";
     expect(h.channel.sent.map((m) => m.text)).toEqual([`${cutOff}\n\n${error}`]);
     expect(h.transcript.map((t) => t.content)).toEqual([cutOff, error]);
@@ -246,7 +248,7 @@ describe("SDK error results through the turn pipeline", () => {
   it("an error kept out of the chat still lets the cut-off reply through, alone", async () => {
     const h = makeHarness(async (req) => { throw failedWithCutOff(req.replyContext?.turnId); });
     const ok = await h.runner.runTurn(sendSpec(h, { errors: { visibleError: "cron", response: "note-only", thrown: "note-only", thrownLogMessage: "x" } }));
-    expect(ok).toBe(false);
+    expect(turnRan(ok)).toBe(false);
     expect(h.channel.sent.map((m) => m.text)).toEqual([cutOff]);
   });
 
@@ -287,7 +289,7 @@ describe("SDK error results through the turn pipeline", () => {
       },
     }));
 
-    expect(ok).toBe(false);
+    expect(turnRan(ok)).toBe(false);
     expect(h.channel.sent).toEqual([]);
     expect(h.errorNotes).toEqual([{
       sessionKey: "telegram:-100group",
@@ -308,7 +310,7 @@ describe("SDK error results through the turn pipeline", () => {
       },
     }));
 
-    expect(ok).toBe(false);
+    expect(turnRan(ok)).toBe(false);
     expect(h.channel.sent).toEqual([]);
     expect(h.errorNotes).toEqual([]);
   });
@@ -321,7 +323,7 @@ describe("safeguard failures", () => {
       await req.onBlock?.(reply);
       return reply;
     });
-    expect(await h.runner.runTurn(replySpec(h))).toBe(true);
+    expect(turnRan(await h.runner.runTurn(replySpec(h)))).toBe(true);
     expect(h.channel.sent).toHaveLength(1);
     expect(h.channel.sent[0].text).toBe(reply);
     expect(h.errorNotes).toEqual([]);
@@ -334,7 +336,7 @@ describe("safeguard failures", () => {
       if (thrown) throw new SdkResultError(error, "success");
       return error;
     });
-    expect(await h.runner.runTurn(replySpec(h))).toBe(false);
+    expect(turnRan(await h.runner.runTurn(replySpec(h)))).toBe(false);
     expect(h.channel.sent).toHaveLength(1);
     expect(h.channel.sent[0].text).toContain("req_example");
     expect(h.channel.sent[0].text).toContain("/rewind");
@@ -349,7 +351,7 @@ describe("safeguard failures", () => {
     });
     const spec = replySpec(h);
     spec.errors.thrown = "note-only";
-    expect(await h.runner.runTurn(spec)).toBe(false);
+    expect(turnRan(await h.runner.runTurn(spec))).toBe(false);
     expect(h.channel.sent).toEqual([]);
     expect(h.errorNotes).toEqual([]);
   });
@@ -393,7 +395,7 @@ describe("TurnRunner reply turns", () => {
     const h = makeHarness(async () => "the reply");
     const result = await h.runner.runTurn(replySpec(h));
 
-    expect(result).toBe(true);
+    expect(result).toEqual({ end: "delivered", empty: false, stopped: false, cutShort: false });
     expect(h.transcript).toEqual([{ sessionKey: "telegram:123", content: "the reply", channelName: "telegram" }]);
     expect(h.channel.sent).toEqual([{ chatId: "123", text: "the reply" }]);
     expect(h.typingStarts).toEqual([{ chatId: "123", passiveListen: false }]);
@@ -419,7 +421,7 @@ describe("TurnRunner reply turns", () => {
   it("an empty reply is silent to the channel and reported via onEmpty; a literal NO_REPLY is not", async () => {
     const empty = makeHarness(async () => EMPTY_REPLY);
     const onEmpty = vi.fn();
-    await expect(empty.runner.runTurn(replySpec(empty, { onEmpty }))).resolves.toBe(true);
+    expect(turnRan(await empty.runner.runTurn(replySpec(empty, { onEmpty })))).toBe(true);
     expect(onEmpty).toHaveBeenCalledTimes(1);
     expect(empty.channel.sent).toHaveLength(0);
     expect(empty.transcript.map((t) => t.content)).toEqual(["NO_REPLY"]);
@@ -446,7 +448,7 @@ describe("TurnRunner reply turns", () => {
       delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true },
     }));
 
-    expect(result).toBe(true);
+    expect(turnRan(result)).toBe(true);
     expect(h.transcript).toHaveLength(0);
     expect(h.channel.sent).toHaveLength(0);
     expect(h.typingStops).toEqual([{ clear: true }]);
@@ -472,7 +474,7 @@ describe("TurnRunner reply turns", () => {
       delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true, steerAudience: [shown ? replySpec(h).key : "telegram:-100"] },
     }));
 
-    expect(result).toBe(false);
+    expect(turnRan(result)).toBe(false);
     // Written in the session's own chat, or in a summoned group.
     expect(ownerOnly).toEqual([shown]);
     expect(settled).toEqual([]);
@@ -487,7 +489,7 @@ describe("TurnRunner reply turns", () => {
     const h = makeHarness(async () => { throw new Error("boom"); });
     const result = await h.runner.runTurn(replySpec(h));
 
-    expect(result).toBe(false);
+    expect(turnRan(result)).toBe(false);
     expect(h.errorNotes).toEqual([{ sessionKey: "telegram:123", visibleError: "[error] boom" }]);
     expect(h.channel.sent).toEqual([{ chatId: "123", text: "[error] boom" }]);
     expect(h.typingStops).toEqual([{ clear: true }]);
@@ -499,7 +501,7 @@ describe("TurnRunner reply turns", () => {
   ])("$name the chat cannot take ends the turn: one send, one note, nothing recorded, no rejection", async ({ respond }) => {
     const h = makeHarness(respond);
     const send = vi.spyOn(h.channel, "send").mockRejectedValue(new Error("network down"));
-    await expect(h.runner.runTurn(replySpec(h, { transcript: "on-delivery" }))).resolves.toBe(false);
+    expect(turnRan(await h.runner.runTurn(replySpec(h, { transcript: "on-delivery" })))).toBe(false);
     expect(send.mock.calls.map(([m]) => m.text)).toEqual(["[error] API Error: 529"]);
     expect(h.errorNotes.map((n) => n.visibleError)).toEqual(["[error] API Error: 529"]);
     expect(h.transcript).toEqual([]);
@@ -532,7 +534,7 @@ describe("TurnRunner reply turns", () => {
       errors: { visibleError: "reply", response: "deliver", thrown: "ignore", thrownLogMessage: "Error handling message" },
     }));
 
-    expect(result).toBe(false);
+    expect(turnRan(result)).toBe(false);
     expect(h.errorNotes).toHaveLength(0);
     expect(h.channel.sent).toHaveLength(0);
     expect(h.typingStops).toEqual([{ clear: true }]);
@@ -544,7 +546,7 @@ describe("TurnRunner send turns", () => {
     const h = makeHarness(async () => "cron says hi");
     const result = await h.runner.runTurn(sendSpec(h));
 
-    expect(result).toBe(true);
+    expect(turnRan(result)).toBe(true);
     expect(h.transcript).toEqual([{ sessionKey: "telegram:123", content: "cron says hi", channelName: "telegram" }]);
     expect(h.channel.sent).toEqual([{ chatId: "123", text: "cron says hi" }]);
   });
@@ -553,7 +555,7 @@ describe("TurnRunner send turns", () => {
     const h = makeHarness(async () => "did housekeeping. NO_REPLY");
     const result = await h.runner.runTurn(sendSpec(h));
 
-    expect(result).toBe(true);
+    expect(turnRan(result)).toBe(true);
     expect(h.channel.sent).toEqual([{ chatId: "123", text: "did housekeeping. NO_REPLY" }]);
     expect(h.transcript).toEqual([
       { sessionKey: "telegram:123", content: "did housekeeping. NO_REPLY", channelName: "telegram" },
@@ -568,7 +570,7 @@ describe("TurnRunner send turns", () => {
     const h = makeHarness(async () => response);
     const result = await h.runner.runTurn(sendSpec(h));
 
-    expect(result).toBe(true);
+    expect(turnRan(result)).toBe(true);
     expect(h.channel.sent).toHaveLength(0);
     expect(h.transcript).toHaveLength(0);
   });
@@ -579,7 +581,7 @@ describe("TurnRunner send turns", () => {
       delivery: { kind: "send", channel: h.channel, chatId: "123", suppressDelivery: true },
     }));
 
-    expect(result).toBe(true);
+    expect(turnRan(result)).toBe(true);
     expect(h.channel.sent).toHaveLength(0);
     expect(h.transcript).toHaveLength(0);
   });
@@ -588,7 +590,7 @@ describe("TurnRunner send turns", () => {
     const h = makeHarness(async () => "API Error: 529 overloaded");
     const result = await h.runner.runTurn(sendSpec(h));
 
-    expect(result).toBe(false);
+    expect(turnRan(result)).toBe(false);
     expect(h.errorNotes).toEqual([
       { sessionKey: "telegram:123", visibleError: "[error] cron failed: API Error: 529 overloaded" },
     ]);
@@ -610,7 +612,7 @@ describe("TurnRunner send turns", () => {
       },
     }));
 
-    expect(result).toBe(false);
+    expect(turnRan(result)).toBe(false);
     expect(h.errorNotes).toEqual([{ sessionKey: "telegram:123", visibleError: note }]);
     expect(h.channel.sent).toHaveLength(0);
     expect(h.typingStops).toEqual([{ clear: true }]);
@@ -648,7 +650,7 @@ describe("TurnRunner deferred-send turns (continuity)", () => {
     const resolveTarget = vi.fn(() => ({ channel: h.channel as Channel, chatId: "123" }));
     const result = await h.runner.runTurn(continuitySpec(h, resolveTarget));
 
-    expect(result).toBe(true);
+    expect(turnRan(result)).toBe(true);
     expect(resolveTarget).toHaveBeenCalledOnce();
     expect(h.channel.sent).toEqual([{ chatId: "123", text: "Good morning!" }]);
     expect(h.transcript).toEqual([{ sessionKey: "dm:shuai", content: "Good morning!", channelName: "telegram" }]);
@@ -669,7 +671,7 @@ describe("TurnRunner deferred-send turns (continuity)", () => {
     const h = makeHarness(async () => "orphan response");
     const result = await h.runner.runTurn(continuitySpec(h, () => undefined));
 
-    expect(result).toBe(true);
+    expect(turnRan(result)).toBe(true);
     expect(h.channel.sent).toHaveLength(0);
     expect(h.transcript).toHaveLength(0);
   });
@@ -684,7 +686,7 @@ describe("TurnRunner deferred-send turns (continuity)", () => {
 
     const thrown = makeHarness(async () => { throw new Error("boom"); });
     const result = await thrown.runner.runTurn(continuitySpec(thrown, () => undefined));
-    expect(result).toBe(false);
+    expect(turnRan(result)).toBe(false);
     expect(thrown.errorNotes).toHaveLength(0);
     expect(thrown.channel.sent).toHaveLength(0);
   });
@@ -927,7 +929,7 @@ describe("TurnRunner: a steer the session declined", () => {
   it("puts the drained notes back, settles nothing, publishes a requeue and rethrows", async () => {
     const restored: string[] = [];
     const settled: string[] = [];
-    const outcomes: boolean[] = [];
+    const outcomes: TurnOutcome[] = [];
     const h = makeHarness(async () => { throw new SteerDeclinedError(); }, {
       restorePendingNotes: (_key, drained) => { restored.push(drained); },
       settlePendingNotes: (_key, drained) => { settled.push(drained); },
@@ -958,16 +960,58 @@ describe("TurnRunner: a steer the session declined", () => {
 describe("TurnRunner: every turn's outcome", () => {
   // recordTurnOutcome feeds Agent.lastGoodTurnAt, which the owner error notice
   // reads ("last good turn at …"): only a turn that ran cleanly may move it.
-  it.each([
-    { name: "a delivered reply", respond: async () => "the reply", ok: true },
-    { name: "a chosen NO_REPLY", respond: async () => "NO_REPLY", ok: true },
-    { name: "an agent-error response", respond: async () => "API Error: 529 overloaded", ok: false },
-    { name: "a thrown error", respond: async (): Promise<string> => { throw new Error("boom"); }, ok: false },
-  ])("records $name once, as runTurn reports it", async ({ respond, ok }) => {
-    const outcomes: Array<[string, boolean]> = [];
-    const h = makeHarness(respond, { recordTurnOutcome: (key, turnOk) => { outcomes.push([key, turnOk]); } });
-    await expect(h.runner.runTurn(replySpec(h))).resolves.toBe(ok);
-    expect(outcomes).toEqual([["telegram:123", ok]]);
+  it.each<{ name: string; respond: () => Promise<string>; end: TurnOutcome["end"]; ok: boolean; empty?: boolean }>([
+    { name: "a delivered reply", respond: async () => "the reply", end: "delivered", ok: true },
+    { name: "a chosen NO_REPLY", respond: async () => "NO_REPLY", end: "silent", ok: true },
+    { name: "an empty reply", respond: async () => EMPTY_REPLY, end: "silent", ok: true, empty: true },
+    { name: "a turn refused for shutdown", respond: async () => SHUTDOWN_NOT_PROCESSED, end: "refused-shutdown", ok: false },
+    { name: "an agent-error response", respond: async () => "API Error: 529 overloaded", end: "failed", ok: false },
+    { name: "a thrown error", respond: async (): Promise<string> => { throw new Error("boom"); }, end: "failed", ok: false },
+    { name: "a turn /rewind interrupted", respond: async (): Promise<string> => { throw new TurnInterruptedError(); }, end: "interrupted", ok: false },
+  ])("records $name once, as runTurn reports it", async ({ respond, end, ok, empty = false }) => {
+    const outcomes: Array<[string, TurnOutcome]> = [];
+    const h = makeHarness(respond, { recordTurnOutcome: (key, outcome) => { outcomes.push([key, outcome]); } });
+    const outcome = await h.runner.runTurn(replySpec(h));
+    expect(outcome).toEqual({ end, empty, stopped: false, cutShort: false });
+    expect(turnRan(outcome)).toBe(ok);
+    expect(outcomes).toEqual([["telegram:123", outcome]]);
+  });
+
+  it("a turn whose delivery keeps its text out of the chat ends suppressed, text or none", async () => {
+    for (const reply of ["working notes", "NO_REPLY"]) {
+      const h = makeHarness(async () => reply);
+      const outcome = await h.runner.runTurn(sendSpec(h, { delivery: { kind: "send", channel: h.channel, chatId: "123", suppressDelivery: true } }));
+      expect(outcome.end).toBe("suppressed");
+      expect(h.channel.sent).toEqual([]);
+    }
+  });
+
+  it("a message that went into a running turn ends merged", async () => {
+    const h = makeHarness(async () => STEER_MERGED);
+    const outcome = await h.runner.runTurn(replySpec(h, { delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true } }));
+    expect(outcome).toEqual({ end: "merged", empty: false, stopped: false, cutShort: false });
+  });
+
+  it("no session with the shared prompt in time: refused, and the caller's hook is what hears it", async () => {
+    let told = 0;
+    const h = makeHarness(async () => { throw new SharedPromptUnavailableError("busy"); });
+    const outcome = await h.runner.runTurn(replySpec(h, { onSharedPromptUnavailable: () => { told++; } }));
+    expect([outcome.end, turnRan(outcome), told]).toEqual(["refused-shared-prompt", false, 1]);
+    expect(h.channel.sent).toEqual([]);
+  });
+
+  it("the owner's Stop and a shutdown cut are facts beside the ending, whatever it was", async () => {
+    const stoppedReply = makeHarness(async (req) => { req.replyContext!.stopped = true; return "as far as I got"; });
+    expect(await stoppedReply.runner.runTurn(replySpec(stoppedReply))).toEqual({ end: "delivered", empty: false, stopped: true, cutShort: false });
+
+    const stoppedError = makeHarness(async (req) => { req.replyContext!.stopped = true; return "API Error: 529 overloaded"; });
+    expect(await stoppedError.runner.runTurn(replySpec(stoppedError))).toEqual({ end: "failed", empty: false, stopped: true, cutShort: false });
+
+    const cut = makeHarness(async (req) => { req.onShutdownInterrupted?.(); return "NO_REPLY"; });
+    expect(await cut.runner.runTurn(replySpec(cut))).toEqual({ end: "silent", empty: false, stopped: false, cutShort: true });
+
+    const cutThenThrew = makeHarness(async (req): Promise<string> => { req.onShutdownInterrupted?.(); throw new Error("the child went"); });
+    expect(await cutThenThrew.runner.runTurn(replySpec(cutThenThrew))).toEqual({ end: "failed", empty: false, stopped: false, cutShort: true });
   });
 });
 
@@ -1045,7 +1089,7 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
   it("is reported to the owner notifier with its detail", async () => {
     const reports: unknown[][] = [];
     const h = makeHarness(async () => { throw new Error("boom"); }, { reportSuppressedError: (...args) => { reports.push(args); } });
-    await expect(h.runner.runTurn(sendSpec(h, { errors: noteOnly() }))).resolves.toBe(false);
+    expect(turnRan(await h.runner.runTurn(sendSpec(h, { errors: noteOnly() })))).toBe(false);
 
     expect(h.channel.sent).toEqual([]);
     expect(reports).toEqual([["telegram:123", ownerNotice, "boom"]]);
@@ -1053,7 +1097,7 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
 
   it("a notifier that throws does not break the turn's own error handling", async () => {
     const h = makeHarness(async () => { throw new Error("boom"); }, { reportSuppressedError: () => { throw new Error("notifier down"); } });
-    await expect(h.runner.runTurn(sendSpec(h, { errors: noteOnly() }))).resolves.toBe(false);
+    expect(turnRan(await h.runner.runTurn(sendSpec(h, { errors: noteOnly() })))).toBe(false);
     expect(h.errorNotes).toEqual([{ sessionKey: "telegram:123", visibleError: "[error] cron failed: boom" }]);
     expect(h.typingStops).toEqual([{ clear: true }]);
   });
@@ -1079,7 +1123,7 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
   ])("$name, and nothing reaches the chat", async ({ respond, errors, reported, ok = false }) => {
     const reports: unknown[][] = [];
     const h = makeHarness(respond, { reportSuppressedError: (...args) => { reports.push(args); } });
-    await expect(h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), ...errors } }))).resolves.toBe(ok);
+    expect(turnRan(await h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), ...errors } })))).toBe(ok);
 
     expect(reports).toEqual(reported.map((detail) => ["telegram:123", ownerNotice, detail]));
     expect(h.channel.sent).toEqual([]);

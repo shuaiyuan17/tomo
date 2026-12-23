@@ -121,7 +121,7 @@ describe("save", () => {
     expect(saved()).toEqual({});
   });
 
-  it("reports a write that failed, and changes nothing it holds", () => {
+  it.skipIf(process.getuid?.() === 0)("reports a write that failed, and changes nothing it holds", () => {
     writeFileSync(configPath, JSON.stringify({ proactiveDelivery: "chat" }));
     chmodSync(dir, 0o555);
     expect(make().save("proactiveDelivery", "app", "chat")).toEqual({ ok: false, error: "persist_failed" });

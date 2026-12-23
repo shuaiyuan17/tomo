@@ -34,6 +34,7 @@ import type { SessionAccess } from "./session-access.js";
 import type { SubsessionService } from "./subsessions/service.js";
 import { watchSendAttempts } from "./send-attempts.js";
 import { isSilentReply } from "./text-utils.js";
+import { turnRan } from "./turn-outcome.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner, TurnSpec } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
 
@@ -487,7 +488,7 @@ export class BackgroundTurns {
     const endRouted = Doorbell.isRouted(deliveryChannel) ? this.deps.routing.beginRoutedTurn(key) : undefined;
     const memoryRunId = options.memoryOrigin ? this.deps.scope.turnAudiences.beginMemoryRun(key, options.memoryOrigin) : undefined;
     try {
-      return await this.deps.turnRunner.runTurn({
+      return turnRan(await this.deps.turnRunner.runTurn({
         key,
         source: "cron",
         usage: {
@@ -538,7 +539,7 @@ export class BackgroundTurns {
             }
             : {}),
         },
-      });
+      }));
     } finally {
       if (turnId !== undefined) this.deps.scope.turnAudiences.end(key, turnId);
       if (memoryRunId !== undefined) this.deps.scope.turnAudiences.endMemoryRun(key, memoryRunId);
@@ -577,7 +578,7 @@ export class BackgroundTurns {
     const sends = watchSendAttempts(key);
     let unsent: string | undefined;
     try {
-      return await this.deps.turnRunner.runTurn({
+      return turnRan(await this.deps.turnRunner.runTurn({
         key,
         source: "continuity",
         // The trigger is what the producer wrote, not the harness note after it.
@@ -610,7 +611,7 @@ export class BackgroundTurns {
           thrownLogMessage: "Continuity heartbeat failed",
           ownerNotice: this.deps.ownerNoticeTarget(key, turnKind, noticeGroupKey),
         },
-      });
+      }));
     } finally {
       const sent = sends.stop();
       if (!sent && unsent !== undefined && unsent.trim().length >= UNDELIVERED_TEXT_WARN_CHARS) {

@@ -100,7 +100,7 @@ describe("web request journal", () => {
     expect(run().channel.interruptedAtStart.map((e) => e.requestId)).toEqual([requestId]);
   });
 
-  it("a torn last line that cannot be compacted away: refuse, rather than bury it mid-file under the next append", async () => {
+  it.skipIf(process.getuid?.() === 0)("a torn last line that cannot be compacted away: refuse, rather than bury it mid-file under the next append", async () => {
     const first = run();
     await first.channel.receive({ requestId: randomUUID(), text: "kept" });
     appendFileSync(path, '{"op":"recv","id":"torn');

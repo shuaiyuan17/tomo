@@ -28,8 +28,8 @@ export interface TableUpkeepHost extends ServiceHost {
   backendFor(record: TaskRef): TaskBackend;
   transition(id: string, event: SubsessionEvent, opts?: TransitionOptions): TransitionOutcome;
   /** Tasks with a driver running, and with a turn in flight: a scratch directory in use is not removed. */
-  readonly driving: ReadonlySet<string>;
-  readonly inflight: ReadonlyMap<string, unknown>;
+  readonly driving: Pick<ReadonlySet<string>, "has">;
+  readonly inflight: Pick<ReadonlyMap<string, unknown>, "has">;
   readonly reports: ReportDelivery;
   readonly idleReminder: Pick<IdleReminder, "withdrawStale">;
   readonly notices: TaskNotices;

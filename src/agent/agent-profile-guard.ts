@@ -163,6 +163,9 @@ function pathMentions(call: ToolCall): PathMention[] {
     case "read": case "write": case "list": add("path", call.path, false); break;
     case "glob": add("pattern", call.pattern, false); add("path", call.path, false); break;
     case "grep": add("path", call.path, false); add("glob", call.glob, false); break;
+    // No path field of their own: the raw input pass above is all there is to read. Listed, not
+    // defaulted, so a new kind of call has to say here where its paths are.
+    case "mcp": case "subagent": case "other": break;
   }
   return out;
 }

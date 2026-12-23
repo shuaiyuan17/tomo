@@ -103,7 +103,7 @@ describe("a day's spend", () => {
     expect(readFileSync(join(dir, "budget-notices.json"), "utf8")).toBe("{ not json");
   });
 
-  it("fails closed: a ledger it can't read counts as spent", () => {
+  it.skipIf(process.getuid?.() === 0)("fails closed: a ledger it can't read counts as spent", () => {
     spend(dir, GROUP, 0.1, NOON_TOKYO - 60_000);
     chmodSync(join(dir, ledgerFileName(NOON_TOKYO - 60_000)), 0o000);
     expect(budget().spentToday(GROUP)).toBeNull();
@@ -175,7 +175,7 @@ describe("a group over its cap", () => {
     expect(toGroup(tg).filter((m) => m.text?.includes("allowance"))).toEqual([]);
   });
 
-  it("a ledger it can't read: refused, and the owner told why", async () => {
+  it.skipIf(process.getuid?.() === 0)("a ledger it can't read: refused, and the owner told why", async () => {
     const agent = await boot({ [GROUP]: { budget: { dailyUsd: 5 } } });
     spend(ledger(), GROUP, 0.01);
     chmodSync(join(ledger(), ledgerFileName(Date.now())), 0o000);

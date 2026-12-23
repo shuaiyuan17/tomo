@@ -316,7 +316,7 @@ describe("attachments follow the preset's reach", () => {
     }
   });
 
-  it("an unsandboxed group ships nothing while a sign-in directory cannot be listed", () => {
+  it.skipIf(process.getuid?.() === 0)("an unsandboxed group ships nothing while a sign-in directory cannot be listed", () => {
     expect(barred(UNSANDBOXED, SHELF_CLIP)).toBe(false);
     const claude = join(fx.home, ".claude");
     mkdirSync(claude, { recursive: true });

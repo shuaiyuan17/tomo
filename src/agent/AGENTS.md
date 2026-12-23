@@ -6,6 +6,7 @@ Rules that cross files; module headers hold the detail. Sub-sessions: `subsessio
 - **The Agent's parts** (`buildAgentParts`, `agent-parts.ts`) are consts in build order in one function, each reaching only those above it. A later part is reached only through a named port, for a true cycle, read once the agent is built. Lint (`no-use-before-define` on that file) enforces the order, inside closures too. Read a part when called: never pass a part's method or destructure one out of it, since tests patch instances and prototypes after construction. The Agent holds `state` (what it changes after build, which parts read when called) and `parts`; parts never see the Agent.
 - `session-usage.ts`: only committed ledger rows advance cost, token totals and resume baselines.
 - Per-turn facts live on the request or its `ReplyContext`, never in a flag on the session.
+- **`TurnRunner.runTurn` says how the turn ended** (`TurnOutcome`, `turn-outcome.ts`): one ending, and beside it `empty`, `stopped`, `cutShort`. "Did it run" is `turnRan(outcome)`, never a comparison of your own: a new ending is added to the type, where the switch in `turnRan` has to place it.
 
 ## Live sessions
 

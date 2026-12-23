@@ -258,7 +258,7 @@ export const logsCommand = new Command("logs")
   .description("Tail Tomo logs")
   .option("-n, --lines <number>", "Number of lines", "50")
   .option("-f, --follow", "Follow log output", false)
-  .action((opts) => {
+  .action((opts: { lines: string; follow: boolean }) => {
     if (!existsSync(LOG_FILE)) {
       console.log("No log file found. Start Tomo with 'tomo start' first.");
       return;

@@ -227,7 +227,7 @@ describe("groupSandbox edited in config.json while Tomo runs", () => {
     expect(access(agent)).toMatchObject(nothing);
   });
 
-  it("an edit made while Tomo was starting, or one that could not be read at first, is not lost", () => {
+  it.skipIf(process.getuid?.() === 0)("an edit made while Tomo was starting, or one that could not be read at first, is not lost", () => {
     write(full);
     const { agent } = setup(); // the config in memory is older: read before this edit
     expect(access(agent)).toMatchObject({ shell: "unsandboxed" });

@@ -68,7 +68,7 @@ async function endFailedStart(problem: StartupProblem): Promise<{ code: number; 
 export const startCommand = new Command("start")
   .description("Start Tomo")
   .option("-f, --foreground", "Run in foreground (default: background)")
-  .action(async (opts) => {
+  .action(async (opts: { foreground?: boolean }) => {
     // A rejection here would be survived by the handlers, leaving a
     // half-started daemon: startup failure is fatal.
     try {

@@ -30,11 +30,11 @@ export interface TaskSpeechHost extends ServiceHost {
   /** Dispatch is open (start() ran). */
   open(): boolean;
   /** The service's own per-turn state (see TurnInFlight, TurnTally), read here and marked through `tallyOf`. */
-  readonly inflight: ReadonlyMap<string, TurnInFlight>;
-  readonly tally: ReadonlyMap<string, TurnTally>;
+  readonly inflight: Pick<ReadonlyMap<string, TurnInFlight>, "get">;
+  readonly tally: Pick<ReadonlyMap<string, TurnTally>, "get">;
   tallyOf(id: string): TurnTally;
   /** Inputs a completed turn carried whose result could not be written (SubsessionService.unsavedSeen). */
-  readonly unsavedSeen: ReadonlyMap<string, number>;
+  readonly unsavedSeen: Pick<ReadonlyMap<string, number>, "get">;
   /** Tasks owed a "continue": one that now waits on its question is owed none. */
   readonly continueOwed: Pick<Set<string>, "delete">;
   traitsOf(record: TaskRef): BackendTraits;

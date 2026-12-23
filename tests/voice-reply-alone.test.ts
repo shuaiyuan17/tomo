@@ -1,4 +1,5 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { turnRan } from "../src/agent/turn-outcome.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -89,7 +90,7 @@ async function turn(options: Options = {}) {
     silentMatcher: isSilentReply, transcript: options.transcript ?? "always",
     errors: { visibleError: "reply", response: "deliver", thrown: "deliver", thrownLogMessage: "x" },
   };
-  const result = await new TurnRunner(deps).runTurn(spec);
+  const result = turnRan(await new TurnRunner(deps).runTurn(spec));
   return { channel, transcript, voiceOptions, result, events: channel.events, texts: channel.sent.map((m) => m.text) };
 }
 

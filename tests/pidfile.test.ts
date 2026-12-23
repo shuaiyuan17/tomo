@@ -9,7 +9,7 @@ import {
   isRecordedProcessLive, readLivePidFileRecord, stopRecordedDaemon, waitForExit, DAEMON_STOP_TIMEOUT_MS,
 } from "../src/cli/pidfile.js";
 import { getRunningPid } from "../src/cli/status-info.js";
-import { acquireRestoreLock, RestoreLockHeldError } from "../src/cli/backup-restore.js";
+import { acquireRestoreLock, RestoreLockHeldError } from "../src/restore-lock.js";
 import { listRotated, RotatingLogFile } from "../src/log-rotation.js";
 import { deadPid } from "./helpers/lock-fixtures.js";
 

@@ -23,6 +23,7 @@
  * through TurnRunner, through DeliveryPipeline, into a fake channel — because
  * the contract is an ordering property that no single unit can express.
  */
+import { turnRan } from "../src/agent/turn-outcome.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTyping } from "../src/channels/types.js";
 import type { TurnRunnerDeps, TurnSpec } from "../src/agent/turn-runner.js";
@@ -290,7 +291,7 @@ function makeRig(settings: {
       while (harness.inputs.length === 0) await new Promise((r) => setTimeout(r, 1));
       harness.enqueue(events);
     }
-    const done = await turn;
+    const done = turnRan(await turn);
     // The other end of the mid-turn claim: everything logged before this point
     // reached the channel while TurnRunner had not yet returned.
     order.push("TURN-RETURNED");

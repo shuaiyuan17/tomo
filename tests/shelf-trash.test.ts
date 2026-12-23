@@ -127,7 +127,7 @@ describe("deleting a shelf file", () => {
     expect(trashEntries()).toHaveLength(3);
   });
 
-  it("a swap whose entry could be marked neither way leaves an unverified entry: never purged nor put back", async () => {
+  it.skipIf(process.getuid?.() === 0)("a swap whose entry could be marked neither way leaves an unverified entry: never purged nor put back", async () => {
     const at = put("Docs/a.md", "mine");
     const path = join(shelf, "Docs", "a.md");
     let entry = "";
@@ -157,7 +157,7 @@ describe("deleting a shelf file", () => {
     expect(trashEntries()).toEqual([result.trashed.id]);
   });
 
-  it("a mark that cannot be written is said: the file is in the trash, out of the app's reach, and never purged", async () => {
+  it.skipIf(process.getuid?.() === 0)("a mark that cannot be written is said: the file is in the trash, out of the app's reach, and never purged", async () => {
     const at = put("a.md", "mine");
     let entry = "";
     let result;
@@ -180,7 +180,7 @@ describe("deleting a shelf file", () => {
     expect(trashEntries()).toEqual([result.trashed.id]);
   });
 
-  it("a failure after the checks is `failed`, never not_found, and leaves the file", () => {
+  it.skipIf(process.getuid?.() === 0)("a failure after the checks is `failed`, never not_found, and leaves the file", () => {
     const at = put("a.md");
     mkdirSync(join(shelf, ".trash"));
     chmodSync(join(shelf, ".trash"), 0o500);
@@ -259,7 +259,7 @@ describe("putting a trashed file back", () => {
     outsideIntact();
   });
 
-  it("a link that fails is `failed`, and the folder it made for the file goes again", async () => {
+  it.skipIf(process.getuid?.() === 0)("a link that fails is `failed`, and the folder it made for the file goes again", async () => {
     const at = put("Gone/a.md");
     const result = trashShelfFile(workspace, "Gone/a.md", at);
     if (!("trashed" in result)) throw new Error("not trashed");
@@ -328,7 +328,7 @@ describe("the trash's expiry", () => {
     outsideIntact();
   });
 
-  it("takes an entry as verified only when its mark can be read and names it", async () => {
+  it.skipIf(process.getuid?.() === 0)("takes an entry as verified only when its mark can be read and names it", async () => {
     const unreadable = trash("a.md");
     const wrong = trash("b.md");
     chmodSync(join(entryOf(unreadable), ".verified"), 0o000);
@@ -336,7 +336,7 @@ describe("the trash's expiry", () => {
     try {
       expect(purgeShelfTrash(workspace, expired).removed).toBe(0);
       expect(await restoreShelfFile(workspace, wrong, AT + 1)).toEqual({ refused: "not_found" });
-      if (process.getuid?.() !== 0) expect(await restoreShelfFile(workspace, unreadable, AT + 1)).toEqual({ refused: "not_found" });
+      expect(await restoreShelfFile(workspace, unreadable, AT + 1)).toEqual({ refused: "not_found" });
     } finally { chmodSync(join(entryOf(unreadable), ".verified"), 0o600); }
     expect(trashEntries().sort()).toEqual([unreadable, wrong].sort());
   });
@@ -411,7 +411,7 @@ describe("the delete and restore routes", () => {
     outsideIntact();
   });
 
-  it("answers 500 when the move fails after the checks, the file still there", async () => {
+  it.skipIf(process.getuid?.() === 0)("answers 500 when the move fails after the checks, the file still there", async () => {
     const at = put("a.md");
     mkdirSync(join(shelf, ".trash"));
     chmodSync(join(shelf, ".trash"), 0o500);

@@ -7,8 +7,9 @@ import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
 import type { TurnSource } from "../watch/protocol.js";
-import { triggerSnippet, type UsageAttribution, type UsageSource } from "../usage/ledger.js";
-import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import type { UsageAttribution } from "../usage/ledger.js";
+import { usageAttributionFor } from "./turn-usage.js";
+import { isTaskSessionKey } from "../sessions/keys.js";
 import type { MessageOrigin } from "../runtime/session.js";
 import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./sdk-result.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
@@ -24,6 +25,7 @@ import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
 import { sleep } from "../sleep.js";
+import { turnRan, type TurnEndKind, type TurnOutcome } from "./turn-outcome.js";
 import { DELIVERY_TIMEOUT_MS, withDeliveryTimeout } from "./turn-timeouts.js";
 import { speaksWhole, VOICE_BLOCK_SYNTH_TIMEOUT_MS, type VoiceReplyOptions } from "../voice/reply.js";
 
@@ -294,7 +296,7 @@ export interface TurnSpec {
   source: TurnSource;
   /**
    * Usage-ledger attribution. Fields left out are derived: `source` from the
-   * ingress path (see defaultUsageSource), `trigger` from `prompt`.
+   * ingress path (see turn-usage.ts), `trigger` from `prompt`.
    */
   usage?: Partial<UsageAttribution>;
   /** Prompt body; pending notes are always drained in front of it. */
@@ -414,8 +416,8 @@ export interface TurnRunnerDeps {
   reportSuppressedError?(sessionKey: string, target: OwnerNoticeTarget, detail: string): void;
   /** The reply to a message from Tomo for iOS is in the conversation (`text` without its attachment tags): tell the phone. */
   pushReply?(sessionKey: string, text: string): void;
-  /** Every turn's outcome, after it ends (ok as returned by runTurn). */
-  recordTurnOutcome?(sessionKey: string, ok: boolean): void;
+  /** Every turn's outcome, after it ends (as returned by runTurn). */
+  recordTurnOutcome?(sessionKey: string, outcome: TurnOutcome): void;
 }
 
 /**
@@ -425,26 +427,6 @@ export interface TurnRunnerDeps {
  */
 export function originForSource(source: TurnSource): MessageOrigin {
   return source === "user" ? { kind: "human" } : { kind: "unclassified" };
-}
-
-/** The ledger source a turn gets when its builder does not name one. */
-function defaultUsageSource(source: TurnSource, key: string): UsageSource {
-  switch (source) {
-    case "user": return isGroupSessionKey(key) ? "group" : "owner";
-    case "cron": return "system";
-    default: return "heartbeat";
-  }
-}
-
-export function usageAttributionFor(spec: Pick<TurnSpec, "source" | "key" | "prompt" | "usage">): UsageAttribution {
-  const trigger = spec.usage?.trigger ?? triggerSnippet(spec.prompt);
-  return {
-    source: spec.usage?.source ?? defaultUsageSource(spec.source, spec.key),
-    ...(spec.usage?.jobId ? { jobId: spec.usage.jobId } : {}),
-    ...(spec.usage?.jobName ? { jobName: spec.usage.jobName } : {}),
-    ...(spec.usage?.taskId ? { taskId: spec.usage.taskId } : {}),
-    ...(trigger ? { trigger } : {}),
-  };
 }
 
 /**
@@ -472,8 +454,8 @@ export class TurnRunner {
       && (answeredOn === undefined || (delivery.kind === "reply" && delivery.channel.name === answeredOn)));
   }
 
-  /** Run one turn end to end: true when it ran cleanly. Errors are handled here; never rejects. */
-  async runTurn(spec: TurnSpec): Promise<boolean> {
+  /** Run one turn end to end and say how it ended (`turnRan`: cleanly). Errors are handled here; only a declined steer rejects. */
+  async runTurn(spec: TurnSpec): Promise<TurnOutcome> {
     const stopTyping: StopTyping = spec.typing
       ? this.deps.startTurnTyping(spec.typing.channel, spec.typing.chatId, spec.typing.passiveListen ?? false)
       : async () => {};
@@ -484,7 +466,11 @@ export class TurnRunner {
     this.running.set(spec.key, inFlight);
     const endUnsent = spec.source === "user" ? undefined : this.deps.beginUnsentTurn?.(spec.key);
     watchBus.publish({ type: "turn.start", sessionKey: spec.key, source: spec.source, ...(spec.requestId ? { requestId: spec.requestId } : {}) });
-    let ok = false;
+    // `failed` is what `finally` records when something below throws past its own handling.
+    let end: TurnEndKind = "failed";
+    // Noted by runDelivery as it learns them, so a throw after one keeps it.
+    const facts = { empty: false, stopped: false };
+    const outcome = (): TurnOutcome => ({ end, ...facts, cutShort: spec.shutdownInterrupted === true });
     let declined = false;
     let notes = "";
     let contextNote: PromptContextTicket | undefined;
@@ -501,8 +487,8 @@ export class TurnRunner {
           ? injectTimestamp(spec.prompt, spec.stampChannelName, spec.stampSenderTimeZone)
           : spec.prompt);
 
-      ok = await this.runDelivery(spec, prompt, stopTyping, contextNote, spec.bare ? undefined : handoff);
-      return ok;
+      end = await this.runDelivery(spec, prompt, stopTyping, facts, contextNote, spec.bare ? undefined : handoff);
+      return outcome();
     } catch (err) {
       // A steer declined before injection never became a turn: the caller
       // hands it back to the session queue. Nothing to deliver or record.
@@ -521,10 +507,11 @@ export class TurnRunner {
         log.warn({ sessionKey: spec.key, source: spec.source, blocker: err.blocker }, "Turn refused: no session with the shared prompt in time");
         await stopTyping({ clear: true });
         spec.onSharedPromptUnavailable();
-        return ok;
+        end = "refused-shared-prompt";
+        return outcome();
       }
-      ok = await this.handleThrownError(spec, err, stopTyping);
-      return ok;
+      end = await this.handleThrownError(spec, err, stopTyping);
+      return outcome();
     } finally {
       endUnsent?.();
       inFlight.delete(spec);
@@ -547,7 +534,8 @@ export class TurnRunner {
         if (contextNote) this.deps.settlePromptContextNote?.(contextNote, told);
         if (mirrorNote) this.deps.settleMirrorNote?.(mirrorNote, told);
         if (handoff.ticket) this.deps.settleHandoff?.(handoff.ticket, told);
-        this.deps.recordTurnOutcome?.(spec.key, ok);
+        const ok = turnRan(outcome());
+        this.deps.recordTurnOutcome?.(spec.key, outcome());
         watchBus.publish({
           type: "turn.end",
           ...(spec.requestId ? { requestId: spec.requestId } : {}),
@@ -583,9 +571,10 @@ export class TurnRunner {
     spec: TurnSpec,
     prompt: string,
     stopTyping: StopTyping,
+    facts: Pick<TurnOutcome, "empty" | "stopped">,
     contextNote?: PromptContextTicket,
     handoff?: { ticket?: HandoffTicket },
-  ): Promise<boolean> {
+  ): Promise<TurnEndKind> {
     const delivery = spec.delivery;
     const reply = delivery.kind === "reply" ? delivery : undefined;
 
@@ -673,16 +662,17 @@ export class TurnRunner {
         if (!failed.shown) throw failed.error;
       }
       await stopTyping({ clear: true });
-      return !failed;
+      return failed ? "failed" : "merged";
     }
 
     // An empty reply is silent but not a success (EMPTY_REPLY): handled as a
     // NO_REPLY from here on, and the caller is told so cron does not record "ok".
     const empty = rawResponse === EMPTY_REPLY;
-    if (empty) spec.onEmpty?.();
+    if (empty) { facts.empty = true; spec.onEmpty?.(); }
     // Stopped by the owner is not a finished run (see ReplyContext.stopped).
     if (spec.replyContext?.stopped) {
       log.info({ key: spec.key, source: spec.source }, "turn was stopped by the owner before it finished");
+      facts.stopped = true;
       spec.onStopped?.();
     }
 
@@ -728,7 +718,7 @@ export class TurnRunner {
     if (response === SHUTDOWN_NOT_PROCESSED) {
       spec.onShutdown?.("refused");
       await stopTyping({ clear: true });
-      return false;
+      return "refused-shutdown";
     }
 
     if (isAgentErrorResponse(response)) {
@@ -740,7 +730,7 @@ export class TurnRunner {
         }
         this.reportSuppressed(spec, response);
         await stopTyping({ clear: true });
-        return false;
+        return "failed";
       }
       const target = this.resolveSendTarget(delivery);
       // Routed to the app (agent/doorbell.ts), the error is only seen once it
@@ -750,14 +740,14 @@ export class TurnRunner {
         this.pushReply(spec, visibleError);
       }
       await stopTyping({ clear: true });
-      return false;
+      return "failed";
     }
 
     if (isSuppressed(delivery)) {
       if (delivery.suppressedLog) log.info({ sessionKey: spec.key }, delivery.suppressedLog);
       if (!silent) delivery.onSuppressedResponse?.(deliverText);
       await stopTyping({ clear: true });
-      return true;
+      return "suppressed";
     }
 
     if (silent) {
@@ -767,7 +757,7 @@ export class TurnRunner {
       // bare NO_REPLY (live-session.ts) and exits here, so this is the path
       // the turn-end repair most often runs from.
       this.maybeRequestRestate(spec, delivery);
-      return true;
+      return "silent";
     }
 
     // Blocks already shipped; what lands here the sink never sent (no target
@@ -824,7 +814,7 @@ export class TurnRunner {
       if (audio) this.recordSpokenBlocks(spec, [audio]);
     }
     this.maybeRequestRestate(spec, delivery);
-    return true;
+    return "delivered";
   }
 
   /** Once per turn, by the turn that owns the reply; not one the owner stopped. */
@@ -1123,14 +1113,14 @@ export class TurnRunner {
     else this.deps.queuePendingErrorNote(sessionKey, note);
   }
 
-  private async handleThrownError(spec: TurnSpec, err: unknown, stopTyping: StopTyping): Promise<boolean> {
+  private async handleThrownError(spec: TurnSpec, err: unknown, stopTyping: StopTyping): Promise<"interrupted" | "failed"> {
     // Stopped on purpose by /rewind or /new, whose own reply tells the owner. No error
     // message, and no pending error note: the next turn runs on the rewound
     // (or a new) conversation, which must not hear about the turn it no longer contains.
     if (err instanceof TurnInterruptedError) {
       log.info({ sessionKey: spec.key, source: spec.source }, "Turn stopped on purpose; nothing further delivered for it");
       await stopTyping({ clear: true });
-      return false;
+      return "interrupted";
     }
     log.error({ err, sessionKey: spec.key }, spec.errors.thrownLogMessage);
 
@@ -1141,7 +1131,7 @@ export class TurnRunner {
     if (spec.errors.thrown === "ignore") {
       this.reportSuppressed(spec, detail);
       await stopTyping({ clear: true });
-      return false;
+      return "failed";
     }
 
     const visibleError = formatVisibleError(spec.errors.visibleError, detail);
@@ -1153,7 +1143,7 @@ export class TurnRunner {
       }
       this.reportSuppressed(spec, detail);
       await stopTyping({ clear: true });
-      return false;
+      return "failed";
     }
 
     const target = this.resolveSendTarget(spec.delivery);
@@ -1176,7 +1166,7 @@ export class TurnRunner {
     } finally {
       await stopTyping({ clear: true });
     }
-    return false;
+    return "failed";
   }
 
   /**

@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
 import { ArrowUp, LoaderCircle, Plus, Reply, Square, X } from "lucide-react";
 import { askIcon, askOf, onAsk, takeAsk, type Ask } from "./ask.js";
-import type { WebReaction, WebRequest, WebSession } from "../../src/web/protocol.js";
+import type { MessageInput, WebReaction, WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Reveal } from "@/components/ui/collapsible";
@@ -99,6 +99,13 @@ const missingNote = (missing: number) => deferred.t("chat:composer.missing", { c
 const PENDING_KEY = "tomo-pending-request", PENDING_TEXT_KEY = "tomo-pending-request-text";
 /** `done`: accepted and finished, by whichever answer came first. */
 interface Outgoing { requestId: string; text: string; sentKeys: string[]; sentAs: Resend | null; replyTo: { id: string; who: Message; text: string } | null; asking?: Ask | null; done?: boolean }
+
+/** What a send posts: its text, what it carries of the tray, and the reply or the ask it was written under. */
+function messageInput(mine: Outgoing, targetId: string, sent: Required<Pick<MessageInput, "images" | "files" | "refiled">>): MessageInput {
+  const { images, files, refiled } = sent;
+  return { requestId: mine.requestId, targetId, text: mine.text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(refiled.length ? { refiled } : {}),
+    ...(mine.replyTo ? { reply: { text: mine.replyTo.text } } : {}), ...(!mine.asking ? {} : "todo" in mine.asking ? { todo: { id: mine.asking.todo } } : { shelf: { path: mine.asking.path } }) };
+}
 
 const COMPOSER_MAX_HEIGHT = 240;
 function fitComposer(element: HTMLTextAreaElement | null) {
@@ -355,8 +362,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     claim(pendingKey({ requestId }));
     onSending(requestId);
     try {
-      const request = await sendMessage({ requestId, targetId: session.id, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(refiled.length ? { refiled } : {}),
-        ...(mine.replyTo ? { reply: { text: mine.replyTo.text } } : {}), ...(!mine.asking ? {} : "todo" in mine.asking ? { todo: { id: mine.asking.todo } } : { shelf: { path: mine.asking.path } }) }, bootstrap, store.refreshBootstrap);
+      const request = await sendMessage(messageInput(mine, session.id, { images, files, refiled }), bootstrap, store.refreshBootstrap);
       if (mine.done) { store.acceptRequest({ ...request, text, timestamp: Date.now() }); return; }
       // One commit, so one frame: the draft leaves the composer as its bubble comes, not a frame or two after
       // (the list would jump up for the one and back down for the other).

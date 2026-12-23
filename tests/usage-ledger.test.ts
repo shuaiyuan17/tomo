@@ -14,7 +14,7 @@ import {
   type UsageLedgerRow,
 } from "../src/usage/ledger.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
-import { usageAttributionFor } from "../src/agent/turn-runner.js";
+import { usageAttributionFor } from "../src/agent/turn-usage.js";
 
 // The first row's write is slow, so an unserialized second write would land first.
 vi.mock("node:fs/promises", async (original) => {

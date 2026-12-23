@@ -19,7 +19,7 @@ export interface TaskCompactionHost extends ServiceHost {
   backendFor(record: TaskRef): TaskBackend;
   traitsOf(record: TaskRef): BackendTraits;
   /** Tasks with a driver running. */
-  readonly driving: ReadonlySet<string>;
+  readonly driving: Pick<ReadonlySet<string>, "has">;
   /** Is the task idle, with nothing running or owed (SubsessionService.isIdle)? */
   isIdle(record: SubsessionRecord): boolean;
   kick(id: string): void;

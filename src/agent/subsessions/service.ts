@@ -32,6 +32,7 @@ import { TableUpkeep } from "./table-upkeep.js";
 import { OwnTurnGate } from "./own-turn-gate.js";
 import { TaskMirror } from "./task-mirror.js";
 import { TaskCompaction } from "./task-compaction.js";
+import { TaskRuntimes } from "./task-runtime.js";
 import { errorMessage } from "../../error-text.js";
 
 const STOP_TIMEOUT_MS = 30_000;
@@ -60,27 +61,15 @@ export const ACTIVE_HEARTBEAT_MS = 60_000;
  * plus `resumeNeeded` suffices.
  */
 export class SubsessionService {
-  private readonly driving = new Set<string>();
-  private readonly continueOwed = new Set<string>();
-  /** Per task, what it did since its turn began (see TurnTally). */
-  private readonly tally = new Map<string, TurnTally>();
+  /** Each task's in-memory state: its driver, its turn in flight, what its last turn left owed (task-runtime.ts). */
+  private readonly runtimes = new TaskRuntimes();
   private sweepTimer?: NodeJS.Timeout;
-  /** Per task, its turn in flight (see TurnInFlight): set when the driver starts the turn, gone when it ends. */
-  private readonly inflight = new Map<string, TurnInFlight>();
-  /** Tasks whose last turn did not complete (its start or "continue" runs again, with no input to mark it). */
-  private readonly lastTurnFailed = new Set<string>();
   private turnSerial = 0;
   private externalWaitTimer?: NodeJS.Timeout;
-  /** Finished tasks whose messages wait for a slot, for the log only. */
-  /** The nonce of each task session whose mid-turn hook is installed (armMidTurnInput); never persisted. */
+  /** The nonce of each task session whose mid-turn hook is installed (armMidTurnInput), by session key; never persisted. */
   private readonly midTurnNonces = new Map<string, string>();
+  /** Finished tasks whose messages wait for a slot, for the log only. */
   private readonly slotWaits = new SlotWaitLog(() => this.now());
-  /** Inputs of a completed turn whose result could not be written: the next turn here says they may have been acted on. */
-  private readonly unsavedSeen = new Map<string, number>();
-  /** Tasks whose last result could not be written: no turn until the retry timer. */
-  private readonly settleTimers = new Map<string, NodeJS.Timeout>();
-  /** The last turn's messages that could not be delivered: the next turn is shown them. */
-  private readonly answerLost = new Map<string, string[]>();
   /** Turns held because the session registry could not be read (see mayRun). */
   private registryRecheckTimer?: NodeJS.Timeout;
   /**
@@ -125,11 +114,11 @@ export class SubsessionService {
   private readonly speech = new TaskSpeech({
     ...this.host,
     open: () => this.open,
-    inflight: this.inflight,
-    tally: this.tally,
+    inflight: this.runtimes.inflight,
+    tally: this.runtimes.tally,
     tallyOf: (id) => this.tallyOf(id),
-    unsavedSeen: this.unsavedSeen,
-    continueOwed: this.continueOwed,
+    unsavedSeen: this.runtimes.unsavedSeen,
+    continueOwed: this.runtimes.continueOwed,
     traitsOf: (record) => this.traitsOf(record),
     transitionThen: (id, event, opts) => this.transitionThen(id, event, opts),
     schedule: () => this.schedule(),
@@ -160,8 +149,8 @@ export class SubsessionService {
     available: () => this.available(),
     backendFor: (record) => this.backendFor(record),
     transition: (id, event, opts) => this.transition(id, event, opts),
-    driving: this.driving,
-    inflight: this.inflight,
+    driving: this.runtimes.driving,
+    inflight: this.runtimes.inflight,
     reports: this.reports,
     idleReminder: this.idleReminder,
     notices: this.notices,
@@ -199,8 +188,8 @@ export class SubsessionService {
   /** task_finish, and the turns in a row it was refused in (finish-gate.ts). */
   private readonly finishing = new FinishGate({
     ...this.host,
-    continueOwed: this.continueOwed,
-    inflight: this.inflight,
+    continueOwed: this.runtimes.continueOwed,
+    inflight: this.runtimes.inflight,
     reports: this.reports,
     schedule: () => this.schedule(),
     tallyOf: (id) => this.tallyOf(id),
@@ -213,7 +202,7 @@ export class SubsessionService {
     open: () => this.open,
     backendFor: (record) => this.backendFor(record),
     traitsOf: (record) => this.traitsOf(record),
-    driving: this.driving,
+    driving: this.runtimes.driving,
     isIdle: (record) => this.isIdle(record),
     kick: (id) => this.kick(id),
     withdrawMessageNote: (parentKey, match) => this.speech.withdrawMessageNote(parentKey, match),
@@ -227,7 +216,7 @@ export class SubsessionService {
     armRegistryRecheck: () => this.armRegistryRecheck(),
     backendFor: (record) => this.backendFor(record),
     cloudTextProblem: (texts) => this.admission.cloudTextProblem(texts),
-    inflight: this.inflight,
+    inflight: this.runtimes.inflight,
     kick: (id) => this.kick(id),
     schedule: () => this.schedule(),
     startTask: (id, reason) => this.startTask(id, reason),
@@ -260,12 +249,7 @@ export class SubsessionService {
 
   /** The task's tally, started if it has none. */
   private tallyOf(id: string): TurnTally {
-    let tally = this.tally.get(id);
-    if (!tally) {
-      tally = { tools: 0, progressChanged: false, spoke: false, undelivered: new Set() };
-      this.tally.set(id, tally);
-    }
-    return tally;
+    return this.runtimes.of(id).tally ??= { tools: 0, progressChanged: false, spoke: false, undelivered: new Set() };
   }
 
   /**
@@ -283,7 +267,7 @@ export class SubsessionService {
 
   /** Finished, and the turn in flight has what the owner wrote after its report. Display only. */
   answering(record: SubsessionRecord): boolean {
-    const turn = this.inflight.get(record.id);
+    const turn = this.runtimes.inflight.get(record.id);
     return !!turn && !turn.closed && answersOwner(record, turn.through);
   }
 
@@ -354,7 +338,7 @@ export class SubsessionService {
       if (said && last?.event === "cancel" && last.to === "cancelled") last.said = true;
     } });
     if (!outcome.ok || !outcome.changed) return outcome;
-    this.continueOwed.delete(id);
+    this.runtimes.continueOwed.delete(id);
     this.safely(() => this.deps.removeCronJobs(outcome.record.sessionKey), "remove cron jobs");
     const stopper = outcome.record.backend === "managed" ? this.deps.managedCleanup?.() ?? this.backendFor(outcome.record) : this.backendFor(outcome.record);
     await stopper.stop(outcome.record, STOP_TIMEOUT_MS).catch((err) => {
@@ -390,7 +374,7 @@ export class SubsessionService {
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: "ended" };
     const problem = record.backend === "acp" ? validateAgentModel(model) : validateTaskModel(model);
     if (problem) return { ok: false, error: "invalid", detail: problem };
-    if (this.backendFor(record).hasTurnInFlight?.(record) === true || this.driving.has(id)) return { ok: false, error: "busy" };
+    if (this.backendFor(record).hasTurnInFlight?.(record) === true || this.runtimes.driving.has(id)) return { ok: false, error: "busy" };
     const updated = this.store.update(id, (r) => { r.model = model.trim(); });
     if (!updated) return { ok: false, error: "unknown" };
     this.backendFor(updated).close?.(updated);
@@ -409,7 +393,7 @@ export class SubsessionService {
       if (this.midTurnNonces.get(key) !== nonce) return undefined;
       const record = this.store.byKey(key);
       if (!record || !this.traitsOf(record).midTurnInput) return undefined;
-      const turn = this.inflight.get(record.id);
+      const turn = this.runtimes.inflight.get(record.id);
       const joined = takeMidTurnInput(record, turn, new Date(this.now()), nonce);
       if (!joined || !turn) return undefined;
       turn.through = joined.through;
@@ -436,7 +420,7 @@ export class SubsessionService {
   /** The task's turn in flight takes new input at its next tool call (see takeMidTurnInput). */
   takesMidTurnInput(id: string): boolean {
     const record = this.safeGet(id);
-    const turn = this.inflight.get(id);
+    const turn = this.runtimes.inflight.get(id);
     return !!record && this.midTurnNonces.has(record.sessionKey) && joinsMidTurn(record, turn) && this.traitsOf(record).midTurnInput;
   }
 
@@ -500,7 +484,7 @@ export class SubsessionService {
     // The turn's tally stands for a known task: the table, read whole, is
     // asked once per turn and not on every call.
     const id = taskIdFromSessionKey(key);
-    if (!id || (!this.tally.has(id) && !this.safeByKey(key))) return;
+    if (!id || (!this.runtimes.peek(id)?.tally && !this.safeByKey(key))) return;
     this.tallyOf(id).tools += 1;
   }
 
@@ -536,8 +520,8 @@ export class SubsessionService {
       this.schedule();
       return;
     }
-    if (outcome.record.status === "active" && !this.driving.has(record.id)) {
-      this.continueOwed.add(record.id);
+    if (outcome.record.status === "active" && !this.runtimes.driving.has(record.id)) {
+      this.runtimes.of(record.id).continueOwed = true;
       this.kick(record.id);
     }
   }
@@ -663,8 +647,7 @@ export class SubsessionService {
     this.idleReminder.stop();
     this.compaction.compactRequested.clear();
     this.reports.stop();
-    for (const timer of this.settleTimers.values()) clearTimeout(timer);
-    this.settleTimers.clear();
+    this.runtimes.clearSettleTimers();
     this.gate.stop();
     this.checkBacks.stop();
     if (this.registryRecheckTimer) clearTimeout(this.registryRecheckTimer);
@@ -722,9 +705,9 @@ export class SubsessionService {
     // slot in kick(); it gets one after the queued tasks.
     for (const task of tasks) {
       if (active >= max) break;
-      if (task.status !== "finished" || this.driving.has(task.id) || !this.plan(task)) continue;
+      if (task.status !== "finished" || this.runtimes.driving.has(task.id) || !this.plan(task)) continue;
       this.kick(task.id);
-      if (this.driving.has(task.id)) active += 1;
+      if (this.runtimes.driving.has(task.id)) active += 1;
     }
   }
 
@@ -839,12 +822,12 @@ export class SubsessionService {
   /** Run the task's driver unless one is running. */
   private kick(id: string): void {
     // Closed until start(): start() kicks every task with a turn owed.
-    if (!this.open || this.driving.has(id) || this.settleTimers.has(id) || this.registryHeld.has(id) || this.deps.isStopping()) return;
+    if (!this.open || this.runtimes.driving.has(id) || this.runtimes.peek(id)?.settleTimer !== undefined || this.registryHeld.has(id) || this.deps.isStopping()) return;
     if (this.waitsForSlot(id)) {
       this.logSlotWait(id);
       return;
     }
-    this.driving.add(id);
+    this.runtimes.of(id).driving = true;
     let threw = false;
     void this.drive(id)
       .catch((err) => {
@@ -852,11 +835,11 @@ export class SubsessionService {
         log.error({ err, id }, "Sub-session driver failed; trying it again later");
       })
       .finally(() => {
-        this.driving.delete(id);
+        this.runtimes.of(id).driving = false;
         // A compact asked for that this driver never ran (the task moved on
         // first) is not owed any more: the next idle stretch asks again. Not
         // when a retry is owed (its result could not be written): that runs it.
-        if (!threw && !this.settleTimers.has(id)) this.compaction.dropCompactRequest(id);
+        if (!threw && this.runtimes.peek(id)?.settleTimer === undefined) this.compaction.dropCompactRequest(id);
         // A driver that threw leaves its turn owed. Asked again by the retry
         // timer, never at once: a failure that persists (a table that reads
         // but will not write) would otherwise re-run it in a loop, before
@@ -882,7 +865,7 @@ export class SubsessionService {
   }
 
   private busyTasks(tasks: readonly SubsessionRecord[]): SubsessionRecord[] {
-    return tasks.filter((t) => t.status === "active" || ((t.status === "finished" || t.status === "waiting") && this.driving.has(t.id)));
+    return tasks.filter((t) => t.status === "active" || ((t.status === "finished" || t.status === "waiting") && this.runtimes.driving.has(t.id)));
   }
 
   private logSlotWait(id: string): void {
@@ -897,7 +880,7 @@ export class SubsessionService {
     try {
       const record = this.store.get(id);
       if (!record || TERMINAL_STATUSES.has(record.status)) return undefined;
-      const messages = unreadMessages(record, this.inflight.get(id)?.through ?? 0, this.unsavedSeen.get(id) ?? 0);
+      const messages = unreadMessages(record, this.runtimes.inflight.get(id)?.through ?? 0, this.runtimes.unsavedSeen.get(id) ?? 0);
       return messages.length > 0 ? { messages, wait: this.inputWait(record) } : undefined;
     } catch (err) {
       log.warn({ err, id }, "Could not tell what a sub-session has not read");
@@ -908,7 +891,7 @@ export class SubsessionService {
   private inputWait(record: SubsessionRecord): InputWait {
     const id = record.id;
     if (record.status === "waiting" && record.waitingOn === "owner") return { on: waitsForOwnerWord(record) ? "owner" : "release" };
-    const turn = this.inflight.get(id);
+    const turn = this.runtimes.inflight.get(id);
     const through = turn?.through ?? 0;
     // Finished, and all of it held: its turns with them failed or were
     // stopped, and any newer message brings them back (plan). At a spend cap
@@ -925,8 +908,8 @@ export class SubsessionService {
       if (this.takesMidTurnInput(id)) return { on: "turn", running: "joins" };
       return { on: "turn", ...holders, ...(turn.interrupted ? {} : { running: "next" as const }) };
     }
-    if (turn || (this.driving.has(id) && this.compaction.compactRequested.has(id))) return { on: "compact", ...holders };
-    if (this.registryHeld.has(id) || this.settleTimers.has(id)) return { on: "retry", ...holders };
+    if (turn || (this.runtimes.driving.has(id) && this.compaction.compactRequested.has(id))) return { on: "compact", ...holders };
+    if (this.registryHeld.has(id) || this.runtimes.peek(id)?.settleTimer !== undefined) return { on: "retry", ...holders };
     return ahead ? { on: "slot", holders: ahead } : { on: "turn" };
   }
 
@@ -957,7 +940,7 @@ export class SubsessionService {
       if (this.compaction.compactRequested.has(id) && record.pendingInput.every((i) => i.seq <= (record.heldThrough ?? 0))) return false;
       const held = record.heldThrough ?? 0;
       if (record.pendingInput.some((i) => i.seq > held && isOwnerInput(i))) return false;
-      return this.busyCount(this.store.list()) - (self && this.driving.has(id) ? 1 : 0) >= this.deps.config().maxRunning;
+      return this.busyCount(this.store.list()) - (self && this.runtimes.driving.has(id) ? 1 : 0) >= this.deps.config().maxRunning;
     } catch {
       return false;
     }
@@ -1011,7 +994,7 @@ export class SubsessionService {
       // Nothing is written before the turn, and nothing it owes is forgotten
       // before it: its inputs, and a "continue" owed, leave with the write
       // that records its result (a retry after a failed write finds them).
-      this.tally.delete(id);
+      delete this.runtimes.of(id).tally;
       if (turn.kind !== "compact") this.slotWaits.started(id, record.pendingInput.length);
       // A compact asked for while it was idle: not if it got busy since (its
       // own background work, a turn from elsewhere) while this driver waited.
@@ -1043,7 +1026,7 @@ export class SubsessionService {
         notesUsed: new Set(),
         panelRepeatsUsed: new Set(),
       };
-      this.inflight.set(id, inFlight);
+      this.runtimes.of(id).inflight = inFlight;
       let outcome: TaskTurnOutcome;
       try {
         outcome = await this.backendFor(record).runTurn(record, {
@@ -1064,13 +1047,12 @@ export class SubsessionService {
         inFlight.closed = true;
         turn = carried(turn, inFlight);
         if (turn.kind !== "compact") {
-          if (outcome.ok) this.lastTurnFailed.delete(id);
-          else this.lastTurnFailed.add(id);
+          this.runtimes.of(id).lastTurnFailed = !outcome.ok;
         }
         if (!outcome.shutdown) outcome = await this.answerUnanswered(id, turn, outcome);
       } finally {
         clearInterval(heartbeat);
-        this.inflight.delete(id);
+        delete this.runtimes.of(id).inflight;
         // Refused turns count only in a row: a turn with no refusal ends the
         // streak. Not a compact turn: it is not the task choosing to go on,
         // and an owed compactPending runs one before the next turn.
@@ -1131,7 +1113,7 @@ export class SubsessionService {
    */
   private async answerUnanswered(id: string, turn: PlannedTurn, outcome: TaskTurnOutcome): Promise<TaskTurnOutcome> {
     const text = outcome.response?.trim();
-    if (!outcome.ok || !turn.fromOwner || this.tally.get(id)?.spoke === true) return outcome;
+    if (!outcome.ok || !turn.fromOwner || this.runtimes.tally.get(id)?.spoke === true) return outcome;
     if (!text) {
       if (!turn.ownerMessage) return outcome;
       // It said nothing at all: the owner's message is unanswered, and stays
@@ -1158,10 +1140,10 @@ export class SubsessionService {
       now: new Date(),
       compactRequested: this.compaction.compactRequested.has(id) && this.traitsOf(record).harnessCompact,
       autoCompactsSeen: this.compaction.autoCompacts.get(id),
-      continueOwed: this.continueOwed.has(id),
-      unsavedSeen: this.unsavedSeen.get(id),
-      lostAnswer: this.answerLost.get(id),
-      lastTurnFailed: this.lastTurnFailed.has(id),
+      continueOwed: this.runtimes.peek(id)?.continueOwed === true,
+      unsavedSeen: this.runtimes.unsavedSeen.get(id),
+      lostAnswer: this.runtimes.peek(id)?.answerLost,
+      lastTurnFailed: this.runtimes.peek(id)?.lastTurnFailed === true,
     });
   }
 
@@ -1172,7 +1154,7 @@ export class SubsessionService {
       // start's recovery marks them as possibly seen.
       return false;
     }
-    const tally = this.tally.get(id);
+    const tally = this.runtimes.tally.get(id);
     const progressed = turnProgress(turn, tally);
     if (tally) {
       tally.tools = 0;
@@ -1207,11 +1189,11 @@ export class SubsessionService {
     }
 
     let record: SubsessionRecord | undefined;
-    const failedTexts = [...(this.tally.get(id)?.undelivered ?? [])];
+    const failedTexts = [...(this.runtimes.tally.get(id)?.undelivered ?? [])];
     const compactsNow = this.compaction.autoCompacts.get(id);
     const result = turnResult(turn, outcome, failedTexts, compactsNow);
     const { lost, keep, reminderAnswered } = result;
-    this.tally.delete(id);
+    delete this.runtimes.of(id).tally;
     let held: string[] = [];
     try {
       record = this.store.update(id, (r) => {
@@ -1233,20 +1215,20 @@ export class SubsessionService {
       // seen (this turn may have acted on them), after a pause so a disk that
       // keeps failing does not spin the task. A "continue" owed is still owed.
       log.error({ err, id }, "Could not record a sub-session turn's result; its inputs stay and go out again");
-      if (turn.throughSeq > 0) this.unsavedSeen.set(id, Math.max(this.unsavedSeen.get(id) ?? 0, turn.throughSeq));
+      if (turn.throughSeq > 0) this.runtimes.of(id).unsavedSeen = Math.max(this.runtimes.unsavedSeen.get(id) ?? 0, turn.throughSeq);
       // Run again with nothing to mark it (a start, a continue): still a retry.
-      this.lastTurnFailed.add(id);
-      if (lost) this.answerLost.set(id, failedTexts);
+      this.runtimes.of(id).lastTurnFailed = true;
+      if (lost) this.runtimes.of(id).answerLost = failedTexts;
       this.retryAfterSettleFailure(id);
       return false;
     }
-    this.unsavedSeen.delete(id);
+    delete this.runtimes.of(id).unsavedSeen;
     // Its reminder reached the end of a turn, and no newer compaction came.
     if (reminderAnswered) this.compaction.autoCompacts.delete(id);
-    if (lost && held.length === 0) this.answerLost.set(id, failedTexts);
-    else if (!keep || held.length > 0) this.answerLost.delete(id);
+    if (lost && held.length === 0) this.runtimes.of(id).answerLost = failedTexts;
+    else if (!keep || held.length > 0) delete this.runtimes.of(id).answerLost;
     if (!record || record.status !== "active") {
-      this.continueOwed.delete(id);
+      this.runtimes.continueOwed.delete(id);
       if (record && held.length > 0) this.notices.handOverUnanswered(record, held);
       return true;
     }
@@ -1254,7 +1236,7 @@ export class SubsessionService {
     // written. Marked before anything below writes: a pause, a wait or the
     // progress count that throws leaves the task with a turn owed, never
     // active with no driver and nothing planned.
-    this.continueOwed.add(id);
+    this.runtimes.of(id).continueOwed = true;
     try {
       this.afterActiveTurn(record, result, progressed);
     } catch (err) {
@@ -1303,7 +1285,7 @@ export class SubsessionService {
         patch: checkBack ? undefined : (r) => { r.turnsWithoutProgress = 0; },
       });
       if (!waited.ok) return;
-      this.continueOwed.delete(id);
+      this.runtimes.continueOwed.delete(id);
       if (jobs === undefined) this.checkBacks.armCronRecheck();
       this.schedule();
       return;
@@ -1319,13 +1301,13 @@ export class SubsessionService {
 
   /** The result could not be written: no turn for this task until a timer gives it one. */
   private retryAfterSettleFailure(id: string): void {
-    if (this.settleTimers.has(id) || this.deps.isStopping()) return;
+    if (this.runtimes.peek(id)?.settleTimer !== undefined || this.deps.isStopping()) return;
     const timer = setTimeout(() => {
-      this.settleTimers.delete(id);
+      delete this.runtimes.of(id).settleTimer;
       this.kick(id);
     }, SETTLE_RETRY_MS);
     timer.unref?.();
-    this.settleTimers.set(id, timer);
+    this.runtimes.of(id).settleTimer = timer;
   }
 
   /**
@@ -1349,7 +1331,7 @@ export class SubsessionService {
       patch: (r) => { r.heldThrough = lastInputSeq(r); r.pausedBy = { kind: why.kind, ...(why.resetsAt !== undefined ? { resetsAt: why.resetsAt } : {}) }; },
     });
     if (outcome.ok) {
-      this.continueOwed.delete(record.id);
+      this.runtimes.continueOwed.delete(record.id);
       this.gate.armQuotaResume(outcome.record);
       this.notices.tellScope(outcome.record, notice, {
         kind: why.kind, reason,
@@ -1425,7 +1407,7 @@ export class SubsessionService {
   private isIdle(record: SubsessionRecord): boolean {
     if (!this.traitsOf(record).harnessCompact) return false;
     if (record.status !== "waiting" && record.status !== "finished") return false;
-    if (this.driving.has(record.id) || this.settleTimers.has(record.id) || this.registryHeld.has(record.id) || this.compaction.compactRequested.has(record.id)) return false;
+    if (this.runtimes.driving.has(record.id) || this.runtimes.peek(record.id)?.settleTimer !== undefined || this.registryHeld.has(record.id) || this.compaction.compactRequested.has(record.id)) return false;
     const backend = this.backendFor(record);
     if (backend.hasTurnInFlight?.(record) === true || backend.hasBackgroundWork?.(record) === true) return false;
     return this.plan(record) === undefined;

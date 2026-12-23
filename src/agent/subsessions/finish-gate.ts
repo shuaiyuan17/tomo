@@ -26,7 +26,7 @@ export interface FinishGateHost extends ServiceHost {
   /** Tasks owed a "continue": a finished one is owed none. */
   readonly continueOwed: Pick<Set<string>, "delete">;
   /** The turn in flight of each task (see TurnInFlight): which turn calls, and the inputs it carries. */
-  readonly inflight: ReadonlyMap<string, TurnInFlight>;
+  readonly inflight: Pick<ReadonlyMap<string, TurnInFlight>, "get">;
   readonly reports: ReportDelivery;
   schedule(): void;
   tallyOf(id: string): TurnTally;

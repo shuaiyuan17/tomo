@@ -24,10 +24,9 @@ import { errorMessage } from "../error-text.js";
 import { diskLevel, formatGiB, freeBytesAt } from "../disk-guard.js";
 import { restoreWorkspaceFromBackup, workspaceRestoreDest } from "./backup-workspace.js";
 import { acquireMaintenanceLock, maintenanceLockBusyMessage, maintenanceLockPath } from "../db/lock.js";
+import { acquireRestoreLock, RestoreLockHeldError } from "../restore-lock.js";
 import {
-  acquireRestoreLock,
   formatBytes,
-  RestoreLockHeldError,
   restoreLegsStaged,
   StagedRestoreError,
   sweepRestoreLeftovers,

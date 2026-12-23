@@ -381,11 +381,6 @@
       "count": 1
     }
   },
-  "src/permissions/policy-config.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/permissions/policy-edit.ts": {
     "complexity": {
       "count": 1

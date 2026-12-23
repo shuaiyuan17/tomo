@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -16,9 +17,9 @@ const chatRow = (name: string, input: object) => viewRows(toolItemsFromLine(JSON
   type: "assistant", timestamp: "2026-01-02T03:04:05.000Z", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name, input }] },
 }), 0, { owner: true }))[0] as ToolRow;
 const shownTitle = (row: ToolRow) => {
-  const host = renderToStaticMarkup(createElement(ToolCall, { row, running: true }));
-  const title = /data-slot="trace-title"[^>]*>(.*?)<\/span>(?:<span data-slot="trace-description"|<span class="sr-only"|<\/)/s.exec(host)?.[1] ?? "";
-  return title.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#x27;/g, "'");
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(createElement(ToolCall, { row, running: true }));
+  return host.querySelector('[data-slot="trace-title"]')?.textContent;
 };
 
 afterEach(async () => { live.config.locale = null; await i18n.changeLanguage("en"); });

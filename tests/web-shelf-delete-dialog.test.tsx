@@ -27,7 +27,7 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-const item = (title: string): WebShelfItem => ({ name: `${title}.md`, kind: "md", title, size: 1, updatedAt: 1 } as WebShelfItem);
+const item = (title: string): WebShelfItem => ({ name: `${title}.md`, kind: "markdown", title, size: 1, updatedAt: 1 } as WebShelfItem);
 const folder = (name: string, items: WebShelfItem[], count = items.length): WebShelfFolder => ({ name, count, updatedAt: 1, items } as WebShelfFolder);
 const dialog = () => document.querySelector<HTMLElement>("[data-shelf-delete-dialog]")!;
 const words = () => ({

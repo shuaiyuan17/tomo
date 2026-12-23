@@ -28,11 +28,11 @@ const call = (activity: ToolActivity, result?: Result): SubagentItem[] => {
     ...(result ? [{ kind: "result" as const, id: `${n}:1`, toolUseId: id, output: "ok", truncated: false, isError: result.isError === true, ts: 3_000,
       ...(result.outcome ? { outcome: result.outcome } : {}), ...(result.reason ? { reason: result.reason } : {}) }] : [])];
 };
-const rowsOf = (items: SubagentItem[]) => viewRows(items) as ToolRow[];
+const rowsOf = (items: SubagentItem[]) => viewRows(items) as unknown as readonly [ToolRow, ...ToolRow[]];
 const AT = Date.UTC(2026, 10, 15, 16, 30);
 const WHEN = () => formatDate(AT, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 /** The card's markup, with the ids this file makes and a time in the reader's zone stood in for. */
-function markup(rows: ToolRow[], { running = false, env }: { running?: boolean; env?: ActivityEnv } = {}): string {
+function markup(rows: readonly [ToolRow, ...ToolRow[]], { running = false, env }: { running?: boolean; env?: ActivityEnv } = {}): string {
   const el = createElement(ActivityCard, { rows, running, rawOpen: false, onRawOpen: () => undefined });
   return renderToStaticMarkup(env ? createElement(ActivityEnvProvider, { value: env }, el) : el)
     .replaceAll(WHEN(), "<when>").replace(/toolu_\d+/g, "toolu_N");
@@ -96,7 +96,7 @@ describe("to-do card markup", () => {
       "resolve, running": one(resolve({ action: "snooze", until: "Nov 20" }), undefined, { running: true }),
       "resolve, no result": one(resolve({ action: "drop", reason: "moot" })),
       "resolve, failed": one(resolve({ action: "drop" }), { isError: true, reason: "not found" }),
-      "several, one unknown": markup([...rowsOf([...call(add(), { outcome: {} }), ...call(resolve({ action: "drop" }))])]),
+      "several, one unknown": markup(rowsOf([...call(add(), { outcome: {} }), ...call(resolve({ action: "drop" }))])),
     };
     expect(shapes).toMatchSnapshot();
   });

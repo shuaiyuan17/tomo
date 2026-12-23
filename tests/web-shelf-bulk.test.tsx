@@ -26,7 +26,7 @@ const { shelf: enShelf } = await import("../web/src/i18n/catalogs/en/shelf.js");
 const { shelf: zhShelf } = await import("../web/src/i18n/catalogs/zh-Hans/shelf.js");
 registerNamespace("shelf", enShelf, zhShelf);
 
-const item = (name: string, folder?: string): WebShelfItem => ({ name, kind: "md", title: name.toUpperCase(), size: 1, updatedAt: 5, ...folder ? { folder } : {} } as WebShelfItem);
+const item = (name: string, folder?: string): WebShelfItem => ({ name, kind: "markdown", title: name.toUpperCase(), size: 1, updatedAt: 5, ...folder ? { folder } : {} } as WebShelfItem);
 const folderOf = (name: string, items: WebShelfItem[]): WebShelfFolder => ({ name, count: items.length, updatedAt: 5, items } as WebShelfFolder);
 const mutator = { bootstrap: { epoch: "e" } as WebBootstrap, refresh: () => Promise.resolve({} as WebBootstrap) };
 

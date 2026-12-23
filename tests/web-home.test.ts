@@ -244,7 +244,7 @@ describe("scene layout", () => {
   });
   it("each kind of part's own node: its type, defaults, colour and what only that type carries", () => {
     const own = ({ children, carried, box, ...rest }: LayoutNode) => ({ ...rest, children: children.length, carried: carried.length, box });
-    const reactions = [{ kind: "spin" as const }];
+    const reactions = [{ when: "tap", do: "spin" as const }];
     const roots = layoutScene(scene([
       { shape: "sphere", smooth: true, size: [2, 2, 2], scale: 0.5, at: [1, 0, 0], turn: [0, 90, 0], color: "#112233", reactions },
       { shape: "box", smooth: false },

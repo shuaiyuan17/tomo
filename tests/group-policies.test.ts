@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { networkInterfaces, tmpdir } from "node:os";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 
 // `groupPolicies` through the Agent: when an edit counts and what the owner is
@@ -18,6 +18,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { Agent, agentInternals, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { agentEnv } from "./helpers/agent-mocks.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
+import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { PERMISSION_NOT_ASKED } from "../src/mcp/permission-tools.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
@@ -40,6 +41,8 @@ type SdkTool = { name: string; handler: (args: Record<string, unknown>, extra: u
 type Hook = (input: unknown, id: string | undefined, ctx: { signal: AbortSignal }) => Promise<{ hookSpecificOutput?: { permissionDecision?: string; updatedInput?: { command?: string } } } | undefined>;
 
 // Not in the checkout (Tomo's own program directory) nor in the temp dir, which is every group's.
+// The machine's temp dir (see OUTER_TMPDIR_ENV), not `tmpdir()`: a run started with no TMPDIR
+// has that under /tmp, which stays every group's whatever TMPDIR says below.
 let root: string;
 let A: string;
 let B: string;
@@ -47,7 +50,7 @@ let realTmp: string | undefined;
 const started = new Set<AgentInstance>();
 beforeEach(() => {
   realTmp = process.env.TMPDIR;
-  root = realpathSync.native(mkdtempSync(join(realpathSync.native(tmpdir()), "tomo-policies-agent-")));
+  root = realpathSync.native(mkdtempSync(join(process.env[OUTER_TMPDIR_ENV]!, "tomo-policies-agent-")));
   process.env.TMPDIR = join(root, "tmp");
   [A, B] = [join(root, "a"), join(root, "b")];
   for (const dir of [A, B, join(A, "keys"), join(root, "tmp")]) mkdirSync(dir, { recursive: true });

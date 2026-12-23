@@ -243,80 +243,98 @@ async function bridgeSwitch(b: BridgeState, tab: { label: string; targetId: stri
   if (wasStreaming) { await bridgeCast(b, true).catch(() => {}); await bridgeShot(b); }
 }
 
+/** A number from the wire, clamped to [lo, hi]; 0 when it is not a finite number. */
+function bridgeNum(v: unknown, lo: number, hi: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0;
+}
+
+/** A string from the wire, cut to `max`; "" when it is not a string. */
+function bridgeStr(v: unknown, max: number): string {
+  return typeof v === "string" ? v.slice(0, max) : "";
+}
+
 /** One message from the web process. Anything not in `BridgeInput` is dropped; every number is clamped. */
 async function bridgeInput(b: BridgeState, raw: unknown): Promise<void> {
   if (!raw || typeof raw !== "object") return;
   const m = raw as Record<string, unknown>;
   const page = b.current.page;
-  const num = (v: unknown, lo: number, hi: number): number => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0);
-  const str = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
-  const modifiers = num(m.modifiers, 0, 15);
-  if (["mouse", "wheel", "key", "text", "compose", "dialog"].includes(m.t as string)) {
-    const move = (m.t === "mouse" && m.type !== "down" && m.type !== "up") || m.t === "wheel";
-    // A navigation that already happened counts before this input (a pointer move needs no such care).
-    if (!move) await bridgeEvents(b);
-    if (b.held) return;
-    if (m.v !== b.nav) {
-      // Meant for a page the owner had not seen yet: dropped, and held so they look first. A stray move or scroll is only dropped.
-      if (!move) await bridgeHold(b, b.current.url, "stale");
-      return;
-    }
-  }
+  const modifiers = bridgeNum(m.modifiers, 0, 15);
+  if (["mouse", "wheel", "key", "text", "compose", "dialog"].includes(m.t as string) && !await bridgeForShownPage(b, m)) return;
   switch (m.t) {
     case "start": if (!b.streaming) await bridgeCast(b, true); await bridgeShot(b); return;
     case "shot": await bridgeShot(b); return;
-    case "mouse": {
-      const type = m.type === "down" ? "mousePressed" : m.type === "up" ? "mouseReleased" : "mouseMoved";
-      const button = ["left", "middle", "right"].includes(m.button as string) ? m.button as string : "none";
-      const x = num(m.x, 0, 100_000), y = num(m.y, 0, 100_000);
-      b.lastPointer = { x, y };
-      if (type === "mousePressed" && button !== "none") b.pressed.add(button);
-      if (type === "mouseReleased") b.pressed.delete(button);
-      await page.cdp("Input.dispatchMouseEvent", { type, x, y, button, buttons: num(m.buttons, 0, 31), clickCount: num(m.clickCount, 0, 3), modifiers });
-      return;
-    }
+    case "mouse": await bridgeMouse(b, m, modifiers); return;
     case "wheel":
-      await page.cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x: num(m.x, 0, 100_000), y: num(m.y, 0, 100_000),
-        deltaX: num(m.dx, -10_000, 10_000), deltaY: num(m.dy, -10_000, 10_000), modifiers });
+      await page.cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x: bridgeNum(m.x, 0, 100_000), y: bridgeNum(m.y, 0, 100_000),
+        deltaX: bridgeNum(m.dx, -10_000, 10_000), deltaY: bridgeNum(m.dy, -10_000, 10_000), modifiers });
       return;
-    case "key": {
-      const text = str(m.text, 8);
-      const down = m.type !== "up";
-      const commands = Array.isArray(m.commands) ? m.commands.filter((c) => ["selectAll", "undo", "redo", "cut", "copy", "paste"].includes(c as string)) : [];
-      await page.cdp("Input.dispatchKeyEvent", {
-        type: !down ? "keyUp" : text ? "keyDown" : "rawKeyDown",
-        key: str(m.key, 32), code: str(m.code, 32), windowsVirtualKeyCode: num(m.keyCode, 0, 255),
-        ...(down && text ? { text, unmodifiedText: text } : {}),
-        modifiers, location: num(m.location, 0, 3),
-        ...(down && commands.length ? { commands } : {}),
-      });
-      return;
-    }
-    case "text": { const text = str(m.text, 10_000); if (text) await page.cdp("Input.insertText", { text }); return; }
+    case "key": await bridgeKey(b, m, modifiers); return;
+    case "text": { const text = bridgeStr(m.text, 10_000); if (text) await page.cdp("Input.insertText", { text }); return; }
     case "compose": {
-      const text = str(m.text, 1_000);
-      await page.cdp("Input.imeSetComposition", { text, selectionStart: num(m.start, 0, text.length), selectionEnd: num(m.end, 0, text.length) });
+      const text = bridgeStr(m.text, 1_000);
+      await page.cdp("Input.imeSetComposition", { text, selectionStart: bridgeNum(m.start, 0, text.length), selectionEnd: bridgeNum(m.end, 0, text.length) });
       return;
     }
     case "dialog":
-      await page.cdp("Page.handleJavaScriptDialog", { accept: m.accept === true, ...(typeof m.text === "string" ? { promptText: str(m.text, 10_000) } : {}) });
+      await page.cdp("Page.handleJavaScriptDialog", { accept: m.accept === true, ...(typeof m.text === "string" ? { promptText: bridgeStr(m.text, 10_000) } : {}) });
       bridgeSend(b, { t: "dialog-closed" });
       return;
     case "release": await bridgeRelease(b); return;
     case "url": bridgeSend(b, { t: "url", url: b.current.url, label: b.current.label, v: b.nav }); return;
-    case "resume": {
-      const held = b.held;
-      if (!held || m.v !== held.v || held.v !== b.nav || m.origin !== held.origin || held.targetId !== b.current.targetId) return;
-      b.held = undefined;
-      if (held.reason === "frame") b.frames.add(held.origin);
-      else { b.origin = held.origin; b.frames = new Set(); }
-      await bridgeSeedFrames(b);
-      bridgeSend(b, { t: "resumed", v: b.nav });
-      return;
-    }
+    case "resume": await bridgeResume(b, m); return;
     case "stop": b.finish("stopped"); return;
     default: return;
   }
+}
+
+/**
+ * Whether input that acts on the page may go to it: nothing is held, and it
+ * was meant for the page the owner sees. Input for a page they had not seen
+ * yet is dropped and held so they look first; a stray move or scroll is only
+ * dropped.
+ */
+async function bridgeForShownPage(b: BridgeState, m: Record<string, unknown>): Promise<boolean> {
+  const move = (m.t === "mouse" && m.type !== "down" && m.type !== "up") || m.t === "wheel";
+  // A navigation that already happened counts before this input (a pointer move needs no such care).
+  if (!move) await bridgeEvents(b);
+  if (b.held) return false;
+  if (m.v === b.nav) return true;
+  if (!move) await bridgeHold(b, b.current.url, "stale");
+  return false;
+}
+
+async function bridgeMouse(b: BridgeState, m: Record<string, unknown>, modifiers: number): Promise<void> {
+  const type = m.type === "down" ? "mousePressed" : m.type === "up" ? "mouseReleased" : "mouseMoved";
+  const button = ["left", "middle", "right"].includes(m.button as string) ? m.button as string : "none";
+  const x = bridgeNum(m.x, 0, 100_000), y = bridgeNum(m.y, 0, 100_000);
+  b.lastPointer = { x, y };
+  if (type === "mousePressed" && button !== "none") b.pressed.add(button);
+  if (type === "mouseReleased") b.pressed.delete(button);
+  await b.current.page.cdp("Input.dispatchMouseEvent", { type, x, y, button, buttons: bridgeNum(m.buttons, 0, 31), clickCount: bridgeNum(m.clickCount, 0, 3), modifiers });
+}
+
+async function bridgeKey(b: BridgeState, m: Record<string, unknown>, modifiers: number): Promise<void> {
+  const text = bridgeStr(m.text, 8);
+  const down = m.type !== "up";
+  const commands = Array.isArray(m.commands) ? m.commands.filter((c) => ["selectAll", "undo", "redo", "cut", "copy", "paste"].includes(c as string)) : [];
+  await b.current.page.cdp("Input.dispatchKeyEvent", {
+    type: !down ? "keyUp" : text ? "keyDown" : "rawKeyDown",
+    key: bridgeStr(m.key, 32), code: bridgeStr(m.code, 32), windowsVirtualKeyCode: bridgeNum(m.keyCode, 0, 255),
+    ...(down && text ? { text, unmodifiedText: text } : {}),
+    modifiers, location: bridgeNum(m.location, 0, 3),
+    ...(down && commands.length ? { commands } : {}),
+  });
+}
+
+/** Lifts the hold only when `m` names exactly the hold shown: its tab, navigation and origin. */
+async function bridgeResume(b: BridgeState, m: Record<string, unknown>): Promise<void> {
+  const held = b.held;
+  if (!held || m.v !== held.v || held.v !== b.nav || m.origin !== held.origin || held.targetId !== b.current.targetId) return;
+  b.held = undefined;
+  if (held.reason === "frame") b.frames.add(held.origin);
+  else { b.origin = held.origin; b.frames = new Set(); }
+  await bridgeSeedFrames(b);
+  bridgeSend(b, { t: "resumed", v: b.nav });
 }
 
 /** The bound tab's buffered events: frames out (one unacked at a time), page dialogs and visibility. */
@@ -483,7 +501,7 @@ async function bridgeMain(params: BridgeParams, env: BridgeEnv): Promise<string>
 }
 
 /** Every part of the bridge, sent as source; none may reference anything but its arguments and these. */
-const BRIDGE_PARTS = [bridgeSend, bridgeOrigin, bridgeHold, bridgeRun, bridgeSeedFrames, bridgeFrame, bridgeNavigated, bridgeUrlSeen, bridgeAck, bridgeCast, bridgeShot, bridgeRelease, bridgeSwitch, bridgeInput, bridgeEvents, bridgeTabs, bridgeServe, bridgeMain];
+const BRIDGE_PARTS = [bridgeSend, bridgeOrigin, bridgeHold, bridgeRun, bridgeSeedFrames, bridgeFrame, bridgeNavigated, bridgeUrlSeen, bridgeAck, bridgeCast, bridgeShot, bridgeRelease, bridgeSwitch, bridgeNum, bridgeStr, bridgeInput, bridgeForShownPage, bridgeMouse, bridgeKey, bridgeResume, bridgeEvents, bridgeTabs, bridgeServe, bridgeMain];
 
 /** The text piped to `ego-browser nodejs`: the bridge with its parameters baked in (ego's runtime has no env of ours). */
 export function bridgeScript(params: BridgeParams): string {

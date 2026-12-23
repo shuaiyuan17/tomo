@@ -174,11 +174,6 @@
       "count": 1
     }
   },
-  "src/browser-takeover/bridge.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/channels/imessage-imsg.ts": {
     "complexity": {
       "count": 1

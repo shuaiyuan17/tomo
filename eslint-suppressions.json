@@ -9,11 +9,6 @@
       "count": 1
     }
   },
-  "src/agent/bash-sandbox.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/delivery-pipeline.ts": {
     "complexity": {
       "count": 1

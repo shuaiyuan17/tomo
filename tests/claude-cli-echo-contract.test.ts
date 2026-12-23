@@ -5,9 +5,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createSdkMcpServer, query, tool, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { dieWithThisProcess } from "./helpers/die-with.js";
 
 // What src/agent/model-holds.ts takes from the REAL Claude CLI: when it echoes
 // a message under the uuid Tomo sent it with (`--replay-user-messages`), and
@@ -30,13 +31,18 @@ afterEach(async () => {
   if (failed.length > 0) throw new AggregateError(failed, `cleanup failed: ${failed.map(String).join("; ")}`);
 });
 
+/** Every CLI started here. Each is killed as its test ends (killed), and if this process is killed first, by its watcher (dieWithThisProcess). */
+const children: ChildProcess[] = [];
+const running = (child: ChildProcess): boolean => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
+afterAll(() => { expect(children.filter(running).map((child) => child.pid), "CLIs still running after their tests").toEqual([]); });
+
 /**
  * Kill the CLI and wait until it is gone. `Query.close()` alone is not enough:
  * the SIGTERM it sends a CLI still waiting on the model is on an unref'd
  * timer, which a test process that ends first never fires.
  */
 async function killed(child: ChildProcess): Promise<void> {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (!running(child)) return;
   let timer: NodeJS.Timeout | undefined;
   const exited = new Promise<void>((resolve, reject) => {
     child.once("exit", () => resolve());
@@ -119,6 +125,8 @@ async function start({ replay = true, concurrent = false, onTool }: { replay?: b
       // The SDK's own spawn, but with the child in hand (killed).
       spawnClaudeCodeProcess: ({ command, args, cwd: dir, env, signal }) => {
         const child = spawn(command, args, { cwd: dir, env, signal, stdio: ["pipe", "pipe", "ignore"] });
+        children.push(child);
+        dieWithThisProcess(child);
         cleanups.push(() => killed(child));
         return child;
       },
@@ -231,6 +239,37 @@ describe("the real CLI's echoes", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it("steered in while two calls run side by side: echoed after both, though the first is over long before", async () => {
+    let started!: () => void;
+    let steered!: () => void;
+    const second = new Promise<void>((resolve) => { started = resolve; });
+    const there = new Promise<void>((resolve) => { steered = resolve; });
+    const cli = await start({
+      concurrent: true,
+      onTool: async (tag) => {
+        if (tag === "one") {
+          await second;
+          await cli.send(["STEER-A"], true);
+          return steered();
+        }
+        started();
+        await there;
+        await vi.waitUntil(() => cli.log.includes("tool one over"), { timeout: 15_000 });
+        // The CLI has read the first call's result too, and still says nothing.
+        await cli.send([]);
+      },
+    });
+    await cli.send(["OPENING"]);
+    await cli.answer({ calls: ["one", "two"] });
+    await cli.answer({ text: "done" });
+    await cli.results(1);
+    expect(cli.log.filter((line) => line !== "answer")).toEqual([
+      "request 1: OPENING", "echo OPENING",
+      "tool one", "tool two", "tool one over", "tool two over",
+      "echo STEER-A", "request 2: OPENING STEER-A", "result success",
+    ]);
+  });
+
   it("three that missed the turn run as one batch: each echoed under its own uuid, after the turn's result and before a tool call", async () => {
     const cli = await start();
     await cli.send(["OPENING"]);
@@ -265,5 +304,12 @@ describe("the real CLI's echoes", { timeout: 60_000 }, () => {
       "request 2: OPENING STEER-A", "echo STEER-A", "result success",
       "request 3: OPENING STEER-A STEER-B", "echo STEER-B", "tool three", "tool three over", "request 4: OPENING STEER-A STEER-B", "result success",
     ]);
+  });
+
+  // Last: a CLI left waiting on the model does not end by itself, so if it is not killed `afterAll` finds it.
+  it("a test that ends with a model request open", async () => {
+    const cli = await start();
+    await cli.send(["OPENING"]);
+    await cli.request(1);
   });
 });

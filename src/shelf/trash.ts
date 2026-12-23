@@ -70,28 +70,13 @@ export interface ShelfTrashHooks { beforeMove?: () => void; beforeRename?: () =>
  */
 export function trashShelfFile(workspaceDir: string, path: string, updatedAt: number, now = Date.now(), hooks: ShelfTrashHooks = {}): ShelfDeleteResult {
   const notFound = { refused: "not_found" } as const;
-  const parsed = parseShelfPath(path);
-  if (!parsed) return notFound;
-  let dir: string | null;
-  try { dir = shelfDirectory(workspaceDir); } catch { return notFound; }
-  if (!dir) return notFound;
-  const parent = parsed.folder === undefined ? dir : folderPath(dir, parsed.folder);
-  if (!parent) return notFound;
-  const source = join(parent, parsed.name);
-  if (!source.startsWith(dir + sep)) return notFound;
-  const file = ordinaryFile(source);
-  if (!file) return notFound;
+  const found = shelfFileAt(workspaceDir, path);
+  if (!found) return notFound;
+  const { dir, parsed, parent, source, file } = found;
   if (Math.round(file.mtimeMs) !== updatedAt) return { refused: "changed" };
-  const failed = { refused: "failed" } as const;
-  try { mkdirSync(join(dir, SHELF_TRASH_DIR), { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") return failed; }
-  const trash = trashDirectory(dir);
-  if (!trash) return notFound;
-  const id = `${now}-${randomBytes(8).toString("hex")}`;
-  const entry = join(trash, id);
-  try { mkdirSync(entry, { mode: 0o700 }); } catch { return failed; }
-  const record: TrashRecord = { v: 1, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), deletedAt: now, ino: file.ino };
-  try { writeFileSync(join(entry, RECORD), JSON.stringify(record), { flag: "wx", mode: 0o600 }); }
-  catch { removeEntry(entry); return failed; }
+  const opened = openTrashEntry(dir, parsed, file.ino, now);
+  if ("refused" in opened) return opened;
+  const { id, entry } = opened;
   hooks.beforeMove?.();
   // Checked again just before the move: still the same file, its folder still the real one.
   const again = ordinaryFile(source);
@@ -102,8 +87,45 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
   try { renameSync(source, moved); }
   catch (error) {
     removeEntry(entry);
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? notFound : failed;
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? notFound : { refused: "failed" };
   }
+  const refused = markEntry(entry, id, moved, file, hooks);
+  if (refused) return refused;
+  return { trashed: { id, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), expiresAt: now + TRASH_MS } };
+}
+
+/** The shelf file a path names, checked as the file routes check theirs; null for anything else. */
+function shelfFileAt(workspaceDir: string, path: string): { dir: string; parsed: NonNullable<ReturnType<typeof parseShelfPath>>; parent: string; source: string; file: OrdinaryFile } | null {
+  const parsed = parseShelfPath(path);
+  if (!parsed) return null;
+  let dir: string | null;
+  try { dir = shelfDirectory(workspaceDir); } catch { return null; }
+  if (!dir) return null;
+  const parent = parsed.folder === undefined ? dir : folderPath(dir, parsed.folder);
+  if (!parent) return null;
+  const source = join(parent, parsed.name);
+  if (!source.startsWith(dir + sep)) return null;
+  const file = ordinaryFile(source);
+  return file ? { dir, parsed, parent, source, file } : null;
+}
+
+/** A new trash entry for the file, holding its record; the trash folder made first when missing. */
+function openTrashEntry(dir: string, parsed: { name: string; folder?: string }, ino: number, now: number): { id: string; entry: string } | { refused: "not_found" | "failed" } {
+  const failed = { refused: "failed" } as const;
+  try { mkdirSync(join(dir, SHELF_TRASH_DIR), { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") return failed; }
+  const trash = trashDirectory(dir);
+  if (!trash) return { refused: "not_found" };
+  const id = `${now}-${randomBytes(8).toString("hex")}`;
+  const entry = join(trash, id);
+  try { mkdirSync(entry, { mode: 0o700 }); } catch { return failed; }
+  const record: TrashRecord = { v: 1, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), deletedAt: now, ino };
+  try { writeFileSync(join(entry, RECORD), JSON.stringify(record), { flag: "wx", mode: 0o600 }); }
+  catch { removeEntry(entry); return failed; }
+  return { id, entry };
+}
+
+/** Marks the entry by what landed in it: verified when it is the file checked, else suspect. Undefined once verified. */
+function markEntry(entry: string, id: string, moved: string, file: OrdinaryFile, hooks: ShelfTrashHooks): ShelfDeleteResult | undefined {
   let landed: Stats | undefined;
   try { landed = lstatSync(moved); } catch { /* gone from the entry already */ }
   // The type and time too: an inode number freed meanwhile can be given to the stand-in.
@@ -117,7 +139,7 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
   // The mark holds the id, so a mark copied from another entry is no mark. Unwritten, the file is safe in the
   // trash but the app can neither put it back nor let it expire: said so, for a person to look at.
   try { writeFileSync(join(entry, VERIFIED), id, { flag: "wx", mode: 0o600 }); } catch { return { refused: "unverified", id }; }
-  return { trashed: { id, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), expiresAt: now + TRASH_MS } };
+  return undefined;
 }
 
 /**
@@ -307,8 +329,10 @@ function realDirectory(path: string, parent: string): string | undefined {
   } catch { return undefined; }
 }
 
+type OrdinaryFile = { ino: number; dev: number; mtimeMs: number };
+
 /** An ordinary single-link file exactly at `path`, opened without following a link and checked to be the one named. */
-function ordinaryFile(path: string): { ino: number; dev: number; mtimeMs: number } | undefined {
+function ordinaryFile(path: string): OrdinaryFile | undefined {
   let fd: number;
   try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return undefined; }
   try {

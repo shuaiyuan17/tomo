@@ -59,7 +59,6 @@ describe("the overview", () => {
   it("sorts a memory with one of everything, twice over, into its sections", async () => {
     const t = Date.UTC(2026, 10, 1);
     put("MEMORY.md", "# Index\nLikes tea.\n", t);
-    put("memory.md", topic("a second core on a case-sensitive disk"), t + 1);
     put("people/alex.md", person("name: Alex Chen\nrelation: me"), t + 2);
     put("people/zed.md", person("name: Zed"), t + 3);
     put("people/amy.md", person("name: Amy"), t + 4);

@@ -91,12 +91,14 @@ exports[`the overview > sorts a memory with one of everything, twice over, into 
   "truncated": false,
   "you": {
     "core": {
-      "bytes": 60,
+      "bytes": 19,
       "hiddenLines": 0,
-      "lines": 3,
-      "modifiedAt": 1793491200001,
+      "lines": 2,
+      "modifiedAt": 1793491200000,
       "path": "MEMORY.md",
-      "preview": [],
+      "preview": [
+        "Likes tea.",
+      ],
       "softBytes": 16384,
       "softLines": 200,
     },

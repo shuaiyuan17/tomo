@@ -69,6 +69,20 @@ it("a phone registers with Tomo, is written to from the app, and shows what Tomo
   await waitFor(() => expect(relay.pushes).toHaveLength(2));
   expect(relay.pushes[1]!.note!.body).toBe("News for the phone");
 
+  // Sent while Tomo still answers in the app: in that conversation at once, and on the phone.
+  let shownDuringTurn = "";
+  mockSdk.responseFn = async () => {
+    await agent.toolPorts.send.sendToSession("owner", "Halfway there", "dm:shuai");
+    shownDuringTurn = await (await fetch(`${page.base}/api/v1/sessions/${boot.ownerId}/messages`, { headers: page.headers() })).text();
+    return "All done";
+  };
+  expect((await say("work on it", { "x-tomo-client": "ios/1.0" })).status).toBe(202);
+  await waitFor(() => expect(relay.pushes.slice(2).map((push) => push.note!.body)).toEqual(["Halfway there", "All done"]), 10_000);
+  expect(shownDuringTurn).toContain("Halfway there");
+  expect(tg.sent).toEqual([]);
+  relay.pushes.splice(2);
+  mockSdk.responseFn = () => "Reply to the page";
+
   // From the web UI, with somebody at it: in the conversation only.
   expect((await say("hello from the page", {})).status).toBe(202);
   await waitFor(() => expect(agent.push.presence.active()).toBe(false));

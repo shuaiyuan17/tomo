@@ -225,7 +225,7 @@
   },
   "src/lcm/runner.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/mcp/config-edit.ts": {

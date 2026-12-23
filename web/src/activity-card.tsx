@@ -1,4 +1,5 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { ArrowRightIcon, BracesIcon, FilePlusIcon, FileXIcon, FolderInputIcon, NotebookPenIcon, PencilLineIcon, TextCursorInputIcon, CircleCheckIcon, CircleHelpIcon, ClockIcon, FileIcon, PlusIcon, Trash2Icon, UserRoundIcon } from "lucide-react";
 import type { ToolActivity, ToolOutcome, WebSubsession } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
@@ -275,42 +276,58 @@ function SendCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: 
 const Chip = ({ children }: { children: ReactNode }) => <span className="inline-flex max-w-full items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-[11px] text-muted-foreground">{children}</span>;
 
 type TodoRow = ToolRow & { activity: Extract<ToolActivity, { kind: "todo_add" | "todo_resolve" }> };
+type TodoActivity = TodoRow["activity"];
+type TodoResolve = Extract<TodoActivity, { kind: "todo_resolve" }>;
+/** What a to-do call did to its to-do, as its line's data attribute and a screen reader name it. */
+const todoAction = (activity: TodoActivity): keyof typeof LINE_ACTION => activity.kind === "todo_add" ? "add" : activity.action;
+/** A line's mark: the running mark, a question while its outcome is unknown, else what the call did. */
+function todoIcon(state: CardState, activity: TodoActivity) {
+  if (state === "running") return RunningMark;
+  if (state === "unknown") return CircleHelpIcon;
+  return activity.kind === "todo_add" ? PlusIcon : RESOLVED[activity.action].icon;
+}
+/** A resolve's small print, by what it did. */
+const RESOLVE_PRINT: { [A in TodoResolve["action"]]: (activity: TodoResolve, outcome: ToolOutcome, t: TFunction<"activity">) => string[] } = {
+  done: (activity) => activity.evidence ? [activity.evidence] : [],
+  drop: (activity) => activity.reason ? [activity.reason] : [],
+  snooze: (activity, outcome, t) => {
+    const small: string[] = [];
+    const until = outcome.review ?? activity.until;
+    if (until) small.push(t("card.todoUntil", { date: until }));
+    if (outcome.snoozes && outcome.maxSnoozes) small.push(t("card.todoSnoozes", { count: outcome.snoozes, max: outcome.maxSnoozes }));
+    if (activity.reason) small.push(activity.reason);
+    return small;
+  },
+  handoff: (activity, _outcome, t) => activity.next ? [t("card.todoNext", { next: activity.next })] : [],
+};
+/** The small print under a line: an add's next step, who it waits on and its date; a resolve's by what it did. None for a failed call. */
+function todoSmallPrint(activity: TodoActivity, outcome: ToolOutcome, state: CardState, t: TFunction<"activity">): string[] {
+  if (state === "error") return [];
+  if (activity.kind === "todo_resolve") return RESOLVE_PRINT[activity.action](activity, outcome, t);
+  const small: string[] = [t("card.todoNext", { next: activity.next }), t(WAITING[activity.waitingOn])];
+  const date = outcome.review ?? activity.reviewIn;
+  if (date) small.push(outcome.due ? t("card.todoDue", { date }) : t("card.todoReview", { date }));
+  return small;
+}
+
 /** One to-do call as a line of the card: what it did to which to-do, and the small print under it. */
 function TodoLine({ row, state, alone }: { row: TodoRow; state: CardState; alone: boolean }) {
   const { t } = useTranslation("activity");
   const activity = row.activity;
   const outcome: ToolOutcome = row.result?.outcome ?? {};
   const add = activity.kind === "todo_add";
-  const resolved = activity.kind === "todo_resolve" ? RESOLVED[activity.action] : undefined;
-  const Icon = state === "running" ? RunningMark : state === "unknown" ? CircleHelpIcon : add ? PlusIcon : resolved!.icon;
+  const Icon = todoIcon(state, activity);
   const id = outcome.id ?? (activity.kind === "todo_resolve" ? activity.id : undefined);
   // A resolve's title is the tool's printed words verbatim (title, and its next step after " · next: " when that differs):
   // English like every tool's own text here, and never re-split, since a title can hold the same marker.
   const title = add ? activity.title : outcome.title;
   const struck = state === "done" && (activity.kind === "todo_resolve" && (activity.action === "done" || activity.action === "drop"));
-  const date = outcome.review ?? (add ? activity.reviewIn : undefined);
-  const small: string[] = [];
-  if (state === "done" || state === "running" || state === "unknown") {
-    if (add) {
-      small.push(t("card.todoNext", { next: activity.next }), t(WAITING[activity.waitingOn]));
-      if (date) small.push(outcome.due ? t("card.todoDue", { date }) : t("card.todoReview", { date }));
-    } else if (activity.kind === "todo_resolve") {
-      if (activity.action === "done" && activity.evidence) small.push(activity.evidence);
-      if (activity.action === "drop" && activity.reason) small.push(activity.reason);
-      if (activity.action === "snooze") {
-        const until = outcome.review ?? activity.until;
-        if (until) small.push(t("card.todoUntil", { date: until }));
-        if (outcome.snoozes && outcome.maxSnoozes) small.push(t("card.todoSnoozes", { count: outcome.snoozes, max: outcome.maxSnoozes }));
-        if (activity.reason) small.push(activity.reason);
-      }
-      if (activity.action === "handoff" && activity.next) small.push(t("card.todoNext", { next: activity.next }));
-    }
-  }
-  return <li data-todo-line={add ? "add" : activity.kind === "todo_resolve" ? activity.action : undefined} data-state={state} className="flex min-w-0 gap-2 py-0.5">
+  const small = todoSmallPrint(activity, outcome, state, t);
+  return <li data-todo-line={todoAction(activity)} data-state={state} className="flex min-w-0 gap-2 py-0.5">
     <span aria-hidden="true" className={cn("mt-[3px] grid size-3.5 shrink-0 place-items-center [&_svg]:size-3.5", state === "error" ? "text-destructive" : "text-muted-foreground")}><Icon /></span>
     <div className="min-w-0 flex-1">
       <p className={cn("m-0 text-[13px] leading-snug [overflow-wrap:anywhere]", state === "error" ? "text-destructive" : "text-foreground", state === "running" && "shimmer")}>
-        <span className="sr-only">{t("card.lineSr", { action: t(LINE_ACTION[add ? "add" : activity.kind === "todo_resolve" ? activity.action : "add"]), state: t(LINE_STATE[state]) })} </span>
+        <span className="sr-only">{t("card.lineSr", { action: t(LINE_ACTION[todoAction(activity)]), state: t(LINE_STATE[state]) })} </span>
         {id && <IdPill id={id} className="mr-1.5 align-[1px]" />}
         <span className={cn(struck && "line-through decoration-muted-foreground/50")}>{title}</span></p>
       {state === "error" && row.result?.reason && <p className="m-0 mt-0.5 text-[12px] text-destructive [overflow-wrap:anywhere]">

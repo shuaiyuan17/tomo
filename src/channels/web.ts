@@ -1436,67 +1436,94 @@ export class WebChannel implements Channel {
       return;
     }
     const sessionId = this.sessionId(event.sessionKey);
-    if (!sessionId) return;
-    if (event.type === "turn.join") {
-      const receipt = this.receipts.get(event.requestId);
-      if (receipt) {
-        receipt.request.responseTurnId = event.turnId; receipt.request.joined = true;
-        if (event.echoed) receipt.taken = true;
-        this.state(event.requestId, "running");
+    if (sessionId) this.observeSession(sessionId, event.sessionKey, event);
+  }
+
+  /** An event of a session the page shows (the owner's DM, a group, a space). */
+  private observeSession(sessionId: string, sessionKey: string, event: WatchEvent): void {
+    switch (event.type) {
+      case "turn.join": this.joinTurn(event); break;
+      case "turn.handoff": {
+        const receipt = this.receipts.get(event.requestId);
+        if (receipt && !receipt.settled) { receipt.request.handedOff = true; this.state(event.requestId, "running"); }
+        break;
       }
-    } else if (event.type === "turn.handoff") {
-      const receipt = this.receipts.get(event.requestId);
-      if (receipt && !receipt.settled) { receipt.request.handedOff = true; this.state(event.requestId, "running"); }
-    } else if (event.type === "turn.requeue") {
-      const receipt = this.receipts.get(event.requestId);
-      if (receipt && !receipt.settled) this.state(event.requestId, "queued");
-    } else if (event.type === "read") {
+      case "turn.requeue": {
+        const receipt = this.receipts.get(event.requestId);
+        if (receipt && !receipt.settled) this.state(event.requestId, "queued");
+        break;
+      }
       // A read receipt changes no state and is not journaled. Owner only:
       // web requests only ever run there.
-      if (sessionId !== this.ownerId) return;
-      for (const requestId of event.requestIds) {
-        const receipt = this.receipts.get(requestId);
-        if (!receipt || receipt.request.read) continue;
-        receipt.request.read = true;
-        this.events.publish({ type: "request", request: { ...receipt.request } });
-      }
-    } else if (event.type === "turn.start") {
-      // A new turn makes the last one's suggestion stale.
-      this.publishQuietly({ type: "turn", sessionId, status: null });
-      this.setSuggestion(sessionId, null);
-      if (event.requestId && this.receipts.has(event.requestId)) this.state(event.requestId, "running");
-    } else if (event.type === "turn.end" && event.requestId) {
-      // Cut short after the SDK had it: "may have run", not "failed", which
-      // invites a double run. Unless the model provably took it in (echoed or
-      // read; an assumed join is no proof): then it was received.
-      const receipt = this.receipts.get(event.requestId);
-      const taken = receipt?.taken === true || receipt?.request.read === true;
-      if (event.uncertain && !(event.ok && taken)) this.state(event.requestId, "unknown");
-      else if (this.request(event.requestId).state !== "failed") this.state(event.requestId, event.ok ? "completed" : "failed");
-      if (receipt) { receipt.settled = true; this.clearRequestText(receipt); }
-      this.blocks = this.blocks.filter((block) => block.requestId !== event.requestId);
-      this.blockBytes = this.blocks.reduce((sum, block) => sum + Buffer.byteLength(JSON.stringify(block)), 0);
-      this.events.publish({ type: "invalidate", sessionId });
-    } else if (event.type === "compact") {
-      const list = this.compactions.get(sessionId) ?? [];
-      list.push({ timestamp: event.ts, ...(event.preTokens !== undefined ? { preTokens: event.preTokens } : {}),
-        ...(event.postTokens !== undefined ? { postTokens: event.postTokens } : {}) });
-      if (list.length > 50) list.shift();
-      if (!this.compactions.has(sessionId) && this.compactions.size >= 256) this.compactions.delete(this.compactions.keys().next().value!);
-      this.compactions.set(sessionId, list);
-      this.events.publish({ type: "invalidate", sessionId });
-    } else if (event.type === "transcript" || event.type === "turn.stats") {
-      this.events.publish({ type: "invalidate", sessionId });
-    } else if (event.type === "tasks") {
-      this.observeTasks(event.sessionKey, event);
-    } else if (event.type === "tool.start" || event.type === "tool.end") {
-      // A subagent's calls are its own task's: they would stand in for the call that started it.
-      if (event.agent) return;
-      this.events.publish({ type: "tool", sessionId, tool: event.tool.slice(0, 128),
-        ...(event.toolUseId ? { toolUseId: event.toolUseId.slice(0, 128) } : {}),
-        state: event.type === "tool.start" ? "started" : event.ok ? "completed" : "failed",
-        ...(event.type === "tool.start" && event.title && sessionId === this.ownerId ? { title: event.title } : {}) });
+      case "read": if (sessionId === this.ownerId) this.markRead(event.requestIds); break;
+      case "turn.start":
+        // A new turn makes the last one's suggestion stale.
+        this.publishQuietly({ type: "turn", sessionId, status: null });
+        this.setSuggestion(sessionId, null);
+        if (event.requestId && this.receipts.has(event.requestId)) this.state(event.requestId, "running");
+        break;
+      case "turn.end": if (event.requestId) this.endTurn(sessionId, event.requestId, event); break;
+      case "compact": this.recordCompaction(sessionId, event); break;
+      case "transcript":
+      case "turn.stats": this.events.publish({ type: "invalidate", sessionId }); break;
+      case "tasks": this.observeTasks(sessionKey, event); break;
+      case "tool.start":
+      case "tool.end":
+        // A subagent's calls are its own task's: they would stand in for the call that started it.
+        if (!event.agent) this.publishTool(sessionId, event);
+        break;
+      default: break;
     }
+  }
+
+  private joinTurn(event: Extract<WatchEvent, { type: "turn.join" }>): void {
+    const receipt = this.receipts.get(event.requestId);
+    if (!receipt) return;
+    receipt.request.responseTurnId = event.turnId; receipt.request.joined = true;
+    if (event.echoed) receipt.taken = true;
+    this.state(event.requestId, "running");
+  }
+
+  private markRead(requestIds: readonly string[]): void {
+    for (const requestId of requestIds) {
+      const receipt = this.receipts.get(requestId);
+      if (!receipt || receipt.request.read) continue;
+      receipt.request.read = true;
+      this.events.publish({ type: "request", request: { ...receipt.request } });
+    }
+  }
+
+  private endTurn(sessionId: string, requestId: string, event: Extract<WatchEvent, { type: "turn.end" }>): void {
+    // Cut short after the SDK had it: "may have run", not "failed", which
+    // invites a double run. Unless the model provably took it in (echoed or
+    // read; an assumed join is no proof): then it was received.
+    const receipt = this.receipts.get(requestId);
+    const taken = receipt?.taken === true || receipt?.request.read === true;
+    if (event.uncertain && !(event.ok && taken)) this.state(requestId, "unknown");
+    else if (this.request(requestId).state !== "failed") this.state(requestId, event.ok ? "completed" : "failed");
+    if (receipt) { receipt.settled = true; this.clearRequestText(receipt); }
+    this.blocks = this.blocks.filter((block) => block.requestId !== requestId);
+    this.blockBytes = this.blocks.reduce((sum, block) => sum + Buffer.byteLength(JSON.stringify(block)), 0);
+    this.events.publish({ type: "invalidate", sessionId });
+  }
+
+  /** The last 50 per session, for the last 256 sessions. */
+  private recordCompaction(sessionId: string, event: Extract<WatchEvent, { type: "compact" }>): void {
+    const list = this.compactions.get(sessionId) ?? [];
+    list.push({ timestamp: event.ts, ...(event.preTokens !== undefined ? { preTokens: event.preTokens } : {}),
+      ...(event.postTokens !== undefined ? { postTokens: event.postTokens } : {}) });
+    if (list.length > 50) list.shift();
+    if (!this.compactions.has(sessionId) && this.compactions.size >= 256) this.compactions.delete(this.compactions.keys().next().value!);
+    this.compactions.set(sessionId, list);
+    this.events.publish({ type: "invalidate", sessionId });
+  }
+
+  /** A tool call's start or end; its title only for the owner's own conversation. */
+  private publishTool(sessionId: string, event: Extract<WatchEvent, { type: "tool.start" | "tool.end" }>): void {
+    this.events.publish({ type: "tool", sessionId, tool: event.tool.slice(0, 128),
+      ...(event.toolUseId ? { toolUseId: event.toolUseId.slice(0, 128) } : {}),
+      state: event.type === "tool.start" ? "started" : event.ok ? "completed" : "failed",
+      ...(event.type === "tool.start" && event.title && sessionId === this.ownerId ? { title: event.title } : {}) });
   }
 }
 

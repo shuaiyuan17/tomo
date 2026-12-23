@@ -294,6 +294,48 @@ describe("pruneTools", () => {
       expect(afterResult.message.content[2].content).toMatch(/^\[pruned/);
     });
 
+    it("every block it passes over, at the default size, dry and for real", () => {
+      const small = "s".repeat(100);
+      const big = "B".repeat(600);
+      const use = mkToolUseEvent(null, "t-read", "Read");
+      const results = {
+        ...mkToolResultEvent(use.uuid, "t-read", ""),
+        message: { role: "user", content: [
+          { type: "tool_result", tool_use_id: 7, content: big },
+          { type: "tool_result", tool_use_id: "t-read", content: { not: "text" } },
+          { type: "tool_result", tool_use_id: "t-read", content: small },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: small } },
+          { type: "image", source: { type: "url", url: "https://example.com/x.png" } },
+          { type: "image", source: { type: "base64", data: big } },
+          { type: "text", text: big },
+        ] },
+      };
+      const smallPreview = { ...mkUserEvent(results.uuid, "small"), toolUseResult: { type: "image", file: { base64: small, type: "image/png" } } };
+      const dataPreview = { ...mkUserEvent(smallPreview.uuid, "data"), toolUseResult: { type: "image", file: { data: big, media_type: "image/gif" } } };
+      writeEvents(path, [use, results, smallPreview, dataPreview]);
+      const before = readFileSync(path, "utf-8");
+      const expected = [
+        { category: "tool", tool: "unknown", originalSize: 600 },
+        { category: "image", mediaType: "image/unknown", originalSize: 600 },
+        { category: "image", mediaType: "image/gif", originalSize: 600 },
+      ];
+
+      const dry = pruneTools({ sdkSessionId: sessionId, dryRun: true });
+      expect(dry).toEqual({ success: true, pruned: expected, totalCharsRemoved: 1800 });
+      expect(readFileSync(path, "utf-8")).toBe(before);
+
+      expect(pruneTools({ sdkSessionId: sessionId })).toEqual({ success: true, pruned: expected, totalCharsRemoved: 1800 });
+      const after = readFileSync(path, "utf-8").trimEnd().split("\n").map((l) => JSON.parse(l));
+      expect(after[1].message.content).toEqual([
+        { type: "tool_result", tool_use_id: 7, content: "[pruned — 600 chars from unknown]" },
+        ...results.message.content.slice(1, 5),
+        { type: "text", text: "[pruned — image/unknown, 1KB base64]" },
+        { type: "text", text: big },
+      ]);
+      expect(after[2]).toEqual(smallPreview);
+      expect(after[3].toolUseResult).toEqual({ type: "text", text: "[pruned — image/gif, 1KB base64]" });
+    });
+
     it("names a tool \"unknown\" when its tool_use has a name that is not a string", () => {
       const use = {
         ...mkToolUseEvent(null, "t-odd", "Read"),

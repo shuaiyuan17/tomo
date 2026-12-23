@@ -310,7 +310,7 @@ describe("LiveSession background-task tracking", () => {
     }
   });
 
-  it("marks a drain as awaiting the report turn; a user turn doesn't clear it, an SDK-initiated one does", async () => {
+  it("marks a drain as awaiting the report turn; a user turn doesn't clear it, the report's own turn does", async () => {
     const factory = vi.fn(() => ({ resolve: () => {}, reject: () => {}, onBlock: () => {} }));
     const session = new LiveSession({} as never, "dm:owner", factory);
     const harness = harnessRef.current!;
@@ -333,9 +333,12 @@ describe("LiveSession background-task tracking", () => {
     harness.pushEvent(resultEvent());
     await turn;
 
-    // The SDK-initiated report turn clears it.
+    // Which run a turn of the CLI's own reports is known from its result.
     harness.pushEvent(assistantEvent("the review finished"));
     await waitFor(() => factory.mock.calls.length === 1);
+    expect(session.isAwaitingTaskReport()).toBe(true);
+    harness.pushEvent({ ...resultEvent(), origin: reportOrigin("a1") });
+    await waitFor(() => !session.isBusy());
     expect(session.isAwaitingTaskReport()).toBe(false);
     session.close();
   });
@@ -354,18 +357,23 @@ describe("LiveSession background-task tracking", () => {
     type: "user", session_id: "s", uuid: "u-fold", parent_tool_use_id: null, isReplay: true, origin: reportOrigin(runId),
     message: { role: "user", content: `<task-notification>\n<task-id>task-${runId}</task-id>\n</task-notification>` },
   });
-  /** A session with a user turn running, so nothing the CLI sends is a turn of its own. */
-  async function midTurn() {
+  function pushing() {
     let handled = 0;
-    const { session, harness } = makeSession({ onInit: () => { handled++; } });
-    const turn = session.send({ text: "go", onBlock: () => {} });
-    await waitFor(() => harness.inputs.length === 1);
+    const session = new LiveSession({} as never, "test:session", () => ({ resolve: () => {}, reject: () => {}, onBlock: () => {} }), { onInit: () => { handled++; } });
+    const harness = harnessRef.current!;
     /** Push frames and wait until all are handled: `init` changes no task state and calls back. */
     const push = async (...events: AnyEvent[]) => {
       const before = handled;
       for (const event of [...events, { type: "system", subtype: "init", session_id: "s" }]) harness.pushEvent(event);
       await waitFor(() => handled > before);
     };
+    return { session, harness, push };
+  }
+  /** A session with a user turn running, so nothing the CLI sends is a turn of its own. */
+  async function midTurn() {
+    const { session, harness, push } = pushing();
+    const turn = session.send({ text: "go", onBlock: () => {} });
+    await waitFor(() => harness.inputs.length === 1);
     const finish = async () => { harness.pushEvent(resultEvent()); await turn; session.close(); };
     return { session, push, finish };
   }
@@ -410,6 +418,45 @@ describe("LiveSession background-task tracking", () => {
     await push(ended("r1", "completed"), level(["r3", "local_bash"]));
     await push(ended("r3", "stopped"), level());
     expect(session.hasActiveBackgroundTasks()).toBe(false);
+    expect(session.isAwaitingTaskReport()).toBe(true);
+    await push(folded("r1"));
+    expect(session.isAwaitingTaskReport()).toBe(false);
+    await finish();
+  });
+
+  it("two reports due, each with a turn of its own: the first turn settles only its own", async () => {
+    const { session, push } = pushing();
+    await push(level(["r1", "local_bash"], ["r2", "local_bash"]));
+    await push(ended("r1", "completed"), level(["r2", "local_bash"]));
+    await push(ended("r2", "completed"), level());
+    await push(assistantEvent("one is done"));
+    expect(session.isBusy()).toBe(true);
+    expect(session.isAwaitingTaskReport()).toBe(true);
+    await push({ ...resultEvent(), origin: reportOrigin("r1") });
+    expect(session.isBusy()).toBe(false);
+    expect(session.isAwaitingTaskReport()).toBe(true);
+    await push(assistantEvent("both are done"), { ...resultEvent(), origin: reportOrigin("r2") });
+    expect(session.isAwaitingTaskReport()).toBe(false);
+    session.close();
+  });
+
+  it("a turn for a Monitor's event settles no task's report", async () => {
+    const { session, push } = pushing();
+    await push(level(["r1", "local_bash"], ["m1", "local_bash"]));
+    await push(ended("r1", "completed"), level(["m1", "local_bash"]));
+    await push(assistantEvent("tick"), { ...resultEvent(), origin: { kind: "task-notification", producer: "session-task" } });
+    expect(session.isAwaitingTaskReport()).toBe(true);
+    await push(assistantEvent("done"), { ...resultEvent(), origin: reportOrigin("r1") });
+    expect(session.isAwaitingTaskReport()).toBe(false);
+    session.close();
+  });
+
+  it("a task that goes on under a new run still owes the last run's report", async () => {
+    const { session, push, finish } = await midTurn();
+    const run = (runId: string) => ({ type: "system", subtype: "background_tasks_changed", session_id: "s", uuid: "u-run",
+      tasks: [{ task_id: "a1", run_id: runId, task_type: "local_agent", description: "work" }] });
+    await push(run("r1"));
+    await push(run("r2"));
     expect(session.isAwaitingTaskReport()).toBe(true);
     await push(folded("r1"));
     expect(session.isAwaitingTaskReport()).toBe(false);

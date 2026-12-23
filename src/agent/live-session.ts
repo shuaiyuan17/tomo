@@ -478,9 +478,8 @@ export class LiveSession implements RuntimeSession {
     });
   }
 
-  /** Wake turn-start waiters on any claim; only an SDK-initiated turn counts as the task reports. */
-  private onTurnClaimed(sdkInitiated = false): void {
-    if (sdkInitiated) this.dueTaskReports.clear();
+  /** Wake turn-start waiters on any claim. */
+  private onTurnClaimed(): void {
     const waiters = this.turnStartWaiters;
     this.turnStartWaiters = [];
     for (const w of waiters) w();
@@ -568,7 +567,7 @@ export class LiveSession implements RuntimeSession {
     const req = this.unownedTurnFactory?.();
     if (!req) return null;
     this.currentRequest = req;
-    this.onTurnClaimed(true);
+    this.onTurnClaimed();
     this.unownedTurnDropLogged = false;
     this.refreshActivityTimeout();
     log.info({ session: this.sessionKey, reason }, "Routing unowned SDK turn to default delivery target");
@@ -907,7 +906,8 @@ export class LiveSession implements RuntimeSession {
     }
 
     // A task report names its run in `origin`: on the replayed message when it
-    // was folded into a turn, on the result when it had a turn of its own.
+    // was folded into a turn, on the result when it had a turn of its own. A
+    // turn for a Monitor's event has no run id: it reports no task's end.
     if ((event.type === "user" || event.type === "result") && event.origin?.kind === "task-notification" && event.origin.runId) {
       this.dueTaskReports.delete(event.origin.runId);
     }
@@ -952,7 +952,7 @@ export class LiveSession implements RuntimeSession {
       const before = this.backgroundTasks;
       this.backgroundTasks = new Map(tasks.filter((t) => !t.ambient).map((t) => [t.task_id, { runId: t.run_id ?? t.task_id, taskType: t.task_type }]));
       this.ambientTaskIds = new Set(tasks.filter((t) => t.ambient).map((t) => t.task_id));
-      for (const [id, { runId }] of before) if (!this.backgroundTasks.has(id)) this.dueTaskReports.set(runId, Date.now());
+      for (const [id, { runId }] of before) if (this.backgroundTasks.get(id)?.runId !== runId) this.dueTaskReports.set(runId, Date.now());
       if (this.backgroundTasks.size === 0) {
         this.notifyBackgroundIdle();
       }

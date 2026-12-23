@@ -8,7 +8,7 @@ import { WebChannel } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
 import { isImageFiledFor } from "../src/channels/imageStore.js";
 import { imageSessionKeys, imagePaths, WEB_IMAGE_KEY } from "../src/web/data.js";
-import { neutralizeMarker } from "../src/channels/web.js";
+import { neutralizeMarker } from "../src/channels/web-message.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { WebRequestJournal } from "../src/web/request-journal.js";
 import { ONE_PIXEL_PNG } from "./helpers/png.js";

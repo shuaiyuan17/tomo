@@ -25,12 +25,15 @@ symlinkSync(join(mem, "travel.md"), join(mem, "link.md"));
 // A hard link: read as not a plain file, so left out.
 linkSync(join(mem, "work", "a.md"), join(mem, "hard.md"));
 
-function collect(opts: Omit<CollectOptions, "memoryDir">) {
-  const { entries, truncated, unreadableDirs } = collectMemoryFiles({ memoryDir: mem, ...opts });
+/** The options a case sets; private memory is let in unless it says otherwise. */
+type CaseOptions = Omit<CollectOptions, "memoryDir" | "excludePrivate"> & { excludePrivate?: boolean };
+
+function collect(opts: CaseOptions) {
+  const { entries, truncated, unreadableDirs } = collectMemoryFiles({ memoryDir: mem, excludePrivate: false, ...opts });
   return { entries: entries.map(({ content, ...e }) => ({ ...e, ...(content ? { content: content.length } : {}) })), truncated, unreadableDirs };
 }
 
-const CASES: Record<string, Omit<CollectOptions, "memoryDir">> = {
+const CASES: Record<string, CaseOptions> = {
   plain: {},
   cores: { includeCores: true },
   unlisted: { includeUnlisted: true },

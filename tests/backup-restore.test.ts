@@ -640,7 +640,7 @@ describe("restoreLegsStaged — leftovers and the paths a swap can fail on", () 
 
   it("passes on a StagedRestoreError a leg's prepare step throws, as it is", () => {
     const { legs, live } = unitFixture();
-    const own = new StagedRestoreError("prepare refused", { rollbackClean: false, recovery: [{ label: "x", dest: "y", occupiedBy: "z", preRestore: "w" }] });
+    const own = new StagedRestoreError("prepare refused", { rollbackClean: false, recovery: [{ label: "x", dest: "y", occupiedBy: "nothing", preRestore: "w" }] });
     let thrown: unknown;
     try {
       restoreLegsStaged([legs[0], { ...legs[1], prepare: () => { throw own; } }], { freeSpace: () => null });

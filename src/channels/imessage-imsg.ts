@@ -14,14 +14,14 @@ import { ChatDbServiceLookup, ChatDbUnreadableError, type ServiceLookup } from "
 import { isStickerStagingRefusal, stickerStagingDiagnosis } from "./imsg-sticker-staging.js";
 import { isImessageGroupGuid, normalizeImessageHandle } from "../sessions/keys.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
-import { ImsgAttachmentIntake } from "./imsg-inbound-attachments.js";
+import { ImsgAttachmentIntake, type LoadedAttachments } from "./imsg-inbound-attachments.js";
 import { DEFAULT_CHAT_DB_PATH, DELIVERY_OUTCOME_UNKNOWN, ImsgRpcClient, ImsgRpcResponseError } from "./imsg-rpc.js";
 import { errorMessage } from "../error-text.js";
 import { ATTACHMENT_SEND, OwnAddressWatch, SelfEchoGuard, destinationOfMessage, recentReceivingAddresses } from "./imsg-self-echo.js";
 import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboundRowAfter } from "./imsg-inbound-watchdog.js";
-import { composeInboundText, isImessageService, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
+import { composeInboundText, isImessageService, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields, type WatchRowCommand } from "./imsg-watch-row.js";
 import { realPathOf, replyFiles, shelfLinksFor, type ReplyFiles, type ShelfAttachment, type ShelfLinkOptions, type ShelfLinkPlan } from "./shelf-links.js";
 
 const TEXT_CHUNK_LIMIT = 4000;
@@ -725,8 +725,12 @@ export class ImsgChannel implements Channel {
       return;
     }
 
-    const origin = this.newMessageOrigin(row, rowId);
-    if (!origin) return;
+    const verdict = this.newRowVerdict(row);
+    if ("drop" in verdict) {
+      this.dropRow(row, rowId, verdict.drop);
+      return;
+    }
+    const { origin } = verdict;
 
     const slashCommand = parseWatchRowCommand(text);
     if (slashCommand) {
@@ -790,8 +794,7 @@ export class ImsgChannel implements Channel {
   }
 
   /** A command row: every command handler runs it, then it is committed, unless a replay owns it by then. */
-  private async runCommandRow(slashCommand: NonNullable<ReturnType<typeof parseWatchRowCommand>>, row: ImsgWatchRowFields, senderId: string | undefined,
-    rowId: number, generation: number): Promise<void> {
+  private async runCommandRow(slashCommand: WatchRowCommand, row: ImsgWatchRowFields, senderId: string | undefined, rowId: number, generation: number): Promise<void> {
     for (const handler of this.commandHandlers) {
       // A throw goes to recoverFromGap, so the command row replays rather than being skipped.
       await handler(slashCommand.command, row.chatGuid, row.senderName, slashCommand.args, senderId);
@@ -804,35 +807,28 @@ export class ImsgChannel implements Channel {
   }
 
   /**
-   * Who a row someone else sent is from, when it is a new message. Undefined
-   * when it is Tomo's own words coming back, a replay, or not over iMessage:
-   * the row is then passed (the cursor advanced, the GUID recorded where it
-   * had to be).
+   * Whether a row someone else sent is a new message, and who it is from; or
+   * why it is dropped: Tomo's own words coming back, a replay, or not over
+   * iMessage. Changes no cursor and records no GUID (`dropRow` does).
    */
-  private newMessageOrigin(row: ImsgWatchRowFields, rowId: number): RowOrigin | undefined {
-    const { guid } = row;
+  private newRowVerdict(row: ImsgWatchRowFields): { origin: RowOrigin } | { drop: "self-echo" | "replay" | "not-imessage" } {
     // Received at one of the owner's own addresses: this Mac's account holds it.
     if (row.destination) this.ownAddressWatch.noteReceivedAt(row.destination);
     // Tomo's own words coming back (imsg-self-echo.ts): never a message, or
     // Tomo would answer itself without end.
-    if (this.selfEcho.check(row)) {
-      if (guid) this.messageGuidDedupe.record(guid);
-      this.rpc.advanceCursor(rowId);
-      return undefined;
-    }
+    if (this.selfEcho.check(row)) return { drop: "self-echo" };
     // Second layer behind the rowid cursor (see MessageGuidDedupeStore). Only
     // a check here: the GUID is recorded after dispatch.
-    if (guid && this.messageGuidDedupe.has(guid)) {
-      log.debug({ guid }, "Dropping replayed imsg message (guid already seen)");
-      this.rpc.advanceCursor(rowId);
-      return undefined;
-    }
+    if (row.guid && this.messageGuidDedupe.has(row.guid)) return { drop: "replay" };
     const origin = this.rowOrigin(row);
-    if (!origin) {
-      if (guid) this.messageGuidDedupe.record(guid);
-      this.rpc.advanceCursor(rowId);
-    }
-    return origin;
+    return origin ? { origin } : { drop: "not-imessage" };
+  }
+
+  /** Passes a dropped row: the cursor advances, and its GUID is recorded unless it is already (a replay). */
+  private dropRow(row: ImsgWatchRowFields, rowId: number, why: "self-echo" | "replay" | "not-imessage"): void {
+    if (why === "replay") log.debug({ guid: row.guid }, "Dropping replayed imsg message (guid already seen)");
+    else if (row.guid) this.messageGuidDedupe.record(row.guid);
+    this.rpc.advanceCursor(rowId);
   }
 
   /**
@@ -840,7 +836,7 @@ export class ImsgChannel implements Channel {
    * pending and re-checked after dispatch), and its audio transcribed on this
    * Mac, bounded per message; a failure leaves the file notice alone.
    */
-  private async loadRowAttachments(rawAttachments: Array<Record<string, unknown>>, chatGuid: string, isGroup: boolean) {
+  private async loadRowAttachments(rawAttachments: Array<Record<string, unknown>>, chatGuid: string, isGroup: boolean): Promise<RowAttachments> {
     const loaded = await this.intake.loadAttachments(rawAttachments, chatGuid, { isGroup });
     const voice = [...loaded.files, ...loaded.waitingFiles].some((file) => isAudioAttachment(file.mimeType, file.filename));
     const voiceMarker = voice ? await voiceTranscriptMarkers(loaded.files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
@@ -864,7 +860,7 @@ export class ImsgChannel implements Channel {
    * it carries ahead of it. Undefined when it says nothing (no text, no
    * attachment). `pending`: the deferred attachments a watch follows up on.
    */
-  private watchRowMessage(data: Record<string, unknown>, row: ImsgWatchRowFields, origin: RowOrigin, loaded: Awaited<ReturnType<ImsgChannel["loadRowAttachments"]>>,
+  private watchRowMessage(data: Record<string, unknown>, row: ImsgWatchRowFields, origin: RowOrigin, loaded: RowAttachments,
     rawAttachments: Array<Record<string, unknown>>, pending: Array<Record<string, unknown>>): IncomingMessage | undefined {
     const { chatGuid, text, threadOriginatorGuid } = row;
     const { images, documents, oversized } = loaded;
@@ -1307,6 +1303,12 @@ export class ImsgChannel implements Channel {
     }
     return { senderId: undefined, service };
   }
+}
+
+/** A row's attachments as loaded, with whether one is a voice message and its transcript markers. */
+interface RowAttachments extends LoadedAttachments {
+  voice: boolean;
+  voiceMarker: string;
 }
 
 /** Who an inbound row may speak as, and the service it came over (ImsgChannel.rowOrigin). */

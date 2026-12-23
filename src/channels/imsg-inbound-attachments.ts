@@ -140,6 +140,24 @@ export interface ImsgAttachmentIntakeDeps {
   appendToWatchChain(build: (tail: Promise<void>) => Promise<void>): Promise<void>;
 }
 
+/** A message's attachments once loaded (`ImsgAttachmentIntake.loadAttachments`). */
+export interface LoadedAttachments {
+  images: ImageAttachment[];
+  documents: DocumentAttachment[];
+  files: SavedFileNotice[];
+  /** Attachments that are not on disk yet (still downloading). A file among them also has its notice in `waitingFiles`. */
+  deferred: Array<Record<string, unknown>>;
+  /** What to say about each deferred file when nothing will follow up on it (see {@link waitingNotices}). */
+  waitingFiles: SavedFileNotice[];
+  /** Image/document attachments whose read/store threw. */
+  failed: Array<Record<string, unknown>>;
+  /** Image/document attachments too large to load. Each has a notice in `files`. */
+  oversized: Array<Record<string, unknown>>;
+}
+
+/** An attachment found on disk: which of its paths, its size, and whether the file is empty. */
+type OnDiskAttachment = { att: Record<string, unknown>; path: string; size: number; empty: boolean };
+
 /** Inbound attachment loading (HEIC conversion, the file store) and the watch for attachments that land after their message. */
 export class ImsgAttachmentIntake {
   private readonly imageStoreBaseDir: string | undefined;
@@ -478,7 +496,7 @@ export class ImsgAttachmentIntake {
   }
 
   /** One pending attachment by chat.db's transfer state when there is one, else by its size held across two polls. */
-  private pendingVerdict(pending: DeferredAttachment, onDisk: Parameters<typeof shortOfDeclaredSize>[0] | null, size: number | null, state: number | null): "ready" | "failed" | "waiting" {
+  private pendingVerdict(pending: DeferredAttachment, onDisk: OnDiskAttachment | null, size: number | null, state: number | null): "ready" | "failed" | "waiting" {
     if (state !== null) {
       if (state === TRANSFER_STATE_FAILED) return "failed";
       // Complete and empty: an empty file, if a file is what was sent.
@@ -727,23 +745,8 @@ export class ImsgAttachmentIntake {
    * imsg's stale `missing` is ignored and a large file may be copied (the first
    * pass holds up every chat). `cancelled` stops a copy.
    */
-  async loadAttachments(
-    attachments: Array<Record<string, unknown>>,
-    chatGuid: string,
-    options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean } = {},
-  ): Promise<{
-    images: ImageAttachment[];
-    documents: DocumentAttachment[];
-    files: SavedFileNotice[];
-    /** Attachments that are not on disk yet (still downloading). A file among them also has its notice in `waitingFiles`. */
-    deferred: Array<Record<string, unknown>>;
-    /** What to say about each deferred file when nothing will follow up on it (see {@link waitingNotices}). */
-    waitingFiles: SavedFileNotice[];
-    /** Image/document attachments whose read/store threw. */
-    failed: Array<Record<string, unknown>>;
-    /** Image/document attachments too large to load. Each has a notice in `files`. */
-    oversized: Array<Record<string, unknown>>;
-  }> {
+  async loadAttachments(attachments: Array<Record<string, unknown>>, chatGuid: string,
+    options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean } = {}): Promise<LoadedAttachments> {
     const images: ImageAttachment[] = [];
     const documents: DocumentAttachment[] = [];
     const files: SavedFileNotice[] = [];
@@ -854,7 +857,7 @@ export class ImsgAttachmentIntake {
    */
   private async resolveOnDiskAttachment(
     att: Record<string, unknown>,
-  ): Promise<{ att: Record<string, unknown>; path: string; size: number; empty: boolean } | null> {
+  ): Promise<OnDiskAttachment | null> {
     const converted = typeof att.converted_path === "string" ? att.converted_path : "";
     const convertedStat = converted ? await this.fileStat(converted) : null;
     if (convertedStat) return { att, path: converted, ...convertedStat };

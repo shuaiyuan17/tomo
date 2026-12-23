@@ -37,7 +37,7 @@ const DAY_MS = 24 * HOUR_MS;
 /** Per UTC day when it holds all day, else per hour, else per instant. */
 function offsetAt(ts: number, timeZone: string): number {
   let zone = offsets.get(timeZone);
-  if (!zone) offsets.set(timeZone, zone = new Map());
+  if (!zone) offsets.set(timeZone, zone = new Map<number, number | null>());
   if (zone.size >= MAX_CACHED_HOURS) zone.clear();
   // Day keys are negative so they never collide with hour keys.
   const day = Math.floor(ts / DAY_MS);

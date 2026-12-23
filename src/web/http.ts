@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import { createHmac, randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES, type ReceiveOptions } from "./uploads.js";
@@ -102,7 +103,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   http.maxConnections = 64;
   http.headersTimeout = 10_000;
   http.setTimeout(SOCKET_TIMEOUT_MS);
-  http.on("timeout", (socket) => socket.destroy());
+  http.on("timeout", (socket: Socket) => socket.destroy());
   // Bad header syntax is never allowed to escape as a process error.
   http.on("clientError", (_err, socket) => socket.destroy());
 

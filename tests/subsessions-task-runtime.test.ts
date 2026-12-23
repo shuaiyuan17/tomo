@@ -43,4 +43,25 @@ describe("TaskRuntimes", () => {
     expect(runtimes.busy()).toEqual(["s1.driving", "s1.inflight"]);
     return new Promise<void>((resolve) => setTimeout(() => { expect(fired).toBe(0); resolve(); }, 5));
   });
+
+  it("drops a task's entry once it holds nothing, and keeps it while anything is left", () => {
+    const runtimes = new TaskRuntimes();
+    Object.assign(runtimes.of("s1"), { driving: true, inflight: turn, continueOwed: true, unsavedSeen: 2, answerLost: ["hi"] });
+    runtimes.clear("s1", "inflight");
+    runtimes.clear("s1", "driving");
+    runtimes.clear("s1", "unsavedSeen");
+    runtimes.clear("s1", "answerLost");
+    expect(runtimes.peek("s1")).toEqual({ driving: false, continueOwed: true, lastTurnFailed: false });
+    expect(runtimes.continueOwed.delete("s1")).toBe(true);
+    expect(runtimes.peek("s1")).toBeUndefined();
+
+    runtimes.of("s2").settleTimer = setTimeout(() => undefined, 60_000);
+    runtimes.of("s3").lastTurnFailed = true;
+    runtimes.clearSettleTimers();
+    expect(runtimes.peek("s2")).toBeUndefined();
+    expect(runtimes.peek("s3")).toEqual({ driving: false, continueOwed: false, lastTurnFailed: true });
+    runtimes.clear("s3", "lastTurnFailed");
+    runtimes.clear("s9", "tally");
+    expect([runtimes.peek("s3"), runtimes.peek("s9")]).toEqual([undefined, undefined]);
+  });
 });

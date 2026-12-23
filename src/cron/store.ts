@@ -1,3 +1,4 @@
+import { isRecord, isUnknownArray } from "../is-record.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -789,23 +790,24 @@ export class CronStoreReadError extends Error {
 
 /** No I/O. */
 export function parseCronStore(path: string, raw: string): { jobs: CronJob[] } {
-  let data: { jobs?: unknown };
+  let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch (err) {
     throw new CronStoreReadError(path, err);
   }
-  if (data === null || typeof data !== "object" || !Array.isArray(data.jobs)) {
+  if (!isRecord(data) || !isUnknownArray(data.jobs)) {
     throw new CronStoreReadError(path, new Error("missing or malformed `jobs` array"));
   }
   // Each entry has to be a job record: a `null` or a truncated object would
   // otherwise surface later as a TypeError in the scheduler's due-scan, never
   // recognised as the read failure it is.
-  const bad = data.jobs.findIndex((entry) => !isJobRecord(entry));
-  if (bad !== -1) {
-    throw new CronStoreReadError(path, new Error(`jobs[${bad}] is not a job record`));
+  const jobs: CronJob[] = [];
+  for (const [index, entry] of data.jobs.entries()) {
+    if (!isJobRecord(entry)) throw new CronStoreReadError(path, new Error(`jobs[${index}] is not a job record`));
+    jobs.push(entry);
   }
-  return { jobs: data.jobs as CronJob[] };
+  return { jobs };
 }
 
 const SCHEDULE_KINDS: ReadonlySet<string> = new Set(["at", "every", "cron"]);

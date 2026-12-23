@@ -1,3 +1,4 @@
+import { isUnknownArray } from "../is-record.js";
 import { constants } from "node:fs";
 import { open, realpath, type FileHandle } from "node:fs/promises";
 import { sep } from "node:path";
@@ -193,7 +194,7 @@ function itemsFromBlocks(entry: Extract<Entry, { kind: "message" }>, content: Bl
 function redactActivity<T extends object>(activity: T, redact?: ToolRedaction): T {
   if (!redact) return activity;
   return Object.fromEntries(Object.entries(activity).map(([key, value]) => [key, key === "kind" ? value
-    : typeof value === "string" ? redact.output(value) : Array.isArray(value) ? value.map((v) => typeof v === "string" ? redact.output(v) : v) : value])) as T;
+    : typeof value === "string" ? redact.output(value) : isUnknownArray(value) ? value.map((v) => typeof v === "string" ? redact.output(v) : v) : value])) as T;
 }
 
 /** One todo's text, clipped and scrubbed (and redacted where the caller redacts outputs). */

@@ -12,6 +12,7 @@
  * record of this conversation: set aside, context.ts). The cache serves a
  * record only while the opened file has the same inode, size and mtime.
  */
+import { isRecord, isUnknownArray } from "../../is-record.js";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, type Stats } from "node:fs";
 import { join } from "node:path";
@@ -195,9 +196,9 @@ function validState(state: ContextState, path: string): void {
   }
   const pruned = state.pruned;
   if (pruned !== undefined) {
-    if (!Array.isArray(pruned)) bad("the prune marks are not a list");
+    if (!isUnknownArray(pruned)) bad("the prune marks are not a list");
     for (const mark of pruned) {
-      if (mark === null || typeof mark !== "object" || typeof mark.through !== "string" || !mark.through || typeof mark.minChars !== "number" || typeof mark.images !== "boolean") bad("a prune mark");
+      if (!isRecord(mark) || typeof mark.through !== "string" || !mark.through || typeof mark.minChars !== "number" || typeof mark.images !== "boolean") bad("a prune mark");
     }
   }
 }

@@ -4,6 +4,7 @@ import { config, CONFIG_PATH } from "../config.js";
 import { withConfigLockSync } from "../config-file.js";
 import { rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { ownerT } from "../i18n/index.js";
+import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import {
   autoBindHandle,
@@ -59,7 +60,8 @@ export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boo
 export async function activateGroupChat(router: Pick<OwnerRouter, "addToAllowlist">, channel: Channel, chatId: string): Promise<void> {
   try {
     withConfigLockSync(CONFIG_PATH, () => {
-      const cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
+      const cfg: unknown = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
+      if (!isRecord(cfg)) throw new Error("config root is not a JSON object");
       const channels = (cfg.channels ?? {}) as Record<string, Record<string, unknown>>;
       const entry = channels[channel.name] || {};
       channels[channel.name] = entry;

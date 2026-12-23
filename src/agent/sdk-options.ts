@@ -1,3 +1,4 @@
+import { isUnknownArray } from "../is-record.js";
 import type { ElicitationRequest, ElicitationResult, McpSdkServerConfigWithInstance, McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { subscriptionProfileEnv, type SubscriptionProfile } from "./subscription-profiles.js";
 import { backgroundLaunchGuardHooks } from "./compact-reservations.js";
@@ -758,7 +759,7 @@ export function mergeHooks(
   from: Record<string, unknown>,
 ): Record<string, unknown[]> {
   for (const [event, entries] of Object.entries(from)) {
-    if (!Array.isArray(entries)) continue;
+    if (!isUnknownArray(entries)) continue;
     into[event] = [...(into[event] ?? []), ...entries];
   }
   return into;

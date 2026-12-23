@@ -26,7 +26,8 @@ export type Translation<T> = {
 /** A nested catalog as `key.path → text` (leaves only). */
 export function flattenCatalog(catalog: object, prefix = ""): Map<string, string> {
   const out = new Map<string, string>();
-  for (const [key, value] of Object.entries(catalog)) {
+  for (const [key, entry] of Object.entries(catalog)) {
+    const value: unknown = entry;
     const path = prefix ? `${prefix}.${key}` : key;
     if (typeof value === "string") out.set(path, value);
     else if (value && typeof value === "object") for (const [k, v] of flattenCatalog(value, path)) out.set(k, v);

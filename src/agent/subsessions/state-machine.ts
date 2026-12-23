@@ -113,6 +113,10 @@ const TRANSITIONS: Record<SubsessionEvent, TransitionRule> = {
 };
 
 export function nextStatus(status: SubsessionStatus, waitingOn: WaitingOn | undefined, event: SubsessionEvent): TransitionResult {
+  // An event outside the union (read from data another build wrote) has no
+  // row, and nothing a plain object inherits may stand in for one: undefined,
+  // which the type does not admit and no caller can act on.
+  if (!Object.hasOwn(TRANSITIONS, event)) return undefined as unknown as TransitionResult;
   return TRANSITIONS[event](status, waitingOn);
 }
 

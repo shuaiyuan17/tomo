@@ -277,7 +277,11 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
   // clean abort.
   const staged: StagedLeg[] = [];
   try {
-    for (const leg of legs) staged.push({ leg, staging: stageLeg(leg, `${leg.dest}.restoring-${stamp}`, copy, remove), preRestore: null });
+    for (const leg of legs) {
+      const staging = `${leg.dest}.restoring-${stamp}`;
+      stageLeg(leg, staging, copy, remove);
+      staged.push({ leg, staging, preRestore: null });
+    }
   } catch (err) {
     for (const s of staged) safely(() => remove(s.staging), warn, `remove staging copy ${s.staging}`);
     // The staging directory of the leg that failed, which never made the list.
@@ -354,8 +358,8 @@ function requireRoomToStage(legs: RestoreLeg[], freeSpace: (path: string) => num
   }
 }
 
-/** Copies one leg to `staging`, checks the copy against the backup, prepares and verifies it. Returns `staging`. */
-function stageLeg(leg: RestoreLeg, staging: string, copy: NonNullable<StagedRestoreIo["copy"]>, remove: (path: string) => void): string {
+/** Copies one leg to `staging`, checks the copy against the backup, prepares and verifies it. */
+function stageLeg(leg: RestoreLeg, staging: string, copy: NonNullable<StagedRestoreIo["copy"]>, remove: (path: string) => void): void {
   if (pathExists(staging)) remove(staging);
   mkdirSync(dirname(staging), { recursive: true });
   const leaveOut = leg.leaveOut ?? [];
@@ -372,7 +376,6 @@ function stageLeg(leg: RestoreLeg, staging: string, copy: NonNullable<StagedRest
   } catch (err) {
     throw new Error(`${leg.label}: staged copy failed its check (${(err as Error).message})`, { cause: err });
   }
-  return staging;
 }
 
 /** Parks the live tree (if any) and renames the staged copy in. */

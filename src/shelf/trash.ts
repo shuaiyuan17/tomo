@@ -89,8 +89,8 @@ export function trashShelfFile(workspaceDir: string, path: string, updatedAt: nu
     removeEntry(entry);
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? notFound : { refused: "failed" };
   }
-  const refused = markEntry(entry, id, moved, file, hooks);
-  if (refused) return refused;
+  const mark = markEntry(entry, id, moved, file, hooks);
+  if (mark !== "verified") return mark;
   return { trashed: { id, name: parsed.name, ...(parsed.folder !== undefined ? { folder: parsed.folder } : {}), expiresAt: now + TRASH_MS } };
 }
 
@@ -124,8 +124,11 @@ function openTrashEntry(dir: string, parsed: { name: string; folder?: string }, 
   return { id, entry };
 }
 
-/** Marks the entry by what landed in it: verified when it is the file checked, else suspect. Undefined once verified. */
-function markEntry(entry: string, id: string, moved: string, file: OrdinaryFile, hooks: ShelfTrashHooks): ShelfDeleteResult | undefined {
+/**
+ * Marks the entry by what landed in it: "verified" when it is the file checked; else suspect, or unverified
+ * when the mark could not be written.
+ */
+function markEntry(entry: string, id: string, moved: string, file: OrdinaryFile, hooks: ShelfTrashHooks): "verified" | { refused: "suspect" | "unverified"; id: string } {
   let landed: Stats | undefined;
   try { landed = lstatSync(moved); } catch { /* gone from the entry already */ }
   // The type and time too: an inode number freed meanwhile can be given to the stand-in.
@@ -139,7 +142,7 @@ function markEntry(entry: string, id: string, moved: string, file: OrdinaryFile,
   // The mark holds the id, so a mark copied from another entry is no mark. Unwritten, the file is safe in the
   // trash but the app can neither put it back nor let it expire: said so, for a person to look at.
   try { writeFileSync(join(entry, VERIFIED), id, { flag: "wx", mode: 0o600 }); } catch { return { refused: "unverified", id }; }
-  return undefined;
+  return "verified";
 }
 
 /**

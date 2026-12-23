@@ -38,6 +38,8 @@ import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
 import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
+import { OwnerActionLog } from "../owner-actions/log.js";
+import { shelfFileDeleted, shelfFileRestored, shelfFolderDeleted, shelfFolderMade } from "../owner-actions/recorders.js";
 import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError, type ShelfFile } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
@@ -230,19 +232,21 @@ export class WebData {
   readonly config?: WebConfigReader;
   private readonly outgoing: OutgoingMediaStore;
   private readonly agent: AgentNameReader;
+  private readonly ownerActions: OwnerActionLog;
   constructor(private readonly options: WebDataOptions) {
+    this.ownerActions = new OwnerActionLog(options.cronDbPath);
     this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined);
     this.agent = new AgentNameReader({ configured: options.agentName, workspaceDir: options.workspaceDir });
     if (options.workspaceDir) {
       this.memory = new MemoryReader(options.workspaceDir);
-      this.persona = new PersonaFiles(options.workspaceDir);
+      this.persona = new PersonaFiles(options.workspaceDir, this.ownerActions);
       // The loop's marks from tomo.db, through public-marks only (no text, nothing private).
       const dbPath = options.cronDbPath ?? (options.tomoHome ? join(options.tomoHome, "data", "tomo.db") : undefined);
       this.memoryView = new MemoryView(this.memory, () => this.memoryContext(), undefined, dbPath ? new PublicMemoryMarks(dbPath) : undefined);
     }
     if (options.tomoHome) this.config = new WebConfigReader(options.tomoHome);
     // A job made in the Study is for the owner's own conversation (dm:<owner>), the key the daemon delivers it to.
-    this.cron = new WebCron(options.cronDbPath, () => options.owner ? ownerSessionKey(options.owner) : undefined);
+    this.cron = new WebCron(options.cronDbPath, () => options.owner ? ownerSessionKey(options.owner) : undefined, this.ownerActions);
   }
 
   private ledger?: LedgerReader;
@@ -606,6 +610,7 @@ export class WebData {
     }
     // A deleted file is unpinned (put back, it comes back unpinned); a failure here leaves a stale pin, never shown.
     setShelfPin(this.options.workspaceDir, name, false);
+    this.ownerActions.record(shelfFileDeleted(name, result.trashed.id));
     return result.trashed;
   }
 
@@ -618,6 +623,7 @@ export class WebData {
         : result.refused === "failed" ? new WebError(500, "shelf_folder_delete_failed") : new WebError(404, "shelf_folder_not_found");
     }
     setShelfPin(this.options.workspaceDir, `${name}/`, false);
+    this.ownerActions.record(shelfFolderDeleted(name));
   }
 
   /** Makes an empty shelf folder again (the Undo of deleting one that had no files); 409 when something is at the name. */
@@ -628,6 +634,7 @@ export class WebData {
       throw result.refused === "taken" ? new WebError(409, "shelf_folder_exists")
         : result.refused === "invalid" ? new WebError(400, "invalid_shelf_folder") : new WebError(500, "shelf_folder_create_failed");
     }
+    this.ownerActions.record(shelfFolderMade(name));
   }
 
   /** Pins or unpins a shelf file or folder (src/shelf/pins.ts): the pins after; 404 for anything not there, 409 when full. */
@@ -649,6 +656,7 @@ export class WebData {
       throw result.refused === "taken" ? new WebError(409, "shelf_name_taken")
         : result.refused === "failed" ? new WebError(500, "shelf_restore_failed") : new WebError(404, "shelf_trash_not_found");
     }
+    this.ownerActions.record(...shelfFileRestored(result.path, id));
     return result.item ?? null;
   }
 

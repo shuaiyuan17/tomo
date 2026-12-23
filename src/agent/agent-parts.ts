@@ -15,6 +15,8 @@ import { McpOAuthManager } from "../mcp/oauth.js";
 import { clearUrgentMemoryChecksNotified } from "../memory/checks.js";
 import { MemoryRuns, SKIP_FORCED_COMPACTION } from "../memory/runs.js";
 import { ownerSessionKey } from "../owner.js";
+import { OwnerActionLog } from "../owner-actions/log.js";
+import { groupPolicyChanged } from "../owner-actions/recorders.js";
 import { loadPeople, renderParticipantLabels } from "../people.js";
 import type { PermissionBroker } from "../permissions/broker.js";
 import { groupStrictDelivery, resolveGroupPolicy } from "../permissions/group-policy.js";
@@ -162,6 +164,8 @@ export function buildAgentParts(state: AgentState) {
   } satisfies AllDeps<TurnScopeDeps>);
   const ownerAdoption = new OwnerAdoption(sessions, modelOverrides);
   const pendingNotesQueue = new PendingNotesQueue(sessions);
+  /** What the owner did by hand in the app (src/owner-actions/). */
+  const ownerActions = new OwnerActionLog(config.dbPath);
   const delivery = new DeliveryPipeline({
     queuePendingErrorNote: (sessionKey, visibleError) => pendingNotesQueue.queueError(sessionKey, visibleError),
   });
@@ -434,6 +438,7 @@ export function buildAgentParts(state: AgentState) {
   /** Drain notes queued for this session and return them as a prefix. */
   const drainPendingNotes = (sessionKey: string): string => pendingNotesQueue.drain(sessionKey, {
     holdOwnerAudience: !turnScope.isOwnAudienceTurn(sessionKey),
+    live: () => sessionKey === router.ownerSessionKey() && turnScope.isOwnAudienceTurn(sessionKey) ? ownerActions.take() : undefined,
     holdFullPrompt: !turnRunsOnFullPrompt(sessionKey),
     // With `memory.verify.act` off, its urgent note is dropped, not
     // delivered, and its findings are un-noted in the same write, so turning
@@ -787,6 +792,7 @@ export function buildAgentParts(state: AgentState) {
     configPath: CONFIG_PATH, backupPath: CONFIG_BACKUP_PATH, config, reload: sandboxReload,
     groups: () => sessions.listActiveEntries().map((entry) => ({ key: entry.channelKey, ...(entry.chatTitle ? { title: entry.chatTitle } : {}) })),
     liveServers: async () => (await liveSessionManager.mcp.readMcpStatuses()).flatMap(({ connections }) => (connections ?? []).map((c) => c.name)),
+    changed: (key, title, before, after) => { ownerActions.record(groupPolicyChanged(key, title, before, after)); },
   });
   /** The web Study's MCP view and actions. */
   const mcpWeb = new McpWebAdmin({
@@ -804,7 +810,7 @@ export function buildAgentParts(state: AgentState) {
   // by them; replacing one throws instead. A part's own members stay patchable.
   return Object.freeze({
     sessionQueue, modelOverrides, lastGoodTurnAt, blockedInbound, sessions, turnScope,
-    ownerAdoption, pendingNotesQueue, delivery, spaces, usageLedger, usage, quotaGate, doorbell,
+    ownerAdoption, pendingNotesQueue, ownerActions, delivery, spaces, usageLedger, usage, quotaGate, doorbell,
     maintenance, runningAgents, detachRunningAgents, flushIgnoredDms, router, ownerNotices,
     sandboxReload, pauses, pendingNotesNotice, inboxCustody, inboundTranscript, groupWaitNotices,
     sessionAccess, groupBudget, restarts, deliveryRouting, mcpAuthPrompts, mcpOAuthManager,

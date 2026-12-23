@@ -47,7 +47,7 @@ describe("deleting a shelf file", () => {
     expect(listing.items).toEqual([]);
     if (!("trashed" in result)) throw new Error("not trashed");
     const back = await restoreShelfFile(workspace, result.trashed.id, AT + 10);
-    expect(back).toEqual({ item: { name: "plan.md", folder: "Trip", kind: "markdown", title: "Plan", size: 6, updatedAt: at } });
+    expect(back).toEqual({ path: "Trip/plan.md", item: { name: "plan.md", folder: "Trip", kind: "markdown", title: "Plan", size: 6, updatedAt: at } });
     expect(readFileSync(join(shelf, "Trip", "plan.md"), "utf8")).toBe("# Plan");
     expect(trashEntries()).toEqual([]);
   });

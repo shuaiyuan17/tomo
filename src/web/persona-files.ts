@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { isEnoent } from "../fs-utils.js";
 import { PROMPT_FILES } from "../permissions/policy-config.js";
 import type { WebPersonaFile, WebPersonaList, WebPersonaName } from "./protocol.js";
+import type { OwnerActionLog } from "../owner-actions/log.js";
+import { personaSaved } from "../owner-actions/recorders.js";
 import { WebError } from "./protocol.js";
 
 /**
@@ -55,7 +57,7 @@ function view(name: WebPersonaName, read: Read): WebPersonaFile {
 }
 
 export class PersonaFiles {
-  constructor(private readonly workspaceDir: string) {}
+  constructor(private readonly workspaceDir: string, private readonly ownerActions?: Pick<OwnerActionLog, "record">) {}
 
   list(): WebPersonaList {
     return { files: PERSONA_NAMES.map((name) => view(name, readPersona(join(this.workspaceDir, name)))) };
@@ -89,6 +91,7 @@ export class PersonaFiles {
       try { unlinkSync(temp); } catch { /* not created, or already renamed */ }
       throw new WebError(503, "persona_write_failed");
     }
+    this.ownerActions?.record(personaSaved(name, currentRev, personaRev(bytes)));
     return view(name, readPersona(path));
   }
 }

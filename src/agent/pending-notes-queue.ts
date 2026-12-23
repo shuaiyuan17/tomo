@@ -1,4 +1,5 @@
 import { log } from "../logger.js";
+import type { LiveNote } from "../owner-actions/log.js";
 import { formatTomoEvent, isFullPromptNote, isOwnerAudienceNote, neutralizeTomoEventTags } from "../tomo-event.js";
 
 export interface DurablePendingNotesStore {
@@ -87,6 +88,8 @@ interface InFlightBatch {
   notes: string[];
   /** Error notes rendered into this prefix. Memory-only, like the queue they came from. */
   errors: ErrorNote[];
+  /** A note made for this turn from a store of its own, which it answers to instead of this queue. */
+  live?: LiveNote;
 }
 
 /**
@@ -226,7 +229,7 @@ export class PendingNotesQueue {
   }
 
   /** Hand the queued notes to a turn as a prompt prefix; they stay durable until {@link settle} or {@link restore}. */
-  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean; holdFullPrompt?: boolean; drop?: (note: string) => boolean; onDrop?: () => void } = {}): string {
+  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean; holdFullPrompt?: boolean; drop?: (note: string) => boolean; onDrop?: () => void; live?: () => LiveNote | undefined } = {}): string {
     let notes = this.queued(sessionKey);
     // Unwanted notes are dropped, `onDrop` written in the same transaction; if
     // that fails they stay queued but are held from this turn.
@@ -245,6 +248,8 @@ export class PendingNotesQueue {
 
     const errorNotes = this.errorNotes.get(sessionKey) ?? [];
     const parts = [...drained];
+    const live = opts.live?.();
+    if (live) parts.push(live.text);
     if (errorNotes.length > 0) {
       this.errorNotes.delete(sessionKey);
       parts.push(formatTomoEvent("errors", [
@@ -260,7 +265,7 @@ export class PendingNotesQueue {
     // parts again. Only the durable notes reach the store (error notes are
     // memory-only to begin with).
     const batches = this.inflight.get(sessionKey) ?? [];
-    batches.push({ prefix, notes: drained, errors: errorNotes });
+    batches.push({ prefix, notes: drained, errors: errorNotes, ...(live ? { live } : {}) });
     this.inflight.set(sessionKey, batches);
     // On disk they now read as interrupted: true from here unless settle runs.
     if (drained.length > 0) this.persist(sessionKey);
@@ -301,6 +306,7 @@ export class PendingNotesQueue {
   settle(sessionKey: string, prefix: string): void {
     if (!prefix) return;
     const batch = this.takeInFlight(sessionKey, prefix);
+    batch?.live?.settle();
     if (batch && batch.notes.length > 0) this.persist(sessionKey);
   }
 
@@ -327,6 +333,9 @@ export class PendingNotesQueue {
       log.debug({ sessionKey }, "Put-back of a pending-notes prefix that is not in flight; ignored");
       return;
     }
+
+    if (interrupted) batch.live?.interrupted();
+    else batch.live?.restore();
 
     if (batch.errors.length > 0) {
       // Merged by queue order, not prepended: another batch drained later may

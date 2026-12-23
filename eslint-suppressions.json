@@ -265,7 +265,7 @@
   },
   "src/home/check.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/home/nav.ts": {

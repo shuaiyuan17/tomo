@@ -160,54 +160,36 @@ function distance(a: string, b: string): number {
   return last;
 }
 
+/** Where an issue is: its place in words, the field and its parent's name, and the value there. */
+interface IssueAt { place: string; field: string | undefined; parent: string | undefined; value: unknown }
+
 function describeIssue(issue: core.$ZodIssue, root: unknown): string {
   const path = issue.path;
-  const place = placeName(path, root);
-  const field = typeof path.at(-1) === "string" ? String(path.at(-1)) : undefined;
-  const parent = path.length > 1 && typeof path.at(-2) === "string" ? String(path.at(-2)) : undefined;
-  const value = valueAt(path, root);
+  const at: IssueAt = {
+    place: placeName(path, root),
+    field: typeof path.at(-1) === "string" ? String(path.at(-1)) : undefined,
+    parent: path.length > 1 && typeof path.at(-2) === "string" ? String(path.at(-2)) : undefined,
+    value: valueAt(path, root),
+  };
+  const { place, field, value } = at;
   switch (issue.code) {
     case "invalid_type":
       if (value === undefined) return `${place} is missing; add it.`;
       return `${place}: ${shown(value)} should be ${issue.expected === "tuple" ? "a list of three numbers like [1, 0.5, 2]" : `a ${issue.expected}`}.`;
     case "unrecognized_keys":
       return issue.keys.map((key) => `${place}: ${JSON.stringify(key)} is not part of the scene format${didYouMean(key, KNOWN_KEYS)}; remove it or rename it.`).join(" ");
-    case "invalid_value": {
-      if (field === "do") return `${place}: ${shown(value)} is not a reaction${didYouMean(String(value), REACTIONS)}; use one of ${REACTIONS.join(", ")}.`;
-      if (field === "shape") return `${place}: ${shown(value)} is not a shape${didYouMean(String(value), SHAPES)}; use one of ${SHAPES.join(", ")}.`;
-      if (field === "version") return `${place} must be 1.`;
-      if (field === "window") return `${place}: window can only be true (the app draws the sky in it); remove it to make this something else.`;
-      return `${place}: ${shown(value)} is not allowed here; use one of ${issue.values.map((v) => JSON.stringify(v)).join(", ")}.`;
-    }
+    case "invalid_value":
+      return valueIssue(issue, at);
     case "invalid_format":
       if (field === "picture" && typeof value === "string" && !ASSET_NAME.test(value)) {
-        return `${place}: ${shown(value)} is not a picture name; it must be ${formatHint(field, parent)}, with no folder in front.`;
+        return `${place}: ${shown(value)} is not a picture name; it must be ${formatHint(field, at.parent)}, with no folder in front.`;
       }
-      return `${place}: ${shown(value)} should be ${formatHint(field, parent)}.`;
+      return `${place}: ${shown(value)} should be ${formatHint(field, at.parent)}.`;
     case "invalid_key":
       return `${place}: the name ${shown(path.at(-1))} should be ${formatHint(undefined, undefined)}; rename it.`;
     case "too_big":
-    case "too_small": {
-      const big = issue.code === "too_big";
-      const limit = big ? (issue as core.$ZodIssueTooBig).maximum : (issue as core.$ZodIssueTooSmall).minimum;
-      if (issue.origin === "number") return `${place}: ${shown(value)} is too ${big ? "large" : "small"}; the ${big ? "most" : "least"} is ${String(limit)}.`;
-      if (issue.origin === "array") {
-        const n = Array.isArray(value) ? value.length : 0;
-        if (field === "size" || field === "at" || field === "turn") return `${place} must be exactly three numbers [x, y, z]; it has ${n}.`;
-        if (field === "reactions") return `${place} has ${n} reactions; the most is ${MAX_REACTIONS}. Split them over parts.`;
-        if (field === "every") return `${place} must be two numbers [shortest, longest], the seconds it stays at each spot, like [30, 90]; it has ${n}.`;
-        if (field === "spots" && parent === "wander") {
-          return big ? `${place} has ${n} entries; the most is ${String(limit)}. Keep the spots it strolls between to a few.`
-            : `${place} has ${n} ${n === 1 ? "entry" : "entries"}; the least is ${String(limit)}. With one spot there is nowhere to walk to: add another, or remove wander.`;
-        }
-        return `${place} has ${n} entries; the ${big ? "most" : "least"} is ${String(limit)}.`;
-      }
-      if (issue.origin === "string") {
-        if (field === "sign") return `${place}: the sign text is ${String(value).length} characters; the most is ${MAX_SIGN_CHARS}. Shorten it.`;
-        return `${place} is too ${big ? "long" : "short"}; the ${big ? "most" : "least"} is ${String(limit)} characters.`;
-      }
-      return `${place} is too ${big ? "large" : "small"} (limit ${String(limit)}).`;
-    }
+    case "too_small":
+      return sizeIssue(issue, at);
     case "invalid_union":
       if (field === "when") return `${place}: ${shown(value)} should be a condition, or a list of one to four conditions; a condition is ${formatHint("when", undefined)}.`;
       return `${place}: ${shown(value)} is not in a shape the format accepts.`;
@@ -217,6 +199,42 @@ function describeIssue(issue: core.$ZodIssue, root: unknown): string {
     default:
       return `${place}: ${issue.message}.`;
   }
+}
+
+/** A value off a list: a reaction, a shape, the version, a window, or any other. */
+function valueIssue(issue: core.$ZodIssueInvalidValue, { place, field, value }: IssueAt): string {
+  if (field === "do") return `${place}: ${shown(value)} is not a reaction${didYouMean(String(value), REACTIONS)}; use one of ${REACTIONS.join(", ")}.`;
+  if (field === "shape") return `${place}: ${shown(value)} is not a shape${didYouMean(String(value), SHAPES)}; use one of ${SHAPES.join(", ")}.`;
+  if (field === "version") return `${place} must be 1.`;
+  if (field === "window") return `${place}: window can only be true (the app draws the sky in it); remove it to make this something else.`;
+  return `${place}: ${shown(value)} is not allowed here; use one of ${issue.values.map((v) => JSON.stringify(v)).join(", ")}.`;
+}
+
+/** A number, list or text over or under its limit. */
+function sizeIssue(issue: core.$ZodIssueTooBig | core.$ZodIssueTooSmall, at: IssueAt): string {
+  const { place, field, value } = at;
+  const big = issue.code === "too_big";
+  const limit = big ? issue.maximum : issue.minimum;
+  if (issue.origin === "number") return `${place}: ${shown(value)} is too ${big ? "large" : "small"}; the ${big ? "most" : "least"} is ${String(limit)}.`;
+  if (issue.origin === "array") return countIssue(big, limit, at);
+  if (issue.origin === "string") {
+    if (field === "sign") return `${place}: the sign text is ${String(value).length} characters; the most is ${MAX_SIGN_CHARS}. Shorten it.`;
+    return `${place} is too ${big ? "long" : "short"}; the ${big ? "most" : "least"} is ${String(limit)} characters.`;
+  }
+  return `${place} is too ${big ? "large" : "small"} (limit ${String(limit)}).`;
+}
+
+/** A list with too many or too few entries, said for what the list is. */
+function countIssue(big: boolean, limit: number | bigint, { place, field, parent, value }: IssueAt): string {
+  const n = Array.isArray(value) ? value.length : 0;
+  if (field === "size" || field === "at" || field === "turn") return `${place} must be exactly three numbers [x, y, z]; it has ${n}.`;
+  if (field === "reactions") return `${place} has ${n} reactions; the most is ${MAX_REACTIONS}. Split them over parts.`;
+  if (field === "every") return `${place} must be two numbers [shortest, longest], the seconds it stays at each spot, like [30, 90]; it has ${n}.`;
+  if (field === "spots" && parent === "wander") {
+    return big ? `${place} has ${n} entries; the most is ${String(limit)}. Keep the spots it strolls between to a few.`
+      : `${place} has ${n} ${n === 1 ? "entry" : "entries"}; the least is ${String(limit)}. With one spot there is nowhere to walk to: add another, or remove wander.`;
+  }
+  return `${place} has ${n} entries; the ${big ? "most" : "least"} is ${String(limit)}.`;
 }
 
 // ---------------------------------------------------------------------------

@@ -270,11 +270,60 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
   const stamp = io.stamp ?? defaultStamp();
   const warn = io.onWarning ?? (() => undefined);
 
-  const staged: StagedLeg[] = [];
-
   // Phase 0: room per volume (sdk-sessions may be on another disk).
-  const freeSpace = io.freeSpace ?? defaultFreeSpace;
-  const volumeOf = io.volumeOf ?? defaultVolumeOf;
+  requireRoomToStage(legs, io.freeSpace ?? defaultFreeSpace, io.volumeOf ?? defaultVolumeOf);
+
+  // Phase 1: copy and verify. Nothing live is touched, so any failure is a
+  // clean abort.
+  const staged: StagedLeg[] = [];
+  try {
+    for (const leg of legs) staged.push({ leg, staging: stageLeg(leg, `${leg.dest}.restoring-${stamp}`, copy, remove), preRestore: null });
+  } catch (err) {
+    for (const s of staged) safely(() => remove(s.staging), warn, `remove staging copy ${s.staging}`);
+    // The staging directory of the leg that failed, which never made the list.
+    for (const leg of legs) {
+      const staging = `${leg.dest}.restoring-${stamp}`;
+      if (probablyExists(staging)) safely(() => remove(staging), warn, `remove staging copy ${staging}`);
+    }
+    if (err instanceof StagedRestoreError) throw err;
+    // Nothing live was touched, so the rollback is vacuously clean.
+    throw new StagedRestoreError((err as Error).message, { cause: err, rollbackClean: true });
+  }
+
+  // Phase 2: swap, two renames per leg. A failure rolls the swapped legs back.
+  const swapped: StagedLeg[] = [];
+  try {
+    for (const s of staged) {
+      swapLeg(s, stamp, rename, remove);
+      swapped.push(s);
+      io.onLegRestored?.(s.leg);
+    }
+  } catch (err) {
+    const recovery = rollback(swapped, rename, remove, warn);
+    // The leg that failed mid-swap, plus any that never started: put their
+    // originals back and clear their staging copies.
+    for (const s of staged) {
+      if (swapped.includes(s)) continue;
+      const hint = s.preRestore ? unpark(s, s.preRestore, rename, warn) : undefined;
+      if (hint) recovery.push(hint);
+      if (probablyExists(s.staging)) safely(() => remove(s.staging), warn, `remove staging copy ${s.staging}`);
+    }
+    throw new StagedRestoreError((err as Error).message, {
+      cause: err,
+      rollbackClean: recovery.length === 0,
+      recovery,
+    });
+  }
+
+  // Phase 3: every leg is in place; only now is the old data expendable.
+  for (const s of swapped) {
+    if (!s.preRestore) continue;
+    safely(() => remove(s.preRestore!), warn, `remove pre-restore copy ${s.preRestore}`);
+  }
+}
+
+/** Throws when a volume has less free space than the staged copies bound for it need. */
+function requireRoomToStage(legs: RestoreLeg[], freeSpace: (path: string) => number | null, volumeOf: (path: string) => string | null): void {
   // Unidentified volumes are pooled: they may share a disk.
   const volumes = new Map<string, { at: string; needed: number }>();
   for (const leg of legs) {
@@ -303,110 +352,73 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
       );
     }
   }
+}
 
-  // Phase 1: copy and verify. Nothing live is touched, so any failure is a
-  // clean abort.
-  try {
-    for (const leg of legs) {
-      const staging = `${leg.dest}.restoring-${stamp}`;
-      if (pathExists(staging)) remove(staging);
-      mkdirSync(dirname(staging), { recursive: true });
-      const leaveOut = leg.leaveOut ?? [];
-      if (leaveOut.length > 0) copy(leg.src, staging, (path) => !isLeftOut(leg.src, path, leaveOut));
-      else copy(leg.src, staging);
+/** Copies one leg to `staging`, checks the copy against the backup, prepares and verifies it. Returns `staging`. */
+function stageLeg(leg: RestoreLeg, staging: string, copy: NonNullable<StagedRestoreIo["copy"]>, remove: (path: string) => void): string {
+  if (pathExists(staging)) remove(staging);
+  mkdirSync(dirname(staging), { recursive: true });
+  const leaveOut = leg.leaveOut ?? [];
+  if (leaveOut.length > 0) copy(leg.src, staging, (path) => !isLeftOut(leg.src, path, leaveOut));
+  else copy(leg.src, staging);
 
-      const difference = firstDifference(manifestTree(leg.src, leaveOut), manifestTree(staging, leaveOut));
-      if (difference !== null) {
-        throw new Error(`${leg.label}: staged copy does not match the backup (${difference})`);
-      }
-      leg.prepare?.(staging);
-      try {
-        leg.verify?.(staging);
-      } catch (err) {
-        throw new Error(`${leg.label}: staged copy failed its check (${(err as Error).message})`, { cause: err });
-      }
-
-      staged.push({ leg, staging, preRestore: null });
-    }
-  } catch (err) {
-    for (const s of staged) safely(() => remove(s.staging), warn, `remove staging copy ${s.staging}`);
-    // The staging directory of the leg that failed, which never made the list.
-    for (const leg of legs) {
-      const staging = `${leg.dest}.restoring-${stamp}`;
-      if (probablyExists(staging)) safely(() => remove(staging), warn, `remove staging copy ${staging}`);
-    }
-    if (err instanceof StagedRestoreError) throw err;
-    // Nothing live was touched, so the rollback is vacuously clean.
-    throw new StagedRestoreError((err as Error).message, { cause: err, rollbackClean: true });
+  const difference = firstDifference(manifestTree(leg.src, leaveOut), manifestTree(staging, leaveOut));
+  if (difference !== null) {
+    throw new Error(`${leg.label}: staged copy does not match the backup (${difference})`);
   }
-
-  // Phase 2: swap, two renames per leg. A failure rolls the swapped legs back.
-  const swapped: StagedLeg[] = [];
+  leg.prepare?.(staging);
   try {
-    for (const s of staged) {
-      if (pathExists(s.leg.dest)) {
-        // Recorded only once the rename has happened: `preRestore` set means
-        // "the original is there", which every path below relies on.
-        const preRestore = `${s.leg.dest}.pre-restore-${stamp}`;
-        if (pathExists(preRestore)) remove(preRestore);
-        rename(s.leg.dest, preRestore);
-        s.preRestore = preRestore;
-      }
-      mkdirSync(dirname(s.leg.dest), { recursive: true });
-      rename(s.staging, s.leg.dest);
-      swapped.push(s);
-      io.onLegRestored?.(s.leg);
-    }
+    leg.verify?.(staging);
   } catch (err) {
-    const recovery = rollback(swapped, rename, remove, warn);
-
-    // The leg that failed mid-swap, plus any that never started: put their
-    // originals back and clear their staging copies.
-    for (const s of staged) {
-      if (swapped.includes(s)) continue;
-      const parked = s.preRestore;
-      if (parked) {
-        // Only an absent path qualifies: something there is foreign, and the operator is told.
-        let destState: "absent" | "occupied" | "unknown";
-        try {
-          destState = pathExists(s.leg.dest) ? "occupied" : "absent";
-        } catch {
-          destState = "unknown";
-        }
-        if (destState === "absent") {
-          try {
-            rename(parked, s.leg.dest);
-            s.preRestore = null;
-          } catch (restoreErr) {
-            warn(`Could not restore ${s.leg.label} from ${parked}: ${(restoreErr as Error).message}`);
-            recovery.push({ label: s.leg.label, dest: s.leg.dest, occupiedBy: occupancy(s.leg.dest), preRestore: parked });
-          }
-        } else {
-          warn(`${s.leg.dest} is ${destState === "occupied" ? "occupied" : "unreadable"}; leaving ${parked} where it is`);
-          recovery.push({
-            label: s.leg.label,
-            dest: s.leg.dest,
-            occupiedBy: destState === "occupied"
-              ? "something that appeared during the restore"
-              : "something that could not be read",
-            preRestore: parked,
-          });
-        }
-      }
-      if (probablyExists(s.staging)) safely(() => remove(s.staging), warn, `remove staging copy ${s.staging}`);
-    }
-
-    throw new StagedRestoreError((err as Error).message, {
-      cause: err,
-      rollbackClean: recovery.length === 0,
-      recovery,
-    });
+    throw new Error(`${leg.label}: staged copy failed its check (${(err as Error).message})`, { cause: err });
   }
+  return staging;
+}
 
-  // Phase 3: every leg is in place; only now is the old data expendable.
-  for (const s of swapped) {
-    if (!s.preRestore) continue;
-    safely(() => remove(s.preRestore!), warn, `remove pre-restore copy ${s.preRestore}`);
+/** Parks the live tree (if any) and renames the staged copy in. */
+function swapLeg(s: StagedLeg, stamp: string, rename: (from: string, to: string) => void, remove: (path: string) => void): void {
+  if (pathExists(s.leg.dest)) {
+    // Recorded only once the rename has happened: `preRestore` set means
+    // "the original is there", which every path in a failed swap relies on.
+    const preRestore = `${s.leg.dest}.pre-restore-${stamp}`;
+    if (pathExists(preRestore)) remove(preRestore);
+    rename(s.leg.dest, preRestore);
+    s.preRestore = preRestore;
+  }
+  mkdirSync(dirname(s.leg.dest), { recursive: true });
+  rename(s.staging, s.leg.dest);
+}
+
+/**
+ * Moves a leg's parked original back after its swap failed. Returns what the
+ * operator must recover by hand, when it could not.
+ */
+function unpark(s: StagedLeg, parked: string, rename: (from: string, to: string) => void, warn: (message: string) => void): RecoveryHint | undefined {
+  // Only an absent path qualifies: something there is foreign, and the operator is told.
+  let destState: "absent" | "occupied" | "unknown";
+  try {
+    destState = pathExists(s.leg.dest) ? "occupied" : "absent";
+  } catch {
+    destState = "unknown";
+  }
+  if (destState !== "absent") {
+    warn(`${s.leg.dest} is ${destState === "occupied" ? "occupied" : "unreadable"}; leaving ${parked} where it is`);
+    return {
+      label: s.leg.label,
+      dest: s.leg.dest,
+      occupiedBy: destState === "occupied"
+        ? "something that appeared during the restore"
+        : "something that could not be read",
+      preRestore: parked,
+    };
+  }
+  try {
+    rename(parked, s.leg.dest);
+    s.preRestore = null;
+    return undefined;
+  } catch (restoreErr) {
+    warn(`Could not restore ${s.leg.label} from ${parked}: ${(restoreErr as Error).message}`);
+    return { label: s.leg.label, dest: s.leg.dest, occupiedBy: occupancy(s.leg.dest), preRestore: parked };
   }
 }
 

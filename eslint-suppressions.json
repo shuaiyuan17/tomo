@@ -200,11 +200,6 @@
       "count": 1
     }
   },
-  "src/cli/backup-restore.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/cli/backup.ts": {
     "complexity": {
       "count": 1

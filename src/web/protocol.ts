@@ -207,6 +207,8 @@ export type WebSubsessionUpdate =
   | { at: number; kind: "update"; text: string; plan?: true }
   /** `reason`: why it was cancelled or failed, when the record says. */
   | { at: number; kind: "milestone"; milestone: WebSubsessionMilestone; reason?: string };
+export interface WebSubsessionEarlierReport { seq: number; text: string; truncated?: true }
+export interface WebSubsessionPastReport { round: number; at?: number; after?: number; text: string; truncated?: true }
 export interface WebSubsessionDetail extends WebSubsession {
   brief: string;
   /** The brief was cut for the browser. */
@@ -224,7 +226,7 @@ export interface WebSubsessionDetail extends WebSubsession {
   /** What the task saved with task_checkpoint: its side effects so far, what it ruled out. */
   checkpoint?: string;
   /** Reports a later one replaced before they were read, oldest first (the newest few). */
-  earlierReports?: Array<{ seq: number; text: string; truncated?: true }>;
+  earlierReports?: WebSubsessionEarlierReport[];
   /**
    * The reports later ones replaced, read or not, oldest first (the newest 5 since Tomo keeps
    * them). `round`: 1 for the task's first report, one more each time it was reopened and finished again.
@@ -232,7 +234,7 @@ export interface WebSubsessionDetail extends WebSubsession {
    * comes right after that entry, or first when that one is no longer sent. Both absent when an older record does
    * not say: it comes somewhere before the next round's.
    */
-  pastReports?: Array<{ round: number; at?: number; after?: number; text: string; truncated?: true }>;
+  pastReports?: WebSubsessionPastReport[];
   report?: string;
   reportTruncated?: boolean;
   /** The latest report's round, time and place in the conversation (as in `pastReports`), with `report`. */

@@ -651,6 +651,28 @@ describe("the report's repository lines", () => {
     expect(text).toContain("- Pull request #9: https://github.com/Owner/Repo/pull/9 (tomo/s3-fix-typo → dev)");
   });
 
+  it("are one line for a read-only repository, and say what could not be checked, word for word", async () => {
+    const gh = new FakeGitHub();
+    const header = (what: string) => `[Tomo] Repository Owner/Repo (${what}, started from main at ${ROOT.slice(0, 7)}):`;
+    const read = taskRepo(gh, { access: "read", pushBranch: undefined, writeCredential: undefined });
+    expect(await repoSummary(read.deps, "task:s3", read.state)).toBe(header("read-only"));
+
+    const tokenless = taskRepo(gh, { writeCredential: undefined, pushingShas: [sha("in-flight")] });
+    expect(await repoSummary(tokenless.deps, "task:s3", tokenless.state)).toBe([
+      header("commits to its own branch allowed"),
+      "- Branch: tomo/s3-fix-typo. Tomo couldn't check it on GitHub: its read-and-write token is no longer in the keychain",
+      "- Tomo couldn't look up its pull requests on GitHub: its read-and-write token is no longer in the keychain",
+    ].join("\n"));
+
+    const odd = taskRepo(gh);
+    const oddDeps: TaskRepoDeps = { ...odd.deps, github: (token) => ({ ...gh.as(token), getBranch: async () => { throw "odd"; }, pullsFrom: async () => { throw "odd"; } }) };
+    expect(await repoSummary(oddDeps, "task:s3", odd.state)).toBe([
+      header("commits to its own branch allowed"),
+      "- Branch: tomo/s3-fix-typo (nothing committed, as far as Tomo knows). Tomo couldn't check it on GitHub: unknown error",
+      "- Tomo couldn't look up its pull requests on GitHub: unknown error",
+    ].join("\n"));
+  });
+
   it("say so when nothing was committed, and when GitHub can't be asked", async () => {
     const gh = new FakeGitHub();
     const { deps, state } = taskRepo(gh);

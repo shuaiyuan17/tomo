@@ -18,7 +18,7 @@ const DAY_END_HOUR = 22;
 
 export function getCurrentVersion(): string {
   try {
-    const pkg = JSON.parse(readFileSync(resolve(__dirname, "../package.json"), "utf-8"));
+    const pkg = JSON.parse(readFileSync(resolve(__dirname, "../package.json"), "utf-8")) as { version: string };
     return pkg.version;
   } catch {
     return "0.0.0";
@@ -39,7 +39,7 @@ function isDaytime(): boolean {
 function readCache(): VersionCache | null {
   try {
     if (!existsSync(CACHE_FILE)) return null;
-    return JSON.parse(readFileSync(CACHE_FILE, "utf-8"));
+    return JSON.parse(readFileSync(CACHE_FILE, "utf-8")) as VersionCache;
   } catch {
     return null;
   }

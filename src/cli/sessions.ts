@@ -71,7 +71,7 @@ sessionsCommand
 sessionsCommand
   .command("clear [key]")
   .description("Unlink a session (or all sessions)")
-  .action((key) => {
+  .action((key: string | undefined) => {
     // A live session stores its id again after its next turn (the link is
     // owed), so a clear made while Tomo runs is undone. `/new` in the chat
     // retires the conversation in the daemon itself.

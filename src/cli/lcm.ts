@@ -79,7 +79,7 @@ lcmCommand
   .command("session-id")
   .description("Get the active SDK session ID for a channel")
   .requiredOption("--channel-key <key>", "Session key (e.g. dm:<name> or telegram:<chatId>)")
-  .action(async (opts) => {
+  .action(async (opts: { channelKey: string }) => {
     const paths = await getRuntimeDirs();
     const store = new SessionStore(paths.sessionsDir, 20, paths.sdkSessionsDir, { cleanup: false });
     const sid = store.getSdkSessionId(opts.channelKey);
@@ -96,7 +96,7 @@ lcmCommand
   .description("Show context breakdown by section")
   .requiredOption("--session-id <id>", "SDK session ID")
   .option("--json", "Output raw JSON")
-  .action(async (opts) => {
+  .action(async (opts: { sessionId: string; json?: boolean }) => {
     const paths = await getRuntimeDirs();
     const result = computeContextStats(opts.sessionId, paths.sdkSessionsDir);
     if (!result) {
@@ -137,6 +137,12 @@ function tzAbbrev(): string {
   return parts[parts.length - 1] || "local";
 }
 
+/** A rollup command's options as commander hands them over; its period option is named by the level (`--date`, `--week`, …). */
+interface RollupOptions {
+  sessionId: string; summary: string; daemonCheck: boolean; dropUnparseable?: boolean;
+  [period: string]: string | boolean | undefined;
+}
+
 function registerBlockLevel(level: BlockLevel, periodOpt: { flag: string; desc: string }) {
   lcmCommand
     .command(level)
@@ -146,14 +152,15 @@ function registerBlockLevel(level: BlockLevel, periodOpt: { flag: string; desc: 
     .option(periodOpt.flag, periodOpt.desc)
     .option("--no-daemon-check", NO_DAEMON_CHECK_HELP)
     .option("--drop-unparseable", "Discard lines that cannot be parsed instead of preserving them verbatim. Destructive and not archived — only for corruption that is jamming a session.")
-    .action(async (opts) => {
+    .action(async (opts: RollupOptions) => {
       const paths = await getRuntimeDirs();
       // The option's name is the part after `--`, camelCased by commander. (Not
       // the `<placeholder>`: "YYYY-MM-DD" has hyphens.)
       const flagMatch = periodOpt.flag.match(/^--(\S+)/);
       const rawKey = flagMatch?.[1] ?? "";
-      const periodKey = rawKey.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-      const period: string | undefined = opts[periodKey];
+      const periodKey = rawKey.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+      const given = opts[periodKey];
+      const period = typeof given === "string" ? given : undefined;
 
       const resolved = resolveBlockRange(opts.sessionId, level, period, paths.sdkSessionsDir);
       if (!resolved) {
@@ -222,7 +229,7 @@ lcmCommand
   .option("--level <level>", "Filter by level (daily|weekly|monthly|yearly|legacy)")
   .option("--full", "Show full summary content instead of a preview")
   .option("--preview <chars>", "Preview length in chars (default 160)", wholeNumber, 160)
-  .action(async (opts) => {
+  .action(async (opts: { sessionId: string; level?: string; full?: boolean; preview: number }) => {
     const paths = await getRuntimeDirs();
     const sessionPath = getSdkSessionPath(opts.sessionId, paths.sdkSessionsDir);
     if (!existsSync(sessionPath)) {
@@ -267,7 +274,7 @@ lcmCommand
   .option("--block-tag <tag>", 'Optional block tag (e.g. "monthly 2026-04") so the resulting summary joins the rollup hierarchy')
   .option("--no-daemon-check", NO_DAEMON_CHECK_HELP)
   .option("--drop-unparseable", "Discard lines that cannot be parsed instead of preserving them verbatim. Destructive and not archived — only for corruption that is jamming a session.")
-  .action(async (opts) => {
+  .action(async (opts: { sessionId: string; fromTime: string; toTime: string; summary: string; blockTag?: string; daemonCheck: boolean; dropUnparseable?: boolean }) => {
     const paths = await getRuntimeDirs();
     // An existence check only: parsing the session here would be wasted, as
     // the range resolution below reads the file anyway.
@@ -330,7 +337,7 @@ lcmCommand
   .option("--to-seq <n>", "End seq number", wholeNumber)
   .option("--limit <n>", "Max results", wholeNumber)
   .option("--json", "Output raw JSON")
-  .action(async (opts) => {
+  .action(async (opts: { channelKey?: string; sessionId?: string; query?: string; fromSeq?: number; toSeq?: number; limit?: number; json?: boolean }) => {
     const paths = await getRuntimeDirs();
     const store = new SessionStore(paths.sessionsDir, 20, paths.sdkSessionsDir, { cleanup: false });
     const limit = opts.limit ?? 50;
@@ -393,7 +400,7 @@ lcmCommand
   .option("--channel-key <key>", "Archive the originals to this session's archive file (only the flag's presence matters; the value is not used)")
   .option("--no-daemon-check", NO_DAEMON_CHECK_HELP)
   .option("--drop-unparseable", "Discard lines that cannot be parsed instead of preserving them verbatim. Destructive and not archived — only for corruption that is jamming a session.")
-  .action(async (opts) => {
+  .action(async (opts: { sessionId: string; minSize?: number; tools?: string; images: boolean; dryRun?: boolean; channelKey?: string; daemonCheck: boolean; dropUnparseable?: boolean }) => {
     const paths = await getRuntimeDirs();
     // A dry run rewrites nothing and leaves no reload behind.
     const finish = opts.dryRun ? async () => {} : await approveRewrite(opts.sessionId, "prune", opts.daemonCheck !== false);

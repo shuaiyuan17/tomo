@@ -40,6 +40,12 @@
     }
   },
   "src/agent/inbound-turns.ts": {
+    "@typescript-eslint/no-unsafe-assignment": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-member-access": {
+      "count": 2
+    },
     "complexity": {
       "count": 2
     }
@@ -99,6 +105,9 @@
     }
   },
   "src/agent/sdk-options.ts": {
+    "@typescript-eslint/no-unsafe-assignment": {
+      "count": 1
+    },
     "complexity": {
       "count": 2
     }
@@ -111,6 +120,14 @@
   "src/agent/session-mcp.ts": {
     "complexity": {
       "count": 1
+    }
+  },
+  "src/agent/session-rewind.ts": {
+    "@typescript-eslint/no-unsafe-argument": {
+      "count": 4
+    },
+    "@typescript-eslint/no-unsafe-member-access": {
+      "count": 12
     }
   },
   "src/agent/subsessions/commands.ts": {
@@ -193,6 +210,9 @@
     }
   },
   "src/channels/web.ts": {
+    "@typescript-eslint/no-unsafe-assignment": {
+      "count": 1
+    },
     "complexity": {
       "count": 3
     },
@@ -273,7 +293,15 @@
       "count": 1
     }
   },
+  "src/credentials/redactor.ts": {
+    "@typescript-eslint/no-unsafe-return": {
+      "count": 1
+    }
+  },
   "src/cron/store.ts": {
+    "@typescript-eslint/no-unsafe-assignment": {
+      "count": 1
+    },
     "complexity": {
       "count": 1
     }
@@ -299,6 +327,11 @@
   "src/home/status-reducer.ts": {
     "complexity": {
       "count": 2
+    }
+  },
+  "src/i18n/catalog.ts": {
+    "@typescript-eslint/no-unsafe-argument": {
+      "count": 1
     }
   },
   "src/lcm/blocks.ts": {
@@ -327,6 +360,18 @@
     }
   },
   "src/lcm/stats.ts": {
+    "@typescript-eslint/no-unsafe-argument": {
+      "count": 5
+    },
+    "@typescript-eslint/no-unsafe-assignment": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-call": {
+      "count": 2
+    },
+    "@typescript-eslint/no-unsafe-member-access": {
+      "count": 17
+    },
     "complexity": {
       "count": 1
     }
@@ -414,8 +459,27 @@
       "count": 1
     }
   },
+  "src/runtime/opencode/context-store.ts": {
+    "@typescript-eslint/no-unsafe-member-access": {
+      "count": 4
+    }
+  },
   "src/runtime/opencode/context.ts": {
+    "@typescript-eslint/no-unsafe-argument": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-assignment": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-member-access": {
+      "count": 3
+    },
     "complexity": {
+      "count": 1
+    }
+  },
+  "src/runtime/opencode/load.ts": {
+    "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     }
   },
@@ -481,11 +545,34 @@
       "count": 1
     }
   },
+  "src/usage/limits-log.ts": {
+    "@typescript-eslint/no-unsafe-return": {
+      "count": 1
+    }
+  },
+  "src/usage/local-time.ts": {
+    "@typescript-eslint/no-unsafe-argument": {
+      "count": 1
+    }
+  },
   "src/watch/tui/model.ts": {
     "complexity": {
       "count": 1
     },
     "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/web/activity.ts": {
+    "@typescript-eslint/no-unsafe-assignment": {
+      "count": 1
+    }
+  },
+  "src/web/api/route.ts": {
+    "@typescript-eslint/no-unsafe-argument": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-member-access": {
       "count": 1
     }
   },
@@ -500,11 +587,23 @@
     }
   },
   "src/web/http.ts": {
+    "@typescript-eslint/no-unsafe-call": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-member-access": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-return": {
+      "count": 1
+    },
     "complexity": {
       "count": 1
     }
   },
   "src/web/memory-view.ts": {
+    "@typescript-eslint/no-unsafe-argument": {
+      "count": 1
+    },
     "complexity": {
       "count": 2
     }
@@ -520,6 +619,9 @@
     }
   },
   "src/web/subagent-reader.ts": {
+    "@typescript-eslint/no-unsafe-return": {
+      "count": 1
+    },
     "complexity": {
       "count": 2
     }
@@ -552,6 +654,17 @@
   "web/src/activity-card.tsx": {
     "complexity": {
       "count": 3
+    }
+  },
+  "web/src/api.ts": {
+    "@typescript-eslint/no-unsafe-argument": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-assignment": {
+      "count": 2
+    },
+    "@typescript-eslint/no-unsafe-member-access": {
+      "count": 1
     }
   },
   "web/src/chat-glide.ts": {
@@ -719,6 +832,14 @@
   "web/src/tool-calls.tsx": {
     "complexity": {
       "count": 1
+    }
+  },
+  "web/src/uploads.ts": {
+    "@typescript-eslint/no-unsafe-argument": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-member-access": {
+      "count": 11
     }
   },
   "web/src/voice-setting.tsx": {

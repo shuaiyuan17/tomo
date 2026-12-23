@@ -84,7 +84,7 @@ const TONE_DESCRIPTIONS: Record<Personality["tone"], { vibe: string; style: stri
 export const initCommand = new Command("init")
   .description("Initialize Tomo — set up config and workspace")
   .option("--force", "Overwrite existing config", false)
-  .action(async (opts) => {
+  .action(async (opts: { force: boolean }) => {
     printBanner("your personal assistant, powered by Claude");
     p.intro("Welcome to Tomo");
 

@@ -23,6 +23,9 @@ interface RunEvent {
  * text, which two people can both write. Any result ends every hold, with no
  * guess at whose it is: one that was another run's costs an unread message its
  * hold only until its own echo.
+ *
+ * When the CLI echoes, and where its results fall, is pinned against the real
+ * one by tests/claude-cli-echo-contract.test.ts.
  */
 export class ModelHolds {
   /** Messages the CLI has not echoed. */
@@ -115,6 +118,9 @@ export interface ReadAheadHooks<T> {
  * closes the source, as `for await` over the source itself would. `close` does
  * it: the source's own `return()` waits behind the `next()` already asked for,
  * so it is called too and not waited for.
+ *
+ * A hook that throws is logged and costs the consumer nothing: no event, and
+ * not the end.
  */
 export async function* readAhead<T>(source: AsyncIterable<T>, { arrived, ended, close }: ReadAheadHooks<T>): AsyncGenerator<T> {
   const iterator = source[Symbol.asyncIterator]();
@@ -122,20 +128,23 @@ export async function* readAhead<T>(source: AsyncIterable<T>, { arrived, ended, 
   let over: { err?: unknown; failed: boolean } | undefined;
   let left = false;
   let wake: (() => void) | undefined;
+  const safely = (hook: () => void) => {
+    try { hook(); } catch (err) { log.warn({ err }, "A hook on an event stream threw"); }
+  };
   void (async () => {
     try {
       for (;;) {
         const next = await iterator.next();
         if (left || next.done) break;
-        arrived(next.value);
         buffer.push(next.value);
+        safely(() => arrived(next.value));
         wake?.();
       }
       over = { failed: false };
     } catch (err) {
       over = { err, failed: true };
     }
-    ended();
+    safely(ended);
     wake?.();
   })();
   try {

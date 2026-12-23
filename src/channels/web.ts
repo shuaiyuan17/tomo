@@ -241,6 +241,7 @@ const linkStaged: CloneFile = async (source, dest) => {
  * only the existing delivery pipeline calls send. HTTP is an optional peer. */
 export class WebChannel implements Channel {
   readonly name = "web";
+  readonly inboundIsOwners = true;
   readonly events = new WebEvents();
   readonly ownerId: string | null;
   private owner: OwnerConfig | undefined;

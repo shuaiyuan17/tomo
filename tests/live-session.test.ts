@@ -972,6 +972,27 @@ describe("LiveSession steering", () => {
       expect(seen).toHaveLength(4);
     });
 
+    it("a steer assumed to be in the promoted turn, which the CLI runs after it, is never held", async () => {
+      const { session, harness, seen, join, echo } = setup();
+      const turns = [session.send({ text: "first", ...join("own") })];
+      await waitFor(() => harness.inputs.length === 1);
+      turns.push(session.steer({ text: "a", ...join("a") }));
+      await waitFor(() => harness.inputs.length === 2);
+      harness.pushEvent(assistantEvent("one"));
+      harness.pushEvent(resultEvent());
+      await turns[0];
+      // "a" runs now, and has not been echoed yet.
+      turns.push(session.steer({ text: "b", ...join("b") }));
+      await waitFor(() => harness.inputs.length === 3);
+      harness.pushEvent(echo("a", 1));
+      harness.pushEvent(assistantEvent("two"));
+      harness.pushEvent(resultEvent());
+      await expect(Promise.all(turns)).resolves.toEqual(["one", "two", STEER_MERGED]);
+      harness.pushEvent(echo("b", 2));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(seen.filter((line) => !line.endsWith("taken"))).toEqual(["own held", "own over", "a held", "a over"]);
+    });
+
     it("a message that settled with no echo is not held by a late one", async () => {
       const { session, harness, seen, join, echo } = setup();
       const done = session.send({ text: "first", ...join("own") });

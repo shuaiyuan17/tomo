@@ -554,6 +554,45 @@ describe("the frame cap", () => {
   });
 });
 
+describe("drawing on while something moves", () => {
+  /** Frames asked for in the last ten of `frames` drawn a tenth of a second apart, and whether the run of frames ended. */
+  async function asked(scene: HomeScene, frames = 40) {
+    const { HomeStage } = await import("../web/src/home/three/stage.js");
+    const made = new HomeStage({} as HTMLCanvasElement, (name) => name);
+    made.random = seeded(7);
+    made.setScene(scene, "r1");
+    made.setState(state(["idle", "day"]));
+    const internals = inside(made);
+    internals.stepCharacter = () => false; internals.drawWindows = () => false;
+    let count = 0;
+    vi.stubGlobal("requestAnimationFrame", () => { count++; return 1; });
+    for (let i = 0; i < frames; i++) { if (i === frames - 10) count = 0; internals.tick(1000_000 + i * 100); }
+    made.dispose();
+    return { count, ended: internals.lastTime === 0 };
+  }
+  const spinning = [{ when: "idle", do: "spin" }] as NonNullable<HomeScene["objects"][number]["reactions"]>;
+
+  it("asks for each next frame while a part of the room or of a body spins, and none once all is at rest", async () => {
+    expect(await asked(structuredClone(SCENE))).toEqual({ count: 0, ended: true });
+    const room = structuredClone(SCENE);
+    room.objects[0].reactions = spinning;
+    expect(await asked(room)).toEqual({ count: 10, ended: false });
+    const body = structuredClone(SCENE);
+    body.kinds!.crab.parts[0].reactions = spinning;
+    expect(await asked(body)).toEqual({ count: 10, ended: false });
+  });
+  it("a gliding view holds full rate a tenth of a second past its last move", async () => {
+    const { made } = await stage();
+    const internals = inside(made);
+    internals.stepCharacter = () => false; internals.drawWindows = () => false;
+    internals.controls.update = () => true;
+    internals.tick(2000_000);
+    expect(internals.fastUntil).toBeCloseTo(2000.1, 6);
+    expect(internals.lastTime).toBe(2000);
+    made.dispose();
+  });
+});
+
 describe("insets", () => {
   it("frames the room in what they leave, as a canvas of that size would, and draws to the canvas's own edges", async () => {
     const { Vector3 } = await import("three");

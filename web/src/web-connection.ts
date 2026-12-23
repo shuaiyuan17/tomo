@@ -1,7 +1,7 @@
 import { api, ApiError, readBootstrap, stream, type WebBootstrap } from "./api.js";
 import type { WebCatalog, WebEvent, WebSnapshot } from "../../src/web/protocol.js";
 import { replaceSessionTasks } from "./tasks.js";
-import { trimRequests } from "./pending.js";
+import { putRequest } from "./pending.js";
 import { isTransient, TYPING_ACTIVITY, type TurnStatus } from "./composer-status.js";
 import { onResume } from "./resume.js";
 import { localizeHomeStatus, newerStatus } from "./home/caption.js";
@@ -93,7 +93,7 @@ function applyEvent(event: WebEvent, store: ConnectableStore, refresh: () => voi
       break;
     }
     case "request":
-      setState((old) => ({ ...old, requests: trimRequests([...old.requests.filter((r) => r.requestId !== event.request.requestId), event.request]) }));
+      setState((old) => ({ ...old, requests: putRequest(old.requests, event.request) }));
       if (!["queued", "running"].includes(event.request.state)) refresh();
       break;
     case "invalidate": refresh(); break;

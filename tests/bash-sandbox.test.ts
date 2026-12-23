@@ -606,6 +606,15 @@ describe("sandboxedBashCommand — every path the profile names, resolved in ord
     }), join(d, "tmp")));
   });
 
+  it("lets an error that is not an unresolvable deny propagate, reported as nothing withheld", () => {
+    const d = scratchDir("tomo-sbx-throw-");
+    const policy = fullPolicy(d);
+    // Not a path at all: resolving it throws, which is no reason to withhold.
+    policy.otherGroupMemory!.linkTargets.push(42 as unknown as string);
+    expect(() => sandboxedBashCommand("ls", policy)).toThrow(TypeError);
+    expect(vi.mocked(log.warn)).not.toHaveBeenCalled();
+  });
+
   // Each case breaks its own path and every one resolved after it: the reason
   // logged is the case's own, so the order the paths are resolved in shows.
   const breakers: Array<[name: string, brk: (p: GroupPathPolicy, d: string) => void, reason: (d: string) => string]> = [

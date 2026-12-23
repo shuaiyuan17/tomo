@@ -56,6 +56,12 @@ describe("a running call's title", () => {
     expect(ownerToolTitle("Bash", { command: "GH_TOKEN=supersecret gh pr list" })).not.toContain("supersecret");
     expect(ownerToolTitle("Bash", { command: "cat memory/private/health.md", description: "Read memory/private/health.md" })).toBe("Read <private>");
     expect(ownerToolTitle(I("memory_check_resolve"), { id: 3, outcome: "fixed", note: "what it found" })).not.toContain("what it found");
+    const leak = { command: "curl --token abc123 https://example.com", description: "Run curl --token abc123 and check the re-auth flow" };
+    expect(ownerToolTitle("Bash", leak)).toBe("Run curl --token ••• and check the re-auth flow");
+    expect(shownTitle(chatRow("Bash", leak))).toBe("Run curl --token ••• and check the re-auth flow");
+    expect(ownerToolTitle("Bash", { command: "x", description: "Run curl --tok\u0000en abc123" })).not.toContain("abc123");
+    expect(ownerToolTitle("Bash", { command: "x", description: "\u001b[31mCheck\u001b[0m the\u0000 file\u202e\n[a list]" })).toBe("Check the file [a list]");
+    expect(ownerToolTitle(I("task_spawn"), { title: "t".repeat(200), brief: "b" })).toHaveLength(200);
     expect(ownerToolTitle("Bash", { command: "one\n  two" })).toBe("Bash: one two");
     expect(ownerToolTitle("Bash", { command: "x", description: "long ".repeat(200) })!.length).toBeLessThanOrEqual(200);
   });

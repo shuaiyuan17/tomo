@@ -1412,6 +1412,8 @@ export class WebChannel implements Channel {
     } else if (event.type === "tasks") {
       this.observeTasks(event.sessionKey, event);
     } else if (event.type === "tool.start" || event.type === "tool.end") {
+      // A subagent's calls are its own task's: they would stand in for the call that started it.
+      if (event.agent) return;
       this.events.publish({ type: "tool", sessionId, tool: event.tool.slice(0, 128),
         ...(event.toolUseId ? { toolUseId: event.toolUseId.slice(0, 128) } : {}),
         state: event.type === "tool.start" ? "started" : event.ok ? "completed" : "failed",

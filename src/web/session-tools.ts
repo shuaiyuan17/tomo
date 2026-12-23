@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { join, sep } from "node:path";
 import { callTitle, PAGE_BYTES, readLine, readWindow, type ToolRedaction } from "./subagent-reader.js";
 import { isSidechainLine, mayHoldToolBlocks, reportUnreadable, SDK_SESSION_ID, sessionTranscriptFile, todoList, type Problem } from "./sdk-transcript.js";
-import { redactText, redactToolInput } from "./redact-command.js";
+import { redactDescription, redactText, redactToolInput } from "./redact-command.js";
 import { isPrivateMemoryAccess } from "../agent/private-memory-access.js";
 import { isMemoryCheckTool } from "../agent/tool-summary.js";
 import type { CallItem, SessionTools, SubagentItem } from "./protocol.js";
@@ -24,6 +24,8 @@ const MAX_SCAN_BYTES = 16 * 1024 * 1024;
 const MAX_TOOL_ITEMS = 800;
 /** How far back an `after` read looks for the calls of results it got without them. */
 const PAIR_LOOKBACK_BYTES = 2 * 1024 * 1024;
+/** A running call's title, a sentence's own words included. */
+const MAX_TITLE = 200;
 export const PRIVATE_HIDDEN = "[private memory content hidden]";
 export const UNPAIRED_HIDDEN = "(output hidden — call not in view)";
 
@@ -68,8 +70,10 @@ export function ownerToolTitle(name: string, input: Record<string, unknown> = {}
   if (todoList(name, input)) return undefined;
   const { summary, prose, activity } = callTitle(name, input, redaction({ owner: true }));
   const sentence = activity && activityTitle(activity, undefined, ownerT("activity") as unknown as ActivityT);
-  const line = toolLineText({ name, summary, ...(prose ? { prose } : {}) }, sentence).replace(/\s+/g, " ").trim();
-  return line && line !== name ? line : undefined;
+  // Masked again: what escapes had split is whole only now.
+  const line = redactDescription(toolLineText({ name, summary, ...(prose ? { prose } : {}) }, sentence));
+  if (!line || line === name) return undefined;
+  return line.length > MAX_TITLE ? `${line.slice(0, MAX_TITLE - 1).replace(/[\ud800-\udbff]$/, "")}…` : line;
 }
 
 /** A path-addressed tool's input reduced to the fields PATH_TOOLS keeps (redacted). */

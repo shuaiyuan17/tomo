@@ -23,7 +23,12 @@ export function shortenHome(text: string): string {
 
 /** A call's line: the sentence of one of Tomo's own tools (`activityTitle`), else the words the model gave it, else its summary. */
 export function toolLineText(call: { name: string; summary: string; prose?: true }, sentence?: string): string {
-  return sentence ?? (call.prose || !call.summary ? call.summary || call.name : shortenHome(call.summary));
+  return plainLine(sentence ?? (call.prose || !call.summary ? call.summary || call.name : shortenHome(call.summary)));
+}
+
+/** One line of plain text: no terminal escapes, control characters or direction overrides. */
+function plainLine(text: string): string {
+  return text.replace(/\s+/g, " ").replace(/\p{Cc}\[[0-9;?]*[ -/]*[@-~]/gu, "").replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, "").trim();
 }
 
 const REACTIONS: Record<string, string> = { love: "❤️", like: "👍", dislike: "👎", laugh: "😂", emphasize: "‼️", question: "❓" };

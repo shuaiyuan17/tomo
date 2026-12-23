@@ -171,6 +171,8 @@ describe("WebChannel", () => {
     const { bus, events } = setup();
     bus.publish({ type: "tool.start", sessionKey: "dm:owner", tool: "Bash", toolUseId: "t1", detail: "secret arguments", title: "Look in on the cat" });
     bus.publish({ type: "tool.start", sessionKey: "telegram:-1", tool: "Bash", toolUseId: "t2", title: "group words" });
+    bus.publish({ type: "tool.start", sessionKey: "dm:owner", tool: "Read", toolUseId: "t3", agent: "Explore", title: "a subagent's" });
+    bus.publish({ type: "tool.end", sessionKey: "dm:owner", tool: "Read", toolUseId: "t3", agent: "Explore", ok: true });
     bus.publish({ type: "tool.end", sessionKey: "dm:owner", tool: "Bash", toolUseId: "t1", ok: true });
     expect(events).toEqual([
       { type: "tool", sessionId: webSessionId("dm:owner"), tool: "Bash", toolUseId: "t1", state: "started", title: "Look in on the cat" },

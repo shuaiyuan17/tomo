@@ -50,7 +50,19 @@ process.env.USERPROFILE = testHome;
 // daemon-spawned shell carries (`TOMO_SESSION_KEY` / `TOMO_DAEMON_PID`, which
 // `tomo restart` and `tomo todo` read). Deleted rather than blanked: a blank
 // override is reported as ignored, and tests assert on that list.
-for (const name of ["TOMO_WORKSPACE", "SESSIONS_DIR", "TOMO_SESSION_KEY", "TOMO_DAEMON_PID"]) {
+//
+// The last three are what the shell of a Tomo or Claude session passes down.
+// The SDK env builder and the group temp code read them, so a run started from
+// such a shell built a different env and a different sandbox profile.
+for (const name of [
+  "TOMO_WORKSPACE",
+  "SESSIONS_DIR",
+  "TOMO_SESSION_KEY",
+  "TOMO_DAEMON_PID",
+  "DISABLE_AUTO_COMPACT",
+  "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+  "CLAUDE_CODE_TMPDIR",
+]) {
   delete process.env[name];
 }
 

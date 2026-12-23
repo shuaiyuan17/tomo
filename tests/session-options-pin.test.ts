@@ -45,15 +45,12 @@ useMachineTempDir();
 
 const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as McpSdkServerConfigWithInstance;
 
-/**
- * Variables `buildSdkEnv` reads, sets or removes, cleared before each case.
- * Not all of them: CLAUDE_CODE_DISABLE_CLAUDE_MDS is missing, so a machine
- * that exports it changes the group cases' env diff.
- */
+/** Variables `buildSdkEnv` reads, sets or removes, cleared before each case. */
 const ENV_READ = [
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_API_KEY",
   "DISABLE_AUTO_COMPACT",
+  "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
   "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
   "CLAUDE_CODE_TMPDIR",
   "CLAUDE_CODE_SILENT_TURN_REMINDER",

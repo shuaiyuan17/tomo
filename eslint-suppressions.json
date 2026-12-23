@@ -310,7 +310,7 @@
   },
   "src/memory/outside.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/memory/public-marks.ts": {

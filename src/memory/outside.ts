@@ -221,89 +221,128 @@ export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | un
   if (!scan.complete) return undefined;
   const state = readOutsideScanState(db)?.complete;
   const maxId = Number(db.get<{ id: number | null }>("SELECT max(id) AS id FROM memory_writes")?.id ?? 0);
-  const disk = new Map<string, ScannedFile>();
-  for (const f of scan.files) disk.set(memoryFileKey(f.path), f);
-  const opaque = scan.opaque.map((p) => `${memoryFileKey(p)}/`);
-  const underOpaque = (key: string) => opaque.some((o) => key.startsWith(o));
-  const edits: OutsideEdit[] = [];
-  /** A known version that differs from what a tool found: something else changed the file in between. */
-  const between = (path: string, known: string | null, found: string | null) => {
-    // UNKNOWN_VERSION: present, never read: nothing can be told against it.
-    if (known === found || known === UNKNOWN_VERSION) return;
-    if (known === null) edits.push({ path, kind: "created", afterVersion: found! });
-    else if (found === null) edits.push({ path, kind: "deleted", beforeVersion: known });
-    else edits.push({ path, kind: "changed", beforeVersion: known, afterVersion: found });
-  };
+  const plan = new OutsidePlanner(scan, state !== undefined);
   // The last snapshot (none before the first baseline), then every write the
   // ledger recorded since, in order: each tool write checked against what the
   // file was known to be before it.
-  const expected = new Map<string, { path: string; version: string | null }>();
   if (state) {
     for (const r of db.all<{ key: string; path: string; version: string }>("SELECT key, path, version FROM memory_file_versions")) {
-      expected.set(String(r.key), { path: String(r.path), version: String(r.version) });
+      plan.expected.set(String(r.key), { path: String(r.path), version: String(r.version) });
     }
   }
-  /** Keys a tool wrote while the scan was reading: what was read may predate the write. */
-  const inFlight = new Set<string>();
   const rows = db.all<LedgerRow>(
     "SELECT id, at, origin, tool, path, to_path, before_version, after_version FROM memory_writes WHERE id > ? ORDER BY id",
     state ? state.ledgerId : 0,
   );
+  for (const r of rows) plan.replay(r);
+  if (!state) return { baseline: true, edits: [], snapshot: known(plan.baseline()), ledgerId: maxId };
+  return { baseline: false, edits: plan.edits, snapshot: known(plan.compare()), ledgerId: maxId };
+}
+
+/** The files one ledger row touched, with the version before and after (null: absent). A move touches two. */
+function ledgerSides(r: LedgerRow): Array<{ path: string; before: string | null; after: string | null }> {
   const version = (v: string | null) => (v === null ? null : String(v));
-  for (const r of rows) {
+  if (r.tool === "move") {
+    return [{ path: String(r.path), before: version(r.before_version), after: null }, ...(r.to_path !== null ? [{ path: String(r.to_path), before: null, after: version(r.after_version) }] : [])];
+  }
+  return [{ path: String(r.path), before: version(r.before_version), after: r.tool === "delete" ? null : version(r.after_version) }];
+}
+
+type Known = { path: string; version: string | null };
+
+/** One plan: what the files are expected to be, from the snapshot and the ledger, and what the disk says against it. */
+class OutsidePlanner {
+  readonly edits: OutsideEdit[] = [];
+  readonly expected = new Map<string, Known>();
+  /** Keys a tool wrote while the scan was reading: what was read may predate the write. */
+  private readonly inFlight = new Set<string>();
+  private readonly disk = new Map<string, ScannedFile>();
+  private readonly opaque: string[];
+
+  /** `hasBaseline`: a complete scan ran before, so its snapshot holds every covered file. */
+  constructor(private readonly scan: MemoryScan, private readonly hasBaseline: boolean) {
+    for (const f of scan.files) this.disk.set(memoryFileKey(f.path), f);
+    this.opaque = scan.opaque.map((p) => `${memoryFileKey(p)}/`);
+  }
+
+  private underOpaque(key: string): boolean { return this.opaque.some((o) => key.startsWith(o)); }
+
+  /** A known version that differs from what a tool found: something else changed the file in between. */
+  private between(path: string, known: string | null, found: string | null): void {
+    // UNKNOWN_VERSION: present, never read: nothing can be told against it.
+    if (known === found || known === UNKNOWN_VERSION) return;
+    if (known === null) this.edits.push({ path, kind: "created", afterVersion: found! });
+    else if (found === null) this.edits.push({ path, kind: "deleted", beforeVersion: known });
+    else this.edits.push({ path, kind: "changed", beforeVersion: known, afterVersion: found });
+  }
+
+  replay(r: LedgerRow): void {
     const tool = r.origin !== OUTSIDE_ORIGIN;
-    const late = tool && Number(r.at) >= scan.startedAt;
-    const sides: Array<{ path: string; before: string | null; after: string | null }> = r.tool === "move"
-      ? [{ path: String(r.path), before: version(r.before_version), after: null }, ...(r.to_path !== null ? [{ path: String(r.to_path), before: null, after: version(r.after_version) }] : [])]
-      : [{ path: String(r.path), before: version(r.before_version), after: r.tool === "delete" ? null : version(r.after_version) }];
-    for (const side of sides) {
+    const late = tool && Number(r.at) >= this.scan.startedAt;
+    for (const side of ledgerSides(r)) {
       // A path the scan does not see (an attachment, say) is not compared at all.
       if (!scanCovers(side.path)) continue;
       const key = memoryFileKey(side.path);
-      const known = expected.get(key);
+      const known = this.expected.get(key);
       // Before the baseline, only what a tool wrote during this scan matters (below).
-      if (!state && !late) continue;
+      if (!this.hasBaseline && !late) continue;
       // A complete scan's snapshot holds every covered file. A move never
       // overwrites, so a file known at its destination was removed first.
-      if (state && tool && !underOpaque(key)) between(side.path, known?.version ?? null, side.before);
-      expected.set(key, { path: side.path, version: side.after });
-      if (late) inFlight.add(key);
+      if (this.hasBaseline && tool && !this.underOpaque(key)) this.between(side.path, known?.version ?? null, side.before);
+      this.expected.set(key, { path: side.path, version: side.after });
+      if (late) this.inFlight.add(key);
     }
   }
-  const snapshot = new Map<string, { path: string; version: string | null }>();
-  if (!state) {
-    // The first baseline: what is on disk, except what a tool wrote during the
-    // walk, which takes the ledger's version (the cursor covers those writes).
-    // A file present but not readable is remembered as present (version unknown).
-    for (const [key, f] of disk) if (!inFlight.has(key)) snapshot.set(key, { path: f.path, version: f.version ?? UNKNOWN_VERSION });
-    for (const key of inFlight) snapshot.set(key, expected.get(key)!);
-    return { baseline: true, edits: [], snapshot: known(snapshot), ledgerId: maxId };
+
+  /**
+   * The first baseline: what is on disk, except what a tool wrote during the
+   * walk, which takes the ledger's version (the cursor covers those writes).
+   * A file present but not readable is remembered as present (version unknown).
+   */
+  baseline(): Map<string, Known> {
+    const snapshot = new Map<string, Known>();
+    for (const [key, f] of this.disk) if (!this.inFlight.has(key)) snapshot.set(key, { path: f.path, version: f.version ?? UNKNOWN_VERSION });
+    for (const key of this.inFlight) snapshot.set(key, this.expected.get(key)!);
+    return snapshot;
   }
-  const keys = new Set([...disk.keys(), ...expected.keys()]);
-  for (const key of [...keys].sort()) {
-    const seen = disk.get(key);
-    const want = expected.get(key);
-    const wantVersion = want?.version ?? null;
-    if (inFlight.has(key) || underOpaque(key) || (seen !== undefined && seen.version === undefined)) {
-      // Not settled tonight: a tool wrote it during the scan, it is under a
-      // linked folder, or it could not be read safely. What the ledger says
-      // stands; the next scan looks again.
-      if (wantVersion !== null) snapshot.set(key, { path: want!.path, version: wantVersion });
-      // Present but unreadable, and not known before: remembered as present.
-      // Not for a path a tool changed during the walk: there the ledger's
-      // final state wins, absence included (the walk's sight of it is stale).
-      else if (seen !== undefined && !inFlight.has(key)) snapshot.set(key, { path: seen.path, version: UNKNOWN_VERSION });
-      continue;
+
+  /** Every file on disk or expected, compared: the edits found, and the new snapshot. */
+  compare(): Map<string, Known> {
+    const snapshot = new Map<string, Known>();
+    const keys = new Set([...this.disk.keys(), ...this.expected.keys()]);
+    for (const key of [...keys].sort()) {
+      const seen = this.disk.get(key);
+      const want = this.expected.get(key);
+      const wantVersion = want?.version ?? null;
+      if (this.inFlight.has(key) || this.underOpaque(key) || (seen !== undefined && seen.version === undefined)) {
+        const kept = this.unsettled(key, seen, want);
+        if (kept) snapshot.set(key, kept);
+        continue;
+      }
+      if (seen === undefined) {
+        if (wantVersion !== null) this.edits.push({ path: want!.path, kind: "deleted", ...(wantVersion !== UNKNOWN_VERSION ? { beforeVersion: wantVersion } : {}) });
+        continue;
+      }
+      const v = seen.version!;
+      snapshot.set(key, { path: seen.path, version: v });
+      this.between(seen.path, wantVersion, v);
     }
-    if (seen === undefined) {
-      if (wantVersion !== null) edits.push({ path: want!.path, kind: "deleted", ...(wantVersion !== UNKNOWN_VERSION ? { beforeVersion: wantVersion } : {}) });
-      continue;
-    }
-    const v = seen.version!;
-    snapshot.set(key, { path: seen.path, version: v });
-    between(seen.path, wantVersion, v);
+    return snapshot;
   }
-  return { baseline: false, edits, snapshot: known(snapshot), ledgerId: maxId };
+
+  /**
+   * Not settled tonight: a tool wrote it during the scan, it is under a
+   * linked folder, or it could not be read safely. What the ledger says
+   * stands; the next scan looks again.
+   */
+  private unsettled(key: string, seen: ScannedFile | undefined, want: Known | undefined): Known | undefined {
+    if (want?.version != null) return { path: want.path, version: want.version };
+    // Present but unreadable, and not known before: remembered as present.
+    // Not for a path a tool changed during the walk: there the ledger's
+    // final state wins, absence included (the walk's sight of it is stale).
+    if (seen !== undefined && !this.inFlight.has(key)) return { path: seen.path, version: UNKNOWN_VERSION };
+    return undefined;
+  }
 }
 
 /** The snapshot's version for a file seen present but never read (unreadable, refused): its first readable version is taken silently. */

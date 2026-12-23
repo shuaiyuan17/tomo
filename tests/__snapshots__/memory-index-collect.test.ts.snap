@@ -1,0 +1,787 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`collectMemoryFiles, as before > stops at the time budget 1`] = `
+{
+  "entries": [],
+  "truncated": true,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: cores 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 7,
+      "listed": false,
+      "path": "MEMORY.md",
+      "version": "9e4d643cd3e7",
+    },
+    {
+      "bytes": 2034,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "c0115ddbe106",
+    },
+    {
+      "bytes": 42,
+      "description": "group notes",
+      "listed": true,
+      "path": "groups/telegram_-100/notes.md",
+      "version": "4a6aa7c5d741",
+    },
+    {
+      "bytes": 42,
+      "description": "other group",
+      "listed": true,
+      "path": "groups/telegram_-200/notes.md",
+      "version": "4c6179cc4016",
+    },
+    {
+      "bytes": 10,
+      "listed": true,
+      "path": "nodesc.md",
+      "version": "e6c4d6609612",
+    },
+    {
+      "bytes": 39,
+      "description": "registry",
+      "listed": true,
+      "path": "people.md",
+      "version": "bcc4ba3f2094",
+    },
+    {
+      "bytes": 15,
+      "listed": false,
+      "path": "private/MEMORY.md",
+      "version": "72a0bc354cc3",
+    },
+    {
+      "bytes": 37,
+      "description": "health",
+      "listed": true,
+      "path": "private/health.md",
+      "version": "20f01be857a0",
+    },
+    {
+      "bytes": 36,
+      "description": "trips",
+      "listed": true,
+      "path": "travel.md",
+      "version": "41526bebf31f",
+    },
+    {
+      "bytes": 42,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "5a1a488da783",
+    },
+    {
+      "bytes": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "db55988c0a26",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: fewFiles 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 2034,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "c0115ddbe106",
+    },
+    {
+      "bytes": 42,
+      "description": "group notes",
+      "listed": true,
+      "path": "groups/telegram_-100/notes.md",
+      "version": "4a6aa7c5d741",
+    },
+    {
+      "bytes": 42,
+      "description": "other group",
+      "listed": true,
+      "path": "groups/telegram_-200/notes.md",
+      "version": "4c6179cc4016",
+    },
+  ],
+  "truncated": true,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: group 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 7,
+      "listed": false,
+      "path": "MEMORY.md",
+      "version": "9e4d643cd3e7",
+    },
+    {
+      "bytes": 2034,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "c0115ddbe106",
+    },
+    {
+      "bytes": 42,
+      "description": "group notes",
+      "listed": true,
+      "path": "groups/telegram_-100/notes.md",
+      "version": "4a6aa7c5d741",
+    },
+    {
+      "bytes": 10,
+      "listed": true,
+      "path": "nodesc.md",
+      "version": "e6c4d6609612",
+    },
+    {
+      "bytes": 39,
+      "description": "registry",
+      "listed": true,
+      "path": "people.md",
+      "version": "bcc4ba3f2094",
+    },
+    {
+      "bytes": 36,
+      "description": "trips",
+      "listed": true,
+      "path": "travel.md",
+      "version": "41526bebf31f",
+    },
+    {
+      "bytes": 42,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "5a1a488da783",
+    },
+    {
+      "bytes": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "db55988c0a26",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: head 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 2034,
+      "content": 40,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "",
+    },
+    {
+      "bytes": 42,
+      "content": 40,
+      "description": "group notes",
+      "listed": true,
+      "path": "groups/telegram_-100/notes.md",
+      "version": "",
+    },
+    {
+      "bytes": 42,
+      "content": 40,
+      "description": "other group",
+      "listed": true,
+      "path": "groups/telegram_-200/notes.md",
+      "version": "",
+    },
+    {
+      "bytes": 10,
+      "content": 10,
+      "listed": true,
+      "path": "nodesc.md",
+      "version": "",
+    },
+    {
+      "bytes": 39,
+      "content": 39,
+      "description": "registry",
+      "listed": true,
+      "path": "people.md",
+      "version": "",
+    },
+    {
+      "bytes": 37,
+      "content": 37,
+      "description": "health",
+      "listed": true,
+      "path": "private/health.md",
+      "version": "",
+    },
+    {
+      "bytes": 36,
+      "content": 36,
+      "description": "trips",
+      "listed": true,
+      "path": "travel.md",
+      "version": "",
+    },
+    {
+      "bytes": 42,
+      "content": 40,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "",
+    },
+    {
+      "bytes": 37,
+      "content": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: ownFolder 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 39,
+      "description": "archived",
+      "listed": false,
+      "path": "Archive/old.md",
+      "version": "a478bd24988a",
+    },
+    {
+      "bytes": 2034,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "c0115ddbe106",
+    },
+    {
+      "bytes": 42,
+      "description": "group notes",
+      "listed": true,
+      "path": "groups/telegram_-100/notes.md",
+      "version": "4a6aa7c5d741",
+    },
+    {
+      "bytes": 42,
+      "description": "other group",
+      "listed": true,
+      "path": "groups/telegram_-200/notes.md",
+      "version": "4c6179cc4016",
+    },
+    {
+      "bytes": 39,
+      "description": "incoming",
+      "listed": false,
+      "path": "incoming-2026/x.md",
+      "version": "754c8d68b1db",
+    },
+    {
+      "bytes": 36,
+      "description": "a day",
+      "listed": false,
+      "path": "journal/2026-01-01.md",
+      "version": "560528e8e680",
+    },
+    {
+      "bytes": 10,
+      "listed": true,
+      "path": "nodesc.md",
+      "version": "e6c4d6609612",
+    },
+    {
+      "bytes": 39,
+      "description": "registry",
+      "listed": true,
+      "path": "people.md",
+      "version": "bcc4ba3f2094",
+    },
+    {
+      "bytes": 35,
+      "description": "alex",
+      "listed": false,
+      "path": "people/alex.md",
+      "version": "01256dab31dc",
+    },
+    {
+      "bytes": 37,
+      "description": "health",
+      "listed": true,
+      "path": "private/health.md",
+      "version": "20f01be857a0",
+    },
+    {
+      "bytes": 36,
+      "description": "trips",
+      "listed": true,
+      "path": "travel.md",
+      "version": "41526bebf31f",
+    },
+    {
+      "bytes": 42,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "5a1a488da783",
+    },
+    {
+      "bytes": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "db55988c0a26",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: plain 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 2034,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "c0115ddbe106",
+    },
+    {
+      "bytes": 42,
+      "description": "group notes",
+      "listed": true,
+      "path": "groups/telegram_-100/notes.md",
+      "version": "4a6aa7c5d741",
+    },
+    {
+      "bytes": 42,
+      "description": "other group",
+      "listed": true,
+      "path": "groups/telegram_-200/notes.md",
+      "version": "4c6179cc4016",
+    },
+    {
+      "bytes": 10,
+      "listed": true,
+      "path": "nodesc.md",
+      "version": "e6c4d6609612",
+    },
+    {
+      "bytes": 39,
+      "description": "registry",
+      "listed": true,
+      "path": "people.md",
+      "version": "bcc4ba3f2094",
+    },
+    {
+      "bytes": 37,
+      "description": "health",
+      "listed": true,
+      "path": "private/health.md",
+      "version": "20f01be857a0",
+    },
+    {
+      "bytes": 36,
+      "description": "trips",
+      "listed": true,
+      "path": "travel.md",
+      "version": "41526bebf31f",
+    },
+    {
+      "bytes": 42,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "5a1a488da783",
+    },
+    {
+      "bytes": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "db55988c0a26",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: prefixBelowFile 1`] = `
+{
+  "entries": [],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: prefixFile 1`] = `
+{
+  "entries": [],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: prefixSpace 1`] = `
+{
+  "entries": [],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: prefixWork 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 42,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "5a1a488da783",
+    },
+    {
+      "bytes": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "db55988c0a26",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: skipGroups 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 39,
+      "description": "archived",
+      "listed": false,
+      "path": "Archive/old.md",
+      "version": "a478bd24988a",
+    },
+    {
+      "bytes": 2034,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "c0115ddbe106",
+    },
+    {
+      "bytes": 36,
+      "description": "a day",
+      "listed": false,
+      "path": "journal/2026-01-01.md",
+      "version": "560528e8e680",
+    },
+    {
+      "bytes": 10,
+      "listed": true,
+      "path": "nodesc.md",
+      "version": "e6c4d6609612",
+    },
+    {
+      "bytes": 39,
+      "description": "registry",
+      "listed": true,
+      "path": "people.md",
+      "version": "bcc4ba3f2094",
+    },
+    {
+      "bytes": 37,
+      "description": "health",
+      "listed": true,
+      "path": "private/health.md",
+      "version": "20f01be857a0",
+    },
+    {
+      "bytes": 36,
+      "description": "trips",
+      "listed": true,
+      "path": "travel.md",
+      "version": "41526bebf31f",
+    },
+    {
+      "bytes": 42,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "5a1a488da783",
+    },
+    {
+      "bytes": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "db55988c0a26",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: spaces 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 2034,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "c0115ddbe106",
+    },
+    {
+      "bytes": 42,
+      "description": "group notes",
+      "listed": true,
+      "path": "groups/telegram_-100/notes.md",
+      "version": "4a6aa7c5d741",
+    },
+    {
+      "bytes": 42,
+      "description": "other group",
+      "listed": true,
+      "path": "groups/telegram_-200/notes.md",
+      "version": "4c6179cc4016",
+    },
+    {
+      "bytes": 10,
+      "listed": true,
+      "path": "nodesc.md",
+      "version": "e6c4d6609612",
+    },
+    {
+      "bytes": 39,
+      "description": "registry",
+      "listed": true,
+      "path": "people.md",
+      "version": "bcc4ba3f2094",
+    },
+    {
+      "bytes": 37,
+      "description": "health",
+      "listed": true,
+      "path": "private/health.md",
+      "version": "20f01be857a0",
+    },
+    {
+      "bytes": 36,
+      "description": "trips",
+      "listed": true,
+      "path": "travel.md",
+      "version": "41526bebf31f",
+    },
+    {
+      "bytes": 42,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "5a1a488da783",
+    },
+    {
+      "bytes": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "db55988c0a26",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: unlisted 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 39,
+      "description": "archived",
+      "listed": false,
+      "path": "Archive/old.md",
+      "version": "a478bd24988a",
+    },
+    {
+      "bytes": 2034,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "c0115ddbe106",
+    },
+    {
+      "bytes": 42,
+      "description": "group notes",
+      "listed": true,
+      "path": "groups/telegram_-100/notes.md",
+      "version": "4a6aa7c5d741",
+    },
+    {
+      "bytes": 42,
+      "description": "other group",
+      "listed": true,
+      "path": "groups/telegram_-200/notes.md",
+      "version": "4c6179cc4016",
+    },
+    {
+      "bytes": 36,
+      "description": "a day",
+      "listed": false,
+      "path": "journal/2026-01-01.md",
+      "version": "560528e8e680",
+    },
+    {
+      "bytes": 10,
+      "listed": true,
+      "path": "nodesc.md",
+      "version": "e6c4d6609612",
+    },
+    {
+      "bytes": 39,
+      "description": "registry",
+      "listed": true,
+      "path": "people.md",
+      "version": "bcc4ba3f2094",
+    },
+    {
+      "bytes": 37,
+      "description": "health",
+      "listed": true,
+      "path": "private/health.md",
+      "version": "20f01be857a0",
+    },
+    {
+      "bytes": 36,
+      "description": "trips",
+      "listed": true,
+      "path": "travel.md",
+      "version": "41526bebf31f",
+    },
+    {
+      "bytes": 42,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "5a1a488da783",
+    },
+    {
+      "bytes": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "db55988c0a26",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;
+
+exports[`collectMemoryFiles, as before > walks memory the same way: unlistedNoJournal 1`] = `
+{
+  "entries": [
+    {
+      "bytes": 39,
+      "description": "archived",
+      "listed": false,
+      "path": "Archive/old.md",
+      "version": "a478bd24988a",
+    },
+    {
+      "bytes": 2034,
+      "description": "big",
+      "listed": true,
+      "path": "big.md",
+      "version": "c0115ddbe106",
+    },
+    {
+      "bytes": 42,
+      "description": "group notes",
+      "listed": true,
+      "path": "groups/telegram_-100/notes.md",
+      "version": "4a6aa7c5d741",
+    },
+    {
+      "bytes": 42,
+      "description": "other group",
+      "listed": true,
+      "path": "groups/telegram_-200/notes.md",
+      "version": "4c6179cc4016",
+    },
+    {
+      "bytes": 10,
+      "listed": true,
+      "path": "nodesc.md",
+      "version": "e6c4d6609612",
+    },
+    {
+      "bytes": 39,
+      "description": "registry",
+      "listed": true,
+      "path": "people.md",
+      "version": "bcc4ba3f2094",
+    },
+    {
+      "bytes": 37,
+      "description": "health",
+      "listed": true,
+      "path": "private/health.md",
+      "version": "20f01be857a0",
+    },
+    {
+      "bytes": 36,
+      "description": "trips",
+      "listed": true,
+      "path": "travel.md",
+      "version": "41526bebf31f",
+    },
+    {
+      "bytes": 42,
+      "description": "work folder",
+      "listed": true,
+      "path": "work/README.md",
+      "version": "5a1a488da783",
+    },
+    {
+      "bytes": 37,
+      "description": "work b",
+      "listed": true,
+      "path": "work/deep/b.md",
+      "version": "db55988c0a26",
+    },
+  ],
+  "truncated": false,
+  "unreadableDirs": [],
+}
+`;

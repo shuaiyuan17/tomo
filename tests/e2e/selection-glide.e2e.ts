@@ -179,6 +179,8 @@ const LABEL_CONTRAST = `
   let low = Infinity;
   for (const chip of document.querySelectorAll('[data-shelf-chip]')) {
     const label = chip.querySelector('span:not([data-slot])');
+    // A chip's fill on its way to another colour counts as where it started, whichever moment of it a frame falls on.
+    for (const fade of chip.getAnimations()) if (fade.transitionProperty === "background-color") fade.currentTime = 0;
     const l = label.getBoundingClientRect(), x = l.left + l.width / 2, y = l.top + l.height / 2;
     const covered = p.left <= x && x <= p.right && p.top <= y && y <= p.bottom;
     const a = lum(getComputedStyle(label).color), b = lum(getComputedStyle(covered ? pill : chip).backgroundColor);
@@ -202,8 +204,9 @@ it("the Shelf search's type chip pill glides to the chip picked, and every label
     const to = await box(page, lastChip);
     // The pill covers its chip's border too.
     expectOnBox((await track(page, CHIP_PILL, async () => {}, 50)).at(-1), from, "before");
-    // The pointer rests on the chip before the click, as a hand would (its hover colour is the pill's).
+    // The pointer rests on the chip before the click, as a hand would: its hover tint is all the way in.
     await page.locator(lastChip).hover();
+    await page.locator(lastChip).evaluate((el) => Promise.all(el.getAnimations().map((fade) => fade.finished)));
     const frames = await track(page, CHIP_PILL, () => page.locator(lastChip).click(), 800, LABEL_CONTRAST);
     expect(frames.every((f) => f.pills.length === 1), show(frames)).toBe(true);
     const lefts = frames.map((f) => f.pills[0]!.left);

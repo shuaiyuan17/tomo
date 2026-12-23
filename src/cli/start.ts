@@ -505,6 +505,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   const { WebSupervisor } = await import("../web/supervisor.js");
   const { runningSubsessions } = await import("../web/subsessions-view.js");
   const { ownerSessionKeyReader, sessionKeysReader, subagentModelReader } = await import("../web/data.js");
+  const { recordedMcpEdit, recordedSettings, recordedSpaces, recordedVoice } = await import("../owner-actions/recorders.js");
   const { UsageCache, profileWebUsage } = await import("../web/usage.js");
   const { fetchUsage } = await import("../agent/usage.js");
   // The same reader as `/usage` (Claude Code's OAuth token from the Keychain).
@@ -530,9 +531,9 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
     taskModel: subagentModelReader({ owner: config.owner, sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir }),
     usage: profiles ? profileWebUsage(profiles) : (refresh) => usageCache.get(refresh),
     models: { view: (key) => agent.webModelView(key), switch: (key, model, from) => agent.switchModelFromWeb(key, model, from) },
-    voice: createVoiceSettings({ voice: config.voice, locales: () => speechEngine.supportedLocales() }),
+    voice: recordedVoice(createVoiceSettings({ voice: config.voice, locales: () => speechEngine.supportedLocales() }), () => config.voice.language, agent.ownerActions),
     sessionKeys: sessionKeysReader({ owner: config.owner, sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir }),
-    spaces: agent.webSpaces(),
+    spaces: recordedSpaces(agent.webSpaces(), agent.ownerActions),
     home: { view: () => home.service.web(), snapshot: (input) => home.service.deliverSnapshot(input) },
     subsessions: agent.webSubsessions(),
     // A sandboxed group's request_permission: Allow once / Always allow / Deny.
@@ -558,9 +559,8 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   const supervisor = new WebSupervisor(web, {
     ...config.web, owner: config.owner,
     sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir, tomoHome: config.tomoHome,
-    workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, backupDir: config.backup.dir ?? undefined, todoLimits: config.todos, linkPreviewGroups: config.groupFullAccess, mcpStatus: () => agent.mcpWeb.readMcpStatuses(), mcpLoaded: () => ({ fingerprints: { ...mcpConfigFingerprints }, missingEnv: Object.fromEntries(Object.entries(mcpMissingEnvVars).map(([k, v]) => [k, [...v]])) }), mcpOAuth: () => agent.mcpWeb.mcpOAuthStates(), restart: () => agent.mcpWeb.restart(), settings: createWebSettings(), mcpEdit: (edit) => agent.mcpWeb.editConfig(edit), groupPolicyPage: agent.groupPolicyPage, mcpLogin: { start: (server) => agent.mcpWeb.startLogin(server), complete: (redirect) => agent.mcpWeb.completeLogin(redirect) }, mcpReconnect: (server) => agent.mcpWeb.reconnectOwnerServer(server),
-    skills: () => agent.mcpWeb.readOwnerSkills(),
-    subsessionsViewed: () => agent.subsessionsViewed(),
+    workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, backupDir: config.backup.dir ?? undefined, todoLimits: config.todos, linkPreviewGroups: config.groupFullAccess, mcpStatus: () => agent.mcpWeb.readMcpStatuses(), mcpLoaded: () => ({ fingerprints: { ...mcpConfigFingerprints }, missingEnv: Object.fromEntries(Object.entries(mcpMissingEnvVars).map(([k, v]) => [k, [...v]])) }), mcpOAuth: () => agent.mcpWeb.mcpOAuthStates(), restart: () => agent.mcpWeb.restart(), settings: recordedSettings(createWebSettings(), agent.ownerActions), mcpEdit: recordedMcpEdit((edit) => agent.mcpWeb.editConfig(edit), agent.ownerActions), groupPolicyPage: agent.groupPolicyPage, mcpLogin: { start: (server) => agent.mcpWeb.startLogin(server), complete: (redirect) => agent.mcpWeb.completeLogin(redirect) }, mcpReconnect: (server) => agent.mcpWeb.reconnectOwnerServer(server),
+    skills: () => agent.mcpWeb.readOwnerSkills(), subsessionsViewed: () => agent.subsessionsViewed(),
     diagnostic: (message, level = "info") => log[level](message),
   } satisfies AllDeps<WebSupervisorOptions, "externalOrigin" | "tailnetPairing" | "tailnetOwner" | "assetsDir">);
   web.attach(supervisor);

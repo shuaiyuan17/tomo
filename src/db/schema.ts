@@ -343,6 +343,24 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 11,
+    up(db) {
+      db.exec(`
+        -- What the owner did by hand in the app, until a turn of their own
+        -- session has read it (src/owner-actions/). action: JSON. handed: a
+        -- turn took it and may have been cut short with it.
+        -- AUTOINCREMENT: a turn deletes the rows it read by id, and none of
+        -- those ids may be a later action's.
+        CREATE TABLE owner_actions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at INTEGER NOT NULL,
+          handed INTEGER NOT NULL DEFAULT 0,
+          action TEXT NOT NULL CHECK (json_valid(action))
+        ) STRICT;
+      `);
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */

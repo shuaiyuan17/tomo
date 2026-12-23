@@ -27,6 +27,8 @@ export interface GroupPolicyWebDeps {
   groups(): Array<{ key: string; title?: string }>;
   /** The servers live sessions report. */
   liveServers(): Promise<string[]>;
+  /** The owner changed a group's entry in config.json here (undefined: none). */
+  changed?(key: string, title: string | undefined, before: unknown, after: unknown): void;
   now?(): number;
 }
 
@@ -84,14 +86,16 @@ export class GroupPolicyWeb {
       const file = readConfigFile(this.deps.configPath);
       if (file === null) return { ok: false, error: "config_unreadable" };
       const groups = this.groups(file);
-      const key = groups.find((group) => webSessionId(group.key) === id)?.key;
-      if (key === undefined) return { ok: false, error: "not_found" };
+      const group = groups.find(({ key }) => webSessionId(key) === id);
+      if (group === undefined) return { ok: false, error: "not_found" };
+      const { key, title } = group;
       // An edit by hand not looked at yet is in force before this one is.
       this.deps.reload.refresh();
       const result = run(key, { configPath: this.deps.configPath, backupPath: this.deps.backupPath, config: this.deps.config }, groups.length > 1);
       this.places = undefined;
       if (!result.ok) return result;
       log.info({ op, group: key, entry: result.entry }, "A group's policy was changed from the web page");
+      this.deps.changed?.(key, title, entryOf(file, key), entryOf(readConfigFile(this.deps.configPath), key));
       this.deps.reload.refresh();
       return { ok: true, inForce: this.deps.reload.problems.length === 0 };
     } catch (err) {
@@ -113,6 +117,10 @@ export class GroupPolicyWeb {
     if (this.places?.of !== of || now - this.places.at > PLACES_FOR_READS_MS) this.places = { at: now, of, value: placesForFile(this.deps.config, file) };
     return this.places.value;
   }
+}
+
+function entryOf(file: Record<string, unknown> | null, key: string): unknown {
+  return isRecord(file?.groupPolicies) ? file.groupPolicies[key] : undefined;
 }
 
 function knownServers(file: Record<string, unknown>, project: readonly string[], live: readonly string[]): WebPolicyServer[] {

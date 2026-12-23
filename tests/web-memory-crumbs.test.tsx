@@ -3,12 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-/** The overview answers at once; every other read stays pending (the crumbs do not wait on them). */
+/** The overview and the files in `files` answer at once; every other read stays pending (the crumbs do not wait on them). */
+const files = new Map<string, unknown>();
 const overview = { you: {}, people: [], groups: [{ dir: "g1", title: "Book club" }], topics: [], folders: [], journals: [],
   other: { files: 0, folders: [], archived: 0 }, truncated: false, missing: false };
 vi.mock("../web/src/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../web/src/api.js")>()),
-  api: (path: string) => /\/memory\/overview/.test(path) ? Promise.resolve(overview) : new Promise(() => {}),
+  api: (path: string) => {
+    if (/\/memory\/overview/.test(path)) return Promise.resolve(overview);
+    const file = files.get(decodeURIComponent(/\/memory\/file\?path=(.*)$/.exec(path)?.[1] ?? ""));
+    return file ? Promise.resolve(file) : new Promise(() => {});
+  },
 }));
 const { Study } = await import("../web/src/study.js");
 const { i18n } = await import("../web/src/i18n/index.js");
@@ -18,6 +23,7 @@ let root: Root;
 let host: HTMLElement;
 beforeEach(async () => {
   await i18n.changeLanguage("en");
+  files.clear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -50,5 +56,29 @@ describe("Memory's crumbs", () => {
     expect(crumbs()).toEqual(["Memory →", "Groups →", "Book club mono"]);
     await show("~dgroups/g9/");
     expect(crumbs()).toEqual(["Memory →", "Groups →", "groups/g9 mono"]);
+  });
+
+  it("a file: its section (by the server's category once it has loaded, else by its path), its folder when it lists one, then its name", async () => {
+    const file = (path: string, category?: string) => files.set(path, { path, content: "x", modifiedAt: 1, hiddenLines: 0, ...(category ? { category } : {}) });
+    file("notes.md", "topic");
+    await show("notes.md");
+    expect(crumbs()).toEqual(["Memory →", "Topics →", "notes.md mono"]);
+    file("notes/trips/rome.md", "folder");
+    await show("notes/trips/rome.md");
+    expect(crumbs()).toEqual(["Memory →", "Folders →", "notes/trips/ → mono", "rome.md mono"]);
+    file("groups/g1/plan.md", "group");
+    await show("groups/g1/plan.md");
+    expect(crumbs()).toEqual(["Memory →", "Groups →", "Book club → mono", "plan.md mono"]);
+    file("journal/2026/may.md", "journal");
+    await show("journal/2026/may.md");
+    expect(crumbs()).toEqual(["Memory →", `${i18n.t("study:memory.section.journals")} →`, "may.md mono"]);
+    file("misc.md", "archive");
+    await show("misc.md");
+    expect(crumbs()).toEqual(["Memory →", `${i18n.t("study:memory.section.other")} →`, "misc.md mono"]);
+    file("loose.md");
+    await show("loose.md");
+    expect(crumbs()).toEqual(["Memory →", `${i18n.t("study:memory.section.other")} →`, "loose.md mono"]);
+    await show("journal/2025/june.md");
+    expect(crumbs()).toEqual(["Memory →", `${i18n.t("study:memory.section.journals")} →`, "june.md mono"]);
   });
 });

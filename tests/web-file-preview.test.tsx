@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MessageBody, SentFileCard } from "../web/src/message-body.js";
+import { MessageBody, SentFileCard, useFileOpener } from "../web/src/message-body.js";
 import { PREVIEW_LIMIT } from "../web/src/attachments.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,6 +63,32 @@ describe("a file in a message opens in the page", () => {
     const pre = dialog()!.querySelector("pre[data-preview-text]")!;
     expect(pre.textContent).toBe("{\"a\": \"<b>x</b>\"}");
     expect(pre.querySelector("b")).toBeNull();
+  });
+  it("while it is read it says so; one that cannot be read says that", async () => {
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    await render(createElement(SentFileCard, { file: { id: "d".repeat(32), name: "notes.txt", size: 5 }, sessionId: "s1" }));
+    await openFirst();
+    expect(dialog()!.querySelector("[data-preview-panel] > div:last-child")!.textContent).toBe("Loading…");
+    act(() => root.unmount());
+    root = createRoot(host);
+    vi.stubGlobal("fetch", async () => { throw new Error("offline"); });
+    await render(createElement(SentFileCard, { file: { id: "e".repeat(32), name: "notes.txt", size: 5 }, sessionId: "s1" }));
+    await openFirst();
+    expect(dialog()!.querySelector("[data-preview-panel] > div:last-child p")!.className).toContain("text-destructive");
+  });
+  it("a video plays in the preview, in a box that does not scroll; one the player gives up on has no preview", async () => {
+    function Opener() {
+      const file = useFileOpener("clip.mp4", "/file", undefined, undefined, "/video");
+      return createElement("div", { "data-file-card": "" }, createElement("button", { type: "button", onClick: () => void file.open() }), file.overlay);
+    }
+    await render(createElement(Opener));
+    await openFirst();
+    const video = dialog()!.querySelector<HTMLVideoElement>("video[data-preview-video]")!;
+    expect(video.getAttribute("src")).toBe("/video");
+    expect(video.parentElement!.parentElement!.className).toContain("overflow-hidden");
+    await act(async () => { video.dispatchEvent(new Event("error")); });
+    expect(dialog()!.querySelector("[data-preview-none]")).not.toBeNull();
+    expect(dialog()!.querySelector("[data-preview-none]")!.parentElement!.className).toContain("overflow-auto");
   });
   it("a long file shows its beginning and says it was cut", async () => {
     serve("x".repeat(PREVIEW_LIMIT + 10));

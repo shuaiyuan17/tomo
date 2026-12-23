@@ -72,7 +72,26 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
     if (isEnoent(err)) return { lines: [], more: 0, truncated: false };
     throw err;
   }
-  const files: Array<{ path: string; content: Buffer }> = [];
+  const cores = readCores(root);
+  const topics = readTopics(root, opts.budgetMs ?? MEMORY_SCAN_BUDGET_MS, opts.now);
+  const { lines, more } = saidLinesIn([...cores.files, ...topics.files], week, max);
+  return { lines, more, truncated: topics.truncated || cores.partial || topics.partial };
+}
+
+interface MemoryText {
+  /** Relative to memory/. */
+  path: string;
+  content: Buffer;
+}
+
+interface MemoryTexts {
+  files: MemoryText[];
+  /** A file was there whose lines were not all seen. */
+  partial: boolean;
+}
+
+function readCores(root: string): MemoryTexts {
+  const files: MemoryText[] = [];
   let partial = false;
   for (const core of CORES) {
     let read: ReturnType<typeof readMemoryFile>;
@@ -83,6 +102,16 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
     files.push({ path: core, content: read.bytes });
     if (read.partial) partial = true;
   }
+  return { files, partial };
+}
+
+interface TopicTexts extends MemoryTexts {
+  /** The walk ran out of time. */
+  truncated: boolean;
+}
+
+/** Every other file the timed walk reads: no journal/, archive/, groups/, people or attachments. */
+function readTopics(root: string, budgetMs: number, now: (() => number) | undefined): TopicTexts {
   const topics = collectMemoryFiles({
     memoryDir: root,
     excludePrivate: false,
@@ -91,10 +120,11 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
     reportUnreadable: true,
     headBytes: SAID_READ_MAX_BYTES,
     maxFiles: Number.POSITIVE_INFINITY,
-    budgetMs: opts.budgetMs ?? MEMORY_SCAN_BUDGET_MS,
-    now: opts.now,
+    budgetMs,
+    now,
   });
-  if (topics.unreadableDirs.length > 0) partial = true;
+  const files: MemoryText[] = [];
+  let partial = topics.unreadableDirs.length > 0;
   for (const e of topics.entries) {
     if (isCoreMemoryPath(e.path)) continue;
     if (e.unreadable) { partial = true; continue; }
@@ -103,6 +133,11 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
     // Read up to the bound only: its size on disk is larger than what was read.
     if (e.bytes > e.content.length) partial = true;
   }
+  return { files, partial, truncated: topics.truncated };
+}
+
+/** The first `max` lines dated in `week` not yet marked checked, each cut to SAID_LINE_MAX_CHARS, and how many more there were. */
+function saidLinesIn(files: readonly MemoryText[], week: string, max: number): Pick<SaidLines, "lines" | "more"> {
   const lines: SaidLine[] = [];
   let more = 0;
   for (const file of files) {
@@ -115,7 +150,7 @@ export function collectSaidLines(memoryDir: string, week: string, opts: { max?: 
       lines.push({ path: file.path, line: i + 1, text: chars.length <= SAID_LINE_MAX_CHARS ? chars.join("") : `${chars.slice(0, SAID_LINE_MAX_CHARS - 1).join("")}…` });
     }
   }
-  return { lines, more, truncated: topics.truncated || partial };
+  return { lines, more };
 }
 
 /** Measured as the prompt does, read as the tools read. Null when absent or unreadable; `over` past the bound. */

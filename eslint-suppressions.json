@@ -213,11 +213,6 @@
       "count": 1
     }
   },
-  "src/memory/said-check.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/memory/verify-session.ts": {
     "complexity": {
       "count": 1

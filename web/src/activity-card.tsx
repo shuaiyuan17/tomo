@@ -412,7 +412,20 @@ function every(ms: number): string {
 /** A time the page names in the reader's own zone and language: "Nov 15, 8:30 AM". */
 const when = (at: number) => formatDate(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-function ScheduleCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: Extract<ToolActivity, { kind: "schedule_create" }> } }) {
+type ScheduleActivity = Extract<ToolActivity, { kind: "schedule_create" }>;
+/** The schedule on the card's badge: a one-off's time (none before it is known), else the interval in words, else the cron (in its zone), else as asked. */
+function scheduleBadge(activity: ScheduleActivity, outcome: ToolOutcome | undefined, once: boolean): string | undefined {
+  if (once) return outcome?.nextRunAt ? when(outcome.nextRunAt) : undefined;
+  if (outcome?.everyMs) return every(outcome.everyMs);
+  if (outcome?.cron) return `${outcome.cron}${outcome.tz ? ` (${outcome.tz})` : ""}`;
+  return activity.schedule;
+}
+/** Where a job delivers when not here: the conversation's title when it has one, else as the tool wrote it. */
+function scheduleTarget(activity: ScheduleActivity, env: ActivityEnv): string | undefined {
+  if (!activity.session) return undefined;
+  return env.sessions.find((s) => s.id === activity.sessionId)?.title || activity.session;
+}
+function ScheduleCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: ScheduleActivity } }) {
   const { t } = useTranslation("activity");
   const env = useActivityEnv();
   const activity = row.activity;
@@ -420,9 +433,8 @@ function ScheduleCard({ row, state, raw }: CardProps & { row: ToolRow & { activi
   // Once: a date (even kept after it ran), or any job deleted after its first run (`once: true`, also with a cron or an interval).
   const once = outcome ? !!outcome.firesOnce || outcome.lifecycle === "once" : !!activity.once;
   const head = { k: (once ? HEADS.scheduleOnce : HEADS.scheduleRecurring)[state], values: { name: activity.name } };
-  const target = activity.session ? env.sessions.find((s) => s.id === activity.sessionId)?.title || activity.session : undefined;
-  const badge = once ? (outcome?.nextRunAt ? when(outcome.nextRunAt) : undefined)
-    : outcome?.everyMs ? every(outcome.everyMs) : outcome?.cron ? `${outcome.cron}${outcome.tz ? ` (${outcome.tz})` : ""}` : activity.schedule;
+  const target = scheduleTarget(activity, env);
+  const badge = scheduleBadge(activity, outcome, once);
   const mono = !once && !outcome?.everyMs;
   const footer = outcome?.id ? <>
     <span className="font-mono text-[11.5px]">{outcome.id}</span>

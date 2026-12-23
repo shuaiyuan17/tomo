@@ -453,23 +453,7 @@ export function mergeInitConfig(
   const out = clone(existing);
   const replaced = new Set<string>();
 
-  const freshOwner = fresh.owner as { name: string; displayName?: string; telegram: string[]; imessage: string[] };
-  // The owner as resolved today: the block alone would drop a legacy owner's
-  // handles for channels not picked now.
-  const explicit = (typeof existing.owner === "object" && existing.owner !== null ? existing.owner : {}) as Record<string, unknown>;
-  const resolved = currentOwner(existing).owner;
-  const oldOwner: Record<string, unknown> = {
-    ...clone(explicit),
-    ...(resolved ? { telegram: resolved.telegram, imessage: resolved.imessage } : {}),
-    ...(resolved?.displayName && explicit.displayName === undefined ? { displayName: resolved.displayName } : {}),
-  };
-  out.owner = {
-    ...clone(oldOwner),
-    name: freshOwner.name,
-    ...(freshOwner.displayName ? { displayName: freshOwner.displayName } : {}),
-    telegram: picked.includes("telegram") ? freshOwner.telegram : (oldOwner.telegram ?? []),
-    imessage: picked.includes("imessage") ? freshOwner.imessage : (oldOwner.imessage ?? []),
-  };
+  out.owner = mergedOwner(existing, fresh, picked);
   replaced.add("owner");
 
   // Web only: the web UI is the way in, so a config that turned it off turns it back on.
@@ -496,6 +480,27 @@ export function mergeInitConfig(
   }
   const kept = Object.keys(existing).filter((key) => !replaced.has(key));
   return { config: out, kept, replaced: [...replaced] };
+}
+
+/** The fresh owner's name, label and the picked channels' handles over the owner as resolved today. */
+function mergedOwner(existing: RawConfig, fresh: RawConfig, picked: InitChannel[]): RawConfig {
+  const freshOwner = fresh.owner as { name: string; displayName?: string; telegram: string[]; imessage: string[] };
+  // The owner as resolved today: the block alone would drop a legacy owner's
+  // handles for channels not picked now.
+  const explicit = (typeof existing.owner === "object" && existing.owner !== null ? existing.owner : {}) as Record<string, unknown>;
+  const resolved = currentOwner(existing).owner;
+  const oldOwner: Record<string, unknown> = {
+    ...clone(explicit),
+    ...(resolved ? { telegram: resolved.telegram, imessage: resolved.imessage } : {}),
+    ...(resolved?.displayName && explicit.displayName === undefined ? { displayName: resolved.displayName } : {}),
+  };
+  return {
+    ...clone(oldOwner),
+    name: freshOwner.name,
+    ...(freshOwner.displayName ? { displayName: freshOwner.displayName } : {}),
+    telegram: picked.includes("telegram") ? freshOwner.telegram : (oldOwner.telegram ?? []),
+    imessage: picked.includes("imessage") ? freshOwner.imessage : (oldOwner.imessage ?? []),
+  };
 }
 
 /** The "what should your assistant call you?" answer must not be empty: an

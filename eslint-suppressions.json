@@ -155,11 +155,6 @@
       "count": 1
     }
   },
-  "src/cli/init-setup.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/cli/init.ts": {
     "complexity": {
       "count": 1

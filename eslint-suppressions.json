@@ -248,11 +248,6 @@
       "count": 2
     }
   },
-  "src/cli/tailscale-serve.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/cron/store.ts": {
     "complexity": {
       "count": 1

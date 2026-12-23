@@ -1,6 +1,6 @@
 import { Color, DirectionalLight, Group, HemisphereLight, MathUtils, Mesh, PCFSoftShadowMap, PerspectiveCamera, PointLight, Scene, Spherical, Vector3, WebGLRenderer, type Object3D } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { HomeScene } from "../../../../src/home/scene.js";
+import type { HomeMover, HomeScene } from "../../../../src/home/scene.js";
 import type { HomeSubagent } from "../../../../src/home/status.js";
 import { bodyConditions, fillSign, girth, holds, partEffects, seatVisitors, visitorKind, type Conditions, type SignValues, type Vec3 } from "../evaluate.js";
 import { MAX_WAITING_DRAWN, waitingPosition } from "../../../../src/home/waiting.js";
@@ -59,6 +59,15 @@ interface CameraGlide {
   from: [number, number, number]; to: [number, number, number];
   start: number; duration: number;
 }
+/**
+ * Whether a frame at `now` (seconds) comes sooner than `cap` allows after the last one of this run of frames, or,
+ * with a set `maxFps`, sooner than that after the last one drawn at all: a view turned with no glide (reduced
+ * motion) comes to rest between two moves of the finger, and a set cap holds there too.
+ */
+function frameTooSoon(now: number, lastTime: number, drawnAt: number, cap: number, maxFps: number): boolean {
+  if (lastTime && now - lastTime < 1 / cap - 0.004) return true;
+  return Number.isFinite(maxFps) && now >= drawnAt && now - drawnAt < 1 / maxFps - 0.004;
+}
 function shortestAngle(from: number, to: number): number {
   const d = MathUtils.euclideanModulo(to - from + Math.PI, Math.PI * 2) - Math.PI;
   return d === -Math.PI ? Math.PI : d;
@@ -76,6 +85,13 @@ interface Character {
   appear: number; leaving: boolean; task: string;
   girth: number; toGirth: number;
 }
+
+/** Where one character should be after a placing, and how it gets there. */
+interface Want {
+  kind: string; at: Vec3; facing: number; task: string; walker: WalkerSize; girth?: number;
+  spot?: string; by?: Placing["by"]; wander?: WanderState | null; speed?: number; plan?: WalkPlan;
+}
+function spotNamed(home: HomeScene, name: string | undefined) { return name ? (home.spots ?? {})[name] : undefined; }
 
 export class HomeStage {
   readonly renderer: WebGLRenderer;
@@ -243,97 +259,117 @@ export class HomeStage {
   }
 
   private placeCharacters(state: StageState, immediate: boolean): void {
-    const home = this.home!, spots = home.spots ?? {}, cast = home.characters ?? {};
-    type Want = { kind: string; at: Vec3; facing: number; task: string; walker: WalkerSize; girth?: number; spot?: string; by?: Placing["by"]; wander?: WanderState | null; speed?: number; plan?: WalkPlan };
+    const home = this.home!;
     const wanted = new Map<string, Want>();
-    const spotAt = (name: string | undefined) => name ? spots[name] : undefined;
     const now = this.now();
-    if (cast.visitors) {
-      const walker = walkerOf("visitors", home);
-      const seating = seatVisitors(state.subagents, cast.visitors.spots.length, this.seats);
-      this.seats = seating.seated;
-      const overflow = spotAt(cast.visitors.overflow);
-      for (const sub of state.subagents) {
-        const kind = visitorKind(cast.visitors, sub.type);
-        const seat = seating.seated.get(sub.id);
-        const waitingIndex = seating.waiting.indexOf(sub.id);
-        const spot = seat !== undefined ? spotAt(cast.visitors.spots[seat]) : undefined;
-        if (spot) wanted.set(`visitor:${sub.id}`, { kind, at: spot.at, facing: spot.facing ?? 0, task: sub.task ?? "", walker, girth: girth(sub.fill, "visitor") });
-        else if (overflow && waitingIndex >= 0 && waitingIndex < MAX_WAITING_DRAWN)
-          wanted.set(`visitor:${sub.id}`, { kind, at: waitingPosition(overflow, waitingIndex, home.room.size), facing: overflow.facing ?? 0, task: sub.task ?? "", walker, girth: girth(sub.fill, "visitor") });
-      }
-    }
+    this.placeVisitors(state, wanted);
     // Tomo, the pet and the others: a rule's spot, a wander spot, or their own (wander.ts).
-    // First, where each one's rules put it without any dice (a rule's spot, or its own when it will not wander):
-    // no random pick may land there, whoever is placed first.
     const movers = moversOf(home).filter(([key]) => key !== "pet" || state.hasPet);
-    for (const [key, who] of movers) {
-      const rule = who.rules?.find((r) => holds(r.when, state.conditions));
-      const fixed = rule ? rule.spot : wanders(who, state.conditions, { tomo: key === "tomo", reduced: this.reducedMotion }) ? undefined : who.spot;
-      const at = spotAt(fixed)?.at;
-      if (at) wanted.set(`reserved:${key}`, { kind: "", at, facing: 0, task: "", walker: walkerOf(key, home) });
-    }
-    const mover = (key: Mover, who: NonNullable<typeof cast.tomo>) => {
-      const existing = this.characters.get(key);
-      const walker = walkerOf(key, home), speed = who.walk?.speed ?? WALK_SPEED_DEFAULT;
-      let stroll: WalkPlan | undefined;
-      const placing = placeCharacter(who, state.conditions, existing?.wander ?? null, now, this.random, {
-        tomo: key === "tomo", reduced: this.reducedMotion, at: existing?.spot, hold: this.paused,
-        allowed: (from, to) => this.canWander(key, walker, from, to, wanted),
-        // The stroll there, planned now: it stays once it has arrived.
-        travel: (_from, to) => {
-          const target = spots[to];
-          if (!existing || !target) return 0;
-          const here = this.pose(existing, now);
-          stroll = planMove(this.grid(walker), here.position, target.at, here.yaw, (target.facing ?? 0) * RAD, { speed, maxDuration: Infinity, fade: here.fade, bob: here.bob });
-          return stroll.duration;
-        },
-      });
-      const spot = spotAt(placing.spot) ?? spotAt(who.spot);
-      if (spot) wanted.set(key, { kind: who.kind, at: spot.at, facing: spot.facing ?? 0, task: "", walker, girth: key === "tomo" ? girth(state.fill, "tomo") : 1, spot: placing.spot, by: placing.by, wander: placing.wander, speed, plan: stroll });
-    };
-    for (const [key, who] of movers) mover(key, who);
+    this.reserveFixedSpots(movers, state, wanted);
+    for (const [key, who] of movers) this.placeMover(key, who, state, now, wanted);
     for (const [key] of movers) wanted.delete(`reserved:${key}`);
 
     for (const [key, character] of this.characters) if (!wanted.has(key) && !character.leaving) { character.leaving = true; character.wander = null; if (immediate) character.appear = 0; }
     for (const [key, want] of wanted) {
       let character = this.characters.get(key);
-      const to: Vec3 = [...want.at], yaw = want.facing * RAD;
       if (character && character.kind !== want.kind) { this.dropCharacter(character); character = undefined; }
-      if (!character) {
-        character = { key, kind: want.kind, anchor: new Group(), body: null, walker: want.walker, to, toYaw: yaw, plan: null, start: now,
-          spot: want.spot, by: want.by, wander: want.wander ?? null, walking: false, appear: immediate ? 1 : 0, leaving: false, task: want.task,
-          girth: want.girth ?? 1, toGirth: want.girth ?? 1 };
-        const node = layoutKind(home, want.kind, key);
-        if (node) {
-          character.body = buildNodes([node], this.resources!, this.signScale);
-          character.anchor.add(character.body.root);
-          this.aimBody(character, true);
-        }
-        character.anchor.position.set(...to); character.anchor.rotation.y = yaw;
-        this.world!.add(character.anchor);
-        this.characters.set(key, character);
-        continue;
-      }
-      character.leaving = false; character.task = want.task;
-      character.toGirth = want.girth ?? 1;
-      if (immediate) character.girth = character.toGirth;
-      // A rule taking over a stroll goes at once, at a rule's pace, even to the same spot.
-      const hurried = want.by !== undefined && want.by !== "wander" && character.by === "wander" && character.plan !== null;
-      character.spot = want.spot; character.by = want.by; character.wander = want.wander ?? null;
-      const [ox, oy, oz] = character.to;
-      if (hurried || Math.hypot(ox - to[0], oy - to[1], oz - to[2]) > 0.001 || Math.abs(character.toYaw - yaw) > 0.001) {
-        // From wherever it has got to (mid-walk, mid-hop, half faded), round the furniture; reduced motion goes straight there.
-        // A stroll goes at the character's own speed, however long it takes; anything else half as fast again, and in a few seconds at most.
-        const here = this.pose(character, now);
-        const pace = want.by === "wander" ? { speed: want.speed, maxDuration: Infinity } : { speed: want.speed !== undefined ? want.speed * WALK_RULE_FACTOR : undefined };
-        const plan = immediate || this.reducedMotion ? null : want.plan ?? planMove(this.grid(character.walker), here.position, to, here.yaw, yaw, { ...pace, fade: here.fade, bob: here.bob });
-        character.to = to; character.toYaw = yaw; character.start = now;
-        character.plan = plan && plan.duration > 0 ? plan : null;
-        this.aimBody(character);
-      }
+      if (character) this.sendCharacter(character, want, now, immediate);
+      else this.addCharacter(key, want, now, immediate);
     }
     this.scheduleWander();
+  }
+
+  /** A visitor per seated subagent, then those waiting lined up at the overflow (MAX_WAITING_DRAWN of them at most). */
+  private placeVisitors(state: StageState, wanted: Map<string, Want>): void {
+    const home = this.home!, visitors = home.characters?.visitors;
+    if (!visitors) return;
+    const walker = walkerOf("visitors", home);
+    const seating = seatVisitors(state.subagents, visitors.spots.length, this.seats);
+    this.seats = seating.seated;
+    const overflow = spotNamed(home, visitors.overflow);
+    for (const sub of state.subagents) {
+      const kind = visitorKind(visitors, sub.type);
+      const seat = seating.seated.get(sub.id);
+      const waitingIndex = seating.waiting.indexOf(sub.id);
+      const spot = seat !== undefined ? spotNamed(home, visitors.spots[seat]) : undefined;
+      if (spot) wanted.set(`visitor:${sub.id}`, { kind, at: spot.at, facing: spot.facing ?? 0, task: sub.task ?? "", walker, girth: girth(sub.fill, "visitor") });
+      else if (overflow && waitingIndex >= 0 && waitingIndex < MAX_WAITING_DRAWN)
+        wanted.set(`visitor:${sub.id}`, { kind, at: waitingPosition(overflow, waitingIndex, home.room.size), facing: overflow.facing ?? 0, task: sub.task ?? "", walker, girth: girth(sub.fill, "visitor") });
+    }
+  }
+
+  /**
+   * Where each mover's rules put it without any dice (a rule's spot, or its own when it will not wander), held as
+   * `reserved:<key>`: no random pick may land there, whoever is placed first.
+   */
+  private reserveFixedSpots(movers: ReadonlyArray<[Mover, HomeMover]>, state: StageState, wanted: Map<string, Want>): void {
+    const home = this.home!;
+    for (const [key, who] of movers) {
+      const rule = who.rules?.find((r) => holds(r.when, state.conditions));
+      const fixed = rule ? rule.spot : wanders(who, state.conditions, { tomo: key === "tomo", reduced: this.reducedMotion }) ? undefined : who.spot;
+      const at = spotNamed(home, fixed)?.at;
+      if (at) wanted.set(`reserved:${key}`, { kind: "", at, facing: 0, task: "", walker: walkerOf(key, home) });
+    }
+  }
+
+  /** Where one mover goes (wander.ts), with the stroll there planned now when it wanders: it stays once it has arrived. */
+  private placeMover(key: Mover, who: HomeMover, state: StageState, now: number, wanted: Map<string, Want>): void {
+    const home = this.home!, spots = home.spots ?? {};
+    const existing = this.characters.get(key);
+    const walker = walkerOf(key, home), speed = who.walk?.speed ?? WALK_SPEED_DEFAULT;
+    let stroll: WalkPlan | undefined;
+    const placing = placeCharacter(who, state.conditions, existing?.wander ?? null, now, this.random, {
+      tomo: key === "tomo", reduced: this.reducedMotion, at: existing?.spot, hold: this.paused,
+      allowed: (from, to) => this.canWander(key, walker, from, to, wanted),
+      travel: (_from, to) => {
+        const target = spots[to];
+        if (!existing || !target) return 0;
+        const here = this.pose(existing, now);
+        stroll = planMove(this.grid(walker), here.position, target.at, here.yaw, (target.facing ?? 0) * RAD, { speed, maxDuration: Infinity, fade: here.fade, bob: here.bob });
+        return stroll.duration;
+      },
+    });
+    const spot = spotNamed(home, placing.spot) ?? spotNamed(home, who.spot);
+    if (spot) wanted.set(key, { kind: who.kind, at: spot.at, facing: spot.facing ?? 0, task: "", walker, girth: key === "tomo" ? girth(state.fill, "tomo") : 1, spot: placing.spot, by: placing.by, wander: placing.wander, speed, plan: stroll });
+  }
+
+  /** A character new to the room: built where it belongs, fading in unless `immediate`. */
+  private addCharacter(key: string, want: Want, now: number, immediate: boolean): void {
+    const to: Vec3 = [...want.at], yaw = want.facing * RAD;
+    const character: Character = { key, kind: want.kind, anchor: new Group(), body: null, walker: want.walker, to, toYaw: yaw, plan: null, start: now,
+      spot: want.spot, by: want.by, wander: want.wander ?? null, walking: false, appear: immediate ? 1 : 0, leaving: false, task: want.task,
+      girth: want.girth ?? 1, toGirth: want.girth ?? 1 };
+    const node = layoutKind(this.home!, want.kind, key);
+    if (node) {
+      character.body = buildNodes([node], this.resources!, this.signScale);
+      character.anchor.add(character.body.root);
+      this.aimBody(character, true);
+    }
+    character.anchor.position.set(...to); character.anchor.rotation.y = yaw;
+    this.world!.add(character.anchor);
+    this.characters.set(key, character);
+  }
+
+  /** A character already in the room: kept, and sent on its way when where it should be has changed. */
+  private sendCharacter(character: Character, want: Want, now: number, immediate: boolean): void {
+    const to: Vec3 = [...want.at], yaw = want.facing * RAD;
+    character.leaving = false; character.task = want.task;
+    character.toGirth = want.girth ?? 1;
+    if (immediate) character.girth = character.toGirth;
+    // A rule taking over a stroll goes at once, at a rule's pace, even to the same spot.
+    const hurried = want.by !== undefined && want.by !== "wander" && character.by === "wander" && character.plan !== null;
+    character.spot = want.spot; character.by = want.by; character.wander = want.wander ?? null;
+    const [ox, oy, oz] = character.to;
+    if (hurried || Math.hypot(ox - to[0], oy - to[1], oz - to[2]) > 0.001 || Math.abs(character.toYaw - yaw) > 0.001) {
+      // From wherever it has got to (mid-walk, mid-hop, half faded), round the furniture; reduced motion goes straight there.
+      // A stroll goes at the character's own speed, however long it takes; anything else half as fast again, and in a few seconds at most.
+      const here = this.pose(character, now);
+      const pace = want.by === "wander" ? { speed: want.speed, maxDuration: Infinity } : { speed: want.speed !== undefined ? want.speed * WALK_RULE_FACTOR : undefined };
+      const plan = immediate || this.reducedMotion ? null : want.plan ?? planMove(this.grid(character.walker), here.position, to, here.yaw, yaw, { ...pace, fade: here.fade, bob: here.bob });
+      character.to = to; character.toYaw = yaw; character.start = now;
+      character.plan = plan && plan.duration > 0 ? plan : null;
+      this.aimBody(character);
+    }
   }
 
   /**
@@ -692,16 +728,13 @@ export class HomeStage {
     // Ambient motion (a bob, a breath) is drawn at 30 fps; walking, appearing and turning the view at full rate.
     const ambient = !this.fast && !this.cameraGlide && now >= this.fastUntil;
     const cap = ambient ? Math.min(30, this.maxFps / 2) : this.maxFps;
-    if (this.lastTime && now - this.lastTime < 1 / cap - 0.004) { this.invalidate(); return; }
-    // A view turned with no glide (reduced motion) comes to rest between two moves of the finger: a set cap holds there too.
-    if (Number.isFinite(this.maxFps) && now >= this.drawnAt && now - this.drawnAt < 1 / this.maxFps - 0.004) { this.invalidate(); return; }
+    if (frameTooSoon(now, this.lastTime, this.drawnAt, cap, this.maxFps)) { this.invalidate(); return; }
     this.drawnAt = now;
     const sinceLast = this.lastTime ? (now - this.lastTime) * 1000 : 0;
     const dt = this.lastTime ? Math.min(0.1, Math.max(0, now - this.lastTime)) : 1 / 60;
     this.lastTime = now;
     const perfNow = this.now();
-    let busy = false;
-    if (this.built) for (const part of this.built.parts) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
+    let busy = this.stepRoom(dt, now);
     let moving = false;
     for (const character of [...this.characters.values()]) {
       if (this.stepCharacter(character, perfNow, dt)) moving = true;
@@ -711,17 +744,29 @@ export class HomeStage {
     this.fast = moving || cameraMoving;
     if (this.drawWindows(now)) busy = true;
     this.placeGlowLights();
-    // Gliding to a stop after the owner lets go (damping). The controls take a fixed share of the
-    // motion per update; scaled to this frame's length, the glide lasts as long at 120 Hz as at 60.
-    // Only this update: the controls' own updates on each pointer move keep the base share, so a drag
-    // answers the hand the same at any refresh rate.
-    this.controls.dampingFactor = 1 - (1 - DAMPING_PER_60HZ_FRAME) ** (dt * 60);
-    const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
-    this.controls.dampingFactor = DAMPING_PER_60HZ_FRAME;
+    const gliding = this.glideAfterRelease(dt);
     this.renderer.render(this.scene, this.camera);
     this.onFrame?.(performance.now() - perfNow * 1000, sinceLast);
     if (gliding) this.fastUntil = now + 0.1;
     if (busy || moving || cameraMoving || gliding) this.invalidate(); else this.lastTime = 0;
+  }
+  /** Steps the room's own parts; whether any still moves. */
+  private stepRoom(dt: number, now: number): boolean {
+    let busy = false;
+    if (this.built) for (const part of this.built.parts) if (stepPart(part, dt, now, this.reducedMotion)) busy = true;
+    return busy;
+  }
+  /**
+   * Glides the view on to a stop after the owner lets go (damping); whether it still glides. The controls take a
+   * fixed share of the motion per update; scaled to this frame's length, the glide lasts as long at 120 Hz as at 60.
+   * Only this update: the controls' own updates on each pointer move keep the base share, so a drag answers the hand
+   * the same at any refresh rate.
+   */
+  private glideAfterRelease(dt: number): boolean {
+    this.controls.dampingFactor = 1 - (1 - DAMPING_PER_60HZ_FRAME) ** (dt * 60);
+    const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
+    this.controls.dampingFactor = DAMPING_PER_60HZ_FRAME;
+    return gliding;
   }
 
   pause(): void {

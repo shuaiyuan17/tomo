@@ -1,4 +1,5 @@
 import { createContext, useContext, useState } from "react";
+import type { TFunction } from "i18next";
 import { AlertCircle, CircleCheck, Download, Ellipsis, Link2, MessageCircleQuestion, Pin, PinOff, Trash2 } from "lucide-react";
 import type { ShelfAsk } from "../ask.js";
 import type { WebShelfItem } from "../../../src/web/protocol.js";
@@ -21,6 +22,21 @@ import { folderDeletable, type ShelfDeleteTarget } from "./bulk.js";
 /** How many files a delete of several names before "and others". */
 const DIALOG_NAMES = 3;
 
+/** What the delete dialog asks to delete (how many files, and the folder when it is one) and what it says of it: its title, what happens to it, and for several, which ones. */
+interface DeleteWords { count: number; folder: ShelfDeleteTarget["folder"]; title: string; body: string; names: string | null }
+function deleteWords(target: ShelfDeleteTarget | null, t: TFunction<"shelf">): DeleteWords {
+  const count = target?.items.length ?? 0;
+  const folder = target?.folder;
+  const title = folder ? t("deleteDialog.folder", { name: folder.name }) : count === 1 ? t("deleteDialog.title", { title: target?.items[0]?.title ?? "" }) : t("deleteDialog.many", { count });
+  const body = folder ? t("deleteDialog.folderBody", { count }) : count === 1 ? t("deleteDialog.body") : t("deleteDialog.manyBody");
+  // More than one: which ones, not only how many (the first few, then how many in all).
+  const listed = target?.items.slice(0, DIALOG_NAMES).map((item) => `“${item.title}”`) ?? [];
+  const names = count > 1 ? (count > DIALOG_NAMES
+    ? t("deleteDialog.namesMore", { names: formatList(listed, "unit"), count })
+    : formatList(listed)) : null;
+  return { count, folder, title, body, names };
+}
+
 /**
  * "Delete “title”?" (or so many files, or a folder and its files) with what happens to them. One file's
  * refusal is said in place, and the list read again; several are tried one by one, the count shown as they go.
@@ -39,8 +55,7 @@ export function DeleteDialog({ target, onClose, onDelete, onGone }: {
   const [shown, setShown] = useState(target);
   const [last, setLast] = useState(target);
   if (target !== last) { setLast(target); if (target) { setShown(target); setError(null); setDone(0); } }
-  const count = shown?.items.length ?? 0;
-  const folder = shown?.folder;
+  const { count, folder, title, body, names } = deleteWords(shown, t);
   const tooBig = !!folder && !folderDeletable(folder);
   const confirm = async () => {
     if (!target) return;
@@ -54,13 +69,6 @@ export function DeleteDialog({ target, onClose, onDelete, onGone }: {
       if (stale) onGone();
     } finally { setBusy(false); }
   };
-  const title = folder ? t("deleteDialog.folder", { name: folder.name }) : count === 1 ? t("deleteDialog.title", { title: shown?.items[0]?.title ?? "" }) : t("deleteDialog.many", { count });
-  const body = folder ? t("deleteDialog.folderBody", { count }) : count === 1 ? t("deleteDialog.body") : t("deleteDialog.manyBody");
-  // More than one: which ones, not only how many (the first few, then how many in all).
-  const listed = shown?.items.slice(0, DIALOG_NAMES).map((item) => `“${item.title}”`) ?? [];
-  const names = count > 1 ? (count > DIALOG_NAMES
-    ? t("deleteDialog.namesMore", { names: formatList(listed, "unit"), count })
-    : formatList(listed)) : null;
   return <AlertDialog open={!!target} busy={busy} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
     <AlertDialogContent data-shelf-delete-dialog="">
       <AlertDialogHeader>

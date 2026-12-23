@@ -420,11 +420,6 @@
       "count": 1
     }
   },
-  "web/src/activity-card.tsx": {
-    "complexity": {
-      "count": 3
-    }
-  },
   "web/src/chat-glide.ts": {
     "complexity": {
       "count": 1
@@ -456,16 +451,6 @@
       "count": 1
     }
   },
-  "web/src/cron-editor.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "web/src/groups/draft.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/groups/editor.tsx": {
     "complexity": {
       "count": 1
@@ -484,26 +469,6 @@
       "count": 1
     }
   },
-  "web/src/home/layout.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "web/src/home/three/sky-canvas.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "web/src/home/three/stage.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
-  "web/src/home/walk.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/main.tsx": {
     "complexity": {
       "count": 1
@@ -512,14 +477,9 @@
       "count": 1
     }
   },
-  "web/src/markdown.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/message-body.tsx": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "web/src/plan-usage.tsx": {
@@ -532,39 +492,14 @@
       "count": 1
     }
   },
-  "web/src/shelf/bulk.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "web/src/shelf/glide.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "web/src/shelf/item-actions.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/shelf/shelf-page.tsx": {
     "complexity": {
       "count": 3
     }
   },
-  "web/src/study-cron.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/study-mcp.tsx": {
     "complexity": {
       "count": 1
-    }
-  },
-  "web/src/study-memory.tsx": {
-    "complexity": {
-      "count": 2
     }
   },
   "web/src/study-model.tsx": {
@@ -588,11 +523,6 @@
     }
   },
   "web/src/tool-calls.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "web/src/voice-setting.tsx": {
     "complexity": {
       "count": 1
     }

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { Archive, ChevronLeft, ChevronRight, Clock, FileText, Folder, FolderTree, Lock, MessageCircle, Search, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import type { WebMemoryCategory, WebMemoryChecks, WebMemoryFile, WebMemoryFileCard, WebMemoryFileMarks, WebMemoryFolderPage, WebMemoryGroup, WebMemoryLoop,
   WebMemoryMarks, WebMemoryOverview, WebMemoryPerson, WebMemorySearch, WebMemoryTree, WebPersonaList, WebPersonaName } from "../../src/web/protocol.js";
@@ -224,7 +225,7 @@ export function Memory({ reload, focus, mutator }: { reload: number; focus: stri
       : <>
         <Crumbs items={[{ label: t("memory.home"), onClick: () => go({ kind: "home" }) },
           ...(view.kind === "folder" ? [{ label: t(SECTION_KEYS[view.section]), onClick: view.section === "folders" || view.section === "groups" ? () => go({ kind: "section", section: view.section }) : undefined }] : []),
-          { label: view.kind === "section" ? t(SECTION_KEYS[view.section]) : view.kind === "tree" ? t("memory.section.tree") : view.kind === "checks" ? t("memory.loop.findings") : folderLabel(view.path, value), mono: view.kind === "folder" }]}
+          { label: viewLabel(view, value, t), mono: view.kind === "folder" }]}
           onBack={() => back(view.kind === "folder" ? view.section : "other")} />
         {view.kind === "section" && <Status resource={overview}>{value && <SectionAll section={view.section} overview={value} onOpen={open} onGo={go} />}</Status>}
         {view.kind === "folder" && <FolderView key={view.path} path={view.path} reload={reload} overview={value} onOpen={open} onFolder={(path) => go({ kind: "folder", path, section: view.section })} />}
@@ -232,6 +233,16 @@ export function Memory({ reload, focus, mutator }: { reload: number; focus: stri
         {view.kind === "checks" && <ChecksView reload={reload} onOpen={(path, id) => { pendingCheck = id; open(path); }} />}
       </>}
   </div>;
+}
+
+/** Where a page other than home is, as its last crumb says it: its section, the tree, the checks, or the folder. */
+function viewLabel(view: Exclude<View, { kind: "home" }>, overview: WebMemoryOverview | undefined, t: TFunction<"study">): string {
+  switch (view.kind) {
+    case "section": return t(SECTION_KEYS[view.section]);
+    case "tree": return t("memory.section.tree");
+    case "checks": return t("memory.loop.findings");
+    case "folder": return folderLabel(view.path, overview);
+  }
 }
 
 function folderLabel(path: string, overview: WebMemoryOverview | undefined): string {
@@ -723,6 +734,12 @@ export function otherFields(fields: string[], person: boolean): string[] {
   return out;
 }
 
+/** A file's section: as the server reads it once this file has loaded (not the last one, still shown while it loads), else as its path says. */
+function fileSection(path: string, shown: WebMemoryFile | null, overview: WebMemoryOverview | undefined): Section {
+  if (shown?.path === path && shown.category) return SECTION_OF[shown.category] ?? "other";
+  return sectionOf(path, overview);
+}
+
 /** A file: crumbs, the rest of its section beside it on a wide screen, then the file. */
 function Reader({ path, reload, overview, onOpen, onBack, onSection }: { path: string; reload: number; overview?: WebMemoryOverview;
   onOpen: (path: string) => void; onBack: (section: Section) => void; onSection: (section: Section) => void }) {
@@ -733,7 +750,7 @@ function Reader({ path, reload, overview, onOpen, onBack, onSection }: { path: s
   const [lastFile, setLastFile] = useState<WebMemoryFile | null>(null);
   if (file.state === "ready" && lastFile !== file.value) setLastFile(file.value);
   const shown = file.state === "ready" ? file.value : file.state === "loading" ? lastFile : null;
-  const section: Section = shown?.path === path && shown.category ? SECTION_OF[shown.category] ?? "other" : sectionOf(path, overview);
+  const section = fileSection(path, shown, overview);
   const parent = parentOf(path);
   const listsFolder = (section === "folders" || section === "groups" || section === "journals") && parent !== "";
   const [siblings] = useResource<WebMemoryFolderPage>(listsFolder ? `/memory/folder?path=${encodeURIComponent(parent)}` : null, reload);

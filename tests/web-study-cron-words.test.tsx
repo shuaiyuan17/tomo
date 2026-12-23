@@ -97,6 +97,13 @@ describe("a Cron card over time", () => {
     expect(host.querySelector("[data-cron-at]")!.textContent).toContain("Nov 14");
     expect(host.querySelector("[data-cron-at]")!.textContent).toContain("12:30 PM");
   });
+  it("a paused one-shot that keeps its next run says that time; one counting down says no other", async () => {
+    const next = Date.UTC(2026, 10, 20, 15);
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: next, schedule: { kind: "at", at: "2026-12-10T09:00" }, deleteAfterRun: true }), sessions })));
+    expect(host.querySelector("[data-cron-at]")!.textContent).toBe(`· ${formatWhen(next)}`);
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: true, nextRunAt: next, schedule: { kind: "at", at: "2026-12-10T09:00" }, deleteAfterRun: true }), sessions })));
+    expect(host.querySelector("[data-cron-at]")).toBeNull();
+  });
   it("a one-shot time without an offset is the daemon's wall clock: shown as written, never shifted into the browser's zone", async () => {
     await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: null, schedule: { kind: "at", at: "2026-12-10T09:00" }, deleteAfterRun: true }), sessions })));
     expect(host.querySelector("[data-cron-at]")!.textContent).toBe("· 2026-12-10 09:00");

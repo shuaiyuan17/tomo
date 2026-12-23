@@ -184,6 +184,19 @@ describe("walk: no way, or no distance", () => {
     expect(poseAt(plan, BLINK_TIME * 1.5)).toMatchObject({ position: to, yaw: 1 });
     expect(poseAt(plan, plan.duration)).toEqual({ position: to, bob: 0, yaw: 1, fade: 1 });
   });
+  it("a route with no points or no length: still when it is there, else a fade", () => {
+    expect(planRoute(route([]), [1, 0, 1], [1, 0, 1], 0, 2)).toEqual({ kind: "still", duration: 0, from: [1, 0, 1], to: [1, 0, 1], fromYaw: 2, toYaw: 2, phases: [], hopsOn: false });
+    expect(planRoute(route([]), [1, 0, 1], [2, 0, 1], 0, 2)).toEqual({ kind: "blink", duration: BLINK_TIME * 2, from: [1, 0, 1], to: [2, 0, 1], fromYaw: 0, toYaw: 2, phases: [], hopsOn: false });
+    expect(planRoute(route([[1, 1]]), [1, 0, 1], [1, 0, 1], 0, 2).kind).toBe("still");
+    expect(planRoute(route([[1, 1], [1, 1]]), [1, 0, 1], [2, 0, 1], 0, 2).kind).toBe("blink");
+  });
+  it("a route's stretches: where each starts and ends along the way, the way it faces coming in and the way it heads", () => {
+    const plan = planRoute(route([[0, 0], [1, 0], [1, 0], [1, 2]]), [0, 0, 0], [1, 0, 2], 0.25, 0);
+    const walk = plan.phases[0] as Extract<WalkPlan["phases"][number], { kind: "walk" }>;
+    expect(walk.stretches.map((s) => [s.start, s.end, +s.yaw.toFixed(6), +s.heading.toFixed(6)])).toEqual([
+      [0, 1, 0.25, 1.570796], [1, 1, 1.570796, 1.570796], [1, 3, 1.570796, 0]]);
+    expect([walk.length, walk.start, walk.heights]).toEqual([3, 0, [0, 0]]);
+  });
   it("fades too when it is stuck where it stands, or there is no grid", () => {
     const grid = buildNavGrid(room([block(-1, 1, -1, 1)]));
     expect(planMove(grid, [0, 0, 0], [2, 0, 2], 0, 0).kind).toBe("blink");

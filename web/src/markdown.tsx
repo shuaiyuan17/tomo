@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import type { Nodes, Parent, Root, Text as MdText } from "mdast";
+import type { Link, Nodes, Parent, Root, Text as MdText } from "mdast";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -87,34 +87,54 @@ function remarkHideLinks(urls: ReadonlySet<string>) {
       splitCjk(list, urls);
       for (let i = list.length - 1; i >= 0; i = Math.min(i, list.length) - 1) {
         const node = list[i];
-        if (node?.type !== "link" || !urls.has(node.url)) continue;
-        const [only] = node.children;
-        if (node.children.length !== 1 || only?.type !== "text" || only.value !== node.url) continue;
-        let end = i + 1;
-        for (let next = list[end]; next?.type === "text" && LINE_REST.test(next.value); next = list[end]) end++;
-        const ender = list[end];
-        if (ender && ender.type !== "break") continue;
-        let start = i;
-        while (start > 0 && list[start - 1]?.type !== "break") start--;
-        if (list.slice(start, i).some((other) => hasLink(other))) continue;
+        if (node?.type !== "link" || !isBareLink(node) || !urls.has(node.url)) continue;
+        const end = lineEndAfter(list, i);
+        if (end === null || list.slice(lineStartOf(list, i), i).some((other) => hasLink(other))) continue;
         list.splice(i, end - i);
-        const before = list[i - 1];
-        if (before?.type === "text") { dropColon(before); if (!before.value) list.splice(--i, 1); }
-        const above = list[i - 1];
-        if (above && above.type !== "break") dropColon(above);
-        // A line now empty: one of the breaks around it goes too.
-        const lineStart = i === 0 || list[i - 1]?.type === "break";
-        if (!lineStart) continue;
-        if (list[i]?.type === "break") { list.splice(i, 1); continue; }
-        if (i > 0 && i === list.length) {
-          // It was the last line: the line above now ends the paragraph, its colon pointing at the card.
-          list.splice(--i, 1);
-          dropColon(list[i - 1]);
-        }
+        i = closeGap(list, i);
       }
     };
     visit(tree);
   };
+}
+
+/** A link that shows its own address and nothing else, as GFM makes of a bare one. */
+function isBareLink(link: Link): boolean {
+  const [only] = link.children;
+  return link.children.length === 1 && only?.type === "text" && only.value === link.url;
+}
+
+/** Where the line holding `list[i]` ends after it, past what may close it (LINE_REST); null when more follows on that line. */
+function lineEndAfter(list: readonly Nodes[], i: number): number | null {
+  let end = i + 1;
+  for (let next = list[end]; next?.type === "text" && LINE_REST.test(next.value); next = list[end]) end++;
+  const ender = list[end];
+  return ender && ender.type !== "break" ? null : end;
+}
+function lineStartOf(list: readonly Nodes[], i: number): number {
+  let start = i;
+  while (start > 0 && list[start - 1]?.type !== "break") start--;
+  return start;
+}
+
+/**
+ * A link just cut out at `i`: the colon that pointed at it goes, and a line left empty goes with one of the breaks
+ * around it. Returns where the backwards scan goes on from.
+ */
+function closeGap(list: Nodes[], i: number): number {
+  const before = list[i - 1];
+  if (before?.type === "text") { dropColon(before); if (!before.value) list.splice(--i, 1); }
+  const above = list[i - 1];
+  if (above && above.type !== "break") dropColon(above);
+  const lineStart = i === 0 || list[i - 1]?.type === "break";
+  if (!lineStart) return i;
+  if (list[i]?.type === "break") { list.splice(i, 1); return i; }
+  if (i > 0 && i === list.length) {
+    // It was the last line: the line above now ends the paragraph, its colon pointing at the card.
+    list.splice(--i, 1);
+    dropColon(list[i - 1]);
+  }
+  return i;
 }
 
 function hasLink(node: Nodes): boolean {
@@ -132,9 +152,7 @@ function dropColon(node: Nodes | undefined): void {
 function splitCjk(list: Nodes[], urls: ReadonlySet<string>): void {
   for (let i = list.length - 1; i >= 0; i--) {
     const node = list[i];
-    if (node?.type !== "link") continue;
-    const [only] = node.children;
-    if (node.children.length !== 1 || only?.type !== "text" || only.value !== node.url) continue;
+    if (node?.type !== "link" || !isBareLink(node)) continue;
     const at = node.url.search(CJK);
     if (at <= 0 || !urls.has(node.url.slice(0, at))) continue;
     const url = node.url.slice(0, at);

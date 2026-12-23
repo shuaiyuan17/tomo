@@ -75,22 +75,41 @@ function childBox(child: LayoutNode): Box { return transformBox(child.box, child
 
 interface Context { kinds: NonNullable<HomeScene["kinds"]>; budget: { left: number }; kindStack: string[] }
 
-function layoutPart(part: HomePart, key: string, depth: number, ctx: Context): LayoutNode | null {
-  if (ctx.budget.left <= 0 || depth > MAX_NESTING) return null;
-  ctx.budget.left--;
-  const type: NodeType = part.shape ? "shape" : part.picture ? "picture" : part.sign !== undefined ? "sign" : part.window ? "window" : "group";
-  const node: LayoutNode = {
+/** One of shape / picture / sign / window says what a part is; a part that is none of them is a group. */
+function nodeType(part: HomePart): NodeType {
+  if (part.shape) return "shape";
+  if (part.picture) return "picture";
+  if (part.sign !== undefined) return "sign";
+  return part.window ? "window" : "group";
+}
+const DEFAULT_COLORS: Record<NodeType, string> = { shape: DEFAULT_COLOR, group: DEFAULT_COLOR, picture: DEFAULT_COLOR, sign: DEFAULT_SIGN_COLOR, window: DEFAULT_WINDOW_FRAME };
+
+/** A part's own node, before its children are built. */
+function ownNode(part: HomePart, key: string, type: NodeType): LayoutNode {
+  return {
     key, type, size: part.size ?? ONE, scale: part.scale ?? 1, at: part.at ?? ZERO, turn: part.turn ?? ZERO,
-    color: part.color ?? (type === "sign" ? DEFAULT_SIGN_COLOR : type === "window" ? DEFAULT_WINDOW_FRAME : DEFAULT_COLOR), reactions: part.reactions ?? [],
+    color: part.color ?? DEFAULT_COLORS[type], reactions: part.reactions ?? [],
     children: [], carried: [], box: EMPTY_BOX,
     ...(part.shape ? { shape: part.shape } : {}), ...(part.shape && part.smooth ? { smooth: true } : {}), ...(part.picture ? { picture: part.picture } : {}),
     ...(type === "sign" ? { sign: part.sign, background: part.background ?? DEFAULT_SIGN_BACKGROUND } : {}),
   };
-  // Only a part that is nothing else is a kind instance (one of shape / kind / picture / sign says what it is).
-  const kindParts = type === "group" && part.kind && !ctx.kindStack.includes(part.kind) ? ctx.kinds[part.kind]?.parts ?? [] : [];
-  if (kindParts.length) ctx.kindStack.push(part.kind!);
-  kindParts.forEach((child, i) => { const built = layoutPart(child, `${key}/k${i}`, depth + 1, ctx); if (built) node.children.push(built); });
-  if (kindParts.length) ctx.kindStack.pop();
+}
+
+/** Only a part that is nothing else is a kind instance; a kind already being expanded above it is not expanded again. */
+function kindParts(part: HomePart, type: NodeType, ctx: Context): HomePart[] {
+  if (type !== "group" || !part.kind || ctx.kindStack.includes(part.kind)) return [];
+  return ctx.kinds[part.kind]?.parts ?? [];
+}
+
+function layoutPart(part: HomePart, key: string, depth: number, ctx: Context): LayoutNode | null {
+  if (ctx.budget.left <= 0 || depth > MAX_NESTING) return null;
+  ctx.budget.left--;
+  const type = nodeType(part);
+  const node = ownNode(part, key, type);
+  const fromKind = kindParts(part, type, ctx);
+  if (fromKind.length) ctx.kindStack.push(part.kind!);
+  fromKind.forEach((child, i) => { const built = layoutPart(child, `${key}/k${i}`, depth + 1, ctx); if (built) node.children.push(built); });
+  if (fromKind.length) ctx.kindStack.pop();
   (part.parts ?? []).forEach((child, i) => { const built = layoutPart(child, `${key}/p${i}`, depth + 1, ctx); if (built) node.children.push(built); });
   node.box = boxOf(node);
   return node;

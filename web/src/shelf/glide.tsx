@@ -221,10 +221,22 @@ export class ShelfGlide extends Component<GlideProps> {
    * comes mid-way carries on from there; one that would travel further than the list is high travels that far.
    */
   private rows(was: Shot, now: Shot, opacity: ReadonlyMap<string, number>) {
+    const out = [...was.boxes.values()].some((box) => !now.boxes.has(box.key)) ? this.stage(was.view!) : null;
+    this.rowsKept(was, now, opacity);
+    for (const box of was.boxes.values()) if (box.card && !now.boxes.has(box.key) && shows(box, was.view!)) {
+      const copy = ghost(box, was.view!);
+      out!.append(copy);
+      this.play(copy, { opacity: [opacity.get(box.key) ?? 1, 0] }, FADE_OUT, "forwards");
+      this.play(copy, { transform: ["none", `scale(${CARD_SCALE})`] }, SPRING, "forwards");
+    }
+    for (const missing of runsMissing(now.boxes, was.boxes)) this.runOpens(was, now, missing);
+    for (const missing of runsMissing(was.boxes, now.boxes)) this.runCloses(was, now, opacity, missing, out!);
+  }
+
+  /** The rows of `now`: a new card comes in, the rest move from where they were. */
+  private rowsKept(was: Shot, now: Shot, opacity: ReadonlyMap<string, number>) {
     const view = now.view!, far = view.height;
     const sideways = was.section && now.section ? was.start - now.start : 0;
-    const out = [...was.boxes.values()].some((box) => !now.boxes.has(box.key)) ? this.stage(was.view!) : null;
-    const moved = (box: Box) => { const from = was.boxes.get(box.key); return from ? from.top - box.top : 0; };
     for (const box of now.boxes.values()) {
       const from = was.boxes.get(box.key);
       if (!from) {
@@ -239,39 +251,39 @@ export class ShelfGlide extends Component<GlideProps> {
       const at = opacity.get(box.key) ?? 1;
       if (at < 1 && shows(box, view)) this.play(box.node, { opacity: [at, 1] }, FADE_IN);
     }
-    for (const box of was.boxes.values()) if (box.card && !now.boxes.has(box.key) && shows(box, was.view!)) {
-      const copy = ghost(box, was.view!);
-      out!.append(copy);
-      this.play(copy, { opacity: [opacity.get(box.key) ?? 1, 0] }, FADE_OUT, "forwards");
-      this.play(copy, { transform: ["none", `scale(${CARD_SCALE})`] }, SPRING, "forwards");
+  }
+
+  /** A run of rows new in `now`, uncovered in its place, from what of it was uncovered already. */
+  private runOpens(was: Shot, now: Shot, { run, before, after }: Run<Box>) {
+    const view = now.view!, far = view.height;
+    const top = run[0]!.top, height = bottom(run.at(-1)!) - top;
+    // What of it is uncovered already: more than nothing when it was still closing.
+    const open = within(Math.max(0, gap(was, before, after) - (gap(now, before, after) - height)), height);
+    const end = open + within(height - open, far), along = within(moved(was, now.boxes.get(before)!), far);
+    for (const box of run) {
+      if (!shows(box, view)) continue;
+      const under = bottom(box) - top;
+      this.play(box.node, { clipPath: [clip(under - open), clip(under - end)] }, SPRING);
+      this.play(box.node, { opacity: [open / height, 1] }, FADE_IN);
+      this.slide(box.node, 0, along);
     }
-    for (const { run, before, after } of runsMissing(now.boxes, was.boxes)) {
-      const top = run[0]!.top, height = bottom(run.at(-1)!) - top;
-      // What of it is uncovered already: more than nothing when it was still closing.
-      const open = within(Math.max(0, gap(was, before, after) - (gap(now, before, after) - height)), height);
-      const end = open + within(height - open, far), along = within(moved(now.boxes.get(before)!), far);
-      for (const box of run) {
-        if (!shows(box, view)) continue;
-        const under = bottom(box) - top;
-        this.play(box.node, { clipPath: [clip(under - open), clip(under - end)] }, SPRING);
-        this.play(box.node, { opacity: [open / height, 1] }, FADE_IN);
-        this.slide(box.node, 0, along);
-      }
-    }
-    for (const { run, before, after } of runsMissing(was.boxes, now.boxes)) {
-      const seen = run.filter((box) => shows(box, was.view!));
-      if (!seen.length) continue;
-      const open = Math.min(far, Math.max(0, gap(was, before, after) - gap(now, before, after)));
-      const copies = document.createElement("div");
-      const area: Box = { ...was.view!, top: seen[0]!.top, height: bottom(seen.at(-1)!) - seen[0]!.top };
-      Object.assign(copies.style, { position: "absolute", left: "0", top: `${area.top - was.view!.top}px`, width: `${area.width}px`, height: `${area.height}px` });
-      copies.append(...seen.map((box) => ghost(box, area)));
-      out!.append(copies);
-      const under = bottom(area) - run[0]!.top;
-      this.play(copies, { clipPath: [clip(under - open), clip(under)] }, SPRING, "forwards");
-      this.play(copies, { opacity: [Math.min(...seen.map((box) => opacity.get(box.key) ?? 1)), 0] }, FADE_IN, "forwards");
-      this.slide(copies, 0, 0, 0, -within(moved(now.boxes.get(before)!), far), "forwards");
-    }
+  }
+
+  /** A run of rows gone from `now`: a copy of what of it was on screen closes, in `out`. */
+  private runCloses(was: Shot, now: Shot, opacity: ReadonlyMap<string, number>, { run, before, after }: Run<Box>, out: HTMLElement) {
+    const seen = run.filter((box) => shows(box, was.view!));
+    if (!seen.length) return;
+    const far = now.view!.height;
+    const open = Math.min(far, Math.max(0, gap(was, before, after) - gap(now, before, after)));
+    const copies = document.createElement("div");
+    const area: Box = { ...was.view!, top: seen[0]!.top, height: bottom(seen.at(-1)!) - seen[0]!.top };
+    Object.assign(copies.style, { position: "absolute", left: "0", top: `${area.top - was.view!.top}px`, width: `${area.width}px`, height: `${area.height}px` });
+    copies.append(...seen.map((box) => ghost(box, area)));
+    out.append(copies);
+    const under = bottom(area) - run[0]!.top;
+    this.play(copies, { clipPath: [clip(under - open), clip(under)] }, SPRING, "forwards");
+    this.play(copies, { opacity: [Math.min(...seen.map((box) => opacity.get(box.key) ?? 1)), 0] }, FADE_IN, "forwards");
+    this.slide(copies, 0, 0, 0, -within(moved(was, now.boxes.get(before)!), far), "forwards");
   }
 
   /** Choosing begins or ends: the checkboxes fade, and the rows' content makes room for them. */
@@ -292,13 +304,17 @@ export class ShelfGlide extends Component<GlideProps> {
   }
 }
 
+/** How far `box` moved up since `was` (0 for one new). */
+const moved = (was: Shot, box: Box) => { const from = was.boxes.get(box.key); return from ? from.top - box.top : 0; };
 /** Uncovered down to `under` px from its lower edge; the sides stay open for a focus ring. */
 const clip = (under: number) => `inset(-4px -8px ${under.toFixed(1)}px -8px)`;
 const gap = (shot: Shot, before: string, after: string) => shot.boxes.get(after)!.top - bottom(shot.boxes.get(before)!);
 
+/** Rows next to each other that one list has and the other lacks, between two rows both have. */
+interface Run<B> { run: B[]; before: string; after: string }
 /** The rows of `boxes` that `other` lacks, in runs, each with the rows around it that both have. The list's two ends are in both. */
-export function runsMissing<B extends { key: string; card: boolean }>(boxes: ReadonlyMap<string, B>, other: ReadonlyMap<string, B>): Array<{ run: B[]; before: string; after: string }> {
-  const out: Array<{ run: B[]; before: string; after: string }> = [];
+export function runsMissing<B extends { key: string; card: boolean }>(boxes: ReadonlyMap<string, B>, other: ReadonlyMap<string, B>): Array<Run<B>> {
+  const out: Array<Run<B>> = [];
   let run: B[] = [], before: string | null = null;
   for (const box of boxes.values()) {
     if (box.card) continue;

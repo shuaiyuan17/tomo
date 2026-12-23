@@ -194,6 +194,27 @@ describe("the stage wanders", () => {
   });
 });
 
+describe("a stroll the stage cannot plan", () => {
+  const withWander = async (wander: { spots: string[]; every: [number, number] }) => {
+    const { HomeStage } = await import("../web/src/home/three/stage.js");
+    const scene = structuredClone(SCENE);
+    scene.characters!.tomo!.wander = wander;
+    const made = new HomeStage({} as HTMLCanvasElement, (name) => name);
+    made.random = seeded(7);
+    made.setScene(scene, "r1");
+    made.setState(state(["idle", "day"]));
+    return { made, tomo: () => inside(made).characters.get("tomo")! };
+  };
+
+  it("new on the page with no stay, it steps on at once without a walk (there is no one yet to walk)", async () => {
+    const { tomo } = await withWander({ spots: ["cushion", "window", "pool-side"], every: [0, 0] });
+    expect(tomo().by).toBe("wander");
+    expect(["cushion", "window", "pool-side"]).toContain(tomo().spot);
+    expect(tomo().plan).toBeNull();
+    expect(tomo().wander!.leaveAt).toBe(clock);
+  });
+});
+
 describe("the stage keeps characters apart", () => {
   it("on first load Tomo's random pick avoids where the pet's rules put it (placed after Tomo)", async () => {
     const { HomeStage } = await import("../web/src/home/three/stage.js");
@@ -542,6 +563,16 @@ describe("the frame cap", () => {
     expect(await drawnIn(Infinity, false)).toBe(30);
     expect(await drawnIn(30, false)).toBe(15);
   });
+  it("a frame timed before the last one drawn is never held back by it", async () => {
+    const { made } = await stage();
+    let frames = 0;
+    made.onFrame = () => frames++;
+    made.maxFps = 30;
+    const internals = inside(made);
+    internals.drawWindows = () => false; internals.stepCharacter = () => false;
+    for (const time of [1000_000, 999_990, 999_980]) { internals.lastTime = 0; internals.tick(time); }
+    expect(frames).toBe(3);
+  });
   it("holds between moves that each come to rest (a drag under reduced motion)", async () => {
     const { made } = await stage();
     let frames = 0;
@@ -551,6 +582,140 @@ describe("the frame cap", () => {
     internals.drawWindows = () => false; internals.stepCharacter = () => false;
     for (let i = 0; i < 60; i++) { internals.lastTime = 0; internals.tick(1000_000 + i * 1000 / 60); }
     expect(frames).toBe(30);
+  });
+});
+
+describe("visitors and who else is drawn", () => {
+  type Drawn = Character & { kind: string; task: string; girth: number; toGirth: number; appear: number; body: { parts: Part[] } | null; anchor: object };
+  const VISITING: HomeScene = { ...structuredClone(SCENE),
+    kinds: { ...SCENE.kinds, ghost: { parts: [{ shape: "cone", size: [0.3, 0.5, 0.3] }] } },
+    characters: { ...structuredClone(SCENE.characters), visitors: { kind: "crab", kinds: { explore: "ghost", plan: "nobody" }, spots: ["window", "pool-side"], overflow: "desk-chair" } },
+  };
+  async function visited() {
+    const { HomeStage } = await import("../web/src/home/three/stage.js");
+    const made = new HomeStage({} as HTMLCanvasElement, (name) => name);
+    made.random = seeded(7);
+    made.setScene(structuredClone(VISITING), "r1");
+    made.setState(state(["idle", "day"]));
+    const drawn = () => inside(made).characters as unknown as Map<string, Drawn>;
+    const visitors = () => [...drawn()].filter(([key]) => key.startsWith("visitor:"))
+      .map(([key, c]) => [key, c.kind, c.to.map((v) => +v.toFixed(3)), c.task, +c.toGirth.toFixed(3), c.appear, c.leaving, c.body ? "body" : null, c.plan?.kind ?? null]);
+    const subagents = (list: { id: string; type?: string; task?: string; fill?: number }[]) => ({ ...state(["idle", "day", "subagents"]), subagents: list });
+    return { made, drawn, visitors, subagents };
+  }
+
+  it("seats visitors by their type's kind, lines the rest up at the overflow, and draws eight waiting at most", async () => {
+    const { made, visitors, subagents } = await visited();
+    const more = Array.from({ length: 10 }, (_, i) => ({ id: `w${i}` }));
+    made.setState(subagents([{ id: "a", type: "explore", task: "look", fill: 1 }, { id: "b" }, ...more]));
+    expect(visitors()).toEqual([
+      ["visitor:a", "ghost", [2, 0, -2], "look", 1.55, 0, false, "body", null],
+      ["visitor:b", "crab", [-2, 0, 1.5], "", 1, 0, false, "body", null],
+      ...[[-1.8, -1.6], [-2.5, -1.6], [-1.1, -1.6], [-2.65, -1.6], [-0.4, -1.6], [-2.65, -1.6], [0.3, -1.6], [-2.65, -1.6]]
+        .map(([x, z], i) => [`visitor:w${i}`, "crab", [x, 0, z], "", 1, 0, false, "body", null]),
+    ]);
+    made.dispose();
+  });
+
+  it("a kind the scene lacks has no body; a type changing kind rebuilds the visitor; one whose subagent ended leaves", async () => {
+    const { made, drawn, visitors, subagents } = await visited();
+    made.setState(subagents([{ id: "a", type: "plan" }, { id: "b" }]));
+    expect(visitors().map((v) => [v[0], v[1], v[7]])).toEqual([["visitor:a", "nobody", null], ["visitor:b", "crab", "body"]]);
+    const before = drawn().get("visitor:b")!.anchor;
+    made.setState(subagents([{ id: "b", type: "explore", fill: 0.25 }]));
+    expect(drawn().get("visitor:b")!.anchor).not.toBe(before);
+    expect(visitors()).toEqual([
+      ["visitor:a", "nobody", [2, 0, -2], "", 1, 0, true, null, null],
+      ["visitor:b", "ghost", [-2, 0, 1.5], "", 1.2, 0, false, "body", null],
+    ]);
+    expect(drawn().get("visitor:a")!.wander).toBeNull();
+    made.dispose();
+  });
+
+  it("a visitor kept gets its task and girth; at once, its girth is there and one leaving is gone from sight", async () => {
+    const { made, drawn, visitors, subagents } = await visited();
+    made.setState(subagents([{ id: "a" }, { id: "b" }]));
+    const anchor = drawn().get("visitor:b")!.anchor;
+    made.setState(subagents([{ id: "b", task: "write", fill: 1 }]), true);
+    expect(drawn().get("visitor:b")!.anchor).toBe(anchor);
+    expect(visitors()).toEqual([
+      ["visitor:a", "crab", [2, 0, -2], "", 1, 0, true, "body", null],
+      ["visitor:b", "crab", [-2, 0, 1.5], "write", 1.55, 0, false, "body", null],
+    ]);
+    expect(drawn().get("visitor:b")!.girth).toBeCloseTo(1.55, 6);
+    made.dispose();
+  });
+
+  it("a visitor seated from the line walks there from where it waits, at a rule's pace", async () => {
+    const { made, drawn, visitors, subagents } = await visited();
+    made.setState(subagents([{ id: "a" }, { id: "b" }, { id: "c" }]));
+    expect(drawn().get("visitor:c")!.to).toEqual([-1.8, 0, -1.6]);
+    made.setState(subagents([{ id: "b" }, { id: "c" }]));
+    expect(visitors().filter((v) => v[0] !== "visitor:a")).toEqual([
+      ["visitor:b", "crab", [-2, 0, 1.5], "", 1, 0, false, "body", null],
+      ["visitor:c", "crab", [2, 0, -2], "", 1, 0, false, "body", "walk"],
+    ]);
+    // A rule's pace is capped in time, as a stroll is not.
+    const { WALK_MAX_DURATION } = await import("../web/src/home/walk.js");
+    expect(drawn().get("visitor:c")!.plan!.duration).toBeGreaterThan(0);
+    expect(drawn().get("visitor:c")!.plan!.duration).toBeLessThanOrEqual(WALK_MAX_DURATION);
+    made.dispose();
+  });
+
+  it("the pet only while the status reports one", async () => {
+    const { HomeStage } = await import("../web/src/home/three/stage.js");
+    const scene = structuredClone(SCENE);
+    scene.characters!.pet = { kind: "crab", spot: "window" };
+    const made = new HomeStage({} as HTMLCanvasElement, (name) => name);
+    made.random = seeded(7);
+    made.setScene(scene, "r1");
+    made.setState(state(["idle", "day"]));
+    const drawn = () => inside(made).characters;
+    expect(drawn().has("pet")).toBe(false);
+    made.setState({ ...state(["idle", "day"]), hasPet: true });
+    expect(drawn().get("pet")!.to).toEqual([2, 0, -2]);
+    made.setState(state(["idle", "day"]));
+    expect(drawn().get("pet")!.leaving).toBe(true);
+    made.dispose();
+  });
+});
+
+describe("drawing on while something moves", () => {
+  /** Frames asked for in the last ten of `frames` drawn a tenth of a second apart, and whether the run of frames ended. */
+  async function asked(scene: HomeScene, frames = 40) {
+    const { HomeStage } = await import("../web/src/home/three/stage.js");
+    const made = new HomeStage({} as HTMLCanvasElement, (name) => name);
+    made.random = seeded(7);
+    made.setScene(scene, "r1");
+    made.setState(state(["idle", "day"]));
+    const internals = inside(made);
+    internals.stepCharacter = () => false; internals.drawWindows = () => false;
+    let count = 0;
+    vi.stubGlobal("requestAnimationFrame", () => { count++; return 1; });
+    for (let i = 0; i < frames; i++) { if (i === frames - 10) count = 0; internals.tick(1000_000 + i * 100); }
+    made.dispose();
+    return { count, ended: internals.lastTime === 0 };
+  }
+  const spinning = [{ when: "idle", do: "spin" }] as NonNullable<HomeScene["objects"][number]["reactions"]>;
+
+  it("asks for each next frame while a part of the room or of a body spins, and none once all is at rest", async () => {
+    expect(await asked(structuredClone(SCENE))).toEqual({ count: 0, ended: true });
+    const room = structuredClone(SCENE);
+    room.objects[0].reactions = spinning;
+    expect(await asked(room)).toEqual({ count: 10, ended: false });
+    const body = structuredClone(SCENE);
+    body.kinds!.crab.parts[0].reactions = spinning;
+    expect(await asked(body)).toEqual({ count: 10, ended: false });
+  });
+  it("a gliding view holds full rate a tenth of a second past its last move", async () => {
+    const { made } = await stage();
+    const internals = inside(made);
+    internals.stepCharacter = () => false; internals.drawWindows = () => false;
+    internals.controls.update = () => true;
+    internals.tick(2000_000);
+    expect(internals.fastUntil).toBeCloseTo(2000.1, 6);
+    expect(internals.lastTime).toBe(2000);
+    made.dispose();
   });
 });
 

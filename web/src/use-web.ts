@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { ApiError, readBootstrap, reportPresence, type WebBootstrap } from "./api.js";
 import type { WebCompactState, WebCredentialRequest, WebPermissionRequest, WebRateLimit, WebReaction, WebRequest, WebSnapshot, WebTask } from "../../src/web/protocol.js";
 import type { WebTakeover } from "../../src/web/takeover-protocol.js";
-import { trimRequests } from "./pending.js";
+import { putRequest } from "./pending.js";
 import type { TurnStatus } from "./composer-status.js";
 import type { LocalHomeStatus } from "./home/caption.js";
 import { connectWebStore } from "./web-connection.js";
@@ -122,11 +122,11 @@ export function createWebStore(): WebStore & {
     acceptRequest: (request) => {
       setState((old) => {
         const known = old.requests.find((r) => r.requestId === request.requestId);
-        return { ...old, requests: trimRequests([...old.requests.filter((r) => r.requestId !== request.requestId), { ...request, ...known, text: known ? known.text : request.text }]) };
+        return { ...old, requests: putRequest(old.requests, { ...request, ...known, text: known ? known.text : request.text }) };
       });
     },
     applyRequest: (request) => {
-      setState((old) => ({ ...old, requests: trimRequests([...old.requests.filter((r) => r.requestId !== request.requestId), request]) }));
+      setState((old) => ({ ...old, requests: putRequest(old.requests, request) }));
     },
   };
 }

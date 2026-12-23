@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { ChevronsUpDown, Mic } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,6 +17,26 @@ export function voiceLocaleLabel(locale: string, uiLanguage: string): string {
     const name = new Intl.DisplayNames([uiLanguage], { type: "language", languageDisplay: "standard" }).of(locale);
     return name && name !== locale ? `${name} · ${locale}` : locale;
   } catch { return locale; }
+}
+
+/** What a refused pick says, by the server's code; a code it does not know (or no answer) is a failed save. */
+function voiceErrorText(code: string, t: TFunction<"common">): string {
+  switch (code) {
+    case "speech_unavailable": return t("voice.error.speechUnavailable");
+    case "speech_preparing": return t("voice.preparing");
+    case "unsupported_language": return t("voice.error.unsupported");
+    case "epoch_changed": return t("voice.error.restarted");
+    default: return t("voice.error.unavailable");
+  }
+}
+
+/** The card's note: why it cannot be picked (unreadable, being prepared, no on-device speech, offline), else what it does (also while it loads). */
+function voiceNote(unreadable: boolean, loaded: boolean, preparing: boolean, available: boolean, live: boolean, t: TFunction<"common">): string {
+  if (unreadable) return t("voice.unreadable");
+  if (!loaded) return t("voice.note");
+  if (preparing) return t("voice.preparing");
+  if (!available) return t("voice.unavailable");
+  return live ? t("voice.note") : t("voice.offline");
 }
 
 /** How soon a card whose speech helper is still being built asks again. */
@@ -55,23 +76,13 @@ export function VoiceSetting({ reload, mutator }: { reload: number; mutator: Mut
       setError(code);
     } finally { setBusy(false); refetch(); }
   };
-  const errorText = error === "speech_unavailable" ? t("voice.error.speechUnavailable")
-    : error === "speech_preparing" ? t("voice.preparing")
-    : error === "unsupported_language" ? t("voice.error.unsupported")
-    : error === "epoch_changed" ? t("voice.error.restarted")
-    : t("voice.error.unavailable");
-  const note = resource.state === "error" ? t("voice.unreadable")
-    : !view ? t("voice.note")
-    : preparing ? t("voice.preparing")
-    : !locales ? t("voice.unavailable")
-    : !mutator.live ? t("voice.offline")
-    : t("voice.note");
+  const note = voiceNote(resource.state === "error", !!view, preparing, !!locales, mutator.live, t);
   return <Card className={cn(card, "mb-4")} aria-labelledby="voice-heading">
     <CardHeader className="items-center gap-x-6 gap-y-2 pb-4 max-phone:grid-cols-1">
       <div className="min-w-0">
         <CardTitle id="voice-heading" className="text-[14px]">{t("voice.heading")}</CardTitle>
         <CardDescription className={cn(meta, "mt-1 mb-0")}>{note}</CardDescription>
-        {error && <p role="alert" className={cn(meta, "mt-1 mb-0 text-destructive")}>{errorText}</p>}
+        {error && <p role="alert" className={cn(meta, "mt-1 mb-0 text-destructive")}>{voiceErrorText(error, t)}</p>}
       </div>
       <CardAction className="self-center max-phone:col-start-1 max-phone:row-start-auto max-phone:mt-1 max-phone:justify-self-start">
         <DropdownMenu modal={false}>

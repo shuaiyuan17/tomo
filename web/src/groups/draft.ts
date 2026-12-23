@@ -112,56 +112,71 @@ const PATH_TEXT: Record<string, NoteText> = {
   path_read_only: "pathReadOnly", write_runs_later: "pathRunsLater", deny_through_link: "denyLink", deny_memory: "denyMemory", deny_loaded: "denyLoaded",
 };
 const off = (e: GroupPolicyEntry): GroupPolicyEntry => { const next: GroupPolicyEntry = { ...e }; delete next.localhost; return next; };
+const turnOff: Fix = { kind: "turnOff", apply: off };
+
+/** The problems with words of their own; any other code is a path's, or a mix. */
+type NotedCode = "blocked_localhost" | "localhost_needs_shell" | "localhost_deny" | "deny_swallows" | "budget_amount" | "model_unknown" | "tomo_tool_name"
+  | "memory_folder" | "memory_closed" | "filewrite_write" | "memory_localhost" | "mcp_name" | "mcp_built_in";
+type NotesOf = (problem: PolicyProblem, entry: GroupPolicyEntry) => Note[];
+
+const sharedFolderNote: NotesOf = (problem) => {
+  const folder = problem.path ?? "";
+  return [{ row: "shared", item: folder, kind: problem.code === "memory_folder" ? "sharedForm" : "sharedClosed",
+    fix: { kind: "remove", apply: (e) => withMemory(e, (e.memory?.visible ?? []).filter((f) => f !== folder), e.memory?.core ?? true) } }];
+};
+const serverNotes: NotesOf = (problem, entry) =>
+  (entry.mcpServers ?? []).filter((name) => problem.message.includes(JSON.stringify(name))).map((name) => ({
+    row: "servers", item: name, kind: problem.code === "mcp_name" ? "serverName" : "serverBuiltIn",
+    fix: { kind: "remove", apply: (e) => withServers(e, (e.mcpServers ?? []).filter((n) => n !== name)) } }));
+
+const NOTES: Record<NotedCode, NotesOf> = {
+  blocked_localhost: () => [
+    { row: "localhost", kind: "localhostMemory", fix: turnOff },
+    { row: "memory", kind: "memoryLocalhost", fix: { kind: "notLoaded", apply: (e) => ({ ...e, privateMemory: "not-loaded" }) } }],
+  localhost_needs_shell: () => [
+    { row: "commands", kind: "commandsLocalhost", fix: { kind: "turnOn", apply: (e) => { const next = { ...e }; delete next.shell; return next; } } },
+    { row: "localhost", kind: "localhostCommands", fix: turnOff }],
+  localhost_deny: () => [
+    { row: "localhost", kind: "localhostBlocked", fix: turnOff },
+    { row: "blocked", kind: "blockedLocalhost", fix: { kind: "unblock", apply: (e) => withList(e, "deny", []) } }],
+  deny_swallows: (problem, entry) => {
+    const deny = problem.path!;
+    // By the daemon's word too: it sees that two spellings are one place.
+    const inside = foldersOf(entry).filter((f) => f.path === problem.other || pathWithin(f.path, deny));
+    return [...inside.map((f): Note => ({ row: "folders", item: f.path, kind: "folderBlocked", other: deny, fix: { kind: "remove", apply: (e) => withFolder(e, f.path, null) } })),
+      { row: "blocked", item: deny, kind: "blockedFolder", other: problem.other ?? inside[0]?.path ?? "", fix: { kind: "remove", apply: (e) => withList(e, "deny", (e.files?.deny ?? []).filter((p) => p !== deny)) } }];
+  },
+  budget_amount: () => [{ row: "budget", kind: "budgetAmount", fix: { kind: "remove", apply: (e) => withBudget(e, null) } }],
+  model_unknown: () => [{ row: "model", kind: "modelUnknown", fix: { kind: "remove", apply: (e) => withModel(e, null) } }],
+  tomo_tool_name: (problem, entry) =>
+    (entry.tomoTools?.deny ?? []).filter((name) => problem.message.includes(JSON.stringify(name))).map((name) => ({
+      row: "tools", item: name, kind: "toolName", fix: { kind: "remove", apply: (e) => withTools(e, policySettings(e).tomoToolsDeny.filter((n) => n !== name)) } })),
+  memory_folder: sharedFolderNote,
+  memory_closed: sharedFolderNote,
+  filewrite_write: (_problem, entry) => [
+    ...(entry.files?.write ?? []).map((path): Note => ({ row: "folders", item: path, kind: "folderNoWrite", fix: { kind: "readOnly", apply: (e) => withFolder(e, path, "read") } })),
+    { row: "writing", kind: "noWriteFolder", fix: { kind: "turnOn", apply: (e) => withFileWrite(e, true) } }],
+  memory_localhost: () => [
+    { row: "localhost", kind: "localhostShared", fix: turnOff },
+    { row: "shared", kind: "sharedLocalhost", fix: { kind: "allMemory", apply: (e) => withMemory(e, null, true) } }],
+  mcp_name: serverNotes,
+  mcp_built_in: serverNotes,
+};
+const isNoted = (code: string): code is NotedCode => Object.hasOwn(NOTES, code);
+
+/** A listed or blocked folder at fault: removed, or made read only where only its writing is wrong. */
+function pathNote(problem: PolicyProblem, path: string, kind: NoteText): Note {
+  const blocked = problem.settings[0] === "files.deny";
+  const writeOnly = problem.code === "path_read_only" || problem.code === "write_runs_later";
+  return { row: blocked ? "blocked" : "folders", item: path, kind, fix: writeOnly ? { kind: "readOnly", apply: (e) => withFolder(e, path, "read") }
+    : { kind: "remove", apply: (e) => blocked ? withList(e, "deny", (e.files?.deny ?? []).filter((p) => p !== path)) : withFolder(e, path, null) } };
+}
 
 /** At both settings, each with its own way out. */
 export function notesFor(problem: PolicyProblem, entry: GroupPolicyEntry): Note[] {
-  const turnOff: Fix = { kind: "turnOff", apply: off };
-  switch (problem.code) {
-    case "blocked_localhost": return [
-      { row: "localhost", kind: "localhostMemory", fix: turnOff },
-      { row: "memory", kind: "memoryLocalhost", fix: { kind: "notLoaded", apply: (e) => ({ ...e, privateMemory: "not-loaded" }) } }];
-    case "localhost_needs_shell": return [
-      { row: "commands", kind: "commandsLocalhost", fix: { kind: "turnOn", apply: (e) => { const next = { ...e }; delete next.shell; return next; } } },
-      { row: "localhost", kind: "localhostCommands", fix: turnOff }];
-    case "localhost_deny": return [
-      { row: "localhost", kind: "localhostBlocked", fix: turnOff },
-      { row: "blocked", kind: "blockedLocalhost", fix: { kind: "unblock", apply: (e) => withList(e, "deny", []) } }];
-    case "deny_swallows": {
-      const deny = problem.path!;
-      // By the daemon's word too: it sees that two spellings are one place.
-      const inside = foldersOf(entry).filter((f) => f.path === problem.other || pathWithin(f.path, deny));
-      return [...inside.map((f): Note => ({ row: "folders", item: f.path, kind: "folderBlocked", other: deny, fix: { kind: "remove", apply: (e) => withFolder(e, f.path, null) } })),
-        { row: "blocked", item: deny, kind: "blockedFolder", other: problem.other ?? inside[0]?.path ?? "", fix: { kind: "remove", apply: (e) => withList(e, "deny", (e.files?.deny ?? []).filter((p) => p !== deny)) } }];
-    }
-    case "budget_amount": return [{ row: "budget", kind: "budgetAmount", fix: { kind: "remove", apply: (e) => withBudget(e, null) } }];
-    case "model_unknown": return [{ row: "model", kind: "modelUnknown", fix: { kind: "remove", apply: (e) => withModel(e, null) } }];
-    case "tomo_tool_name":
-      return (entry.tomoTools?.deny ?? []).filter((name) => problem.message.includes(JSON.stringify(name))).map((name) => ({
-        row: "tools", item: name, kind: "toolName", fix: { kind: "remove", apply: (e) => withTools(e, policySettings(e).tomoToolsDeny.filter((n) => n !== name)) } }));
-    case "memory_folder": case "memory_closed": {
-      const folder = problem.path ?? "";
-      return [{ row: "shared", item: folder, kind: problem.code === "memory_folder" ? "sharedForm" : "sharedClosed",
-        fix: { kind: "remove", apply: (e) => withMemory(e, (e.memory?.visible ?? []).filter((f) => f !== folder), e.memory?.core ?? true) } }];
-    }
-    case "filewrite_write": return [
-      ...(entry.files?.write ?? []).map((path): Note => ({ row: "folders", item: path, kind: "folderNoWrite", fix: { kind: "readOnly", apply: (e) => withFolder(e, path, "read") } })),
-      { row: "writing", kind: "noWriteFolder", fix: { kind: "turnOn", apply: (e) => withFileWrite(e, true) } }];
-    case "memory_localhost": return [
-      { row: "localhost", kind: "localhostShared", fix: turnOff },
-      { row: "shared", kind: "sharedLocalhost", fix: { kind: "allMemory", apply: (e) => withMemory(e, null, true) } }];
-    case "mcp_name": case "mcp_built_in":
-      return (entry.mcpServers ?? []).filter((name) => problem.message.includes(JSON.stringify(name))).map((name) => ({
-        row: "servers", item: name, kind: problem.code === "mcp_name" ? "serverName" : "serverBuiltIn",
-        fix: { kind: "remove", apply: (e) => withServers(e, (e.mcpServers ?? []).filter((n) => n !== name)) } }));
-  }
+  if (isNoted(problem.code)) return NOTES[problem.code](problem, entry);
   const text = PATH_TEXT[problem.code];
-  if (text && problem.path !== undefined) {
-    const path = problem.path;
-    const blocked = problem.settings[0] === "files.deny";
-    const writeOnly = problem.code === "path_read_only" || problem.code === "write_runs_later";
-    return [{ row: blocked ? "blocked" : "folders", item: path, kind: text, fix: writeOnly ? { kind: "readOnly", apply: (e) => withFolder(e, path, "read") }
-      : { kind: "remove", apply: (e) => blocked ? withList(e, "deny", (e.files?.deny ?? []).filter((p) => p !== path)) : withFolder(e, path, null) } }];
-  }
+  if (text && problem.path !== undefined) return [pathNote(problem, problem.path, text)];
   // A mix only a hand-written file can hold: the levels have no such thing, so picking one settles it.
   return [{ row: "level", kind: "mix" }];
 }

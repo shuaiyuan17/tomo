@@ -16,7 +16,7 @@ import { trapTab } from "./layers.js";
 import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message-meta.js";
 
 import { useAppeared, useWaitShown } from "./motion.js";
-import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
+import { awaitingOwner, latestRequest, pendingUserMessages, recordedReplyIds } from "./pending.js";
 import { agentReactCalls, reactionState, sameReactCalls, type AgentReactCall, type ShownReaction } from "./reactions.js";
 import { dropSentPreviews } from "./sent-pictures.js";
 import { useSettledHistory } from "./settled-history.js";
@@ -189,10 +189,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     });
   }, [history.messages, requestById, sent]);
 
-  const latest = useMemo(() => {
-    for (let i = requests.length - 1; i >= 0; i--) { const request = requests[i]; if (request?.sessionId === sessionId) return request; }
-    return undefined;
-  }, [requests, sessionId]);
+  const newestRequest = useMemo(() => latestRequest(requests, history, sessionId), [requests, history, sessionId]);
+  // Until the history is read, nothing says whether an interrupted one still stands.
+  const latest = newestRequest?.state === "interrupted" && historyStatus === "loading" ? undefined : newestRequest;
   const turnActive = latest?.state === "running" || latest?.state === "queued" || !!sessionActivity;
   const toolsSince = historyStatus === "ready" || historyStatus === "loading-older"
     ? (history.nextCursor && said[0] ? saidFrom(said[0]) : 0) : null;

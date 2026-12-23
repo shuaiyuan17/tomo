@@ -80,6 +80,35 @@ describe("the voice language card", () => {
     expect(card().querySelector('[role="alert"]')?.textContent).toBe("This Mac can't transcribe that language.");
   });
 
+  it("each refusal in its own words; one it does not know, or no answer, as a failed save", async () => {
+    const refused = async (error: Error) => {
+      await show({ language: "en-US", locales: ["en-US", "zh-CN"] });
+      mutateAnswer = () => Promise.reject(error);
+      const items = await open();
+      await act(async () => { items[1].click(); });
+      return card().querySelector('[role="alert"]')?.textContent;
+    };
+    expect(await refused(new ApiError(503, "speech_unavailable"))).toBe("Speech recognition isn't available on this Mac.");
+    expect(await refused(new ApiError(409, "speech_preparing"))).toBe("Getting speech recognition ready on this Mac (first use)…");
+    expect(await refused(new ApiError(409, "epoch_changed"))).toBe("Tomo restarted. Reload the page and try again.");
+    expect(await refused(new ApiError(500, "persist_failed"))).toBe("Couldn't save. Try again.");
+    expect(await refused(new Error("down"))).toBe("Couldn't save. Try again.");
+  });
+
+  it("the note: the usual words while loading and when it can be picked, once connected when offline", async () => {
+    answers.set("/voice", new Promise(() => {}));
+    reload++;
+    await act(async () => root.render(createElement(Study, { page: "config", onPage: () => {}, reload, mutator: { live: true, bootstrap: {}, refresh: async () => ({}) } as never })));
+    const note = () => card().querySelector("[data-slot=card-description]")!.textContent;
+    expect([note(), picker().textContent]).toEqual([i18n.t("common:voice.note"), "Loading…"]);
+    await show({ language: "en-US", locales: ["en-US"] });
+    expect(note()).toBe(i18n.t("common:voice.note"));
+    await show({ language: "en-US", locales: ["en-US"] }, false);
+    expect(note()).toBe("Shown once connected.");
+    await show(new ApiError(503, "service_unavailable"));
+    expect(picker().textContent).toBe("—");
+  });
+
   it("while speech is being prepared says so and asks again until the locales come", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

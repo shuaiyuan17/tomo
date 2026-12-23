@@ -1,0 +1,167 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`task_status detail > says every part of a task as before > a bare task 1`] = `
+"s4: Plan the trip
+Status: active
+Created 2d ago, last activity 5m ago"
+`;
+
+exports[`task_status detail > says every part of a task as before > a bare task with a report and its brief 1`] = `
+"s4: Plan the trip
+Status: active
+Created 2d ago, last activity 5m ago
+Brief:
+Find flights and a hotel.
+Compactions (newest last):
+- 2026-12-01T10:40:00.000Z: over subsessions.maxContextTokens; context 150k → 40k tokens
+Report:
+Done."
+`;
+
+exports[`task_status detail > says every part of a task as before > every part 1`] = `
+"s4: Plan the trip
+Status: waiting for your answer — the hotel answers
+Created 2d ago, last activity 5m ago
+Model: sonnet
+Plan (steps still ahead):
+- [in progress] compare
+- [not started] book
+Steps done (newest last):
+- 2026-12-01T10:22:00.000Z: step 2
+- 2026-12-01T10:23:00.000Z: step 3 — ok 3
+- 2026-12-01T10:24:00.000Z: step 4
+- 2026-12-01T10:25:00.000Z: step 5 — ok 5
+- 2026-12-01T10:26:00.000Z: step 6
+Decisions and updates (newest last):
+- 2026-12-01T10:31:00.000Z: update 1
+- 2026-12-01T10:32:00.000Z: update 2
+- 2026-12-01T10:33:00.000Z: update 3
+- 2026-12-01T10:34:00.000Z: update 4
+- 2026-12-01T10:35:00.000Z: Plan changed: update 5
+Checkpoint:
+two options left
+Compactions (newest last):
+- 2026-12-01T10:50:00.000Z: asked by the main session (long); context 120k → not known until its next turn tokens
+- 2026-12-01T11:00:00.000Z: asked by the main session; failed
+- 2026-12-01T11:10:00.000Z: by the SDK on its own, in the middle of a turn (context near the model's window); context ? → not known until its next turn tokens
+Earlier report #1 (replaced by a later one before it was read):
+first try
+Earlier report #2 (replaced by a later one before it was read):
+second try
+Report #3:
+Flights found.
+Question waiting for your answer (task_message):
+Window or aisle?
+Messages to the owner (newest last):
+- 2026-12-01T11:21:00.000Z: sent 1
+- 2026-12-01T11:22:00.000Z: sent 2
+- 2026-12-01T11:23:00.000Z: sent 3
+- 2026-12-01T11:24:00.000Z (handed to the main session): sent 4
+- 2026-12-01T11:25:00.000Z (in the web task panel): sent 5
+Recent status changes:
+- 2026-12-01T11:31:00.000Z: active → waiting on e1
+- 2026-12-01T11:32:00.000Z: active → waiting on e2
+- 2026-12-01T11:33:00.000Z: active → waiting on e3 (asked)
+- 2026-12-01T11:34:00.000Z: active → waiting on e4
+- 2026-12-01T11:35:00.000Z: active → waiting on e5"
+`;
+
+exports[`task_status detail > says every part of a task as before > finished, needing the owner 1`] = `
+"s4: Plan the trip
+Status: finished, needs the owner — the hotel answers
+The owner has to: sign the form (report 3; task_done("s4", 3) once they say it is done)
+Created 2d ago, last activity 5m ago
+Model: sonnet
+Steps done (newest last):
+- 2026-12-01T10:22:00.000Z: step 2
+- 2026-12-01T10:23:00.000Z: step 3 — ok 3
+- 2026-12-01T10:24:00.000Z: step 4
+- 2026-12-01T10:25:00.000Z: step 5 — ok 5
+- 2026-12-01T10:26:00.000Z: step 6
+Decisions and updates (newest last):
+- 2026-12-01T10:31:00.000Z: update 1
+- 2026-12-01T10:32:00.000Z: update 2
+- 2026-12-01T10:33:00.000Z: update 3
+- 2026-12-01T10:34:00.000Z: update 4
+- 2026-12-01T10:35:00.000Z: Plan changed: update 5
+Checkpoint:
+two options left
+Compactions (newest last):
+- 2026-12-01T10:50:00.000Z: asked by the main session (long); context 120k → not known until its next turn tokens
+- 2026-12-01T11:00:00.000Z: asked by the main session; failed
+- 2026-12-01T11:10:00.000Z: by the SDK on its own, in the middle of a turn (context near the model's window); context ? → not known until its next turn tokens
+Earlier report #1 (replaced by a later one before it was read):
+first try
+Earlier report #2 (replaced by a later one before it was read):
+second try
+Report #3:
+Flights found.
+Question waiting for your answer (task_message):
+Window or aisle?
+Messages to the owner (newest last):
+- 2026-12-01T11:21:00.000Z: sent 1
+- 2026-12-01T11:22:00.000Z: sent 2
+- 2026-12-01T11:23:00.000Z: sent 3
+- 2026-12-01T11:24:00.000Z (handed to the main session): sent 4
+- 2026-12-01T11:25:00.000Z (in the web task panel): sent 5
+Recent status changes:
+- 2026-12-01T11:31:00.000Z: active → waiting on e1
+- 2026-12-01T11:32:00.000Z: active → waiting on e2
+- 2026-12-01T11:33:00.000Z: active → waiting on e3 (asked)
+- 2026-12-01T11:34:00.000Z: active → waiting on e4
+- 2026-12-01T11:35:00.000Z: active → waiting on e5"
+`;
+
+exports[`task_status detail > says every part of a task as before > with its brief, background work running 1`] = `
+"s4: Plan the trip
+Status: working (background task running) — when that is done: the hotel answers
+Created 2d ago, last activity 5m ago
+Model: sonnet
+Plan (steps still ahead):
+- [in progress] compare
+- [not started] book
+Steps done (newest last):
+- 2026-12-01T10:22:00.000Z: step 2
+- 2026-12-01T10:23:00.000Z: step 3 — ok 3
+- 2026-12-01T10:24:00.000Z: step 4
+- 2026-12-01T10:25:00.000Z: step 5 — ok 5
+- 2026-12-01T10:26:00.000Z: step 6
+Decisions and updates (newest last):
+- 2026-12-01T10:31:00.000Z: update 1
+- 2026-12-01T10:32:00.000Z: update 2
+- 2026-12-01T10:33:00.000Z: update 3
+- 2026-12-01T10:34:00.000Z: update 4
+- 2026-12-01T10:35:00.000Z: Plan changed: update 5
+Brief:
+Find flights and a hotel.
+The owner's own words when it started:
+> book it
+> for two
+> by Friday
+Checkpoint:
+two options left
+Compactions (newest last):
+- 2026-12-01T10:50:00.000Z: asked by the main session (long); context 120k → not known until its next turn tokens
+- 2026-12-01T11:00:00.000Z: asked by the main session; failed
+- 2026-12-01T11:10:00.000Z: by the SDK on its own, in the middle of a turn (context near the model's window); context ? → not known until its next turn tokens
+Earlier report #1 (replaced by a later one before it was read):
+first try
+Earlier report #2 (replaced by a later one before it was read):
+second try
+Report #3:
+Flights found.
+Question waiting for your answer (task_message):
+Window or aisle?
+Messages to the owner (newest last):
+- 2026-12-01T11:21:00.000Z: sent 1
+- 2026-12-01T11:22:00.000Z: sent 2
+- 2026-12-01T11:23:00.000Z: sent 3
+- 2026-12-01T11:24:00.000Z (handed to the main session): sent 4
+- 2026-12-01T11:25:00.000Z (in the web task panel): sent 5
+Recent status changes:
+- 2026-12-01T11:31:00.000Z: active → waiting on e1
+- 2026-12-01T11:32:00.000Z: active → waiting on e2
+- 2026-12-01T11:33:00.000Z: active → waiting on e3 (asked)
+- 2026-12-01T11:34:00.000Z: active → waiting on e4
+- 2026-12-01T11:35:00.000Z: active → waiting on e5"
+`;

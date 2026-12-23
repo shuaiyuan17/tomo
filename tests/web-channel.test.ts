@@ -578,3 +578,65 @@ describe("cron change events", () => {
     expect(events).toEqual([{ type: "cron" }, { type: "cron" }]);
   });
 });
+
+describe("WebChannel: what each watch event does", () => {
+  it("keeps the last 50 compactions per session, for 256 sessions, and asks the page to reload", () => {
+    const { channel, bus, events } = setup();
+    const ownerId = webSessionId("dm:owner");
+    for (let i = 0; i < 52; i++) bus.publish({ type: "compact", ts: i, sessionKey: "dm:owner", ...(i % 2 ? { preTokens: 1000 + i } : {}), ...(i % 3 ? {} : { postTokens: i }) });
+    const kept = channel.contextEvents(ownerId);
+    expect(kept).toHaveLength(50);
+    expect(kept.slice(0, 3)).toEqual([{ timestamp: 2 }, { timestamp: 3, preTokens: 1003, postTokens: 3 }, { timestamp: 4 }]);
+    expect(events.filter((e) => e.type === "invalidate" && e.sessionId === ownerId)).toHaveLength(52);
+    for (let i = 0; i < 256; i++) bus.publish({ type: "compact", ts: i, sessionKey: `telegram:-${i + 1}` });
+    expect(channel.contextEvents(ownerId)).toEqual([]);
+    expect(channel.contextEvents(webSessionId("telegram:-1"))).toHaveLength(1);
+    // A compaction with no session, and one of a sub-session, change nothing.
+    bus.publish({ type: "compact", ts: 1 });
+    bus.publish({ type: "compact", ts: 1, sessionKey: "task:s1" });
+    expect(channel.contextEvents(webSessionId("task:s1"))).toEqual([]);
+  });
+
+  it("marks a request handed off and requeued only while it is unsettled; an unknown one changes nothing", async () => {
+    const { channel, bus } = setup();
+    const requestId = randomUUID();
+    await channel.receive({ requestId, text: "hi" });
+    bus.publish({ type: "turn.handoff", ts: 1, sessionKey: "dm:owner", requestId });
+    expect(channel.request(requestId)).toMatchObject({ state: "running", handedOff: true });
+    bus.publish({ type: "turn.requeue", ts: 1, sessionKey: "dm:owner", requestId });
+    expect(channel.request(requestId).state).toBe("queued");
+    bus.publish({ type: "turn.join", ts: 1, sessionKey: "dm:owner", requestId: randomUUID(), turnId: "t" });
+    bus.publish({ type: "turn.end", ts: 1, sessionKey: "dm:owner", source: "user", ok: false, durationMs: 1 });
+    expect(channel.request(requestId).state).toBe("queued");
+    bus.publish({ type: "turn.end", ts: 1, sessionKey: "dm:owner", requestId, source: "user", ok: false, durationMs: 1 });
+    expect(channel.request(requestId).state).toBe("failed");
+    bus.publish({ type: "turn.handoff", ts: 1, sessionKey: "dm:owner", requestId });
+    bus.publish({ type: "turn.requeue", ts: 1, sessionKey: "dm:owner", requestId });
+    expect(channel.request(requestId)).toMatchObject({ state: "failed" });
+    expect(channel.request(requestId).handedOff).toBe(true);
+  });
+
+  it("ignores events of no session or of no session the page shows", () => {
+    const { bus, events } = setup();
+    bus.publish({ type: "heartbeat", ts: 1 });
+    bus.publish({ type: "transcript", ts: 1, sessionKey: "", role: "user", channel: "web", text: "x" });
+    bus.publish({ type: "recall", ts: 1, sessionKey: "dm:owner", matched: 1, stopped: false });
+    bus.publish({ type: "turn.stats", ts: 1, sessionKey: "dm:owner", costUsd: 0 } as never);
+    expect(events).toEqual([{ type: "invalidate", sessionId: webSessionId("dm:owner") }]);
+  });
+});
+
+describe("WebChannel: refusals at receive", () => {
+  it("refuses a malformed message, and a hand-off that throws, as before", async () => {
+    const { channel, handler } = setup();
+    await expect(channel.receive({ requestId: "not-a-uuid", text: "x" } as never)).rejects.toMatchObject({ status: 400, code: "invalid_message" });
+    handler.mockRejectedValueOnce(new Error("agent down"));
+    const requestId = randomUUID();
+    await expect(channel.receive({ requestId, text: "x" })).rejects.toMatchObject({ status: 503, code: "handoff_failed" });
+    expect(channel.request(requestId).state).toBe("unknown");
+    handler.mockResolvedValueOnce(false);
+    const refused = randomUUID();
+    await expect(channel.receive({ requestId: refused, text: "x" })).rejects.toMatchObject({ status: 503, code: "ingress_refused" });
+    expect(channel.request(refused).state).toBe("refused");
+  });
+});

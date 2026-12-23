@@ -245,15 +245,13 @@ type HomeKind = NonNullable<HomeScene["kinds"]>[string];
 
 interface Visit { part: HomePart; place: string; top: boolean; kind?: string }
 
-/** What every part is checked against: the kinds, the top-level ids, the bodies, and the kinds used so far. */
-interface WholeContext {
-  kinds: Map<string, HomeKind>;
-  kindNames: string[];
-  firstId: Map<string, number>;
-  visitorKinds: Set<string>;
-  bodyKinds: Set<string>;
-  options: HomeCheckOptions;
-  usedKinds: Set<string>;
+/** What every part is checked against, the same for each: the kinds, the top-level ids, the kinds characters are drawn with. */
+interface PartRules {
+  readonly kinds: ReadonlyMap<string, HomeKind>;
+  readonly firstId: ReadonlyMap<string, number>;
+  readonly visitorKinds: ReadonlySet<string>;
+  readonly bodyKinds: ReadonlySet<string>;
+  readonly options: HomeCheckOptions;
 }
 
 function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report): void {
@@ -264,16 +262,15 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
   if (kindNames.length > MAX_KINDS) report.problem(`kinds has ${kindNames.length} entries; the most is ${MAX_KINDS}. Merge kinds that look alike.`);
   if (Object.keys(spots).length > MAX_SPOTS) report.problem(`spots has ${Object.keys(spots).length} entries; the most is ${MAX_SPOTS}. Remove spots nothing uses.`);
 
-  const ctx: WholeContext = {
-    kinds, kindNames, firstId: topLevelIds(scene, report), visitorKinds: bodyKindSet(scene, "visitors"), bodyKinds: bodyKindSet(scene, "all"),
-    options, usedKinds: new Set(),
-  };
-  for (const visit of everyPart(scene, kinds)) checkPart(visit, ctx, report);
-  checkOnCycles(scene, ctx.firstId, report);
+  const rules: PartRules = { kinds, firstId: topLevelIds(scene, report), visitorKinds: bodyKindSet(scene, "visitors"), bodyKinds: bodyKindSet(scene, "all"), options };
+  const visits = everyPart(scene, kinds);
+  for (const visit of visits) checkPart(visit, rules, report);
+  const usedKinds = new Set(visits.flatMap(({ part }) => (part.kind !== undefined ? [part.kind] : [])));
+  checkOnCycles(scene, rules.firstId, report);
   checkKindCycles(kinds, report);
   checkCounts(scene, report);
-  checkCharacters(scene, ctx.usedKinds, report);
-  for (const name of kindNames) if (!ctx.usedKinds.has(name)) report.warn(`kinds.${name} is defined but nothing uses it; remove it, or use it with "kind": ${JSON.stringify(name)}.`);
+  checkCharacters(scene, usedKinds, report);
+  for (const name of kindNames) if (!usedKinds.has(name)) report.warn(`kinds.${name} is defined but nothing uses it; remove it, or use it with "kind": ${JSON.stringify(name)}.`);
   checkPlacement(scene, report);
   if (report.problems.length === 0) checkReach(scene, report);
 }
@@ -303,19 +300,19 @@ function everyPart(scene: HomeScene, kinds: Map<string, HomeKind>): Visit[] {
   return visits;
 }
 
-function checkPart({ part, place, top, kind }: Visit, ctx: WholeContext, report: Report): void {
+function checkPart({ part, place, top, kind }: Visit, rules: PartRules, report: Report): void {
   const what = whatOf(part);
   if (what.length > 1) report.problem(`${place}: it is a ${what.join(" and a ")} at once; a part is exactly one of shape, kind, picture, sign or window. Split it into separate parts.`);
   if (what.length === 0 && !(part.parts?.length)) report.problem(`${place}: it is nothing: give it a shape, kind, picture, sign or window, or parts to group.`);
-  if (part.kind !== undefined) {
-    ctx.usedKinds.add(part.kind);
-    if (!ctx.kinds.has(part.kind)) report.problem(`${place}: kind ${JSON.stringify(part.kind)} is not defined${didYouMean(part.kind, ctx.kindNames)}; add it under kinds or use one of ${ctx.kindNames.length ? ctx.kindNames.join(", ") : "(none defined)"}.`);
+  if (part.kind !== undefined && !rules.kinds.has(part.kind)) {
+    const kindNames = [...rules.kinds.keys()];
+    report.problem(`${place}: kind ${JSON.stringify(part.kind)} is not defined${didYouMean(part.kind, kindNames)}; add it under kinds or use one of ${kindNames.length ? kindNames.join(", ") : "(none defined)"}.`);
   }
-  if (part.on !== undefined) checkOn(part, place, top, ctx.firstId, report);
-  if (part.picture !== undefined) checkPicture(part.picture, place, ctx, report);
+  if (part.on !== undefined) checkOn(part, place, top, rules.firstId, report);
+  if (part.picture !== undefined) checkPicture(part.picture, place, rules.options, report);
   warnIdleFields(part, place, what, report);
-  if (part.sign !== undefined) checkSign(part, place, kind !== undefined && ctx.visitorKinds.has(kind), report);
-  (part.reactions ?? []).forEach((reaction, i) => checkReaction(reaction, `${place}.reactions[${i}]`, kind, ctx.bodyKinds, report));
+  if (part.sign !== undefined) checkSign(part, place, kind !== undefined && rules.visitorKinds.has(kind), report);
+  (part.reactions ?? []).forEach((reaction, i) => checkReaction(reaction, `${place}.reactions[${i}]`, kind, rules.bodyKinds, report));
 }
 
 /** size, smooth and background where they do nothing (`what`: what the part is). */
@@ -329,20 +326,20 @@ function warnIdleFields(part: HomePart, place: string, what: readonly string[], 
   if (part.background !== undefined && part.sign === undefined) report.warn(`${place}: background only colours a sign's panel, and this part is not a sign; remove it or use color.`);
 }
 
-function checkOn(part: HomePart, place: string, top: boolean, firstId: Map<string, number>, report: Report): void {
+function checkOn(part: HomePart, place: string, top: boolean, firstId: ReadonlyMap<string, number>, report: Report): void {
   if (!top) report.problem(`${place}: on is only for top-level objects; place a part with at, relative to its parent, instead.`);
   else if (part.on === part.id) report.problem(`${place}: it sits on itself; on must name another top-level object.`);
   else if (!firstId.has(part.on!)) report.problem(`${place}: on ${JSON.stringify(part.on)} names no top-level object${didYouMean(part.on!, [...firstId.keys()])}; use the id of the object it rests on.`);
 }
 
-function checkPicture(picture: string, place: string, ctx: WholeContext, report: Report): void {
-  const refused = ctx.options.refusedAssets?.get(picture);
+function checkPicture(picture: string, place: string, options: HomeCheckOptions, report: Report): void {
+  const refused = options.refusedAssets?.get(picture);
   if (refused) report.problem(`${place}: picture ${JSON.stringify(picture)} is in home/assets/ but cannot be used: ${refused}. Replace the file, or remove the picture.`);
-  else if (ctx.options.assets && !ctx.options.assets.has(picture)) report.problem(`${place}: picture ${JSON.stringify(picture)} is not in home/assets/; put the image file there under exactly that name, or remove the picture.`);
+  else if (options.assets && !options.assets.has(picture)) report.problem(`${place}: picture ${JSON.stringify(picture)} is not in home/assets/; put the image file there under exactly that name, or remove the picture.`);
 }
 
 /** `at`: the reaction's place in words. */
-function checkReaction(reaction: HomeReaction, at: string, kind: string | undefined, bodyKinds: Set<string>, report: Report): void {
+function checkReaction(reaction: HomeReaction, at: string, kind: string | undefined, bodyKinds: ReadonlySet<string>, report: Report): void {
   const cap = (REACTION_DEFAULTS as Record<string, { max?: number }>)[reaction.do]?.max;
   if (cap !== undefined && reaction.amount !== undefined && reaction.amount > cap) {
     report.warn(`${at}: ${reaction.do} amount ${num(reaction.amount)} is above its cap of ${num(cap)} and will be drawn as ${num(cap)}; use ${num(cap)} or less.`);
@@ -358,7 +355,7 @@ function checkReaction(reaction: HomeReaction, at: string, kind: string | undefi
 }
 
 /** `on` cycles (a → b → a): each object is on the floor otherwise. */
-function checkOnCycles(scene: HomeScene, firstId: Map<string, number>, report: Report): void {
+function checkOnCycles(scene: HomeScene, firstId: ReadonlyMap<string, number>, report: Report): void {
   scene.objects.forEach((object, index) => {
     const chain: number[] = [index];
     let at = object.on !== undefined ? firstId.get(object.on) : undefined;

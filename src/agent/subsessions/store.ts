@@ -610,20 +610,13 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     reportDelivered: r.reportDelivered === true,
     compactPending: r.compactPending === true,
     postCompactReminder: r.postCompactReminder === true,
-    ...(isTimestamp(r.lastTurnAt) ? { lastTurnAt: r.lastTurnAt } : { lastTurnAt: undefined }),
-    ...(typeof r.lastContextTokens === "number" && Number.isFinite(r.lastContextTokens) && r.lastContextTokens >= 0 ? { lastContextTokens: r.lastContextTokens } : { lastContextTokens: undefined }),
-    ...(typeof r.lastContextMax === "number" && Number.isFinite(r.lastContextMax) && r.lastContextMax > 0 ? { lastContextMax: r.lastContextMax } : { lastContextMax: undefined }),
-    ...(isTimestamp(r.idleNotifiedFor) ? { idleNotifiedFor: r.idleNotifiedFor } : { idleNotifiedFor: undefined }),
-    ...(Array.isArray(r.compactions) ? { compactions: parseCompactions(r.compactions) } : { compactions: undefined }),
+    ...parseContextFacts(r),
     pendingInput,
     nextInputSeq: Math.max(lastSeq + 1, Math.floor(num("nextInputSeq", 1))),
     seenThrough: Math.max(0, Math.floor(num("seenThrough", 0))),
     ...(typeof r.heldThrough === "number" && Number.isFinite(r.heldThrough) ? { heldThrough: Math.max(0, Math.floor(r.heldThrough)) } : { heldThrough: undefined }),
     ownerMessageIds: Array.isArray(r.ownerMessageIds) ? r.ownerMessageIds.filter((p): p is string => typeof p === "string") : [],
-    conversation: Array.isArray(r.conversation)
-      ? r.conversation.filter((e): e is SubsessionRecord["conversation"][number] => typeof e === "object" && e !== null
-        && typeof (e as Record<string, unknown>).seq === "number" && typeof (e as Record<string, unknown>).text === "string")
-      : [],
+    conversation: Array.isArray(r.conversation) ? parseConversation(r.conversation) : [],
     conversationSeq: num("conversationSeq", 0),
     mirrorSeenSeq: num("mirrorSeenSeq", 0),
     // Never on an ended task (an older table could have marked one, which kept it from ever being cleaned up).
@@ -637,27 +630,58 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...(r.handedBack === true ? { handedBack: true } : { handedBack: undefined }),
     ...(typeof r.ownerAction === "string" && r.ownerAction.trim() ? { ownerAction: r.ownerAction } : { ownerAction: undefined }),
     ...(isTimestamp(r.ownerActionAt) ? { ownerActionAt: r.ownerActionAt } : { ownerActionAt: undefined }),
+    ...parseProgressFacts(r),
+    sent: Array.isArray(r.sent) ? r.sent as SubsessionRecord["sent"] : [],
+    ...asked,
+    ...parsePausedBy(r.pausedBy, status, r.waitingOn, asked.askViaMain !== undefined),
+    ...(status !== "finished" && !TERMINAL_STATUSES.has(status) && parseQuotaPass(r.quotaPass) ? { quotaPass: parseQuotaPass(r.quotaPass) } : { quotaPass: undefined }),
+    ...parseBackend(r),
+    transitions: Array.isArray(r.transitions) ? parseTransitions(r.transitions) : [],
+  };
+}
+
+/** The last turn and context readings; each unset when unreadable. */
+function parseContextFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "lastTurnAt" | "lastContextTokens" | "lastContextMax" | "idleNotifiedFor" | "compactions"> {
+  return {
+    ...(isTimestamp(r.lastTurnAt) ? { lastTurnAt: r.lastTurnAt } : { lastTurnAt: undefined }),
+    ...(typeof r.lastContextTokens === "number" && Number.isFinite(r.lastContextTokens) && r.lastContextTokens >= 0 ? { lastContextTokens: r.lastContextTokens } : { lastContextTokens: undefined }),
+    ...(typeof r.lastContextMax === "number" && Number.isFinite(r.lastContextMax) && r.lastContextMax > 0 ? { lastContextMax: r.lastContextMax } : { lastContextMax: undefined }),
+    ...(isTimestamp(r.idleNotifiedFor) ? { idleNotifiedFor: r.idleNotifiedFor } : { idleNotifiedFor: undefined }),
+    ...(Array.isArray(r.compactions) ? { compactions: parseCompactions(r.compactions) } : { compactions: undefined }),
+  };
+}
+
+/** Conversation entries with a seq and a text; anything else is dropped. */
+function parseConversation(value: unknown[]): SubsessionRecord["conversation"] {
+  return value.filter((e): e is SubsessionRecord["conversation"][number] => typeof e === "object" && e !== null
+    && typeof (e as Record<string, unknown>).seq === "number" && typeof (e as Record<string, unknown>).text === "string");
+}
+
+/** The plan, the steps done, the pull requests opened and the updates; each unset when unreadable. */
+function parseProgressFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "plan" | "planRenewed" | "stepsDone" | "doneSteps" | "openedPullRequests" | "updates"> {
+  return {
     ...(Array.isArray(r.plan) ? { plan: parsePlan(r.plan) } : { plan: undefined }),
     planRenewed: r.planRenewed === true ? true : undefined,
     ...(typeof r.stepsDone === "number" && Number.isSafeInteger(r.stepsDone) && r.stepsDone >= 0 ? { stepsDone: r.stepsDone } : { stepsDone: undefined }),
     ...(Array.isArray(r.doneSteps) ? { doneSteps: parseDoneSteps(r.doneSteps) } : { doneSteps: undefined }),
     openedPullRequests: Array.isArray(r.openedPullRequests) ? parseOpenedPullRequests(r.openedPullRequests) : undefined,
     ...(Array.isArray(r.updates) ? { updates: parseUpdates(r.updates) } : { updates: undefined }),
-    sent: Array.isArray(r.sent) ? r.sent as SubsessionRecord["sent"] : [],
-    ...asked,
-    ...parsePausedBy(r.pausedBy, status, r.waitingOn, asked.askViaMain !== undefined),
-    ...(status !== "finished" && !TERMINAL_STATUSES.has(status) && parseQuotaPass(r.quotaPass) ? { quotaPass: parseQuotaPass(r.quotaPass) } : { quotaPass: undefined }),
-    ...(r.backend === "managed" ? { backend: "managed" as const, ...parseRemote(r.remote), acp: undefined }
-      // An acp task stays one even when its state is unreadable: its turns then fail plainly (AcpBackend), never run in a Claude session.
-      : r.backend === "acp" ? { backend: "acp" as const, acp: parseAcp(r.acp), remote: undefined }
-        : { backend: undefined, remote: undefined, acp: undefined }),
-    // An entry not shaped like a transition (or with a time no Date can show) is dropped.
-    transitions: Array.isArray(r.transitions)
-      ? (r.transitions as unknown[]).filter((t): t is SubsessionRecord["transitions"][number] => !!t && typeof t === "object"
-        && isTimestamp((t as Record<string, unknown>).at) && typeof (t as Record<string, unknown>).event === "string"
-        && typeof (t as Record<string, unknown>).to === "string")
-      : [],
   };
+}
+
+/** Which backend runs the task, and its state there. */
+function parseBackend(r: Record<string, unknown>): Pick<SubsessionRecord, "backend" | "remote" | "acp"> {
+  if (r.backend === "managed") return { backend: "managed", ...parseRemote(r.remote), acp: undefined };
+  // An acp task stays one even when its state is unreadable: its turns then fail plainly (AcpBackend), never run in a Claude session.
+  if (r.backend === "acp") return { backend: "acp", acp: parseAcp(r.acp), remote: undefined };
+  return { backend: undefined, remote: undefined, acp: undefined };
+}
+
+/** An entry not shaped like a transition (or with a time no Date can show) is dropped. */
+function parseTransitions(value: unknown[]): SubsessionRecord["transitions"] {
+  return value.filter((t): t is SubsessionRecord["transitions"][number] => !!t && typeof t === "object"
+    && isTimestamp((t as Record<string, unknown>).at) && typeof (t as Record<string, unknown>).event === "string"
+    && typeof (t as Record<string, unknown>).to === "string");
 }
 
 /**

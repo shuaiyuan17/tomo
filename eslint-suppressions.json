@@ -128,7 +128,7 @@
   },
   "src/agent/subsessions/store.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/agent/subsessions/table-upkeep.ts": {

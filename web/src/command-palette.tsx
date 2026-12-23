@@ -208,7 +208,7 @@ function CommandPaletteDialog({
           <input ref={inputRef} type="text" role="combobox" aria-expanded="true" aria-controls={listId} aria-activedescendant={activeOptionId}
             aria-label={t("command.placeholder")} placeholder={t("command.placeholder")} value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onCompositionStart={() => ime.current.start()} onCompositionEnd={() => ime.current.end()}
+            onCompositionStart={() => ime.current.start()} onCompositionEnd={() => ime.current.end()} onKeyUp={() => ime.current.keyUp()}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "ArrowDown" && filtered.length) { e.preventDefault(); setSelectedIndex((i) => (i + 1) % filtered.length); }

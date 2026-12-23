@@ -286,16 +286,20 @@ it("after a reload, Send waits for the tray to come back; a read that errs (or a
   await browserExpect(tray.getByRole("listitem", { name: "slow.png, upload failed" })).toBeVisible();
   await page.getByRole("textbox", { name: "Message Tomo" }).fill("with the picture");
   await browserExpect(send).toBeDisabled();
-  // Kept across another reload too; this time the read is slow: shown as uploading, Send still off.
+  // Kept across another reload too; this time the read is slow: shown as uploading, and Send waits for it.
   mode = "hold";
   await page.reload();
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
   await browserExpect(tray.getByRole("listitem", { name: /^slow\.png, uploading/ })).toBeVisible();
   await page.getByRole("textbox", { name: "Message Tomo" }).fill("with the picture");
-  await browserExpect(send).toBeDisabled();
+  const bodies: Array<{ images?: string[] }> = [];
+  page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/api/v1/messages")) bodies.push(JSON.parse(request.postData() ?? "{}")); });
+  await send.click();
+  await browserExpect(page.getByText("Sends once the attachments are uploaded", { exact: true })).toBeVisible();
+  expect(bodies).toHaveLength(0);
   release();
-  await browserExpect(tray.getByRole("listitem", { name: "slow.png, attached" })).toBeVisible();
-  await browserExpect(send).toBeEnabled();
+  await browserExpect.poll(() => bodies.length).toBe(1);
+  expect(bodies[0]!.images).toHaveLength(1);
 });
 
 it("a kept upload the server no longer has (sent elsewhere, expired) is dropped on reload, not offered", async () => {
@@ -450,7 +454,7 @@ it("Resend on an interrupted message brings its images back into the tray", asyn
   finish("done");
 });
 
-it("Resend of an image + file message: Send stays off until its image is back, then both go and the original is dismissed", async () => {
+it("Resend of an image + file message: Send waits until its image is back, then both go and the original is dismissed", async () => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   const finishes: Array<(value: string) => void> = [];
   mockSdk.responseFn = () => new Promise<string>((resolve) => { finishes.push(resolve); });
@@ -463,7 +467,7 @@ it("Resend of an image + file message: Send stays off until its image is back, t
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await browserExpect.poll(() => bodies.length && channel.request(bodies[0].requestId).state).toBe("running");
   (channel as unknown as { state(id: string, state: string): void }).state(bodies[0].requestId, "interrupted");
-  // Reading the image back is held: the file is in the tray already, but Send stays off.
+  // Reading the image back is held: the file is in the tray already, but Send waits.
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/api/v1/sessions/*/media**", async (route) => { await held; await route.continue(); });
@@ -471,17 +475,42 @@ it("Resend of an image + file message: Send stays off until its image is back, t
   await browserExpect(tray.getByRole("listitem", { name: "notes.md, attached" })).toBeVisible();
   await browserExpect(page.getByText("Restoring attachments…")).toBeVisible();
   const send = page.getByRole("button", { name: "Send", exact: true });
-  await browserExpect(send).toBeDisabled();
-  await page.getByRole("textbox", { name: "Message Tomo" }).press("Enter");
+  await send.click();
+  await browserExpect(page.getByText("Sends once the attachments are uploaded", { exact: true })).toBeVisible();
   expect(bodies).toHaveLength(1);
   release();
-  await browserExpect(tray.getByRole("listitem", { name: /attached$/ })).toHaveCount(2);
-  await browserExpect(send).toBeEnabled();
-  await send.click();
   await browserExpect.poll(() => bodies.length).toBe(2);
   expect(bodies[1].images).toHaveLength(1);
   expect(bodies[1].refiled).toEqual([channel.request(bodies[0].requestId).files?.[0]?.path ?? expect.any(String)]);
   await browserExpect.poll(() => channel.request(bodies[0].requestId).files).toBeUndefined();
+  for (const finish of finishes) finish("done");
+});
+
+it.each(["its image cannot be read back", "Not a resend is pressed"])("a resend sent while its image comes back is not sent without it: %s", async (what) => {
+  const bodies: Array<{ requestId: string }> = [];
+  page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/api/v1/messages")) bodies.push(JSON.parse(request.postData() ?? "{}")); });
+  const finishes: Array<(value: string) => void> = [];
+  mockSdk.responseFn = () => new Promise<string>((resolve) => { finishes.push(resolve); });
+  const box = page.getByRole("textbox", { name: "Message Tomo" });
+  await page.locator("input[type=file]").setInputFiles([{ name: "pic.png", mimeType: "image/png", buffer: solidPng(2, 2) }]);
+  await browserExpect(page.getByRole("list", { name: "Attachments" }).getByRole("listitem", { name: /attached$/ })).toHaveCount(1);
+  await box.fill("look at this");
+  await box.press("Enter");
+  await browserExpect.poll(() => bodies.length && channel.request(bodies[0].requestId).state).toBe("running");
+  (channel as unknown as { state(id: string, state: string): void }).state(bodies[0].requestId, "interrupted");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/sessions/*/media**", async (route) => { await held; await route.fulfill({ status: 500 }); });
+  await page.getByRole("button", { name: "Resend…" }).click();
+  await browserExpect(page.getByText("Restoring attachments…")).toBeVisible();
+  await box.press("Enter");
+  await browserExpect(page.getByText("Sends once the attachments are uploaded", { exact: true })).toBeVisible();
+  if (what.startsWith("Not")) await page.getByRole("button", { name: "Not a resend" }).click(); else release();
+  await browserExpect(page.locator(".feedback")).toContainText("Not sent: the message changed while it waited.");
+  release();
+  await page.waitForTimeout(500);
+  expect(bodies).toHaveLength(1);
+  await browserExpect(box).toHaveValue("look at this");
   for (const finish of finishes) finish("done");
 });
 
@@ -526,15 +555,14 @@ it("Resend A, then Resend B before A's image is back: A's late result never land
   // A's file left with A's draft.
   await browserExpect(tray.getByRole("listitem")).toHaveCount(0);
   await browserExpect.poll(() => held.has(pathB)).toBe(true);
-  // A's image comes back late: B stays locked and gets nothing.
+  // A's image comes back late: B, already sent for, still waits for its own and gets nothing.
+  await box.press("Enter");
   held.get(pathA)!();
   await page.waitForTimeout(500);
   await browserExpect(page.getByText("Restoring attachments…")).toBeVisible();
-  await browserExpect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  expect(bodies).toHaveLength(2);
   await browserExpect(tray.getByRole("listitem")).toHaveCount(0);
   held.get(pathB)!();
-  await browserExpect(tray.getByRole("listitem", { name: /attached$/ })).toHaveCount(1);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
   await browserExpect.poll(() => bodies.length).toBe(3);
   expect(bodies[2].images).toHaveLength(1);
   expect(bodies[2].refiled).toBeUndefined();

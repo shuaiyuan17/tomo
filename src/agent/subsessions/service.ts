@@ -835,7 +835,7 @@ export class SubsessionService {
         log.error({ err, id }, "Sub-session driver failed; trying it again later");
       })
       .finally(() => {
-        this.runtimes.of(id).driving = false;
+        this.runtimes.clear(id, "driving");
         // A compact asked for that this driver never ran (the task moved on
         // first) is not owed any more: the next idle stretch asks again. Not
         // when a retry is owed (its result could not be written): that runs it.
@@ -994,7 +994,7 @@ export class SubsessionService {
       // Nothing is written before the turn, and nothing it owes is forgotten
       // before it: its inputs, and a "continue" owed, leave with the write
       // that records its result (a retry after a failed write finds them).
-      delete this.runtimes.of(id).tally;
+      this.runtimes.clear(id, "tally");
       if (turn.kind !== "compact") this.slotWaits.started(id, record.pendingInput.length);
       // A compact asked for while it was idle: not if it got busy since (its
       // own background work, a turn from elsewhere) while this driver waited.
@@ -1047,12 +1047,13 @@ export class SubsessionService {
         inFlight.closed = true;
         turn = carried(turn, inFlight);
         if (turn.kind !== "compact") {
-          this.runtimes.of(id).lastTurnFailed = !outcome.ok;
+          if (outcome.ok) this.runtimes.clear(id, "lastTurnFailed");
+          else this.runtimes.of(id).lastTurnFailed = true;
         }
         if (!outcome.shutdown) outcome = await this.answerUnanswered(id, turn, outcome);
       } finally {
         clearInterval(heartbeat);
-        delete this.runtimes.of(id).inflight;
+        this.runtimes.clear(id, "inflight");
         // Refused turns count only in a row: a turn with no refusal ends the
         // streak. Not a compact turn: it is not the task choosing to go on,
         // and an owed compactPending runs one before the next turn.
@@ -1193,7 +1194,7 @@ export class SubsessionService {
     const compactsNow = this.compaction.autoCompacts.get(id);
     const result = turnResult(turn, outcome, failedTexts, compactsNow);
     const { lost, keep, reminderAnswered } = result;
-    delete this.runtimes.of(id).tally;
+    this.runtimes.clear(id, "tally");
     let held: string[] = [];
     try {
       record = this.store.update(id, (r) => {
@@ -1222,11 +1223,11 @@ export class SubsessionService {
       this.retryAfterSettleFailure(id);
       return false;
     }
-    delete this.runtimes.of(id).unsavedSeen;
+    this.runtimes.clear(id, "unsavedSeen");
     // Its reminder reached the end of a turn, and no newer compaction came.
     if (reminderAnswered) this.compaction.autoCompacts.delete(id);
     if (lost && held.length === 0) this.runtimes.of(id).answerLost = failedTexts;
-    else if (!keep || held.length > 0) delete this.runtimes.of(id).answerLost;
+    else if (!keep || held.length > 0) this.runtimes.clear(id, "answerLost");
     if (!record || record.status !== "active") {
       this.runtimes.continueOwed.delete(id);
       if (record && held.length > 0) this.notices.handOverUnanswered(record, held);
@@ -1303,7 +1304,7 @@ export class SubsessionService {
   private retryAfterSettleFailure(id: string): void {
     if (this.runtimes.peek(id)?.settleTimer !== undefined || this.deps.isStopping()) return;
     const timer = setTimeout(() => {
-      delete this.runtimes.of(id).settleTimer;
+      this.runtimes.clear(id, "settleTimer");
       this.kick(id);
     }, SETTLE_RETRY_MS);
     timer.unref?.();

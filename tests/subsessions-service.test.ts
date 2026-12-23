@@ -8,6 +8,7 @@ import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import { validateTaskModel } from "../src/agent/subsessions/spawn-admission.js";
 import { DONE_STEPS_KEEP, PAST_REPORT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, UPDATES_KEEP, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
+import type { TaskRuntimes } from "../src/agent/subsessions/task-runtime.js";
 import { subsessionDetail } from "../src/web/subsessions-view.js";
 import { harness, messageNotes, noticeNotes, path, spawn, useTempTable, working, type Harness, isNoticeNote } from "./subsessions-service-harness.js";
 
@@ -27,6 +28,21 @@ describe("SubsessionService", () => {
     const note = h.notes.get("dm:owner")!.find((n) => n.includes('type="subsession-report" name="s1#1"'));
     expect(note).toContain("Done: PR #1");
     expect(h.messageWakes).toEqual(["dm:owner"]);
+  });
+
+  it("keeps nothing in memory about a task once no turn of it runs or is owed", async () => {
+    const h = harness({}, (turn, hh) => {
+      if (turn.key === "task:s1") hh.service.finish(turn.key, "Done");
+      return { ok: true };
+    });
+    const runtimes = (h.service as unknown as { runtimes: TaskRuntimes }).runtimes;
+    h.service.start();
+    const finished = spawn(h, "Finish at once");
+    const paused = spawn(h, "Make no progress");
+    await flush();
+    expect(h.store.get(finished.id)?.status).toBe("finished");
+    expect(h.store.get(paused.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
+    expect([runtimes.peek(finished.id), runtimes.peek(paused.id)]).toEqual([undefined, undefined]);
   });
 
   it("names the one task whose unread report waits for the owner, for the push", async () => {

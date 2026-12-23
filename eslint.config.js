@@ -57,6 +57,14 @@ const restrictImports = ({ claude, opencodeInternals }) => ["error", {
 const DYNAMIC_OPENCODE_PACKAGE = { selector: "ImportExpression[source.value=/^@opencode\\//]", message: OPENCODE_MESSAGE };
 const DYNAMIC_OPENCODE_INTERNALS = { selector: "ImportExpression[source.value=/(^|\\/)opencode\\/(?!index\\.js$|install\\.js$)[^\\/]+$/]", message: OPENCODE_DOOR_MESSAGE };
 
+const NO_UNSAFE_ANY = {
+  "@typescript-eslint/no-unsafe-assignment": "error",
+  "@typescript-eslint/no-unsafe-member-access": "error",
+  "@typescript-eslint/no-unsafe-call": "error",
+  "@typescript-eslint/no-unsafe-return": "error",
+  "@typescript-eslint/no-unsafe-argument": "error",
+};
+
 export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
@@ -95,6 +103,11 @@ export default tseslint.config(
       "@typescript-eslint/switch-exhaustiveness-check": ["error", { considerDefaultExhaustiveForUnions: true }],
     },
   },
+  // No `any` in shipped code: a parsed line or a field of the wrong type is
+  // checked, not trusted. src/agent/ is left out (bar the rewind, which reads
+  // a transcript): with it these rules run out of a 3 GB heap.
+  { files: ["src/**/*.ts"], ignores: ["src/agent/**"], rules: NO_UNSAFE_ANY },
+  { files: ["src/agent/session-rewind.ts"], rules: NO_UNSAFE_ANY },
   {
     files: ["src/**/*.ts"],
     ignores: [...CLAUDE_SDK_ALLOWLIST, ...CLAUDE_SDK_TYPES_ONLY, OPENCODE_FOLDER],

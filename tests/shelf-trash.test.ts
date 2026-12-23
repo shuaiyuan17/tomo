@@ -36,6 +36,30 @@ function put(path: string, body = "x", at = AT): number {
 const outsideIntact = () => { expect(readFileSync(join(outside, "secret.md"), "utf8")).toBe("SECRET"); };
 const trashEntries = () => existsSync(join(shelf, ".trash")) ? readdirSync(join(shelf, ".trash")) : [];
 
+describe("deleting a shelf file: the failures before and at the move", () => {
+  it("no shelf, a trash that cannot be made, an entry that cannot be written, a move that fails", () => {
+    const at = put("a.md");
+    expect(trashShelfFile(join(root, "no-workspace"), "a.md", at)).toEqual({ refused: "not_found" });
+    // The shelf read-only: the trash folder cannot be made.
+    chmodSync(shelf, 0o500);
+    try { expect(trashShelfFile(workspace, "a.md", at)).toEqual({ refused: "failed" }); } finally { chmodSync(shelf, 0o700); }
+    expect(existsSync(join(shelf, "a.md"))).toBe(true);
+    // The trash read-only: no entry can be made in it.
+    mkdirSync(join(shelf, ".trash"), { mode: 0o700 });
+    chmodSync(join(shelf, ".trash"), 0o500);
+    try { expect(trashShelfFile(workspace, "a.md", at)).toEqual({ refused: "failed" }); } finally { chmodSync(join(shelf, ".trash"), 0o700); }
+    // Gone just before the rename: not found, and the entry made for it removed.
+    expect(trashShelfFile(workspace, "a.md", at, AT, { beforeRename: () => rmSync(join(shelf, "a.md")) })).toEqual({ refused: "not_found" });
+    expect(trashEntries()).toEqual([]);
+    // The rename refused (the shelf read-only by then): failed, the file where it was.
+    const b = put("b.md");
+    expect(trashShelfFile(workspace, "b.md", b, AT, { beforeRename: () => chmodSync(shelf, 0o500) })).toEqual({ refused: "failed" });
+    chmodSync(shelf, 0o700);
+    expect(existsSync(join(shelf, "b.md"))).toBe(true);
+    expect(trashEntries()).toEqual([]);
+  });
+});
+
 describe("deleting a shelf file", () => {
   it("moves it into the hidden trash, where no listing shows it, and puts it back as it was", async () => {
     const at = put("Trip/plan.md", "# Plan");

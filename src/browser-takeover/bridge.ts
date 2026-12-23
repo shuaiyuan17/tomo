@@ -263,12 +263,12 @@ async function bridgeInput(b: BridgeState, raw: unknown): Promise<void> {
   switch (m.t) {
     case "start": if (!b.streaming) await bridgeCast(b, true); await bridgeShot(b); return;
     case "shot": await bridgeShot(b); return;
-    case "mouse": await bridgeMouse(b, m, modifiers); return;
+    case "mouse": await bridgeMouse(b, page, m, modifiers); return;
     case "wheel":
       await page.cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x: bridgeNum(m.x, 0, 100_000), y: bridgeNum(m.y, 0, 100_000),
         deltaX: bridgeNum(m.dx, -10_000, 10_000), deltaY: bridgeNum(m.dy, -10_000, 10_000), modifiers });
       return;
-    case "key": await bridgeKey(b, m, modifiers); return;
+    case "key": await bridgeKey(page, m, modifiers); return;
     case "text": { const text = bridgeStr(m.text, 10_000); if (text) await page.cdp("Input.insertText", { text }); return; }
     case "compose": {
       const text = bridgeStr(m.text, 1_000);
@@ -303,21 +303,23 @@ async function bridgeForShownPage(b: BridgeState, m: Record<string, unknown>): P
   return false;
 }
 
-async function bridgeMouse(b: BridgeState, m: Record<string, unknown>, modifiers: number): Promise<void> {
+/** `page`: the one shown when the input arrived. */
+async function bridgeMouse(b: BridgeState, page: BridgePage, m: Record<string, unknown>, modifiers: number): Promise<void> {
   const type = m.type === "down" ? "mousePressed" : m.type === "up" ? "mouseReleased" : "mouseMoved";
   const button = ["left", "middle", "right"].includes(m.button as string) ? m.button as string : "none";
   const x = bridgeNum(m.x, 0, 100_000), y = bridgeNum(m.y, 0, 100_000);
   b.lastPointer = { x, y };
   if (type === "mousePressed" && button !== "none") b.pressed.add(button);
   if (type === "mouseReleased") b.pressed.delete(button);
-  await b.current.page.cdp("Input.dispatchMouseEvent", { type, x, y, button, buttons: bridgeNum(m.buttons, 0, 31), clickCount: bridgeNum(m.clickCount, 0, 3), modifiers });
+  await page.cdp("Input.dispatchMouseEvent", { type, x, y, button, buttons: bridgeNum(m.buttons, 0, 31), clickCount: bridgeNum(m.clickCount, 0, 3), modifiers });
 }
 
-async function bridgeKey(b: BridgeState, m: Record<string, unknown>, modifiers: number): Promise<void> {
+/** `page`: the one shown when the input arrived. */
+async function bridgeKey(page: BridgePage, m: Record<string, unknown>, modifiers: number): Promise<void> {
   const text = bridgeStr(m.text, 8);
   const down = m.type !== "up";
   const commands = Array.isArray(m.commands) ? m.commands.filter((c) => ["selectAll", "undo", "redo", "cut", "copy", "paste"].includes(c as string)) : [];
-  await b.current.page.cdp("Input.dispatchKeyEvent", {
+  await page.cdp("Input.dispatchKeyEvent", {
     type: !down ? "keyUp" : text ? "keyDown" : "rawKeyDown",
     key: bridgeStr(m.key, 32), code: bridgeStr(m.code, 32), windowsVirtualKeyCode: bridgeNum(m.keyCode, 0, 255),
     ...(down && text ? { text, unmodifiedText: text } : {}),
@@ -339,7 +341,6 @@ async function bridgeResume(b: BridgeState, m: Record<string, unknown>): Promise
 
 /** The bound tab's buffered events: frames out (one unacked at a time), page dialogs and visibility. */
 async function bridgeEvents(b: BridgeState): Promise<void> {
-  const str = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
   for (const raw of await b.current.page.events()) {
     const e = raw as { method?: string; name?: string; params?: Record<string, unknown> };
     const method = e.method ?? e.name;
@@ -354,7 +355,7 @@ async function bridgeEvents(b: BridgeState): Promise<void> {
     } else if (method === "Page.screencastVisibilityChanged") {
       bridgeSend(b, { t: "visible", visible: p.visible === true });
     } else if (method === "Page.javascriptDialogOpening") {
-      bridgeSend(b, { t: "dialog", kind: str(p.type, 16), message: str(p.message, 2_000), ...(typeof p.defaultPrompt === "string" ? { defaultPrompt: str(p.defaultPrompt, 2_000) } : {}) });
+      bridgeSend(b, { t: "dialog", kind: bridgeStr(p.type, 16), message: bridgeStr(p.message, 2_000), ...(typeof p.defaultPrompt === "string" ? { defaultPrompt: bridgeStr(p.defaultPrompt, 2_000) } : {}) });
     } else if (method === "Page.javascriptDialogClosed") {
       bridgeSend(b, { t: "dialog-closed" });
     } else if (method === "Page.frameNavigated") {
